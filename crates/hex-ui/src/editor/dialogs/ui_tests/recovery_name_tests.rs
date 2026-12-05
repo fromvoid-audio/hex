@@ -117,13 +117,13 @@ fn rename_open(cx: &mut TestAppContext, clip: bool, answer: &str, initially_clea
     if clip {
         editor.update(cx, |view, _| {
             let track = view.state.as_ref().unwrap().project.tracks()[0].id();
-            assert!(
-                view.enqueue(Request::Edit(hex_project::Command::PlaceMidiClip {
+            assert!(view.enqueue(Request::Edit(hex_project::Command::from(
+                hex_project::MidiCommand::PlaceMidiClip {
                     track,
                     start: hex_project::BeatTime::ZERO,
                     length: hex_project::BeatTime::ONE,
-                }))
-            );
+                }
+            ))));
         });
         pump(&editor, cx, settled);
     }

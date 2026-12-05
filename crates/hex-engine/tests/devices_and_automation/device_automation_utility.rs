@@ -25,24 +25,26 @@ struct Fixture {
 fn fixture(frames: usize) -> Fixture {
     let mut editor = Editor::new(Project::new(RATE).unwrap(), 32).unwrap();
     let Created::Imported { track, asset, .. } = editor
-        .execute(Command::ImportPreparedAudioTrack {
-            name: "source".into(),
-            path: "original-automation-fixture.wav".into(),
-            source_sample_rate: RATE,
-            source_frames: frames as u64,
-            playback_frames: frames as u64,
-            conversion_version: hex_project::IDENTITY_CONVERSION,
-        })
+        .execute(Command::from(
+            hex_project::ClipCommand::ImportPreparedAudioTrack {
+                name: "source".into(),
+                path: "original-automation-fixture.wav".into(),
+                source_sample_rate: RATE,
+                source_frames: frames as u64,
+                playback_frames: frames as u64,
+                conversion_version: hex_project::IDENTITY_CONVERSION,
+            },
+        ))
         .unwrap()
     else {
         panic!("import");
     };
     let Created::Device(device) = editor
-        .execute(Command::InsertDevice {
+        .execute(Command::from(hex_project::DeviceCommand::InsertDevice {
             track,
             before: None,
             state: hex_engine::default_native_device_state(UTILITY_TYPE_ID).unwrap(),
-        })
+        }))
         .unwrap()
     else {
         panic!("utility");
@@ -68,11 +70,13 @@ fn point(beat: BeatTime, value: f32, outgoing: Curve) -> AutomationPoint {
 
 fn lane(f: &mut Fixture, parameter: ParameterId, points: Vec<AutomationPoint>) {
     f.editor
-        .execute(Command::ReplaceDeviceAutomation {
-            device: f.device,
-            parameter,
-            points,
-        })
+        .execute(Command::from(
+            hex_project::AutomationCommand::ReplaceDeviceAutomation {
+                device: f.device,
+                parameter,
+                points,
+            },
+        ))
         .unwrap();
 }
 
@@ -83,10 +87,12 @@ fn patch(state: &NativeDeviceState, id: ParameterId, value: ParameterValue) -> N
 
 fn replace_state(f: &mut Fixture, state: NativeDeviceState) {
     f.editor
-        .execute(Command::ReplaceDeviceState {
-            device: f.device,
-            state,
-        })
+        .execute(Command::from(
+            hex_project::DeviceCommand::ReplaceDeviceState {
+                device: f.device,
+                state,
+            },
+        ))
         .unwrap();
 }
 
@@ -301,11 +307,11 @@ fn transport_loop_uses_arrangement_origin_while_linear_export_keeps_advancing() 
         ],
     );
     f.editor
-        .execute(Command::SetLoopRegion {
+        .execute(Command::from(hex_project::TrackCommand::SetLoopRegion {
             start: 1_000,
             end: 3_000,
             enabled: true,
-        })
+        }))
         .unwrap();
     let expected: Vec<_> = (0..f.frames)
         .map(|frame| {
@@ -344,36 +350,40 @@ fn transport_loop_uses_arrangement_origin_while_linear_export_keeps_advancing() 
 fn main_and_return_curves_keep_their_owner_and_bypass_preserves_dry_audio() {
     for on_main in [true, false] {
         let mut f = fixture(32);
-        f.editor.execute(Command::RemoveDevice(f.device)).unwrap();
+        f.editor
+            .execute(Command::from(hex_project::DeviceCommand::RemoveDevice(
+                f.device,
+            )))
+            .unwrap();
         let state = hex_engine::default_native_device_state(UTILITY_TYPE_ID).unwrap();
         let command = if on_main {
-            Command::InsertMainDevice {
+            Command::from(hex_project::DeviceCommand::InsertMainDevice {
                 before: None,
                 state,
-            }
+            })
         } else {
             let Created::ReturnTrack(return_track) = f
                 .editor
-                .execute(Command::AddReturnTrack {
+                .execute(Command::from(hex_project::TrackCommand::AddReturnTrack {
                     name: "return".into(),
-                })
+                }))
                 .unwrap()
             else {
                 panic!("return");
             };
             let track = f.editor.project().tracks()[0].id();
             f.editor
-                .execute(Command::SetReturnSend {
+                .execute(Command::from(hex_project::TrackCommand::SetReturnSend {
                     track,
                     return_track,
                     gain: 1.0,
-                })
+                }))
                 .unwrap();
-            Command::InsertReturnDevice {
+            Command::from(hex_project::DeviceCommand::InsertReturnDevice {
                 return_track,
                 before: None,
                 state,
-            }
+            })
         };
         let Created::Device(device) = f.editor.execute(command).unwrap() else {
             panic!("device");
@@ -388,10 +398,10 @@ fn main_and_return_curves_keep_their_owner_and_bypass_preserves_dry_audio() {
         close(&offline(&f, 0, f.frames), &expected, "owner offline");
         close(&prepared(&f, &[3, 17]), &expected, "owner prepared");
         f.editor
-            .execute(Command::SetDeviceBypass {
+            .execute(Command::from(hex_project::DeviceCommand::SetDeviceBypass {
                 device,
                 bypassed: true,
-            })
+            }))
             .unwrap();
         let expected = vec![
             if on_main {

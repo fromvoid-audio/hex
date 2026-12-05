@@ -476,12 +476,12 @@ mod tests {
     fn panned_event_uses_its_slipped_source_and_ordered_fade_gain() {
         let mut model = Editor::new(Project::new(48_000).unwrap(), 4).unwrap();
         let Created::Imported { clip, .. } = model
-            .execute(Command::ImportAudioTrack {
+            .execute(Command::from(hex_project::ClipCommand::ImportAudioTrack {
                 name: "slipped".into(),
                 path: "slipped.wav".into(),
                 sample_rate: 48_000,
                 frames: 24,
-            })
+            }))
             .unwrap()
         else {
             panic!("import a frame clip");
@@ -535,12 +535,12 @@ mod tests {
     fn frame_fades_reveal_original_samples_and_keep_effective_identity_at_commit() {
         let mut model = Editor::new(Project::new(48_000).unwrap(), 4).unwrap();
         let Created::Imported { clip, .. } = model
-            .execute(Command::ImportAudioTrack {
+            .execute(Command::from(hex_project::ClipCommand::ImportAudioTrack {
                 name: "original".into(),
                 path: "original.wav".into(),
                 sample_rate: 48_000,
                 frames: 24,
-            })
+            }))
             .unwrap()
         else {
             panic!("import a frame clip");
@@ -574,7 +574,9 @@ mod tests {
         assert_eq!(peaks(&held, 0..1), ZERO);
         assert_eq!(peaks(&plain, 0..1)[0].max, 2.0);
         model
-            .execute(Command::SetClipFadeEnvelope { clip, fade })
+            .execute(Command::from(
+                hex_project::ClipCommand::SetClipFadeEnvelope { clip, fade },
+            ))
             .unwrap();
         assert_eq!(projection(&model, None, None).key, held.key);
 
@@ -591,10 +593,10 @@ mod tests {
         let held_event = projection(&model, None, Some(events));
         assert!(peaks(&held_event, 2..3)[0].max < peaks(&held, 2..3)[0].max);
         model
-            .execute(Command::EditAudioEvents {
+            .execute(Command::from(hex_project::ClipCommand::EditAudioEvents {
                 clip,
                 operation: op,
-            })
+            }))
             .unwrap();
         assert_eq!(held_event.key, projection(&model, None, None).key);
 
@@ -605,10 +607,12 @@ mod tests {
         assert_eq!(overrange(revealed).negative, [false, true]);
         assert!(peaks(&held_event, 8..9)[0].max < revealed[0].max);
         model
-            .execute(Command::SetClipFadeEnvelope {
-                clip,
-                fade: shortened,
-            })
+            .execute(Command::from(
+                hex_project::ClipCommand::SetClipFadeEnvelope {
+                    clip,
+                    fade: shortened,
+                },
+            ))
             .unwrap();
         let installed = projection(&model, None, None);
         assert_eq!(installed.key, held_outer.key);
@@ -642,12 +646,12 @@ mod tests {
     fn peak_only_streamed_waveform_projects_uniform_event_gain_and_mute_without_prepared_pcm() {
         let mut model = Editor::new(Project::new(48_000).unwrap(), 4).unwrap();
         let Created::Imported { clip, .. } = model
-            .execute(Command::ImportAudioTrack {
+            .execute(Command::from(hex_project::ClipCommand::ImportAudioTrack {
                 name: "streamed".into(),
                 path: "streamed.wav".into(),
                 sample_rate: 48_000,
                 frames: 64,
-            })
+            }))
             .unwrap()
         else {
             panic!("import a frame clip");
@@ -688,10 +692,10 @@ mod tests {
         // scale peaks accurately without claiming exact PCM.
         let gain = ClipGain::new(6_021).unwrap();
         model
-            .execute(Command::EditAudioEvents {
+            .execute(Command::from(hex_project::ClipCommand::EditAudioEvents {
                 clip,
                 operation: AudioEventEdit::SetGain { event: 1, gain },
-            })
+            }))
             .unwrap();
         let project = model.project();
         let gained_clip = project.clip(clip).unwrap();
@@ -722,13 +726,13 @@ mod tests {
 
         // Uniform audio-event mute resolves to zero amplitude without failing.
         model
-            .execute(Command::EditAudioEvents {
+            .execute(Command::from(hex_project::ClipCommand::EditAudioEvents {
                 clip,
                 operation: AudioEventEdit::SetActive {
                     events: vec![1],
                     active: false,
                 },
-            })
+            }))
             .unwrap();
         let project = model.project();
         let muted_clip = project.clip(clip).unwrap();
@@ -758,13 +762,13 @@ mod tests {
         // downgrading to coarse peak-only `original`, while live overrides
         // (such as pending deletion before `prepared` exists) still project.
         model
-            .execute(Command::EditAudioEvents {
+            .execute(Command::from(hex_project::ClipCommand::EditAudioEvents {
                 clip,
                 operation: AudioEventEdit::SetActive {
                     events: vec![1],
                     active: true,
                 },
-            })
+            }))
             .unwrap();
         let pending_delete = model
             .project()
@@ -793,10 +797,10 @@ mod tests {
         assert!((left_peaks[0].max - 0.5 * gain.linear()).abs() < 1e-5);
 
         model
-            .execute(Command::EditAudioEvents {
+            .execute(Command::from(hex_project::ClipCommand::EditAudioEvents {
                 clip,
                 operation: AudioEventEdit::Delete { start: 16, end: 48 },
-            })
+            }))
             .unwrap();
         let deleted_clip = model.project().clip(clip).unwrap();
         let prepared_audio = hex_engine::Audio::new(48_000, vec![[0.25, -0.25]; 64]).unwrap();

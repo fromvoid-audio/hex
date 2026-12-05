@@ -66,9 +66,9 @@ fn setup_for_identity_with_profile(
     let mut topology =
         hex_project::Editor::new(hex_project::Project::new(48_000).unwrap(), 4).unwrap();
     topology
-        .execute(hex_project::Command::AddTrack {
+        .execute(hex_project::Command::from(hex_project::TrackCommand::AddTrack {
             name: "source".into(),
-        })
+        }))
         .unwrap();
     if matches!(
         source_identity.owner(),

@@ -995,10 +995,10 @@ fn activation_mute_cuts_held_mutable_gate_with_instrument_still_enabled() {
         old.render(&mut [[0.0; 2]; 16]).unwrap();
         let mut editor = Editor::new(base, 8).unwrap();
         editor
-            .execute(Command::SetClipActive {
+            .execute(Command::from(hex_project::ClipCommand::SetClipActive {
                 clip,
                 active: false,
-            })
+            }))
             .unwrap();
         let mut candidate = SessionPlayback::new(revision_with_instrument_registry(
             editor.project(),
@@ -1064,11 +1064,13 @@ fn note_activation_cuts_the_held_mutable_gate() {
         old.render(&mut [[0.0; 2]; 16]).unwrap();
         let mut editor = Editor::new(base, 8).unwrap();
         editor
-            .execute(Command::SetMidiNotesActive {
-                clip,
-                notes: vec![note],
-                active: false,
-            })
+            .execute(Command::from(
+                hex_project::MidiCommand::SetMidiNotesActive {
+                    clip,
+                    notes: vec![note],
+                    active: false,
+                },
+            ))
             .unwrap();
         let mut candidate = SessionPlayback::new(revision_with_instrument_registry(
             editor.project(),
@@ -1109,14 +1111,14 @@ fn disabling_one_note_keeps_another_held_note_sounding() {
     let clip = editor.project().tracks()[0].midi_clips()[0].id();
     let muted_note = editor.project().midi_clip(clip).unwrap().notes()[0].id();
     let Created::Note(other_note) = editor
-        .execute(Command::AddMidiNote {
+        .execute(Command::from(hex_project::MidiCommand::AddMidiNote {
             clip,
             start: BeatTime::ZERO,
             duration: BeatTime::from_raw(1 << 28),
             pitch: 64,
             channel: 0,
             velocity: 100,
-        })
+        }))
         .unwrap()
     else {
         panic!("note")
@@ -1127,11 +1129,13 @@ fn disabling_one_note_keeps_another_held_note_sounding() {
     old.apply(SessionPlaybackCommand::Play).unwrap();
     old.render(&mut [[0.0; 2]; 16]).unwrap();
     editor
-        .execute(Command::SetMidiNotesActive {
-            clip,
-            notes: vec![muted_note],
-            active: false,
-        })
+        .execute(Command::from(
+            hex_project::MidiCommand::SetMidiNotesActive {
+                clip,
+                notes: vec![muted_note],
+                active: false,
+            },
+        ))
         .unwrap();
     let mut candidate = SessionPlayback::new(revision_with_instrument_registry(
         editor.project(),
@@ -1192,10 +1196,12 @@ fn activation_time_span_shortens_mutable_prefix_and_retriggers_right_window() {
         old.render(&mut vec![[0.0; 2]; publish]).unwrap();
         let mut editor = Editor::new(base, 8).unwrap();
         editor
-            .execute(Command::SetTimeRangeActive {
-                range: hex_project::TimeRange::new(vec![track], 32, 64).unwrap(),
-                active: false,
-            })
+            .execute(Command::from(
+                hex_project::ClipCommand::SetTimeRangeActive {
+                    range: hex_project::TimeRange::new(vec![track], 32, 64).unwrap(),
+                    active: false,
+                },
+            ))
             .unwrap();
         let mut candidate = SessionPlayback::new(revision_with_instrument_registry(
             editor.project(),
@@ -1262,7 +1268,12 @@ fn activation_of_other_clip_keeps_existing_mutable_gate_deadline() {
     let track = base.tracks()[0].id();
     let first = base.tracks()[0].midi_clips()[0].id();
     let mut editor = Editor::new(base, 8).unwrap();
-    let Created::Clip(other) = editor.execute(Command::DuplicateMidiClip(first)).unwrap() else {
+    let Created::Clip(other) = editor
+        .execute(Command::from(hex_project::MidiCommand::DuplicateMidiClip(
+            first,
+        )))
+        .unwrap()
+    else {
         panic!("clip")
     };
     let mut old = SessionPlayback::new(revision_with_instrument_registry(
@@ -1281,10 +1292,10 @@ fn activation_of_other_clip_keeps_existing_mutable_gate_deadline() {
         .unwrap()
         .gate_end_frame;
     editor
-        .execute(Command::SetClipActive {
+        .execute(Command::from(hex_project::ClipCommand::SetClipActive {
             clip: other,
             active: false,
-        })
+        }))
         .unwrap();
     let mut candidate = SessionPlayback::new(revision_with_instrument_registry(
         editor.project(),

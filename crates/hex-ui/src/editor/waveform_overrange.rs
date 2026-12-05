@@ -319,12 +319,12 @@ mod tests {
     fn request(id: u64) -> Request {
         let mut editor = Editor::new(Project::new(48_000).unwrap(), 2).unwrap();
         let Created::Imported { clip, .. } = editor
-            .execute(Command::ImportAudioTrack {
+            .execute(Command::from(hex_project::ClipCommand::ImportAudioTrack {
                 name: "test".into(),
                 path: "test.wav".into(),
                 sample_rate: 48_000,
                 frames: 8,
-            })
+            }))
             .unwrap()
         else {
             panic!("unexpected import result")

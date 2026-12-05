@@ -8,27 +8,30 @@ fn fixture() -> (Project, [TrackId; 3]) {
         clip,
         asset,
     } = e
-        .execute(Command::ImportAudioTrack {
+        .execute(Command::from(crate::ClipCommand::ImportAudioTrack {
             name: "audio".into(),
             path: "original.wav".into(),
             sample_rate: 48_000,
             frames: 48_000,
-        })
+        }))
         .unwrap()
     else {
         panic!("audio");
     };
-    e.execute(Command::SetAudioClipPitch { clip, cents: 137 })
-        .unwrap();
+    e.execute(Command::from(crate::ClipCommand::SetAudioClipPitch {
+        clip,
+        cents: 137,
+    }))
+    .unwrap();
     let mut ids = vec![a];
     for name in ["midi", "empty"] {
         let Created::Track(id) = e
-            .execute(Command::InsertTrackWithDevice {
+            .execute(Command::from(crate::TrackCommand::InsertTrackWithDevice {
                 name: name.into(),
                 before_track: None,
                 slot: crate::TrackDeviceSlot::Instrument,
                 state: crate::default_instrument_state().unwrap(),
-            })
+            }))
             .unwrap()
         else {
             panic!("track");
@@ -37,91 +40,96 @@ fn fixture() -> (Project, [TrackId; 3]) {
     }
     let [a, b, c] = [ids[0], ids[1], ids[2]];
     let Created::Clip(midi) = e
-        .execute(Command::PlaceMidiClip {
+        .execute(Command::from(crate::MidiCommand::PlaceMidiClip {
             track: b,
             start: BeatTime::from_quarters(4).unwrap(),
             length: BeatTime::ONE,
-        })
+        }))
         .unwrap()
     else {
         panic!("midi");
     };
-    e.execute(Command::AddMidiNote {
+    e.execute(Command::from(crate::MidiCommand::AddMidiNote {
         clip: midi,
         start: BeatTime::ZERO,
         duration: BeatTime::ONE,
         pitch: 64,
         channel: 2,
         velocity: 101,
-    })
+    }))
     .unwrap();
     let Created::Scene(scene) = e
-        .execute(Command::AddScene {
+        .execute(Command::from(crate::ClipCommand::AddScene {
             name: "scene".into(),
-        })
+        }))
         .unwrap()
     else {
         panic!("scene");
     };
-    e.execute(Command::CreateSessionAudioClip {
+    e.execute(Command::from(crate::ClipCommand::CreateSessionAudioClip {
         track: a,
         scene,
         name: "session audio".into(),
         asset,
         source_start: 5,
         source_end: 100,
-    })
+    }))
     .unwrap();
     let Created::SessionClip(session) = e
-        .execute(Command::CreateSessionMidiClip {
+        .execute(Command::from(crate::ClipCommand::CreateSessionMidiClip {
             track: b,
             scene,
             name: "session midi".into(),
             source_length: BeatTime::ONE,
-        })
+        }))
         .unwrap()
     else {
         panic!("session");
     };
-    e.execute(Command::AddMidiNote {
+    e.execute(Command::from(crate::MidiCommand::AddMidiNote {
         clip: session,
         start: BeatTime::ZERO,
         duration: BeatTime::ONE,
         pitch: 67,
         channel: 0,
         velocity: 100,
-    })
+    }))
     .unwrap();
-    e.execute(Command::SetSessionStopCell { track: c, scene })
-        .unwrap();
-    e.execute(Command::SetAudioFeed {
+    e.execute(Command::from(crate::ClipCommand::SetSessionStopCell {
+        track: c,
+        scene,
+    }))
+    .unwrap();
+    e.execute(Command::from(crate::RoutingCommand::SetAudioFeed {
         source: RoutingOwner::Track(a),
         destination: b,
         gain: 0.5,
-    })
+    }))
     .unwrap();
-    e.execute(Command::SetMidiSource {
+    e.execute(Command::from(crate::RoutingCommand::SetMidiSource {
         destination: b,
         source: Some(a),
-    })
+    }))
     .unwrap();
-    e.execute(Command::SetMidiSource {
+    e.execute(Command::from(crate::RoutingCommand::SetMidiSource {
         destination: c,
         source: Some(b),
-    })
+    }))
     .unwrap();
-    e.execute(Command::ReplaceTrackGainEnvelope {
-        track: b,
-        points: vec![crate::GainPoint {
-            beat: BeatTime::ONE,
-            gain: 0.5,
-            incoming_gain: None,
-            outgoing: crate::GainInterpolation::Step,
-        }],
-    })
+    e.execute(Command::from(
+        crate::AutomationCommand::ReplaceTrackGainEnvelope {
+            track: b,
+            points: vec![crate::GainPoint {
+                beat: BeatTime::ONE,
+                gain: 0.5,
+                incoming_gain: None,
+                outgoing: crate::GainInterpolation::Step,
+            }],
+        },
+    ))
     .unwrap();
     for value in [1, 2] {
-        e.execute(Command::InsertDevice {
+        e.execute(Command::from(crate::DeviceCommand::InsertDevice {
             track: b,
             before: None,
             state: hex_lattice_contract::NativeDeviceState::new(
@@ -130,22 +138,22 @@ fn fixture() -> (Project, [TrackId; 3]) {
                 vec![value],
             )
             .unwrap(),
-        })
+        }))
         .unwrap();
     }
     let Created::ReturnTrack(bus) = e
-        .execute(Command::AddReturnTrack {
+        .execute(Command::from(crate::TrackCommand::AddReturnTrack {
             name: "return".into(),
-        })
+        }))
         .unwrap()
     else {
         panic!("return")
     };
-    e.execute(Command::SetReturnSend {
+    e.execute(Command::from(crate::TrackCommand::SetReturnSend {
         track: b,
         return_track: bus,
         gain: 0.25,
-    })
+    }))
     .unwrap();
     let mut p = e.project().clone();
     // Exercise complete metadata copying rather than just visible defaults.
@@ -223,11 +231,11 @@ fn serial_units_copy_with_fresh_internal_parents_and_one_history_step() {
     let mut ids = Vec::new();
     for index in 0..4 {
         let Created::Device(id) = setup
-            .execute(Command::InsertDevice {
+            .execute(Command::from(crate::DeviceCommand::InsertDevice {
                 track,
                 before: (index < 3).then_some(instrument),
                 state: crate::default_instrument_state().unwrap(),
-            })
+            }))
             .unwrap()
         else {
             panic!("effect")
@@ -235,15 +243,17 @@ fn serial_units_copy_with_fresh_internal_parents_and_one_history_step() {
         ids.push(id);
     }
     setup
-        .execute(Command::ReplaceDeviceAutomation {
-            device: ids[1],
-            parameter: hex_lattice_contract::ParameterId::from_static(1),
-            points: vec![crate::AutomationPoint {
-                beat: BeatTime::ZERO,
-                value: crate::AutomationValue::new(0.25).unwrap(),
-                outgoing: crate::AutomationInterpolation::Linear,
-            }],
-        })
+        .execute(Command::from(
+            crate::AutomationCommand::ReplaceDeviceAutomation {
+                device: ids[1],
+                parameter: hex_lattice_contract::ParameterId::from_static(1),
+                points: vec![crate::AutomationPoint {
+                    beat: BeatTime::ZERO,
+                    value: crate::AutomationValue::new(0.25).unwrap(),
+                    outgoing: crate::AutomationInterpolation::Linear,
+                }],
+            },
+        ))
         .unwrap();
     let state = hex_lattice_contract::NativeDeviceState::new(
         hex_lattice_contract::DeviceTypeId::from_static("hex.midi.pitch"),
@@ -252,7 +262,10 @@ fn serial_units_copy_with_fresh_internal_parents_and_one_history_step() {
     )
     .unwrap();
     setup
-        .execute(Command::InsertMidiProcessor { track, state })
+        .execute(Command::from(crate::DeviceCommand::InsertMidiProcessor {
+            track,
+            state,
+        }))
         .unwrap();
     let mut snapshot = setup.project().snapshot();
     let original = snapshot
@@ -269,18 +282,18 @@ fn serial_units_copy_with_fresh_internal_parents_and_one_history_step() {
     for without_clips in [false, true] {
         for duplicate in [false, true] {
             let command = if duplicate {
-                Command::DuplicateTracks {
+                Command::from(crate::TrackCommand::DuplicateTracks {
                     tracks: selection.clone(),
                     without_clips,
-                }
+                })
             } else {
-                Command::PasteTracks {
+                Command::from(crate::TrackCommand::PasteTracks {
                     clipboard: Arc::new(project.capture_tracks(&selection, without_clips).unwrap()),
                     destination: crate::TrackDestination {
                         parent_group: None,
                         before: None,
                     },
-                }
+                })
             };
             let mut editor = Editor::new(project.clone(), 8).unwrap();
             let refused: Result<_, Invalid> = editor.execute_prepared(command.clone(), |_| {
@@ -341,13 +354,13 @@ fn full_tracks_remap_complete_state_routes_session_and_history_in_canonical_orde
     );
     let mut e = Editor::new(p.clone(), 8).unwrap();
     let Created::Tracks { first, last } = e
-        .execute(Command::PasteTracks {
+        .execute(Command::from(crate::TrackCommand::PasteTracks {
             clipboard,
             destination: crate::TrackDestination {
                 parent_group: None,
                 before: Some(c),
             },
-        })
+        }))
         .unwrap()
     else {
         panic!("tracks");
@@ -438,13 +451,13 @@ fn setup_only_copy_preserves_chain_mix_and_automation_without_any_clip_cells() {
             .unwrap(),
     );
     let mut e = Editor::new(p.clone(), 8).unwrap();
-    e.execute(Command::PasteTracks {
+    e.execute(Command::from(crate::TrackCommand::PasteTracks {
         clipboard,
         destination: crate::TrackDestination {
             parent_group: None,
             before: None,
         },
-    })
+    }))
     .unwrap();
     for (t, old) in e.project().tracks()[3..].iter().zip(p.tracks()) {
         assert!(t.clips().is_empty() && t.midi_clips().is_empty());
@@ -474,17 +487,17 @@ fn changed_tempo_reuses_onset_crop_law_and_failed_preparation_preserves_redo() {
             .unwrap(),
     );
     let mut e = Editor::new(p, 8).unwrap();
-    e.execute(Command::SetProjectTempo {
+    e.execute(Command::from(crate::TrackCommand::SetProjectTempo {
         tempo: Tempo::new(240_000_000).unwrap(),
-    })
+    }))
     .unwrap();
-    let command = Command::PasteTracks {
+    let command = Command::from(crate::TrackCommand::PasteTracks {
         clipboard,
         destination: crate::TrackDestination {
             parent_group: None,
             before: None,
         },
-    };
+    });
     e.execute(command.clone()).unwrap();
     let clips = e.project().tracks().last().unwrap().clips();
     assert_eq!(
@@ -505,27 +518,29 @@ fn cut_restores_only_orphan_external_midi_and_stale_dependencies_refuse_atomical
     let mut e = Editor::new(p.clone(), 8).unwrap();
     let selection = TrackSelectionIds::new(&[a, b]).unwrap();
     let clipboard = Arc::new(p.capture_tracks(&selection, false).unwrap());
-    e.execute(Command::RemoveTracks(selection.ids().to_vec()))
-        .unwrap();
-    e.execute(Command::PasteTracks {
+    e.execute(Command::from(crate::TrackCommand::RemoveTracks(
+        selection.ids().to_vec(),
+    )))
+    .unwrap();
+    e.execute(Command::from(crate::TrackCommand::PasteTracks {
         clipboard: Arc::clone(&clipboard),
         destination: crate::TrackDestination {
             parent_group: None,
             before: None,
         },
-    })
+    }))
     .unwrap();
     assert_eq!(
         e.project().midi_source_track(c),
         e.project().tracks()[1].id()
     );
-    e.execute(Command::PasteTracks {
+    e.execute(Command::from(crate::TrackCommand::PasteTracks {
         clipboard,
         destination: crate::TrackDestination {
             parent_group: None,
             before: None,
         },
-    })
+    }))
     .unwrap();
     assert_eq!(
         e.project().midi_source_track(c),
@@ -537,16 +552,17 @@ fn cut_restores_only_orphan_external_midi_and_stale_dependencies_refuse_atomical
         p.capture_tracks(&TrackSelectionIds::new(&[b]).unwrap(), false)
             .unwrap(),
     );
-    e.execute(Command::RemoveTrack(a)).unwrap();
+    e.execute(Command::from(crate::TrackCommand::RemoveTrack(a)))
+        .unwrap();
     let before = e.project().snapshot();
     assert!(
-        e.execute(Command::PasteTracks {
+        e.execute(Command::from(crate::TrackCommand::PasteTracks {
             clipboard,
             destination: crate::TrackDestination {
                 parent_group: None,
                 before: None
             },
-        })
+        }))
         .is_err()
     );
     assert_eq!(e.project().snapshot(), before);
@@ -565,13 +581,13 @@ fn cut_restores_only_orphan_external_midi_and_stale_dependencies_refuse_atomical
     let mut e = Editor::new(full, 8).unwrap();
     let before = e.project().snapshot();
     assert!(
-        e.execute(Command::PasteTracks {
+        e.execute(Command::from(crate::TrackCommand::PasteTracks {
             clipboard,
             destination: crate::TrackDestination {
                 parent_group: None,
                 before: None
             },
-        })
+        }))
         .is_err()
     );
     assert_eq!(e.project().snapshot(), before);
@@ -582,13 +598,13 @@ fn track_clipboard_keeps_freeze_media_only_for_full_track_copies() {
     let (project, [track, ..]) = fixture();
     let mut editor = Editor::new(project, 8).unwrap();
     let Created::Asset(asset) = editor
-        .execute(Command::FreezeTrack {
+        .execute(Command::from(crate::TrackCommand::FreezeTrack {
             track,
             path: "frozen.wav".into(),
             start: 32,
             duration: 64,
             frames: 64,
-        })
+        }))
         .unwrap()
     else {
         panic!("frozen render")
@@ -598,10 +614,10 @@ fn track_clipboard_keeps_freeze_media_only_for_full_track_copies() {
     let full = Arc::new(project.capture_tracks(&selection, false).unwrap());
     for without_clips in [true, false] {
         let Created::Tracks { first, .. } = editor
-            .execute(Command::DuplicateTracks {
+            .execute(Command::from(crate::TrackCommand::DuplicateTracks {
                 tracks: selection.clone(),
                 without_clips,
-            })
+            }))
             .unwrap()
         else {
             panic!("copy")
@@ -621,13 +637,13 @@ fn track_clipboard_keeps_freeze_media_only_for_full_track_copies() {
     changed.assets.get_mut(&asset).unwrap().path = "different-freeze.wav".into();
     let mut editor = Editor::new(changed.clone(), 8).unwrap();
     let error = editor
-        .execute(Command::PasteTracks {
+        .execute(Command::from(crate::TrackCommand::PasteTracks {
             clipboard: full,
             destination: crate::TrackDestination {
                 parent_group: None,
                 before: None,
             },
-        })
+        }))
         .unwrap_err();
     assert_eq!(error, Invalid("copied media no longer matches the project"));
     assert_eq!(editor.project(), &changed);
@@ -644,29 +660,29 @@ fn copied_compressor_keeps_an_external_key_and_remaps_a_copied_key_track() {
     )
     .unwrap();
     let Created::Device(original) = editor
-        .execute(Command::InsertDevice {
+        .execute(Command::from(crate::DeviceCommand::InsertDevice {
             track: owner,
             before: None,
             state: compressor,
-        })
+        }))
         .unwrap()
     else {
         panic!("compressor")
     };
     editor
-        .execute(Command::SetSidechain {
+        .execute(Command::from(crate::RoutingCommand::SetSidechain {
             device: original,
             source: Some(key),
-        })
+        }))
         .unwrap();
     let project = editor.project().clone();
     for (selected, setup) in [(vec![owner], true), (vec![key, owner], false)] {
         let selection = TrackSelectionIds::new(&selected).unwrap();
         let Created::Tracks { first, last } = editor
-            .execute(Command::DuplicateTracks {
+            .execute(Command::from(crate::TrackCommand::DuplicateTracks {
                 tracks: selection,
                 without_clips: setup,
-            })
+            }))
             .unwrap()
         else {
             panic!("tracks")
@@ -717,21 +733,21 @@ fn copied_devices_keep_their_output_buses_and_remap_internal_tracks() {
         (effect, 2, Dest::Main),
     ] {
         editor
-            .execute(Command::SetDeviceOutputRoute {
+            .execute(Command::from(crate::RoutingCommand::SetDeviceOutputRoute {
                 device,
                 bus_index,
                 destination: Some(dest),
-            })
+            }))
             .unwrap();
     }
     let before = editor.project().snapshot();
     for (selected, setup) in [(vec![owner], true), (vec![owner, target], false)] {
         let selection = TrackSelectionIds::new(&selected).unwrap();
         let Created::Tracks { first, last } = editor
-            .execute(Command::DuplicateTracks {
+            .execute(Command::from(crate::TrackCommand::DuplicateTracks {
                 tracks: selection,
                 without_clips: setup,
-            })
+            }))
             .unwrap()
         else {
             panic!("track copies");
@@ -770,17 +786,19 @@ fn copied_devices_keep_their_output_buses_and_remap_internal_tracks() {
             .capture_tracks(&TrackSelectionIds::new(&[owner]).unwrap(), false)
             .unwrap(),
     );
-    editor.execute(Command::RemoveTrack(target)).unwrap();
+    editor
+        .execute(Command::from(crate::TrackCommand::RemoveTrack(target)))
+        .unwrap();
     let before = editor.project().snapshot();
     assert!(
         editor
-            .execute(Command::PasteTracks {
+            .execute(Command::from(crate::TrackCommand::PasteTracks {
                 clipboard,
                 destination: crate::TrackDestination {
                     parent_group: None,
                     before: None
                 }
-            })
+            }))
             .is_err()
     );
     assert_eq!(editor.project().snapshot(), before);
@@ -800,22 +818,22 @@ fn pasting_a_cut_auxiliary_destination_restores_only_vacant_buses() {
         .id();
     for bus_index in [1, 2] {
         editor
-            .execute(Command::SetDeviceOutputRoute {
+            .execute(Command::from(crate::RoutingCommand::SetDeviceOutputRoute {
                 device,
                 bus_index,
                 destination: Some(Dest::Track(target)),
-            })
+            }))
             .unwrap();
     }
     let selected = TrackSelectionIds::new(&[target]).unwrap();
     let clipboard = Arc::new(editor.project().capture_tracks(&selected, false).unwrap());
-    let paste = Command::PasteTracks {
+    let paste = Command::from(crate::TrackCommand::PasteTracks {
         clipboard,
         destination: crate::TrackDestination {
             parent_group: None,
             before: None,
         },
-    };
+    });
     editor.execute(paste.clone()).unwrap();
     assert!(
         editor
@@ -825,13 +843,15 @@ fn pasting_a_cut_auxiliary_destination_restores_only_vacant_buses() {
             .all(|route| route.destination == Dest::Track(target))
     );
     assert!(editor.undo());
-    editor.execute(Command::RemoveTrack(target)).unwrap();
     editor
-        .execute(Command::SetDeviceOutputRoute {
+        .execute(Command::from(crate::TrackCommand::RemoveTrack(target)))
+        .unwrap();
+    editor
+        .execute(Command::from(crate::RoutingCommand::SetDeviceOutputRoute {
             device,
             bus_index: 2,
             destination: Some(Dest::Main),
-        })
+        }))
         .unwrap();
     let Created::Tracks { first, .. } = editor.execute(paste.clone()).unwrap() else {
         panic!("paste")
@@ -867,34 +887,36 @@ fn pasting_a_cut_key_track_restores_only_unassigned_external_sidechains() {
     )
     .unwrap();
     let Created::Device(device) = editor
-        .execute(Command::InsertDevice {
+        .execute(Command::from(crate::DeviceCommand::InsertDevice {
             track: owner,
             before: None,
             state,
-        })
+        }))
         .unwrap()
     else {
         panic!("gate")
     };
     editor
-        .execute(Command::SetSidechain {
+        .execute(Command::from(crate::RoutingCommand::SetSidechain {
             device,
             source: Some(key),
-        })
+        }))
         .unwrap();
     let selected = TrackSelectionIds::new(&[key]).unwrap();
     let clipboard = Arc::new(editor.project().capture_tracks(&selected, false).unwrap());
-    let paste = Command::PasteTracks {
+    let paste = Command::from(crate::TrackCommand::PasteTracks {
         clipboard,
         destination: crate::TrackDestination {
             parent_group: None,
             before: None,
         },
-    };
+    });
     editor.execute(paste.clone()).unwrap();
     assert_eq!(editor.project().sidechains()[0].source, key);
     assert!(editor.undo());
-    editor.execute(Command::RemoveTrack(key)).unwrap();
+    editor
+        .execute(Command::from(crate::TrackCommand::RemoveTrack(key)))
+        .unwrap();
     assert!(editor.project().sidechains().is_empty());
     let Created::Tracks { first, .. } = editor.execute(paste.clone()).unwrap() else {
         panic!("paste")
@@ -927,13 +949,13 @@ fn setup_only_clipboard_checks_media_referenced_only_by_inactive_device_state() 
     let mut e = Editor::new(p, 8).unwrap();
     let before = e.project().snapshot();
     assert!(
-        e.execute(Command::PasteTracks {
+        e.execute(Command::from(crate::TrackCommand::PasteTracks {
             clipboard,
             destination: crate::TrackDestination {
                 parent_group: None,
                 before: None
             },
-        })
+        }))
         .is_err()
     );
     assert_eq!(e.project().snapshot(), before);
@@ -945,10 +967,10 @@ fn grouped_track_clipboard_keeps_complete_children_and_setup_only_clears_content
     for without_clips in [false, true] {
         let mut e = Editor::new(p.clone(), 16).unwrap();
         let Created::Track(group) = e
-            .execute(Command::GroupTracks {
+            .execute(Command::from(crate::TrackCommand::GroupTracks {
                 tracks: TrackSelectionIds::new(&[a, b]).unwrap(),
                 name: "submix".into(),
-            })
+            }))
             .unwrap()
         else {
             panic!("group")
@@ -961,8 +983,10 @@ fn grouped_track_clipboard_keeps_complete_children_and_setup_only_clears_content
                 .unwrap(),
         );
         assert_eq!(clipboard.tracks.len(), 3);
-        e.execute(Command::RemoveTracks(selection.ids().to_vec()))
-            .unwrap();
+        e.execute(Command::from(crate::TrackCommand::RemoveTracks(
+            selection.ids().to_vec(),
+        )))
+        .unwrap();
         assert_eq!(
             e.project()
                 .tracks()
@@ -971,13 +995,13 @@ fn grouped_track_clipboard_keeps_complete_children_and_setup_only_clears_content
                 .collect::<Vec<_>>(),
             [c]
         );
-        e.execute(Command::PasteTracks {
+        e.execute(Command::from(crate::TrackCommand::PasteTracks {
             clipboard,
             destination: crate::TrackDestination {
                 parent_group: None,
                 before: Some(c),
             },
-        })
+        }))
         .unwrap();
         let copied = &e.project().tracks()[..3];
         assert!(copied[0].is_group());

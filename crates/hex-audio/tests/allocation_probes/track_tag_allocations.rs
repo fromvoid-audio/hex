@@ -50,31 +50,34 @@ fn compare(mutable: bool, block_size: usize) -> Result<(), Box<dyn Error>> {
     } else {
         hex_project::default_instrument_state()?
     };
-    let Created::Track(track) = editor.execute(Command::InsertTrackWithDevice {
-        name: "tagged held note".into(),
-        before_track: None,
-        slot: hex_project::TrackDeviceSlot::Instrument,
-        state,
-    })?
+    let Created::Track(track) = editor.execute(Command::from(
+        hex_project::TrackCommand::InsertTrackWithDevice {
+            name: "tagged held note".into(),
+            before_track: None,
+            slot: hex_project::TrackDeviceSlot::Instrument,
+            state,
+        },
+    ))?
     else {
         return Err("track".into());
     };
-    let Created::Clip(clip) = editor.execute(Command::PlaceMidiClip {
-        track,
-        start: BeatTime::ZERO,
-        length: BeatTime::from_quarters(8)?,
-    })?
+    let Created::Clip(clip) =
+        editor.execute(Command::from(hex_project::MidiCommand::PlaceMidiClip {
+            track,
+            start: BeatTime::ZERO,
+            length: BeatTime::from_quarters(8)?,
+        }))?
     else {
         return Err("clip".into());
     };
-    editor.execute(Command::AddMidiNote {
+    editor.execute(Command::from(hex_project::MidiCommand::AddMidiNote {
         clip,
         start: BeatTime::ZERO,
         duration: BeatTime::from_quarters(4)?,
         pitch: 60,
         channel: 0,
         velocity: 100,
-    })?;
+    }))?;
     let prepare = |project: &Project| -> Result<Arc<PreparedRevision>, Box<dyn Error>> {
         Ok(Arc::new(PreparedRevision::prepare(
             project,
@@ -132,14 +135,14 @@ fn compare(mutable: bool, block_size: usize) -> Result<(), Box<dyn Error>> {
             control.reclaim();
         }
         if limit != 108_000 {
-            editor.execute(Command::SetTrackTags {
+            editor.execute(Command::from(hex_project::TrackCommand::SetTrackTags {
                 track,
                 tags: match limit {
                     30_000 => vec![TrackTag::new("drums")?, TrackTag::new("lowend")?],
                     60_000 => vec![TrackTag::new("live drums")?],
                     _ => Vec::new(),
                 },
-            })?;
+            }))?;
             control
                 .publish_with_policy_and_context_generation(
                     Playback::try_from_prepared_with_session(prepare(editor.project())?)?,

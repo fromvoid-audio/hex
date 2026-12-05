@@ -7,12 +7,14 @@ fn section_insertion_uses_edges_and_does_not_move_a_clicked_source() {
     let mut ids = Vec::new();
     for (start, end) in [(0, 4), (8, 12)] {
         let Created::ArrangementSection(id) = e
-            .execute(Command::AddArrangementSection {
-                name: format!("section {}", ids.len() + 1),
-                color: ElementColor::Cyan,
-                start: BeatTime::from_quarters(start).unwrap(),
-                end: BeatTime::from_quarters(end).unwrap(),
-            })
+            .execute(Command::from(
+                hex_project::SectionCommand::AddArrangementSection {
+                    name: format!("section {}", ids.len() + 1),
+                    color: ElementColor::Cyan,
+                    start: BeatTime::from_quarters(start).unwrap(),
+                    end: BeatTime::from_quarters(end).unwrap(),
+                },
+            ))
             .unwrap()
         else {
             panic!("section")

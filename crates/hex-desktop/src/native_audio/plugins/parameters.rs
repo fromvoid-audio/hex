@@ -399,13 +399,15 @@ mod tests {
         use hex_project::{Command, Created, Editor, Project};
         let mut project = Editor::new(Project::new(48_000).unwrap(), 1).unwrap();
         let Created::Device(device) = project
-            .execute(Command::InsertMainDevice {
-                before: None,
-                state: hex_engine::default_native_device_state(
-                    hex_engine::DeviceTypeId::from_static("hex.utility"),
-                )
-                .unwrap(),
-            })
+            .execute(Command::from(
+                hex_project::DeviceCommand::InsertMainDevice {
+                    before: None,
+                    state: hex_engine::default_native_device_state(
+                        hex_engine::DeviceTypeId::from_static("hex.utility"),
+                    )
+                    .unwrap(),
+                },
+            ))
             .unwrap()
         else {
             panic!("device")
@@ -575,13 +577,15 @@ mod tests {
             hex_project::Editor::new(hex_project::Project::new(48_000).unwrap(), 1).unwrap();
         for _ in 0..2 {
             project
-                .execute(hex_project::Command::InsertMainDevice {
-                    before: None,
-                    state: hex_engine::default_native_device_state(
-                        hex_engine::DeviceTypeId::from_static("hex.utility"),
-                    )
-                    .unwrap(),
-                })
+                .execute(hex_project::Command::from(
+                    hex_project::DeviceCommand::InsertMainDevice {
+                        before: None,
+                        state: hex_engine::default_native_device_state(
+                            hex_engine::DeviceTypeId::from_static("hex.utility"),
+                        )
+                        .unwrap(),
+                    },
+                ))
                 .unwrap();
         }
         second.query.device = project.project().main_devices()[1].id();

@@ -52,22 +52,27 @@ fn fixture(
     samples: &[[f32; 2]],
 ) -> Result<hex_engine::Project> {
     let mut editor = Editor::new(Project::new(RATE)?, 1)?;
-    let Created::Asset(asset) = editor.execute(Command::AddAsset {
-        path: "memory/isolated-effect-profile.wav".into(),
-        sample_rate: RATE,
-        frames: SOURCE as u64,
-    })?
+    let Created::Asset(asset) =
+        editor.execute(Command::from(hex_project::ClipCommand::AddAsset {
+            path: "memory/isolated-effect-profile.wav".into(),
+            sample_rate: RATE,
+            frames: SOURCE as u64,
+        }))?
     else {
         return Err("missing profile asset".into());
     };
-    let Created::Track(track) = editor.execute(Command::AddTrack {
-        name: "isolated effect profile".into(),
-    })?
+    let Created::Track(track) =
+        editor.execute(Command::from(hex_project::TrackCommand::AddTrack {
+            name: "isolated effect profile".into(),
+        }))?
     else {
         return Err("missing profile track".into());
     };
-    editor.execute(Command::Gain { track, gain: GAIN })?;
-    editor.execute(Command::PlaceClip {
+    editor.execute(Command::from(hex_project::TrackCommand::Gain {
+        track,
+        gain: GAIN,
+    }))?;
+    editor.execute(Command::from(hex_project::ClipCommand::PlaceClip {
         track,
         asset,
         start: 0,
@@ -75,13 +80,13 @@ fn fixture(
         source_offset: 0,
         source_length: SOURCE as u64,
         looping: true,
-    })?;
+    }))?;
     for state in states {
-        editor.execute(Command::InsertDevice {
+        editor.execute(Command::from(hex_project::DeviceCommand::InsertDevice {
             track,
             before: None,
             state: state.clone(),
-        })?;
+        }))?;
     }
     Ok(compile::project(
         editor.project(),

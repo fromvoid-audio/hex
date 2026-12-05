@@ -32,11 +32,13 @@ fn resident_multisample_zones_render_with_zero_callback_allocations_and_control_
     let mut editor = Editor::new(Project::new(48_000).unwrap(), 8).unwrap();
     let mut import_asset = |name: &str, rate: u32, frames: u64| {
         let Created::Asset(id) = editor
-            .execute(Command::ImportDeviceAsset {
-                path: name.into(),
-                sample_rate: rate,
-                frames,
-            })
+            .execute(Command::from(
+                hex_project::DeviceCommand::ImportDeviceAsset {
+                    path: name.into(),
+                    sample_rate: rate,
+                    frames,
+                },
+            ))
             .unwrap()
         else {
             panic!("asset")
@@ -237,29 +239,33 @@ fn registered_multisample_instrument_playback_zero_alloc_reclamation_and_storage
 
     let mut editor = Editor::new(migrated_prior, 16).unwrap();
     let Created::Track(track) = editor
-        .execute(Command::AddMidiTrack {
+        .execute(Command::from(hex_project::MidiCommand::AddMidiTrack {
             name: "multisample".into(),
-        })
+        }))
         .unwrap()
     else {
         panic!("track");
     };
     let Created::Asset(a1) = editor
-        .execute(Command::ImportDeviceAsset {
-            path: "ms-low.wav".into(),
-            sample_rate: 44_100,
-            frames: 1024,
-        })
+        .execute(Command::from(
+            hex_project::DeviceCommand::ImportDeviceAsset {
+                path: "ms-low.wav".into(),
+                sample_rate: 44_100,
+                frames: 1024,
+            },
+        ))
         .unwrap()
     else {
         panic!("a1");
     };
     let Created::Asset(a2) = editor
-        .execute(Command::ImportDeviceAsset {
-            path: "ms-high.wav".into(),
-            sample_rate: 96_000,
-            frames: 1024,
-        })
+        .execute(Command::from(
+            hex_project::DeviceCommand::ImportDeviceAsset {
+                path: "ms-high.wav".into(),
+                sample_rate: 96_000,
+                frames: 1024,
+            },
+        ))
         .unwrap()
     else {
         panic!("a2");
@@ -307,30 +313,32 @@ fn registered_multisample_instrument_playback_zero_alloc_reclamation_and_storage
     ])
     .unwrap();
     editor
-        .execute(Command::InsertInstrument {
-            track,
-            state: state.clone(),
-        })
+        .execute(Command::from(
+            hex_project::DeviceCommand::InsertInstrument {
+                track,
+                state: state.clone(),
+            },
+        ))
         .unwrap();
     let Created::Clip(clip) = editor
-        .execute(Command::PlaceMidiClip {
+        .execute(Command::from(hex_project::MidiCommand::PlaceMidiClip {
             track,
             start: BeatTime::ZERO,
             length: BeatTime::from_raw(1_u64 << 32),
-        })
+        }))
         .unwrap()
     else {
         panic!("clip");
     };
     editor
-        .execute(Command::AddMidiNote {
+        .execute(Command::from(hex_project::MidiCommand::AddMidiNote {
             clip,
             start: BeatTime::ZERO,
             duration: BeatTime::from_raw(1_u64 << 30),
             pitch: 60, // overlaps both zones in key AND velocity (80 in 1..=100 & 60..=127)
             channel: 0,
             velocity: 80,
-        })
+        }))
         .unwrap();
 
     // Also verify explicit historical v1 (HMS1) saved-project fixture migration -> v2 (HMS2):
@@ -358,17 +366,21 @@ fn registered_multisample_instrument_playback_zero_alloc_reclamation_and_storage
     .unwrap();
     let mut v1_editor = Editor::new(Project::new(48_000).unwrap(), 8).unwrap();
     let Created::Track(v1_track) = v1_editor
-        .execute(Command::AddMidiTrack { name: "v1".into() })
+        .execute(Command::from(hex_project::MidiCommand::AddMidiTrack {
+            name: "v1".into(),
+        }))
         .unwrap()
     else {
         panic!("v1 track");
     };
     let Created::Asset(v1_a) = v1_editor
-        .execute(Command::ImportDeviceAsset {
-            path: "v1.wav".into(),
-            sample_rate: 48_000,
-            frames: 64,
-        })
+        .execute(Command::from(
+            hex_project::DeviceCommand::ImportDeviceAsset {
+                path: "v1.wav".into(),
+                sample_rate: 48_000,
+                frames: 64,
+            },
+        ))
         .unwrap()
     else {
         panic!("v1 asset");
@@ -380,10 +392,12 @@ fn registered_multisample_instrument_playback_zero_alloc_reclamation_and_storage
         }])
         .unwrap();
     v1_editor
-        .execute(Command::InsertInstrument {
-            track: v1_track,
-            state: v1_state,
-        })
+        .execute(Command::from(
+            hex_project::DeviceCommand::InsertInstrument {
+                track: v1_track,
+                state: v1_state,
+            },
+        ))
         .unwrap();
     let v1_saved = hex_storage::encode(v1_editor.project()).unwrap();
     let v1_reopened = hex_storage::decode(&v1_saved).unwrap();

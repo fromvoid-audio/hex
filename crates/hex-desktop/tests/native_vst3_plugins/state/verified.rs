@@ -19,11 +19,11 @@ fn saved_vst3_reopens_and_renders_through_the_verified_output() {
     )
     .unwrap();
     editor
-        .execute(Command::InsertDevice {
+        .execute(Command::from(hex_project::DeviceCommand::InsertDevice {
             track,
             before: None,
             state: eq,
-        })
+        }))
         .unwrap();
     let path = saved.files.0.join("verified-hosted.hex");
     hex_storage::save_new(&path, editor.project()).unwrap();

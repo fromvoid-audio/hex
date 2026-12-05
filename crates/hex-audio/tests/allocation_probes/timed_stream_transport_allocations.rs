@@ -35,11 +35,11 @@ impl MediaPages for Pages {
 fn timed_stream_replay_does_not_allocate_or_free() {
     let mut editor = Editor::new(Project::new(48_000).unwrap(), 4).unwrap();
     let Created::Asset(asset) = editor
-        .execute(Command::AddAsset {
+        .execute(Command::from(hex_project::ClipCommand::AddAsset {
             path: "source.wav".into(),
             sample_rate: 48_000,
             frames: (STREAM_PAGE_FRAMES + 16) as u64,
-        })
+        }))
         .unwrap()
     else {
         panic!("asset")
@@ -104,25 +104,25 @@ fn timed_stream_signal_observation_does_not_allocate_or_free() {
     use std::collections::BTreeMap;
     let mut editor = Editor::new(Project::new(48_000).unwrap(), 4).unwrap();
     let Created::Imported { asset, track, .. } = editor
-        .execute(Command::ImportAudioTrack {
+        .execute(Command::from(hex_project::ClipCommand::ImportAudioTrack {
             name: "stream".into(),
             path: "source.wav".into(),
             sample_rate: 48_000,
             frames: 8192,
-        })
+        }))
         .unwrap()
     else {
         panic!("import")
     };
     editor
-        .execute(Command::InsertDevice {
+        .execute(Command::from(hex_project::DeviceCommand::InsertDevice {
             track,
             before: None,
             state: hex_engine::default_native_device_state(
                 hex_lattice_contract::DeviceTypeId::from_static("hex.utility"),
             )
             .unwrap(),
-        })
+        }))
         .unwrap();
     let key = StreamSourceKey::new(7, asset);
     let source =

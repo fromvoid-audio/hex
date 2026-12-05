@@ -48,27 +48,27 @@ fn assert_return_export(authored_feed: bool, automation: bool) {
     let samples = [[0.25, -0.5]];
     let mut editor = Editor::new(Project::new(RATE).expect("project"), 16).expect("editor");
     let asset = match editor
-        .execute(Command::AddAsset {
+        .execute(Command::from(hex_project::ClipCommand::AddAsset {
             path: "memory/return-export.wav".into(),
             sample_rate: RATE,
             frames: 1,
-        })
+        }))
         .expect("asset")
     {
         Created::Asset(id) => id,
         _ => panic!("expected audio asset"),
     };
     let track = match editor
-        .execute(Command::AddTrack {
+        .execute(Command::from(hex_project::TrackCommand::AddTrack {
             name: "source".into(),
-        })
+        }))
         .expect("track")
     {
         Created::Track(id) => id,
         _ => panic!("expected audio track"),
     };
     editor
-        .execute(Command::PlaceClip {
+        .execute(Command::from(hex_project::ClipCommand::PlaceClip {
             track,
             asset,
             start: 0,
@@ -76,73 +76,89 @@ fn assert_return_export(authored_feed: bool, automation: bool) {
             source_offset: 0,
             source_length: 1,
             looping: false,
-        })
+        }))
         .expect("clip");
     editor
-        .execute(Command::Gain { track, gain: 0.5 })
+        .execute(Command::from(hex_project::TrackCommand::Gain {
+            track,
+            gain: 0.5,
+        }))
         .expect("track gain");
     let return_track = match editor
-        .execute(Command::AddReturnTrack {
+        .execute(Command::from(hex_project::TrackCommand::AddReturnTrack {
             name: "utility".into(),
-        })
+        }))
         .expect("return")
     {
         Created::ReturnTrack(id) => id,
         _ => panic!("expected return track"),
     };
     editor
-        .execute(Command::SetReturnSend {
+        .execute(Command::from(hex_project::TrackCommand::SetReturnSend {
             track,
             return_track,
             gain: 0.5,
-        })
+        }))
         .expect("send");
     editor
-        .execute(Command::MasterGain { gain: 0.5 })
+        .execute(Command::from(hex_project::TrackCommand::MasterGain {
+            gain: 0.5,
+        }))
         .expect("master gain");
     editor
-        .execute(Command::InsertReturnDevice {
-            return_track,
-            before: None,
-            state: hex_engine::patch_native_device_parameter(
-                &hex_engine::default_native_device_state(DeviceTypeId::from_static("hex.utility"))
+        .execute(Command::from(
+            hex_project::DeviceCommand::InsertReturnDevice {
+                return_track,
+                before: None,
+                state: hex_engine::patch_native_device_parameter(
+                    &hex_engine::default_native_device_state(DeviceTypeId::from_static(
+                        "hex.utility",
+                    ))
                     .expect("Utility defaults"),
-                ParameterId::from_static(6),
-                ParameterValue::Bool(true),
-            )
-            .expect("Utility state"),
-        })
+                    ParameterId::from_static(6),
+                    ParameterValue::Bool(true),
+                )
+                .expect("Utility state"),
+            },
+        ))
         .expect("return effect");
 
     if authored_feed {
         let Created::ReturnTrack(destination) = editor
-            .execute(Command::AddReturnTrack {
+            .execute(Command::from(hex_project::TrackCommand::AddReturnTrack {
                 name: "destination".into(),
-            })
+            }))
             .unwrap()
         else {
             panic!("return")
         };
         editor
-            .execute(Command::SetReturnFeed {
+            .execute(Command::from(hex_project::RoutingCommand::SetReturnFeed {
                 source: return_track,
                 destination,
                 gain: 0.5,
-            })
+            }))
             .unwrap();
     }
     if automation {
-        editor.execute(Command::Gain { track, gain: 0.0 }).unwrap();
         editor
-            .execute(Command::ReplaceTrackGainEnvelope {
+            .execute(Command::from(hex_project::TrackCommand::Gain {
                 track,
-                points: vec![hex_project::GainPoint {
-                    incoming_gain: None,
-                    beat: hex_project::BeatTime::ZERO,
-                    gain: 1.0,
-                    outgoing: hex_project::GainInterpolation::Step,
-                }],
-            })
+                gain: 0.0,
+            }))
+            .unwrap();
+        editor
+            .execute(Command::from(
+                hex_project::AutomationCommand::ReplaceTrackGainEnvelope {
+                    track,
+                    points: vec![hex_project::GainPoint {
+                        incoming_gain: None,
+                        beat: hex_project::BeatTime::ZERO,
+                        gain: 1.0,
+                        outgoing: hex_project::GainInterpolation::Step,
+                    }],
+                },
+            ))
             .unwrap();
     }
     let media = BTreeMap::from([(asset, Audio::new(RATE, samples.to_vec()).expect("audio"))]);
@@ -339,40 +355,45 @@ fn assert_transformed_warp_export(mode: hex_project::WarpMode) {
     };
     let mut editor = Editor::new(Project::new(RATE).unwrap(), 32).unwrap();
     let Created::Imported { clip, asset, track } = editor
-        .execute(Command::ImportAudioTrack {
+        .execute(Command::from(hex_project::ClipCommand::ImportAudioTrack {
             name: "warped".into(),
             path: "warped.wav".into(),
             sample_rate: RATE,
             frames: 256,
-        })
+        }))
         .unwrap()
     else {
         panic!("import")
     };
     editor
-        .execute(Command::SetClipLooping {
+        .execute(Command::from(hex_project::ClipCommand::SetClipLooping {
             clip,
             looping: true,
-        })
+        }))
         .unwrap();
     editor
-        .execute(Command::SetClipSourcePhase { clip, phase: 7 })
+        .execute(Command::from(
+            hex_project::ClipCommand::SetClipSourcePhase { clip, phase: 7 },
+        ))
         .unwrap();
     editor
-        .execute(Command::SetClipFades {
+        .execute(Command::from(hex_project::ClipCommand::SetClipFades {
             clip,
             fade_in: 8,
             fade_out: 16,
-        })
+        }))
         .unwrap();
     editor
-        .execute(Command::SetAudioClipGain {
+        .execute(Command::from(hex_project::ClipCommand::SetAudioClipGain {
             clip,
             millidb: -6_000,
-        })
+        }))
         .unwrap();
     editor
-        .execute(Command::SetAudioClipPitch { clip, cents: 137 })
+        .execute(Command::from(hex_project::ClipCommand::SetAudioClipPitch {
+            clip,
+            cents: 137,
+        }))
         .unwrap();
     let settings = default_audio_warp(
         editor.project().clip(clip).unwrap(),
@@ -381,77 +402,88 @@ fn assert_transformed_warp_export(mode: hex_project::WarpMode) {
     )
     .unwrap();
     editor
-        .execute(Command::SetAudioClipWarp {
+        .execute(Command::from(hex_project::ClipCommand::SetAudioClipWarp {
             clip,
             settings: Some(settings),
-        })
+        }))
         .unwrap();
     editor
-        .execute(Command::SetAudioClipSourceGain {
-            clip,
-            points: vec![
-                SourceGainPoint {
-                    frame: 0,
-                    gain_q16: 32_768,
-                },
-                SourceGainPoint {
-                    frame: 256,
-                    gain_q16: 65_536,
-                },
-            ],
-        })
+        .execute(Command::from(
+            hex_project::ClipCommand::SetAudioClipSourceGain {
+                clip,
+                points: vec![
+                    SourceGainPoint {
+                        frame: 0,
+                        gain_q16: 32_768,
+                    },
+                    SourceGainPoint {
+                        frame: 256,
+                        gain_q16: 65_536,
+                    },
+                ],
+            },
+        ))
         .unwrap();
     editor
-        .execute(Command::SetTempoPoint {
+        .execute(Command::from(hex_project::TrackCommand::SetTempoPoint {
             beat: BeatTime::ZERO,
             tempo: Tempo::new(60_000_000).unwrap(),
-        })
+        }))
         .unwrap();
     let Created::Track(target) = editor
-        .execute(Command::AddTrack {
+        .execute(Command::from(hex_project::TrackCommand::AddTrack {
             name: "input".into(),
-        })
+        }))
         .unwrap()
     else {
         panic!("track")
     };
     editor
-        .execute(Command::SetAudioFeed {
+        .execute(Command::from(hex_project::RoutingCommand::SetAudioFeed {
             source: RoutingOwner::Track(track),
             destination: target,
             gain: 0.5,
-        })
+        }))
         .unwrap();
     editor
-        .execute(Command::Gain {
+        .execute(Command::from(hex_project::TrackCommand::Gain {
             track: target,
             gain: 0.5,
-        })
+        }))
         .unwrap();
-    editor.execute(Command::Gain { track, gain: 0.0 }).unwrap();
     editor
-        .execute(Command::ReplaceTrackGainEnvelope {
+        .execute(Command::from(hex_project::TrackCommand::Gain {
             track,
-            points: vec![
-                GainPoint {
-                    incoming_gain: None,
-                    beat: BeatTime::ZERO,
-                    gain: 0.25,
-                    outgoing: GainInterpolation::Linear,
-                },
-                GainPoint {
-                    incoming_gain: None,
-                    beat: BeatTime::ONE,
-                    gain: 0.75,
-                    outgoing: GainInterpolation::Step,
-                },
-            ],
-        })
+            gain: 0.0,
+        }))
+        .unwrap();
+    editor
+        .execute(Command::from(
+            hex_project::AutomationCommand::ReplaceTrackGainEnvelope {
+                track,
+                points: vec![
+                    GainPoint {
+                        incoming_gain: None,
+                        beat: BeatTime::ZERO,
+                        gain: 0.25,
+                        outgoing: GainInterpolation::Linear,
+                    },
+                    GainPoint {
+                        incoming_gain: None,
+                        beat: BeatTime::ONE,
+                        gain: 0.75,
+                        outgoing: GainInterpolation::Step,
+                    },
+                ],
+            },
+        ))
         .unwrap();
     let mut buses = Vec::new();
     for _ in 0..2 {
         let Created::ReturnTrack(bus) = editor
-            .execute(Command::AddReturnTrack { name: "bus".into() })
+            .execute(Command::from(hex_project::TrackCommand::AddReturnTrack {
+                name: "bus".into(),
+            }))
             .unwrap()
         else {
             panic!("return")
@@ -459,26 +491,30 @@ fn assert_transformed_warp_export(mode: hex_project::WarpMode) {
         buses.push(bus);
     }
     editor
-        .execute(Command::ReturnGain {
+        .execute(Command::from(hex_project::TrackCommand::ReturnGain {
             return_track: buses[0],
             gain: 0.5,
-        })
+        }))
         .unwrap();
     editor
-        .execute(Command::SetReturnSend {
+        .execute(Command::from(hex_project::TrackCommand::SetReturnSend {
             track,
             return_track: buses[0],
             gain: 0.25,
-        })
+        }))
         .unwrap();
     editor
-        .execute(Command::SetReturnFeed {
+        .execute(Command::from(hex_project::RoutingCommand::SetReturnFeed {
             source: buses[0],
             destination: buses[1],
             gain: 0.5,
-        })
+        }))
         .unwrap();
-    editor.execute(Command::MasterGain { gain: 0.5 }).unwrap();
+    editor
+        .execute(Command::from(hex_project::TrackCommand::MasterGain {
+            gain: 0.5,
+        }))
+        .unwrap();
     let media = BTreeMap::from([(
         asset,
         Audio::new(
@@ -550,20 +586,24 @@ fn automatic_ranges_refuse_audible_unbounded_delay_only_on_relevant_paths() {
     use hex_export::{ExportControl, ExportSignal, Stem, controlled_frame_count};
     let mut editor = Editor::new(Project::new(RATE).unwrap(), 16).unwrap();
     let Created::Imported { track, asset, .. } = editor
-        .execute(Command::ImportPreparedAudioTrack {
-            name: "impulse".into(),
-            path: "memory.wav".into(),
-            source_sample_rate: RATE,
-            source_frames: 1,
-            playback_frames: 1,
-            conversion_version: hex_project::IDENTITY_CONVERSION,
-        })
+        .execute(Command::from(
+            hex_project::ClipCommand::ImportPreparedAudioTrack {
+                name: "impulse".into(),
+                path: "memory.wav".into(),
+                source_sample_rate: RATE,
+                source_frames: 1,
+                playback_frames: 1,
+                conversion_version: hex_project::IDENTITY_CONVERSION,
+            },
+        ))
         .unwrap()
     else {
         panic!("fixture track")
     };
     let Created::Track(dry_track) = editor
-        .execute(Command::AddTrack { name: "dry".into() })
+        .execute(Command::from(hex_project::TrackCommand::AddTrack {
+            name: "dry".into(),
+        }))
         .unwrap()
     else {
         panic!("dry track")
@@ -584,11 +624,11 @@ fn automatic_ranges_refuse_audible_unbounded_delay_only_on_relevant_paths() {
     }
     let delay_state = state.clone();
     let Created::Device(device) = editor
-        .execute(Command::InsertDevice {
+        .execute(Command::from(hex_project::DeviceCommand::InsertDevice {
             track,
             before: None,
             state,
-        })
+        }))
         .unwrap()
     else {
         panic!("delay")
@@ -648,10 +688,10 @@ fn automatic_ranges_refuse_audible_unbounded_delay_only_on_relevant_paths() {
     ]);
     assert!(controlled_frame_count(revision.arrangement(), 0, None, &oversized).is_err());
     editor
-        .execute(Command::SetDeviceBypass {
+        .execute(Command::from(hex_project::DeviceCommand::SetDeviceBypass {
             device,
             bypassed: true,
-        })
+        }))
         .unwrap();
     let bypassed = prepare(&editor);
     for signal in [&ExportSignal::Main, &delayed, &stems] {
@@ -662,26 +702,28 @@ fn automatic_ranges_refuse_audible_unbounded_delay_only_on_relevant_paths() {
     }
 
     let Created::ReturnTrack(bus) = editor
-        .execute(Command::AddReturnTrack {
+        .execute(Command::from(hex_project::TrackCommand::AddReturnTrack {
             name: "delay return".into(),
-        })
+        }))
         .unwrap()
     else {
         panic!("return")
     };
     editor
-        .execute(Command::SetReturnSend {
+        .execute(Command::from(hex_project::TrackCommand::SetReturnSend {
             track,
             return_track: bus,
             gain: 1.0,
-        })
+        }))
         .unwrap();
     editor
-        .execute(Command::InsertReturnDevice {
-            return_track: bus,
-            before: None,
-            state: delay_state.clone(),
-        })
+        .execute(Command::from(
+            hex_project::DeviceCommand::InsertReturnDevice {
+                return_track: bus,
+                before: None,
+                state: delay_state.clone(),
+            },
+        ))
         .unwrap();
     let returned = prepare(&editor);
     let return_signal = ExportSignal::CapturedMix(vec![OutputCaptureId::Return(bus)]);
@@ -697,20 +739,20 @@ fn automatic_ranges_refuse_audible_unbounded_delay_only_on_relevant_paths() {
     );
 
     let Created::Track(group) = editor
-        .execute(Command::GroupTracks {
+        .execute(Command::from(hex_project::TrackCommand::GroupTracks {
             tracks: hex_project::TrackSelectionIds::new(&[track]).unwrap(),
             name: "group".into(),
-        })
+        }))
         .unwrap()
     else {
         panic!("group")
     };
     editor
-        .execute(Command::InsertDevice {
+        .execute(Command::from(hex_project::DeviceCommand::InsertDevice {
             track: group,
             before: None,
             state: delay_state,
-        })
+        }))
         .unwrap();
     let grouped = prepare(&editor);
     let group_signal = ExportSignal::CapturedMix(vec![OutputCaptureId::Track(group)]);

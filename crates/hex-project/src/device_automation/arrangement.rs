@@ -21,9 +21,9 @@ fn direct_devices_mut(project: &mut Project) -> impl Iterator<Item = &mut Device
             project
                 .returns
                 .iter_mut()
-                .flat_map(|track| &mut track.devices),
+                .flat_map(|track| track.devices.iter_mut()),
         )
-        .chain(&mut project.main_devices)
+        .chain(project.main_devices.iter_mut())
 }
 
 struct Placement {

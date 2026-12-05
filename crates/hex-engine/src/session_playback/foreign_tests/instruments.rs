@@ -127,42 +127,44 @@ fn fixture_with_duration(duration: BeatTime) -> (Editor, ProcessorInstanceIdenti
 fn fixture_at_rate(rate: u32, duration: BeatTime) -> (Editor, ProcessorInstanceIdentity) {
     let mut editor = Editor::new(Project::new(rate).unwrap(), 16).unwrap();
     let Created::Track(track) = editor
-        .execute(Command::AddMidiTrack {
+        .execute(Command::from(hex_project::MidiCommand::AddMidiTrack {
             name: "synth".into(),
-        })
+        }))
         .unwrap()
     else {
         panic!("track");
     };
     editor
-        .execute(Command::InsertInstrument {
-            track,
-            state: NativeDeviceState::new(VST3, 1, vec![19]).unwrap(),
-        })
+        .execute(Command::from(
+            hex_project::DeviceCommand::InsertInstrument {
+                track,
+                state: NativeDeviceState::new(VST3, 1, vec![19]).unwrap(),
+            },
+        ))
         .unwrap();
     let device = editor.project().track(track).unwrap().instrument().unwrap();
     let owner = ProcessorChainOwner::Track(track.value());
     let identity = ProcessorInstanceIdentity::new(owner, device.id().value()).unwrap();
     let beat = BeatTime::from_ratio(1, 1).unwrap();
     let Created::Clip(clip) = editor
-        .execute(Command::PlaceMidiClip {
+        .execute(Command::from(hex_project::MidiCommand::PlaceMidiClip {
             track,
             start: BeatTime::ZERO,
             length: beat,
-        })
+        }))
         .unwrap()
     else {
         panic!("clip");
     };
     editor
-        .execute(Command::AddMidiNote {
+        .execute(Command::from(hex_project::MidiCommand::AddMidiNote {
             clip,
             start: BeatTime::ZERO,
             duration,
             pitch: 60,
             channel: 2,
             velocity: 101,
-        })
+        }))
         .unwrap();
     (editor, identity)
 }
@@ -250,11 +252,13 @@ fn native_to_hosted_replacement(
     )
     .unwrap();
     let Created::Device(native) = editor
-        .execute(Command::ReplaceTrackInstrument {
-            track,
-            replacing: original,
-            state: sine,
-        })
+        .execute(Command::from(
+            hex_project::DeviceCommand::ReplaceTrackInstrument {
+                track,
+                replacing: original,
+                state: sine,
+            },
+        ))
         .unwrap()
     else {
         panic!("native instrument");
@@ -262,18 +266,18 @@ fn native_to_hosted_replacement(
     let contributor = if shared_predecessor {
         let source = editor.project().track(track).unwrap().source_id().unwrap();
         let Created::Track(contributor) = editor
-            .execute(Command::AddMidiTrack {
+            .execute(Command::from(hex_project::MidiCommand::AddMidiTrack {
                 name: "contributor".into(),
-            })
+            }))
             .unwrap()
         else {
             panic!("contributor");
         };
         editor
-            .execute(Command::BindTrackSource {
+            .execute(Command::from(hex_project::DeviceCommand::BindTrackSource {
                 track: contributor,
                 source: Some(source),
-            })
+            }))
             .unwrap();
         Some(contributor)
     } else {
@@ -281,14 +285,20 @@ fn native_to_hosted_replacement(
     };
     let previous = prepare(&editor, initial, true).unwrap();
     if let Some(contributor) = contributor {
-        editor.execute(Command::RemoveTrack(contributor)).unwrap();
+        editor
+            .execute(Command::from(hex_project::TrackCommand::RemoveTrack(
+                contributor,
+            )))
+            .unwrap();
     }
     let Created::Device(foreign) = editor
-        .execute(Command::ReplaceTrackInstrument {
-            track,
-            replacing: native,
-            state: NativeDeviceState::new(VST3, 1, vec![19]).unwrap(),
-        })
+        .execute(Command::from(
+            hex_project::DeviceCommand::ReplaceTrackInstrument {
+                track,
+                replacing: native,
+                state: NativeDeviceState::new(VST3, 1, vec![19]).unwrap(),
+            },
+        ))
         .unwrap()
     else {
         panic!("foreign instrument");
@@ -372,9 +382,9 @@ fn live_new_track_and_second_instrument_keep_the_first_gate_and_clock() {
     endpoint.render(&mut playing, &mut [[0.0; 2]; 32]).unwrap();
     let first_note = endpoint.notes[0].1;
     let Created::Track(track) = editor
-        .execute(Command::AddMidiTrack {
+        .execute(Command::from(hex_project::MidiCommand::AddMidiTrack {
             name: "second".into(),
-        })
+        }))
         .unwrap()
     else {
         panic!("second track")
@@ -387,30 +397,32 @@ fn live_new_track_and_second_instrument_keep_the_first_gate_and_clock() {
     endpoint.render(&mut empty, &mut [[0.0; 2]; 32]).unwrap();
     assert!(endpoint.notes.is_empty());
     let Created::Clip(clip) = editor
-        .execute(Command::PlaceMidiClip {
+        .execute(Command::from(hex_project::MidiCommand::PlaceMidiClip {
             track,
             start: BeatTime::ZERO,
             length: BeatTime::from_quarters(1).unwrap(),
-        })
+        }))
         .unwrap()
     else {
         panic!("clip")
     };
     editor
-        .execute(Command::AddMidiNote {
+        .execute(Command::from(hex_project::MidiCommand::AddMidiNote {
             clip,
             start: BeatTime::ZERO,
             duration: BeatTime::from_ratio(1, 128).unwrap(),
             pitch: 67,
             channel: 2,
             velocity: 100,
-        })
+        }))
         .unwrap();
     editor
-        .execute(Command::InsertInstrument {
-            track,
-            state: NativeDeviceState::new(VST3, 1, vec![19]).unwrap(),
-        })
+        .execute(Command::from(
+            hex_project::DeviceCommand::InsertInstrument {
+                track,
+                state: NativeDeviceState::new(VST3, 1, vec![19]).unwrap(),
+            },
+        ))
         .unwrap();
     let device = editor.project().track(track).unwrap().instrument().unwrap();
     let second = ProcessorInstanceIdentity::new(
@@ -512,10 +524,10 @@ fn silent_group_child_edit_keeps_a_hosted_instrument_gate_and_compensated_pcm() 
         let (mut editor, first) = fixture_with_duration(BeatTime::from_ratio(1, 50).unwrap());
         let track = editor.project().tracks()[0].id();
         let Created::Track(group) = editor
-            .execute(Command::GroupTracks {
+            .execute(Command::from(hex_project::TrackCommand::GroupTracks {
                 tracks: hex_project::TrackSelectionIds::new(&[track]).unwrap(),
                 name: "group".into(),
-            })
+            }))
             .unwrap()
         else {
             panic!("group");
@@ -545,10 +557,10 @@ fn silent_group_child_edit_keeps_a_hosted_instrument_gate_and_compensated_pcm() 
         assert!(onset.kind == On && warm[31] == [0.25; 2]);
         let onset = *onset;
         let Created::Track(empty) = editor
-            .execute(Command::InsertTrack {
+            .execute(Command::from(hex_project::TrackCommand::InsertTrack {
                 name: "empty".into(),
                 before_track: Some(track),
-            })
+            }))
             .unwrap()
         else {
             panic!("track");
@@ -560,7 +572,9 @@ fn silent_group_child_edit_keeps_a_hosted_instrument_gate_and_compensated_pcm() 
         let mut released = 0;
         for removed in [false, true] {
             if removed {
-                editor.execute(Command::RemoveTrack(empty)).unwrap();
+                editor
+                    .execute(Command::from(hex_project::TrackCommand::RemoveTrack(empty)))
+                    .unwrap();
             }
             let mut next = SessionPlayback::new(prepare(&editor, first, true).unwrap()).unwrap();
             next.try_inherit_state_from(&mut playing)
@@ -708,14 +722,16 @@ fn paused_vst3_instrument_preserves_downstream_arrangement_pcm() {
     let (mut editor, identity) = fixture();
     let track = editor.project().tracks()[0].id();
     let Created::Imported { asset, .. } = editor
-        .execute(Command::ImportPreparedAudioTrack {
-            name: "audio".into(),
-            path: "pause-marker.wav".into(),
-            source_sample_rate: 48_000,
-            source_frames: 1024,
-            playback_frames: 1024,
-            conversion_version: hex_project::IDENTITY_CONVERSION,
-        })
+        .execute(Command::from(
+            hex_project::ClipCommand::ImportPreparedAudioTrack {
+                name: "audio".into(),
+                path: "pause-marker.wav".into(),
+                source_sample_rate: 48_000,
+                source_frames: 1024,
+                playback_frames: 1024,
+                conversion_version: hex_project::IDENTITY_CONVERSION,
+            },
+        ))
         .unwrap()
     else {
         panic!("audio marker")
@@ -825,11 +841,11 @@ fn linear_foreign_export_requires_a_renderer_and_delivers_authored_notes() {
 
     let (mut editor, identity) = fixture();
     editor
-        .execute(Command::SetLoopRegion {
+        .execute(Command::from(hex_project::TrackCommand::SetLoopRegion {
             start: 0,
             end: 1024,
             enabled: true,
-        })
+        }))
         .unwrap();
     let revision = prepare(&editor, identity, true).unwrap();
     assert!(SessionPlayback::new_linear_arrangement_export(Arc::clone(&revision)).is_err());
@@ -1423,33 +1439,35 @@ fn session_held_note_project() -> (Editor, ProcessorInstanceIdentity, hex_projec
     let (mut editor, identity) = fixture();
     let track = editor.project().tracks()[0].id();
     let Created::Scene(scene) = editor
-        .execute(Command::AddScene {
+        .execute(Command::from(hex_project::ClipCommand::AddScene {
             name: "session".into(),
-        })
+        }))
         .unwrap()
     else {
         panic!("scene")
     };
     let Created::SessionClip(clip) = editor
-        .execute(Command::CreateSessionMidiClip {
-            track,
-            scene,
-            name: "notes".into(),
-            source_length: BeatTime::from_ratio(1, 32).unwrap(),
-        })
+        .execute(Command::from(
+            hex_project::ClipCommand::CreateSessionMidiClip {
+                track,
+                scene,
+                name: "notes".into(),
+                source_length: BeatTime::from_ratio(1, 32).unwrap(),
+            },
+        ))
         .unwrap()
     else {
         panic!("clip")
     };
     editor
-        .execute(Command::AddMidiNote {
+        .execute(Command::from(hex_project::MidiCommand::AddMidiNote {
             clip,
             start: BeatTime::ZERO,
             duration: BeatTime::from_ratio(1, 64).unwrap(),
             pitch: 64,
             channel: 3,
             velocity: 98,
-        })
+        }))
         .unwrap();
     (editor, identity, clip)
 }
@@ -1488,14 +1506,14 @@ fn guarded_handoff_keeps_the_session_gate_deadline_only_for_the_same_midi_source
         Err(super::super::foreign_arrangement::INCOMPATIBLE_HANDOFF)
     ));
     editor
-        .execute(Command::AddMidiNote {
+        .execute(Command::from(hex_project::MidiCommand::AddMidiNote {
             clip,
             start: BeatTime::from_ratio(1, 64).unwrap(),
             duration: BeatTime::from_ratio(1, 128).unwrap(),
             pitch: 67,
             channel: 3,
             velocity: 98,
-        })
+        }))
         .unwrap();
     let mut changed = SessionPlayback::new(prepare(&editor, identity, true).unwrap()).unwrap();
     assert!(matches!(
@@ -1648,33 +1666,35 @@ fn console_clip_replaces_arrangement_gates_and_stop_releases_its_note() {
     let (mut editor, identity) = fixture();
     let track = editor.project().tracks()[0].id();
     let Created::Scene(scene) = editor
-        .execute(Command::AddScene {
+        .execute(Command::from(hex_project::ClipCommand::AddScene {
             name: "console".into(),
-        })
+        }))
         .unwrap()
     else {
         panic!("scene")
     };
     let Created::SessionClip(clip) = editor
-        .execute(Command::CreateSessionMidiClip {
-            track,
-            scene,
-            name: "console notes".into(),
-            source_length: BeatTime::from_quarters(1).unwrap(),
-        })
+        .execute(Command::from(
+            hex_project::ClipCommand::CreateSessionMidiClip {
+                track,
+                scene,
+                name: "console notes".into(),
+                source_length: BeatTime::from_quarters(1).unwrap(),
+            },
+        ))
         .unwrap()
     else {
         panic!("clip")
     };
     editor
-        .execute(Command::AddMidiNote {
+        .execute(Command::from(hex_project::MidiCommand::AddMidiNote {
             clip,
             start: BeatTime::ZERO,
             duration: BeatTime::from_quarters(1).unwrap(),
             pitch: 64,
             channel: 3,
             velocity: 98,
-        })
+        }))
         .unwrap();
     let mut playback = SessionPlayback::new(prepare(&editor, identity, true).unwrap()).unwrap();
     let mut endpoint = NoteEndpoint::default();
@@ -1726,10 +1746,10 @@ fn console_clip_replaces_arrangement_gates_and_stop_releases_its_note() {
     );
 
     editor
-        .execute(Command::SetMidiClipGain {
+        .execute(Command::from(hex_project::MidiCommand::SetMidiClipGain {
             clip,
             gain: hex_project::ClipGain::new(-6_000).unwrap(),
-        })
+        }))
         .unwrap();
     let mut playback = SessionPlayback::new(prepare(&editor, identity, true).unwrap()).unwrap();
     assert!(matches!(
@@ -1801,24 +1821,24 @@ fn live_vst3_instrument_bypass_off_and_on_releases_notes_silences_and_resumes() 
     // Add a second note later in the clip (at 1/8 beat) to check suppression
     // while bypassed, and a third note (at 1/2 beat) to check resumption after power-on.
     editor
-        .execute(Command::AddMidiNote {
+        .execute(Command::from(hex_project::MidiCommand::AddMidiNote {
             clip,
             start: BeatTime::from_ratio(1, 8).unwrap(),
             duration: BeatTime::from_ratio(1, 16).unwrap(),
             pitch: 64,
             channel: 2,
             velocity: 96,
-        })
+        }))
         .unwrap();
     editor
-        .execute(Command::AddMidiNote {
+        .execute(Command::from(hex_project::MidiCommand::AddMidiNote {
             clip,
             start: BeatTime::from_ratio(1, 2).unwrap(),
             duration: BeatTime::from_ratio(1, 16).unwrap(),
             pitch: 67,
             channel: 2,
             velocity: 100,
-        })
+        }))
         .unwrap();
 
     let mut playing = SessionPlayback::new(prepare(&editor, identity, true).unwrap()).unwrap();
@@ -1838,7 +1858,9 @@ fn live_vst3_instrument_bypass_off_and_on_releases_notes_silences_and_resumes() 
 
     // 1. Power off the VST3 instrument while the first note is still held.
     editor
-        .execute(Command::ToggleDeviceBypass { device: instrument })
+        .execute(Command::from(
+            hex_project::DeviceCommand::ToggleDeviceBypass { device: instrument },
+        ))
         .unwrap();
     let mut bypassed = SessionPlayback::new(prepare(&editor, identity, true).unwrap()).unwrap();
     bypassed
@@ -1882,7 +1904,9 @@ fn live_vst3_instrument_bypass_off_and_on_releases_notes_silences_and_resumes() 
 
     // 2. Power the VST3 instrument back on during playback.
     editor
-        .execute(Command::ToggleDeviceBypass { device: instrument })
+        .execute(Command::from(
+            hex_project::DeviceCommand::ToggleDeviceBypass { device: instrument },
+        ))
         .unwrap();
     let mut resumed = SessionPlayback::new(prepare(&editor, identity, true).unwrap()).unwrap();
     resumed
@@ -1920,12 +1944,18 @@ fn live_vst3_instrument_bypass_off_and_on_releases_notes_silences_and_resumes() 
 
     // 3. Also verify deleting a bypassed VST3 instrument remains eligible for held_removal.
     editor
-        .execute(Command::ToggleDeviceBypass { device: instrument })
+        .execute(Command::from(
+            hex_project::DeviceCommand::ToggleDeviceBypass { device: instrument },
+        ))
         .unwrap();
     let mut bypassed_again =
         SessionPlayback::new(prepare(&editor, identity, true).unwrap()).unwrap();
     bypassed_again.inherit_state(&mut resumed).unwrap();
-    editor.execute(Command::RemoveInstrument { track }).unwrap();
+    editor
+        .execute(Command::from(
+            hex_project::DeviceCommand::RemoveInstrument { track },
+        ))
+        .unwrap();
     let after_remove = prepare(&editor, identity, true).unwrap();
     let mut removed = SessionPlayback::new(Arc::clone(&after_remove)).unwrap();
     removed.require_continuous_insert = true;
@@ -1955,14 +1985,14 @@ fn live_clip_mute_releases_held_vst3_note_and_allows_immediate_track_mute() {
     // Add a second note in the same clip so we verify selective note mute
     // leaves unaffected held notes sustaining, followed by full clip mute.
     editor
-        .execute(Command::AddMidiNote {
+        .execute(Command::from(hex_project::MidiCommand::AddMidiNote {
             clip,
             start: BeatTime::ZERO,
             duration: BeatTime::from_ratio(1, 16).unwrap(),
             pitch: 64,
             channel: 2,
             velocity: 90,
-        })
+        }))
         .unwrap();
     let mut playing = SessionPlayback::new(prepare(&editor, identity, true).unwrap()).unwrap();
     let mut endpoint = NoteEndpoint::default();
@@ -1985,11 +2015,13 @@ fn live_clip_mute_releases_held_vst3_note_and_allows_immediate_track_mute() {
 
     // 1. Mute only the first note while both notes are held on the VST3 instrument.
     editor
-        .execute(Command::SetMidiNotesActive {
-            clip,
-            notes: vec![first_note],
-            active: false,
-        })
+        .execute(Command::from(
+            hex_project::MidiCommand::SetMidiNotesActive {
+                clip,
+                notes: vec![first_note],
+                active: false,
+            },
+        ))
         .unwrap();
     let mut note_muted = SessionPlayback::new(prepare(&editor, identity, true).unwrap()).unwrap();
     note_muted
@@ -2011,10 +2043,10 @@ fn live_clip_mute_releases_held_vst3_note_and_allows_immediate_track_mute() {
 
     // 2. Mute the entire clip while the second note is still held.
     editor
-        .execute(Command::SetClipActive {
+        .execute(Command::from(hex_project::ClipCommand::SetClipActive {
             clip,
             active: false,
-        })
+        }))
         .unwrap();
     let mut clip_muted = SessionPlayback::new(prepare(&editor, identity, true).unwrap()).unwrap();
     clip_muted
@@ -2036,7 +2068,9 @@ fn live_clip_mute_releases_held_vst3_note_and_allows_immediate_track_mute() {
 
     // 3. Subsequent live track mute and unmute must install immediately without blocking.
     for _ in 0..2 {
-        editor.execute(Command::ToggleMute(track)).unwrap();
+        editor
+            .execute(Command::from(hex_project::TrackCommand::ToggleMute(track)))
+            .unwrap();
         let mut next = SessionPlayback::new(prepare(&editor, identity, true).unwrap()).unwrap();
         next.inherit_state(&mut clip_muted)
             .expect("track mute/unmute after live clip mute must install immediately");
@@ -2064,11 +2098,11 @@ fn live_held_clip_trim_updates_vst3_deadline_without_retriggering() {
     let shorter = BeatTime::from_ratio(1, 16).unwrap();
     let expected_gate = editor.project().tempo_map().beat_to_frame(shorter).unwrap();
     editor
-        .execute(Command::TrimMidiClipEdge {
+        .execute(Command::from(hex_project::MidiCommand::TrimMidiClipEdge {
             clip,
             edge: hex_project::TrimEdge::Right,
             beat: shorter,
-        })
+        }))
         .unwrap();
     let mut edited = SessionPlayback::new(prepare(&editor, identity, true).unwrap()).unwrap();
     edited
@@ -2118,10 +2152,12 @@ fn range_deactivation_releases_held_vst3_gate_and_allows_mute_and_unmute() {
     let end = frames_at(BeatTime::from_ratio(1, 1).unwrap());
     let range = hex_project::TimeRange::new(vec![track], 0, end).unwrap();
     editor
-        .execute(Command::SetTimeRangeActive {
-            range,
-            active: false,
-        })
+        .execute(Command::from(
+            hex_project::ClipCommand::SetTimeRangeActive {
+                range,
+                active: false,
+            },
+        ))
         .unwrap();
     let mut edited = SessionPlayback::new(prepare(&editor, identity, true).unwrap()).unwrap();
     edited
@@ -2141,7 +2177,9 @@ fn range_deactivation_releases_held_vst3_gate_and_allows_mute_and_unmute() {
         )]
     );
     for _ in 0..2 {
-        editor.execute(Command::ToggleMute(track)).unwrap();
+        editor
+            .execute(Command::from(hex_project::TrackCommand::ToggleMute(track)))
+            .unwrap();
         let mut next = SessionPlayback::new(prepare(&editor, identity, true).unwrap()).unwrap();
         next.inherit_state(&mut edited).unwrap();
         endpoint.render(&mut next, &mut block).unwrap();
@@ -2169,7 +2207,12 @@ fn compatible_gain_edit_keeps_the_accepted_instrument_note_until_release() {
     };
     let onset = *onset;
 
-    editor.execute(Command::Gain { track, gain: 0.5 }).unwrap();
+    editor
+        .execute(Command::from(hex_project::TrackCommand::Gain {
+            track,
+            gain: 0.5,
+        }))
+        .unwrap();
     let mut edited = SessionPlayback::new(prepare(&editor, identity, true).unwrap()).unwrap();
     edited.inherit_state(&mut playing).unwrap();
     assert_eq!(edited.performance_frame(), 2);
@@ -2206,11 +2249,11 @@ fn running_tempo_edit_keeps_the_foreign_gate_and_moves_its_deadline() {
         let (mut editor, identity) = fixture_with_duration(BeatTime::from_ratio(1, 32).unwrap());
         if looped {
             editor
-                .execute(Command::SetLoopRegion {
+                .execute(Command::from(hex_project::TrackCommand::SetLoopRegion {
                     start: 0,
                     end: 1024,
                     enabled: true,
-                })
+                }))
                 .unwrap();
         }
         let original = prepare(&editor, identity, true).unwrap();
@@ -2238,9 +2281,9 @@ fn running_tempo_edit_keeps_the_foreign_gate_and_moves_its_deadline() {
         let cut = playing.performance_frame();
 
         editor
-            .execute(Command::SetProjectTempo {
+            .execute(Command::from(hex_project::TrackCommand::SetProjectTempo {
                 tempo: hex_project::Tempo::new(tempo).unwrap(),
-            })
+            }))
             .unwrap();
         let mut changed_worker =
             SessionPlayback::new(prepare_epoch(&editor, identity, true, 2).unwrap()).unwrap();
@@ -2294,12 +2337,14 @@ fn confirmed_main_limiter_keeps_the_foreign_gate_on_the_original_worker() {
     let onset = *onset;
 
     editor
-        .execute(Command::InsertMainDevice {
-            before: None,
-            state: hex_devices::limiter::LimiterDefinition
-                .default_state()
-                .unwrap(),
-        })
+        .execute(Command::from(
+            hex_project::DeviceCommand::InsertMainDevice {
+                before: None,
+                state: hex_devices::limiter::LimiterDefinition
+                    .default_state()
+                    .unwrap(),
+            },
+        ))
         .unwrap();
     playing.set_playing_at_device_insert_cut(false);
     let mut replacement =
@@ -2352,10 +2397,12 @@ fn confirmed_hosted_main_append_keeps_the_original_instrument_gate() {
     let onset = *onset;
 
     let Created::Device(device) = editor
-        .execute(Command::InsertMainDevice {
-            before: None,
-            state: state(19).unwrap(),
-        })
+        .execute(Command::from(
+            hex_project::DeviceCommand::InsertMainDevice {
+                before: None,
+                state: state(19).unwrap(),
+            },
+        ))
         .unwrap()
     else {
         panic!("one hosted Main effect");
@@ -2418,16 +2465,16 @@ fn adding_delay_during_a_loop_keeps_the_foreign_instrument_gate_and_clock() {
     let (mut editor, identity) = fixture_with_duration(BeatTime::from_ratio(1, 128).unwrap());
     let track = editor.project().tracks()[0].id();
     editor
-        .execute(Command::AddTrack {
+        .execute(Command::from(hex_project::TrackCommand::AddTrack {
             name: "independent track".into(),
-        })
+        }))
         .unwrap();
     editor
-        .execute(Command::SetLoopRegion {
+        .execute(Command::from(hex_project::TrackCommand::SetLoopRegion {
             start: 0,
             end: 1024,
             enabled: true,
-        })
+        }))
         .unwrap();
     let original = prepare(&editor, identity, true).unwrap();
     let mut deadline = None;
@@ -2448,11 +2495,11 @@ fn adding_delay_during_a_loop_keeps_the_foreign_instrument_gate_and_clock() {
     let onset = *onset;
 
     editor
-        .execute(Command::InsertDevice {
+        .execute(Command::from(hex_project::DeviceCommand::InsertDevice {
             track,
             before: None,
             state: hex_devices::delay::DelayDefinition.default_state().unwrap(),
-        })
+        }))
         .unwrap();
     let mut edited = SessionPlayback::new(prepare(&editor, identity, true).unwrap()).unwrap();
     edited.try_inherit_state_live_from(&mut playing).unwrap();
@@ -2462,7 +2509,12 @@ fn adding_delay_during_a_loop_keeps_the_foreign_instrument_gate_and_clock() {
     endpoint.render(&mut edited, &mut [[0.0; 2]; 8]).unwrap();
     assert!(endpoint.notes.is_empty());
 
-    editor.execute(Command::Gain { track, gain: 0.5 }).unwrap();
+    editor
+        .execute(Command::from(hex_project::TrackCommand::Gain {
+            track,
+            gain: 0.5,
+        }))
+        .unwrap();
     let mut adjusted = SessionPlayback::new(prepare(&editor, identity, true).unwrap()).unwrap();
     adjusted.try_inherit_state_live_from(&mut edited).unwrap();
     let release = usize::try_from(deadline.unwrap() - 40).unwrap();
@@ -2490,21 +2542,21 @@ fn moving_a_wrapped_loop_keeps_foreign_gates_through_live_effect_edits() {
         let track = editor.project().tracks()[0].id();
         let clip = editor.project().tracks()[0].midi_clips()[0].id();
         editor
-            .execute(Command::AddMidiNote {
+            .execute(Command::from(hex_project::MidiCommand::AddMidiNote {
                 clip,
                 start: BeatTime::from_ratio(1, 32).unwrap(),
                 duration: short_note,
                 pitch: 67,
                 channel: 2,
                 velocity: 101,
-            })
+            }))
             .unwrap();
         editor
-            .execute(Command::SetLoopRegion {
+            .execute(Command::from(hex_project::TrackCommand::SetLoopRegion {
                 start: 512,
                 end: 1024,
                 enabled: true,
-            })
+            }))
             .unwrap();
         let revision = prepare(&editor, instrument, true).unwrap();
         let instrument_latency = revision.arrangement().main_latency_frames() as usize;
@@ -2538,11 +2590,11 @@ fn moving_a_wrapped_loop_keeps_foreign_gates_through_live_effect_edits() {
         assert_eq!(performance - cut, 512);
 
         editor
-            .execute(Command::SetLoopRegion {
+            .execute(Command::from(hex_project::TrackCommand::SetLoopRegion {
                 start: 0,
                 end: 512,
                 enabled: true,
-            })
+            }))
             .unwrap();
         let mut moved = SessionPlayback::new(prepare(&editor, instrument, true).unwrap()).unwrap();
         moved.try_inherit_state_live_from(&mut playing).unwrap();
@@ -2558,19 +2610,19 @@ fn moving_a_wrapped_loop_keeps_foreign_gates_through_live_effect_edits() {
         let (owner, command) = if on_main {
             (
                 ProcessorChainOwner::Main,
-                Command::InsertMainDevice {
+                Command::from(hex_project::DeviceCommand::InsertMainDevice {
                     before: None,
                     state,
-                },
+                }),
             )
         } else {
             (
                 ProcessorChainOwner::Track(track.value()),
-                Command::InsertDevice {
+                Command::from(hex_project::DeviceCommand::InsertDevice {
                     track,
                     before: None,
                     state,
-                },
+                }),
             )
         };
         let Created::Device(device) = editor.execute(command).unwrap() else {
@@ -2625,7 +2677,11 @@ fn moving_a_wrapped_loop_keeps_foreign_gates_through_live_effect_edits() {
         assert!(endpoint.notes.is_empty());
 
         if !on_main {
-            editor.execute(Command::RemoveDevice(device)).unwrap();
+            editor
+                .execute(Command::from(hex_project::DeviceCommand::RemoveDevice(
+                    device,
+                )))
+                .unwrap();
             let mut without_active_effect = prepare_effect_edit(&editor);
             assert!(matches!(
                 without_active_effect.try_inherit_state_live_from(&mut inserted),
@@ -2634,7 +2690,9 @@ fn moving_a_wrapped_loop_keeps_foreign_gates_through_live_effect_edits() {
             assert!(editor.undo());
         }
         editor
-            .execute(Command::ToggleDeviceBypass { device })
+            .execute(Command::from(
+                hex_project::DeviceCommand::ToggleDeviceBypass { device },
+            ))
             .unwrap();
         let mut bypassed = prepare_effect_edit(&editor);
         bypassed.try_inherit_state_live_from(&mut inserted).unwrap();
@@ -2647,7 +2705,11 @@ fn moving_a_wrapped_loop_keeps_foreign_gates_through_live_effect_edits() {
         let mut playing = if on_main {
             bypassed
         } else {
-            editor.execute(Command::RemoveDevice(device)).unwrap();
+            editor
+                .execute(Command::from(hex_project::DeviceCommand::RemoveDevice(
+                    device,
+                )))
+                .unwrap();
             let mut removed = prepare_effect_edit(&editor);
             removed.try_inherit_state_live_from(&mut bypassed).unwrap();
             assert_eq!(removed.performance_frame(), bypassed.performance_frame());
@@ -2706,7 +2768,9 @@ fn incompatible_edits_wait_for_the_original_note_off() {
         .unwrap();
     let delete_onset = endpoint.notes[0].1;
     editor
-        .execute(Command::RemoveMidiNote(note.unwrap()))
+        .execute(Command::from(hex_project::MidiCommand::RemoveMidiNote(
+            note.unwrap(),
+        )))
         .unwrap();
     let mut removed_note = SessionPlayback::new(prepare(&editor, identity, true).unwrap()).unwrap();
     removed_note
@@ -2728,7 +2792,11 @@ fn incompatible_edits_wait_for_the_original_note_off() {
     );
     assert!(editor.undo());
 
-    editor.execute(Command::RemoveInstrument { track }).unwrap();
+    editor
+        .execute(Command::from(
+            hex_project::DeviceCommand::RemoveInstrument { track },
+        ))
+        .unwrap();
     let mut removed = SessionPlayback::new(prepare(&editor, identity, true).unwrap()).unwrap();
     assert!(removed.inherit_state(&mut playing).is_err());
     assert_eq!(playing.performance_frame(), 2);
@@ -2747,11 +2815,11 @@ fn loop_and_transport_release_notes_with_the_identity_of_the_current_pass() {
         for stop in [false, true] {
             let (mut editor, identity) = fixture();
             editor
-                .execute(Command::SetLoopRegion {
+                .execute(Command::from(hex_project::TrackCommand::SetLoopRegion {
                     start: 0,
                     end: 11,
                     enabled: true,
-                })
+                }))
                 .unwrap();
             let revision = prepare(&editor, identity, true).unwrap();
             let mut playback = SessionPlayback::new(revision).unwrap();
@@ -2959,25 +3027,25 @@ fn timed_mixed_pages_and_foreign_instrument_keep_offsets_and_refusal() {
     }
     let (mut editor, identity) = fixture();
     let Created::Imported { asset, track, .. } = editor
-        .execute(Command::ImportAudioTrack {
+        .execute(Command::from(hex_project::ClipCommand::ImportAudioTrack {
             name: "stream".into(),
             path: "stream.wav".into(),
             sample_rate: 48_000,
             frames: 8192,
-        })
+        }))
         .unwrap()
     else {
         panic!("stream")
     };
     editor
-        .execute(Command::InsertDevice {
+        .execute(Command::from(hex_project::DeviceCommand::InsertDevice {
             track,
             before: None,
             state: crate::default_native_device_state(
                 hex_lattice_contract::DeviceTypeId::from_static("hex.utility"),
             )
             .unwrap(),
-        })
+        }))
         .unwrap();
     let key = StreamSourceKey::new(23, asset);
     let source =
@@ -3260,20 +3328,22 @@ fn selected_session_off_hosted_events_match_source_start_oracle_without_orphan_o
         let (mut editor, identity) = fixture();
         let track = editor.project().tracks()[0].id();
         let Created::Scene(scene) = editor
-            .execute(Command::AddScene {
+            .execute(Command::from(hex_project::ClipCommand::AddScene {
                 name: "session".into(),
-            })
+            }))
             .unwrap()
         else {
             panic!("scene");
         };
         editor
-            .execute(Command::CreateSessionMidiClip {
-                track,
-                scene,
-                name: "window".into(),
-                source_length: BeatTime::ONE,
-            })
+            .execute(Command::from(
+                hex_project::ClipCommand::CreateSessionMidiClip {
+                    track,
+                    scene,
+                    name: "window".into(),
+                    source_length: BeatTime::ONE,
+                },
+            ))
             .unwrap();
         let window = super::super::tests::session_note_chase::fixture(oracle).snapshot();
         let hex_project::SessionCellContentSnapshot::Midi(window) =
@@ -3524,11 +3594,11 @@ fn loop_edit_accepts_inactive_linear_range_mixed_automation_and_silent_track() {
     assert_eq!(playing.arrangement_frame(), 128);
     let behind_cursor = LoopRegion::new(0, 64, true).unwrap();
     editor
-        .execute(Command::SetLoopRegion {
+        .execute(Command::from(hex_project::TrackCommand::SetLoopRegion {
             start: behind_cursor.start(),
             end: behind_cursor.end(),
             enabled: true,
-        })
+        }))
         .unwrap();
     let mut candidate = SessionPlayback::new(prepare_automated(&editor, first, None)).unwrap();
     candidate
@@ -3542,11 +3612,11 @@ fn loop_edit_accepts_inactive_linear_range_mixed_automation_and_silent_track() {
     // bounded wrap distance from zero.
     let active_offset = LoopRegion::new(64, 512, true).unwrap();
     editor
-        .execute(Command::SetLoopRegion {
+        .execute(Command::from(hex_project::TrackCommand::SetLoopRegion {
             start: active_offset.start(),
             end: active_offset.end(),
             enabled: true,
-        })
+        }))
         .unwrap();
     let mut offset_candidate =
         SessionPlayback::new(prepare_automated(&editor, first, None)).unwrap();
@@ -3559,16 +3629,20 @@ fn loop_edit_accepts_inactive_linear_range_mixed_automation_and_silent_track() {
     // compatible first-pass loop (start == 0, cursor < end) must succeed.
     let (mut mixed_editor, automated_id) = fixture();
     let Created::Track(second_track) = mixed_editor
-        .execute(Command::AddMidiTrack { name: "pad".into() })
+        .execute(Command::from(hex_project::MidiCommand::AddMidiTrack {
+            name: "pad".into(),
+        }))
         .unwrap()
     else {
         panic!("second track");
     };
     mixed_editor
-        .execute(Command::InsertInstrument {
-            track: second_track,
-            state: NativeDeviceState::new(VST3, 1, vec![19]).unwrap(),
-        })
+        .execute(Command::from(
+            hex_project::DeviceCommand::InsertInstrument {
+                track: second_track,
+                state: NativeDeviceState::new(VST3, 1, vec![19]).unwrap(),
+            },
+        ))
         .unwrap();
     let second_device = mixed_editor
         .project()
@@ -3620,11 +3694,11 @@ fn loop_edit_accepts_inactive_linear_range_mixed_automation_and_silent_track() {
         .unwrap();
     let compatible = LoopRegion::new(0, 512, true).unwrap();
     mixed_editor
-        .execute(Command::SetLoopRegion {
+        .execute(Command::from(hex_project::TrackCommand::SetLoopRegion {
             start: compatible.start(),
             end: compatible.end(),
             enabled: true,
-        })
+        }))
         .unwrap();
     let mut mixed_next = SessionPlayback::new(prepare_automated(
         &mixed_editor,
@@ -3650,11 +3724,11 @@ fn loop_edit_accepts_inactive_linear_range_mixed_automation_and_silent_track() {
         .render_with_foreign_processors(&mut block, None, None, None, &mut endpoint)
         .unwrap();
     silent_editor
-        .execute(Command::SetLoopRegion {
+        .execute(Command::from(hex_project::TrackCommand::SetLoopRegion {
             start: 64,
             end: 512,
             enabled: true,
-        })
+        }))
         .unwrap();
     let mut silent_next =
         SessionPlayback::new(prepare(&silent_editor, silent_id, true).unwrap()).unwrap();
@@ -3668,16 +3742,20 @@ fn live_loop_edit_succeeds_with_both_vst3_and_native_mutable_instrument() {
     use hex_lattice_contract::NativeDeviceMetadata;
     let mut editor = Editor::new(Project::new(48_000).unwrap(), 16).unwrap();
     let Created::Track(vst_track) = editor
-        .execute(Command::AddMidiTrack { name: "vst".into() })
+        .execute(Command::from(hex_project::MidiCommand::AddMidiTrack {
+            name: "vst".into(),
+        }))
         .unwrap()
     else {
         panic!("vst track");
     };
     editor
-        .execute(Command::InsertInstrument {
-            track: vst_track,
-            state: NativeDeviceState::new(VST3, 1, vec![19]).unwrap(),
-        })
+        .execute(Command::from(
+            hex_project::DeviceCommand::InsertInstrument {
+                track: vst_track,
+                state: NativeDeviceState::new(VST3, 1, vec![19]).unwrap(),
+            },
+        ))
         .unwrap();
     let vst_device = editor
         .project()
@@ -3692,91 +3770,95 @@ fn live_loop_edit_succeeds_with_both_vst3_and_native_mutable_instrument() {
     .unwrap();
     let clip_length = BeatTime::from_ratio(1, 2).unwrap();
     let Created::Clip(vst_clip) = editor
-        .execute(Command::PlaceMidiClip {
+        .execute(Command::from(hex_project::MidiCommand::PlaceMidiClip {
             track: vst_track,
             start: BeatTime::ZERO,
             length: clip_length,
-        })
+        }))
         .unwrap()
     else {
         panic!("vst clip");
     };
     // 0..1_500 frames at 48 kHz / 120 BPM.
     editor
-        .execute(Command::AddMidiNote {
+        .execute(Command::from(hex_project::MidiCommand::AddMidiNote {
             clip: vst_clip,
             start: BeatTime::ZERO,
             duration: BeatTime::from_ratio(1, 16).unwrap(),
             pitch: 60,
             channel: 0,
             velocity: 100,
-        })
+        }))
         .unwrap();
 
     let Created::Track(fm_track) = editor
-        .execute(Command::AddMidiTrack { name: "fm".into() })
+        .execute(Command::from(hex_project::MidiCommand::AddMidiTrack {
+            name: "fm".into(),
+        }))
         .unwrap()
     else {
         panic!("fm track");
     };
     editor
-        .execute(Command::InsertInstrument {
-            track: fm_track,
-            state: hex_devices::fm4::device::Fm4Definition
-                .default_state()
-                .unwrap(),
-        })
+        .execute(Command::from(
+            hex_project::DeviceCommand::InsertInstrument {
+                track: fm_track,
+                state: hex_devices::fm4::device::Fm4Definition
+                    .default_state()
+                    .unwrap(),
+            },
+        ))
         .unwrap();
     let Created::Clip(fm_clip) = editor
-        .execute(Command::PlaceMidiClip {
+        .execute(Command::from(hex_project::MidiCommand::PlaceMidiClip {
             track: fm_track,
             start: BeatTime::ZERO,
             length: clip_length,
-        })
+        }))
         .unwrap()
     else {
         panic!("fm clip");
     };
     // 0..3_000 frames: held at the pass-0 cut (frame 1_000).
     editor
-        .execute(Command::AddMidiNote {
+        .execute(Command::from(hex_project::MidiCommand::AddMidiNote {
             clip: fm_clip,
             start: BeatTime::ZERO,
             duration: BeatTime::from_ratio(1, 8).unwrap(),
             pitch: 48,
             channel: 0,
             velocity: 100,
-        })
+        }))
         .unwrap();
     // 3_750..6_750 frames: held at the pass-1 cut (frame 4_500) and spans the moved loop start (6_000).
     editor
-        .execute(Command::AddMidiNote {
+        .execute(Command::from(hex_project::MidiCommand::AddMidiNote {
             clip: fm_clip,
             start: BeatTime::from_ratio(5, 32).unwrap(),
             duration: BeatTime::from_ratio(1, 8).unwrap(),
             pitch: 52,
             channel: 0,
             velocity: 100,
-        })
+        }))
         .unwrap();
     // 7_500..8_250 frames: inside the moved loop (6_000..9_000), leaving a release tail at 8_300.
     editor
-        .execute(Command::AddMidiNote {
+        .execute(Command::from(hex_project::MidiCommand::AddMidiNote {
             clip: fm_clip,
             start: BeatTime::from_ratio(5, 16).unwrap(),
             duration: BeatTime::from_ratio(1, 32).unwrap(),
             pitch: 55,
             channel: 0,
             velocity: 100,
-        })
+        }))
         .unwrap();
 
     editor
-        .execute(Command::SetLoopRegion {
+        .execute(Command::from(hex_project::TrackCommand::SetLoopRegion {
             start: 0,
             end: 3_000,
             enabled: true,
-        })
+        }))
         .unwrap();
 
     let initial = prepare(&editor, identity, true).unwrap();
@@ -3815,11 +3897,11 @@ fn live_loop_edit_succeeds_with_both_vst3_and_native_mutable_instrument() {
 
     // Move loop forward to 3_000..5_500 on pass 0.
     editor
-        .execute(Command::SetLoopRegion {
+        .execute(Command::from(hex_project::TrackCommand::SetLoopRegion {
             start: 3_000,
             end: 5_500,
             enabled: true,
-        })
+        }))
         .unwrap();
     let rev2 = prepare(&editor, identity, true).unwrap();
     let mut strict = SessionPlayback::new(Arc::clone(&rev2)).unwrap();
@@ -3901,11 +3983,11 @@ fn live_loop_edit_succeeds_with_both_vst3_and_native_mutable_instrument() {
 
     // Move loop forward again to 6_000..9_000 while on pass 1 before 6_000.
     editor
-        .execute(Command::SetLoopRegion {
+        .execute(Command::from(hex_project::TrackCommand::SetLoopRegion {
             start: 6_000,
             end: 9_000,
             enabled: true,
-        })
+        }))
         .unwrap();
     let mut moved2 = SessionPlayback::new(prepare(&editor, identity, true).unwrap()).unwrap();
     moved2
@@ -3988,11 +4070,11 @@ fn live_loop_edit_succeeds_with_both_vst3_and_native_mutable_instrument() {
 
     // Disabling the loop during a release tail must also succeed and play linearly past 9_000.
     editor
-        .execute(Command::SetLoopRegion {
+        .execute(Command::from(hex_project::TrackCommand::SetLoopRegion {
             start: 6_000,
             end: 9_000,
             enabled: false,
-        })
+        }))
         .unwrap();
     let mut disabled = SessionPlayback::new(prepare(&editor, identity, true).unwrap()).unwrap();
     disabled
@@ -4008,17 +4090,17 @@ fn live_loop_edit_succeeds_with_both_vst3_and_native_mutable_instrument() {
 fn confirmed_track_and_return_latency_inserts_keep_playing_vst3_instrument_gates() {
     let (mut editor, identity) = fixture();
     let Created::Track(audio_track) = editor
-        .execute(Command::AddTrack {
+        .execute(Command::from(hex_project::TrackCommand::AddTrack {
             name: "audio".into(),
-        })
+        }))
         .unwrap()
     else {
         panic!("audio track");
     };
     let Created::ReturnTrack(return_track) = editor
-        .execute(Command::AddReturnTrack {
+        .execute(Command::from(hex_project::TrackCommand::AddReturnTrack {
             name: "return".into(),
-        })
+        }))
         .unwrap()
     else {
         panic!("return track");
@@ -4029,21 +4111,21 @@ fn confirmed_track_and_return_latency_inserts_keep_playing_vst3_instrument_gates
         crate::default_native_device_state(DeviceTypeId::from_static("hex.limiter")).unwrap();
 
     for target in [
-        Command::InsertDevice {
+        Command::from(hex_project::DeviceCommand::InsertDevice {
             track: audio_track,
             before: None,
             state: limiter.clone(),
-        },
-        Command::InsertDevice {
+        }),
+        Command::from(hex_project::DeviceCommand::InsertDevice {
             track: instrument_track,
             before: None,
             state: limiter.clone(),
-        },
-        Command::InsertReturnDevice {
+        }),
+        Command::from(hex_project::DeviceCommand::InsertReturnDevice {
             return_track,
             before: None,
             state: limiter.clone(),
-        },
+        }),
     ] {
         let mut branch = Editor::new(editor.project().clone(), 16).unwrap();
         branch.execute(target).unwrap();
@@ -4092,9 +4174,9 @@ fn live_vst3_instrument_insert_on_existing_midi_track_and_native_synth_replaceme
     for with_native_synth in [false, true] {
         let mut editor = Editor::new(Project::new(48_000).unwrap(), 16).unwrap();
         let Created::Track(track) = editor
-            .execute(Command::AddMidiTrack {
+            .execute(Command::from(hex_project::MidiCommand::AddMidiTrack {
                 name: "midi".into(),
-            })
+            }))
             .unwrap()
         else {
             panic!("midi track");
@@ -4104,33 +4186,33 @@ fn live_vst3_instrument_insert_on_existing_midi_track_and_native_synth_replaceme
                 .default_state()
                 .unwrap();
             editor
-                .execute(Command::LoadInstrument {
+                .execute(Command::from(hex_project::DeviceCommand::LoadInstrument {
                     track,
                     replacing: None,
                     state: fm4,
                     device_name: "fm4".into(),
-                })
+                }))
                 .unwrap();
         }
         let Created::Clip(clip) = editor
-            .execute(Command::PlaceMidiClip {
+            .execute(Command::from(hex_project::MidiCommand::PlaceMidiClip {
                 track,
                 start: BeatTime::ZERO,
                 length: BeatTime::from_quarters(2).unwrap(),
-            })
+            }))
             .unwrap()
         else {
             panic!("clip");
         };
         editor
-            .execute(Command::AddMidiNote {
+            .execute(Command::from(hex_project::MidiCommand::AddMidiNote {
                 clip,
                 pitch: 60,
                 start: BeatTime::ZERO,
                 duration: BeatTime::from_quarters(1).unwrap(),
                 velocity: 100,
                 channel: 0,
-            })
+            }))
             .unwrap();
 
         let previous = Arc::new(
@@ -4149,12 +4231,12 @@ fn live_vst3_instrument_insert_on_existing_midi_track_and_native_synth_replaceme
             .instrument()
             .map(|i| i.id());
         editor
-            .execute(Command::LoadInstrument {
+            .execute(Command::from(hex_project::DeviceCommand::LoadInstrument {
                 track,
                 replacing,
                 state: NativeDeviceState::new(VST3, 1, vec![19]).unwrap(),
                 device_name: "synth".into(),
-            })
+            }))
             .unwrap();
         let foreign = editor
             .project()
@@ -4252,18 +4334,20 @@ fn live_and_paused_vst3_instrument_removal_and_native_replacement_retire_worker_
         .unwrap()
         .id();
     let Created::Track(track1) = editor
-        .execute(Command::AddMidiTrack {
+        .execute(Command::from(hex_project::MidiCommand::AddMidiTrack {
             name: "second".into(),
-        })
+        }))
         .unwrap()
     else {
         panic!("second track");
     };
     editor
-        .execute(Command::InsertInstrument {
-            track: track1,
-            state: NativeDeviceState::new(VST3, 1, vec![19]).unwrap(),
-        })
+        .execute(Command::from(
+            hex_project::DeviceCommand::InsertInstrument {
+                track: track1,
+                state: NativeDeviceState::new(VST3, 1, vec![19]).unwrap(),
+            },
+        ))
         .unwrap();
     let inst1 = editor
         .project()
@@ -4276,38 +4360,40 @@ fn live_and_paused_vst3_instrument_removal_and_native_replacement_retire_worker_
         ProcessorInstanceIdentity::new(ProcessorChainOwner::Track(track1.value()), inst1.value())
             .unwrap();
     let Created::Clip(clip1) = editor
-        .execute(Command::PlaceMidiClip {
+        .execute(Command::from(hex_project::MidiCommand::PlaceMidiClip {
             track: track1,
             start: BeatTime::ZERO,
             length: BeatTime::from_ratio(1, 1).unwrap(),
-        })
+        }))
         .unwrap()
     else {
         panic!("second clip");
     };
     editor
-        .execute(Command::AddMidiNote {
+        .execute(Command::from(hex_project::MidiCommand::AddMidiNote {
             clip: clip1,
             start: BeatTime::ZERO,
             duration: BeatTime::from_ratio(1, 1).unwrap(),
             pitch: 64,
             channel: 0,
             velocity: 90,
-        })
+        }))
         .unwrap();
     let Created::Track(track2) = editor
-        .execute(Command::AddTrack { name: "fx".into() })
+        .execute(Command::from(hex_project::TrackCommand::AddTrack {
+            name: "fx".into(),
+        }))
         .unwrap()
     else {
         panic!("audio track");
     };
     let delay = crate::default_native_device_state(DeviceTypeId::from_static("hex.delay")).unwrap();
     editor
-        .execute(Command::InsertDevice {
+        .execute(Command::from(hex_project::DeviceCommand::InsertDevice {
             track: track2,
             before: None,
             state: delay,
-        })
+        }))
         .unwrap();
 
     let before = prepare_instruments(&editor, first_id, Some(second_id), true, 1).unwrap();
@@ -4321,7 +4407,9 @@ fn live_and_paused_vst3_instrument_removal_and_native_replacement_retire_worker_
     // Candidate A: Remove target VST3 instrument.
     let mut removed_editor = Editor::new(editor.project().clone(), 16).unwrap();
     removed_editor
-        .execute(Command::RemoveInstrument { track: track0 })
+        .execute(Command::from(
+            hex_project::DeviceCommand::RemoveInstrument { track: track0 },
+        ))
         .unwrap();
     let removed_rev = prepare_instruments(&removed_editor, second_id, None, true, 1).unwrap();
 
@@ -4333,11 +4421,13 @@ fn live_and_paused_vst3_instrument_removal_and_native_replacement_retire_worker_
     )
     .unwrap();
     replaced_editor
-        .execute(Command::ReplaceTrackInstrument {
-            track: track0,
-            replacing: inst0,
-            state: sine,
-        })
+        .execute(Command::from(
+            hex_project::DeviceCommand::ReplaceTrackInstrument {
+                track: track0,
+                replacing: inst0,
+                state: sine,
+            },
+        ))
         .unwrap();
     let replaced_rev = prepare_instruments(&replaced_editor, second_id, None, true, 1).unwrap();
 
@@ -4408,11 +4498,11 @@ fn upstream_effect_insert_before_vst3_effect_with_vst3_instrument_succeeds_playi
     let (mut editor, inst_id) = fixture();
     let track = editor.project().tracks()[0].id();
     let Created::Device(vst_fx) = editor
-        .execute(Command::InsertDevice {
+        .execute(Command::from(hex_project::DeviceCommand::InsertDevice {
             track,
             before: None,
             state: NativeDeviceState::new(VST3, 1, vec![19]).unwrap(),
-        })
+        }))
         .unwrap()
     else {
         panic!("vst3 effect");
@@ -4527,11 +4617,11 @@ fn upstream_effect_insert_before_vst3_effect_with_vst3_instrument_succeeds_playi
     let mut after_editor = Editor::new(editor.project().clone(), 16).unwrap();
     let eq = crate::default_native_device_state(DeviceTypeId::from_static("hex.eq")).unwrap();
     after_editor
-        .execute(Command::InsertDevice {
+        .execute(Command::from(hex_project::DeviceCommand::InsertDevice {
             track,
             before: Some(vst_fx),
             state: eq,
-        })
+        }))
         .unwrap();
 
     // Subcase 1: Zero-latency VST3 effect (non-relocating confirmed cut while playing).
@@ -4600,21 +4690,21 @@ fn live_and_paused_vst3_instrument_remove_and_undo_with_active_downstream_vst3_e
     let (mut editor, inst_id) = fixture();
     let track = editor.project().tracks()[0].id();
     let Created::Device(room_fx) = editor
-        .execute(Command::InsertDevice {
+        .execute(Command::from(hex_project::DeviceCommand::InsertDevice {
             track,
             before: None,
             state: NativeDeviceState::new(VST3, 1, vec![19]).unwrap(),
-        })
+        }))
         .unwrap()
     else {
         panic!("vst3 room");
     };
     let Created::Device(delay_fx) = editor
-        .execute(Command::InsertDevice {
+        .execute(Command::from(hex_project::DeviceCommand::InsertDevice {
             track,
             before: None,
             state: NativeDeviceState::new(VST3, 1, vec![19]).unwrap(),
-        })
+        }))
         .unwrap()
     else {
         panic!("vst3 delay");
@@ -4732,7 +4822,11 @@ fn live_and_paused_vst3_instrument_remove_and_undo_with_active_downstream_vst3_e
     };
 
     let with_inst = editor.project().clone();
-    editor.execute(Command::RemoveInstrument { track }).unwrap();
+    editor
+        .execute(Command::from(
+            hex_project::DeviceCommand::RemoveInstrument { track },
+        ))
+        .unwrap();
     let without_inst = editor.project().clone();
 
     let rev_initial = prepare_chain(&with_inst, 1, 1);

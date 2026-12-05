@@ -5,81 +5,87 @@ use std::sync::atomic::AtomicBool;
 fn fixture() -> (Project, hex_project::AssetId) {
     let mut editor = Editor::new(Project::new(48000).unwrap(), 8).unwrap();
     let Created::Asset(asset) = editor
-        .execute(Command::ImportDeviceAsset {
-            path: "original.wav".into(),
-            sample_rate: 24000,
-            frames: 4,
-        })
+        .execute(Command::from(
+            hex_project::DeviceCommand::ImportDeviceAsset {
+                path: "original.wav".into(),
+                sample_rate: 24000,
+                frames: 4,
+            },
+        ))
         .unwrap()
     else {
         panic!("asset")
     };
     let Created::Track(track) = editor
-        .execute(Command::AddMidiTrack {
+        .execute(Command::from(hex_project::MidiCommand::AddMidiTrack {
             name: "sampler".into(),
-        })
+        }))
         .unwrap()
     else {
         panic!("track")
     };
     let Created::Clip(clip) = editor
-        .execute(Command::PlaceMidiClip {
+        .execute(Command::from(hex_project::MidiCommand::PlaceMidiClip {
             track,
             start: BeatTime::ZERO,
             length: BeatTime::ONE,
-        })
+        }))
         .unwrap()
     else {
         panic!("clip")
     };
     editor
-        .execute(Command::AddMidiNote {
+        .execute(Command::from(hex_project::MidiCommand::AddMidiNote {
             clip,
             start: BeatTime::ZERO,
             duration: BeatTime::ONE,
             pitch: 60,
             channel: 0,
             velocity: 127,
-        })
+        }))
         .unwrap();
     let native =
         hex_engine::native_device_resources::current_sampler_fixture::one_shot_state(4, asset)
             .unwrap();
     editor
-        .execute(Command::InsertInstrument {
-            track,
-            state: native,
-        })
+        .execute(Command::from(
+            hex_project::DeviceCommand::InsertInstrument {
+                track,
+                state: native,
+            },
+        ))
         .unwrap();
     // Retain canonical identities in the closed CURRENT Console inventory too.
     let Created::Scene(scene) = editor
-        .execute(Command::AddScene {
+        .execute(Command::from(hex_project::ClipCommand::AddScene {
             name: "console".into(),
-        })
+        }))
         .unwrap()
     else {
         panic!("scene")
     };
     let Created::SessionClip(session_clip) = editor
-        .execute(Command::CreateSessionMidiClip {
-            track,
-            scene,
-            name: "source".into(),
-            source_length: BeatTime::ONE,
-        })
+        .execute(Command::from(
+            hex_project::ClipCommand::CreateSessionMidiClip {
+                track,
+                scene,
+                name: "source".into(),
+                source_length: BeatTime::ONE,
+            },
+        ))
         .unwrap()
     else {
         panic!("session clip")
     };
     editor
-        .execute(Command::AddMidiNote {
+        .execute(Command::from(hex_project::MidiCommand::AddMidiNote {
             clip: session_clip,
             start: BeatTime::ZERO,
             duration: BeatTime::ONE,
             pitch: 60,
             channel: 0,
             velocity: 127,
-        })
+        }))
         .unwrap();
     (editor.project().clone(), asset)
 }
@@ -440,12 +446,15 @@ fn reversed_finite_sampler_repeats_keep_exact_callback_gates_without_allocation(
     let track = e.project().tracks()[0].id();
     let clip = e.project().track(track).unwrap().midi_clips()[0].id();
     let note = e.project().midi_clip(clip).unwrap().notes()[0].id();
-    e.execute(Command::RemoveMidiNote(note)).unwrap();
+    e.execute(Command::from(hex_project::MidiCommand::RemoveMidiNote(
+        note,
+    )))
+    .unwrap();
     let beat = |frame| e.project().tempo_map().frame_to_beat(frame).unwrap();
     let period = beat(24);
     let duration = beat(6);
     let length = beat(60);
-    e.execute(Command::SetMidiClipSource {
+    e.execute(Command::from(hex_project::MidiCommand::SetMidiClipSource {
         clip,
         source_length: period,
         source_start: BeatTime::ZERO,
@@ -453,18 +462,21 @@ fn reversed_finite_sampler_repeats_keep_exact_callback_gates_without_allocation(
         loop_end: period,
         looping: true,
         length,
-    })
+    }))
     .unwrap();
-    e.execute(Command::AddMidiNote {
+    e.execute(Command::from(hex_project::MidiCommand::AddMidiNote {
         clip,
         start: duration,
         duration,
         pitch: 60,
         channel: 3,
         velocity: 127,
-    })
+    }))
     .unwrap();
-    e.execute(Command::ReverseClips(vec![clip])).unwrap();
+    e.execute(Command::from(hex_project::ClipCommand::ReverseClips(vec![
+        clip,
+    ])))
+    .unwrap();
     let project = e.project();
     let onsets = hex_engine::midi_compile::midi_events(project)
         .unwrap()

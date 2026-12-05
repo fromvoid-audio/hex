@@ -10,20 +10,22 @@ fn group_edges_anchor_each_opposite_edge_and_commit_once_after_release(cx: &mut 
         let (mut visual, editor, _environment, clip) = fixture(cx);
         editor.update(&mut visual, |view, _| {
             assert!(
-                view.enqueue(Request::Edit(Command::AddMidiNotes {
-                    clip,
-                    notes: [(60, 1, 2), (64, 2, 1)]
-                        .into_iter()
-                        .map(|(pitch, start, halves)| MidiNoteInsert {
-                            active: true,
-                            start: BeatTime::from_quarters(start).unwrap(),
-                            duration: BeatTime::from_raw(BeatTime::ONE.raw() * halves / 2),
-                            pitch,
-                            channel: 2,
-                            velocity: 93,
-                        })
-                        .collect()
-                }))
+                view.enqueue(Request::Edit(Command::from(
+                    hex_project::MidiCommand::AddMidiNotes {
+                        clip,
+                        notes: [(60, 1, 2), (64, 2, 1)]
+                            .into_iter()
+                            .map(|(pitch, start, halves)| MidiNoteInsert {
+                                active: true,
+                                start: BeatTime::from_quarters(start).unwrap(),
+                                duration: BeatTime::from_raw(BeatTime::ONE.raw() * halves / 2),
+                                pitch,
+                                channel: 2,
+                                velocity: 93,
+                            })
+                            .collect()
+                    }
+                )))
             );
         });
         pump(&editor, &mut visual);
@@ -115,14 +117,16 @@ fn explicitly_selected_tiny_note_edges_resize_with_matching_hover_and_stable_id(
     for leading in [true, false] {
         let (mut visual, editor, _environment, clip) = fixture(cx);
         editor.update(&mut visual, |v, _| {
-            assert!(v.enqueue(Request::Edit(Command::AddMidiNote {
-                clip,
-                start: BeatTime::ONE,
-                duration: BeatTime::from_raw(BeatTime::ONE.raw() / 64),
-                pitch: 60,
-                channel: 3,
-                velocity: 55,
-            })))
+            assert!(v.enqueue(Request::Edit(Command::from(
+                hex_project::MidiCommand::AddMidiNote {
+                    clip,
+                    start: BeatTime::ONE,
+                    duration: BeatTime::from_raw(BeatTime::ONE.raw() / 64),
+                    pitch: 60,
+                    channel: 3,
+                    velocity: 55,
+                }
+            ))))
         });
         pump(&editor, &mut visual);
         editor.update(&mut visual, |v, cx| {
@@ -229,20 +233,22 @@ fn group_leading_resize_paints_and_commits_the_same_destructive_prefix(cx: &mut 
     let (mut visual, editor, _environment, clip) = fixture(cx);
     editor.update(&mut visual, |v, _| {
         assert!(
-            v.enqueue(Request::Edit(Command::AddMidiNotes {
-                clip,
-                notes: [(0, 60), (1, 60), (2, 64)]
-                    .into_iter()
-                    .map(|(start, pitch)| MidiNoteInsert {
-                        active: true,
-                        start: BeatTime::from_quarters(start).unwrap(),
-                        duration: BeatTime::ONE,
-                        pitch,
-                        channel: 0,
-                        velocity: 90,
-                    })
-                    .collect()
-            }))
+            v.enqueue(Request::Edit(Command::from(
+                hex_project::MidiCommand::AddMidiNotes {
+                    clip,
+                    notes: [(0, 60), (1, 60), (2, 64)]
+                        .into_iter()
+                        .map(|(start, pitch)| MidiNoteInsert {
+                            active: true,
+                            start: BeatTime::from_quarters(start).unwrap(),
+                            duration: BeatTime::ONE,
+                            pitch,
+                            channel: 0,
+                            velocity: 90,
+                        })
+                        .collect()
+                }
+            )))
         )
     });
     pump(&editor, &mut visual);
@@ -321,20 +327,22 @@ fn single_and_group_trailing_resize_grow_source_length_and_undo_atomically(
         let beat = BeatTime::ONE.raw();
         editor.update(&mut visual, |v, _| {
             assert!(
-                v.enqueue(Request::Edit(Command::AddMidiNotes {
-                    clip,
-                    notes: [(60, 1, 2), (64, 2, 2)]
-                        .into_iter()
-                        .map(|(pitch, start, duration)| MidiNoteInsert {
-                            active: true,
-                            start: BeatTime::from_quarters(start).unwrap(),
-                            duration: BeatTime::from_quarters(duration).unwrap(),
-                            pitch,
-                            channel: 2,
-                            velocity: 93,
-                        })
-                        .collect(),
-                }))
+                v.enqueue(Request::Edit(Command::from(
+                    hex_project::MidiCommand::AddMidiNotes {
+                        clip,
+                        notes: [(60, 1, 2), (64, 2, 2)]
+                            .into_iter()
+                            .map(|(pitch, start, duration)| MidiNoteInsert {
+                                active: true,
+                                start: BeatTime::from_quarters(start).unwrap(),
+                                duration: BeatTime::from_quarters(duration).unwrap(),
+                                pitch,
+                                channel: 2,
+                                velocity: 93,
+                            })
+                            .collect(),
+                    }
+                )))
             );
         });
         pump(&editor, &mut visual);

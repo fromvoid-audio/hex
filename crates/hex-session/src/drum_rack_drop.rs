@@ -102,10 +102,10 @@ impl Session {
                     return Err(ResourcePreparationError::Cancelled.into());
                 }
                 let (_, (prepared, resources)) = self.execute_prepared_device_state_drop(
-                    Command::ReplaceDeviceState {
+                    Command::from(hex_project::DeviceCommand::ReplaceDeviceState {
                         device: request.device,
                         state: next_state,
-                    },
+                    }),
                     cancel,
                     previous,
                 )?;

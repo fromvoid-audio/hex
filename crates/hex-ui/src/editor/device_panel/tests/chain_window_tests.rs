@@ -23,9 +23,11 @@ fn exercise(cx: &mut TestAppContext, is_return: bool) {
     let mut return_id = None;
     if is_return {
         service
-            .submit(Request::Edit(Command::AddReturnTrack {
-                name: "rail".into(),
-            }))
+            .submit(Request::Edit(Command::from(
+                hex_project::TrackCommand::AddReturnTrack {
+                    name: "rail".into(),
+                },
+            )))
             .unwrap();
         let event = receive_service_event(&service);
         let Some(Created::ReturnTrack(id)) = event.created else {
@@ -39,11 +41,13 @@ fn exercise(cx: &mut TestAppContext, is_return: bool) {
         )
         .unwrap();
         let request = if let Some(return_track) = return_id {
-            Request::Edit(Command::InsertReturnDevice {
-                return_track,
-                before: None,
-                state: device_state,
-            })
+            Request::Edit(Command::from(
+                hex_project::DeviceCommand::InsertReturnDevice {
+                    return_track,
+                    before: None,
+                    state: device_state,
+                },
+            ))
         } else {
             Request::AddNativeDevice {
                 track,
@@ -366,7 +370,9 @@ fn exercise(cx: &mut TestAppContext, is_return: bool) {
         }
     });
     editor.update(cx, |view, _| {
-        assert!(view.enqueue(Request::Edit(Command::RemoveDevice(first))));
+        assert!(view.enqueue(Request::Edit(Command::from(
+            hex_project::DeviceCommand::RemoveDevice(first)
+        ))));
     });
     pump_until(&editor, cx, |view| {
         view.worker_requests_pending == 0
@@ -468,10 +474,12 @@ fn return_chain_type_change_retires_old_identity_and_metadata(cx: &mut TestAppCo
     let type_id = hex_lattice_contract::DeviceTypeId::from_static("hex.saturator");
     let replacement = hex_engine::default_native_device_state(type_id).unwrap();
     editor.update(cx, |view, _| {
-        assert!(view.enqueue(Request::Edit(Command::ReplaceDeviceState {
-            device,
-            state: replacement
-        })))
+        assert!(view.enqueue(Request::Edit(Command::from(
+            hex_project::DeviceCommand::ReplaceDeviceState {
+                device,
+                state: replacement
+            }
+        ))))
     });
     pump_until(&editor, cx, |view| {
         view.worker_requests_pending == 0

@@ -14,18 +14,18 @@ fn fixture() -> Editor {
         .map(|t| t.id())
         .collect::<Vec<_>>();
     let Created::Track(group) = e
-        .execute(Command::GroupTracks {
+        .execute(Command::from(hex_project::TrackCommand::GroupTracks {
             tracks: TrackSelectionIds::new(&tracks[..2]).unwrap(),
             name: "submix".into(),
-        })
+        }))
         .unwrap()
     else {
         panic!("group")
     };
-    e.execute(Command::GroupTracks {
+    e.execute(Command::from(hex_project::TrackCommand::GroupTracks {
         tracks: TrackSelectionIds::new(&[group]).unwrap(),
         name: "outer".into(),
-    })
+    }))
     .unwrap();
     e
 }

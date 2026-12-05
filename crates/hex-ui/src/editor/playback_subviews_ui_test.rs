@@ -71,12 +71,12 @@ fn three_track_audio_project() -> (Project, [TrackId; 3], hex_project::ClipId) {
     let mut first_clip = None;
     for index in 0..3 {
         let Created::Imported { track, clip, .. } = model
-            .execute(Command::ImportAudioTrack {
+            .execute(Command::from(hex_project::ClipCommand::ImportAudioTrack {
                 name: format!("track {index}"),
                 path: format!("missing-{index}.wav").into(),
                 sample_rate: 48_000,
                 frames: 48_000,
-            })
+            }))
             .unwrap()
         else {
             panic!("imported audio track");
@@ -99,20 +99,20 @@ fn three_track_midi_project() -> (Project, [TrackId; 3], hex_project::ClipId) {
     let mut first_clip = None;
     for index in 0..3 {
         let Created::Track(track) = model
-            .execute(Command::AddTrack {
+            .execute(Command::from(hex_project::TrackCommand::AddTrack {
                 name: format!("track {index}"),
-            })
+            }))
             .unwrap()
         else {
             panic!("track created");
         };
         if index == 0 {
             let Created::Clip(clip) = model
-                .execute(Command::PlaceMidiClip {
+                .execute(Command::from(hex_project::MidiCommand::PlaceMidiClip {
                     track,
                     start: BeatTime::ZERO,
                     length: BeatTime::from_quarters(8).unwrap(),
-                })
+                }))
                 .unwrap()
             else {
                 panic!("midi clip created");
@@ -902,20 +902,20 @@ fn hovered_device_meter_and_eq8_spectrum_do_not_rerender_editor_view(cx: &mut Te
     cx.update(crate::editor::bind_editor_keys);
     let mut model = Editor::new(Project::new(48_000).unwrap(), 16).unwrap();
     let Created::Track(track) = model
-        .execute(Command::AddTrack {
+        .execute(Command::from(hex_project::TrackCommand::AddTrack {
             name: "eq track".into(),
-        })
+        }))
         .unwrap()
     else {
         panic!("track created");
     };
     let eq8_state = hex_engine::default_native_device_state(hex_devices::eq8::EQ8_TYPE_ID).unwrap();
     let Created::Device(device_id) = model
-        .execute(Command::InsertDevice {
+        .execute(Command::from(hex_project::DeviceCommand::InsertDevice {
             track,
             before: None,
             state: eq8_state,
-        })
+        }))
         .unwrap()
     else {
         panic!("eq8 device created");
@@ -1107,12 +1107,14 @@ fn hosted_eq_node_drag_spacebar_holds_position_and_toggles_play(cx: &mut TestApp
         .unwrap();
     let encoded_eq = eq_state.encode().unwrap();
     editor.update(cx, |view, _| {
-        assert!(view.enqueue(Request::Edit(Command::InsertTrackWithDevice {
-            name: "hosted eq".into(),
-            before_track: None,
-            slot: hex_project::TrackDeviceSlot::Effect,
-            state: encoded_eq.clone(),
-        })));
+        assert!(view.enqueue(Request::Edit(Command::from(
+            hex_project::TrackCommand::InsertTrackWithDevice {
+                name: "hosted eq".into(),
+                before_track: None,
+                slot: hex_project::TrackDeviceSlot::Effect,
+                state: encoded_eq.clone(),
+            }
+        ))));
     });
     pump_until(&editor, cx, &|view| {
         settled(view)
@@ -1395,12 +1397,14 @@ fn hosted_eq8_drag_and_orphaned_focus_spacebar_behavior(cx: &mut TestAppContext)
     }
     let eq8_state = hex_engine::default_native_device_state(hex_devices::eq8::EQ8_TYPE_ID).unwrap();
     editor.update(cx, |view, _| {
-        assert!(view.enqueue(Request::Edit(Command::InsertTrackWithDevice {
-            name: "hosted eq8".into(),
-            before_track: None,
-            slot: hex_project::TrackDeviceSlot::Effect,
-            state: eq8_state,
-        })));
+        assert!(view.enqueue(Request::Edit(Command::from(
+            hex_project::TrackCommand::InsertTrackWithDevice {
+                name: "hosted eq8".into(),
+                before_track: None,
+                slot: hex_project::TrackDeviceSlot::Effect,
+                state: eq8_state,
+            }
+        ))));
     });
     let deadline = crate::test_wait::hang_deadline();
     loop {
@@ -1689,20 +1693,20 @@ fn unhovered_device_meters_tick_isolated_and_survive_transient_handoff_without_r
     cx.update(crate::editor::bind_editor_keys);
     let mut model = Editor::new(Project::new(48_000).unwrap(), 16).unwrap();
     let Created::Track(track) = model
-        .execute(Command::AddTrack {
+        .execute(Command::from(hex_project::TrackCommand::AddTrack {
             name: "meter track".into(),
-        })
+        }))
         .unwrap()
     else {
         panic!("track created");
     };
     let eq8_state = hex_engine::default_native_device_state(hex_devices::eq8::EQ8_TYPE_ID).unwrap();
     let Created::Device(device_id) = model
-        .execute(Command::InsertDevice {
+        .execute(Command::from(hex_project::DeviceCommand::InsertDevice {
             track,
             before: None,
             state: eq8_state,
-        })
+        }))
         .unwrap()
     else {
         panic!("eq8 device created");
@@ -1992,38 +1996,40 @@ fn compressor_display_updates_live_across_modes_without_parameter_edits_or_edito
 
     let mut model = Editor::new(Project::new(48_000).unwrap(), 16).unwrap();
     let Created::Track(track) = model
-        .execute(Command::AddTrack {
+        .execute(Command::from(hex_project::TrackCommand::AddTrack {
             name: "compressor".into(),
-        })
+        }))
         .unwrap()
     else {
         panic!("track created");
     };
     let Created::Clip(clip) = model
-        .execute(Command::PlaceMidiClip {
+        .execute(Command::from(hex_project::MidiCommand::PlaceMidiClip {
             track,
             start: BeatTime::ZERO,
             length: BeatTime::from_quarters(8).unwrap(),
-        })
+        }))
         .unwrap()
     else {
         panic!("midi clip created");
     };
     model
-        .execute(Command::InsertInstrument {
-            track,
-            state: hex_project::default_instrument_state().expect("default instrument"),
-        })
+        .execute(Command::from(
+            hex_project::DeviceCommand::InsertInstrument {
+                track,
+                state: hex_project::default_instrument_state().expect("default instrument"),
+            },
+        ))
         .unwrap();
     model
-        .execute(Command::AddMidiNote {
+        .execute(Command::from(hex_project::MidiCommand::AddMidiNote {
             clip,
             start: BeatTime::ZERO,
             duration: BeatTime::from_quarters(8).unwrap(),
             pitch: 60,
             velocity: 127,
             channel: 0,
-        })
+        }))
         .unwrap();
     let compressor_state = hex_engine::default_native_device_state(
         hex_lattice_contract::DeviceTypeId::from_static("hex.compressor"),
@@ -2036,11 +2042,11 @@ fn compressor_display_updates_live_across_modes_without_parameter_edits_or_edito
     )
     .expect("lower threshold so real audio produces gain reduction");
     let Created::Device(device_id) = model
-        .execute(Command::InsertDevice {
+        .execute(Command::from(hex_project::DeviceCommand::InsertDevice {
             track,
             before: None,
             state: compressor_state,
-        })
+        }))
         .unwrap()
     else {
         panic!("compressor device created");

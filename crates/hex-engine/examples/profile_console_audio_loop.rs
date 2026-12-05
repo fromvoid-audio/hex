@@ -16,43 +16,50 @@ fn main() -> Result<(), Box<dyn Error>> {
             continue;
         }
         let mut e = Editor::new(Project::new(48000)?, 8)?;
-        let Created::Asset(asset) = e.execute(Command::AddAsset {
-            path: "memory/loop.wav".into(),
-            sample_rate: 48000,
-            frames: 262144,
-        })?
+        let Created::Asset(asset) =
+            e.execute(Command::from(hex_project::ClipCommand::AddAsset {
+                path: "memory/loop.wav".into(),
+                sample_rate: 48000,
+                frames: 262144,
+            }))?
         else {
             return Err("asset".into());
         };
-        let Created::Scene(scene) = e.execute(Command::AddScene {
-            name: "scene".into(),
-        })?
+        let Created::Scene(scene) =
+            e.execute(Command::from(hex_project::ClipCommand::AddScene {
+                name: "scene".into(),
+            }))?
         else {
             return Err("scene".into());
         };
         for i in 0..TRACKS {
-            let Created::Track(track) = e.execute(Command::AddTrack {
-                name: format!("audio {i}"),
-            })?
+            let Created::Track(track) =
+                e.execute(Command::from(hex_project::TrackCommand::AddTrack {
+                    name: format!("audio {i}"),
+                }))?
             else {
                 return Err("track".into());
             };
-            let Created::SessionClip(clip) = e.execute(Command::CreateSessionAudioClip {
-                track,
-                scene,
-                name: "cell".into(),
-                asset,
-                source_start: 0,
-                source_end: 262144,
-            })?
+            let Created::SessionClip(clip) = e.execute(Command::from(
+                hex_project::ClipCommand::CreateSessionAudioClip {
+                    track,
+                    scene,
+                    name: "cell".into(),
+                    asset,
+                    source_start: 0,
+                    source_end: 262144,
+                },
+            ))?
             else {
                 return Err("clip".into());
             };
             if let Some(n) = length {
-                e.execute(Command::SetSessionAudioClipLoop {
-                    clip,
-                    loop_range: Some(SessionAudioLoop::new(0, n)?),
-                })?;
+                e.execute(Command::from(
+                    hex_project::ClipCommand::SetSessionAudioClipLoop {
+                        clip,
+                        loop_range: Some(SessionAudioLoop::new(0, n)?),
+                    },
+                ))?;
             }
         }
         let media = BTreeMap::from([(asset, Audio::new(48000, vec![[0.003, -0.003]; 262144])?)]);

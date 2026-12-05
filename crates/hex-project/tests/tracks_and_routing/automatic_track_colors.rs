@@ -33,54 +33,54 @@ fn all_creation_routes_choose_unused_hues_and_keep_history() {
     let mut editor = Editor::new(Project::new(48_000).unwrap(), 32).unwrap();
     let audio = execute(
         &mut editor,
-        Command::ImportAudioTrack {
+        Command::from(hex_project::ClipCommand::ImportAudioTrack {
             name: "audio".into(),
             path: "not-read.wav".into(),
             sample_rate: 48_000,
             frames: 48_000,
-        },
+        }),
     );
     let clip = editor.project().track(audio).unwrap().clips()[0].id();
     let midi = execute(
         &mut editor,
-        Command::AddMidiTrack {
+        Command::from(hex_project::MidiCommand::AddMidiTrack {
             name: "midi".into(),
-        },
+        }),
     );
     let Created::Clip(midi_clip) = editor
-        .execute(Command::PlaceMidiClip {
+        .execute(Command::from(hex_project::MidiCommand::PlaceMidiClip {
             track: midi,
             start: BeatTime::ZERO,
             length: BeatTime::ONE,
-        })
+        }))
         .unwrap()
     else {
         panic!("midi clip")
     };
     let instrument = hex_project::default_instrument_state().unwrap();
     let commands = [
-        Command::AddTrack {
+        Command::from(hex_project::TrackCommand::AddTrack {
             name: "command-t".into(),
-        },
-        Command::InsertTrack {
+        }),
+        Command::from(hex_project::TrackCommand::InsertTrack {
             name: "menu".into(),
             before_track: Some(audio),
-        },
-        Command::InsertTrackWithDevice {
+        }),
+        Command::from(hex_project::TrackCommand::InsertTrackWithDevice {
             name: "device drop".into(),
             before_track: None,
             slot: TrackDeviceSlot::Instrument,
             state: instrument,
-        },
-        Command::ImportPreparedAudioTrack {
+        }),
+        Command::from(hex_project::ClipCommand::ImportPreparedAudioTrack {
             name: "prepared".into(),
             path: "not-read2.wav".into(),
             source_sample_rate: 48_000,
             source_frames: 48_000,
             playback_frames: 48_000,
             conversion_version: 0,
-        },
-        Command::ImportPreparedAudioTrackAt {
+        }),
+        Command::from(hex_project::ClipCommand::ImportPreparedAudioTrackAt {
             name: "positioned".into(),
             before_track: Some(midi),
             start: 48_000,
@@ -89,21 +89,21 @@ fn all_creation_routes_choose_unused_hues_and_keep_history() {
             source_frames: 48_000,
             playback_frames: 48_000,
             conversion_version: 0,
-        },
-        Command::CopyClipToNewTrack {
+        }),
+        Command::from(hex_project::ClipCommand::CopyClipToNewTrack {
             initial_gain: None,
             clip,
             name: "copied audio".into(),
             before_track: None,
             start: 0,
-        },
-        Command::CopyMidiClipToNewTrack {
+        }),
+        Command::from(hex_project::MidiCommand::CopyMidiClipToNewTrack {
             initial_gain: None,
             clip: midi_clip,
             name: "copied midi".into(),
             before_track: None,
             start: BeatTime::ZERO,
-        },
+        }),
     ];
     for command in commands {
         let track = execute(&mut editor, command);
@@ -121,20 +121,20 @@ fn all_creation_routes_choose_unused_hues_and_keep_history() {
     assert_eq!(palette_counts(editor.project()).iter().sum::<usize>(), 9);
     // Exhausted palette remains balanced through actual move-to-new-track paths.
     for command in [
-        Command::MoveClipToNewTrack {
+        Command::from(hex_project::ClipCommand::MoveClipToNewTrack {
             initial_gain: None,
             clip,
             name: "moved audio".into(),
             before_track: None,
             start: 0,
-        },
-        Command::MoveMidiClipToNewTrack {
+        }),
+        Command::from(hex_project::MidiCommand::MoveMidiClipToNewTrack {
             initial_gain: None,
             clip: midi_clip,
             name: "moved midi".into(),
             before_track: None,
             start: BeatTime::ZERO,
-        },
+        }),
     ] {
         execute(&mut editor, command);
         let counts = palette_counts(editor.project());
@@ -154,9 +154,9 @@ fn palette_exhaustion_balances_to_track_limit_without_recoloring() {
             .collect();
         execute(
             &mut editor,
-            Command::AddTrack {
+            Command::from(hex_project::TrackCommand::AddTrack {
                 name: format!("track {i}"),
-            },
+            }),
         );
         for (id, color) in before {
             assert_eq!(editor.project().track(id).unwrap().color(), color);
@@ -167,9 +167,9 @@ fn palette_exhaustion_balances_to_track_limit_without_recoloring() {
     let before = editor.project().clone();
     assert!(
         editor
-            .execute(Command::AddTrack {
+            .execute(Command::from(hex_project::TrackCommand::AddTrack {
                 name: "limit".into()
-            })
+            }))
             .is_err()
     );
     assert_eq!(editor.project(), &before);
@@ -180,27 +180,27 @@ fn explicit_existing_gray_and_hues_are_preserved_and_ignored_only_for_assignment
     let mut editor = Editor::new(Project::new(48_000).unwrap(), 32).unwrap();
     let gray = execute(
         &mut editor,
-        Command::AddTrack {
+        Command::from(hex_project::TrackCommand::AddTrack {
             name: "existing gray".into(),
-        },
+        }),
     );
     editor
-        .execute(Command::SetTrackColor {
+        .execute(Command::from(hex_project::TrackCommand::SetTrackColor {
             track: gray,
             color: ElementColor::Gray,
-        })
+        }))
         .unwrap();
     let red = execute(
         &mut editor,
-        Command::AddTrack {
+        Command::from(hex_project::TrackCommand::AddTrack {
             name: "existing red".into(),
-        },
+        }),
     );
     editor
-        .execute(Command::SetTrackColor {
+        .execute(Command::from(hex_project::TrackCommand::SetTrackColor {
             track: red,
             color: ElementColor::Red,
-        })
+        }))
         .unwrap();
     let before = editor.project().snapshot();
     let loaded = Project::from_snapshot(before.clone()).unwrap();
@@ -208,9 +208,9 @@ fn explicit_existing_gray_and_hues_are_preserved_and_ignored_only_for_assignment
     for i in 0..7 {
         let id = execute(
             &mut editor,
-            Command::AddMidiTrack {
+            Command::from(hex_project::MidiCommand::AddMidiTrack {
                 name: format!("new {i}"),
-            },
+            }),
         );
         assert!(
             ![ElementColor::Gray, ElementColor::Red]

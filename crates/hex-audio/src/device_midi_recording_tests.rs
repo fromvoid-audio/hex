@@ -99,34 +99,38 @@ fn fixture_with_mode(
 ) {
     let mut editor = Editor::new(Project::new(48_000).unwrap(), 16).unwrap();
     let Created::Track(track) = editor
-        .execute(Command::InsertTrackWithDevice {
-            name: "record".into(),
-            before_track: None,
-            slot: hex_project::TrackDeviceSlot::Instrument,
-            state: hex_project::default_instrument_state().unwrap(),
-        })
+        .execute(Command::from(
+            hex_project::TrackCommand::InsertTrackWithDevice {
+                name: "record".into(),
+                before_track: None,
+                slot: hex_project::TrackDeviceSlot::Instrument,
+                state: hex_project::default_instrument_state().unwrap(),
+            },
+        ))
         .unwrap()
     else {
         panic!("track")
     };
     editor
-        .execute(Command::PlaceMidiClip {
+        .execute(Command::from(hex_project::MidiCommand::PlaceMidiClip {
             track,
             start: BeatTime::ZERO,
             length: BeatTime::from_quarters(4).unwrap(),
-        })
+        }))
         .unwrap();
     let mut media = BTreeMap::new();
     if let TestLatency::SevenFrames = latency {
         let Created::Imported { asset, .. } = editor
-            .execute(Command::ImportPreparedAudioTrack {
-                name: "reference".into(),
-                path: "reference.wav".into(),
-                source_sample_rate: 48_000,
-                source_frames: 1024,
-                playback_frames: 1024,
-                conversion_version: hex_project::IDENTITY_CONVERSION,
-            })
+            .execute(Command::from(
+                hex_project::ClipCommand::ImportPreparedAudioTrack {
+                    name: "reference".into(),
+                    path: "reference.wav".into(),
+                    source_sample_rate: 48_000,
+                    source_frames: 1024,
+                    playback_frames: 1024,
+                    conversion_version: hex_project::IDENTITY_CONVERSION,
+                },
+            ))
             .unwrap()
         else {
             panic!("reference track")
@@ -146,11 +150,11 @@ fn fixture_with_mode(
             TestLatency::None => unreachable!(),
         };
         editor
-            .execute(Command::InsertDevice {
+            .execute(Command::from(hex_project::DeviceCommand::InsertDevice {
                 track,
                 before: None,
                 state: effect,
-            })
+            }))
             .unwrap();
     }
     let (mut control, mut callback) = prepared::channel(48_000).unwrap();
@@ -756,29 +760,35 @@ fn assert_delayed_output_rejected(target: Target) {
 fn console_midi_clip_recording_delivers_zero_alloc_receipts_and_aborts_on_route_switch() {
     let mut editor = Editor::new(Project::new(48_000).unwrap(), 16).unwrap();
     let Created::Track(track) = editor
-        .execute(Command::InsertTrackWithDevice {
-            name: "console".into(),
-            before_track: None,
-            slot: hex_project::TrackDeviceSlot::Instrument,
-            state: hex_project::default_instrument_state().unwrap(),
-        })
+        .execute(Command::from(
+            hex_project::TrackCommand::InsertTrackWithDevice {
+                name: "console".into(),
+                before_track: None,
+                slot: hex_project::TrackDeviceSlot::Instrument,
+                state: hex_project::default_instrument_state().unwrap(),
+            },
+        ))
         .unwrap()
     else {
         panic!("track")
     };
     let Created::Scene(scene) = editor
-        .execute(Command::AddScene { name: "s1".into() })
+        .execute(Command::from(hex_project::ClipCommand::AddScene {
+            name: "s1".into(),
+        }))
         .unwrap()
     else {
         panic!("scene")
     };
     let Created::SessionClip(clip) = editor
-        .execute(Command::CreateSessionMidiClip {
-            track,
-            scene,
-            name: "clip".into(),
-            source_length: BeatTime::from_quarters(4).unwrap(),
-        })
+        .execute(Command::from(
+            hex_project::ClipCommand::CreateSessionMidiClip {
+                track,
+                scene,
+                name: "clip".into(),
+                source_length: BeatTime::from_quarters(4).unwrap(),
+            },
+        ))
         .unwrap()
     else {
         panic!("session clip")
@@ -1012,22 +1022,24 @@ fn console_midi_clip_recording_delivers_zero_alloc_receipts_and_aborts_on_route_
 fn per_note_expression_recording_delivers_distinct_occurrences_at_zero_callback_allocations() {
     let mut editor = Editor::new(Project::new(48_000).unwrap(), 16).unwrap();
     let Created::Track(track) = editor
-        .execute(Command::InsertTrackWithDevice {
-            name: "mpe".into(),
-            before_track: None,
-            slot: hex_project::TrackDeviceSlot::Instrument,
-            state: hex_project::default_instrument_state().unwrap(),
-        })
+        .execute(Command::from(
+            hex_project::TrackCommand::InsertTrackWithDevice {
+                name: "mpe".into(),
+                before_track: None,
+                slot: hex_project::TrackDeviceSlot::Instrument,
+                state: hex_project::default_instrument_state().unwrap(),
+            },
+        ))
         .unwrap()
     else {
         panic!("track")
     };
     editor
-        .execute(Command::PlaceMidiClip {
+        .execute(Command::from(hex_project::MidiCommand::PlaceMidiClip {
             track,
             start: BeatTime::ZERO,
             length: BeatTime::from_quarters(4).unwrap(),
-        })
+        }))
         .unwrap();
     let (mut control, mut callback) = prepared::channel(48_000).unwrap();
     control
@@ -1231,12 +1243,14 @@ fn mpe_sustain_reuse_stop_and_queue_overflow_make_zero_callback_allocations() {
     )
     .unwrap();
     let Created::Track(track) = editor
-        .execute(Command::InsertTrackWithDevice {
-            name: "mpe-sustain".into(),
-            before_track: None,
-            slot: hex_project::TrackDeviceSlot::Instrument,
-            state: fm4_state,
-        })
+        .execute(Command::from(
+            hex_project::TrackCommand::InsertTrackWithDevice {
+                name: "mpe-sustain".into(),
+                before_track: None,
+                slot: hex_project::TrackDeviceSlot::Instrument,
+                state: fm4_state,
+            },
+        ))
         .unwrap()
     else {
         panic!("track");
@@ -1400,12 +1414,14 @@ fn mpe_dual_note_member_and_master_pitch_bend_endpoints_make_zero_callback_alloc
     )
     .unwrap();
     let Created::Track(track) = editor
-        .execute(Command::InsertTrackWithDevice {
-            name: "mpe-bend-alloc".into(),
-            before_track: None,
-            slot: hex_project::TrackDeviceSlot::Instrument,
-            state: fm4_state,
-        })
+        .execute(Command::from(
+            hex_project::TrackCommand::InsertTrackWithDevice {
+                name: "mpe-bend-alloc".into(),
+                before_track: None,
+                slot: hex_project::TrackDeviceSlot::Instrument,
+                state: fm4_state,
+            },
+        ))
         .unwrap()
     else {
         panic!("track");
@@ -1502,101 +1518,107 @@ fn rolling_60s_ram_recorder_isolates_selected_track_without_altering_mix_at_zero
     use crate::rolling_recorder::{RollingHistory, RollingSource};
     let mut editor = Editor::new(Project::new(48_000).unwrap(), 8).unwrap();
     let Created::Track(track_a) = editor
-        .execute(Command::InsertTrackWithDevice {
-            name: "track-a".into(),
-            before_track: None,
-            slot: hex_project::TrackDeviceSlot::Instrument,
-            state: hex_project::default_instrument_state().unwrap(),
-        })
+        .execute(Command::from(
+            hex_project::TrackCommand::InsertTrackWithDevice {
+                name: "track-a".into(),
+                before_track: None,
+                slot: hex_project::TrackDeviceSlot::Instrument,
+                state: hex_project::default_instrument_state().unwrap(),
+            },
+        ))
         .unwrap()
     else {
         panic!("track_a");
     };
     let Created::Track(track_b) = editor
-        .execute(Command::InsertTrackWithDevice {
-            name: "track-b".into(),
-            before_track: None,
-            slot: hex_project::TrackDeviceSlot::Instrument,
-            state: hex_project::default_instrument_state().unwrap(),
-        })
+        .execute(Command::from(
+            hex_project::TrackCommand::InsertTrackWithDevice {
+                name: "track-b".into(),
+                before_track: None,
+                slot: hex_project::TrackDeviceSlot::Instrument,
+                state: hex_project::default_instrument_state().unwrap(),
+            },
+        ))
         .unwrap()
     else {
         panic!("track_b");
     };
     // Place two distinct pitches on track_a (pitch 60) and track_b (pitch 72).
     let Created::Clip(clip_a) = editor
-        .execute(Command::PlaceMidiClip {
+        .execute(Command::from(hex_project::MidiCommand::PlaceMidiClip {
             track: track_a,
             start: BeatTime::ZERO,
             length: BeatTime::from_quarters(4).unwrap(),
-        })
+        }))
         .unwrap()
     else {
         panic!("clip_a");
     };
     editor
-        .execute(Command::AddMidiNote {
+        .execute(Command::from(hex_project::MidiCommand::AddMidiNote {
             clip: clip_a,
             start: BeatTime::ZERO,
             duration: BeatTime::from_quarters(4).unwrap(),
             pitch: 60,
             channel: 0,
             velocity: 100,
-        })
+        }))
         .unwrap();
     let Created::Clip(clip_b) = editor
-        .execute(Command::PlaceMidiClip {
+        .execute(Command::from(hex_project::MidiCommand::PlaceMidiClip {
             track: track_b,
             start: BeatTime::ZERO,
             length: BeatTime::from_quarters(4).unwrap(),
-        })
+        }))
         .unwrap()
     else {
         panic!("clip_b");
     };
     editor
-        .execute(Command::AddMidiNote {
+        .execute(Command::from(hex_project::MidiCommand::AddMidiNote {
             clip: clip_b,
             start: BeatTime::ZERO,
             duration: BeatTime::from_quarters(4).unwrap(),
             pitch: 72,
             channel: 0,
             velocity: 100,
-        })
+        }))
         .unwrap();
 
     // Also render a single-track oracle for track_a alone to compare exact isolated PCM!
     let mut oracle_editor = Editor::new(Project::new(48_000).unwrap(), 4).unwrap();
     let Created::Track(oracle_track) = oracle_editor
-        .execute(Command::InsertTrackWithDevice {
-            name: "oracle-a".into(),
-            before_track: None,
-            slot: hex_project::TrackDeviceSlot::Instrument,
-            state: hex_project::default_instrument_state().unwrap(),
-        })
+        .execute(Command::from(
+            hex_project::TrackCommand::InsertTrackWithDevice {
+                name: "oracle-a".into(),
+                before_track: None,
+                slot: hex_project::TrackDeviceSlot::Instrument,
+                state: hex_project::default_instrument_state().unwrap(),
+            },
+        ))
         .unwrap()
     else {
         panic!("oracle");
     };
     let Created::Clip(oracle_clip) = oracle_editor
-        .execute(Command::PlaceMidiClip {
+        .execute(Command::from(hex_project::MidiCommand::PlaceMidiClip {
             track: oracle_track,
             start: BeatTime::ZERO,
             length: BeatTime::from_quarters(4).unwrap(),
-        })
+        }))
         .unwrap()
     else {
         panic!("oracle_clip");
     };
     oracle_editor
-        .execute(Command::AddMidiNote {
+        .execute(Command::from(hex_project::MidiCommand::AddMidiNote {
             clip: oracle_clip,
             start: BeatTime::ZERO,
             duration: BeatTime::from_quarters(4).unwrap(),
             pitch: 60,
             channel: 0,
             velocity: 100,
-        })
+        }))
         .unwrap();
     let oracle_prepared = Arc::new(
         PreparedRevision::prepare(
@@ -1699,9 +1721,9 @@ fn concurrent_midi_and_unarmed_mixer_plus_native_parameter_capture_make_zero_cal
 {
     let mut editor = Editor::new(Project::new(48_000).unwrap(), 16).unwrap();
     let Created::Track(track) = editor
-        .execute(Command::AddTrack {
+        .execute(Command::from(hex_project::TrackCommand::AddTrack {
             name: "synth".into(),
-        })
+        }))
         .unwrap()
     else {
         panic!("track")
@@ -1712,7 +1734,9 @@ fn concurrent_midi_and_unarmed_mixer_plus_native_parameter_capture_make_zero_cal
     )
     .unwrap();
     let Created::Device(instrument) = editor
-        .execute(Command::InsertInstrument { track, state: fm4 })
+        .execute(Command::from(
+            hex_project::DeviceCommand::InsertInstrument { track, state: fm4 },
+        ))
         .unwrap()
     else {
         panic!("instrument")
@@ -1723,11 +1747,11 @@ fn concurrent_midi_and_unarmed_mixer_plus_native_parameter_capture_make_zero_cal
     )
     .unwrap();
     let Created::Device(effect) = editor
-        .execute(Command::InsertDevice {
+        .execute(Command::from(hex_project::DeviceCommand::InsertDevice {
             track,
             before: None,
             state: utility,
-        })
+        }))
         .unwrap()
     else {
         panic!("utility")

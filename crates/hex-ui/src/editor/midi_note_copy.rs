@@ -111,11 +111,13 @@ impl EditorView {
             Ok(insert) => {
                 self.finish_live_midi_marquees();
                 self.cancel_midi_note_gesture();
-                self.enqueue(Request::Edit(Command::EditMidiNotesWithSourceExtent {
-                    clip,
-                    remove: Vec::new(),
-                    insert,
-                }));
+                self.enqueue(Request::Edit(Command::from(
+                    hex_project::MidiCommand::EditMidiNotesWithSourceExtent {
+                        clip,
+                        remove: Vec::new(),
+                        insert,
+                    },
+                )));
             }
             Err(error) => self.error = Some(error.into()),
         }

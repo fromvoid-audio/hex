@@ -60,27 +60,31 @@ mod tests {
     fn fixture() -> (Editor, hex_project::DeviceId, hex_project::DeviceId) {
         let mut editor = Editor::new(Project::new(48_000).unwrap(), 8).unwrap();
         let Created::Device(kept) = editor
-            .execute(Command::InsertMainDevice {
-                before: None,
-                state: hex_engine::default_native_device_state(
-                    hex_lattice_contract::DeviceTypeId::from_static("hex.utility"),
-                )
-                .unwrap(),
-            })
+            .execute(Command::from(
+                hex_project::DeviceCommand::InsertMainDevice {
+                    before: None,
+                    state: hex_engine::default_native_device_state(
+                        hex_lattice_contract::DeviceTypeId::from_static("hex.utility"),
+                    )
+                    .unwrap(),
+                },
+            ))
             .unwrap()
         else {
             panic!("kept effect")
         };
         let Created::Device(device) = editor
-            .execute(Command::InsertMainDevice {
-                before: None,
-                state: hex_lattice_contract::NativeDeviceState::new(
-                    hex_lattice_contract::DeviceTypeId::from_static("hex.vst3"),
-                    1,
-                    Vec::new(),
-                )
-                .unwrap(),
-            })
+            .execute(Command::from(
+                hex_project::DeviceCommand::InsertMainDevice {
+                    before: None,
+                    state: hex_lattice_contract::NativeDeviceState::new(
+                        hex_lattice_contract::DeviceTypeId::from_static("hex.vst3"),
+                        1,
+                        Vec::new(),
+                    )
+                    .unwrap(),
+                },
+            ))
             .unwrap()
         else {
             panic!("Main")
@@ -92,7 +96,11 @@ mod tests {
     fn exact_deleted_main_history_restores_without_weakening_project_equality() {
         let (mut editor, device, kept) = fixture();
         let original = editor.project().clone();
-        editor.execute(Command::RemoveDevice(device)).unwrap();
+        editor
+            .execute(Command::from(hex_project::DeviceCommand::RemoveDevice(
+                device,
+            )))
+            .unwrap();
         let removed = editor.project().clone();
         let edge = editor.stage_history(false).unwrap().unwrap();
         assert_eq!(edge.project(), &original);
@@ -101,28 +109,30 @@ mod tests {
         assert!(!restores_one_main(&removed, &removed));
         let mut changed = Editor::new(original.clone(), 8).unwrap();
         changed
-            .execute(Command::SetProjectTempo {
+            .execute(Command::from(hex_project::TrackCommand::SetProjectTempo {
                 tempo: hex_project::Tempo::new(131_000_000).unwrap(),
-            })
+            }))
             .unwrap();
         assert!(!restores_one_main(&removed, changed.project()));
         let mut settings = Editor::new(original.clone(), 8).unwrap();
         settings
-            .execute(Command::SetDeviceBypass {
+            .execute(Command::from(hex_project::DeviceCommand::SetDeviceBypass {
                 device: kept,
                 bypassed: true,
-            })
+            }))
             .unwrap();
         assert!(!restores_one_main(&removed, settings.project()));
         let mut extra = Editor::new(original, 8).unwrap();
         extra
-            .execute(Command::InsertMainDevice {
-                before: None,
-                state: hex_engine::default_native_device_state(
-                    hex_lattice_contract::DeviceTypeId::from_static("hex.utility"),
-                )
-                .unwrap(),
-            })
+            .execute(Command::from(
+                hex_project::DeviceCommand::InsertMainDevice {
+                    before: None,
+                    state: hex_engine::default_native_device_state(
+                        hex_lattice_contract::DeviceTypeId::from_static("hex.utility"),
+                    )
+                    .unwrap(),
+                },
+            ))
             .unwrap();
         assert!(!restores_one_main(&removed, extra.project()));
     }
@@ -131,15 +141,17 @@ mod tests {
     fn exact_main_swap_requires_the_same_slot_and_normalized_project_in_both_directions() {
         let (mut editor, original, kept) = fixture();
         let Created::Device(fresh) = editor
-            .execute(Command::ReplaceMainDevice {
-                replacing: original,
-                state: hex_lattice_contract::NativeDeviceState::new(
-                    VST3_DEVICE_TYPE_ID,
-                    1,
-                    vec![1],
-                )
-                .unwrap(),
-            })
+            .execute(Command::from(
+                hex_project::DeviceCommand::ReplaceMainDevice {
+                    replacing: original,
+                    state: hex_lattice_contract::NativeDeviceState::new(
+                        VST3_DEVICE_TYPE_ID,
+                        1,
+                        vec![1],
+                    )
+                    .unwrap(),
+                },
+            ))
             .unwrap()
         else {
             panic!("fresh Main effect");
@@ -154,19 +166,19 @@ mod tests {
 
         let mut moved = Editor::new(replaced.clone(), 1).unwrap();
         moved
-            .execute(Command::MoveMainDevice {
+            .execute(Command::from(hex_project::DeviceCommand::MoveMainDevice {
                 device: fresh,
                 before: Some(kept),
-            })
+            }))
             .unwrap();
         assert!(!replaces_one_main(undo.project(), moved.project()));
 
         let mut changed = Editor::new(replaced, 1).unwrap();
         changed
-            .execute(Command::SetDeviceBypass {
+            .execute(Command::from(hex_project::DeviceCommand::SetDeviceBypass {
                 device: kept,
                 bypassed: true,
-            })
+            }))
             .unwrap();
         assert!(!replaces_one_main(undo.project(), changed.project()));
 

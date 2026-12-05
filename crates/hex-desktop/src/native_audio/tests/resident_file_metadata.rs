@@ -53,16 +53,17 @@ fn long_file_pitch_playback_undo_and_redo_use_verified_pages() {
         imported.state.project.clip(clip).unwrap().source_length(),
         u64::from(FRAMES)
     );
-    h.run(Request::Edit(hex_project::Command::SetClipFades {
-        clip,
-        fade_in: 128,
-        fade_out: 2000,
-    }));
+    h.run(Request::Edit(hex_project::Command::from(
+        hex_project::ClipCommand::SetClipFades {
+            clip,
+            fade_in: 128,
+            fade_out: 2000,
+        },
+    )));
     (applied, _) = h.applied(applied);
-    let pitched_event = h.run(Request::Edit(hex_project::Command::SetAudioClipPitch {
-        clip,
-        cents: 700,
-    }));
+    let pitched_event = h.run(Request::Edit(hex_project::Command::from(
+        hex_project::ClipCommand::SetAudioClipPitch { clip, cents: 700 },
+    )));
     (applied, _) = h.applied(applied);
     let edited = pitched_event.state.project.clip(clip).unwrap();
     assert_eq!(edited.retained_fade().fade_in(), 128);
@@ -164,16 +165,17 @@ fn ordinary_file_pitch_is_published_through_the_verified_native_domain() {
             .all(|source| matches!(source, AudioSourceBinding::VerifiedFile(_)))
     );
     let clip = imported.state.project.tracks()[0].clips()[0].id();
-    h.run(Request::Edit(hex_project::Command::SetClipFades {
-        clip,
-        fade_in: 0,
-        fade_out: 0,
-    }));
+    h.run(Request::Edit(hex_project::Command::from(
+        hex_project::ClipCommand::SetClipFades {
+            clip,
+            fade_in: 0,
+            fade_out: 0,
+        },
+    )));
     (applied, _) = h.applied(applied);
-    let changed = h.run(Request::Edit(hex_project::Command::SetAudioClipPitch {
-        clip,
-        cents: 700,
-    }));
+    let changed = h.run(Request::Edit(hex_project::Command::from(
+        hex_project::ClipCommand::SetAudioClipPitch { clip, cents: 700 },
+    )));
     let (_, metadata) = h.applied(applied);
     assert_eq!(metadata.context.editor_revision, changed.state.revision);
     assert_eq!(
@@ -313,11 +315,13 @@ fn native_control_binds_actual_verified_file_to_ordinary_catalog_metadata() {
     let clip = event.state.project.tracks()[0].clips()[0].id();
     let mut editor = hex_project::Editor::new(event.state.project.as_ref().clone(), 8).unwrap();
     editor
-        .execute(hex_project::Command::SetClipFades {
-            clip,
-            fade_in: 0,
-            fade_out: 0,
-        })
+        .execute(hex_project::Command::from(
+            hex_project::ClipCommand::SetClipFades {
+                clip,
+                fade_in: 0,
+                fade_out: 0,
+            },
+        ))
         .unwrap();
     let warp = hex_project::default_audio_warp(
         editor.project().clip(clip).unwrap(),
@@ -326,10 +330,12 @@ fn native_control_binds_actual_verified_file_to_ordinary_catalog_metadata() {
     )
     .unwrap();
     editor
-        .execute(hex_project::Command::SetAudioClipWarp {
-            clip,
-            settings: Some(warp),
-        })
+        .execute(hex_project::Command::from(
+            hex_project::ClipCommand::SetAudioClipWarp {
+                clip,
+                settings: Some(warp),
+            },
+        ))
         .unwrap();
     let raw = file.source_metadata(asset, 19).unwrap();
     let requirement = hex_engine::audio_transform::StreamedRepitchRequirement::new(
@@ -390,9 +396,11 @@ fn native_control_binds_actual_verified_file_to_ordinary_catalog_metadata() {
     );
     let mut changed = hex_project::Editor::new(editor.project().clone(), 8).unwrap();
     changed
-        .execute(hex_project::Command::SetProjectTempo {
-            tempo: hex_project::Tempo::new(180_000_000).unwrap(),
-        })
+        .execute(hex_project::Command::from(
+            hex_project::TrackCommand::SetProjectTempo {
+                tempo: hex_project::Tempo::new(180_000_000).unwrap(),
+            },
+        ))
         .unwrap();
     let changed_requirement = hex_engine::audio_transform::StreamedRepitchRequirement::new(
         &raw,

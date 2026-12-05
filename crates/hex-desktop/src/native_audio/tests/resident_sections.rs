@@ -32,12 +32,12 @@ fn add(
 ) -> (Event, SectionId) {
     let event = h.run(section_request(
         revision,
-        Command::AddArrangementSection {
+        Command::from(hex_project::SectionCommand::AddArrangementSection {
             name: name.into(),
             color: ElementColor::Cyan,
             start: BeatTime::from_quarters(start).unwrap(),
             end: BeatTime::from_quarters(end).unwrap(),
-        },
+        }),
     ));
     let Some(Created::ArrangementSection(id)) = event.created else {
         panic!("section identity");
@@ -51,18 +51,22 @@ fn resident_sections_reproject_stopped_cursor_and_refuse_stale_or_failed_edits()
     let initial = h.next();
     assert!(initial.error.is_none());
     let (mut applied, _) = h.applied(0);
-    let track = h.run(Request::Edit(Command::AddMidiTrack {
-        name: "song".into(),
-    }));
+    let track = h.run(Request::Edit(Command::from(
+        hex_project::MidiCommand::AddMidiTrack {
+            name: "song".into(),
+        },
+    )));
     let Some(Created::Track(track_id)) = track.created else {
         panic!("track");
     };
     (applied, _) = h.applied(applied);
-    let clip = h.run(Request::Edit(Command::PlaceMidiClip {
-        track: track_id,
-        start: BeatTime::ZERO,
-        length: BeatTime::from_quarters(8).unwrap(),
-    }));
+    let clip = h.run(Request::Edit(Command::from(
+        hex_project::MidiCommand::PlaceMidiClip {
+            track: track_id,
+            start: BeatTime::ZERO,
+            length: BeatTime::from_quarters(8).unwrap(),
+        },
+    )));
     (applied, _) = h.applied(applied);
     let (first, intro) = add(&mut h, clip.state.revision, "intro", 0, 2);
     (applied, _) = h.applied(applied);
@@ -77,10 +81,12 @@ fn resident_sections_reproject_stopped_cursor_and_refuse_stale_or_failed_edits()
                 .beat_to_frame(BeatTime::from_quarters(7).unwrap())
                 .unwrap()
     );
-    let tempo = h.run(Request::Edit(Command::SetTempoPoint {
-        beat: BeatTime::from_quarters(4).unwrap(),
-        tempo: Tempo::new(90_000_000).unwrap(),
-    }));
+    let tempo = h.run(Request::Edit(Command::from(
+        hex_project::TrackCommand::SetTempoPoint {
+            beat: BeatTime::from_quarters(4).unwrap(),
+            tempo: Tempo::new(90_000_000).unwrap(),
+        },
+    )));
     (applied, _) = h.applied(applied);
     let before = tempo.state.project.snapshot();
     let before_revision = tempo.state.revision;
@@ -109,10 +115,10 @@ fn resident_sections_reproject_stopped_cursor_and_refuse_stale_or_failed_edits()
         &mut h,
         section_request(
             before_revision,
-            Command::ReorderSectionAfter {
+            Command::from(hex_project::SectionCommand::ReorderSectionAfter {
                 section: intro,
                 after: chorus,
-            },
+            }),
         ),
     );
     assert!(changed.error.is_none(), "{:?}", changed.error);
@@ -147,13 +153,19 @@ fn resident_sections_reproject_stopped_cursor_and_refuse_stale_or_failed_edits()
     let after = changed.state.project.snapshot();
     let stale = run_callback(
         &mut h,
-        section_request(before_revision, Command::RemoveArrangementSection(intro)),
+        section_request(
+            before_revision,
+            Command::from(hex_project::SectionCommand::RemoveArrangementSection(intro)),
+        ),
     );
     assert!(stale.error.as_ref().is_some_and(|e| e.contains("changed")));
     assert_eq!(stale.state.project.snapshot(), after);
     let malformed = run_callback(
         &mut h,
-        section_request(changed.state.revision, Command::RemoveTrack(track_id)),
+        section_request(
+            changed.state.revision,
+            Command::from(hex_project::TrackCommand::RemoveTrack(track_id)),
+        ),
     );
     assert!(
         malformed
@@ -215,10 +227,10 @@ fn resident_sections_reproject_stopped_cursor_and_refuse_stale_or_failed_edits()
         &mut h,
         section_request(
             redone.state.revision,
-            Command::ReorderSectionBefore {
+            Command::from(hex_project::SectionCommand::ReorderSectionBefore {
                 section: intro,
                 before: chorus,
-            },
+            }),
         ),
     );
     assert!(tempo_moved.error.is_none(), "{:?}", tempo_moved.error);
@@ -252,10 +264,10 @@ fn resident_sections_reproject_stopped_cursor_and_refuse_stale_or_failed_edits()
         &mut h,
         section_request(
             tempo_undone.state.revision,
-            Command::ReorderSectionBefore {
+            Command::from(hex_project::SectionCommand::ReorderSectionBefore {
                 section: intro,
                 before: chorus,
-            },
+            }),
         ),
     );
     assert!(failed.error.is_some());
@@ -296,11 +308,13 @@ fn stateless_section_reorder_retains_late_and_outside_loop_stopped_positions() {
         let (second, chorus) = add(&mut h, first.state.revision, "chorus", 4, 7);
         (applied, _) = h.applied(applied);
         let state = if enabled_loop {
-            let event = h.run(Request::Edit(Command::SetLoopRegion {
-                start: 12_000,
-                end: 24_000,
-                enabled: true,
-            }));
+            let event = h.run(Request::Edit(Command::from(
+                hex_project::TrackCommand::SetLoopRegion {
+                    start: 12_000,
+                    end: 24_000,
+                    enabled: true,
+                },
+            )));
             assert!(event.error.is_none());
             (applied, _) = h.applied(applied);
             event.state
@@ -328,10 +342,10 @@ fn stateless_section_reorder_retains_late_and_outside_loop_stopped_positions() {
             &mut h,
             section_request(
                 state.revision,
-                Command::ReorderSectionBefore {
+                Command::from(hex_project::SectionCommand::ReorderSectionBefore {
                     section: chorus,
                     before: intro,
-                },
+                }),
             ),
         );
         assert!(changed.error.is_none(), "{:?}", changed.error);
@@ -374,18 +388,22 @@ fn structural_section_splices_apply_live_or_stopped_and_preserve_failed_history(
         let initial = h.next();
         assert!(initial.error.is_none());
         let (mut applied, _) = h.applied(0);
-        let event = h.run(Request::Edit(Command::AddMidiTrack {
-            name: "song".into(),
-        }));
+        let event = h.run(Request::Edit(Command::from(
+            hex_project::MidiCommand::AddMidiTrack {
+                name: "song".into(),
+            },
+        )));
         let Some(Created::Track(track)) = event.created else {
             panic!("track")
         };
         (applied, _) = h.applied(applied);
-        let event = h.run(Request::Edit(Command::PlaceMidiClip {
-            track,
-            start: BeatTime::ZERO,
-            length: BeatTime::from_quarters(8).unwrap(),
-        }));
+        let event = h.run(Request::Edit(Command::from(
+            hex_project::MidiCommand::PlaceMidiClip {
+                track,
+                start: BeatTime::ZERO,
+                length: BeatTime::from_quarters(8).unwrap(),
+            },
+        )));
         (applied, _) = h.applied(applied);
         let (mut event, section) = add(&mut h, event.state.revision, "intro", 0, 2);
         (applied, _) = h.applied(applied);
@@ -400,23 +418,27 @@ fn structural_section_splices_apply_live_or_stopped_and_preserve_failed_history(
         let before = event.state.project.snapshot();
         let revision = event.state.revision;
         let command = match kind {
-            0 => Command::ResizeArrangementSection {
+            0 => Command::from(hex_project::SectionCommand::ResizeArrangementSection {
                 section,
                 edge: hex_project::TrimEdge::Right,
                 length: BeatTime::from_quarters(3).unwrap(),
-            },
-            1 => Command::DeleteArrangementSection(section),
-            3 => Command::ResizeArrangementSectionBoundary {
-                left: section,
-                right: adjacent.unwrap(),
-                boundary: BeatTime::from_quarters(3).unwrap(),
-                marker_only: false,
-            },
-            _ => Command::ResizeArrangementSectionEdge {
+            }),
+            1 => Command::from(hex_project::SectionCommand::DeleteArrangementSection(
+                section,
+            )),
+            3 => Command::from(
+                hex_project::SectionCommand::ResizeArrangementSectionBoundary {
+                    left: section,
+                    right: adjacent.unwrap(),
+                    boundary: BeatTime::from_quarters(3).unwrap(),
+                    marker_only: false,
+                },
+            ),
+            _ => Command::from(hex_project::SectionCommand::ResizeArrangementSectionEdge {
                 section,
                 edge: hex_project::TrimEdge::Right,
                 boundary: BeatTime::from_quarters(3).unwrap(),
-            },
+            }),
         };
         h.audio
             .as_mut()
@@ -518,11 +540,13 @@ fn live_section_moves_duplicates_and_history_keep_advancing_audio_and_atomic_ref
     (applied, _) = h.applied(applied);
     // An enabled section launch must match the canonical project loop.
     let loop_region = hex_project::LoopRegion::new(0, 48_000, true).unwrap();
-    let mut event = h.run(Request::Edit(Command::SetLoopRegion {
-        start: loop_region.start(),
-        end: loop_region.end(),
-        enabled: true,
-    }));
+    let mut event = h.run(Request::Edit(Command::from(
+        hex_project::TrackCommand::SetLoopRegion {
+            start: loop_region.start(),
+            end: loop_region.end(),
+            enabled: true,
+        },
+    )));
     assert!(event.error.is_none(), "{:?}", event.error);
     (applied, _) = h.applied(applied);
     let mut intent = h.seek_intent(1, event.state.revision, None, None);
@@ -538,25 +562,27 @@ fn live_section_moves_duplicates_and_history_keep_advancing_audio_and_atomic_ref
     assert_eq!(event.state.project.loop_region(), Some(loop_region));
     assert!(h.render().iter().all(|f| f[0] != 0.0));
     for command in [
-        Command::ReorderSectionAfter {
+        Command::from(hex_project::SectionCommand::ReorderSectionAfter {
             section: intro,
             after: chorus,
-        },
-        Command::ReorderSectionBefore {
+        }),
+        Command::from(hex_project::SectionCommand::ReorderSectionBefore {
             section: intro,
             before: chorus,
-        },
-        Command::DuplicateArrangementSection(intro),
-        Command::DuplicateArrangementSectionAt {
+        }),
+        Command::from(hex_project::SectionCommand::DuplicateArrangementSection(
+            intro,
+        )),
+        Command::from(hex_project::SectionCommand::DuplicateArrangementSectionAt {
             section: intro,
             target: chorus,
             after: true,
-        },
-        Command::DuplicateArrangementSectionAt {
+        }),
+        Command::from(hex_project::SectionCommand::DuplicateArrangementSectionAt {
             section: intro,
             target: chorus,
             after: false,
-        },
+        }),
     ] {
         let before = event.state.project.snapshot();
         let revision = event.state.revision;
@@ -587,7 +613,10 @@ fn live_section_moves_duplicates_and_history_keep_advancing_audio_and_atomic_ref
             )
             .unwrap(),
         );
-        if matches!(command, Command::DuplicateArrangementSectionAt { .. }) {
+        if matches!(
+            (command).as_section(),
+            Some(hex_project::SectionCommand::DuplicateArrangementSectionAt { .. })
+        ) {
             let Some(Created::ArrangementSection(copy)) = event.created else {
                 panic!("destination copy identity");
             };
@@ -658,10 +687,15 @@ fn live_section_moves_duplicates_and_history_keep_advancing_audio_and_atomic_ref
             &mut h,
             section_request(
                 event.state.revision,
-                if matches!(command, Command::DuplicateArrangementSectionAt { .. }) {
+                if matches!(
+                    (command).as_section(),
+                    Some(hex_project::SectionCommand::DuplicateArrangementSectionAt { .. })
+                ) {
                     command.clone()
                 } else {
-                    Command::DuplicateArrangementSection(intro)
+                    Command::from(hex_project::SectionCommand::DuplicateArrangementSection(
+                        intro,
+                    ))
                 },
             ),
         );
@@ -701,9 +735,11 @@ fn live_section_edits_retain_sampler(micro_bpm: u32, copy_before_self: bool) {
     let mut h = ResidentHarness::with_frame_limit(8_000_000);
     assert!(h.next().error.is_none());
     let (mut applied, _) = h.applied(0);
-    let added = h.run(Request::Edit(Command::AddMidiTrack {
-        name: "sampler".into(),
-    }));
+    let added = h.run(Request::Edit(Command::from(
+        hex_project::MidiCommand::AddMidiTrack {
+            name: "sampler".into(),
+        },
+    )));
     let Some(Created::Track(track)) = added.created else {
         panic!("track")
     };
@@ -739,36 +775,44 @@ fn live_section_edits_retain_sampler(micro_bpm: u32, copy_before_self: bool) {
     });
     assert!(loaded.error.is_none());
     (applied, _) = h.applied(applied);
-    h.run(Request::Edit(Command::SetProjectTempo {
-        tempo: Tempo::new(micro_bpm).unwrap(),
-    }));
+    h.run(Request::Edit(Command::from(
+        hex_project::TrackCommand::SetProjectTempo {
+            tempo: Tempo::new(micro_bpm).unwrap(),
+        },
+    )));
     (applied, _) = h.applied(applied);
     // Authored same-BPM points still move with sections. At180BPM these
     // whole-beat seams have an exactly equal forward/inverse sample clock.
     if micro_bpm == 180_000_000 {
-        h.run(Request::Edit(Command::SetTempoPoint {
-            beat: BeatTime::from_quarters(3).unwrap(),
-            tempo: Tempo::new(micro_bpm).unwrap(),
-        }));
+        h.run(Request::Edit(Command::from(
+            hex_project::TrackCommand::SetTempoPoint {
+                beat: BeatTime::from_quarters(3).unwrap(),
+                tempo: Tempo::new(micro_bpm).unwrap(),
+            },
+        )));
         (applied, _) = h.applied(applied);
     }
-    let placed = h.run(Request::Edit(Command::PlaceMidiClip {
-        track,
-        start: BeatTime::ZERO,
-        length: BeatTime::from_quarters(8).unwrap(),
-    }));
+    let placed = h.run(Request::Edit(Command::from(
+        hex_project::MidiCommand::PlaceMidiClip {
+            track,
+            start: BeatTime::ZERO,
+            length: BeatTime::from_quarters(8).unwrap(),
+        },
+    )));
     let Some(Created::Clip(clip)) = placed.created else {
         panic!("clip")
     };
     (applied, _) = h.applied(applied);
-    let notes = h.run(Request::Edit(Command::AddMidiNote {
-        clip,
-        start: BeatTime::ZERO,
-        duration: BeatTime::from_quarters(6).unwrap(),
-        pitch: 60,
-        channel: 0,
-        velocity: 127,
-    }));
+    let notes = h.run(Request::Edit(Command::from(
+        hex_project::MidiCommand::AddMidiNote {
+            clip,
+            start: BeatTime::ZERO,
+            duration: BeatTime::from_quarters(6).unwrap(),
+            pitch: 60,
+            channel: 0,
+            velocity: 127,
+        },
+    )));
     (applied, _) = h.applied(applied);
     let (first, intro) = add(&mut h, notes.state.revision, "intro", 0, 2);
     (applied, _) = h.applied(applied);
@@ -813,11 +857,13 @@ fn live_section_edits_retain_sampler(micro_bpm: u32, copy_before_self: bool) {
     };
     // A looped section launch now follows the same canonical loop edit as
     // the L-held UI gesture; wait for its publication before launching.
-    event = h.run(Request::Edit(Command::SetLoopRegion {
-        start: 0,
-        end: loop_frames,
-        enabled: true,
-    }));
+    event = h.run(Request::Edit(Command::from(
+        hex_project::TrackCommand::SetLoopRegion {
+            start: 0,
+            end: loop_frames,
+            enabled: true,
+        },
+    )));
     (applied, _) = h.applied(applied);
     let mut intent = h.seek_intent(2, event.state.revision, None, None);
     intent.destination_frame = 0;
@@ -883,43 +929,52 @@ fn live_section_edits_retain_sampler(micro_bpm: u32, copy_before_self: bool) {
         &mut h,
         section_request(
             event.state.revision,
-            Command::ReorderSectionBefore {
+            Command::from(hex_project::SectionCommand::ReorderSectionBefore {
                 section: intro,
                 before: intro,
-            },
+            }),
         ),
     );
     assert!(noop.error.is_none(), "{:?}", noop.error);
     assert_eq!(noop.state.revision, event.state.revision);
     assert_eq!(noop.state.project.snapshot(), before_noop);
     for command in [
-        Command::RenameArrangementSection {
+        Command::from(hex_project::SectionCommand::RenameArrangementSection {
             section: intro,
             name: "renamed".into(),
-        },
-        Command::SetArrangementSectionColor {
+        }),
+        Command::from(hex_project::SectionCommand::SetArrangementSectionColor {
             section: intro,
             color: ElementColor::Rose,
-        },
-        Command::MoveArrangementSectionMarker {
+        }),
+        Command::from(hex_project::SectionCommand::MoveArrangementSectionMarker {
             section: intro,
             start: BeatTime::from_quarters(5).unwrap(),
-        },
-        Command::ResizeArrangementSectionMarker {
-            section: intro,
-            edge: hex_project::TrimEdge::Right,
-            boundary: BeatTime::from_quarters(5).unwrap(),
-        },
-        Command::RenameTrack {
+        }),
+        Command::from(
+            hex_project::SectionCommand::ResizeArrangementSectionMarker {
+                section: intro,
+                edge: hex_project::TrimEdge::Right,
+                boundary: BeatTime::from_quarters(5).unwrap(),
+            },
+        ),
+        Command::from(hex_project::TrackCommand::RenameTrack {
             track,
             name: "metadata".into(),
-        },
-        Command::DuplicateArrangementSection(intro),
+        }),
+        Command::from(hex_project::SectionCommand::DuplicateArrangementSection(
+            intro,
+        )),
     ] {
         let before = event.state.project.snapshot();
-        let unchanged_prefix = matches!(&command, Command::DuplicateArrangementSection(_))
-            || !command.requires_section_publication();
-        if matches!(&command, Command::RenameArrangementSection { .. }) {
+        let unchanged_prefix = matches!(
+            command.as_section(),
+            Some(hex_project::SectionCommand::DuplicateArrangementSection(_))
+        ) || !command.requires_section_publication();
+        if matches!(
+            command.as_section(),
+            Some(hex_project::SectionCommand::RenameArrangementSection { .. })
+        ) {
             // Deterministically cross a real non-quantum-aligned seam during
             // publication, rather than depending on worker/compiler speed.
             for _ in 0..loop_frames.div_ceil(64) {
@@ -968,7 +1023,10 @@ fn live_section_edits_retain_sampler(micro_bpm: u32, copy_before_self: bool) {
             assert_near(before_pcm, before_frame, "before");
             assert_eq!(before_pcm, expected_at(before_clock.0));
         }
-        let request = if matches!(&command, Command::RenameTrack { .. }) {
+        let request = if matches!(
+            command.as_track(),
+            Some(hex_project::TrackCommand::RenameTrack { .. })
+        ) {
             Request::Edit(command)
         } else {
             section_request(event.state.revision, command)
@@ -1047,16 +1105,16 @@ fn live_section_edits_retain_sampler(micro_bpm: u32, copy_before_self: bool) {
     let original = event.state.project.snapshot();
 
     let relocation = if copy_before_self {
-        Command::DuplicateArrangementSectionAt {
+        Command::from(hex_project::SectionCommand::DuplicateArrangementSectionAt {
             section: intro,
             target: intro,
             after: false,
-        }
+        })
     } else {
-        Command::ReorderSectionAfter {
+        Command::from(hex_project::SectionCommand::ReorderSectionAfter {
             section: intro,
             after: chorus,
-        }
+        })
     };
     // Relocating sounding sampler MIDI while playing used to refuse with
     // "stop playback". It now applies live (Pulse #3774): audio restarts at
@@ -1122,11 +1180,13 @@ fn empty_section_structural_history_retains_the_launched_loop_while_playing() {
     (applied, _) = h.applied(applied);
     let (_, chorus) = add(&mut h, first.state.revision, "chorus", 4, 7);
     (applied, _) = h.applied(applied);
-    let mut event = h.run(Request::Edit(Command::SetLoopRegion {
-        start: 0,
-        end: 48_000,
-        enabled: true,
-    }));
+    let mut event = h.run(Request::Edit(Command::from(
+        hex_project::TrackCommand::SetLoopRegion {
+            start: 0,
+            end: 48_000,
+            enabled: true,
+        },
+    )));
     assert!(event.error.is_none(), "{:?}", event.error);
     (applied, _) = h.applied(applied);
     let mut intent = h.seek_intent(1, event.state.revision, None, None);
@@ -1140,11 +1200,13 @@ fn empty_section_structural_history_retains_the_launched_loop_while_playing() {
     assert!(h.seek_result().result.is_ok());
     (applied, _) = h.applied(applied);
     for command in [
-        Command::ReorderSectionAfter {
+        Command::from(hex_project::SectionCommand::ReorderSectionAfter {
             section: intro,
             after: chorus,
-        },
-        Command::DuplicateArrangementSection(intro),
+        }),
+        Command::from(hex_project::SectionCommand::DuplicateArrangementSection(
+            intro,
+        )),
     ] {
         for request in [
             section_request(event.state.revision, command),
@@ -1178,9 +1240,11 @@ fn metadata_loop_fixture() -> MetadataLoop {
     let mut h = ResidentHarness::with_frame_limit(8_000_000);
     assert!(h.next().error.is_none());
     let (mut applied, _) = h.applied(0);
-    let track = h.run(Request::Edit(Command::AddTrack {
-        name: "metadata".into(),
-    }));
+    let track = h.run(Request::Edit(Command::from(
+        hex_project::TrackCommand::AddTrack {
+            name: "metadata".into(),
+        },
+    )));
     let Some(Created::Track(track_id)) = track.created else {
         panic!("track")
     };
@@ -1190,11 +1254,13 @@ fn metadata_loop_fixture() -> MetadataLoop {
     add(&mut h, first.state.revision, "chorus", 4, 7);
     (applied, _) = h.applied(applied);
     let region = hex_project::LoopRegion::new(0, 48_000, true).unwrap();
-    let event = h.run(Request::Edit(Command::SetLoopRegion {
-        start: region.start(),
-        end: region.end(),
-        enabled: true,
-    }));
+    let event = h.run(Request::Edit(Command::from(
+        hex_project::TrackCommand::SetLoopRegion {
+            start: region.start(),
+            end: region.end(),
+            enabled: true,
+        },
+    )));
     assert!(event.error.is_none(), "{:?}", event.error);
     (applied, _) = h.applied(applied);
     let mut intent = h.seek_intent(1, event.state.revision, None, None);
@@ -1239,30 +1305,35 @@ fn ordinary_metadata_and_history_preserve_the_applied_section_loop() {
         region,
     } = metadata_loop_fixture();
     for command in [
-        Command::RenameArrangementSection {
+        Command::from(hex_project::SectionCommand::RenameArrangementSection {
             section: intro,
             name: "renamed".into(),
-        },
-        Command::SetArrangementSectionColor {
+        }),
+        Command::from(hex_project::SectionCommand::SetArrangementSectionColor {
             section: intro,
             color: ElementColor::Rose,
-        },
-        Command::MoveArrangementSectionMarker {
+        }),
+        Command::from(hex_project::SectionCommand::MoveArrangementSectionMarker {
             section: intro,
             start: BeatTime::from_quarters(3).unwrap(),
-        },
-        Command::ResizeArrangementSectionMarker {
-            section: intro,
-            edge: hex_project::TrimEdge::Right,
-            boundary: BeatTime::from_quarters(6).unwrap(),
-        },
-        Command::RenameTrack {
+        }),
+        Command::from(
+            hex_project::SectionCommand::ResizeArrangementSectionMarker {
+                section: intro,
+                edge: hex_project::TrimEdge::Right,
+                boundary: BeatTime::from_quarters(6).unwrap(),
+            },
+        ),
+        Command::from(hex_project::TrackCommand::RenameTrack {
             track,
             name: "ordinary metadata".into(),
-        },
+        }),
     ] {
         let before = event.state.project.snapshot();
-        let request = if matches!(&command, Command::RenameTrack { .. }) {
+        let request = if matches!(
+            command.as_track(),
+            Some(hex_project::TrackCommand::RenameTrack { .. })
+        ) {
             Request::Edit(command)
         } else {
             section_request(event.state.revision, command)
@@ -1307,10 +1378,10 @@ fn stale_loop_witnesses_and_admission_refusals_preserve_project_redo_and_playbac
     } = metadata_loop_fixture();
     let renamed = h.run(section_request(
         event.state.revision,
-        Command::RenameArrangementSection {
+        Command::from(hex_project::SectionCommand::RenameArrangementSection {
             section: intro,
             name: "redo name".into(),
-        },
+        }),
     ));
     (applied, _) = h.applied(applied);
     let undone = h.run(Request::Undo);
@@ -1330,10 +1401,10 @@ fn stale_loop_witnesses_and_admission_refusals_preserve_project_redo_and_playbac
         h.service
             .submit(section_request(
                 undone.state.revision,
-                Command::RenameArrangementSection {
+                Command::from(hex_project::SectionCommand::RenameArrangementSection {
                     section: intro,
                     name: "must refuse".into(),
-                },
+                }),
             ))
             .unwrap();
         let refused = h.next();
@@ -1365,10 +1436,10 @@ fn offline_metadata_edits_and_history_do_not_require_an_applied_loop_witness() {
     let (added, intro) = add(&mut h, initial.state.revision, "offline", 0, 2);
     let renamed = h.run(section_request(
         added.state.revision,
-        Command::RenameArrangementSection {
+        Command::from(hex_project::SectionCommand::RenameArrangementSection {
             section: intro,
             name: "still editable".into(),
-        },
+        }),
     ));
     let undone = h.run(Request::Undo);
     assert_eq!(
@@ -1397,7 +1468,9 @@ fn structural_section_edits_complete_without_an_output_then_install_on_restart()
     let started = Instant::now();
     let duplicated = h.run(section_request(
         added.state.revision,
-        Command::DuplicateArrangementSection(intro),
+        Command::from(hex_project::SectionCommand::DuplicateArrangementSection(
+            intro,
+        )),
     ));
     // No fence poll: well under the session's 100 ms acknowledgement deadline.
     assert!(
@@ -1451,7 +1524,9 @@ fn latched_output_faults_refuse_section_edits_promptly_and_keep_the_project() {
         h.service
             .submit(section_request(
                 added.state.revision,
-                Command::DuplicateArrangementSection(intro),
+                Command::from(hex_project::SectionCommand::DuplicateArrangementSection(
+                    intro,
+                )),
             ))
             .unwrap();
         let refused = h.next();
@@ -1496,10 +1571,10 @@ fn pending_launch_refuses_undo_and_redo_without_losing_either_history_stack() {
     let original = event.state.project.snapshot();
     let renamed = h.run(section_request(
         event.state.revision,
-        Command::RenameArrangementSection {
+        Command::from(hex_project::SectionCommand::RenameArrangementSection {
             section: intro,
             name: "history target".into(),
-        },
+        }),
     ));
     (applied, _) = h.applied(applied);
     let after = renamed.state.project.snapshot();
@@ -1560,10 +1635,10 @@ fn pending_launch_refuses_metadata_and_stop_cancellation_keeps_the_actual_loop()
     h.service
         .submit(section_request(
             event.state.revision,
-            Command::RenameArrangementSection {
+            Command::from(hex_project::SectionCommand::RenameArrangementSection {
                 section: intro,
                 name: "pending must refuse".into(),
-            },
+            }),
         ))
         .unwrap();
     let refused = h.next();
@@ -1578,10 +1653,10 @@ fn pending_launch_refuses_metadata_and_stop_cancellation_keeps_the_actual_loop()
     (applied, _) = h.applied(applied);
     let renamed = h.run(section_request(
         event.state.revision,
-        Command::RenameArrangementSection {
+        Command::from(hex_project::SectionCommand::RenameArrangementSection {
             section: intro,
             name: "applied is editable".into(),
-        },
+        }),
     ));
     (applied, _) = h.applied(applied);
     assert_loop_wraps(&h, region);
@@ -1618,10 +1693,10 @@ fn pending_launch_refuses_metadata_and_stop_cancellation_keeps_the_actual_loop()
     let stopped_position = status.position.load(Acquire);
     h.run(section_request(
         renamed.state.revision,
-        Command::RenameArrangementSection {
+        Command::from(hex_project::SectionCommand::RenameArrangementSection {
             section: intro,
             name: "after cancellation".into(),
-        },
+        }),
     ));
     h.applied(cancelled_revision);
     let status = h.audio.as_ref().unwrap().status().unwrap();
@@ -1663,12 +1738,12 @@ fn new_document_and_output_do_not_inherit_the_previous_audition_loop() {
     let added = h.run(Request::EditArrangementSection {
         project_generation: 1,
         revision: new.state.revision,
-        command: Command::AddArrangementSection {
+        command: Command::from(hex_project::SectionCommand::AddArrangementSection {
             name: "fresh".into(),
             color: ElementColor::Cyan,
             start: BeatTime::ZERO,
             end: BeatTime::from_quarters(7).unwrap(),
-        },
+        }),
     });
     assert!(added.state.project.loop_region().is_none());
     h.applied(applied);
@@ -1708,11 +1783,13 @@ fn stopped_section_edits_reset_device_tails_at_a_late_cursor_without_replay() {
     let track = imported.state.project.tracks()[0].id();
     let clip = imported.state.project.tracks()[0].clips()[0].id();
     (applied, _) = h.applied(applied);
-    h.run(Request::Edit(Command::MoveClip {
-        clip,
-        track,
-        start: 200 * QUARTER,
-    }));
+    h.run(Request::Edit(Command::from(
+        hex_project::ClipCommand::MoveClip {
+            clip,
+            track,
+            start: 200 * QUARTER,
+        },
+    )));
     (applied, _) = h.applied(applied);
     let added = h.run(Request::AddNativeDevice {
         track,
@@ -1764,7 +1841,9 @@ fn stopped_section_edits_reset_device_tails_at_a_late_cursor_without_replay() {
         &mut h,
         section_request(
             event.state.revision,
-            Command::DuplicateArrangementSection(section),
+            Command::from(hex_project::SectionCommand::DuplicateArrangementSection(
+                section,
+            )),
         ),
     );
     assert!(duplicated.error.is_none(), "{:?}", duplicated.error);
@@ -1821,7 +1900,9 @@ fn section_outcomes_report_worker_phases() {
     for request in [
         section_request(
             added.state.revision,
-            Command::DuplicateArrangementSection(intro),
+            Command::from(hex_project::SectionCommand::DuplicateArrangementSection(
+                intro,
+            )),
         ),
         Request::Undo,
     ] {
@@ -1862,18 +1943,22 @@ fn marker_only_edits_and_history_republish_without_preparation() {
         .unwrap();
     h.next();
     let (mut applied, _) = h.applied(0);
-    let track = h.run(Request::Edit(Command::AddMidiTrack {
-        name: "song".into(),
-    }));
+    let track = h.run(Request::Edit(Command::from(
+        hex_project::MidiCommand::AddMidiTrack {
+            name: "song".into(),
+        },
+    )));
     (applied, _) = h.applied(applied);
     let Some(Created::Track(track)) = track.created else {
         panic!("track");
     };
-    let clip = h.run(Request::Edit(Command::PlaceMidiClip {
-        track,
-        start: BeatTime::ZERO,
-        length: BeatTime::from_quarters(8).unwrap(),
-    }));
+    let clip = h.run(Request::Edit(Command::from(
+        hex_project::MidiCommand::PlaceMidiClip {
+            track,
+            start: BeatTime::ZERO,
+            length: BeatTime::from_quarters(8).unwrap(),
+        },
+    )));
     (applied, _) = h.applied(applied);
     let tracks = clip.state.project.tracks().to_vec();
     let prepare_us = |outcomes: &Mutex<Vec<String>>| -> u64 {
@@ -1893,14 +1978,14 @@ fn marker_only_edits_and_history_republish_without_preparation() {
     let mut states = Vec::new();
     let mut revision = added.state.revision;
     for command in [
-        Command::MoveArrangementSectionMarker {
+        Command::from(hex_project::SectionCommand::MoveArrangementSectionMarker {
             section: intro,
             start: BeatTime::from_quarters(1).unwrap(),
-        },
-        Command::RenameArrangementSection {
+        }),
+        Command::from(hex_project::SectionCommand::RenameArrangementSection {
             section: intro,
             name: "verse".into(),
-        },
+        }),
     ] {
         outcomes.lock().unwrap().clear();
         let event = h.run(section_request(revision, command));
@@ -1915,7 +2000,12 @@ fn marker_only_edits_and_history_republish_without_preparation() {
     outcomes.lock().unwrap().clear();
     let duplicated = run_callback(
         &mut h,
-        section_request(revision, Command::DuplicateArrangementSection(intro)),
+        section_request(
+            revision,
+            Command::from(hex_project::SectionCommand::DuplicateArrangementSection(
+                intro,
+            )),
+        ),
     );
     assert!(duplicated.error.is_none(), "{:?}", duplicated.error);
     assert!(prepare_us(&outcomes) > 0, "structural edits still prepare");

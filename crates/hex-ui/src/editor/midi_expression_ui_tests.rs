@@ -39,36 +39,42 @@ fn overlapping_note_expression_edit_uses_receipt_across_delayed_ack_and_produces
     // plus a third note (pitch 72) that we will delete to verify stale NoteId refusal.
     let dur = BeatTime::from_quarters(2).unwrap();
     editor.update(&mut visual, |v, _| {
-        assert!(v.enqueue(Request::Edit(Command::AddMidiNote {
-            clip,
-            start: BeatTime::ZERO,
-            duration: dur,
-            pitch: 60,
-            channel: 1,
-            velocity: 100,
-        })));
+        assert!(v.enqueue(Request::Edit(Command::from(
+            hex_project::MidiCommand::AddMidiNote {
+                clip,
+                start: BeatTime::ZERO,
+                duration: dur,
+                pitch: 60,
+                channel: 1,
+                velocity: 100,
+            }
+        ))));
     });
     pump(&editor, &mut visual);
     editor.update(&mut visual, |v, _| {
-        assert!(v.enqueue(Request::Edit(Command::AddMidiNote {
-            clip,
-            start: BeatTime::ZERO,
-            duration: dur,
-            pitch: 64,
-            channel: 2,
-            velocity: 100,
-        })));
+        assert!(v.enqueue(Request::Edit(Command::from(
+            hex_project::MidiCommand::AddMidiNote {
+                clip,
+                start: BeatTime::ZERO,
+                duration: dur,
+                pitch: 64,
+                channel: 2,
+                velocity: 100,
+            }
+        ))));
     });
     pump(&editor, &mut visual);
     editor.update(&mut visual, |v, _| {
-        assert!(v.enqueue(Request::Edit(Command::AddMidiNote {
-            clip,
-            start: dur,
-            duration: BeatTime::ONE,
-            pitch: 72,
-            channel: 3,
-            velocity: 100,
-        })));
+        assert!(v.enqueue(Request::Edit(Command::from(
+            hex_project::MidiCommand::AddMidiNote {
+                clip,
+                start: dur,
+                duration: BeatTime::ONE,
+                pitch: 72,
+                channel: 3,
+                velocity: 100,
+            }
+        ))));
     });
     pump(&editor, &mut visual);
 
@@ -87,7 +93,9 @@ fn overlapping_note_expression_edit_uses_receipt_across_delayed_ack_and_produces
         (a, b, c)
     });
     editor.update(&mut visual, |v, _| {
-        assert!(v.enqueue(Request::Edit(Command::RemoveMidiNote(deleted_note))));
+        assert!(v.enqueue(Request::Edit(Command::from(
+            hex_project::MidiCommand::RemoveMidiNote(deleted_note)
+        ))));
     });
     pump(&editor, &mut visual);
 
@@ -248,12 +256,14 @@ fn overlapping_note_expression_edit_uses_receipt_across_delayed_ack_and_produces
     // 7. Deleted/stale NoteId is refused cleanly without mutating canonical notes.
     let before_bad = editor.read_with(&visual, |v, _| v.state.as_ref().unwrap().project.clone());
     editor.update(&mut visual, |v, _| {
-        assert!(v.enqueue(Request::Edit(Command::SetMidiNoteExpression {
-            clip,
-            note: deleted_note,
-            expression: expr_60,
-            points: Vec::new(),
-        })));
+        assert!(v.enqueue(Request::Edit(Command::from(
+            hex_project::MidiCommand::SetMidiNoteExpression {
+                clip,
+                note: deleted_note,
+                expression: expr_60,
+                points: Vec::new(),
+            }
+        ))));
     });
     pump(&editor, &mut visual);
     editor.read_with(&visual, |v, _| {
@@ -271,50 +281,54 @@ fn overlapping_note_expression_edit_uses_receipt_across_delayed_ack_and_produces
         )
         .unwrap();
         let Created::Track(t) = proj_ed
-            .execute(Command::InsertTrackWithDevice {
-                name: "fm4".into(),
-                before_track: None,
-                slot: hex_project::TrackDeviceSlot::Instrument,
-                state: fm4_state,
-            })
+            .execute(Command::from(
+                hex_project::TrackCommand::InsertTrackWithDevice {
+                    name: "fm4".into(),
+                    before_track: None,
+                    slot: hex_project::TrackDeviceSlot::Instrument,
+                    state: fm4_state,
+                },
+            ))
             .unwrap()
         else {
             panic!("track")
         };
         let Created::Clip(c) = proj_ed
-            .execute(Command::PlaceMidiClip {
+            .execute(Command::from(hex_project::MidiCommand::PlaceMidiClip {
                 track: t,
                 start: BeatTime::ZERO,
                 length: BeatTime::ONE,
-            })
+            }))
             .unwrap()
         else {
             panic!("clip")
         };
         let Created::Note(n) = proj_ed
-            .execute(Command::AddMidiNote {
+            .execute(Command::from(hex_project::MidiCommand::AddMidiNote {
                 clip: c,
                 start: BeatTime::ZERO,
                 duration: BeatTime::ONE,
                 pitch: 60,
                 channel: 1,
                 velocity: 100,
-            })
+            }))
             .unwrap()
         else {
             panic!("note")
         };
         proj_ed
-            .execute(Command::SetMidiNoteExpression {
-                clip: c,
-                note: n,
-                expression: NoteExpression {
-                    pitch_offset_cents: cents,
-                    timbre: 0,
-                    pressure: 0,
+            .execute(Command::from(
+                hex_project::MidiCommand::SetMidiNoteExpression {
+                    clip: c,
+                    note: n,
+                    expression: NoteExpression {
+                        pitch_offset_cents: cents,
+                        timbre: 0,
+                        pressure: 0,
+                    },
+                    points: Vec::new(),
                 },
-                points: Vec::new(),
-            })
+            ))
             .unwrap();
         let rev = std::sync::Arc::new(
             hex_engine::PreparedRevision::prepare(

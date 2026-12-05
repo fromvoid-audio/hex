@@ -74,12 +74,12 @@ mod tests {
         let mut editor = Editor::new(project.clone(), 8).unwrap();
         let track = project.tracks()[0].id();
         editor
-            .execute(Command::LoadInstrument {
+            .execute(Command::from(hex_project::DeviceCommand::LoadInstrument {
                 track,
                 replacing: None,
                 state: hex_project::default_instrument_state().unwrap(),
                 device_name: "sine".into(),
-            })
+            }))
             .unwrap();
         assert_eq!(editor.project().track(track).unwrap().name(), "track 1");
         let saved = crate::encode(&project).unwrap();
@@ -96,13 +96,15 @@ mod tests {
     fn automatic_names_roundtrip_refuse_older_writers_and_strict_inventory() {
         let mut editor = Editor::new(Project::new(48_000).unwrap(), 8).unwrap();
         editor
-            .execute(Command::AddTrack {
+            .execute(Command::from(hex_project::TrackCommand::AddTrack {
                 name: "user".into(),
-            })
+            }))
             .unwrap();
         for _ in 0..2 {
             let Created::Track(_) = editor
-                .execute(Command::InsertDefaultTrack { before_track: None })
+                .execute(Command::from(
+                    hex_project::TrackCommand::InsertDefaultTrack { before_track: None },
+                ))
                 .unwrap()
             else {
                 panic!("default track")

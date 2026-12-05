@@ -310,29 +310,31 @@ mod volume_tests {
         for console in [false, true] {
             let mut editor = Editor::new(Project::new(48_000).unwrap(), 8).unwrap();
             let Created::Track(track) = editor
-                .execute(Command::AddTrack {
+                .execute(Command::from(hex_project::TrackCommand::AddTrack {
                     name: "volume".into(),
-                })
+                }))
                 .unwrap()
             else {
                 panic!("track")
             };
             let clip = if console {
                 let Created::Scene(scene) = editor
-                    .execute(Command::AddScene {
+                    .execute(Command::from(hex_project::ClipCommand::AddScene {
                         name: "scene".into(),
-                    })
+                    }))
                     .unwrap()
                 else {
                     panic!("scene")
                 };
                 let Created::SessionClip(clip) = editor
-                    .execute(Command::CreateSessionMidiClip {
-                        track,
-                        scene,
-                        name: "clip".into(),
-                        source_length: BeatTime::ONE,
-                    })
+                    .execute(Command::from(
+                        hex_project::ClipCommand::CreateSessionMidiClip {
+                            track,
+                            scene,
+                            name: "clip".into(),
+                            source_length: BeatTime::ONE,
+                        },
+                    ))
                     .unwrap()
                 else {
                     panic!("clip")
@@ -340,11 +342,11 @@ mod volume_tests {
                 clip
             } else {
                 let Created::Clip(clip) = editor
-                    .execute(Command::PlaceMidiClip {
+                    .execute(Command::from(hex_project::MidiCommand::PlaceMidiClip {
                         track,
                         start: BeatTime::ZERO,
                         length: BeatTime::ONE,
-                    })
+                    }))
                     .unwrap()
                 else {
                     panic!("clip")
@@ -360,16 +362,18 @@ mod volume_tests {
             )
             .unwrap();
             editor
-                .execute(Command::ReplaceMidiClipVolume {
-                    clip,
-                    volume: volume.clone(),
-                })
+                .execute(Command::from(
+                    hex_project::MidiCommand::ReplaceMidiClipVolume {
+                        clip,
+                        volume: volume.clone(),
+                    },
+                ))
                 .unwrap();
             editor
-                .execute(Command::SetClipActive {
+                .execute(Command::from(hex_project::ClipCommand::SetClipActive {
                     clip,
                     active: false,
-                })
+                }))
                 .unwrap();
             let (isolated, owner, _) = isolated_source(editor.project(), clip).unwrap();
             assert!(!editor.project().clip_active(clip).unwrap());

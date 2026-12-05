@@ -878,8 +878,10 @@ fn real_utility_transfer_pressure_retry_restores_cancellation_without_changing_a
     }
     let (a_project, track) = utility_fixture::project_with_loop(64);
     let mut edit = hex_project::Editor::new(a_project.clone(), 4).unwrap();
-    edit.execute(hex_project::Command::RemoveTrack(track))
-        .unwrap();
+    edit.execute(hex_project::Command::from(
+        hex_project::TrackCommand::RemoveTrack(track),
+    ))
+    .unwrap();
     let b_project = edit.project();
     let mut a = utility_fixture::owner(&a_project);
     let b = utility_fixture::owner(b_project);

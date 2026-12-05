@@ -466,9 +466,9 @@ mod tests {
     fn stamps_and_valid_intent_cover_all_revision_stamped_device_requests() {
         let mut editor = Editor::new(Project::new(48_000).unwrap(), 16).unwrap();
         let Created::Track(track) = editor
-            .execute(Command::AddTrack {
+            .execute(Command::from(hex_project::TrackCommand::AddTrack {
                 name: "audio".into(),
-            })
+            }))
             .unwrap()
         else {
             panic!("track");
@@ -476,11 +476,11 @@ mod tests {
         let utility = DeviceTypeId::from_static("hex.utility");
         let utility_state = hex_engine::default_native_device_state(utility).unwrap();
         let Created::Device(device) = editor
-            .execute(Command::InsertDevice {
+            .execute(Command::from(hex_project::DeviceCommand::InsertDevice {
                 track,
                 before: None,
                 state: utility_state,
-            })
+            }))
             .unwrap()
         else {
             panic!("device");

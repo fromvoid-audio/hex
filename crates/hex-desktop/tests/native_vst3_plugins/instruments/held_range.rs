@@ -46,33 +46,39 @@ fn resident_held_range_deactivation_releases_note_and_keeps_later_mixer_edits() 
     let imported = h.run(Request::Import(files.wav(44_100, 131_072)));
     let audio_track = imported.state.project.tracks()[0].id();
     (revision, _) = h.applied(revision);
-    let added = h.run(Request::Edit(Command::AddMidiTrack {
-        name: "held note".into(),
-    }));
+    let added = h.run(Request::Edit(Command::from(
+        hex_project::MidiCommand::AddMidiTrack {
+            name: "held note".into(),
+        },
+    )));
     let Some(Created::Track(track)) = added.created else {
         panic!("midi track")
     };
     (revision, _) = h.applied(revision);
     let length = BeatTime::from_quarters(32).unwrap();
     let Some(Created::Clip(clip)) = h
-        .run(Request::Edit(Command::PlaceMidiClip {
-            track,
-            start: BeatTime::ZERO,
-            length,
-        }))
+        .run(Request::Edit(Command::from(
+            hex_project::MidiCommand::PlaceMidiClip {
+                track,
+                start: BeatTime::ZERO,
+                length,
+            },
+        )))
         .created
     else {
         panic!("midi clip")
     };
     (revision, _) = h.applied(revision);
-    let authored = h.run(Request::Edit(Command::AddMidiNote {
-        clip,
-        start: BeatTime::ZERO,
-        duration: length,
-        pitch: 60,
-        channel: 0,
-        velocity: 63,
-    }));
+    let authored = h.run(Request::Edit(Command::from(
+        hex_project::MidiCommand::AddMidiNote {
+            clip,
+            start: BeatTime::ZERO,
+            duration: length,
+            pitch: 60,
+            channel: 0,
+            velocity: 63,
+        },
+    )));
     (revision, _) = h.applied(revision);
     let mut insertion = request(&authored.state, PluginEffectDestination::Instrument(track));
     insertion.selection = selected;
@@ -127,10 +133,12 @@ fn resident_held_range_deactivation_releases_note_and_keeps_later_mixer_edits() 
         .beat_to_frame(length)
         .unwrap();
     let range = hex_project::TimeRange::new(vec![track], 0, until).unwrap();
-    let pending = h.run(Request::Edit(Command::SetTimeRangeActive {
-        range: range.clone(),
-        active: false,
-    }));
+    let pending = h.run(Request::Edit(Command::from(
+        hex_project::ClipCommand::SetTimeRangeActive {
+            range: range.clone(),
+            active: false,
+        },
+    )));
     assert!(
         !pending.request_complete,
         "a held range requires the actual audio decision"
@@ -156,7 +164,9 @@ fn resident_held_range_deactivation_releases_note_and_keeps_later_mixer_edits() 
     }
     let mut last_audio = after_deactivate.audio_revision;
     for muted in [true, false] {
-        let event = h.run(Request::Edit(Command::ToggleMute(audio_track)));
+        let event = h.run(Request::Edit(Command::from(
+            hex_project::TrackCommand::ToggleMute(audio_track),
+        )));
         assert_eq!(
             event.state.project.track(audio_track).unwrap().muted(),
             muted

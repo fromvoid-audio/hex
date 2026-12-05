@@ -7,54 +7,56 @@ use serde_json::{Value, json};
 fn fixture() -> Project {
     let mut e = Editor::new(Project::new(48000).unwrap(), 8).unwrap();
     let Created::Track(track) = e
-        .execute(Command::AddTrack {
+        .execute(Command::from(hex_project::TrackCommand::AddTrack {
             name: "gain".into(),
-        })
+        }))
         .unwrap()
     else {
         panic!("track")
     };
-    e.execute(Command::ReplaceTrackGainEnvelope {
-        track,
-        points: vec![
-            GainPoint {
-                incoming_gain: None,
-                beat: BeatTime::ZERO,
-                gain: 0.25,
-                outgoing: GainInterpolation::Linear,
-            },
-            GainPoint {
-                incoming_gain: None,
-                beat: BeatTime::ONE,
-                gain: 1.5,
-                outgoing: GainInterpolation::Step,
-            },
-        ],
-    })
+    e.execute(Command::from(
+        hex_project::AutomationCommand::ReplaceTrackGainEnvelope {
+            track,
+            points: vec![
+                GainPoint {
+                    incoming_gain: None,
+                    beat: BeatTime::ZERO,
+                    gain: 0.25,
+                    outgoing: GainInterpolation::Linear,
+                },
+                GainPoint {
+                    incoming_gain: None,
+                    beat: BeatTime::ONE,
+                    gain: 1.5,
+                    outgoing: GainInterpolation::Step,
+                },
+            ],
+        },
+    ))
     .unwrap();
     let mut buses = Vec::new();
     for _ in 0..2 {
         let Created::ReturnTrack(id) = e
-            .execute(Command::AddReturnTrack {
+            .execute(Command::from(hex_project::TrackCommand::AddReturnTrack {
                 name: "return".into(),
-            })
+            }))
             .unwrap()
         else {
             panic!("return")
         };
         buses.push(id);
     }
-    e.execute(Command::SetReturnSend {
+    e.execute(Command::from(hex_project::TrackCommand::SetReturnSend {
         track,
         return_track: buses[0],
         gain: 0.5,
-    })
+    }))
     .unwrap();
-    e.execute(Command::SetReturnFeed {
+    e.execute(Command::from(hex_project::RoutingCommand::SetReturnFeed {
         source: buses[0],
         destination: buses[1],
         gain: 0.5,
-    })
+    }))
     .unwrap();
     let mut s = e.project().snapshot();
     s.import_provenance =
@@ -175,10 +177,10 @@ fn schema22_epoch_only_save_history_retains_base_feeds_sends_provenance_and_opaq
     let mut baseline = Editor::new(fixture(), 8).unwrap();
     let track = baseline.project().tracks()[0].id();
     baseline
-        .execute(Command::SetTrackColor {
+        .execute(Command::from(hex_project::TrackCommand::SetTrackColor {
             track,
             color: hex_project::ElementColor::Gray,
-        })
+        }))
         .unwrap();
     let previous = baseline.project().clone();
     let mut snapshot = previous.snapshot();
@@ -193,7 +195,9 @@ fn schema22_epoch_only_save_history_retains_base_feeds_sends_provenance_and_opaq
     let mut editor = Editor::new(project.clone(), 8).unwrap();
     let owner = project.tracks()[0].id();
     editor
-        .execute(Command::ClearTrackGainEnvelope { track: owner })
+        .execute(Command::from(
+            hex_project::AutomationCommand::ClearTrackGainEnvelope { track: owner },
+        ))
         .unwrap();
     assert_eq!(
         editor.project().tracks()[0].gain_lane().recording_epoch(),
@@ -224,45 +228,47 @@ fn schema24_combined_model_roundtrip_keeps_trimmed_devices_routes_automation_and
         Some(ImportProvenance::new("external-project", 1, 1, vec![0, 255, 42, 7]).unwrap());
     let mut editor = Editor::new(Project::from_snapshot(snapshot).unwrap(), 32).unwrap();
     let Created::Track(track) = editor
-        .execute(Command::InsertTrackWithDevice {
-            name: "combined".into(),
-            before_track: None,
-            slot: hex_project::TrackDeviceSlot::Instrument,
-            state: hex_project::default_instrument_state().expect("fixture instrument state"),
-        })
+        .execute(Command::from(
+            hex_project::TrackCommand::InsertTrackWithDevice {
+                name: "combined".into(),
+                before_track: None,
+                slot: hex_project::TrackDeviceSlot::Instrument,
+                state: hex_project::default_instrument_state().expect("fixture instrument state"),
+            },
+        ))
         .unwrap()
     else {
         panic!("track")
     };
     let Created::ReturnTrack(first_return) = editor
-        .execute(Command::AddReturnTrack {
+        .execute(Command::from(hex_project::TrackCommand::AddReturnTrack {
             name: "first return".into(),
-        })
+        }))
         .unwrap()
     else {
         panic!("return")
     };
     let Created::ReturnTrack(second_return) = editor
-        .execute(Command::AddReturnTrack {
+        .execute(Command::from(hex_project::TrackCommand::AddReturnTrack {
             name: "second return".into(),
-        })
+        }))
         .unwrap()
     else {
         panic!("return")
     };
     editor
-        .execute(Command::SetReturnSend {
+        .execute(Command::from(hex_project::TrackCommand::SetReturnSend {
             track,
             return_track: first_return,
             gain: 0.375,
-        })
+        }))
         .unwrap();
     editor
-        .execute(Command::SetReturnFeed {
+        .execute(Command::from(hex_project::RoutingCommand::SetReturnFeed {
             source: first_return,
             destination: second_return,
             gain: 0.625,
-        })
+        }))
         .unwrap();
 
     let hosted_effect = |kind: &'static str, input: f32, output: f32| {
@@ -274,11 +280,11 @@ fn schema24_combined_model_roundtrip_keeps_trimmed_devices_routes_automation_and
             .unwrap()
     };
     let Created::Device(track_effect) = editor
-        .execute(Command::InsertDevice {
+        .execute(Command::from(hex_project::DeviceCommand::InsertDevice {
             track,
             before: None,
             state: hosted_effect("vendor.track-effect", 2.5, -4.0),
-        })
+        }))
         .unwrap()
     else {
         panic!("track effect")
@@ -291,17 +297,21 @@ fn schema24_combined_model_roundtrip_keeps_trimmed_devices_routes_automation_and
         .unwrap()
         .id();
     editor
-        .execute(Command::ReplaceDeviceState {
-            device: instrument,
-            state: hosted_effect("vendor.instrument", -3.5, 1.25),
-        })
+        .execute(Command::from(
+            hex_project::DeviceCommand::ReplaceDeviceState {
+                device: instrument,
+                state: hosted_effect("vendor.instrument", -3.5, 1.25),
+            },
+        ))
         .unwrap();
     let Created::Device(return_effect) = editor
-        .execute(Command::InsertReturnDevice {
-            return_track: first_return,
-            before: None,
-            state: hosted_effect("vendor.return-effect", 5.0, -7.25),
-        })
+        .execute(Command::from(
+            hex_project::DeviceCommand::InsertReturnDevice {
+                return_track: first_return,
+                before: None,
+                state: hosted_effect("vendor.return-effect", 5.0, -7.25),
+            },
+        ))
         .unwrap()
     else {
         panic!("return effect")

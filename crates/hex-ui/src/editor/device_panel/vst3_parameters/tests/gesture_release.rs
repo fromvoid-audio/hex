@@ -478,11 +478,11 @@ fn vst3_knob_text_draft_conversion_and_plugin_gesture_protect_fold_finalize_and_
         )
         .unwrap();
         let hex_project::Created::Device(other) = scratch
-            .execute(Command::InsertDevice {
+            .execute(Command::from(hex_project::DeviceCommand::InsertDevice {
                 track,
                 before: None,
                 state: utility,
-            })
+            }))
             .unwrap()
         else {
             panic!("utility");

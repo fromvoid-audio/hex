@@ -9,38 +9,38 @@ fn fixture() -> (
 ) {
     let mut editor = Editor::new(Project::new(48_000).expect("project"), 16).expect("editor");
     let audio = match editor
-        .execute(Command::AddTrack {
+        .execute(Command::from(hex_project::TrackCommand::AddTrack {
             name: "audio".into(),
-        })
+        }))
         .expect("audio track")
     {
         Created::Track(id) => id,
         other => panic!("unexpected: {other:?}"),
     };
     let instrument = match editor
-        .execute(Command::AddMidiTrack {
+        .execute(Command::from(hex_project::MidiCommand::AddMidiTrack {
             name: "instrument".into(),
-        })
+        }))
         .expect("instrument")
     {
         Created::Track(id) => id,
         other => panic!("unexpected: {other:?}"),
     };
     let scene = match editor
-        .execute(Command::AddScene {
+        .execute(Command::from(hex_project::ClipCommand::AddScene {
             name: "scene".into(),
-        })
+        }))
         .expect("scene")
     {
         Created::Scene(id) => id,
         other => panic!("unexpected: {other:?}"),
     };
     let asset = match editor
-        .execute(Command::AddAsset {
+        .execute(Command::from(hex_project::ClipCommand::AddAsset {
             path: "fixture.wav".into(),
             sample_rate: 48_000,
             frames: 32,
-        })
+        }))
         .expect("asset")
     {
         Created::Asset(id) => id,
@@ -54,32 +54,40 @@ fn session_audio_is_available_on_hybrid_tracks_and_protects_referenced_assets() 
     let (mut editor, audio, instrument, scene, asset) = fixture();
     assert!(
         editor
-            .execute(Command::CreateSessionAudioClip {
-                track: audio,
-                scene,
-                name: "bad range".into(),
-                asset,
-                source_start: 8,
-                source_end: 8
-            })
+            .execute(Command::from(
+                hex_project::ClipCommand::CreateSessionAudioClip {
+                    track: audio,
+                    scene,
+                    name: "bad range".into(),
+                    asset,
+                    source_start: 8,
+                    source_end: 8
+                }
+            ))
             .is_err()
     );
     assert_eq!(editor.project().session_cells().len(), 0);
     let clip = match editor
-        .execute(Command::CreateSessionAudioClip {
-            track: instrument,
-            scene,
-            name: "region".into(),
-            asset,
-            source_start: 7,
-            source_end: 29,
-        })
+        .execute(Command::from(
+            hex_project::ClipCommand::CreateSessionAudioClip {
+                track: instrument,
+                scene,
+                name: "region".into(),
+                asset,
+                source_start: 7,
+                source_end: 29,
+            },
+        ))
         .expect("valid audio source")
     {
         Created::SessionClip(id) => id,
         other => panic!("unexpected: {other:?}"),
     };
-    assert!(editor.execute(Command::RemoveAsset(asset)).is_err());
+    assert!(
+        editor
+            .execute(Command::from(hex_project::ClipCommand::RemoveAsset(asset)))
+            .is_err()
+    );
     assert_eq!(
         editor
             .project()
@@ -93,7 +101,7 @@ fn session_audio_is_available_on_hybrid_tracks_and_protects_referenced_assets() 
 fn arrangement_copy_and_scene_duplication_create_independent_audio_clip_ids() {
     let (mut editor, audio, _, scene, asset) = fixture();
     let arrangement = match editor
-        .execute(Command::PlaceClip {
+        .execute(Command::from(hex_project::ClipCommand::PlaceClip {
             track: audio,
             asset,
             start: 100,
@@ -101,17 +109,19 @@ fn arrangement_copy_and_scene_duplication_create_independent_audio_clip_ids() {
             source_offset: 4,
             source_length: 20,
             looping: false,
-        })
+        }))
         .expect("arrangement placement")
     {
         Created::Clip(id) => id,
         other => panic!("unexpected: {other:?}"),
     };
     let copied = match editor
-        .execute(Command::CopyArrangementAudioClipToSession {
-            source: arrangement,
-            scene,
-        })
+        .execute(Command::from(
+            hex_project::ClipCommand::CopyArrangementAudioClipToSession {
+                source: arrangement,
+                scene,
+            },
+        ))
         .expect("copy to Session")
     {
         Created::SessionClip(id) => id,
@@ -126,7 +136,9 @@ fn arrangement_copy_and_scene_duplication_create_independent_audio_clip_ids() {
         (4, 24)
     );
     let duplicate_scene = match editor
-        .execute(Command::DuplicateScene(scene))
+        .execute(Command::from(hex_project::ClipCommand::DuplicateScene(
+            scene,
+        )))
         .expect("duplicate scene")
     {
         Created::Scene(id) => id,
@@ -148,32 +160,36 @@ fn arrangement_copy_and_scene_duplication_create_independent_audio_clip_ids() {
     );
     let duplicated_id = duplicated.id();
     let third_scene = match editor
-        .execute(Command::AddScene {
+        .execute(Command::from(hex_project::ClipCommand::AddScene {
             name: "third".into(),
-        })
+        }))
         .expect("third scene")
     {
         Created::Scene(id) => id,
         other => panic!("unexpected: {other:?}"),
     };
     let cell_copy = match editor
-        .execute(Command::DuplicateSessionAudioCell {
-            track: audio,
-            from_scene: scene,
-            to_scene: third_scene,
-        })
+        .execute(Command::from(
+            hex_project::ClipCommand::DuplicateSessionAudioCell {
+                track: audio,
+                from_scene: scene,
+                to_scene: third_scene,
+            },
+        ))
         .expect("duplicate Session audio cell")
     {
         Created::SessionClip(id) => id,
         other => panic!("unexpected: {other:?}"),
     };
     editor
-        .execute(Command::SetSessionAudioClipSource {
-            clip: cell_copy,
-            asset,
-            source_start: 10,
-            source_end: 18,
-        })
+        .execute(Command::from(
+            hex_project::ClipCommand::SetSessionAudioClipSource {
+                clip: cell_copy,
+                asset,
+                source_start: 10,
+                source_end: 18,
+            },
+        ))
         .expect("edit copied source window");
     assert_eq!(
         editor
@@ -200,11 +216,13 @@ fn arrangement_copy_and_scene_duplication_create_independent_audio_clip_ids() {
     assert!(editor.redo());
     assert!(
         editor
-            .execute(Command::DuplicateSessionAudioCell {
-                track: audio,
-                from_scene: scene,
-                to_scene: duplicate_scene
-            })
+            .execute(Command::from(
+                hex_project::ClipCommand::DuplicateSessionAudioCell {
+                    track: audio,
+                    from_scene: scene,
+                    to_scene: duplicate_scene
+                }
+            ))
             .is_err()
     );
     assert!(editor.undo());
@@ -229,14 +247,16 @@ fn arrangement_copy_and_scene_duplication_create_independent_audio_clip_ids() {
 fn snapshots_reject_missing_audio_media_and_invalid_source_windows() {
     let (mut editor, audio, _, scene, asset) = fixture();
     editor
-        .execute(Command::CreateSessionAudioClip {
-            track: audio,
-            scene,
-            name: "region".into(),
-            asset,
-            source_start: 2,
-            source_end: 9,
-        })
+        .execute(Command::from(
+            hex_project::ClipCommand::CreateSessionAudioClip {
+                track: audio,
+                scene,
+                name: "region".into(),
+                asset,
+                source_start: 2,
+                source_end: 9,
+            },
+        ))
         .expect("clip");
     let snapshot = editor.project().snapshot();
     let mut missing = snapshot.clone();
@@ -273,76 +293,88 @@ fn snapshots_reject_missing_audio_media_and_invalid_source_windows() {
 fn invalid_audio_source_edits_preserve_project_history_and_redo_branch() {
     let (mut editor, audio, _, scene, asset) = fixture();
     let clip = match editor
-        .execute(Command::CreateSessionAudioClip {
-            track: audio,
-            scene,
-            name: "source".into(),
-            asset,
-            source_start: 2,
-            source_end: 9,
-        })
+        .execute(Command::from(
+            hex_project::ClipCommand::CreateSessionAudioClip {
+                track: audio,
+                scene,
+                name: "source".into(),
+                asset,
+                source_start: 2,
+                source_end: 9,
+            },
+        ))
         .expect("clip")
     {
         Created::SessionClip(id) => id,
         other => panic!("unexpected: {other:?}"),
     };
     editor
-        .execute(Command::SetSessionAudioClipSource {
-            clip,
-            asset,
-            source_start: 5,
-            source_end: 20,
-        })
+        .execute(Command::from(
+            hex_project::ClipCommand::SetSessionAudioClipSource {
+                clip,
+                asset,
+                source_start: 5,
+                source_end: 20,
+            },
+        ))
         .expect("valid source edit");
     assert!(editor.undo());
     let before_invalid_range = editor.project().clone();
     assert!(editor.can_redo());
     assert!(
         editor
-            .execute(Command::SetSessionAudioClipSource {
-                clip,
-                asset,
-                source_start: 9,
-                source_end: 40,
-            })
+            .execute(Command::from(
+                hex_project::ClipCommand::SetSessionAudioClipSource {
+                    clip,
+                    asset,
+                    source_start: 9,
+                    source_end: 40,
+                }
+            ))
             .is_err()
     );
     assert_eq!(editor.project(), &before_invalid_range);
     assert!(editor.can_redo());
 
     let removed_asset = match editor
-        .execute(Command::AddAsset {
+        .execute(Command::from(hex_project::ClipCommand::AddAsset {
             path: "removed.wav".into(),
             sample_rate: 48_000,
             frames: 16,
-        })
+        }))
         .expect("extra asset")
     {
         Created::Asset(id) => id,
         other => panic!("unexpected: {other:?}"),
     };
     editor
-        .execute(Command::RemoveAsset(removed_asset))
+        .execute(Command::from(hex_project::ClipCommand::RemoveAsset(
+            removed_asset,
+        )))
         .expect("remove unreferenced asset");
     editor
-        .execute(Command::SetSessionAudioClipSource {
-            clip,
-            asset,
-            source_start: 4,
-            source_end: 12,
-        })
+        .execute(Command::from(
+            hex_project::ClipCommand::SetSessionAudioClipSource {
+                clip,
+                asset,
+                source_start: 4,
+                source_end: 12,
+            },
+        ))
         .expect("second valid source edit");
     assert!(editor.undo());
     let before_missing_asset = editor.project().clone();
     assert!(editor.can_redo());
     assert!(
         editor
-            .execute(Command::SetSessionAudioClipSource {
-                clip,
-                asset: removed_asset,
-                source_start: 0,
-                source_end: 8,
-            })
+            .execute(Command::from(
+                hex_project::ClipCommand::SetSessionAudioClipSource {
+                    clip,
+                    asset: removed_asset,
+                    source_start: 0,
+                    source_end: 8,
+                }
+            ))
             .is_err()
     );
     assert_eq!(editor.project(), &before_missing_asset);
@@ -353,34 +385,38 @@ fn invalid_audio_source_edits_preserve_project_history_and_redo_branch() {
 fn stale_audio_clip_ids_and_exhausted_project_ids_refuse_without_mutation() {
     let (mut editor, audio, _, scene, asset) = fixture();
     let clip = match editor
-        .execute(Command::CreateSessionAudioClip {
-            track: audio,
-            scene,
-            name: "stale source".into(),
-            asset,
-            source_start: 0,
-            source_end: 8,
-        })
+        .execute(Command::from(
+            hex_project::ClipCommand::CreateSessionAudioClip {
+                track: audio,
+                scene,
+                name: "stale source".into(),
+                asset,
+                source_start: 0,
+                source_end: 8,
+            },
+        ))
         .expect("clip")
     {
         Created::SessionClip(id) => id,
         other => panic!("unexpected: {other:?}"),
     };
     editor
-        .execute(Command::ClearSessionCell {
+        .execute(Command::from(hex_project::ClipCommand::ClearSessionCell {
             track: audio,
             scene,
-        })
+        }))
         .expect("clear cell");
     let after_clear = editor.project().clone();
     assert!(
         editor
-            .execute(Command::SetSessionAudioClipSource {
-                clip,
-                asset,
-                source_start: 1,
-                source_end: 7,
-            })
+            .execute(Command::from(
+                hex_project::ClipCommand::SetSessionAudioClipSource {
+                    clip,
+                    asset,
+                    source_start: 1,
+                    source_end: 7,
+                }
+            ))
             .is_err()
     );
     assert_eq!(editor.project(), &after_clear);
@@ -392,14 +428,16 @@ fn stale_audio_clip_ids_and_exhausted_project_ids_refuse_without_mutation() {
     let before = exhausted.project().clone();
     assert!(
         exhausted
-            .execute(Command::CreateSessionAudioClip {
-                track: audio,
-                scene,
-                name: "cannot allocate".into(),
-                asset,
-                source_start: 0,
-                source_end: 8,
-            })
+            .execute(Command::from(
+                hex_project::ClipCommand::CreateSessionAudioClip {
+                    track: audio,
+                    scene,
+                    name: "cannot allocate".into(),
+                    asset,
+                    source_start: 0,
+                    source_end: 8,
+                }
+            ))
             .is_err()
     );
     assert_eq!(exhausted.project(), &before);
@@ -409,7 +447,7 @@ fn stale_audio_clip_ids_and_exhausted_project_ids_refuse_without_mutation() {
 fn arrangement_and_session_audio_share_the_global_clip_limit() {
     let (mut editor, audio, _, scene, asset) = fixture();
     editor
-        .execute(Command::PlaceClip {
+        .execute(Command::from(hex_project::ClipCommand::PlaceClip {
             track: audio,
             asset,
             start: 0,
@@ -417,7 +455,7 @@ fn arrangement_and_session_audio_share_the_global_clip_limit() {
             source_offset: 0,
             source_length: 1,
             looping: false,
-        })
+        }))
         .expect("seed arrangement clip");
     let mut snapshot = editor.project().snapshot();
     let first_id = snapshot.next_id;
@@ -434,14 +472,16 @@ fn arrangement_and_session_audio_share_the_global_clip_limit() {
     let before = editor.project().clone();
     assert!(
         editor
-            .execute(Command::CreateSessionAudioClip {
-                track: audio,
-                scene,
-                name: "over limit".into(),
-                asset,
-                source_start: 0,
-                source_end: 8,
-            })
+            .execute(Command::from(
+                hex_project::ClipCommand::CreateSessionAudioClip {
+                    track: audio,
+                    scene,
+                    name: "over limit".into(),
+                    asset,
+                    source_start: 0,
+                    source_end: 8,
+                }
+            ))
             .is_err()
     );
     assert_eq!(editor.project(), &before);
@@ -451,44 +491,46 @@ fn arrangement_and_session_audio_share_the_global_clip_limit() {
 fn audio_session_cell_move_clear_scene_delete_and_track_delete_follow_history() {
     let (mut editor, audio, _, scene, asset) = fixture();
     let second_track = match editor
-        .execute(Command::AddTrack {
+        .execute(Command::from(hex_project::TrackCommand::AddTrack {
             name: "second audio".into(),
-        })
+        }))
         .expect("second track")
     {
         Created::Track(id) => id,
         other => panic!("unexpected: {other:?}"),
     };
     let second_scene = match editor
-        .execute(Command::AddScene {
+        .execute(Command::from(hex_project::ClipCommand::AddScene {
             name: "second scene".into(),
-        })
+        }))
         .expect("second scene")
     {
         Created::Scene(id) => id,
         other => panic!("unexpected: {other:?}"),
     };
     let clip = match editor
-        .execute(Command::CreateSessionAudioClip {
-            track: audio,
-            scene,
-            name: "source".into(),
-            asset,
-            source_start: 1,
-            source_end: 8,
-        })
+        .execute(Command::from(
+            hex_project::ClipCommand::CreateSessionAudioClip {
+                track: audio,
+                scene,
+                name: "source".into(),
+                asset,
+                source_start: 1,
+                source_end: 8,
+            },
+        ))
         .expect("clip")
     {
         Created::SessionClip(id) => id,
         other => panic!("unexpected: {other:?}"),
     };
     editor
-        .execute(Command::MoveSessionCell {
+        .execute(Command::from(hex_project::ClipCommand::MoveSessionCell {
             from_track: audio,
             from_scene: scene,
             to_track: second_track,
             to_scene: second_scene,
-        })
+        }))
         .expect("move audio cell");
     assert!(editor.project().session_cell(audio, scene).is_none());
     assert!(matches!(
@@ -502,10 +544,10 @@ fn audio_session_cell_move_clear_scene_delete_and_track_delete_follow_history() 
     ));
     assert!(editor.redo());
     editor
-        .execute(Command::ClearSessionCell {
+        .execute(Command::from(hex_project::ClipCommand::ClearSessionCell {
             track: second_track,
             scene: second_scene,
-        })
+        }))
         .expect("clear moved cell");
     assert!(
         editor
@@ -516,7 +558,9 @@ fn audio_session_cell_move_clear_scene_delete_and_track_delete_follow_history() 
     assert!(editor.undo());
     assert!(editor.project().session_audio_clip(clip).is_some());
     editor
-        .execute(Command::RemoveScene(second_scene))
+        .execute(Command::from(hex_project::ClipCommand::RemoveScene(
+            second_scene,
+        )))
         .expect("remove scene");
     assert!(
         editor
@@ -527,7 +571,9 @@ fn audio_session_cell_move_clear_scene_delete_and_track_delete_follow_history() 
     assert!(editor.undo());
     assert!(editor.project().session_audio_clip(clip).is_some());
     editor
-        .execute(Command::RemoveTrack(second_track))
+        .execute(Command::from(hex_project::TrackCommand::RemoveTrack(
+            second_track,
+        )))
         .expect("remove track");
     assert!(editor.project().track(second_track).is_none());
     assert!(editor.undo());
@@ -539,14 +585,16 @@ fn console_audio_cycles_preserve_retained_source_history_and_duplicate_independe
     use hex_project::SessionAudioLoop;
     let (mut editor, track, _, scene, asset) = fixture();
     let Created::SessionClip(clip) = editor
-        .execute(Command::CreateSessionAudioClip {
-            track,
-            scene,
-            name: "intro and loop".into(),
-            asset,
-            source_start: 3,
-            source_end: 29,
-        })
+        .execute(Command::from(
+            hex_project::ClipCommand::CreateSessionAudioClip {
+                track,
+                scene,
+                name: "intro and loop".into(),
+                asset,
+                source_start: 3,
+                source_end: 29,
+            },
+        ))
         .unwrap()
     else {
         panic!("clip")
@@ -554,10 +602,12 @@ fn console_audio_cycles_preserve_retained_source_history_and_duplicate_independe
     let original = editor.project().clone();
     let cycle = SessionAudioLoop::new(7, 13).unwrap();
     editor
-        .execute(Command::SetSessionAudioClipLoop {
-            clip,
-            loop_range: Some(cycle),
-        })
+        .execute(Command::from(
+            hex_project::ClipCommand::SetSessionAudioClipLoop {
+                clip,
+                loop_range: Some(cycle),
+            },
+        ))
         .unwrap();
     let looping = editor.project().clone();
     let item = looping.session_audio_clip(clip).unwrap();
@@ -572,10 +622,12 @@ fn console_audio_cycles_preserve_retained_source_history_and_duplicate_independe
     ] {
         assert!(
             editor
-                .execute(Command::SetSessionAudioClipLoop {
-                    clip,
-                    loop_range: Some(invalid)
-                })
+                .execute(Command::from(
+                    hex_project::ClipCommand::SetSessionAudioClipLoop {
+                        clip,
+                        loop_range: Some(invalid)
+                    }
+                ))
                 .is_err()
         );
         assert_eq!(editor.project(), &looping);
@@ -583,12 +635,14 @@ fn console_audio_cycles_preserve_retained_source_history_and_duplicate_independe
     assert!(SessionAudioLoop::new(7, 7).is_err());
     assert!(
         editor
-            .execute(Command::SetSessionAudioClipSource {
-                clip,
-                asset,
-                source_start: 13,
-                source_end: 29
-            })
+            .execute(Command::from(
+                hex_project::ClipCommand::SetSessionAudioClipSource {
+                    clip,
+                    asset,
+                    source_start: 13,
+                    source_end: 29
+                }
+            ))
             .is_err()
     );
     assert_eq!(editor.project(), &looping);
@@ -596,7 +650,12 @@ fn console_audio_cycles_preserve_retained_source_history_and_duplicate_independe
     assert_eq!(editor.project(), &original);
     assert!(editor.redo());
     assert_eq!(editor.project(), &looping);
-    let Created::Scene(duplicate) = editor.execute(Command::DuplicateScene(scene)).unwrap() else {
+    let Created::Scene(duplicate) = editor
+        .execute(Command::from(hex_project::ClipCommand::DuplicateScene(
+            scene,
+        )))
+        .unwrap()
+    else {
         panic!("scene")
     };
     let SessionCellContent::Audio(copied) =
@@ -607,10 +666,12 @@ fn console_audio_cycles_preserve_retained_source_history_and_duplicate_independe
     assert_eq!(copied.loop_range(), Some(cycle));
     let copied_id = copied.id();
     editor
-        .execute(Command::SetSessionAudioClipLoop {
-            clip: copied_id,
-            loop_range: None,
-        })
+        .execute(Command::from(
+            hex_project::ClipCommand::SetSessionAudioClipLoop {
+                clip: copied_id,
+                loop_range: None,
+            },
+        ))
         .unwrap();
     assert_eq!(
         editor

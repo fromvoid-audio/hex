@@ -484,12 +484,12 @@ mod tests {
         let mut editor = Editor::new(Project::new(48000).unwrap(), 1).unwrap();
         let mut asset = |name: &str| {
             let Created::Imported { asset, .. } = editor
-                .execute(Command::ImportAudioTrack {
+                .execute(Command::from(hex_project::ClipCommand::ImportAudioTrack {
                     name: name.into(),
                     path: name.into(),
                     sample_rate: 48000,
                     frames: 128,
-                })
+                }))
                 .unwrap()
             else {
                 panic!("import");

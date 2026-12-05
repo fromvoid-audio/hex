@@ -13,12 +13,14 @@ use std::{collections::BTreeMap, hint::black_box, sync::Arc};
 fn source_effect_fixture() -> (Editor, hex_project::DeviceId) {
     let mut editor = Editor::new(Project::new(48_000).unwrap(), 8).unwrap();
     let Created::Track(track) = editor
-        .execute(Command::InsertTrackWithDevice {
-            name: "instrument".into(),
-            before_track: None,
-            slot: TrackDeviceSlot::Instrument,
-            state: hex_project::default_instrument_state().unwrap(),
-        })
+        .execute(Command::from(
+            hex_project::TrackCommand::InsertTrackWithDevice {
+                name: "instrument".into(),
+                before_track: None,
+                slot: TrackDeviceSlot::Instrument,
+                state: hex_project::default_instrument_state().unwrap(),
+            },
+        ))
         .unwrap()
     else {
         panic!("track");
@@ -27,45 +29,47 @@ fn source_effect_fixture() -> (Editor, hex_project::DeviceId) {
     let source = owner.source_id().unwrap();
     let instrument = owner.instrument().unwrap().id();
     editor
-        .execute(Command::BindTrackSource {
+        .execute(Command::from(hex_project::DeviceCommand::BindTrackSource {
             track,
             source: None,
-        })
+        }))
         .unwrap();
     let Created::Device(device) = editor
-        .execute(Command::InsertNestedDevice {
-            parent: instrument,
-            state: UTILITY_DEFINITION.default_state().unwrap(),
-        })
+        .execute(Command::from(
+            hex_project::DeviceCommand::InsertNestedDevice {
+                parent: instrument,
+                state: UTILITY_DEFINITION.default_state().unwrap(),
+            },
+        ))
         .unwrap()
     else {
         panic!("source effect");
     };
     editor
-        .execute(Command::BindTrackSource {
+        .execute(Command::from(hex_project::DeviceCommand::BindTrackSource {
             track,
             source: Some(source),
-        })
+        }))
         .unwrap();
     let Created::Clip(clip) = editor
-        .execute(Command::PlaceMidiClip {
+        .execute(Command::from(hex_project::MidiCommand::PlaceMidiClip {
             track,
             start: BeatTime::ZERO,
             length: BeatTime::ONE,
-        })
+        }))
         .unwrap()
     else {
         panic!("midi clip");
     };
     editor
-        .execute(Command::AddMidiNote {
+        .execute(Command::from(hex_project::MidiCommand::AddMidiNote {
             clip,
             start: BeatTime::ZERO,
             duration: BeatTime::ONE,
             pitch: 60,
             channel: 0,
             velocity: 100,
-        })
+        }))
         .unwrap();
     (editor, device)
 }
@@ -74,18 +78,20 @@ fn source_effect_fixture() -> (Editor, hex_project::DeviceId) {
 fn reopened_source_effect_automation_crosses_a_step_without_callback_allocation() {
     let (mut editor, device) = source_effect_fixture();
     editor
-        .execute(Command::ReplaceDeviceAutomationTarget {
-            device,
-            target: DeviceAutomationTarget::Parameter(parameter::GAIN),
-            points: [(0, 0.0), (128, 1.0 / MAX_UTILITY_GAIN)]
-                .into_iter()
-                .map(|(frame, value)| AutomationPoint {
-                    beat: BeatTime::from_ratio(frame, 24_000).unwrap(),
-                    value: AutomationValue::new(value).unwrap(),
-                    outgoing: AutomationInterpolation::Step,
-                })
-                .collect(),
-        })
+        .execute(Command::from(
+            hex_project::AutomationCommand::ReplaceDeviceAutomationTarget {
+                device,
+                target: DeviceAutomationTarget::Parameter(parameter::GAIN),
+                points: [(0, 0.0), (128, 1.0 / MAX_UTILITY_GAIN)]
+                    .into_iter()
+                    .map(|(frame, value)| AutomationPoint {
+                        beat: BeatTime::from_ratio(frame, 24_000).unwrap(),
+                        value: AutomationValue::new(value).unwrap(),
+                        outgoing: AutomationInterpolation::Step,
+                    })
+                    .collect(),
+            },
+        ))
         .unwrap();
 
     let reopened = hex_storage::decode(&hex_storage::encode(editor.project()).unwrap()).unwrap();
@@ -132,29 +138,33 @@ fn reopened_source_effect_touch_reads_the_compensated_source_clock() {
         )
         .unwrap();
     editor
-        .execute(Command::InsertMainDevice {
-            before: None,
-            state: limiter,
-        })
+        .execute(Command::from(
+            hex_project::DeviceCommand::InsertMainDevice {
+                before: None,
+                state: limiter,
+            },
+        ))
         .unwrap();
     let base = editor.project().clone();
     let start = 64;
     let end = 128;
     let beat = |frame| base.tempo_map().frame_to_beat(frame).unwrap();
     editor
-        .execute(Command::SpliceDeviceAutomationTouch {
-            device,
-            target: DeviceAutomationTarget::Parameter(parameter::MUTE),
-            vst3_class: None,
-            spans: vec![DeviceAutomationTouchSpan {
-                start: beat(start),
-                end: beat(end),
-                steps: vec![DeviceAutomationTouchStep {
-                    beat: beat(start),
-                    value: AutomationValue::new(1.0).unwrap(),
+        .execute(Command::from(
+            hex_project::AutomationCommand::SpliceDeviceAutomationTouch {
+                device,
+                target: DeviceAutomationTarget::Parameter(parameter::MUTE),
+                vst3_class: None,
+                spans: vec![DeviceAutomationTouchSpan {
+                    start: beat(start),
+                    end: beat(end),
+                    steps: vec![DeviceAutomationTouchStep {
+                        beat: beat(start),
+                        value: AutomationValue::new(1.0).unwrap(),
+                    }],
                 }],
-            }],
-        })
+            },
+        ))
         .unwrap();
     let reopened = hex_storage::decode(&hex_storage::encode(editor.project()).unwrap()).unwrap();
     assert_eq!(reopened, *editor.project());

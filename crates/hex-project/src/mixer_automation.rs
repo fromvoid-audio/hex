@@ -311,17 +311,17 @@ mod tests {
     fn mixer_lanes_validate_evaluate_and_undo_redo() {
         let mut editor = Editor::new(Project::new(48_000).unwrap(), 16).unwrap();
         let Created::Track(track) = editor
-            .execute(Command::AddTrack {
+            .execute(Command::from(crate::TrackCommand::AddTrack {
                 name: "synth".into(),
-            })
+            }))
             .unwrap()
         else {
             panic!("expected track");
         };
         let Created::ReturnTrack(ret) = editor
-            .execute(Command::AddReturnTrack {
+            .execute(Command::from(crate::TrackCommand::AddReturnTrack {
                 name: "reverb".into(),
-            })
+            }))
             .unwrap()
         else {
             panic!("expected return");
@@ -330,85 +330,95 @@ mod tests {
         // Invalid values rejected cleanly without mutating state.
         assert!(
             editor
-                .execute(Command::SetTrackMixerAutomation {
-                    track,
-                    target: MixerLaneTarget::Balance,
-                    points: vec![MixerAutomationPoint {
-                        beat: q(0),
-                        value: 1.5,
-                        outgoing: AutomationInterpolation::Linear,
-                    }],
-                })
+                .execute(Command::from(
+                    crate::AutomationCommand::SetTrackMixerAutomation {
+                        track,
+                        target: MixerLaneTarget::Balance,
+                        points: vec![MixerAutomationPoint {
+                            beat: q(0),
+                            value: 1.5,
+                            outgoing: AutomationInterpolation::Linear,
+                        }],
+                    }
+                ))
                 .is_err()
         );
         assert!(
             editor
-                .execute(Command::SetTrackMixerAutomation {
-                    track,
-                    target: MixerLaneTarget::Mute,
-                    points: vec![MixerAutomationPoint {
-                        beat: q(0),
-                        value: -0.1,
-                        outgoing: AutomationInterpolation::Step,
-                    }],
-                })
+                .execute(Command::from(
+                    crate::AutomationCommand::SetTrackMixerAutomation {
+                        track,
+                        target: MixerLaneTarget::Mute,
+                        points: vec![MixerAutomationPoint {
+                            beat: q(0),
+                            value: -0.1,
+                            outgoing: AutomationInterpolation::Step,
+                        }],
+                    }
+                ))
                 .is_err()
         );
 
         let curve = AutomationInterpolation::Curve(CurveTension::from_millis(500).unwrap());
         editor
-            .execute(Command::SetTrackMixerAutomation {
-                track,
-                target: MixerLaneTarget::Balance,
-                points: vec![
-                    MixerAutomationPoint {
-                        beat: q(0),
-                        value: -1.0,
-                        outgoing: curve,
-                    },
-                    MixerAutomationPoint {
-                        beat: q(4),
-                        value: 1.0,
-                        outgoing: AutomationInterpolation::Linear,
-                    },
-                ],
-            })
+            .execute(Command::from(
+                crate::AutomationCommand::SetTrackMixerAutomation {
+                    track,
+                    target: MixerLaneTarget::Balance,
+                    points: vec![
+                        MixerAutomationPoint {
+                            beat: q(0),
+                            value: -1.0,
+                            outgoing: curve,
+                        },
+                        MixerAutomationPoint {
+                            beat: q(4),
+                            value: 1.0,
+                            outgoing: AutomationInterpolation::Linear,
+                        },
+                    ],
+                },
+            ))
             .unwrap();
         editor
-            .execute(Command::SetTrackMixerAutomation {
-                track,
-                target: MixerLaneTarget::Mute,
-                points: vec![
-                    MixerAutomationPoint {
-                        beat: q(0),
-                        value: 0.0,
-                        outgoing: AutomationInterpolation::Step,
-                    },
-                    MixerAutomationPoint {
-                        beat: q(2),
-                        value: 1.0,
-                        outgoing: AutomationInterpolation::Step,
-                    },
-                ],
-            })
+            .execute(Command::from(
+                crate::AutomationCommand::SetTrackMixerAutomation {
+                    track,
+                    target: MixerLaneTarget::Mute,
+                    points: vec![
+                        MixerAutomationPoint {
+                            beat: q(0),
+                            value: 0.0,
+                            outgoing: AutomationInterpolation::Step,
+                        },
+                        MixerAutomationPoint {
+                            beat: q(2),
+                            value: 1.0,
+                            outgoing: AutomationInterpolation::Step,
+                        },
+                    ],
+                },
+            ))
             .unwrap();
         editor
-            .execute(Command::SetTrackMixerAutomation {
-                track,
-                target: MixerLaneTarget::Send(ret),
-                points: vec![
-                    MixerAutomationPoint {
-                        beat: q(0),
-                        value: 0.0,
-                        outgoing: AutomationInterpolation::Linear,
-                    },
-                    MixerAutomationPoint {
-                        beat: q(4),
-                        value: 1.0,
-                        outgoing: AutomationInterpolation::Step,
-                    },
-                ],
-            })
+            .execute(Command::from(
+                crate::AutomationCommand::SetTrackMixerAutomation {
+                    track,
+                    target: MixerLaneTarget::Send(ret),
+                    points: vec![
+                        MixerAutomationPoint {
+                            beat: q(0),
+                            value: 0.0,
+                            outgoing: AutomationInterpolation::Linear,
+                        },
+                        MixerAutomationPoint {
+                            beat: q(4),
+                            value: 1.0,
+                            outgoing: AutomationInterpolation::Step,
+                        },
+                    ],
+                },
+            ))
             .unwrap();
 
         let t = editor.project().track(track).unwrap();
@@ -444,7 +454,9 @@ mod tests {
         );
 
         // Removing the return track prunes its send lane.
-        editor.execute(Command::RemoveReturnTrack(ret)).unwrap();
+        editor
+            .execute(Command::from(crate::TrackCommand::RemoveReturnTrack(ret)))
+            .unwrap();
         assert!(
             editor
                 .project()

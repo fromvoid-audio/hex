@@ -10,10 +10,12 @@ fn midi_take_survives_delayed_commit_and_refusal_while_document_actions_are_bloc
         let (mut visual, editor, _environment, clip) = fixture(cx);
         editor.update(&mut visual, |view, _| {
             let track = view.selected_track.unwrap();
-            assert!(view.enqueue(Request::Edit(Command::InsertInstrument {
-                track,
-                state: hex_project::default_instrument_state().unwrap()
-            })));
+            assert!(view.enqueue(Request::Edit(Command::from(
+                hex_project::DeviceCommand::InsertInstrument {
+                    track,
+                    state: hex_project::default_instrument_state().unwrap()
+                }
+            ))));
         });
         pump(&editor, &mut visual);
         let retained = editor.update(&mut visual, |view, _| {
@@ -39,9 +41,11 @@ fn midi_take_survives_delayed_commit_and_refusal_while_document_actions_are_bloc
             view.midi_editor.recorder.generation = view.project_generation;
             view.midi_editor.recorder.revision = state.revision;
             view.midi_editor.recorder.mode = Mode::Ready;
-            assert!(!view.enqueue(Request::Edit(Command::AddMidiTrack {
-                name: "blocked".into()
-            })));
+            assert!(!view.enqueue(Request::Edit(Command::from(
+                hex_project::MidiCommand::AddMidiTrack {
+                    name: "blocked".into()
+                }
+            ))));
             view.choose_project(
                 std::path::PathBuf::from("/tmp/midi-take-guard.hex"),
                 hex_session::DocumentAudioMode::Resident,
@@ -124,10 +128,12 @@ fn midi_recording_worker_closure_distinguishes_unsubmitted_from_unknown_commit(
     use crate::editor::midi_canvas::creation_tests::{fixture, pump};
     let (mut visual, editor, _environment, clip) = fixture(cx);
     editor.update(&mut visual, |view, _| {
-        assert!(view.enqueue(Request::Edit(Command::InsertInstrument {
-            track: view.selected_track.unwrap(),
-            state: hex_project::default_instrument_state().unwrap()
-        })));
+        assert!(view.enqueue(Request::Edit(Command::from(
+            hex_project::DeviceCommand::InsertInstrument {
+                track: view.selected_track.unwrap(),
+                state: hex_project::default_instrument_state().unwrap()
+            }
+        ))));
     });
     pump(&editor, &mut visual);
     editor.update(&mut visual, |view, _| {
@@ -191,10 +197,12 @@ fn stopped_vst3_restore_is_admitted_and_defers_midi_take_commit_until_restored(
     let (mut visual, editor, _environment, clip) = fixture(cx);
     editor.update(&mut visual, |view, _| {
         let track = view.selected_track.unwrap();
-        assert!(view.enqueue(Request::Edit(Command::InsertInstrument {
-            track,
-            state: hex_project::default_instrument_state().unwrap(),
-        })));
+        assert!(view.enqueue(Request::Edit(Command::from(
+            hex_project::DeviceCommand::InsertInstrument {
+                track,
+                state: hex_project::default_instrument_state().unwrap(),
+            }
+        ))));
     });
     pump(&editor, &mut visual);
 
@@ -223,9 +231,11 @@ fn stopped_vst3_restore_is_admitted_and_defers_midi_take_commit_until_restored(
         assert!(view.midi_editor.recorder.capture_active_on_audio());
         assert!(view.edit_pending());
         assert!(view.edit_pending_for_stopped_restore());
-        assert!(!view.enqueue(Request::Edit(Command::AddMidiTrack {
-            name: "blocked".into(),
-        })));
+        assert!(!view.enqueue(Request::Edit(Command::from(
+            hex_project::MidiCommand::AddMidiTrack {
+                name: "blocked".into(),
+            }
+        ))));
 
         // Once Receipt::Finished drains on control (Mode::Ready), audio-side
         // capture is cleared so stopped VST3 restore is admitted even though
@@ -274,10 +284,12 @@ fn live_midi_recording_paints_completed_and_held_notes_on_arrangement_lane(
     let (mut visual, editor, _environment, clip_id) = fixture(cx);
     editor.update(&mut visual, |view, _| {
         let track = view.selected_track.unwrap();
-        assert!(view.enqueue(Request::Edit(Command::InsertInstrument {
-            track,
-            state: hex_project::default_instrument_state().unwrap(),
-        })));
+        assert!(view.enqueue(Request::Edit(Command::from(
+            hex_project::DeviceCommand::InsertInstrument {
+                track,
+                state: hex_project::default_instrument_state().unwrap(),
+            }
+        ))));
     });
     pump(&editor, &mut visual);
 
@@ -368,7 +380,7 @@ fn live_midi_recording_paints_completed_and_held_notes_on_arrangement_lane(
         let mut slipped = hex_project::Editor::new((*state.project).clone(), 8).unwrap();
         let q = |n| hex_project::BeatTime::from_quarters(n).unwrap();
         slipped
-            .execute(Command::SetMidiClipSource {
+            .execute(Command::from(hex_project::MidiCommand::SetMidiClipSource {
                 clip: clip_id,
                 source_length: q(8),
                 source_start: q(2),
@@ -376,7 +388,7 @@ fn live_midi_recording_paints_completed_and_held_notes_on_arrangement_lane(
                 loop_end: q(8),
                 looping: false,
                 length: q(4),
-            })
+            }))
             .unwrap();
         let project = slipped.project();
         let clip = project.midi_clip(clip_id).unwrap();
@@ -455,10 +467,12 @@ fn overdub_with_selected_clip_stays_open_ended_across_subsequent_clip_boundary(
     let (mut visual, editor, _environment, clip1) = fixture(cx);
     editor.update(&mut visual, |view, _| {
         let track = view.selected_track.unwrap();
-        assert!(view.enqueue(Request::Edit(Command::InsertInstrument {
-            track,
-            state: hex_project::default_instrument_state().unwrap(),
-        })));
+        assert!(view.enqueue(Request::Edit(Command::from(
+            hex_project::DeviceCommand::InsertInstrument {
+                track,
+                state: hex_project::default_instrument_state().unwrap(),
+            }
+        ))));
     });
     pump(&editor, &mut visual);
 
@@ -482,19 +496,21 @@ fn overdub_with_selected_clip_stays_open_ended_across_subsequent_clip_boundary(
         )
     });
     editor.update(&mut visual, |view, _| {
-        assert!(view.enqueue(Request::Edit(Command::PlaceMidiClipWithNotes {
-            track,
-            start: clip1_end_beat,
-            length: BeatTime::from_quarters(4).unwrap(),
-            notes: vec![MidiNoteInsert {
-                active: true,
-                start: BeatTime::ZERO,
-                duration: BeatTime::from_quarters(1).unwrap(),
-                pitch: 67,
-                channel: 0,
-                velocity: 90,
-            }],
-        })));
+        assert!(view.enqueue(Request::Edit(Command::from(
+            hex_project::MidiCommand::PlaceMidiClipWithNotes {
+                track,
+                start: clip1_end_beat,
+                length: BeatTime::from_quarters(4).unwrap(),
+                notes: vec![MidiNoteInsert {
+                    active: true,
+                    start: BeatTime::ZERO,
+                    duration: BeatTime::from_quarters(1).unwrap(),
+                    pitch: 67,
+                    channel: 0,
+                    velocity: 90,
+                }],
+            }
+        ))));
     });
     pump(&editor, &mut visual);
 

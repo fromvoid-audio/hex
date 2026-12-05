@@ -129,12 +129,12 @@ mod tests {
 
         let mut editor = Editor::new(Project::new(48_000).unwrap(), 8).unwrap();
         let Created::Imported { asset, .. } = editor
-            .execute(Command::ImportAudioTrack {
+            .execute(Command::from(hex_project::ClipCommand::ImportAudioTrack {
                 name: "dc".into(),
                 path: "dc.wav".into(),
                 sample_rate: 48_000,
                 frames: 8192,
-            })
+            }))
             .unwrap()
         else {
             panic!("expected audio asset")

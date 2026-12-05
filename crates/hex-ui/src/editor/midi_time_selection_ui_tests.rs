@@ -55,24 +55,26 @@ fn range_copy_three_times_keeps_destination_after_real_ack_and_later_frames(
     let beat = BeatTime::ONE.raw();
     editor.update(&mut visual, |v, _| {
         assert!(
-            v.enqueue(Request::Edit(Command::AddMidiNotes {
-                clip,
-                notes: [
-                    (beat / 4, beat / 2, 60),
-                    (beat, beat / 4, 64),
-                    (3 * beat / 2, beat / 4, 67)
-                ]
-                .into_iter()
-                .map(|(start, duration, pitch)| MidiNoteInsert {
-                    active: true,
-                    start: BeatTime::from_raw(start),
-                    duration: BeatTime::from_raw(duration),
-                    pitch,
-                    channel: 2,
-                    velocity: 93
-                })
-                .collect()
-            }))
+            v.enqueue(Request::Edit(Command::from(
+                hex_project::MidiCommand::AddMidiNotes {
+                    clip,
+                    notes: [
+                        (beat / 4, beat / 2, 60),
+                        (beat, beat / 4, 64),
+                        (3 * beat / 2, beat / 4, 67)
+                    ]
+                    .into_iter()
+                    .map(|(start, duration, pitch)| MidiNoteInsert {
+                        active: true,
+                        start: BeatTime::from_raw(start),
+                        duration: BeatTime::from_raw(duration),
+                        pitch,
+                        channel: 2,
+                        velocity: 93
+                    })
+                    .collect()
+                }
+            )))
         )
     });
     pump(&editor, &mut visual);
@@ -172,14 +174,16 @@ fn note_selection_takes_duplicate_ownership_and_active_tuning_terminal_rebases_r
     let (mut visual, editor, _environment, clip) = fixture(cx);
     let beat = BeatTime::ONE.raw();
     editor.update(&mut visual, |v, _| {
-        assert!(v.enqueue(Request::Edit(Command::AddMidiNote {
-            clip,
-            start: BeatTime::ONE,
-            duration: BeatTime::from_raw(beat / 4),
-            pitch: 60,
-            channel: 0,
-            velocity: 93
-        })))
+        assert!(v.enqueue(Request::Edit(Command::from(
+            hex_project::MidiCommand::AddMidiNote {
+                clip,
+                start: BeatTime::ONE,
+                duration: BeatTime::from_raw(beat / 4),
+                pitch: 60,
+                channel: 0,
+                velocity: 93
+            }
+        ))))
     });
     pump(&editor, &mut visual);
     drag(&mut visual, 0.125, 0.5);
@@ -315,15 +319,17 @@ fn actual_source_ack_cancels_old_pointer_and_blur_before_held_copy_ack_keeps_bas
     visual.simulate_mouse_move(last, Some(MouseButton::Left), Modifiers::default());
     visual.run_until_parked();
     editor.update(&mut visual, |v, _| {
-        assert!(v.enqueue(Request::Edit(Command::SetMidiClipSource {
-            clip,
-            source_length: BeatTime::from_quarters(4).unwrap(),
-            source_start: BeatTime::ONE,
-            loop_start: BeatTime::ZERO,
-            loop_end: BeatTime::from_quarters(4).unwrap(),
-            looping: false,
-            length: BeatTime::from_quarters(4).unwrap()
-        })))
+        assert!(v.enqueue(Request::Edit(Command::from(
+            hex_project::MidiCommand::SetMidiClipSource {
+                clip,
+                source_length: BeatTime::from_quarters(4).unwrap(),
+                source_start: BeatTime::ONE,
+                loop_start: BeatTime::ZERO,
+                loop_end: BeatTime::from_quarters(4).unwrap(),
+                looping: false,
+                length: BeatTime::from_quarters(4).unwrap()
+            }
+        ))))
     });
     pump(&editor, &mut visual);
     let after = editor.read_with(&visual, |v, _| v.state.as_ref().unwrap().project.snapshot());
@@ -375,21 +381,23 @@ fn actual_source_ack_cancels_old_pointer_and_blur_before_held_copy_ack_keeps_bas
 fn console_range_copy_keeps_arrangement_source_isolated(cx: &mut TestAppContext) {
     let (mut visual, editor, _environment, arrangement) = fixture(cx);
     editor.update(&mut visual, |v, _| {
-        assert!(v.enqueue(Request::Edit(Command::AddScene {
-            name: "range".into()
-        })));
+        assert!(v.enqueue(Request::Edit(Command::from(
+            hex_project::ClipCommand::AddScene {
+                name: "range".into()
+            }
+        ))));
     });
     pump(&editor, &mut visual);
     let scene = editor.read_with(&visual, |v, _| {
         v.state.as_ref().unwrap().project.scenes()[0].id()
     });
     editor.update(&mut visual, |v, _| {
-        assert!(
-            v.enqueue(Request::Edit(Command::CopyArrangementMidiToSession {
+        assert!(v.enqueue(Request::Edit(Command::from(
+            hex_project::ClipCommand::CopyArrangementMidiToSession {
                 source: arrangement,
                 scene
-            }))
-        );
+            }
+        ))));
     });
     pump(&editor, &mut visual);
     let before = editor.read_with(&visual, |v, _| {

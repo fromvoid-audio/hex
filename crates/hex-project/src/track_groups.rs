@@ -583,23 +583,27 @@ mod tests {
     fn group_and_ungroup_tracks_update_hierarchy_depth_and_subtree_ranges() {
         let mut editor = Editor::new(Project::new(48_000).unwrap(), 8).unwrap();
         let Created::Track(a) = editor
-            .execute(Command::AddTrack { name: "a".into() })
+            .execute(Command::from(crate::TrackCommand::AddTrack {
+                name: "a".into(),
+            }))
             .unwrap()
         else {
             panic!("track a")
         };
         let Created::Track(b) = editor
-            .execute(Command::AddTrack { name: "b".into() })
+            .execute(Command::from(crate::TrackCommand::AddTrack {
+                name: "b".into(),
+            }))
             .unwrap()
         else {
             panic!("track b")
         };
         let selection = TrackSelectionIds::new(&[a, b]).unwrap();
         let Created::Track(group) = editor
-            .execute(Command::GroupTracks {
+            .execute(Command::from(crate::TrackCommand::GroupTracks {
                 tracks: selection,
                 name: "drums".into(),
-            })
+            }))
             .unwrap()
         else {
             panic!("group")
@@ -613,7 +617,9 @@ mod tests {
         assert_eq!(hierarchy.row(a).unwrap().parent_group(), Some(group));
         assert_eq!(hierarchy.row(b).unwrap().depth(), 1);
 
-        editor.execute(Command::UngroupTrack(group)).unwrap();
+        editor
+            .execute(Command::from(crate::TrackCommand::UngroupTrack(group)))
+            .unwrap();
         assert!(!editor.project().has_group_tracks());
     }
 }

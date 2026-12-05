@@ -714,39 +714,39 @@ mod tests {
     fn looped_clip() -> (Editor, hex_project::ClipId) {
         let mut editor = Editor::new(Project::new(48_000).unwrap(), 64).unwrap();
         let Created::Track(track) = editor
-            .execute(Command::AddMidiTrack {
+            .execute(Command::from(hex_project::MidiCommand::AddMidiTrack {
                 name: "loop".into(),
-            })
+            }))
             .unwrap()
         else {
             panic!("track")
         };
         let Created::Clip(clip) = editor
-            .execute(Command::PlaceMidiClip {
+            .execute(Command::from(hex_project::MidiCommand::PlaceMidiClip {
                 track,
                 start: beats(2),
                 length: beats(4),
-            })
+            }))
             .unwrap()
         else {
             panic!("clip")
         };
         for (start, pitch) in [(BeatTime::ZERO, 60), (beats(1), 64), (beats(2), 67)] {
             editor
-                .execute(Command::AddMidiNote {
+                .execute(Command::from(hex_project::MidiCommand::AddMidiNote {
                     clip,
                     start,
                     duration: BeatTime::from_raw(BeatTime::ONE.raw() / 2),
                     pitch,
                     channel: 0,
                     velocity: 100,
-                })
+                }))
                 .unwrap();
         }
         // Source starts one beat in, loops [1, 3) and runs 40 repeats plus a
         // half-period tail: 1 + 2 * 40 + 1 beats.
         editor
-            .execute(Command::SetMidiClipSource {
+            .execute(Command::from(hex_project::MidiCommand::SetMidiClipSource {
                 clip,
                 source_length: beats(4),
                 source_start: beats(1),
@@ -754,13 +754,13 @@ mod tests {
                 loop_end: beats(3),
                 looping: true,
                 length: beats(82),
-            })
+            }))
             .unwrap();
         editor
-            .execute(Command::SetTempoPoint {
+            .execute(Command::from(hex_project::TrackCommand::SetTempoPoint {
                 beat: beats(30),
                 tempo: Tempo::new(90_000_000).unwrap(),
-            })
+            }))
             .unwrap();
         (editor, clip)
     }
@@ -873,10 +873,10 @@ mod tests {
         );
         // An edit publishes a new snapshot; the old result must not be reused.
         editor
-            .execute(Command::SetTempoPoint {
+            .execute(Command::from(hex_project::TrackCommand::SetTempoPoint {
                 beat: beats(4),
                 tempo: Tempo::new(60_000_000).unwrap(),
-            })
+            }))
             .unwrap();
         let edited = Arc::new(editor.project().clone());
         let clip = edited.midi_clip(id).unwrap();
@@ -1004,14 +1004,14 @@ mod tests {
             expected.len()
         );
         editor
-            .execute(Command::AddMidiNote {
+            .execute(Command::from(hex_project::MidiCommand::AddMidiNote {
                 clip: id,
                 start: BeatTime::from_raw(BeatTime::ONE.raw() * 3 / 2),
                 duration: BeatTime::from_raw(BeatTime::ONE.raw() / 4),
                 pitch: 72,
                 channel: 0,
                 velocity: 100,
-            })
+            }))
             .unwrap();
         let edited = editor.project().clone();
         let added = playback(&edited, edited.midi_clip(id).unwrap());
@@ -1031,37 +1031,37 @@ mod tests {
     fn tiled_clip() -> (Editor, hex_project::ClipId) {
         let mut editor = Editor::new(Project::new(48_000).unwrap(), 64).unwrap();
         let Created::Track(track) = editor
-            .execute(Command::AddMidiTrack {
+            .execute(Command::from(hex_project::MidiCommand::AddMidiTrack {
                 name: "tiles".into(),
-            })
+            }))
             .unwrap()
         else {
             panic!("track")
         };
         let Created::Clip(clip) = editor
-            .execute(Command::PlaceMidiClip {
+            .execute(Command::from(hex_project::MidiCommand::PlaceMidiClip {
                 track,
                 start: beats(2),
                 length: beats(4),
-            })
+            }))
             .unwrap()
         else {
             panic!("clip")
         };
         for (start, pitch) in [(BeatTime::ZERO, 60), (beats(1), 64), (beats(2), 67)] {
             editor
-                .execute(Command::AddMidiNote {
+                .execute(Command::from(hex_project::MidiCommand::AddMidiNote {
                     clip,
                     start,
                     duration: BeatTime::from_raw(BeatTime::ONE.raw() / 2),
                     pitch,
                     channel: 0,
                     velocity: 100,
-                })
+                }))
                 .unwrap();
         }
         editor
-            .execute(Command::SetMidiClipSource {
+            .execute(Command::from(hex_project::MidiCommand::SetMidiClipSource {
                 clip,
                 source_length: beats(4),
                 source_start: BeatTime::ZERO,
@@ -1069,14 +1069,14 @@ mod tests {
                 loop_end: beats(3),
                 looping: true,
                 length: beats(82),
-            })
+            }))
             .unwrap();
         editor
-            .execute(Command::TrimMidiClipEdge {
+            .execute(Command::from(hex_project::MidiCommand::TrimMidiClipEdge {
                 clip,
                 edge: hex_project::TrimEdge::Left,
                 beat: BeatTime::from_raw(beats(2).raw() + BeatTime::ONE.raw() / 4),
-            })
+            }))
             .unwrap();
         (editor, clip)
     }

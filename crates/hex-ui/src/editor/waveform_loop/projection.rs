@@ -203,12 +203,12 @@ mod tests {
     fn directed_fixture() -> (Editor, hex_project::ClipId, Arc<CachedWaveform>) {
         let mut editor = Editor::new(Project::new(48_000).unwrap(), 16).unwrap();
         let Created::Imported { clip, .. } = editor
-            .execute(Command::ImportAudioTrack {
+            .execute(Command::from(hex_project::ClipCommand::ImportAudioTrack {
                 name: "source".into(),
                 path: "source.wav".into(),
                 sample_rate: 48_000,
                 frames: 8,
-            })
+            }))
             .unwrap()
         else {
             panic!("clip");
@@ -216,17 +216,23 @@ mod tests {
         // Capture a retained full root before trimming; peaks below represent
         // the accepted forward processing root, including its hidden prefix.
         editor
-            .execute(Command::SetAudioClipPitch { clip, cents: 1 })
+            .execute(Command::from(hex_project::ClipCommand::SetAudioClipPitch {
+                clip,
+                cents: 1,
+            }))
             .unwrap();
         editor
-            .execute(Command::SetAudioClipPitch { clip, cents: 0 })
+            .execute(Command::from(hex_project::ClipCommand::SetAudioClipPitch {
+                clip,
+                cents: 0,
+            }))
             .unwrap();
         editor
-            .execute(Command::TrimClipEdge {
+            .execute(Command::from(hex_project::ClipCommand::TrimClipEdge {
                 clip,
                 edge: TrimEdge::Left,
                 frame: 2,
-            })
+            }))
             .unwrap();
         let waveform = Arc::new(
             CachedWaveform::from_peaks(
@@ -249,21 +255,27 @@ mod tests {
     fn held_loop_projection_keeps_a_transient_in_its_source_column() {
         let mut editor = Editor::new(Project::new(48_000).unwrap(), 4).unwrap();
         let Created::Imported { clip, .. } = editor
-            .execute(Command::ImportAudioTrack {
+            .execute(Command::from(hex_project::ClipCommand::ImportAudioTrack {
                 name: "source".into(),
                 path: "source.wav".into(),
                 sample_rate: 48_000,
                 frames: 1_024_000,
-            })
+            }))
             .unwrap()
         else {
             panic!("clip");
         };
         editor
-            .execute(Command::SetAudioClipPitch { clip, cents: 1 })
+            .execute(Command::from(hex_project::ClipCommand::SetAudioClipPitch {
+                clip,
+                cents: 1,
+            }))
             .unwrap();
         editor
-            .execute(Command::SetAudioClipPitch { clip, cents: 0 })
+            .execute(Command::from(hex_project::ClipCommand::SetAudioClipPitch {
+                clip,
+                cents: 0,
+            }))
             .unwrap();
         let original = editor.project().clip(clip).unwrap().clone();
         let projection = LoopProjection {
@@ -298,28 +310,32 @@ mod tests {
     fn held_and_committed_repeat_gap_projects_silence_at_the_same_frames() {
         let mut editor = Editor::new(Project::new(48_000).unwrap(), 8).unwrap();
         let Created::Imported { clip, .. } = editor
-            .execute(Command::ImportAudioTrack {
+            .execute(Command::from(hex_project::ClipCommand::ImportAudioTrack {
                 name: "source".into(),
                 path: "source.wav".into(),
                 sample_rate: 48_000,
                 frames: 8,
-            })
+            }))
             .unwrap()
         else {
             panic!("clip")
         };
         editor
-            .execute(Command::ResizeAudioClipView {
-                clip,
-                operation: AudioViewResizeOperation::RepeatOuterEnd { project_frame: 26 },
-            })
+            .execute(Command::from(
+                hex_project::ClipCommand::ResizeAudioClipView {
+                    clip,
+                    operation: AudioViewResizeOperation::RepeatOuterEnd { project_frame: 26 },
+                },
+            ))
             .unwrap();
         let original = editor.project().clip(clip).unwrap().clone();
         let tempo = editor.project().tempo_map().clone();
         let operation = AudioViewResizeOperation::CycleEnd { project_frame: 10 };
         let preview = preview_audio_view_resize(&original, &tempo, 8, operation).unwrap();
         editor
-            .execute(Command::ResizeAudioClipView { clip, operation })
+            .execute(Command::from(
+                hex_project::ClipCommand::ResizeAudioClipView { clip, operation },
+            ))
             .unwrap();
         let committed = editor.project().clip(clip).unwrap().clone();
         assert_eq!(preview, committed);
@@ -347,17 +363,19 @@ mod tests {
         let (mut editor, clip, waveform) = directed_fixture();
         let track = editor.project().tracks()[0].id();
         editor
-            .execute(Command::MoveClip {
+            .execute(Command::from(hex_project::ClipCommand::MoveClip {
                 clip,
                 track,
                 start: 12,
-            })
+            }))
             .unwrap();
         editor
-            .execute(Command::SetAudioClipMusical {
-                clip,
-                enabled: true,
-            })
+            .execute(Command::from(
+                hex_project::ClipCommand::SetAudioClipMusical {
+                    clip,
+                    enabled: true,
+                },
+            ))
             .unwrap();
         let project = editor.project();
         let original = project.clip(clip).unwrap().clone();
@@ -389,19 +407,25 @@ mod tests {
     fn directed_phased_repeat_peaks_follow_reflected_trimmed_source_ranges() {
         let (mut editor, clip, waveform) = directed_fixture();
         editor
-            .execute(Command::ResizeAudioClipView {
-                clip,
-                operation: AudioViewResizeOperation::RepeatOuterEnd { project_frame: 26 },
-            })
+            .execute(Command::from(
+                hex_project::ClipCommand::ResizeAudioClipView {
+                    clip,
+                    operation: AudioViewResizeOperation::RepeatOuterEnd { project_frame: 26 },
+                },
+            ))
             .unwrap();
         editor
-            .execute(Command::TrimClipEdge {
+            .execute(Command::from(hex_project::ClipCommand::TrimClipEdge {
                 clip,
                 edge: TrimEdge::Left,
                 frame: 3,
-            })
+            }))
             .unwrap();
-        editor.execute(Command::ReverseClips(vec![clip])).unwrap();
+        editor
+            .execute(Command::from(hex_project::ClipCommand::ReverseClips(vec![
+                clip,
+            ])))
+            .unwrap();
         let original = editor.project().clip(clip).unwrap().clone();
         assert_eq!(
             original
@@ -415,18 +439,18 @@ mod tests {
             1
         );
         editor
-            .execute(Command::TrimClipEdge {
+            .execute(Command::from(hex_project::ClipCommand::TrimClipEdge {
                 clip,
                 edge: TrimEdge::Left,
                 frame: 4,
-            })
+            }))
             .unwrap();
         editor
-            .execute(Command::TrimClipEdge {
+            .execute(Command::from(hex_project::ClipCommand::TrimClipEdge {
                 clip,
                 edge: TrimEdge::Right,
                 frame: 24,
-            })
+            }))
             .unwrap();
         let projection = LoopProjection {
             original,
@@ -452,22 +476,22 @@ mod tests {
     fn loop_preview_wraps_the_captured_nonzero_source_crop_and_aggregates_dense_cycles() {
         let mut editor = Editor::new(Project::new(48_000).unwrap(), 16).unwrap();
         let Created::Imported { clip, .. } = editor
-            .execute(Command::ImportAudioTrack {
+            .execute(Command::from(hex_project::ClipCommand::ImportAudioTrack {
                 name: "source".into(),
                 path: "source.wav".into(),
                 sample_rate: 48_000,
                 frames: 8,
-            })
+            }))
             .unwrap()
         else {
             panic!("clip")
         };
         editor
-            .execute(Command::TrimClipEdge {
+            .execute(Command::from(hex_project::ClipCommand::TrimClipEdge {
                 clip,
                 edge: TrimEdge::Left,
                 frame: 2,
-            })
+            }))
             .unwrap();
         let original = editor.project().clip(clip).unwrap().clone();
         let tempo = editor.project().tempo_map().clone();
@@ -530,12 +554,12 @@ mod tests {
         let beat = |n| BeatTime::from_quarters(n).unwrap();
         let mut editor = Editor::new(Project::new(48_000).unwrap(), 16).unwrap();
         let Created::Imported { clip, .. } = editor
-            .execute(Command::ImportAudioTrack {
+            .execute(Command::from(hex_project::ClipCommand::ImportAudioTrack {
                 name: "source".into(),
                 path: "source.wav".into(),
                 sample_rate: 48_000,
                 frames: 96_000,
-            })
+            }))
             .unwrap()
         else {
             panic!("clip")
@@ -547,16 +571,16 @@ mod tests {
         )
         .unwrap();
         editor
-            .execute(Command::SetAudioClipWarp {
+            .execute(Command::from(hex_project::ClipCommand::SetAudioClipWarp {
                 clip,
                 settings: Some(warp),
-            })
+            }))
             .unwrap();
         editor
-            .execute(Command::SetTempoPoint {
+            .execute(Command::from(hex_project::TrackCommand::SetTempoPoint {
                 beat: beat(2),
                 tempo: Tempo::new(60_000_000).unwrap(),
-            })
+            }))
             .unwrap();
         let original = editor.project().clip(clip).unwrap().clone();
         let tempo = editor.project().tempo_map().clone();
@@ -614,22 +638,22 @@ mod tests {
     fn stretched_loop_preview_repeats_selected_root_and_excludes_hidden_tail_each_cycle() {
         let mut editor = Editor::new(Project::new(48_000).unwrap(), 16).unwrap();
         let Created::Imported { clip, .. } = editor
-            .execute(Command::ImportAudioTrack {
+            .execute(Command::from(hex_project::ClipCommand::ImportAudioTrack {
                 name: "source".into(),
                 path: "source.wav".into(),
                 sample_rate: 48_000,
                 frames: 320,
-            })
+            }))
             .unwrap()
         else {
             panic!("clip")
         };
         editor
-            .execute(Command::TrimClipEdge {
+            .execute(Command::from(hex_project::ClipCommand::TrimClipEdge {
                 clip,
                 edge: TrimEdge::Left,
                 frame: 64,
-            })
+            }))
             .unwrap();
         let tempo = editor.project().tempo_map().clone();
         let repeated = preview_audio_view_resize(

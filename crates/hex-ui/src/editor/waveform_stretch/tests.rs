@@ -7,12 +7,12 @@ use std::cell::RefCell;
 fn fixture() -> (Editor, hex_project::ClipId) {
     let mut editor = Editor::new(Project::new(44_100).unwrap(), 32).unwrap();
     let Created::Imported { clip, .. } = editor
-        .execute(Command::ImportAudioTrack {
+        .execute(Command::from(hex_project::ClipCommand::ImportAudioTrack {
             name: "peaks".into(),
             path: "original.wav".into(),
             sample_rate: 44_100,
             frames: 88_200,
-        })
+        }))
         .unwrap()
     else {
         panic!("import")

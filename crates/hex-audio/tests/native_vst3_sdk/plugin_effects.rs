@@ -392,14 +392,14 @@ fn fixture_with_parameter_transport(
 ) -> Fixture {
     let mut editor = Editor::new(Project::new(48_000).unwrap(), 32).unwrap();
     let Created::Imported { track, asset, .. } = editor
-        .execute(Command::ImportPreparedAudioTrack {
+        .execute(Command::from(hex_project::ClipCommand::ImportPreparedAudioTrack {
             name: "source".into(),
             path: "memory.wav".into(),
             source_sample_rate: 48_000,
             source_frames: 32,
             playback_frames: 32,
             conversion_version: hex_project::IDENTITY_CONVERSION,
-        })
+        }))
         .unwrap()
     else {
         panic!("original audio import")
@@ -409,19 +409,19 @@ fn fixture_with_parameter_transport(
         0 => ProcessorChainOwner::Track(track.value()),
         1 => {
             let Created::ReturnTrack(id) = editor
-                .execute(Command::AddReturnTrack {
+                .execute(Command::from(hex_project::TrackCommand::AddReturnTrack {
                     name: "return".into(),
-                })
+                }))
                 .unwrap()
             else {
                 panic!("return")
             };
             editor
-                .execute(Command::SetReturnSend {
+                .execute(Command::from(hex_project::TrackCommand::SetReturnSend {
                     track,
                     return_track: id,
                     gain: 1.0,
-                })
+                }))
                 .unwrap();
             bus = Some(id);
             ProcessorChainOwner::Return(id.value())
@@ -457,27 +457,27 @@ fn fixture_with_parameter_transport(
     .unwrap();
     let state = effect.configuration().clone();
     let command = match location {
-        0 => Command::InsertDevice {
+        0 => Command::from(hex_project::DeviceCommand::InsertDevice {
             track,
             before: None,
             state,
-        },
-        1 => Command::InsertReturnDevice {
+        }),
+        1 => Command::from(hex_project::DeviceCommand::InsertReturnDevice {
             return_track: bus.unwrap(),
             before: None,
             state,
-        },
-        _ => Command::InsertMainDevice {
+        }),
+        _ => Command::from(hex_project::DeviceCommand::InsertMainDevice {
             before: None,
             state,
-        },
+        }),
     };
     let Created::Device(device) = editor.execute(command).unwrap() else {
         panic!("device")
     };
     assert_eq!(device.value(), identity.device_id());
     editor
-        .execute(Command::SetDeviceBypass { device, bypassed })
+        .execute(Command::from(hex_project::DeviceCommand::SetDeviceBypass { device, bypassed }))
         .unwrap();
     let mut samples = vec![[0.0; 2]; 32];
     samples[0] = [0.25, -0.5];
@@ -590,11 +590,11 @@ fn actual_source_factory_refuses_wrong_instance_and_host_rejection_never_dispatc
     let state = f.effect.configuration().clone();
     let track = f.editor.project().tracks()[0].id();
     f.editor
-        .execute(Command::InsertDevice {
+        .execute(Command::from(hex_project::DeviceCommand::InsertDevice {
             track,
             before: None,
             state,
-        })
+        }))
         .unwrap();
     let definition = NativeEffectDefinition::new(std::slice::from_ref(&f.effect)).unwrap();
     let definitions: [&dyn NativeDeviceDefinition; 1] = [&definition];
@@ -653,19 +653,19 @@ fn actual_native_bypass_handoff_retains_untrimmed_dry_history() {
             .with_input_gain_millidb(6000)
             .unwrap();
         f.editor
-            .execute(Command::ReplaceDeviceState {
+            .execute(Command::from(hex_project::DeviceCommand::ReplaceDeviceState {
                 device: f.device,
                 state,
-            })
+            }))
             .unwrap();
         let mut before =
             hex_engine::playback::Playback::try_from_prepared_with_session(prepare(&f)).unwrap();
         before.apply(hex_engine::PlaybackCommand::Play);
         f.editor
-            .execute(Command::SetDeviceBypass {
+            .execute(Command::from(hex_project::DeviceCommand::SetDeviceBypass {
                 device: f.device,
                 bypassed: true,
-            })
+            }))
             .unwrap();
         let mut after =
             hex_engine::playback::Playback::try_from_prepared_with_session(prepare(&f)).unwrap();
@@ -798,7 +798,7 @@ fn actual_pre_main_removal_restarts_at_kept_cursor_without_dispatching_the_old_s
         let mut before =
             hex_engine::playback::Playback::try_from_prepared_with_session(prepare(&f)).unwrap();
         before.apply(hex_engine::PlaybackCommand::Play);
-        f.editor.execute(Command::RemoveDevice(f.device)).unwrap();
+        f.editor.execute(Command::from(hex_project::DeviceCommand::RemoveDevice(f.device))).unwrap();
         let mut after =
             hex_engine::playback::Playback::try_from_prepared_with_session(prepare(&f)).unwrap();
         // The production multi-endpoint adapter stages only visited sources.
@@ -871,7 +871,7 @@ fn actual_removed_main_effect_keeps_its_original_native_pipeline_tail() {
     let mut before =
         hex_engine::playback::Playback::try_from_prepared_with_session(prepare(&f)).unwrap();
     before.apply(hex_engine::PlaybackCommand::Play);
-    f.editor.execute(Command::RemoveDevice(f.device)).unwrap();
+    f.editor.execute(Command::from(hex_project::DeviceCommand::RemoveDevice(f.device))).unwrap();
     let mut after =
         hex_engine::playback::Playback::try_from_prepared_with_session(prepare(&f)).unwrap();
     let (mut worker, mut callback) = f.effect.into_parts();
@@ -945,10 +945,10 @@ fn actual_multiple_native_nodes_route_exact_epochs_and_accept_only_final_host_ou
     .unwrap();
     let Created::Device(main_device) = f
         .editor
-        .execute(Command::InsertMainDevice {
+        .execute(Command::from(hex_project::DeviceCommand::InsertMainDevice {
             before: None,
             state: main.configuration().clone(),
-        })
+        }))
         .unwrap()
     else {
         panic!("main device")
@@ -1097,11 +1097,11 @@ fn sampler_with_native_effect_on_control() {
     let track = f.editor.project().tracks()[0].id();
     let Created::Asset(asset) = f
         .editor
-        .execute(Command::ImportDeviceAsset {
+        .execute(Command::from(hex_project::DeviceCommand::ImportDeviceAsset {
             path: "original.wav".into(),
             sample_rate: 48_000,
             frames: 4,
-        })
+        }))
         .unwrap()
     else {
         panic!("original device asset")
@@ -1117,7 +1117,7 @@ fn sampler_with_native_effect_on_control() {
         release_seconds: 0.0,
     };
     f.editor
-        .execute(Command::InsertInstrument {
+        .execute(Command::from(hex_project::DeviceCommand::InsertInstrument {
             track,
             state: sampler
                 .to_native()
@@ -1127,28 +1127,28 @@ fn sampler_with_native_effect_on_control() {
                     asset: DeviceAssetKey::new(asset.value()).unwrap(),
                 }])
                 .unwrap(),
-        })
+        }))
         .unwrap();
     let Created::Clip(clip) = f
         .editor
-        .execute(Command::PlaceMidiClip {
+        .execute(Command::from(hex_project::MidiCommand::PlaceMidiClip {
             track,
             start: BeatTime::ZERO,
             length: BeatTime::ONE,
-        })
+        }))
         .unwrap()
     else {
         panic!("hybrid MIDI clip")
     };
     f.editor
-        .execute(Command::AddMidiNote {
+        .execute(Command::from(hex_project::MidiCommand::AddMidiNote {
             clip,
             start: BeatTime::ZERO,
             duration: BeatTime::ONE,
             pitch: 60,
             channel: 0,
             velocity: 127,
-        })
+        }))
         .unwrap();
     let cancel = AtomicBool::new(false);
     let limits = hex_engine::AudioStorageLedgerReservation {
@@ -1218,7 +1218,7 @@ fn sampler_with_native_effect_on_control() {
     .unwrap();
     // Compile an independent dry graph against the very same original source
     // store; no PCM is reconstructed from saved state or effect facts.
-    f.editor.execute(Command::RemoveDevice(f.device)).unwrap();
+    f.editor.execute(Command::from(hex_project::DeviceCommand::RemoveDevice(f.device))).unwrap();
     let dry_resources = PreparedDeviceResources::prepare_on_control(
         &store,
         f.editor.project(),
@@ -1597,9 +1597,9 @@ fn actual_arrangement_instrument_renders_authored_notes_at_compensated_offsets()
 
     let mut editor = Editor::new(Project::new(48_000).unwrap(), 16).unwrap();
     let Created::Track(track) = editor
-        .execute(Command::AddMidiTrack {
+        .execute(Command::from(hex_project::MidiCommand::AddMidiTrack {
             name: "synth".into(),
-        })
+        }))
         .unwrap()
     else {
         panic!("midi track");
@@ -1627,30 +1627,30 @@ fn actual_arrangement_instrument_renders_authored_notes_at_compensated_offsets()
     )
     .unwrap();
     editor
-        .execute(Command::InsertInstrument {
+        .execute(Command::from(hex_project::DeviceCommand::InsertInstrument {
             track,
             state: effect.configuration().clone(),
-        })
+        }))
         .unwrap();
     let Created::Clip(clip) = editor
-        .execute(Command::PlaceMidiClip {
+        .execute(Command::from(hex_project::MidiCommand::PlaceMidiClip {
             track,
             start: hex_project::BeatTime::ZERO,
             length: hex_project::BeatTime::from_ratio(1, 1).unwrap(),
-        })
+        }))
         .unwrap()
     else {
         panic!("midi clip");
     };
     editor
-        .execute(Command::AddMidiNote {
+        .execute(Command::from(hex_project::MidiCommand::AddMidiNote {
             clip,
             start: hex_project::BeatTime::from_ratio(1, 24_000).unwrap(),
             duration: hex_project::BeatTime::from_ratio(1, 12_000).unwrap(),
             pitch: 60,
             channel: 2,
             velocity: 127,
-        })
+        }))
         .unwrap();
     let project = if authored {
         let device = editor
@@ -1661,7 +1661,7 @@ fn actual_arrangement_instrument_renders_authored_notes_at_compensated_offsets()
             .unwrap()
             .id();
         editor
-            .execute(Command::ReplaceDeviceAutomationTarget {
+            .execute(Command::from(hex_project::AutomationCommand::ReplaceDeviceAutomationTarget {
                 device,
                 target: hex_project::DeviceAutomationTarget::Vst3 { parameter: 7 },
                 points: [
@@ -1674,15 +1674,15 @@ fn actual_arrangement_instrument_renders_authored_notes_at_compensated_offsets()
                     outgoing: AutomationInterpolation::Step,
                 })
                 .to_vec(),
-            })
+            }))
             .unwrap();
         if loop_seek {
             editor
-                .execute(Command::SetLoopRegion {
+                .execute(Command::from(hex_project::TrackCommand::SetLoopRegion {
                     start: 0,
                     end: 320,
                     enabled: true,
-                })
+                }))
                 .unwrap();
         }
         let temp_file = crate::test_temp::TestTempFile::new("hex-authored-instrument", "hex");
@@ -1868,7 +1868,7 @@ fn actual_arrangement_renderer_clock_drives_the_signed_authored_effect() {
         hex_engine::Audio::new(48_000, fixture.samples.clone()).unwrap();
     fixture
         .editor
-        .execute(Command::ReplaceDeviceAutomationTarget {
+        .execute(Command::from(hex_project::AutomationCommand::ReplaceDeviceAutomationTarget {
             device: fixture.device,
             target: hex_project::DeviceAutomationTarget::Vst3 { parameter: 7 },
             points: [
@@ -1890,16 +1890,16 @@ fn actual_arrangement_renderer_clock_drives_the_signed_authored_effect() {
                 outgoing,
             })
             .to_vec(),
-        })
+        }))
         .unwrap();
     if loop_seek {
         fixture
             .editor
-            .execute(Command::SetLoopRegion {
+            .execute(Command::from(hex_project::TrackCommand::SetLoopRegion {
                 start: 0,
                 end: 512,
                 enabled: true,
-            })
+            }))
             .unwrap();
     }
     let prepare_candidate = |project: &Project, effect: &NativeEffect, generation: u64| {
@@ -1951,11 +1951,11 @@ fn actual_arrangement_renderer_clock_drives_the_signed_authored_effect() {
     if loop_seek {
         fixture
             .editor
-            .execute(Command::SetLoopRegion {
+            .execute(Command::from(hex_project::TrackCommand::SetLoopRegion {
                 start: 0,
                 end: 320,
                 enabled: true,
-            })
+            }))
             .unwrap();
     }
     let mut effects = vec![fixture.effect];
@@ -2127,7 +2127,7 @@ fn ordinary_resident_compiler_drives_signed_vst3_automation() {
         hex_engine::Audio::new(48_000, fixture.samples.clone()).unwrap();
     fixture
         .editor
-        .execute(Command::ReplaceDeviceAutomationTarget {
+        .execute(Command::from(hex_project::AutomationCommand::ReplaceDeviceAutomationTarget {
             device: fixture.device,
             target: hex_project::DeviceAutomationTarget::Vst3 { parameter: 7 },
             points: [
@@ -2149,7 +2149,7 @@ fn ordinary_resident_compiler_drives_signed_vst3_automation() {
                 outgoing,
             })
             .to_vec(),
-        })
+        }))
         .unwrap();
     let touch = std::env::var("HEX_ORDINARY_AUTHORED_TOUCH_CASE").as_deref() == Ok("touch");
     if touch {
@@ -2165,7 +2165,7 @@ fn ordinary_resident_compiler_drives_signed_vst3_automation() {
         let at = |frame| BeatTime::from_ratio(frame, 24_000).unwrap();
         fixture
             .editor
-            .execute(Command::SpliceDeviceAutomationTouch {
+            .execute(Command::from(hex_project::AutomationCommand::SpliceDeviceAutomationTouch {
                 device: fixture.device,
                 target,
                 vst3_class: class,
@@ -2183,7 +2183,7 @@ fn ordinary_resident_compiler_drives_signed_vst3_automation() {
                         },
                     ],
                 }],
-            })
+            }))
             .unwrap();
     }
     let temp_file = crate::test_temp::TestTempFile::new("hex-ordinary-vst3", "hex");
@@ -2291,7 +2291,7 @@ fn saved_dense_vst3_route_renders_through_ordinary_and_closed_graphs() {
         let source = ModulationSourceId::new(first).unwrap();
         fixture
             .editor
-            .execute(Command::ReplaceDeviceModulation {
+            .execute(Command::from(hex_project::DeviceCommand::ReplaceDeviceModulation {
                 device: fixture.device,
                 modulation: DeviceModulation::new(
                     vec![Modulator {
@@ -2322,7 +2322,7 @@ fn saved_dense_vst3_route_renders_through_ordinary_and_closed_graphs() {
                     }],
                 )
                 .unwrap(),
-            })
+            }))
             .unwrap();
         fixture.samples.fill([0.25, -0.125]);
         *fixture.media.values_mut().next().unwrap() =

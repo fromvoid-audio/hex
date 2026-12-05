@@ -56,10 +56,10 @@ fn colored_name_column_fills_compact_and_expanded_headers(cx: &mut TestAppContex
         let id = if group {
             editor.update(&mut visual, |view, _| {
                 assert!(view.enqueue(hex_session::service::Request::Edit(
-                    hex_project::Command::GroupTracks {
+                    hex_project::Command::from(hex_project::TrackCommand::GroupTracks {
                         tracks: hex_project::TrackSelectionIds::new(&tracks).unwrap(),
                         name: "bus".into(),
-                    }
+                    })
                 )))
             });
             clip_drag_ui_test::pump_move(&editor, &mut visual);
@@ -184,18 +184,18 @@ fn name_color_and_inline_rename_follow_canonical_updates_and_undo(cx: &mut TestA
     edit(
         &editor,
         &mut visual,
-        Command::RenameTrack {
+        Command::from(hex_project::TrackCommand::RenameTrack {
             track,
             name: name.into(),
-        },
+        }),
     );
     edit(
         &editor,
         &mut visual,
-        Command::SetTrackColor {
+        Command::from(hex_project::TrackCommand::SetTrackColor {
             track,
             color: hex_project::ElementColor::Rose,
-        },
+        }),
     );
     assert_color(&mut visual, &editor, track);
     let at = blank(&mut visual, track);

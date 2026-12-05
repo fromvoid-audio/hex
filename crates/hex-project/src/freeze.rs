@@ -156,19 +156,19 @@ mod tests {
     fn device_original_cannot_be_a_frozen_track_render() {
         let mut editor = Editor::new(Project::new(48_000).unwrap(), 4).unwrap();
         let Created::Track(track) = editor
-            .execute(Command::AddTrack {
+            .execute(Command::from(crate::TrackCommand::AddTrack {
                 name: "frozen".into(),
-            })
+            }))
             .unwrap()
         else {
             panic!("track")
         };
         let Created::Asset(asset) = editor
-            .execute(Command::ImportDeviceAsset {
+            .execute(Command::from(crate::DeviceCommand::ImportDeviceAsset {
                 path: "original.wav".into(),
                 sample_rate: 48_000,
                 frames: 128,
-            })
+            }))
             .unwrap()
         else {
             panic!("asset")
@@ -188,12 +188,12 @@ mod tests {
         assert_eq!(Project::from_snapshot(snapshot).unwrap_err(), error);
         assert_eq!(
             editor
-                .execute(Command::FreezeTrackWithAsset {
+                .execute(Command::from(crate::TrackCommand::FreezeTrackWithAsset {
                     track,
                     asset,
                     start: 0,
                     duration: 128,
-                })
+                }))
                 .unwrap_err(),
             error
         );
@@ -204,42 +204,42 @@ mod tests {
     fn track_freeze_preserves_midi_devices_and_supports_undo_redo_and_snapshot() {
         let mut editor = Editor::new(Project::new(48_000).unwrap(), 16).unwrap();
         let Created::Track(track) = editor
-            .execute(Command::AddTrack {
+            .execute(Command::from(crate::TrackCommand::AddTrack {
                 name: "lead".into(),
-            })
+            }))
             .unwrap()
         else {
             panic!("expected track");
         };
         let Created::Clip(clip) = editor
-            .execute(Command::PlaceMidiClip {
+            .execute(Command::from(crate::MidiCommand::PlaceMidiClip {
                 track,
                 start: BeatTime::ZERO,
                 length: BeatTime::from_quarters(4).unwrap(),
-            })
+            }))
             .unwrap()
         else {
             panic!("expected clip");
         };
         editor
-            .execute(Command::AddMidiNote {
+            .execute(Command::from(crate::MidiCommand::AddMidiNote {
                 clip,
                 start: BeatTime::ZERO,
                 duration: BeatTime::from_quarters(2).unwrap(),
                 pitch: 60,
                 channel: 0,
                 velocity: 100,
-            })
+            }))
             .unwrap();
 
         let Created::Asset(freeze_asset) = editor
-            .execute(Command::FreezeTrack {
+            .execute(Command::from(crate::TrackCommand::FreezeTrack {
                 track,
                 path: PathBuf::from("frozen/lead.wav"),
                 start: 0,
                 duration: 96_000,
                 frames: 96_000,
-            })
+            }))
             .unwrap()
         else {
             panic!("expected asset");
@@ -260,16 +260,20 @@ mod tests {
         assert_eq!(frozen_track.midi_clips()[0].source().notes().len(), 1);
 
         // Frozen asset cannot be deleted while referenced.
-        assert!(editor.execute(Command::RemoveAsset(freeze_asset)).is_err());
+        assert!(
+            editor
+                .execute(Command::from(crate::ClipCommand::RemoveAsset(freeze_asset)))
+                .is_err()
+        );
         // Double-freeze is refused.
         assert!(
             editor
-                .execute(Command::FreezeTrackWithAsset {
+                .execute(Command::from(crate::TrackCommand::FreezeTrackWithAsset {
                     track,
                     asset: freeze_asset,
                     start: 0,
                     duration: 96_000,
-                })
+                }))
                 .is_err()
         );
 
@@ -278,7 +282,9 @@ mod tests {
         assert_eq!(&restored, editor.project());
 
         // Unfreeze restores live state cleanly; Undo re-freezes; Redo unfreezes.
-        editor.execute(Command::UnfreezeTrack { track }).unwrap();
+        editor
+            .execute(Command::from(crate::TrackCommand::UnfreezeTrack { track }))
+            .unwrap();
         assert!(!editor.project().track(track).unwrap().is_frozen());
         assert!(editor.undo());
         assert!(editor.project().track(track).unwrap().is_frozen());

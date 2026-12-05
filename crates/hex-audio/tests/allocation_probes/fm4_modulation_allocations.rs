@@ -294,12 +294,14 @@ fn probe_saved_instrument_bank(
     let base = HostGain::from_millidb(state.output_gain_millidb()).unwrap();
     let mut editor = Editor::new(Project::new(48_000).unwrap(), 8).unwrap();
     let Created::Track(track) = editor
-        .execute(Command::InsertTrackWithDevice {
-            name: "instrument".into(),
-            before_track: None,
-            slot: hex_project::TrackDeviceSlot::Instrument,
-            state,
-        })
+        .execute(Command::from(
+            hex_project::TrackCommand::InsertTrackWithDevice {
+                name: "instrument".into(),
+                before_track: None,
+                slot: hex_project::TrackDeviceSlot::Instrument,
+                state,
+            },
+        ))
         .unwrap()
     else {
         panic!("track");
@@ -313,24 +315,24 @@ fn probe_saved_instrument_bank(
         .id();
     let length = BeatTime::from_quarters(4).unwrap();
     let Created::Clip(clip) = editor
-        .execute(Command::PlaceMidiClip {
+        .execute(Command::from(hex_project::MidiCommand::PlaceMidiClip {
             track,
             start: BeatTime::ZERO,
             length,
-        })
+        }))
         .unwrap()
     else {
         panic!("clip");
     };
     editor
-        .execute(Command::AddMidiNote {
+        .execute(Command::from(hex_project::MidiCommand::AddMidiNote {
             clip,
             start: BeatTime::ZERO,
             duration: length,
             pitch: 60,
             channel: 0,
             velocity: 110,
-        })
+        }))
         .unwrap();
     let next = editor.project().next_identity();
     let source = ModulationSourceId::new(next).unwrap();
@@ -370,10 +372,12 @@ fn probe_saved_instrument_bank(
     reference.apply(PlaybackCommand::Play);
     let update = |editor: &mut Editor, route| {
         editor
-            .execute(Command::ReplaceDeviceModulation {
-                device,
-                modulation: DeviceModulation::new(vec![slot.clone()], vec![route]).unwrap(),
-            })
+            .execute(Command::from(
+                hex_project::DeviceCommand::ReplaceDeviceModulation {
+                    device,
+                    modulation: DeviceModulation::new(vec![slot.clone()], vec![route]).unwrap(),
+                },
+            ))
             .unwrap();
         prepare(editor.project())
     };
@@ -388,7 +392,9 @@ fn probe_saved_instrument_bank(
     } else {
         None
     };
-    editor.execute(Command::RemoveTrack(track)).unwrap();
+    editor
+        .execute(Command::from(hex_project::TrackCommand::RemoveTrack(track)))
+        .unwrap();
     let detached = prepare(editor.project());
     let (mut control, mut callback) = prepared::channel(48_000).unwrap();
     assert!(control.publish(initial).is_ok());
@@ -483,12 +489,14 @@ fn vector_adsr_follows_ordered_note_events_without_callback_allocations() {
     const RATE: u32 = 48_000;
     let mut editor = Editor::new(Project::new(RATE).unwrap(), 8).unwrap();
     let Created::Track(track) = editor
-        .execute(Command::InsertTrackWithDevice {
-            name: "vector".into(),
-            before_track: None,
-            slot: hex_project::TrackDeviceSlot::Instrument,
-            state: OPERATOR_METADATA.default_state().unwrap(),
-        })
+        .execute(Command::from(
+            hex_project::TrackCommand::InsertTrackWithDevice {
+                name: "vector".into(),
+                before_track: None,
+                slot: hex_project::TrackDeviceSlot::Instrument,
+                state: OPERATOR_METADATA.default_state().unwrap(),
+            },
+        ))
         .unwrap()
     else {
         panic!("vector track");
@@ -501,11 +509,11 @@ fn vector_adsr_follows_ordered_note_events_without_callback_allocations() {
         .unwrap()
         .id();
     let Created::Clip(clip) = editor
-        .execute(Command::PlaceMidiClip {
+        .execute(Command::from(hex_project::MidiCommand::PlaceMidiClip {
             track,
             start: BeatTime::ZERO,
             length: BeatTime::ONE,
-        })
+        }))
         .unwrap()
     else {
         panic!("vector midi clip");
@@ -513,14 +521,14 @@ fn vector_adsr_follows_ordered_note_events_without_callback_allocations() {
     let beat = |frames| BeatTime::from_ratio(frames, 24_000).unwrap();
     for (start, pitch) in [(0, 60), (8, 67)] {
         editor
-            .execute(Command::AddMidiNote {
+            .execute(Command::from(hex_project::MidiCommand::AddMidiNote {
                 clip,
                 start: beat(start),
                 duration: beat(24),
                 pitch,
                 channel: 0,
                 velocity: 127,
-            })
+            }))
             .unwrap();
     }
     let table = Arc::new(SineTable::new());
@@ -535,7 +543,7 @@ fn vector_adsr_follows_ordered_note_events_without_callback_allocations() {
     let source = ModulationSourceId::new(next).unwrap();
     let (_, revision) = editor
         .execute_prepared(
-            Command::ReplaceDeviceModulation {
+            Command::from(hex_project::DeviceCommand::ReplaceDeviceModulation {
                 device,
                 modulation: DeviceModulation::new(
                     vec![Modulator {
@@ -565,7 +573,7 @@ fn vector_adsr_follows_ordered_note_events_without_callback_allocations() {
                     }],
                 )
                 .unwrap(),
-            },
+            }),
             prepare,
         )
         .unwrap();
@@ -856,12 +864,14 @@ fn saved_fm4_note_pressure_keeps_its_unclamped_source_value_during_detachment() 
     let state = FM4_DEFINITION.default_state().unwrap();
     let mut editor = Editor::new(Project::new(RATE).unwrap(), 8).unwrap();
     let Created::Track(track) = editor
-        .execute(Command::InsertTrackWithDevice {
-            name: "expressive fm4".into(),
-            before_track: None,
-            slot: hex_project::TrackDeviceSlot::Instrument,
-            state: state.clone(),
-        })
+        .execute(Command::from(
+            hex_project::TrackCommand::InsertTrackWithDevice {
+                name: "expressive fm4".into(),
+                before_track: None,
+                slot: hex_project::TrackDeviceSlot::Instrument,
+                state: state.clone(),
+            },
+        ))
         .unwrap()
     else {
         panic!("track");
@@ -915,9 +925,11 @@ fn saved_fm4_note_pressure_keeps_its_unclamped_source_value_during_detachment() 
             },
         ),
     ];
-    let edit = |routes| Command::ReplaceDeviceModulation {
-        device,
-        modulation: DeviceModulation::new(slots.clone(), routes).unwrap(),
+    let edit = |routes| {
+        Command::from(hex_project::DeviceCommand::ReplaceDeviceModulation {
+            device,
+            modulation: DeviceModulation::new(slots.clone(), routes).unwrap(),
+        })
     };
     let table = Arc::new(SineTable::new());
     let prepare = |project: &Project| {
@@ -1004,7 +1016,9 @@ fn saved_fm4_note_pressure_keeps_its_unclamped_source_value_during_detachment() 
     });
     assert_eq!(actual, expected);
 
-    editor.execute(Command::RemoveTrack(track)).unwrap();
+    editor
+        .execute(Command::from(hex_project::TrackCommand::RemoveTrack(track)))
+        .unwrap();
     let detached =
         Playback::try_from_prepared_with_session(Arc::new(prepare(editor.project()).unwrap()))
             .unwrap();

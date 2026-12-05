@@ -410,12 +410,12 @@ fn session_audio_loop_button(
                 hex_project::SessionAudioLoop::new(window.start, window.end).ok()
             };
             if next != range {
-                view.enqueue(hex_session::service::Request::Edit(
-                    Command::SetSessionAudioClipLoop {
+                view.enqueue(hex_session::service::Request::Edit(Command::from(
+                    hex_project::ClipCommand::SetSessionAudioClipLoop {
                         clip: window.clip,
                         loop_range: next,
                     },
-                ));
+                )));
             }
             cx.notify();
         }))
@@ -459,12 +459,12 @@ fn gain_adjust_button(
             if let Some(millidb) = gain.millidb().checked_add(direction * step)
                 && hex_project::ClipGain::new(millidb).is_ok()
             {
-                view.enqueue(hex_session::service::Request::Edit(
-                    Command::SetAudioClipGain {
+                view.enqueue(hex_session::service::Request::Edit(Command::from(
+                    hex_project::ClipCommand::SetAudioClipGain {
                         clip: window.clip,
                         millidb,
                     },
-                ));
+                )));
             }
         }
         cx.notify();
@@ -558,14 +558,14 @@ fn source_adjust_button(
                 && !view.edit_pending()
                 && (next_start, next_end) != (start, end)
             {
-                view.enqueue(hex_session::service::Request::Edit(
-                    Command::SetSessionAudioClipSource {
+                view.enqueue(hex_session::service::Request::Edit(Command::from(
+                    hex_project::ClipCommand::SetSessionAudioClipSource {
                         clip,
                         asset,
                         source_start: next_start,
                         source_end: next_end,
                     },
-                ));
+                )));
             }
             cx.notify();
         }))
@@ -670,40 +670,42 @@ mod tests {
         let mut project =
             Editor::new(Project::new(48_000).expect("project"), 8).expect("project editor");
         let Created::Track(track) = project
-            .execute(Command::AddTrack {
+            .execute(Command::from(hex_project::TrackCommand::AddTrack {
                 name: "audio".into(),
-            })
+            }))
             .expect("audio track")
         else {
             panic!("audio track expected")
         };
         let Created::Scene(scene) = project
-            .execute(Command::AddScene {
+            .execute(Command::from(hex_project::ClipCommand::AddScene {
                 name: "scene".into(),
-            })
+            }))
             .expect("scene")
         else {
             panic!("scene expected")
         };
         let Created::Asset(asset) = project
-            .execute(Command::AddAsset {
+            .execute(Command::from(hex_project::ClipCommand::AddAsset {
                 path: "source.wav".into(),
                 sample_rate: 48_000,
                 frames: 32,
-            })
+            }))
             .expect("asset")
         else {
             panic!("asset expected")
         };
         project
-            .execute(Command::CreateSessionAudioClip {
-                track,
-                scene,
-                name: "source".into(),
-                asset,
-                source_start: 4,
-                source_end: 20,
-            })
+            .execute(Command::from(
+                hex_project::ClipCommand::CreateSessionAudioClip {
+                    track,
+                    scene,
+                    name: "source".into(),
+                    asset,
+                    source_start: 4,
+                    source_end: 20,
+                },
+            ))
             .expect("session audio clip");
 
         let bootstrap = cx.add_window(|_, _| Empty);
@@ -765,9 +767,11 @@ mod tests {
         let (files, handle, editor) = clip_drag_ui_test::upper_rail_owned_fixture(cx);
         let mut visual = VisualTestContext::from_window(handle, cx);
         editor.update(&mut visual, |v, _| {
-            assert!(v.enqueue(Request::Edit(Command::AddScene {
-                name: "loop scene".into()
-            })));
+            assert!(v.enqueue(Request::Edit(Command::from(
+                hex_project::ClipCommand::AddScene {
+                    name: "loop scene".into()
+                }
+            ))));
         });
         clip_drag_ui_test::pump_move(&editor, &mut visual);
         let (track, scene, source) = editor.read_with(&visual, |v, _| {
@@ -779,12 +783,9 @@ mod tests {
             )
         });
         editor.update(&mut visual, |v, _| {
-            assert!(
-                v.enqueue(Request::Edit(Command::CopyArrangementAudioClipToSession {
-                    source,
-                    scene
-                }))
-            );
+            assert!(v.enqueue(Request::Edit(Command::from(
+                hex_project::ClipCommand::CopyArrangementAudioClipToSession { source, scene }
+            ))));
         });
         clip_drag_ui_test::pump_move(&editor, &mut visual);
         let clip = editor.update(&mut visual, |v, cx| {

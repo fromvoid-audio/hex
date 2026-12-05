@@ -204,7 +204,9 @@ fn authored_current(
     short_gate: bool,
 ) -> (hex_project::TrackId, hex_project::AssetId) {
     if tuned {
-        h.run(Request::Edit(Command::SetTuning(tuning(880.0))));
+        h.run(Request::Edit(Command::from(
+            hex_project::TrackCommand::SetTuning(tuning(880.0)),
+        )));
     }
     let path = wav(files, stereo);
     let imported = h.run(Request::ImportDeviceAsset {
@@ -216,35 +218,41 @@ fn authored_current(
     };
     fs::remove_file(path).unwrap(); // Neither private preparation nor export may reread it.
     let Some(Created::Track(track)) = h
-        .run(Request::Edit(Command::AddMidiTrack {
-            name: "sampler".into(),
-        }))
+        .run(Request::Edit(Command::from(
+            hex_project::MidiCommand::AddMidiTrack {
+                name: "sampler".into(),
+            },
+        )))
         .created
     else {
         panic!("track")
     };
     let Some(Created::Clip(clip)) = h
-        .run(Request::Edit(Command::PlaceMidiClip {
-            track,
-            start: BeatTime::ZERO,
-            length: BeatTime::ONE,
-        }))
+        .run(Request::Edit(Command::from(
+            hex_project::MidiCommand::PlaceMidiClip {
+                track,
+                start: BeatTime::ZERO,
+                length: BeatTime::ONE,
+            },
+        )))
         .created
     else {
         panic!("clip")
     };
-    h.run(Request::Edit(Command::AddMidiNote {
-        clip,
-        start: BeatTime::ZERO,
-        duration: if short_gate {
-            BeatTime::from_raw(BeatTime::ONE.raw() / 8000)
-        } else {
-            BeatTime::ONE
+    h.run(Request::Edit(Command::from(
+        hex_project::MidiCommand::AddMidiNote {
+            clip,
+            start: BeatTime::ZERO,
+            duration: if short_gate {
+                BeatTime::from_raw(BeatTime::ONE.raw() / 8000)
+            } else {
+                BeatTime::ONE
+            },
+            pitch: 60,
+            channel: 0,
+            velocity: 127,
         },
-        pitch: 60,
-        channel: 0,
-        velocity: 127,
-    }));
+    )));
     (track, asset)
 }
 #[test]
@@ -341,7 +349,9 @@ fn service_sampler_original_wav_reaches_real_fresh_native_current_with_tuning_st
         h.service
             .as_ref()
             .unwrap()
-            .submit(Request::Edit(Command::Gain { track, gain: 0.5 }))
+            .submit(Request::Edit(Command::from(
+                hex_project::TrackCommand::Gain { track, gain: 0.5 },
+            )))
             .unwrap();
         let refused = h.next();
         assert!(refused.error.is_some());
@@ -575,10 +585,12 @@ fn sampler_fresh_output_failure_cleans_unpublished_copy_and_allows_new_context_r
         assert!(Instant::now() < end);
         std::thread::sleep(Duration::from_millis(1));
     }
-    let renamed = h.run(Request::Edit(Command::RenameTrack {
-        track,
-        name: "retry".into(),
-    }));
+    let renamed = h.run(Request::Edit(Command::from(
+        hex_project::TrackCommand::RenameTrack {
+            track,
+            name: "retry".into(),
+        },
+    )));
     assert!(renamed.state.revision > revision);
     // The failed unpublished copy was cleaned, so a fresh canonical borrow can
     // retry. No old owner is relabeled to this revision and no old client exists.
@@ -859,37 +871,45 @@ fn rendered_sampler_save_open(
     );
     h.next();
     let Some(Created::Track(track)) = h
-        .run(Request::Edit(Command::AddMidiTrack {
-            name: "target".into(),
-        }))
+        .run(Request::Edit(Command::from(
+            hex_project::MidiCommand::AddMidiTrack {
+                name: "target".into(),
+            },
+        )))
         .created
     else {
         panic!("track")
     };
     if !empty {
         let Some(Created::Clip(clip)) = h
-            .run(Request::Edit(Command::PlaceMidiClip {
-                track,
-                start: BeatTime::ZERO,
-                length: BeatTime::ONE,
-            }))
+            .run(Request::Edit(Command::from(
+                hex_project::MidiCommand::PlaceMidiClip {
+                    track,
+                    start: BeatTime::ZERO,
+                    length: BeatTime::ONE,
+                },
+            )))
             .created
         else {
             panic!("clip")
         };
-        h.run(Request::Edit(Command::AddMidiNote {
-            clip,
-            start: BeatTime::ZERO,
-            duration: BeatTime::ONE,
-            pitch: 60,
-            channel: 0,
-            velocity: 127,
-        }));
+        h.run(Request::Edit(Command::from(
+            hex_project::MidiCommand::AddMidiNote {
+                clip,
+                start: BeatTime::ZERO,
+                duration: BeatTime::ONE,
+                pitch: 60,
+                channel: 0,
+                velocity: 127,
+            },
+        )));
     }
     let Some(Created::Track(other)) = h
-        .run(Request::Edit(Command::AddMidiTrack {
-            name: "other".into(),
-        }))
+        .run(Request::Edit(Command::from(
+            hex_project::MidiCommand::AddMidiTrack {
+                name: "other".into(),
+            },
+        )))
         .created
     else {
         panic!("track")
@@ -910,36 +930,44 @@ fn rendered_sampler_save_open(
     if matches!(controls, Some(ControlsFixture::Console)) {
         for name in ["first", "second"] {
             let Some(Created::Scene(scene)) = h
-                .run(Request::Edit(Command::AddScene { name: name.into() }))
+                .run(Request::Edit(Command::from(
+                    hex_project::ClipCommand::AddScene { name: name.into() },
+                )))
                 .created
             else {
                 panic!("scene")
             };
             let Some(Created::SessionClip(clip)) = h
-                .run(Request::Edit(Command::CreateSessionMidiClip {
-                    track,
-                    scene,
-                    name: "pattern".into(),
-                    source_length: BeatTime::ONE,
-                }))
+                .run(Request::Edit(Command::from(
+                    hex_project::ClipCommand::CreateSessionMidiClip {
+                        track,
+                        scene,
+                        name: "pattern".into(),
+                        source_length: BeatTime::ONE,
+                    },
+                )))
                 .created
             else {
                 panic!("clip")
             };
-            h.run(Request::Edit(Command::AddMidiNote {
-                clip,
-                start: BeatTime::ZERO,
-                duration: BeatTime::ONE,
-                pitch: 60,
-                channel: 0,
-                velocity: 127,
-            }));
+            h.run(Request::Edit(Command::from(
+                hex_project::MidiCommand::AddMidiNote {
+                    clip,
+                    start: BeatTime::ZERO,
+                    duration: BeatTime::ONE,
+                    pitch: 60,
+                    channel: 0,
+                    velocity: 127,
+                },
+            )));
         }
     }
     let mut loaded_revision = if stereo && !gain {
         if empty { 3 } else { 5 }
     } else {
-        let event = h.run(Request::Edit(Command::SetTuning(tuning(880.0))));
+        let event = h.run(Request::Edit(Command::from(
+            hex_project::TrackCommand::SetTuning(tuning(880.0)),
+        )));
         assert!(event.error.is_none());
         event.state.revision + 1
     };
@@ -966,7 +994,9 @@ fn rendered_sampler_save_open(
     h.service
         .as_ref()
         .unwrap()
-        .submit(Request::Edit(Command::Gain { track, gain: 1.0 }))
+        .submit(Request::Edit(Command::from(
+            hex_project::TrackCommand::Gain { track, gain: 1.0 },
+        )))
         .unwrap();
     h.settle_rendered_setup(Some(before_refresh));
     if let Some(pressure) = handoff_pressure {
@@ -1216,10 +1246,12 @@ fn rendered_sampler_save_open(
         )
         .unwrap();
         editor
-            .execute(Command::ReplaceDeviceState {
-                device: device.id(),
-                state,
-            })
+            .execute(Command::from(
+                hex_project::DeviceCommand::ReplaceDeviceState {
+                    device: device.id(),
+                    state,
+                },
+            ))
             .unwrap();
         let path = files.0.join("trigger.hex");
         hex_storage::save_new(&path, editor.project()).unwrap();
@@ -1238,10 +1270,12 @@ fn rendered_sampler_save_open(
             .with_host_metadata_from(device.state())
             .unwrap();
         editor
-            .execute(Command::ReplaceDeviceState {
-                device: device.id(),
-                state,
-            })
+            .execute(Command::from(
+                hex_project::DeviceCommand::ReplaceDeviceState {
+                    device: device.id(),
+                    state,
+                },
+            ))
             .unwrap();
         let path = files.0.join("looped.hex");
         hex_storage::save_new(&path, editor.project()).unwrap();
@@ -1667,9 +1701,11 @@ fn catalog_empty_sampler_fills_same_device_and_reaches_native_current_from_ordin
     assert!(h.next().error.is_none());
     h.open();
     let Some(Created::Track(track)) = h
-        .run(Request::Edit(Command::AddMidiTrack {
-            name: "sampler".into(),
-        }))
+        .run(Request::Edit(Command::from(
+            hex_project::MidiCommand::AddMidiTrack {
+                name: "sampler".into(),
+            },
+        )))
         .created
     else {
         panic!("track")
@@ -1694,23 +1730,27 @@ fn catalog_empty_sampler_fills_same_device_and_reaches_native_current_from_ordin
         device.state()
     ));
     let Some(Created::Clip(clip)) = h
-        .run(Request::Edit(Command::PlaceMidiClip {
-            track,
-            start: BeatTime::ZERO,
-            length: BeatTime::ONE,
-        }))
+        .run(Request::Edit(Command::from(
+            hex_project::MidiCommand::PlaceMidiClip {
+                track,
+                start: BeatTime::ZERO,
+                length: BeatTime::ONE,
+            },
+        )))
         .created
     else {
         panic!("clip")
     };
-    let before = h.run(Request::Edit(Command::AddMidiNote {
-        clip,
-        start: BeatTime::ZERO,
-        duration: BeatTime::ONE,
-        pitch: 60,
-        channel: 0,
-        velocity: 127,
-    }));
+    let before = h.run(Request::Edit(Command::from(
+        hex_project::MidiCommand::AddMidiNote {
+            clip,
+            start: BeatTime::ZERO,
+            duration: BeatTime::ONE,
+            pitch: 60,
+            channel: 0,
+            velocity: 127,
+        },
+    )));
     let old_identity = h.audio.as_ref().unwrap().control.output_identity().unwrap();
     let loaded = h.run(Request::LoadFirstSampler {
         request_id: 9,
@@ -1767,9 +1807,11 @@ fn sampler_bypass_keeps_held_note_continuous_in_the_actual_callback() {
     let mut h = ResidentHarness::with_frame_limit(131_072);
     h.next();
     let (mut applied, _) = h.applied(0);
-    let added = h.run(Request::Edit(Command::AddMidiTrack {
-        name: "sampler".into(),
-    }));
+    let added = h.run(Request::Edit(Command::from(
+        hex_project::MidiCommand::AddMidiTrack {
+            name: "sampler".into(),
+        },
+    )));
     let Some(Created::Track(track)) = added.created else {
         panic!("track")
     };
@@ -1796,23 +1838,27 @@ fn sampler_bypass_keeps_held_note_continuous_in_the_actual_callback() {
         .unwrap()
         .id();
     (applied, _) = h.applied(applied);
-    let placed = h.run(Request::Edit(Command::PlaceMidiClip {
-        track,
-        start: BeatTime::ZERO,
-        length: BeatTime::ONE,
-    }));
+    let placed = h.run(Request::Edit(Command::from(
+        hex_project::MidiCommand::PlaceMidiClip {
+            track,
+            start: BeatTime::ZERO,
+            length: BeatTime::ONE,
+        },
+    )));
     let Some(Created::Clip(clip)) = placed.created else {
         panic!("clip")
     };
     (applied, _) = h.applied(applied);
-    h.run(Request::Edit(Command::AddMidiNote {
-        clip,
-        start: BeatTime::ZERO,
-        duration: BeatTime::ONE,
-        pitch: 60,
-        channel: 0,
-        velocity: 127,
-    }));
+    h.run(Request::Edit(Command::from(
+        hex_project::MidiCommand::AddMidiNote {
+            clip,
+            start: BeatTime::ZERO,
+            duration: BeatTime::ONE,
+            pitch: 60,
+            channel: 0,
+            velocity: 127,
+        },
+    )));
     (applied, _) = h.applied(applied);
     h.audio
         .as_mut()
@@ -1825,7 +1871,9 @@ fn sampler_bypass_keeps_held_note_continuous_in_the_actual_callback() {
     }
     let before = h.render();
     assert!(before[63][0].abs() > 0.01, "held note must be audible");
-    let toggled = h.run(Request::Edit(Command::ToggleDeviceBypass { device }));
+    let toggled = h.run(Request::Edit(Command::from(
+        hex_project::DeviceCommand::ToggleDeviceBypass { device },
+    )));
     assert!(toggled.error.is_none());
     let after = h.render();
     assert!(
@@ -1853,7 +1901,9 @@ fn sampler_bypass_keeps_held_note_continuous_in_the_actual_callback() {
         .unwrap()
         .applied_revision
         .load(std::sync::atomic::Ordering::Acquire);
-    let enabled = h.run(Request::Edit(Command::ToggleDeviceBypass { device }));
+    let enabled = h.run(Request::Edit(Command::from(
+        hex_project::DeviceCommand::ToggleDeviceBypass { device },
+    )));
     assert!(enabled.error.is_none(), "{:?}", enabled.error);
     let resumed = h.render();
     assert!(
@@ -1892,9 +1942,11 @@ fn scheduled_sampler_power_cycle(post_utility: bool, gain_db: f32) {
     let mut h = ResidentHarness::with_frame_limit(131_072);
     h.next();
     let (mut applied, _) = h.applied(0);
-    let added = h.run(Request::Edit(Command::AddMidiTrack {
-        name: "sampler".into(),
-    }));
+    let added = h.run(Request::Edit(Command::from(
+        hex_project::MidiCommand::AddMidiTrack {
+            name: "sampler".into(),
+        },
+    )));
     let Some(Created::Track(track)) = added.created else {
         panic!("track")
     };
@@ -1936,38 +1988,46 @@ fn scheduled_sampler_power_cycle(post_utility: bool, gain_db: f32) {
         100.0,
     )
     .unwrap();
-    h.run(Request::Edit(Command::ReplaceDeviceState { device, state }));
+    h.run(Request::Edit(Command::from(
+        hex_project::DeviceCommand::ReplaceDeviceState { device, state },
+    )));
     (applied, _) = h.applied(applied);
     if post_utility {
-        h.run(Request::Edit(Command::InsertDevice {
-            track,
-            before: None,
-            state: hex_engine::default_native_device_state(hex_engine::DeviceTypeId::from_static(
-                "hex.utility",
-            ))
-            .unwrap()
-            .with_output_gain_db(gain_db)
-            .unwrap(),
-        }));
+        h.run(Request::Edit(Command::from(
+            hex_project::DeviceCommand::InsertDevice {
+                track,
+                before: None,
+                state: hex_engine::default_native_device_state(
+                    hex_engine::DeviceTypeId::from_static("hex.utility"),
+                )
+                .unwrap()
+                .with_output_gain_db(gain_db)
+                .unwrap(),
+            },
+        )));
         (applied, _) = h.applied(applied);
     }
-    let placed = h.run(Request::Edit(Command::PlaceMidiClip {
-        track,
-        start: BeatTime::ZERO,
-        length: BeatTime::ONE,
-    }));
+    let placed = h.run(Request::Edit(Command::from(
+        hex_project::MidiCommand::PlaceMidiClip {
+            track,
+            start: BeatTime::ZERO,
+            length: BeatTime::ONE,
+        },
+    )));
     let Some(Created::Clip(clip)) = placed.created else {
         panic!("clip")
     };
     (applied, _) = h.applied(applied);
-    h.run(Request::Edit(Command::AddMidiNote {
-        clip,
-        start: BeatTime::ZERO,
-        duration: BeatTime::ONE,
-        pitch: 60,
-        channel: 0,
-        velocity: 127,
-    }));
+    h.run(Request::Edit(Command::from(
+        hex_project::MidiCommand::AddMidiNote {
+            clip,
+            start: BeatTime::ZERO,
+            duration: BeatTime::ONE,
+            pitch: 60,
+            channel: 0,
+            velocity: 127,
+        },
+    )));
     (applied, _) = h.applied(applied);
     let fresh_start = BeatTime::from_raw(BeatTime::ONE.raw() / 6);
     let onset = placed
@@ -1976,14 +2036,16 @@ fn scheduled_sampler_power_cycle(post_utility: bool, gain_db: f32) {
         .tempo_map()
         .beat_to_frame(fresh_start)
         .unwrap();
-    h.run(Request::Edit(Command::AddMidiNote {
-        clip,
-        start: fresh_start,
-        duration: BeatTime::from_raw(BeatTime::ONE.raw() / 32),
-        pitch: 60,
-        channel: 0,
-        velocity: 127,
-    }));
+    h.run(Request::Edit(Command::from(
+        hex_project::MidiCommand::AddMidiNote {
+            clip,
+            start: fresh_start,
+            duration: BeatTime::from_raw(BeatTime::ONE.raw() / 32),
+            pitch: 60,
+            channel: 0,
+            velocity: 127,
+        },
+    )));
     (applied, _) = h.applied(applied);
     h.audio
         .as_mut()
@@ -2001,7 +2063,9 @@ fn scheduled_sampler_power_cycle(post_utility: bool, gain_db: f32) {
             .iter()
             .all(|sample| (sample - level).abs() < 1e-5)
     );
-    let toggled = h.run(Request::Edit(Command::ToggleDeviceBypass { device }));
+    let toggled = h.run(Request::Edit(Command::from(
+        hex_project::DeviceCommand::ToggleDeviceBypass { device },
+    )));
     assert!(toggled.error.is_none());
     let after = h.render();
     assert!(
@@ -2043,7 +2107,9 @@ fn scheduled_sampler_power_cycle(post_utility: bool, gain_db: f32) {
     let bypass_revision = status
         .applied_revision
         .load(std::sync::atomic::Ordering::Acquire);
-    let enabled = h.run(Request::Edit(Command::ToggleDeviceBypass { device }));
+    let enabled = h.run(Request::Edit(Command::from(
+        hex_project::DeviceCommand::ToggleDeviceBypass { device },
+    )));
     assert!(enabled.error.is_none(), "{:?}", enabled.error);
     let resumed = h.render();
     assert_eq!(

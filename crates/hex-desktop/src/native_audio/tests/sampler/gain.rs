@@ -267,11 +267,11 @@ fn postcommit_open_failure(kind: FailedEdit) {
                     .context()
                     .project_generation,
                 revision: before.revision,
-                command: Box::new(Command::PlaceMidiClip {
+                command: Box::new(Command::from(hex_project::MidiCommand::PlaceMidiClip {
                     track,
                     start: BeatTime::from_raw(4 * BeatTime::ONE.raw()),
                     length: BeatTime::ONE,
-                }),
+                })),
                 cancel: Arc::new(AtomicBool::new(false)),
             },
         ));
@@ -948,15 +948,17 @@ fn unassigned_sampler_gain_commits_and_undoes_through_private_fence() {
     h.run(Request::SaveNew(saved.clone()));
     let mut project = hex_project::Editor::new(hex_storage::load(&saved).unwrap(), 16).unwrap();
     project
-        .execute(Command::BindTrackSource {
+        .execute(Command::from(hex_project::DeviceCommand::BindTrackSource {
             track,
             source: None,
-        })
+        }))
         .unwrap();
     // Keep a different bound sampler current while the original source remains unassigned.
     let state = project.project().device(device).unwrap().state().clone();
     project
-        .execute(Command::InsertInstrument { track, state })
+        .execute(Command::from(
+            hex_project::DeviceCommand::InsertInstrument { track, state },
+        ))
         .unwrap();
     let unbound = files.0.join("unbound.hex");
     hex_storage::save_new(&unbound, project.project()).unwrap();

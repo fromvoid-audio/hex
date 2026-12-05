@@ -357,12 +357,12 @@ mod tests {
     fn fixture(frames: u64) -> (Editor, crate::ClipId) {
         let mut editor = Editor::new(Project::new(48_000).unwrap(), 8).unwrap();
         let Created::Imported { clip, .. } = editor
-            .execute(Command::ImportAudioTrack {
+            .execute(Command::from(crate::ClipCommand::ImportAudioTrack {
                 name: "source".into(),
                 path: "source.wav".into(),
                 sample_rate: 48_000,
                 frames,
-            })
+            }))
             .unwrap()
         else {
             panic!("audio fixture")
@@ -483,13 +483,13 @@ mod tests {
     fn play_start_follows_directed_first_quantum_without_media_offset_or_destination() {
         let (mut editor, id) = fixture(200);
         editor
-            .execute(Command::TrimClip {
+            .execute(Command::from(crate::ClipCommand::TrimClip {
                 clip: id,
                 start: 1000,
                 duration: 100,
                 source_offset: 17,
                 source_length: 100,
-            })
+            }))
             .unwrap();
         let query = |editor: &crate::Editor| {
             AudioViewProjection::new(
@@ -501,7 +501,9 @@ mod tests {
             .unwrap()
         };
         assert_eq!(query(&editor), Some(0));
-        editor.execute(Command::ReverseClips(vec![id])).unwrap();
+        editor
+            .execute(Command::from(crate::ClipCommand::ReverseClips(vec![id])))
+            .unwrap();
         assert_eq!(query(&editor), Some(99));
         let p = AudioViewProjection::new(
             editor.project().clip(id).unwrap(),
@@ -511,7 +513,9 @@ mod tests {
         assert_eq!(p.root_position_for_frame(1025).unwrap(), Some(74));
         assert_eq!(p.root_position_for_frame(1099).unwrap(), Some(0));
         assert_eq!(p.root_position_for_frame(1100).unwrap(), None);
-        editor.execute(Command::ReverseClips(vec![id])).unwrap();
+        editor
+            .execute(Command::from(crate::ClipCommand::ReverseClips(vec![id])))
+            .unwrap();
         assert_eq!(query(&editor), Some(0));
     }
 
@@ -519,10 +523,10 @@ mod tests {
     fn audio_root_ranges_follow_musical_and_frozen_tempo_with_crop_and_phase() {
         let (mut editor, id) = fixture(192_000);
         editor
-            .execute(Command::SetAudioClipMusical {
+            .execute(Command::from(crate::ClipCommand::SetAudioClipMusical {
                 clip: id,
                 enabled: true,
-            })
+            }))
             .unwrap();
         let tempo = editor.project().tempo_map();
         let mut clip = editor.project().clip(id).unwrap().clone();
@@ -584,10 +588,10 @@ mod tests {
     fn retained_outer_ranges_wrap_later_cycles_and_exclude_once_silence() {
         let (mut editor, id) = fixture(192_000);
         editor
-            .execute(Command::SetAudioClipMusical {
+            .execute(Command::from(crate::ClipCommand::SetAudioClipMusical {
                 clip: id,
                 enabled: true,
-            })
+            }))
             .unwrap();
         let old = editor.project().tempo_map().clone();
         let current = TempoMap::new(

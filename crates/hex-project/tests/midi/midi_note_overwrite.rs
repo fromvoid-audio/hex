@@ -21,27 +21,31 @@ fn note(start: u64, duration: u64, pitch: u8, channel: u8) -> MidiNoteInsert {
 fn fixture(console: bool) -> (Editor, ClipId) {
     let mut editor = Editor::new(Project::new(48_000).unwrap(), 16).unwrap();
     let Created::Track(track) = editor
-        .execute(Command::AddTrack {
+        .execute(Command::from(hex_project::TrackCommand::AddTrack {
             name: "notes".into(),
-        })
+        }))
         .unwrap()
     else {
         panic!("track identity")
     };
     let clip = if console {
         let Created::Scene(scene) = editor
-            .execute(Command::AddScene { name: "one".into() })
+            .execute(Command::from(hex_project::ClipCommand::AddScene {
+                name: "one".into(),
+            }))
             .unwrap()
         else {
             panic!("scene identity")
         };
         let Created::SessionClip(clip) = editor
-            .execute(Command::CreateSessionMidiClip {
-                track,
-                scene,
-                name: "notes".into(),
-                source_length: beat(20),
-            })
+            .execute(Command::from(
+                hex_project::ClipCommand::CreateSessionMidiClip {
+                    track,
+                    scene,
+                    name: "notes".into(),
+                    source_length: beat(20),
+                },
+            ))
             .unwrap()
         else {
             panic!("console clip identity")
@@ -49,11 +53,11 @@ fn fixture(console: bool) -> (Editor, ClipId) {
         clip
     } else {
         let Created::Clip(clip) = editor
-            .execute(Command::PlaceMidiClip {
+            .execute(Command::from(hex_project::MidiCommand::PlaceMidiClip {
                 track,
                 start: BeatTime::ZERO,
                 length: beat(20),
-            })
+            }))
             .unwrap()
         else {
             panic!("arrangement clip identity")
@@ -61,10 +65,10 @@ fn fixture(console: bool) -> (Editor, ClipId) {
         clip
     };
     editor
-        .execute(Command::AddMidiNotes {
+        .execute(Command::from(hex_project::MidiCommand::AddMidiNotes {
             clip,
             notes: vec![note(0, 12, 60, 3), note(1, 10, 64, 3)],
-        })
+        }))
         .unwrap();
     (editor, clip)
 }
@@ -120,28 +124,28 @@ fn creation_commands_overwrite_same_pitch_across_channels_in_both_clip_contexts(
             let (mut editor, clip) = fixture(console);
             let inserted = note(4, 2, 60, 7);
             let command = match path {
-                0 => Command::AddMidiNote {
+                0 => Command::from(hex_project::MidiCommand::AddMidiNote {
                     clip,
                     start: inserted.start,
                     duration: inserted.duration,
                     pitch: inserted.pitch,
                     channel: inserted.channel,
                     velocity: inserted.velocity,
-                },
-                1 => Command::AddMidiNotes {
+                }),
+                1 => Command::from(hex_project::MidiCommand::AddMidiNotes {
                     clip,
                     notes: vec![inserted],
-                },
-                2 => Command::EditMidiNotes {
+                }),
+                2 => Command::from(hex_project::MidiCommand::EditMidiNotes {
                     clip,
                     remove: vec![],
                     insert: vec![inserted],
-                },
-                _ => Command::EditMidiNotesWithSourceExtent {
+                }),
+                _ => Command::from(hex_project::MidiCommand::EditMidiNotesWithSourceExtent {
                     clip,
                     remove: vec![],
                     insert: vec![inserted],
-                },
+                }),
             };
             check_edit(&mut editor, clip, command);
         }
@@ -155,14 +159,14 @@ fn single_and_group_updates_overwrite_without_breaking_closed_history() {
             let (mut editor, clip) = fixture(console);
             let inserted = note(14, 2, 60, 7);
             let Created::Note(id) = editor
-                .execute(Command::AddMidiNote {
+                .execute(Command::from(hex_project::MidiCommand::AddMidiNote {
                     clip,
                     start: inserted.start,
                     duration: inserted.duration,
                     pitch: inserted.pitch,
                     channel: inserted.channel,
                     velocity: inserted.velocity,
-                })
+                }))
                 .unwrap()
             else {
                 panic!("note identity")
@@ -176,19 +180,19 @@ fn single_and_group_updates_overwrite_without_breaking_closed_history() {
                 velocity: 91,
             };
             let command = if group {
-                Command::UpdateMidiNotes {
+                Command::from(hex_project::MidiCommand::UpdateMidiNotes {
                     clip,
                     notes: vec![update],
-                }
+                })
             } else {
-                Command::UpdateMidiNote {
+                Command::from(hex_project::MidiCommand::UpdateMidiNote {
                     note: update.note,
                     start: update.start,
                     duration: update.duration,
                     pitch: update.pitch,
                     channel: update.channel,
                     velocity: update.velocity,
-                }
+                })
             };
             check_edit(&mut editor, clip, command);
         }
@@ -291,11 +295,13 @@ fn dense_note_move_visible_geometry_profile() {
     let (mut editor, clip) = fixture(false);
     let count = 32_768;
     editor
-        .execute(Command::EditMidiNotesWithSourceExtent {
-            clip,
-            remove: Vec::new(),
-            insert: (0..count).map(|index| note(20 + index, 1, 60, 1)).collect(),
-        })
+        .execute(Command::from(
+            hex_project::MidiCommand::EditMidiNotesWithSourceExtent {
+                clip,
+                remove: Vec::new(),
+                insert: (0..count).map(|index| note(20 + index, 1, 60, 1)).collect(),
+            },
+        ))
         .unwrap();
     let source = editor.project().midi_source(clip).unwrap();
     let moved = source.notes()[1].id();
@@ -342,10 +348,10 @@ fn erased_batch_authors_never_resurrect_old_right_tails_or_consume_ids() {
     let next_id = editor.project().snapshot().next_id;
     let Created::Notes { first, last, .. } = editor
         .execute_midi_prepared_transition::<_, Invalid>(
-            Command::AddMidiNotes {
+            Command::from(hex_project::MidiCommand::AddMidiNotes {
                 clip,
                 notes: vec![note(0, 16, 60, 7), note(0, 2, 60, 1)],
-            },
+            }),
             |_, _| Ok(()),
         )
         .unwrap()
@@ -373,7 +379,7 @@ fn erased_batch_authors_never_resurrect_old_right_tails_or_consume_ids() {
 fn all_selected_originals_are_excluded_before_group_authors_retire_members() {
     let (mut editor, clip) = fixture(true);
     editor
-        .execute(Command::RemoveMidiNotes {
+        .execute(Command::from(hex_project::MidiCommand::RemoveMidiNotes {
             clip,
             notes: editor
                 .project()
@@ -383,13 +389,13 @@ fn all_selected_originals_are_excluded_before_group_authors_retire_members() {
                 .iter()
                 .map(|n| n.id())
                 .collect(),
-        })
+        }))
         .unwrap();
     editor
-        .execute(Command::AddMidiNotes {
+        .execute(Command::from(hex_project::MidiCommand::AddMidiNotes {
             clip,
             notes: vec![note(0, 2, 60, 1), note(4, 2, 60, 2), note(8, 8, 60, 3)],
-        })
+        }))
         .unwrap();
     let before = editor.project().midi_source(clip).unwrap().clone();
     let updates: Vec<_> = before.notes()[..2]
@@ -406,10 +412,10 @@ fn all_selected_originals_are_excluded_before_group_authors_retire_members() {
     let mut reversed = updates.clone();
     reversed.reverse();
     editor
-        .execute(Command::UpdateMidiNotes {
+        .execute(Command::from(hex_project::MidiCommand::UpdateMidiNotes {
             clip,
             notes: reversed,
-        })
+        }))
         .unwrap();
     let reversed_source = editor.project().midi_source(clip).unwrap();
     assert_eq!(reversed_source.notes()[0].id(), before.notes()[0].id());
@@ -418,10 +424,10 @@ fn all_selected_originals_are_excluded_before_group_authors_retire_members() {
     assert_eq!(editor.project().midi_source(clip), Some(&before));
     editor
         .execute_midi_prepared_transition::<_, Invalid>(
-            Command::UpdateMidiNotes {
+            Command::from(hex_project::MidiCommand::UpdateMidiNotes {
                 clip,
                 notes: updates,
-            },
+            }),
             |_, _| Ok(()),
         )
         .unwrap();
@@ -444,15 +450,19 @@ fn all_selected_originals_are_excluded_before_group_authors_retire_members() {
 #[test]
 fn preparation_refusal_preserves_project_ids_and_redo_after_candidate_clipping() {
     let (mut editor, clip) = fixture(false);
-    editor.execute(Command::MasterGain { gain: 0.5 }).unwrap();
+    editor
+        .execute(Command::from(hex_project::TrackCommand::MasterGain {
+            gain: 0.5,
+        }))
+        .unwrap();
     assert!(editor.undo());
     let before = editor.project().clone();
     let mut prepared = false;
     let result = editor.execute_midi_prepared_transition::<_, Invalid>(
-        Command::AddMidiNotes {
+        Command::from(hex_project::MidiCommand::AddMidiNotes {
             clip,
             notes: vec![note(4, 2, 60, 7)],
-        },
+        }),
         |_, candidate| {
             prepared = true;
             assert_eq!(
@@ -544,14 +554,14 @@ fn overwrite_at_full_note_capacity_charges_only_the_actual_final_set() {
     let expected_id = editor.project().snapshot().next_id;
     let (Created::Note(created), ()) = editor
         .execute_midi_prepared_transition::<_, Invalid>(
-            Command::AddMidiNote {
+            Command::from(hex_project::MidiCommand::AddMidiNote {
                 clip,
                 start: BeatTime::from_raw(1),
                 duration: BeatTime::from_raw(1),
                 pitch: 60,
                 channel: 7,
                 velocity: 103,
-            },
+            }),
             |_, _| Ok(()),
         )
         .unwrap()
@@ -586,7 +596,7 @@ fn fixed_receipts_reject_wrong_single_prefix_and_extra_batch_retirement() {
         }
         editor
             .execute_midi_prepared_transition::<_, Invalid>(
-                Command::AddMidiNotes { clip, notes: input },
+                Command::from(hex_project::MidiCommand::AddMidiNotes { clip, notes: input }),
                 |_, _| Ok(()),
             )
             .unwrap();
@@ -617,16 +627,19 @@ fn splitting_long_looped_gates_preserves_existing_bounded_occurrence_semantics()
         .map(|n| n.id())
         .collect();
     editor
-        .execute(Command::RemoveMidiNotes { clip, notes: ids })
+        .execute(Command::from(hex_project::MidiCommand::RemoveMidiNotes {
+            clip,
+            notes: ids,
+        }))
         .unwrap();
     editor
-        .execute(Command::AddMidiNotes {
+        .execute(Command::from(hex_project::MidiCommand::AddMidiNotes {
             clip,
             notes: vec![note(0, 2, 60, 3)],
-        })
+        }))
         .unwrap();
     editor
-        .execute(Command::SetMidiClipSource {
+        .execute(Command::from(hex_project::MidiCommand::SetMidiClipSource {
             clip,
             source_length: beat(20),
             source_start: BeatTime::ZERO,
@@ -634,17 +647,21 @@ fn splitting_long_looped_gates_preserves_existing_bounded_occurrence_semantics()
             loop_end: BeatTime::ONE,
             looping: true,
             length: beat(4),
-        })
+        }))
         .unwrap();
-    editor.execute(Command::MasterGain { gain: 0.5 }).unwrap();
+    editor
+        .execute(Command::from(hex_project::TrackCommand::MasterGain {
+            gain: 0.5,
+        }))
+        .unwrap();
     assert!(editor.undo());
     let before = editor.project().clone();
     let mut prepared = false;
     let result = editor.execute_validated::<Invalid>(
-        Command::SplitMidiClip {
+        Command::from(hex_project::MidiCommand::SplitMidiClip {
             clip,
             beat: beat(2),
-        },
+        }),
         |_| {
             prepared = true;
             Ok(())

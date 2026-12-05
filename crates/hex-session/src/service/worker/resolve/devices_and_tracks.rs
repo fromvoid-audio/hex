@@ -43,11 +43,13 @@ impl WorkerLoop {
                 {
                     Err("finish or cancel the active gesture before moving devices".into())
                 } else {
-                    Ok(Command::MoveTrackDevices {
-                        source: *source,
-                        selected: selected.clone(),
-                        destination: *destination,
-                    })
+                    Ok(Command::from(
+                        hex_project::DeviceCommand::MoveTrackDevices {
+                            source: *source,
+                            selected: selected.clone(),
+                            destination: *destination,
+                        },
+                    ))
                 },
             ),
             Request::ReorderDevices {
@@ -65,11 +67,11 @@ impl WorkerLoop {
                 {
                     Err("finish or cancel the active gesture before reordering devices".into())
                 } else {
-                    Ok(Command::ReorderDevices {
+                    Ok(Command::from(hex_project::DeviceCommand::ReorderDevices {
                         owner: *owner,
                         selected: selected.clone(),
                         before: *before,
-                    })
+                    }))
                 },
             ),
             Request::DeviceClipboard {
@@ -108,10 +110,10 @@ impl WorkerLoop {
                                 "device cut cancelled",
                             )?;
                             exec.outcome.cut_device_clipboard = Some(Arc::new(captured));
-                            Ok(Command::RemoveDevices {
+                            Ok(Command::from(hex_project::DeviceCommand::RemoveDevices {
                                 owner: *owner,
                                 selected: selected.clone(),
-                            })
+                            }))
                         })(
                         )),
                         DeviceClipboardAction::Paste { owner, before } => Some(
@@ -120,10 +122,12 @@ impl WorkerLoop {
                                 .ok_or_else(|| {
                                     "device clipboard is empty · copy devices first".to_owned()
                                 })
-                                .map(|clipboard| Command::PasteDevices {
-                                    clipboard: Arc::clone(clipboard),
-                                    owner: *owner,
-                                    before: *before,
+                                .map(|clipboard| {
+                                    Command::from(hex_project::DeviceCommand::PasteDevices {
+                                        clipboard: Arc::clone(clipboard),
+                                        owner: *owner,
+                                        before: *before,
+                                    })
                                 }),
                         ),
                         DeviceClipboardAction::Duplicate {
@@ -149,11 +153,11 @@ impl WorkerLoop {
                                 events.sampler_edit_audio(),
                                 "device duplication cancelled",
                             )?;
-                            Ok(Command::PasteDevices {
+                            Ok(Command::from(hex_project::DeviceCommand::PasteDevices {
                                 clipboard: Arc::new(clipboard),
                                 owner: *destination,
                                 before: *before,
-                            })
+                            }))
                         })()),
                     }
                 }
@@ -194,7 +198,9 @@ impl WorkerLoop {
                                 "track cut cancelled",
                             )?;
                             exec.outcome.cut_clipboard = Some(Arc::new(captured));
-                            Ok(Command::RemoveTracks(tracks.ids().to_vec()))
+                            Ok(Command::from(hex_project::TrackCommand::RemoveTracks(
+                                tracks.ids().to_vec(),
+                            )))
                         })()),
                         TrackClipboardAction::Paste { before } => Some(
                             track_clipboard
@@ -206,9 +212,11 @@ impl WorkerLoop {
                                     session
                                         .project()
                                         .track_destination_before(*before)
-                                        .map(|destination| Command::PasteTracks {
-                                            clipboard: Arc::clone(clipboard),
-                                            destination,
+                                        .map(|destination| {
+                                            Command::from(hex_project::TrackCommand::PasteTracks {
+                                                clipboard: Arc::clone(clipboard),
+                                                destination,
+                                            })
                                         })
                                         .map_err(|error| error.to_string())
                                 }),
@@ -238,10 +246,10 @@ impl WorkerLoop {
                                 events.sampler_edit_audio(),
                                 "track duplication cancelled",
                             )?;
-                            Ok(Command::PasteTracks {
+                            Ok(Command::from(hex_project::TrackCommand::PasteTracks {
                                 clipboard: Arc::new(clipboard),
                                 destination,
-                            })
+                            }))
                         })()),
                     }
                 }
@@ -279,15 +287,15 @@ impl WorkerLoop {
                                     track.parent_group() != destination.parent_group
                                 })
                             {
-                                Command::ReparentTracks {
+                                Command::from(hex_project::TrackCommand::ReparentTracks {
                                     tracks: tracks.clone(),
                                     destination,
-                                }
+                                })
                             } else {
-                                Command::MoveTracksBefore {
+                                Command::from(hex_project::TrackCommand::MoveTracksBefore {
                                     tracks: tracks.clone(),
                                     before: *before,
-                                }
+                                })
                             }
                         })
                         .map_err(|error| error.to_string())
@@ -319,10 +327,10 @@ impl WorkerLoop {
                 {
                     Err("finish or cancel the active gesture before reparenting tracks".into())
                 } else {
-                    Ok(Command::ReparentTracks {
+                    Ok(Command::from(hex_project::TrackCommand::ReparentTracks {
                         tracks: tracks.clone(),
                         destination: *destination,
-                    })
+                    }))
                 },
             ),
             Request::InsertBrowserInstrumentTrack {
@@ -434,10 +442,10 @@ impl WorkerLoop {
                     .and_then(|state| {
                         device_defaults::initialize(
                             session,
-                            Command::InsertNestedDevice {
+                            Command::from(hex_project::DeviceCommand::InsertNestedDevice {
                                 parent: *parent,
                                 state,
-                            },
+                            }),
                             *class,
                             defaults_root,
                         )
@@ -491,10 +499,12 @@ impl WorkerLoop {
                 {
                     Err("finish or cancel the active gesture before editing modulation".into())
                 } else {
-                    Ok(Command::ReplaceDeviceModulation {
-                        device: *device,
-                        modulation: modulation.clone(),
-                    })
+                    Ok(Command::from(
+                        hex_project::DeviceCommand::ReplaceDeviceModulation {
+                            device: *device,
+                            modulation: modulation.clone(),
+                        },
+                    ))
                 },
             ),
             _ => None,

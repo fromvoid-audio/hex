@@ -7,11 +7,11 @@ fn repitch_identity_covers_complete_map_law_and_verified_source_facts() {
     const Q32: i128 = 1_i128 << 32;
     let mut editor = Editor::new(Project::new(48_000).unwrap(), 4).unwrap();
     let Created::Asset(asset) = editor
-        .execute(Command::AddAsset {
+        .execute(Command::from(hex_project::ClipCommand::AddAsset {
             path: "identity.wav".into(),
             sample_rate: 48_000,
             frames: 4096,
-        })
+        }))
         .unwrap()
     else {
         panic!("asset")
@@ -170,12 +170,12 @@ fn repitch_identity_covers_complete_map_law_and_verified_source_facts() {
 fn raw_compiler_refuses_forged_repitch_metadata() {
     let mut editor = Editor::new(Project::new(48_000).unwrap(), 4).unwrap();
     let Created::Imported { asset, .. } = editor
-        .execute(Command::ImportAudioTrack {
+        .execute(Command::from(hex_project::ClipCommand::ImportAudioTrack {
             name: "source".into(),
             path: "source.wav".into(),
             sample_rate: 48_000,
             frames: 4096,
-        })
+        }))
         .unwrap()
     else {
         panic!("asset")
@@ -218,11 +218,11 @@ fn pitch_identity_distinguishes_source_generation_asset_and_law() {
     let mut assets = Vec::new();
     for path in ["a.wav", "b.wav"] {
         let Created::Asset(asset) = editor
-            .execute(Command::AddAsset {
+            .execute(Command::from(hex_project::ClipCommand::AddAsset {
                 path: path.into(),
                 sample_rate: 48_000,
                 frames: 4096,
-            })
+            }))
             .unwrap()
         else {
             panic!("asset fixture")
@@ -282,11 +282,11 @@ fn granular_identity_covers_region_and_synthesis_inputs() {
     use hex_warp::{GainPoint, MapSegment, Mode, Resampler, SourceRegion, TimeMap};
     let mut editor = Editor::new(Project::new(48_000).unwrap(), 4).unwrap();
     let Created::Asset(asset) = editor
-        .execute(Command::AddAsset {
+        .execute(Command::from(hex_project::ClipCommand::AddAsset {
             path: "granular.wav".into(),
             sample_rate: 48_000,
             frames: 4096,
-        })
+        }))
         .unwrap()
     else {
         panic!("asset")

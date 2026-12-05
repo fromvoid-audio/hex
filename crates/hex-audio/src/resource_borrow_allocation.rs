@@ -180,11 +180,13 @@ fn callbacks_borrow_actual_native_bank_scopes_without_allocations_or_frees() {
     let ids: Vec<_> = (0..2)
         .map(|index| {
             let hex_project::Created::Asset(id) = editor
-                .execute(hex_project::Command::AddAsset {
-                    path: format!("callback-source-{index}.wav").into(),
-                    sample_rate: 44_100,
-                    frames: 64,
-                })
+                .execute(hex_project::Command::from(
+                    hex_project::ClipCommand::AddAsset {
+                        path: format!("callback-source-{index}.wav").into(),
+                        sample_rate: 44_100,
+                        frames: 64,
+                    },
+                ))
                 .unwrap()
             else {
                 panic!("asset")

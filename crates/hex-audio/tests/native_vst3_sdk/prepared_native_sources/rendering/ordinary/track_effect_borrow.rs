@@ -12,16 +12,16 @@ fn private_compiler_borrows_original_root_binding_for_the_exact_receiver_chain()
     let device = f.editor.project().tracks()[0].devices()[0].id();
     let Created::Track(receiver) = f
         .editor
-        .execute(Command::AddTrack {
+        .execute(Command::from(hex_project::TrackCommand::AddTrack {
             name: "receiver".into(),
-        })
+        }))
         .unwrap()
     else {
         panic!("receiver");
     };
     let asset = *f.media.keys().next().unwrap();
     f.editor
-        .execute(Command::PlaceClip {
+        .execute(Command::from(hex_project::ClipCommand::PlaceClip {
             track: receiver,
             asset,
             start: 0,
@@ -29,7 +29,7 @@ fn private_compiler_borrows_original_root_binding_for_the_exact_receiver_chain()
             source_offset: 0,
             source_length: 32,
             looping: false,
-        })
+        }))
         .unwrap();
     let playback = compile(&f, true);
     let original_revision = Arc::clone(playback.prepared_revision().unwrap());
@@ -66,11 +66,11 @@ fn private_compiler_borrows_original_root_binding_for_the_exact_receiver_chain()
 
     let staged = f
         .editor
-        .stage_edit(Command::MoveTrackDevices {
+        .stage_edit(Command::from(hex_project::DeviceCommand::MoveTrackDevices {
             source: donor,
             selected: DeviceSelectionIds::new(&[device]).unwrap(),
             destination: receiver,
-        })
+        }))
         .unwrap();
     assert!(staged.project().track(donor).unwrap().devices().is_empty());
     let [moved] = staged.project().track(receiver).unwrap().devices() else {
@@ -306,12 +306,12 @@ fn verify_track_effect_cut(cancel_after_fade: bool) {
     let donor = f.editor.project().tracks()[0].id();
     let device = f.editor.project().tracks()[0].devices()[0].id();
     let clip = f.editor.project().tracks()[0].clips().first().unwrap().id();
-    f.editor.execute(Command::RemoveClip(clip)).unwrap();
+    f.editor.execute(Command::from(hex_project::ClipCommand::RemoveClip(clip))).unwrap();
     let Created::Track(receiver) = f
         .editor
-        .execute(Command::AddTrack {
+        .execute(Command::from(hex_project::TrackCommand::AddTrack {
             name: "receiver".into(),
-        })
+        }))
         .unwrap()
     else {
         panic!("receiver track");
@@ -319,11 +319,11 @@ fn verify_track_effect_cut(cancel_after_fade: bool) {
     for (track, signal) in [(donor, DONOR), (receiver, RECEIVER)] {
         let Created::Asset(asset) = f
             .editor
-            .execute(Command::AddAsset {
+            .execute(Command::from(hex_project::ClipCommand::AddAsset {
                 path: format!("track-{}.wav", track.value()).into(),
                 sample_rate: 48_000,
                 frames: FRAMES,
-            })
+            }))
             .unwrap()
         else {
             panic!("audio asset");
@@ -333,7 +333,7 @@ fn verify_track_effect_cut(cancel_after_fade: bool) {
             hex_engine::Audio::new(48_000, vec![signal; FRAMES as usize]).unwrap(),
         );
         f.editor
-            .execute(Command::PlaceClip {
+            .execute(Command::from(hex_project::ClipCommand::PlaceClip {
                 track,
                 asset,
                 start: 0,
@@ -341,7 +341,7 @@ fn verify_track_effect_cut(cancel_after_fade: bool) {
                 source_offset: 0,
                 source_length: FRAMES,
                 looping: false,
-            })
+            }))
             .unwrap();
     }
     let playback = compile(&f, true);
@@ -365,11 +365,11 @@ fn verify_track_effect_cut(cancel_after_fade: bool) {
     assert_eq!(predecessor.audio_revision, previous);
     let staged = f
         .editor
-        .stage_edit(Command::MoveTrackDevices {
+        .stage_edit(Command::from(hex_project::DeviceCommand::MoveTrackDevices {
             source: donor,
             selected: DeviceSelectionIds::new(&[device]).unwrap(),
             destination: receiver,
-        })
+        }))
         .unwrap();
     let logical = ProcessorInstanceIdentity::new(
         ProcessorChainOwner::Track(receiver.value()),

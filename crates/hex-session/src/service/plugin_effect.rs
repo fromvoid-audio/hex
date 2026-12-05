@@ -371,27 +371,29 @@ impl PluginEffectInsertion {
             return Err("native preparation returned a different device provider".into());
         }
         Ok(match self.destination {
-            PluginEffectDestination::Track(track) => Command::InsertDevice {
-                track,
-                before: self.before,
-                state,
-            },
+            PluginEffectDestination::Track(track) => {
+                Command::from(hex_project::DeviceCommand::InsertDevice {
+                    track,
+                    before: self.before,
+                    state,
+                })
+            }
             PluginEffectDestination::ReplaceTrackEffect { track, replacing } => {
-                Command::ReplaceTrackDevice {
+                Command::from(hex_project::DeviceCommand::ReplaceTrackDevice {
                     track,
                     replacing,
                     state,
-                }
+                })
             }
             PluginEffectDestination::Instrument(track) => {
-                Command::InsertInstrument { track, state }
+                Command::from(hex_project::DeviceCommand::InsertInstrument { track, state })
             }
             PluginEffectDestination::ReplaceInstrument { track, instrument } => {
-                Command::ReplaceTrackInstrument {
+                Command::from(hex_project::DeviceCommand::ReplaceTrackInstrument {
                     track,
                     replacing: instrument,
                     state,
-                }
+                })
             }
             PluginEffectDestination::NewTrack {
                 before_track,
@@ -407,26 +409,30 @@ impl PluginEffectInsertion {
                     .unwrap_or_else(|| "vst3".into()),
                 Some(gain),
             ),
-            PluginEffectDestination::Return(return_track) => Command::InsertReturnDevice {
-                return_track,
-                before: self.before,
-                state,
-            },
-            PluginEffectDestination::Main => Command::InsertMainDevice {
-                before: self.before,
-                state,
-            },
+            PluginEffectDestination::Return(return_track) => {
+                Command::from(hex_project::DeviceCommand::InsertReturnDevice {
+                    return_track,
+                    before: self.before,
+                    state,
+                })
+            }
+            PluginEffectDestination::Main => {
+                Command::from(hex_project::DeviceCommand::InsertMainDevice {
+                    before: self.before,
+                    state,
+                })
+            }
             PluginEffectDestination::ReplaceMainEffect { replacing } => {
-                Command::ReplaceMainDevice { replacing, state }
+                Command::from(hex_project::DeviceCommand::ReplaceMainDevice { replacing, state })
             }
             PluginEffectDestination::ReplaceReturnEffect {
                 return_track,
                 replacing,
-            } => Command::ReplaceReturnDevice {
+            } => Command::from(hex_project::DeviceCommand::ReplaceReturnDevice {
                 return_track,
                 replacing,
                 state,
-            },
+            }),
         })
     }
 }
@@ -666,10 +672,12 @@ mod tests {
         let mut editor = hex_project::Editor::new(Project::new(48_000).unwrap(), 8).unwrap();
         let state = NativeDeviceState::new(VST3_DEVICE_TYPE_ID, 1, vec![1]).unwrap();
         let hex_project::Created::Device(replacing) = editor
-            .execute(Command::InsertMainDevice {
-                before: None,
-                state: state.clone(),
-            })
+            .execute(Command::from(
+                hex_project::DeviceCommand::InsertMainDevice {
+                    before: None,
+                    state: state.clone(),
+                },
+            ))
             .unwrap()
         else {
             panic!("main effect");
@@ -685,7 +693,7 @@ mod tests {
         request.validate(context, editor.project()).unwrap();
         let command = request.command(state.clone()).unwrap();
         assert!(
-            matches!(command, Command::ReplaceMainDevice { replacing: id, .. } if id == replacing)
+            matches!(command.as_device(), Some(hex_project::DeviceCommand::ReplaceMainDevice { replacing: id, .. }) if *id == replacing)
         );
         request.before = Some(replacing);
         assert!(request.validate(context, editor.project()).is_err());
@@ -699,7 +707,9 @@ mod tests {
         let mut editor = hex_project::Editor::new(Project::new(48_000).unwrap(), 12).unwrap();
         let mut add_track = |name: &str| {
             let hex_project::Created::Track(id) = editor
-                .execute(Command::AddTrack { name: name.into() })
+                .execute(Command::from(hex_project::TrackCommand::AddTrack {
+                    name: name.into(),
+                }))
                 .unwrap()
             else {
                 panic!("track");
@@ -711,11 +721,11 @@ mod tests {
         let state = NativeDeviceState::new(VST3_DEVICE_TYPE_ID, 1, vec![1]).unwrap();
         let insert = |editor: &mut hex_project::Editor, state| {
             let hex_project::Created::Device(id) = editor
-                .execute(Command::InsertDevice {
+                .execute(Command::from(hex_project::DeviceCommand::InsertDevice {
                     track: target,
                     before: None,
                     state,
-                })
+                }))
                 .unwrap()
             else {
                 panic!("track effect");
@@ -725,10 +735,12 @@ mod tests {
         let replacing = insert(&mut editor, state.clone());
         let parent = insert(&mut editor, state.clone());
         let hex_project::Created::Device(child) = editor
-            .execute(Command::InsertNestedDevice {
-                parent,
-                state: state.clone(),
-            })
+            .execute(Command::from(
+                hex_project::DeviceCommand::InsertNestedDevice {
+                    parent,
+                    state: state.clone(),
+                },
+            ))
             .unwrap()
         else {
             panic!("nested track effect");
@@ -756,8 +768,7 @@ mod tests {
         );
         let command = request.command(state).unwrap();
         assert!(
-            matches!(command, Command::ReplaceTrackDevice { track, replacing: id, .. }
-            if track == target && id == replacing)
+            matches!(command.as_device(), Some(hex_project::DeviceCommand::ReplaceTrackDevice { track, replacing: id, .. }) if *track == target && *id == replacing)
         );
         editor.execute(command).unwrap();
         assert!(request.validate(context, editor.project()).is_err());
@@ -768,7 +779,9 @@ mod tests {
         let mut editor = hex_project::Editor::new(Project::new(48_000).unwrap(), 8).unwrap();
         let mut add_return = |name: &str| {
             let hex_project::Created::ReturnTrack(id) = editor
-                .execute(Command::AddReturnTrack { name: name.into() })
+                .execute(Command::from(hex_project::TrackCommand::AddReturnTrack {
+                    name: name.into(),
+                }))
                 .unwrap()
             else {
                 panic!("return track");
@@ -779,11 +792,13 @@ mod tests {
         let other = add_return("other");
         let state = NativeDeviceState::new(VST3_DEVICE_TYPE_ID, 1, vec![1]).unwrap();
         let hex_project::Created::Device(replacing) = editor
-            .execute(Command::InsertReturnDevice {
-                return_track: target,
-                before: None,
-                state: state.clone(),
-            })
+            .execute(Command::from(
+                hex_project::DeviceCommand::InsertReturnDevice {
+                    return_track: target,
+                    before: None,
+                    state: state.clone(),
+                },
+            ))
             .unwrap()
         else {
             panic!("return effect");
@@ -812,8 +827,7 @@ mod tests {
         );
         let command = request.command(state).unwrap();
         assert!(
-            matches!(command, Command::ReplaceReturnDevice { return_track, replacing: id, .. }
-            if return_track == target && id == replacing)
+            matches!(command.as_device(), Some(hex_project::DeviceCommand::ReplaceReturnDevice { return_track, replacing: id, .. }) if *return_track == target && *id == replacing)
         );
         editor.execute(command).unwrap();
         assert!(request.validate(context, editor.project()).is_err());
@@ -823,17 +837,17 @@ mod tests {
     fn track_effect_insertion_accepts_track_instrument_as_before_anchor() {
         let mut editor = hex_project::Editor::new(Project::new(48_000).unwrap(), 8).unwrap();
         let hex_project::Created::Track(track) = editor
-            .execute(Command::AddMidiTrack {
+            .execute(Command::from(hex_project::MidiCommand::AddMidiTrack {
                 name: "midi".into(),
-            })
+            }))
             .unwrap()
         else {
             panic!("midi track");
         };
         let hex_project::Created::Track(other_track) = editor
-            .execute(Command::AddMidiTrack {
+            .execute(Command::from(hex_project::MidiCommand::AddMidiTrack {
                 name: "other".into(),
-            })
+            }))
             .unwrap()
         else {
             panic!("other track");
@@ -848,29 +862,33 @@ mod tests {
         )
         .unwrap();
         let hex_project::Created::Device(instrument) = editor
-            .execute(Command::InsertInstrument {
-                track,
-                state: sine.clone(),
-            })
+            .execute(Command::from(
+                hex_project::DeviceCommand::InsertInstrument {
+                    track,
+                    state: sine.clone(),
+                },
+            ))
             .unwrap()
         else {
             panic!("instrument");
         };
         let hex_project::Created::Device(other_instrument) = editor
-            .execute(Command::InsertInstrument {
-                track: other_track,
-                state: sine,
-            })
+            .execute(Command::from(
+                hex_project::DeviceCommand::InsertInstrument {
+                    track: other_track,
+                    state: sine,
+                },
+            ))
             .unwrap()
         else {
             panic!("other instrument");
         };
         let hex_project::Created::Device(pre_effect) = editor
-            .execute(Command::InsertDevice {
+            .execute(Command::from(hex_project::DeviceCommand::InsertDevice {
                 track,
                 before: Some(instrument),
                 state: utility,
-            })
+            }))
             .unwrap()
         else {
             panic!("pre effect");

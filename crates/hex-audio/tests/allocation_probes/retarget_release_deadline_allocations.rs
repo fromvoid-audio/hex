@@ -340,37 +340,39 @@ fn callback_retarget_lengthening_release_allocates_and_frees_nothing() {
 
     let mut editor = Editor::new(Project::new(RATE).unwrap(), 8).unwrap();
     let Created::Track(track) = editor
-        .execute(Command::InsertTrackWithDevice {
-            name: "retarget probe".into(),
-            before_track: None,
-            slot: hex_project::TrackDeviceSlot::Instrument,
-            state: definition.default_state().unwrap(),
-        })
+        .execute(Command::from(
+            hex_project::TrackCommand::InsertTrackWithDevice {
+                name: "retarget probe".into(),
+                before_track: None,
+                slot: hex_project::TrackDeviceSlot::Instrument,
+                state: definition.default_state().unwrap(),
+            },
+        ))
         .unwrap()
     else {
         panic!("track")
     };
     let instrument_id = editor.project().tracks()[0].instrument().unwrap().id();
     let Created::Clip(clip) = editor
-        .execute(Command::PlaceMidiClip {
+        .execute(Command::from(hex_project::MidiCommand::PlaceMidiClip {
             track,
             start: BeatTime::ZERO,
             length: BeatTime::from_quarters(1).unwrap(),
-        })
+        }))
         .unwrap()
     else {
         panic!("clip")
     };
     // 4-frame note at 120 BPM (24_000 frames/quarter): 4 / 24_000 quarters.
     editor
-        .execute(Command::AddMidiNote {
+        .execute(Command::from(hex_project::MidiCommand::AddMidiNote {
             clip,
             start: BeatTime::ZERO,
             duration: BeatTime::from_raw((1 << 32) / 6_000),
             pitch: 60,
             channel: 0,
             velocity: 100,
-        })
+        }))
         .unwrap();
 
     let initial_rev = Arc::new(
@@ -388,10 +390,12 @@ fn callback_retarget_lengthening_release_allocates_and_frees_nothing() {
 
     let longer_state = state_for_release(48);
     editor
-        .execute(Command::ReplaceDeviceState {
-            device: instrument_id,
-            state: longer_state,
-        })
+        .execute(Command::from(
+            hex_project::DeviceCommand::ReplaceDeviceState {
+                device: instrument_id,
+                state: longer_state,
+            },
+        ))
         .unwrap();
     let longer_rev = Arc::new(
         PreparedRevision::prepare_with_test_instrument_registry(

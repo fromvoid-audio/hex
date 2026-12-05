@@ -7,12 +7,12 @@ fn point_pages_clamp_to_current_clip_and_modes_dispatch_real_typed_commands() {
     let mut editor =
         hex_project::Editor::new(hex_project::Project::new(48_000).unwrap(), 32).unwrap();
     let hex_project::Created::Imported { clip, .. } = editor
-        .execute(Command::ImportAudioTrack {
+        .execute(Command::from(hex_project::ClipCommand::ImportAudioTrack {
             name: "audio".into(),
             path: "audio.wav".into(),
             sample_rate: 48_000,
             frames: 48_000,
-        })
+        }))
         .unwrap()
     else {
         panic!("import")
@@ -117,24 +117,27 @@ fn numeric_pitch_keeps_absolute_single_and_relative_selection_units() {
     let mut model =
         hex_project::Editor::new(hex_project::Project::new(48_000).unwrap(), 8).unwrap();
     let hex_project::Created::Imported { clip, .. } = model
-        .execute(Command::ImportAudioTrack {
+        .execute(Command::from(hex_project::ClipCommand::ImportAudioTrack {
             name: "pitch".into(),
             path: "pitch.wav".into(),
             sample_rate: 48_000,
             frames: 48_000,
-        })
+        }))
         .unwrap()
     else {
         panic!("import")
     };
     model
-        .execute(Command::SetAudioClipPitch { clip, cents: 137 })
+        .execute(Command::from(hex_project::ClipCommand::SetAudioClipPitch {
+            clip,
+            cents: 137,
+        }))
         .unwrap();
     assert!(
-        matches!(pitch_command(model.project(),clip,237.,false).unwrap(),Command::SetAudioClipPitch {clip:id,cents:237} if id==clip)
+        matches!(pitch_command(model.project(),clip,237.,false).unwrap().as_clip(), Some(hex_project::ClipCommand::SetAudioClipPitch {clip:id,cents:237}) if *id==clip)
     );
     assert!(
-        matches!(pitch_command(model.project(),clip,237.,true).unwrap(),Command::EditClips {clips,edit:hex_project::ClipEdit::PitchBy {cents:100}} if clips==vec![clip])
+        matches!(pitch_command(model.project(),clip,237.,true).unwrap().as_clip(), Some(hex_project::ClipCommand::EditClips {clips,edit:hex_project::ClipEdit::PitchBy {cents:100}}) if *clips==vec![clip])
     );
     for value in [f64::NAN, f64::INFINITY, -4801., 4801., 0.5] {
         assert!(pitch_command(model.project(), clip, value, false).is_err());
@@ -165,12 +168,12 @@ fn warp_param_and_point_sliders_validate_bounds_and_preserve_selection_deltas() 
     let mut model =
         hex_project::Editor::new(hex_project::Project::new(48_000).unwrap(), 32).unwrap();
     let hex_project::Created::Imported { clip, .. } = model
-        .execute(Command::ImportAudioTrack {
+        .execute(Command::from(hex_project::ClipCommand::ImportAudioTrack {
             name: "warp".into(),
             path: "warp.wav".into(),
             sample_rate: 48_000,
             frames: 48_000,
-        })
+        }))
         .unwrap()
     else {
         panic!("import")
@@ -196,13 +199,13 @@ fn warp_param_and_point_sliders_validate_bounds_and_preserve_selection_deltas() 
             .unwrap()
             .unwrap();
     assert!(matches!(
-        beats_multi,
-        Command::EditClips {
+        (beats_multi).as_clip(),
+        Some(hex_project::ClipCommand::EditClips {
             edit: hex_project::ClipEdit::WarpAdjust {
                 adjustment: hex_project::WarpAdjustment::Decay(-35)
             },
             ..
-        }
+        })
     ));
     assert!(
         sliders::warp_param_command(

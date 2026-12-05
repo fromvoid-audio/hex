@@ -282,21 +282,21 @@ mod tests {
         );
         let added = send(
             &service,
-            Request::Edit(Command::AddTrack {
+            Request::Edit(Command::from(hex_project::TrackCommand::AddTrack {
                 name: "width".into(),
-            }),
+            })),
         );
         let track = added.state.project.tracks()[0].id();
         let mut inserted = send(
             &service,
-            Request::Edit(Command::InsertDevice {
+            Request::Edit(Command::from(hex_project::DeviceCommand::InsertDevice {
                 track,
                 before: None,
                 state: hex_engine::default_native_device_state(
                     hex_engine::DeviceTypeId::from_static("hex.utility"),
                 )
                 .unwrap(),
-            }),
+            })),
         );
         let Some(hex_project::Created::Device(device)) = inserted.created else {
             panic!("utility")
@@ -304,17 +304,19 @@ mod tests {
         for id in [2, 3] {
             inserted = send(
                 &service,
-                Request::Edit(Command::ReplaceDeviceAutomationTarget {
-                    device,
-                    target: hex_lattice_contract::DeviceAutomationTarget::Parameter(
-                        ParameterId::from_static(id),
-                    ),
-                    points: vec![hex_project::AutomationPoint {
-                        beat: hex_project::BeatTime::ZERO,
-                        value: hex_project::AutomationValue::new(0.4).unwrap(),
-                        outgoing: hex_project::AutomationInterpolation::Step,
-                    }],
-                }),
+                Request::Edit(Command::from(
+                    hex_project::AutomationCommand::ReplaceDeviceAutomationTarget {
+                        device,
+                        target: hex_lattice_contract::DeviceAutomationTarget::Parameter(
+                            ParameterId::from_static(id),
+                        ),
+                        points: vec![hex_project::AutomationPoint {
+                            beat: hex_project::BeatTime::ZERO,
+                            value: hex_project::AutomationValue::new(0.4).unwrap(),
+                            outgoing: hex_project::AutomationInterpolation::Step,
+                        }],
+                    },
+                )),
             );
         }
         let key = GestureKey {
@@ -412,7 +414,10 @@ mod tests {
         let shown = changed.device_preview.as_mut().unwrap();
         let mut display = hex_project::Editor::new((*shown.state.project).clone(), 8).unwrap();
         display
-            .execute(Command::Gain { track, gain: 0.25 })
+            .execute(Command::from(hex_project::TrackCommand::Gain {
+                track,
+                gain: 0.25,
+            }))
             .unwrap();
         shown.state = display_state(&shown.state, Arc::new(display.project().clone()));
         let isolated = VerifiedDeviceParameterSource::capture(&changed, None)
@@ -429,7 +434,10 @@ mod tests {
             inserted
                 .state
                 .project
-                .preview_device_edit(&Command::Gain { track, gain: 0.5 })
+                .preview_device_edit(&Command::from(hex_project::TrackCommand::Gain {
+                    track,
+                    gain: 0.5
+                }))
                 .is_err()
         );
         let cancelled = send(

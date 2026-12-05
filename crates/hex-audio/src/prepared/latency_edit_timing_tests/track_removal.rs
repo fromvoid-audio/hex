@@ -38,9 +38,9 @@ fn shared_return_survives_track_removal(compensated: bool, session: bool, track_
     let feeds = [[0.25, -0.125], [0.125, -0.25]];
     let mut editor = Editor::new(Project::new(RATE).unwrap(), 8).unwrap();
     let Created::ReturnTrack(bus) = editor
-        .execute(Command::AddReturnTrack {
+        .execute(Command::from(hex_project::TrackCommand::AddReturnTrack {
             name: "delay".into(),
-        })
+        }))
         .unwrap()
     else {
         panic!("return");
@@ -57,31 +57,33 @@ fn shared_return_survives_track_removal(compensated: bool, session: bool, track_
             .unwrap();
     }
     editor
-        .execute(Command::InsertReturnDevice {
-            return_track: bus,
-            before: None,
-            state: echo,
-        })
+        .execute(Command::from(
+            hex_project::DeviceCommand::InsertReturnDevice {
+                return_track: bus,
+                before: None,
+                state: echo,
+            },
+        ))
         .unwrap();
     let mut media = BTreeMap::new();
     let mut import = |name: &str, sample: Frame| {
         let Created::Imported { track, asset, .. } = editor
-            .execute(Command::ImportAudioTrack {
+            .execute(Command::from(hex_project::ClipCommand::ImportAudioTrack {
                 name: name.into(),
                 path: format!("{name}.wav").into(),
                 sample_rate: RATE,
                 frames: FRAMES as u64,
-            })
+            }))
             .unwrap()
         else {
             panic!("audio import");
         };
         editor
-            .execute(Command::SetReturnSend {
+            .execute(Command::from(hex_project::TrackCommand::SetReturnSend {
                 track,
                 return_track: bus,
                 gain: 0.5,
-            })
+            }))
             .unwrap();
         media.insert(
             asset,
@@ -100,11 +102,11 @@ fn shared_return_survives_track_removal(compensated: bool, session: bool, track_
             hex_engine::Audio::new(RATE, departing_pcm.clone()).unwrap(),
         );
         let Created::Device(device) = editor
-            .execute(Command::InsertDevice {
+            .execute(Command::from(hex_project::DeviceCommand::InsertDevice {
                 track: removed,
                 before: None,
                 state: feedback_delay(10.0),
-            })
+            }))
             .unwrap()
         else {
             panic!("departing delay");
@@ -113,24 +115,28 @@ fn shared_return_survives_track_removal(compensated: bool, session: bool, track_
     });
     let session_clip = session.then(|| {
         let clip = editor.project().track(removed).unwrap().clips()[0].id();
-        editor.execute(Command::RemoveClip(clip)).unwrap();
+        editor
+            .execute(Command::from(hex_project::ClipCommand::RemoveClip(clip)))
+            .unwrap();
         let Created::Scene(scene) = editor
-            .execute(Command::AddScene {
+            .execute(Command::from(hex_project::ClipCommand::AddScene {
                 name: "scene".into(),
-            })
+            }))
             .unwrap()
         else {
             panic!("scene");
         };
         let Created::SessionClip(clip) = editor
-            .execute(Command::CreateSessionAudioClip {
-                track: removed,
-                scene,
-                name: "removed".into(),
-                asset,
-                source_start: 0,
-                source_end: FRAMES as u64,
-            })
+            .execute(Command::from(
+                hex_project::ClipCommand::CreateSessionAudioClip {
+                    track: removed,
+                    scene,
+                    name: "removed".into(),
+                    asset,
+                    source_start: 0,
+                    source_end: FRAMES as u64,
+                },
+            ))
             .unwrap()
         else {
             panic!("session clip");
@@ -148,11 +154,11 @@ fn shared_return_survives_track_removal(compensated: bool, session: bool, track_
             )
             .unwrap();
         editor
-            .execute(Command::InsertDevice {
+            .execute(Command::from(hex_project::DeviceCommand::InsertDevice {
                 track: kept,
                 before: None,
                 state: limiter,
-            })
+            }))
             .unwrap();
         DELAY
     } else {
@@ -178,11 +184,11 @@ fn shared_return_survives_track_removal(compensated: bool, session: bool, track_
     if let Some(delay) = removed_delay {
         let (mut isolated, track, prepare) = resident_input(departing_pcm);
         isolated
-            .execute(Command::InsertDevice {
+            .execute(Command::from(hex_project::DeviceCommand::InsertDevice {
                 track,
                 before: None,
                 state: feedback_delay(10.0),
-            })
+            }))
             .unwrap();
         let mut playback =
             Playback::try_from_prepared_with_session(prepare(isolated.project())).unwrap();
@@ -194,7 +200,9 @@ fn shared_return_survives_track_removal(compensated: bool, session: bool, track_
                 .any(|frame| { frame[0].abs() > 0.01 })
         );
         reference_editor
-            .execute(Command::RemoveDevice(delay))
+            .execute(Command::from(hex_project::DeviceCommand::RemoveDevice(
+                delay,
+            )))
             .unwrap();
     }
     for (position, frame) in filtered[CUT..].iter_mut().enumerate() {
@@ -204,7 +212,11 @@ fn shared_return_survives_track_removal(compensated: bool, session: bool, track_
     let mut reference_media = media.clone();
     reference_media.insert(asset, hex_engine::Audio::new(RATE, filtered).unwrap());
     let reference = prepare(reference_editor.project(), &reference_media);
-    editor.execute(Command::RemoveTrack(removed)).unwrap();
+    editor
+        .execute(Command::from(hex_project::TrackCommand::RemoveTrack(
+            removed,
+        )))
+        .unwrap();
     let after = prepare(editor.project(), &media);
     assert_eq!(after.arrangement().main_latency_frames() as usize, latency);
     let oracle = |revision, launch| {
@@ -339,24 +351,28 @@ fn aborted_track_removal(session: bool) {
     let session_clip = session.then(|| {
         let clip = editor.project().track(removed).unwrap().clips()[0].id();
         let asset = editor.project().assets().next().unwrap().id();
-        editor.execute(Command::RemoveClip(clip)).unwrap();
+        editor
+            .execute(Command::from(hex_project::ClipCommand::RemoveClip(clip)))
+            .unwrap();
         let Created::Scene(scene) = editor
-            .execute(Command::AddScene {
+            .execute(Command::from(hex_project::ClipCommand::AddScene {
                 name: "scene".into(),
-            })
+            }))
             .unwrap()
         else {
             panic!("scene");
         };
         let Created::SessionClip(clip) = editor
-            .execute(Command::CreateSessionAudioClip {
-                track: removed,
-                scene,
-                name: "removed".into(),
-                asset,
-                source_start: 0,
-                source_end: 2048,
-            })
+            .execute(Command::from(
+                hex_project::ClipCommand::CreateSessionAudioClip {
+                    track: removed,
+                    scene,
+                    name: "removed".into(),
+                    asset,
+                    source_start: 0,
+                    source_end: 2048,
+                },
+            ))
             .unwrap()
         else {
             panic!("session clip");
@@ -364,7 +380,11 @@ fn aborted_track_removal(session: bool) {
         clip
     });
     let old = prepare(editor.project());
-    editor.execute(Command::RemoveTrack(removed)).unwrap();
+    editor
+        .execute(Command::from(hex_project::TrackCommand::RemoveTrack(
+            removed,
+        )))
+        .unwrap();
     let next = prepare(editor.project());
     for stop in [false, true] {
         let (control, mut callback, source, receipt) =
@@ -416,19 +436,19 @@ fn removing_compensated_audio_track_drains_its_faded_pcm_before_installing() {
         )
         .unwrap();
     editor
-        .execute(Command::InsertDevice {
+        .execute(Command::from(hex_project::DeviceCommand::InsertDevice {
             track: survivor,
             before: None,
             state: limiter,
-        })
+        }))
         .unwrap();
     let Created::Imported { track, asset, .. } = editor
-        .execute(Command::ImportAudioTrack {
+        .execute(Command::from(hex_project::ClipCommand::ImportAudioTrack {
             name: "removed".into(),
             path: "removed.wav".into(),
             sample_rate: RATE,
             frames: FRAMES as u64,
-        })
+        }))
         .unwrap()
     else {
         panic!("added audio track");
@@ -462,7 +482,9 @@ fn removing_compensated_audio_track_drains_its_faded_pcm_before_installing() {
     oracle.apply(PlaybackCommand::Play);
     let mut expected = [[0.0; 2]; CUT + PREFIX + BLOCK];
     oracle.render(&mut expected).unwrap();
-    editor.execute(Command::RemoveTrack(track)).unwrap();
+    editor
+        .execute(Command::from(hex_project::TrackCommand::RemoveTrack(track)))
+        .unwrap();
     let next = prepare(editor.project(), vec![SIGNAL; FRAMES]);
     assert_eq!(next.arrangement().main_latency_frames() as usize, DELAY);
 

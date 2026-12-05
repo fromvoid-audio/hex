@@ -530,16 +530,16 @@ pub(super) fn reorder_selection(
             DeviceChainOwner::Main => {
                 crate::main_devices::apply(
                     project,
-                    Command::MoveMainDevice {
+                    crate::DeviceCommand::MoveMainDevice {
                         device,
                         before: anchor,
                     },
                 )?;
             }
             DeviceChainOwner::Return(_) => {
-                crate::returns::apply(
+                crate::returns::apply_device(
                     project,
-                    Command::MoveReturnDevice {
+                    crate::DeviceCommand::MoveReturnDevice {
                         device,
                         before: anchor,
                     },

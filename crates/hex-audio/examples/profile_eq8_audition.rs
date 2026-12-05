@@ -51,9 +51,10 @@ fn main() -> Result<(), Box<dyn Error>> {
 
 fn fixture() -> Result<(Arc<PreparedRevision>, u64, DeviceId), Box<dyn Error>> {
     let mut editor = Editor::new(Project::new(RATE)?, 16)?;
-    let Created::Track(track) = editor.execute(Command::AddMidiTrack {
-        name: "audition profile".into(),
-    })?
+    let Created::Track(track) =
+        editor.execute(Command::from(hex_project::MidiCommand::AddMidiTrack {
+            name: "audition profile".into(),
+        }))?
     else {
         return Err("midi track creation returned another object".into());
     };
@@ -79,30 +80,32 @@ fn fixture() -> Result<(Arc<PreparedRevision>, u64, DeviceId), Box<dyn Error>> {
             value,
         )?;
     }
-    let Created::Device(eq8) = editor.execute(Command::InsertDevice {
-        track,
-        before: None,
-        state,
-    })?
+    let Created::Device(eq8) =
+        editor.execute(Command::from(hex_project::DeviceCommand::InsertDevice {
+            track,
+            before: None,
+            state,
+        }))?
     else {
         return Err("eq8 insertion returned another object".into());
     };
-    let Created::Clip(clip) = editor.execute(Command::PlaceMidiClip {
-        track,
-        start: BeatTime::ZERO,
-        length: BeatTime::from_quarters(512)?,
-    })?
+    let Created::Clip(clip) =
+        editor.execute(Command::from(hex_project::MidiCommand::PlaceMidiClip {
+            track,
+            start: BeatTime::ZERO,
+            length: BeatTime::from_quarters(512)?,
+        }))?
     else {
         return Err("midi clip creation returned another object".into());
     };
-    editor.execute(Command::AddMidiNote {
+    editor.execute(Command::from(hex_project::MidiCommand::AddMidiNote {
         clip,
         start: BeatTime::ZERO,
         duration: BeatTime::from_quarters(512)?,
         pitch: 60,
         channel: 0,
         velocity: 100,
-    })?;
+    }))?;
     Ok((
         Arc::new(PreparedRevision::prepare(
             editor.project(),

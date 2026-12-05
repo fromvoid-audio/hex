@@ -19,7 +19,11 @@ fn exact_original_bytes_survive_edits_history_and_save_reopen() {
     let raw = b"unknown Private/Path\0\xff\r\n".to_vec();
     let original = project(raw.clone());
     let mut editor = Editor::new(original.clone(), 4).unwrap();
-    editor.execute(Command::MasterGain { gain: 0.25 }).unwrap();
+    editor
+        .execute(Command::from(hex_project::TrackCommand::MasterGain {
+            gain: 0.25,
+        }))
+        .unwrap();
     let edited = editor.project().clone();
     assert!(editor.undo());
     assert_eq!(editor.project(), &original);
@@ -107,12 +111,12 @@ fn maximal_provenance_preserves_original_bytes_and_source_identity() {
     let mut editor = Editor::new(project(vec![255; MAX_IMPORT_DOCUMENT_BYTES]), 1).unwrap();
     assert!(matches!(
         editor
-            .execute(Command::ImportAudioTrack {
+            .execute(Command::from(hex_project::ClipCommand::ImportAudioTrack {
                 name: "original".into(),
                 path: "original.wav".into(),
                 sample_rate: 48_000,
                 frames: 100,
-            })
+            }))
             .unwrap(),
         Created::Imported { .. }
     ));
@@ -137,12 +141,12 @@ fn large_documents_save_replace_recover_and_checkpoint_without_truncation() {
     };
     let mut editor = Editor::new(Project::new(48_000).unwrap(), 1).unwrap();
     editor
-        .execute(Command::ImportAudioTrack {
+        .execute(Command::from(hex_project::ClipCommand::ImportAudioTrack {
             name: "original".into(),
             path: "x".repeat(LEGACY_READER_DOCUMENT_BYTES + 1).into(),
             sample_rate: 48_000,
             frames: 100,
-        })
+        }))
         .unwrap();
     let large = editor.project();
     let dir = crate::common::TempDir::new("hex-large");
@@ -161,7 +165,9 @@ fn large_documents_save_replace_recover_and_checkpoint_without_truncation() {
     );
     let mut grown = Editor::new(small.clone(), 1).unwrap();
     grown
-        .execute(Command::AddTrack { name: "t".into() })
+        .execute(Command::from(hex_project::TrackCommand::AddTrack {
+            name: "t".into(),
+        }))
         .unwrap();
     assert!(
         small_token

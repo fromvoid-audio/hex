@@ -209,7 +209,9 @@ fn option_drag_copies_sections_with_live_modifiers_and_acknowledged_selection(
         if empty {
             editor.update(cx, |view, cx| {
                 let track = view.state.as_ref().unwrap().project.tracks()[0].id();
-                assert!(view.enqueue(Request::Edit(Command::RemoveTrack(track))));
+                assert!(view.enqueue(Request::Edit(Command::from(
+                    hex_project::TrackCommand::RemoveTrack(track)
+                ))));
                 let event = next(&view.service);
                 assert!(event.error.is_none());
                 view.receive(event);
@@ -286,11 +288,13 @@ fn option_drag_copies_sections_with_live_modifiers_and_acknowledged_selection(
         ];
         let selected_fill = painted_fill(&mut visual, 2);
         let preview = before
-            .preview_arrangement_section_edit(&Command::DuplicateArrangementSectionAt {
-                section: ids[0],
-                target: ids[1],
-                after: true,
-            })
+            .preview_arrangement_section_edit(&Command::from(
+                hex_project::SectionCommand::DuplicateArrangementSectionAt {
+                    section: ids[0],
+                    target: ids[1],
+                    after: true,
+                },
+            ))
             .unwrap();
         let copy_color = preview
             .sections()
@@ -1076,10 +1080,12 @@ fn selected_sections_loop_resolves_current_tempo_and_respects_input_custody(
     let mut visual = VisualTestContext::from_window(handle, cx);
     editor.update(cx, |v, cx| {
         v.service
-            .submit(Request::Edit(Command::SetTempoPoint {
-                beat: BeatTime::from_quarters(4).unwrap(),
-                tempo: hex_project::Tempo::new(60_000_000).unwrap(),
-            }))
+            .submit(Request::Edit(Command::from(
+                hex_project::TrackCommand::SetTempoPoint {
+                    beat: BeatTime::from_quarters(4).unwrap(),
+                    tempo: hex_project::Tempo::new(60_000_000).unwrap(),
+                },
+            )))
             .unwrap();
         let event = next(&v.service);
         assert!(event.error.is_none());
@@ -1130,7 +1136,9 @@ fn selected_sections_loop_resolves_current_tempo_and_respects_input_custody(
             .submit(Request::EditArrangementSection {
                 project_generation: v.project_generation,
                 revision: v.state.as_ref().unwrap().revision,
-                command: Command::RemoveArrangementSection(ids[0]),
+                command: Command::from(hex_project::SectionCommand::RemoveArrangementSection(
+                    ids[0],
+                )),
             })
             .unwrap();
         let event = next(&v.service);

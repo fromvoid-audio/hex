@@ -20,23 +20,23 @@ const EDGE: usize = 5_000;
 fn project(region: Option<(u64, u64)>) -> (Project, AssetId) {
     let mut editor = Editor::new(Project::new(RATE).unwrap(), 8).unwrap();
     let Created::Imported { asset, .. } = editor
-        .execute(Command::ImportAudioTrack {
+        .execute(Command::from(hex_project::ClipCommand::ImportAudioTrack {
             name: "source".into(),
             path: "source.wav".into(),
             sample_rate: RATE,
             frames: CLIP as u64,
-        })
+        }))
         .unwrap()
     else {
         panic!("import result");
     };
     if let Some((start, end)) = region {
         editor
-            .execute(Command::SetLoopRegion {
+            .execute(Command::from(hex_project::TrackCommand::SetLoopRegion {
                 start,
                 end,
                 enabled: true,
-            })
+            }))
             .unwrap();
     }
     (editor.project().clone(), asset)
@@ -333,11 +333,11 @@ fn a_latent_graph_delays_the_end_fade_and_preserves_the_next_attack() {
     const FRAMES: usize = END as usize + 3 * LENGTH - 100;
     let mut f = crate::signal_graph::tests::fixture(&[&[LATENCY as u32]], CLIP);
     f.editor
-        .execute(Command::SetLoopRegion {
+        .execute(Command::from(hex_project::TrackCommand::SetLoopRegion {
             start: START,
             end: END,
             enabled: true,
-        })
+        }))
         .unwrap();
     let samples = vec![[1.0, -1.0]; CLIP];
     for audio in f.media.values_mut() {

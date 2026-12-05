@@ -4,27 +4,27 @@ use hex_project::{Command, Created, Editor, Project, preview_clip_fragment};
 fn preview_moved_audio_fragment_keeps_source_phase_and_fade_domain() {
     let mut editor = Editor::new(Project::new(48_000).expect("project"), 8).expect("editor");
     let track = match editor
-        .execute(Command::AddTrack {
+        .execute(Command::from(hex_project::TrackCommand::AddTrack {
             name: "audio".into(),
-        })
+        }))
         .expect("track")
     {
         Created::Track(id) => id,
         other => panic!("{other:?}"),
     };
     let asset = match editor
-        .execute(Command::AddAsset {
+        .execute(Command::from(hex_project::ClipCommand::AddAsset {
             path: "fragment.wav".into(),
             sample_rate: 48_000,
             frames: 240_000,
-        })
+        }))
         .expect("asset")
     {
         Created::Asset(id) => id,
         other => panic!("{other:?}"),
     };
     let clip = match editor
-        .execute(Command::PlaceClip {
+        .execute(Command::from(hex_project::ClipCommand::PlaceClip {
             track,
             asset,
             start: 0,
@@ -32,18 +32,18 @@ fn preview_moved_audio_fragment_keeps_source_phase_and_fade_domain() {
             source_offset: 100,
             source_length: 120_000,
             looping: true,
-        })
+        }))
         .expect("clip")
     {
         Created::Clip(id) => id,
         other => panic!("{other:?}"),
     };
     editor
-        .execute(Command::SetClipFades {
+        .execute(Command::from(hex_project::ClipCommand::SetClipFades {
             clip,
             fade_in: 12_000,
             fade_out: 18_000,
-        })
+        }))
         .expect("fades");
     let original = editor.project().track(track).expect("track").clips()[0].clone();
 
@@ -73,27 +73,27 @@ fn preview_moved_audio_fragment_keeps_source_phase_and_fade_domain() {
 fn preview_fragment_rejects_outside_ranges_and_destination_overflow() {
     let mut editor = Editor::new(Project::new(48_000).expect("project"), 8).expect("editor");
     let track = match editor
-        .execute(Command::AddTrack {
+        .execute(Command::from(hex_project::TrackCommand::AddTrack {
             name: "audio".into(),
-        })
+        }))
         .expect("track")
     {
         Created::Track(id) => id,
         other => panic!("{other:?}"),
     };
     let asset = match editor
-        .execute(Command::AddAsset {
+        .execute(Command::from(hex_project::ClipCommand::AddAsset {
             path: "fragment.wav".into(),
             sample_rate: 48_000,
             frames: 96_000,
-        })
+        }))
         .expect("asset")
     {
         Created::Asset(id) => id,
         other => panic!("{other:?}"),
     };
     editor
-        .execute(Command::PlaceClip {
+        .execute(Command::from(hex_project::ClipCommand::PlaceClip {
             track,
             asset,
             start: 10,
@@ -101,7 +101,7 @@ fn preview_fragment_rejects_outside_ranges_and_destination_overflow() {
             source_offset: 0,
             source_length: 96,
             looping: false,
-        })
+        }))
         .expect("clip");
     let original = &editor.project().track(track).expect("track").clips()[0];
     assert!(preview_clip_fragment(original, 9, 20, 0).is_err());

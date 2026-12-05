@@ -222,9 +222,11 @@ fn idle_busy_transition_with_return_tail_refuses_without_settling_donor() {
     let (project, device) = project_with_device_slot();
     let mut editor = hex_project::Editor::new(project, 8).unwrap();
     editor
-        .execute(hex_project::Command::AddReturnTrack {
-            name: "room".into(),
-        })
+        .execute(hex_project::Command::from(
+            hex_project::TrackCommand::AddReturnTrack {
+                name: "room".into(),
+            },
+        ))
         .unwrap();
     let project = editor.project();
     let probe = Arc::new(Probe::default());

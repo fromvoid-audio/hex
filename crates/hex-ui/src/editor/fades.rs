@@ -217,10 +217,12 @@ impl EditorView {
             return;
         };
         if next != fade {
-            self.enqueue(Request::Edit(Command::SetClipFadeEnvelope {
-                clip: clip_id,
-                fade: next,
-            }));
+            self.enqueue(Request::Edit(Command::from(
+                hex_project::ClipCommand::SetClipFadeEnvelope {
+                    clip: clip_id,
+                    fade: next,
+                },
+            )));
         }
     }
 
@@ -257,10 +259,12 @@ impl EditorView {
             return;
         }
         if let Ok(fade) = ClipFade::neutral(duration) {
-            self.enqueue(Request::Edit(Command::SetClipFadeEnvelope {
-                clip: clip_id,
-                fade,
-            }));
+            self.enqueue(Request::Edit(Command::from(
+                hex_project::ClipCommand::SetClipFadeEnvelope {
+                    clip: clip_id,
+                    fade,
+                },
+            )));
         }
     }
 

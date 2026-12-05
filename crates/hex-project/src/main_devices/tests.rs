@@ -1,4 +1,5 @@
 use super::*;
+use crate::Command;
 use hex_lattice_contract::{DeviceTypeId, NativeDeviceState};
 fn state() -> NativeDeviceState {
     NativeDeviceState::new(DeviceTypeId::from_static("hex.utility"), 1, vec![1]).unwrap()
@@ -6,9 +7,11 @@ fn state() -> NativeDeviceState {
 #[test]
 fn main_chain_owns_global_ids_order_and_generic_edits_without_tracks() {
     let mut editor = crate::Editor::new(Project::new(48_000).unwrap(), 8).unwrap();
-    let insert = |before| Command::InsertMainDevice {
-        before,
-        state: state(),
+    let insert = |before| {
+        Command::from(DeviceCommand::InsertMainDevice {
+            before,
+            state: state(),
+        })
     };
     editor.execute(insert(None)).unwrap();
     let first = editor.project().main_devices()[0].id();
@@ -18,23 +21,25 @@ fn main_chain_owns_global_ids_order_and_generic_edits_without_tracks() {
     assert!(editor.project().tracks().is_empty());
     assert!(editor.project().return_tracks().is_empty());
     editor
-        .execute(Command::MoveMainDevice {
+        .execute(Command::from(crate::DeviceCommand::MoveMainDevice {
             device: first,
             before: Some(second),
-        })
+        }))
         .unwrap();
     assert_eq!(editor.project().main_devices()[0].id(), first);
     editor
-        .execute(Command::SetDeviceBypass {
+        .execute(Command::from(crate::DeviceCommand::SetDeviceBypass {
             device: first,
             bypassed: true,
-        })
+        }))
         .unwrap();
     assert!(editor.project().device(first).unwrap().bypassed());
     let changed = editor.project().snapshot();
     let decoded = Project::from_snapshot(changed.clone()).unwrap();
     assert_eq!(decoded.snapshot(), changed);
-    editor.execute(Command::RemoveDevice(first)).unwrap();
+    editor
+        .execute(Command::from(crate::DeviceCommand::RemoveDevice(first)))
+        .unwrap();
     assert!(editor.project().device(first).is_none());
     assert!(editor.undo());
     assert_eq!(editor.project().main_devices()[0].id(), first);
@@ -46,7 +51,7 @@ fn main_snapshot_rejects_duplicate_ids_and_overflow_without_losing_metadata() {
     let mut project = Project::new(48_000).unwrap();
     apply(
         &mut project,
-        Command::InsertMainDevice {
+        DeviceCommand::InsertMainDevice {
             before: None,
             state: state(),
         },
@@ -58,7 +63,7 @@ fn main_snapshot_rejects_duplicate_ids_and_overflow_without_losing_metadata() {
     for _ in 1..crate::MAX_DEVICES_PER_TRACK {
         apply(
             &mut project,
-            Command::InsertMainDevice {
+            DeviceCommand::InsertMainDevice {
                 before: None,
                 state: state(),
             },
@@ -69,7 +74,7 @@ fn main_snapshot_rejects_duplicate_ids_and_overflow_without_losing_metadata() {
     assert!(
         apply(
             &mut project,
-            Command::InsertMainDevice {
+            DeviceCommand::InsertMainDevice {
                 before: None,
                 state: state()
             }
@@ -88,37 +93,41 @@ fn main_replacement_preserves_neighbors_and_restores_old_authored_state_on_undo(
     let mut editor = crate::Editor::new(Project::new(48_000).unwrap(), 8).unwrap();
     for _ in 0..3 {
         editor
-            .execute(Command::InsertMainDevice {
+            .execute(Command::from(crate::DeviceCommand::InsertMainDevice {
                 before: None,
                 state: state(),
-            })
+            }))
             .unwrap();
     }
     let old = editor.project().main_devices()[1].id();
     editor
-        .execute(Command::SetDeviceBypass {
+        .execute(Command::from(crate::DeviceCommand::SetDeviceBypass {
             device: old,
             bypassed: true,
-        })
+        }))
         .unwrap();
     editor
-        .execute(Command::ReplaceDeviceAutomation {
-            device: old,
-            parameter: hex_lattice_contract::ParameterId::from_static(1),
-            points: vec![crate::AutomationPoint {
-                beat: crate::BeatTime::ZERO,
-                value: crate::AutomationValue::new(0.25).unwrap(),
-                outgoing: crate::AutomationInterpolation::Linear,
-            }],
-        })
+        .execute(Command::from(
+            crate::AutomationCommand::ReplaceDeviceAutomation {
+                device: old,
+                parameter: hex_lattice_contract::ParameterId::from_static(1),
+                points: vec![crate::AutomationPoint {
+                    beat: crate::BeatTime::ZERO,
+                    value: crate::AutomationValue::new(0.25).unwrap(),
+                    outgoing: crate::AutomationInterpolation::Linear,
+                }],
+            },
+        ))
         .unwrap();
     let original = editor.project().main_devices().to_vec();
     let expected_new = editor.project().next_identity();
     let incoming =
         NativeDeviceState::new(DeviceTypeId::from_static("hex.vst3"), 1, vec![2]).unwrap();
-    let replace = || Command::ReplaceMainDevice {
-        replacing: old,
-        state: incoming.clone(),
+    let replace = || {
+        Command::from(DeviceCommand::ReplaceMainDevice {
+            replacing: old,
+            state: incoming.clone(),
+        })
     };
     let Created::Device(new) = editor.execute(replace()).unwrap() else {
         panic!("replacement must create a fresh device");

@@ -169,20 +169,24 @@ fn mixed_and_midi_only_clip_selection_d_selects_actual_committed_births(cx: &mut
     let (_files, handle, editor, originals) = fixture(cx);
     let mut visual = VisualTestContext::from_window(handle, cx);
     editor.update(&mut visual, |v, _| {
-        assert!(v.enqueue(Request::Edit(Command::AddMidiTrack {
-            name: "notes".into()
-        })));
+        assert!(v.enqueue(Request::Edit(Command::from(
+            hex_project::MidiCommand::AddMidiTrack {
+                name: "notes".into()
+            }
+        ))));
     });
     pump(&editor, &mut visual);
     let midi_track = editor.read_with(&visual, |v, _| {
         v.state.as_ref().unwrap().project.tracks()[1].id()
     });
     editor.update(&mut visual, |v, _| {
-        assert!(v.enqueue(Request::Edit(Command::PlaceMidiClip {
-            track: midi_track,
-            start: BeatTime::from_raw(2 << 32),
-            length: BeatTime::ONE,
-        })));
+        assert!(v.enqueue(Request::Edit(Command::from(
+            hex_project::MidiCommand::PlaceMidiClip {
+                track: midi_track,
+                start: BeatTime::from_raw(2 << 32),
+                length: BeatTime::ONE,
+            }
+        ))));
     });
     pump(&editor, &mut visual);
     let midi = editor.read_with(&visual, |v, _| {
@@ -196,14 +200,16 @@ fn mixed_and_midi_only_clip_selection_d_selects_actual_committed_births(cx: &mut
             .id()
     });
     editor.update(&mut visual, |v, _| {
-        assert!(v.enqueue(Request::Edit(Command::AddMidiNote {
-            clip: midi,
-            start: BeatTime::ZERO,
-            duration: BeatTime::from_raw(1 << 31),
-            pitch: 60,
-            channel: 0,
-            velocity: 100,
-        })));
+        assert!(v.enqueue(Request::Edit(Command::from(
+            hex_project::MidiCommand::AddMidiNote {
+                clip: midi,
+                start: BeatTime::ZERO,
+                duration: BeatTime::from_raw(1 << 31),
+                pitch: 60,
+                channel: 0,
+                velocity: 100,
+            }
+        ))));
     });
     pump(&editor, &mut visual);
     click(&mut visual, originals[0], false);
@@ -310,9 +316,11 @@ fn earlier_terminal_and_refusal_without_legacy_duplicate_flag_retire_only_owned_
     // An earlier worker edit makes the captured duplicate stale. Exercise the
     // receipt's FIFO boundary directly; ordinary input prevents this overlap.
     editor.update(&mut visual, |v, _| {
-        assert!(v.enqueue(Request::Edit(Command::AddTrack {
-            name: "earlier edit".into()
-        })));
+        assert!(v.enqueue(Request::Edit(Command::from(
+            hex_project::TrackCommand::AddTrack {
+                name: "earlier edit".into()
+            }
+        ))));
         v.start_clip_duplicate(v.selected_clip_ids(), 1, false);
         assert_eq!(v.worker_requests_pending, 2);
     });
@@ -617,17 +625,21 @@ fn confirmed_new_project_cancels_repeats_without_stranding_future_duplication(
         assert!(v.error.is_none(), "{:?}", v.error);
     });
     editor.update(&mut visual, |v, _| {
-        assert!(v.enqueue(Request::Edit(Command::AddTrack {
-            name: "new midi".into()
-        })));
+        assert!(v.enqueue(Request::Edit(Command::from(
+            hex_project::TrackCommand::AddTrack {
+                name: "new midi".into()
+            }
+        ))));
     });
     pump(&editor, &mut visual);
     editor.update(&mut visual, |v, _| {
-        assert!(v.enqueue(Request::Edit(Command::PlaceMidiClip {
-            track: v.selected_track.unwrap(),
-            start: BeatTime::ZERO,
-            length: BeatTime::ONE,
-        })));
+        assert!(v.enqueue(Request::Edit(Command::from(
+            hex_project::MidiCommand::PlaceMidiClip {
+                track: v.selected_track.unwrap(),
+                start: BeatTime::ZERO,
+                length: BeatTime::ONE,
+            }
+        ))));
     });
     pump(&editor, &mut visual);
     press(&editor, &mut visual);
@@ -715,9 +727,11 @@ fn console_alias_duplicate_selects_committed_cell_and_repeats_in_order(cx: &mut 
             v.state.as_ref().unwrap().project.tracks()[0].id()
         });
         editor.update(&mut visual, |v, _| {
-            assert!(v.enqueue(Request::Edit(Command::AddScene {
-                name: "first".into()
-            })))
+            assert!(v.enqueue(Request::Edit(Command::from(
+                hex_project::ClipCommand::AddScene {
+                    name: "first".into()
+                }
+            ))))
         });
         pump(&editor, &mut visual);
         let scene = editor.read_with(&visual, |v, _| {
@@ -731,17 +745,19 @@ fn console_alias_duplicate_selects_committed_cell_and_repeats_in_order(cx: &mut 
                 .id()
         });
         let command = if midi {
-            Command::CreateSessionMidiClip {
+            Command::from(hex_project::ClipCommand::CreateSessionMidiClip {
                 track,
                 scene,
                 name: "midi".into(),
                 source_length: BeatTime::from_quarters(4).unwrap(),
-            }
+            })
         } else {
-            Command::CopyArrangementAudioClipToSession {
-                source: originals[0],
-                scene,
-            }
+            Command::from(
+                hex_project::ClipCommand::CopyArrangementAudioClipToSession {
+                    source: originals[0],
+                    scene,
+                },
+            )
         };
         editor.update(&mut visual, |v, _| {
             assert!(v.enqueue(Request::Edit(command)))

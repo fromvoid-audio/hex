@@ -46,7 +46,9 @@ fn with_crossfade() -> Project {
         .unwrap();
     let device = device.id();
     editor
-        .execute(Command::ReplaceDeviceState { device, state })
+        .execute(Command::from(
+            hex_project::DeviceCommand::ReplaceDeviceState { device, state },
+        ))
         .unwrap();
     editor.project().clone()
 }

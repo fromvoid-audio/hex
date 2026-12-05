@@ -3,9 +3,9 @@ pub(super) fn authored(s: &Service) -> (hex_project::TrackId, Event) {
     event(s);
     let Some(Created::Track(track)) = edit(
         s,
-        Command::AddMidiTrack {
+        Command::from(hex_project::MidiCommand::AddMidiTrack {
             name: "target".into(),
-        },
+        }),
     )
     .created
     else {
@@ -13,11 +13,11 @@ pub(super) fn authored(s: &Service) -> (hex_project::TrackId, Event) {
     };
     let Some(Created::Clip(clip)) = edit(
         s,
-        Command::PlaceMidiClip {
+        Command::from(hex_project::MidiCommand::PlaceMidiClip {
             track,
             start: hex_project::BeatTime::ZERO,
             length: hex_project::BeatTime::ONE,
-        },
+        }),
     )
     .created
     else {
@@ -25,14 +25,14 @@ pub(super) fn authored(s: &Service) -> (hex_project::TrackId, Event) {
     };
     let before = edit(
         s,
-        Command::AddMidiNote {
+        Command::from(hex_project::MidiCommand::AddMidiNote {
             clip,
             start: hex_project::BeatTime::ZERO,
             duration: hex_project::BeatTime::ONE,
             pitch: 60,
             channel: 0,
             velocity: 127,
-        },
+        }),
     );
     (track, before)
 }
@@ -198,14 +198,14 @@ fn empty_sampler_load_refuses_stale_cancelled_bad_source_and_wrong_device_withou
                     let mut model =
                         hex_project::Editor::new((*before.state.project).clone(), 1).unwrap();
                     let Created::Device(other) = model
-                        .execute(Command::InsertDevice {
+                        .execute(Command::from(hex_project::DeviceCommand::InsertDevice {
                             track,
                             before: None,
                             state: hex_engine::default_native_device_state(
                                 hex_lattice_contract::DeviceTypeId::from_static("hex.utility"),
                             )
                             .unwrap(),
-                        })
+                        }))
                         .unwrap()
                     else {
                         panic!("effect")
@@ -358,10 +358,10 @@ fn first_load_refusals_preserve_canonical_history_sources_and_original_target() 
         if case == "occupied" {
             before = edit(
                 &service,
-                Command::InsertInstrument {
+                Command::from(hex_project::DeviceCommand::InsertInstrument {
                     track,
                     state: hex_project::default_instrument_state().unwrap(),
-                },
+                }),
             );
         }
         let mut path = files.source.clone();
@@ -537,21 +537,21 @@ fn new_sampler_drop_replaces_the_captured_instrument_and_reopens() {
     let (track, _) = authored(&service);
     edit(
         &service,
-        Command::InsertInstrument {
+        Command::from(hex_project::DeviceCommand::InsertInstrument {
             track,
             state: hex_project::default_instrument_state().unwrap(),
-        },
+        }),
     );
     let before = edit(
         &service,
-        Command::InsertDevice {
+        Command::from(hex_project::DeviceCommand::InsertDevice {
             track,
             before: None,
             state: hex_engine::default_native_device_state(
                 hex_lattice_contract::DeviceTypeId::from_static("hex.utility"),
             )
             .unwrap(),
-        },
+        }),
     );
     let instrument = before
         .state

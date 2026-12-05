@@ -732,10 +732,12 @@ mod tests {
     fn processor_observation_resolves_generator_identity_and_charges_scalar_storage() {
         let mut f = fixture(&[&[3]], 32);
         f.editor
-            .execute(Command::InsertInstrument {
-                track: f.tracks[0],
-                state: hex_project::default_instrument_state().unwrap(),
-            })
+            .execute(Command::from(
+                hex_project::DeviceCommand::InsertInstrument {
+                    track: f.tracks[0],
+                    state: hex_project::default_instrument_state().unwrap(),
+                },
+            ))
             .unwrap();
         let instrument = f
             .editor
@@ -769,10 +771,10 @@ mod tests {
         );
         assert_eq!(observation.processor_latency(u64::MAX, kind), None);
         f.editor
-            .execute(Command::SetDeviceBypass {
+            .execute(Command::from(hex_project::DeviceCommand::SetDeviceBypass {
                 device: id,
                 bypassed: true,
-            })
+            }))
             .unwrap();
         let bypassed =
             PreparedPlaybackObservation::prepare_on_control(&prepare(&f).unwrap()).unwrap();

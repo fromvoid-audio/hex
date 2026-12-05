@@ -84,8 +84,8 @@ pub(crate) fn rebase_alias_content(
         }
         _ => (),
     }
-    let ratio = match command {
-        crate::Command::SetAudioClipSampleBpm { tempo: next, .. } => {
+    let ratio = match command.as_clip() {
+        Some(crate::ClipCommand::SetAudioClipSampleBpm { tempo: next, .. }) => {
             Some(if let Some(previous) = before.domain.sample_bpm {
                 (u64::from(next.micro_bpm()), u64::from(previous.micro_bpm()))
             } else {
@@ -103,7 +103,7 @@ pub(crate) fn rebase_alias_content(
                 (desired, current)
             })
         }
-        crate::Command::StretchAudioClipEdge { edge, frame, .. } => {
+        Some(crate::ClipCommand::StretchAudioClipEdge { edge, frame, .. }) => {
             let mut reference = before.clone();
             reference.anchor(initiating.start, tempo)?;
             let old_span = reference
@@ -134,17 +134,19 @@ pub(crate) fn rebase_alias_content(
         super::stretch::retime(&mut edit, numerator, denominator, target.start, tempo)?;
     }
     if matches!(
-        command,
-        crate::Command::SetAudioClipMusical { enabled: false, .. }
+        command.as_clip(),
+        Some(crate::ClipCommand::SetAudioClipMusical { enabled: false, .. })
     ) {
         freeze(&mut edit, tempo)?;
     } else if matches!(
-        command,
-        crate::Command::SetAudioClipMusical { enabled: true, .. }
-            | crate::Command::SetAudioClipWarp {
-                settings: Some(_),
-                ..
-            }
+        command.as_clip(),
+        Some(
+            crate::ClipCommand::SetAudioClipMusical { enabled: true, .. }
+                | crate::ClipCommand::SetAudioClipWarp {
+                    settings: Some(_),
+                    ..
+                }
+        )
     ) && matches!(edit.timing, AudioClipTiming::Frozen { .. })
     {
         edit.anchor(target.start, tempo)?;

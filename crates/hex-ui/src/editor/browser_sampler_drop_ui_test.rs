@@ -43,14 +43,18 @@ fn browser_sample_drop_loads_the_target_sampler_not_the_selected_track(cx: &mut 
             let state = view.state.as_ref().unwrap();
             let mut model = Editor::new((*state.project).clone(), 4).unwrap();
             model
-                .execute(Command::InsertInstrument {
-                    track: tracks[1],
-                    state: hex_engine::default_native_device_state_for_class(
-                        hex_engine::NativeDeviceClass::Instrument,
-                        hex_lattice_contract::DeviceTypeId::from_static("hex.instrument.sampler"),
-                    )
-                    .unwrap(),
-                })
+                .execute(Command::from(
+                    hex_project::DeviceCommand::InsertInstrument {
+                        track: tracks[1],
+                        state: hex_engine::default_native_device_state_for_class(
+                            hex_engine::NativeDeviceClass::Instrument,
+                            hex_lattice_contract::DeviceTypeId::from_static(
+                                "hex.instrument.sampler",
+                            ),
+                        )
+                        .unwrap(),
+                    },
+                ))
                 .unwrap();
             let project = Arc::new(model.project().clone());
             let sampler = project.track(tracks[1]).unwrap().instrument().unwrap().id();
@@ -185,10 +189,10 @@ fn browser_sample_real_drop_targets_load_one_sampler_and_preserve_other_tracks(
         let mut fixture = worker_ui_fixture::open(
             cx,
             vec![
-                Command::AddMidiTrack {
+                Command::from(hex_project::MidiCommand::AddMidiTrack {
                     name: "other".into(),
-                },
-                Command::InsertTrackWithDevice {
+                }),
+                Command::from(hex_project::TrackCommand::InsertTrackWithDevice {
                     name: "target".into(),
                     before_track: None,
                     slot: if existing {
@@ -201,7 +205,7 @@ fn browser_sample_real_drop_targets_load_one_sampler_and_preserve_other_tracks(
                         hex_lattice_contract::DeviceTypeId::from_static(type_id),
                     )
                     .unwrap(),
-                },
+                }),
             ],
         );
         let editor = fixture.editor.clone();
@@ -384,14 +388,14 @@ fn unassigned_sampler_real_browser_drop_loads_and_replaces_without_assignment(
     let mut fixture = crate::editor::worker_ui_fixture::open(
         cx,
         vec![
-            Command::AddMidiTrack {
+            Command::from(hex_project::MidiCommand::AddMidiTrack {
                 name: "other".into(),
-            },
-            Command::CreateNativeSource {
+            }),
+            Command::from(hex_project::DeviceCommand::CreateNativeSource {
                 name: "drop sampler".into(),
                 devices: vec![empty],
                 instrument_index: 0,
-            },
+            }),
         ],
     );
     let editor = fixture.editor.clone();
@@ -521,7 +525,9 @@ fn browser_sample_header_gaps_insert_loaded_sampler_tracks(cx: &mut TestAppConte
             } else {
                 ["first", "second"]
                     .into_iter()
-                    .map(|name| Command::AddMidiTrack { name: name.into() })
+                    .map(|name| {
+                        Command::from(hex_project::MidiCommand::AddMidiTrack { name: name.into() })
+                    })
                     .collect()
             },
         );

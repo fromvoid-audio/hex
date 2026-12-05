@@ -13,12 +13,14 @@ use std::{collections::BTreeMap, error::Error, sync::Arc};
 fn held_keyboard_controller_publication_note_off_and_retirement_have_zero_callback_allocations()
 -> Result<(), Box<dyn Error>> {
     let mut editor = Editor::new(Project::new(48_000)?, 8)?;
-    let Created::Track(track) = editor.execute(Command::InsertTrackWithDevice {
-        name: "vector keyboard".into(),
-        before_track: None,
-        slot: hex_project::TrackDeviceSlot::Instrument,
-        state: hex_project::default_instrument_state()?,
-    })?
+    let Created::Track(track) = editor.execute(Command::from(
+        hex_project::TrackCommand::InsertTrackWithDevice {
+            name: "vector keyboard".into(),
+            before_track: None,
+            slot: hex_project::TrackDeviceSlot::Instrument,
+            state: hex_project::default_instrument_state()?,
+        },
+    ))?
     else {
         return Err("track missing".into());
     };
@@ -32,10 +34,12 @@ fn held_keyboard_controller_publication_note_off_and_retirement_have_zero_callba
         NativeDeviceClass::Instrument,
         DeviceTypeId::from_static("hex.instrument.operator"),
     )?;
-    editor.execute(Command::ReplaceDeviceState {
-        device: instrument,
-        state,
-    })?;
+    editor.execute(Command::from(
+        hex_project::DeviceCommand::ReplaceDeviceState {
+            device: instrument,
+            state,
+        },
+    ))?;
     let revision = Arc::new(PreparedRevision::prepare(
         editor.project(),
         &BTreeMap::new(),
@@ -146,12 +150,14 @@ fn live_audition_trigger_expiry_and_hardware_release_are_allocation_free()
     use hex_engine::computer_keyboard::LiveNoteEvent;
 
     let mut editor = Editor::new(Project::new(48_000)?, 8)?;
-    let Created::Track(track) = editor.execute(Command::InsertTrackWithDevice {
-        name: "audition".into(),
-        before_track: None,
-        slot: hex_project::TrackDeviceSlot::Instrument,
-        state: hex_project::default_instrument_state()?,
-    })?
+    let Created::Track(track) = editor.execute(Command::from(
+        hex_project::TrackCommand::InsertTrackWithDevice {
+            name: "audition".into(),
+            before_track: None,
+            slot: hex_project::TrackDeviceSlot::Instrument,
+            state: hex_project::default_instrument_state()?,
+        },
+    ))?
     else {
         return Err("track missing".into());
     };

@@ -130,12 +130,12 @@ fn held_successor_preserves_current_pcm_until_the_next_missing_page() {
         asset: a_asset,
         ..
     } = editor
-        .execute(Command::ImportAudioTrack {
+        .execute(Command::from(hex_project::ClipCommand::ImportAudioTrack {
             name: "a".into(),
             path: a_wav.0.path().to_path_buf(),
             sample_rate: 48_000,
             frames,
-        })
+        }))
         .unwrap()
     else {
         panic!("a")
@@ -145,34 +145,34 @@ fn held_successor_preserves_current_pcm_until_the_next_missing_page() {
         asset: b_asset,
         ..
     } = editor
-        .execute(Command::ImportAudioTrack {
+        .execute(Command::from(hex_project::ClipCommand::ImportAudioTrack {
             name: "b".into(),
             path: b_wav.0.path().to_path_buf(),
             sample_rate: 48_000,
             frames,
-        })
+        }))
         .unwrap()
     else {
         panic!("b")
     };
     editor
-        .execute(Command::Mute {
+        .execute(Command::from(hex_project::TrackCommand::Mute {
             track: b_track,
             muted: true,
-        })
+        }))
         .unwrap();
     let a_project = editor.project().clone();
     editor
-        .execute(Command::Mute {
+        .execute(Command::from(hex_project::TrackCommand::Mute {
             track: a_track,
             muted: true,
-        })
+        }))
         .unwrap();
     editor
-        .execute(Command::Mute {
+        .execute(Command::from(hex_project::TrackCommand::Mute {
             track: b_track,
             muted: false,
-        })
+        }))
         .unwrap();
     let b_project = editor.project().clone();
     let a = a_wav.definition(a_asset, frames);

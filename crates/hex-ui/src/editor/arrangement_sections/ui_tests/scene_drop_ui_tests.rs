@@ -10,15 +10,19 @@ fn console_scene_fixture(
     let service = Service::new(48_000, 32, 8_000_000).unwrap();
     next(&service);
     service
-        .submit(Request::Edit(Command::AddTrack {
-            name: "track".into(),
-        }))
+        .submit(Request::Edit(Command::from(
+            hex_project::TrackCommand::AddTrack {
+                name: "track".into(),
+            },
+        )))
         .unwrap();
     next(&service);
     service
-        .submit(Request::Edit(Command::AddScene {
-            name: "chorus".into(),
-        }))
+        .submit(Request::Edit(Command::from(
+            hex_project::ClipCommand::AddScene {
+                name: "chorus".into(),
+            },
+        )))
         .unwrap();
     let event = next(&service);
     let Some(Created::Scene(chorus)) = event.created else {
@@ -27,12 +31,14 @@ fn console_scene_fixture(
     let track = event.state.project.tracks()[0].id();
     // Give the scene an active 4-beat (1-bar) MIDI cell so default placement duration is 4 quarters.
     service
-        .submit(Request::Edit(Command::CreateSessionMidiClip {
-            track,
-            scene: chorus,
-            name: "chords".into(),
-            source_length: BeatTime::from_quarters(4).unwrap(),
-        }))
+        .submit(Request::Edit(Command::from(
+            hex_project::ClipCommand::CreateSessionMidiClip {
+                track,
+                scene: chorus,
+                name: "chords".into(),
+                source_length: BeatTime::from_quarters(4).unwrap(),
+            },
+        )))
         .unwrap();
     let event = next(&service);
     assert!(event.error.is_none(), "{:?}", event.error);

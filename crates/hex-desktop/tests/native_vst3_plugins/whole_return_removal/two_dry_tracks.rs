@@ -134,18 +134,20 @@ fn rolling_two_dry_tracks(files: &Files, sibling_files: &Files) -> RollingTwoDry
     let bed = h.run(Request::Import(sibling_wav(sibling_files)));
     assert_eq!(bed.state.project.tracks().len(), 2);
     let (bed_revision, _) = h.applied(first_revision);
-    let created = h.run(Request::Edit(Command::AddReturnTrack {
-        name: "wet".into(),
-    }));
+    let created = h.run(Request::Edit(Command::from(
+        hex_project::TrackCommand::AddReturnTrack { name: "wet".into() },
+    )));
     let Some(Created::ReturnTrack(bus)) = created.created else {
         panic!("Return bus");
     };
     let (bus_revision, _) = h.applied(bed_revision);
-    let sent = h.run(Request::Edit(Command::SetReturnSend {
-        track,
-        return_track: bus,
-        gain: 0.5,
-    }));
+    let sent = h.run(Request::Edit(Command::from(
+        hex_project::TrackCommand::SetReturnSend {
+            track,
+            return_track: bus,
+            gain: 0.5,
+        },
+    )));
     let (send_revision, _) = h.applied(bus_revision);
     h.service
         .submit(Request::InsertPluginEffect(request(
@@ -230,7 +232,9 @@ fn running_resident_whole_vst3_return_removal_keeps_two_dry_tracks_aligned() {
         let (ready, resume, _busy) = h.probe_next_native_publication();
         let (submitted, submit_resume) = h.probe_next_submitted_device_insert();
         h.service
-            .submit(Request::Edit(Command::RemoveReturnTrack(bus)))
+            .submit(Request::Edit(Command::from(
+                hex_project::TrackCommand::RemoveReturnTrack(bus),
+            )))
             .unwrap();
         await_preparation(&mut h, &ready);
         let (start, pcm) = render_rolling(&h);
@@ -370,10 +374,12 @@ fn running_resident_return_power_off_preserves_the_wet_source_on_unsupported_bed
 
     let (submitted, resume) = h.probe_next_submitted_device_insert();
     h.service
-        .submit(Request::Edit(Command::SetDeviceBypass {
-            device,
-            bypassed: true,
-        }))
+        .submit(Request::Edit(Command::from(
+            hex_project::DeviceCommand::SetDeviceBypass {
+                device,
+                bypassed: true,
+            },
+        )))
         .unwrap();
     let exact = await_preparation(&mut h, &submitted);
     assert_eq!(exact.output_identity, predecessor.output_identity);

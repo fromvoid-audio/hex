@@ -604,10 +604,10 @@ pub(crate) fn time_range(
                     .checked_add(clip.duration())
                     .ok_or(Invalid("clip end overflow"))?;
                 if clip.start() < frame && frame < end {
-                    cuts.push(crate::Command::SplitClip {
+                    cuts.push(crate::Command::from(crate::ClipCommand::SplitClip {
                         clip: clip.id(),
                         frame,
-                    });
+                    }));
                 }
             }
             for clip in row.midi_clips() {
@@ -617,10 +617,10 @@ pub(crate) fn time_range(
                     .checked_add(clip.length().raw())
                     .ok_or(Invalid("midi clip end overflow"))?;
                 if clip.start() < beat && beat.raw() < end {
-                    cuts.push(crate::Command::SplitMidiClip {
+                    cuts.push(crate::Command::from(crate::MidiCommand::SplitMidiClip {
                         clip: clip.id(),
                         beat,
-                    });
+                    }));
                 }
             }
             for cut in cuts {
@@ -682,11 +682,13 @@ pub(crate) fn time_range(
             }) {
                 return Err(Invalid("selected time range overlaps a clip"));
             }
-            result = Some(candidate.apply(crate::Command::PlaceMidiClip {
-                track,
-                start: left,
-                length,
-            })?);
+            result = Some(candidate.apply(crate::Command::from(
+                crate::MidiCommand::PlaceMidiClip {
+                    track,
+                    start: left,
+                    length,
+                },
+            ))?);
         }
     }
     let result = result.ok_or(Invalid("selected time range contains no clips"))?;
@@ -711,32 +713,36 @@ mod tests {
     fn grouping_two_same_track_midi_clips_spans_their_outer_range() {
         let mut editor = Editor::new(Project::new(48_000).unwrap(), 8).unwrap();
         let Created::Track(track) = editor
-            .execute(Command::AddTrack { name: "m".into() })
+            .execute(Command::from(crate::TrackCommand::AddTrack {
+                name: "m".into(),
+            }))
             .unwrap()
         else {
             panic!("track")
         };
         let Created::Clip(a) = editor
-            .execute(Command::PlaceMidiClip {
+            .execute(Command::from(crate::MidiCommand::PlaceMidiClip {
                 track,
                 start: BeatTime::ZERO,
                 length: BeatTime::from_quarters(2).unwrap(),
-            })
+            }))
             .unwrap()
         else {
             panic!("clip a")
         };
         let Created::Clip(b) = editor
-            .execute(Command::PlaceMidiClip {
+            .execute(Command::from(crate::MidiCommand::PlaceMidiClip {
                 track,
                 start: BeatTime::from_quarters(4).unwrap(),
                 length: BeatTime::from_quarters(2).unwrap(),
-            })
+            }))
             .unwrap()
         else {
             panic!("clip b")
         };
-        let Created::Clip(grouped) = editor.execute(Command::GroupClips(vec![a, b])).unwrap()
+        let Created::Clip(grouped) = editor
+            .execute(Command::from(crate::ClipCommand::GroupClips(vec![a, b])))
+            .unwrap()
         else {
             panic!("grouped clip")
         };

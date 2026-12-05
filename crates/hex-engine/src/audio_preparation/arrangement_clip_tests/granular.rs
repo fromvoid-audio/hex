@@ -33,36 +33,38 @@ fn fixture_with_region(
         hex_project::IDENTITY_CONVERSION
     };
     let Created::Imported { clip, asset, .. } = editor
-        .execute(Command::ImportPreparedAudioTrack {
-            name: "granular".into(),
-            path: "granular.wav".into(),
-            source_sample_rate: source_rate,
-            source_frames: frames,
-            playback_frames: playback,
-            conversion_version: conversion,
-        })
+        .execute(Command::from(
+            hex_project::ClipCommand::ImportPreparedAudioTrack {
+                name: "granular".into(),
+                path: "granular.wav".into(),
+                source_sample_rate: source_rate,
+                source_frames: frames,
+                playback_frames: playback,
+                conversion_version: conversion,
+            },
+        ))
         .unwrap()
     else {
         panic!("audio fixture");
     };
     editor
-        .execute(Command::SetClipFades {
+        .execute(Command::from(hex_project::ClipCommand::SetClipFades {
             clip,
             fade_in: 0,
             fade_out: 0,
-        })
+        }))
         .unwrap();
     // Full long processing roots remain a separate Project/schema contract.
     // This fixture's long-file case selects a legal bounded source region.
     if bounded_region && frames > hex_project::MAX_AUDIO_DOMAIN_FRAMES {
         editor
-            .execute(Command::TrimClip {
+            .execute(Command::from(hex_project::ClipCommand::TrimClip {
                 clip,
                 start: 0,
                 duration: 8192,
                 source_offset: 0,
                 source_length: 8192,
-            })
+            }))
             .unwrap();
     }
     let warp = default_audio_warp(
@@ -72,17 +74,17 @@ fn fixture_with_region(
     )
     .unwrap();
     editor
-        .execute(Command::SetAudioClipWarp {
+        .execute(Command::from(hex_project::ClipCommand::SetAudioClipWarp {
             clip,
             settings: Some(warp),
-        })
+        }))
         .unwrap();
     editor
-        .execute(Command::TrimClipEdge {
+        .execute(Command::from(hex_project::ClipCommand::TrimClipEdge {
             clip,
             edge: hex_project::TrimEdge::Left,
             frame: 1_000,
-        })
+        }))
         .unwrap();
     let raw = crate::StreamedSourceMetadata::new(
         crate::StreamSourceKey::new(11, asset),
@@ -239,7 +241,10 @@ fn granular_identity_and_missing_sources_never_fall_back_to_raw_or_resident_audi
     assert!(OwnedAudioSource::try_granular_streamed(raw.clone()).is_err());
     assert!(semantic(editor.project(), &raw, &[]).is_err());
     editor
-        .execute(Command::SetAudioClipPitch { clip, cents: 300 })
+        .execute(Command::from(hex_project::ClipCommand::SetAudioClipPitch {
+            clip,
+            cents: 300,
+        }))
         .unwrap();
     assert!(semantic(editor.project(), &raw, std::slice::from_ref(&derived)).is_err());
     let changed = crate::audio_transform::streamed_granular_root(
@@ -284,11 +289,11 @@ fn granular_identity_and_missing_sources_never_fall_back_to_raw_or_resident_audi
     assert!(candidate.resident_pcm_capacity_frames().is_err()); // no prepared owner escaped refusal
     candidate.cleanup_on_control().unwrap();
     editor
-        .execute(Command::SetClipFades {
+        .execute(Command::from(hex_project::ClipCommand::SetClipFades {
             clip,
             fade_in: 8,
             fade_out: 8,
-        })
+        }))
         .unwrap();
     assert!(semantic(editor.project(), &raw, std::slice::from_ref(&derived)).is_err());
 }

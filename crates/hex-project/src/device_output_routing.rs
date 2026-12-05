@@ -89,7 +89,7 @@ impl Project {
                 eligible.push(DeviceOutputDestination::Track(track.id()));
             }
         }
-        for bus in &self.returns {
+        for bus in self.returns.iter() {
             if !ancestors.contains(&RoutingOwner::Return(bus.id())) {
                 eligible.push(DeviceOutputDestination::Return(bus.id()));
             }
@@ -241,20 +241,20 @@ mod tests {
     fn instrument_output_routes_follow_the_shared_audio_receiver() {
         let mut editor = Editor::new(Project::new(48_000).unwrap(), 16).unwrap();
         let Created::Track(first) = editor
-            .execute(Command::InsertTrackWithDevice {
+            .execute(Command::from(crate::TrackCommand::InsertTrackWithDevice {
                 name: "source".into(),
                 before_track: None,
                 slot: TrackDeviceSlot::Instrument,
                 state: crate::default_instrument_state().unwrap(),
-            })
+            }))
             .unwrap()
         else {
             panic!("source")
         };
         let Created::Track(second) = editor
-            .execute(Command::AddTrack {
+            .execute(Command::from(crate::TrackCommand::AddTrack {
                 name: "receiver".into(),
-            })
+            }))
             .unwrap()
         else {
             panic!("receiver")
@@ -263,22 +263,22 @@ mod tests {
         let device = row.instrument().unwrap().id();
         let source = row.source_id().unwrap();
         editor
-            .execute(Command::BindTrackSource {
+            .execute(Command::from(crate::DeviceCommand::BindTrackSource {
                 track: second,
                 source: Some(source),
-            })
+            }))
             .unwrap();
         editor
-            .execute(Command::SetDeviceOutputRoute {
+            .execute(Command::from(crate::RoutingCommand::SetDeviceOutputRoute {
                 device,
                 bus_index: 1,
                 destination: Some(DeviceOutputDestination::Track(second)),
-            })
+            }))
             .unwrap();
-        let move_receiver = Command::SetNativeSourceReceiver {
+        let move_receiver = Command::from(crate::DeviceCommand::SetNativeSourceReceiver {
             source,
             track: Some(second),
-        };
+        });
         let before = editor.project().clone();
         assert_eq!(
             editor.execute(move_receiver.clone()).unwrap_err(),
@@ -286,11 +286,11 @@ mod tests {
         );
         assert_eq!(editor.project(), &before);
         editor
-            .execute(Command::SetDeviceOutputRoute {
+            .execute(Command::from(crate::RoutingCommand::SetDeviceOutputRoute {
                 device,
                 bus_index: 1,
                 destination: None,
-            })
+            }))
             .unwrap();
         editor.execute(move_receiver).unwrap();
         assert_eq!(
@@ -308,28 +308,28 @@ mod tests {
     fn device_output_routes_support_undo_redo_cycle_refusal_and_pruning() {
         let mut editor = Editor::new(Project::new(48_000).unwrap(), 16).unwrap();
         let Created::Track(inst_track) = editor
-            .execute(Command::InsertTrackWithDevice {
+            .execute(Command::from(crate::TrackCommand::InsertTrackWithDevice {
                 name: "drums".into(),
                 before_track: None,
                 slot: TrackDeviceSlot::Instrument,
                 state: crate::default_instrument_state().unwrap(),
-            })
+            }))
             .unwrap()
         else {
             panic!("instrument track")
         };
         let Created::Track(kick_track) = editor
-            .execute(Command::AddTrack {
+            .execute(Command::from(crate::TrackCommand::AddTrack {
                 name: "kick".into(),
-            })
+            }))
             .unwrap()
         else {
             panic!("kick track")
         };
         let Created::ReturnTrack(room) = editor
-            .execute(Command::AddReturnTrack {
+            .execute(Command::from(crate::TrackCommand::AddReturnTrack {
                 name: "room".into(),
-            })
+            }))
             .unwrap()
         else {
             panic!("return")
@@ -345,53 +345,55 @@ mod tests {
         // Out-of-range bus index and self-route refuse cleanly.
         assert!(
             editor
-                .execute(Command::SetDeviceOutputRoute {
+                .execute(Command::from(crate::RoutingCommand::SetDeviceOutputRoute {
                     device,
                     bus_index: MAX_DEVICE_OUTPUT_BUSES,
                     destination: Some(DeviceOutputDestination::Main),
-                })
+                }))
                 .is_err()
         );
         assert!(
             editor
-                .execute(Command::SetDeviceOutputRoute {
+                .execute(Command::from(crate::RoutingCommand::SetDeviceOutputRoute {
                     device,
                     bus_index: 1,
                     destination: Some(DeviceOutputDestination::Track(inst_track)),
-                })
+                }))
                 .is_err()
         );
 
         // Route bus 1 -> kick_track and bus 2 -> room return.
         editor
-            .execute(Command::SetDeviceOutputRoute {
+            .execute(Command::from(crate::RoutingCommand::SetDeviceOutputRoute {
                 device,
                 bus_index: 1,
                 destination: Some(DeviceOutputDestination::Track(kick_track)),
-            })
+            }))
             .unwrap();
         editor
-            .execute(Command::SetDeviceOutputRoute {
+            .execute(Command::from(crate::RoutingCommand::SetDeviceOutputRoute {
                 device,
                 bus_index: 2,
                 destination: Some(DeviceOutputDestination::Return(room)),
-            })
+            }))
             .unwrap();
         assert_eq!(editor.project().device_output_routes().len(), 2);
 
         // Closing a cycle from kick_track back to inst_track must refuse.
         assert!(
             editor
-                .execute(Command::SetAudioFeed {
+                .execute(Command::from(crate::RoutingCommand::SetAudioFeed {
                     source: RoutingOwner::Track(kick_track),
                     destination: inst_track,
                     gain: 0.5,
-                })
+                }))
                 .is_err()
         );
 
         // Removing kick_track prunes bus 1 while keeping bus 2 intact; Undo restores both.
-        editor.execute(Command::RemoveTrack(kick_track)).unwrap();
+        editor
+            .execute(Command::from(crate::TrackCommand::RemoveTrack(kick_track)))
+            .unwrap();
         assert_eq!(
             editor.project().device_output_routes(),
             &[DeviceOutputRoute {
@@ -407,11 +409,11 @@ mod tests {
 
         // Clearing bus 2 leaves empty routes.
         editor
-            .execute(Command::SetDeviceOutputRoute {
+            .execute(Command::from(crate::RoutingCommand::SetDeviceOutputRoute {
                 device,
                 bus_index: 2,
                 destination: None,
-            })
+            }))
             .unwrap();
         assert!(editor.project().device_output_routes().is_empty());
     }
@@ -420,36 +422,36 @@ mod tests {
     fn eligible_device_output_destinations_exclude_self_and_upstream_cycles() {
         let mut editor = Editor::new(Project::new(48_000).unwrap(), 8).unwrap();
         let Created::Track(source_track) = editor
-            .execute(Command::InsertTrackWithDevice {
+            .execute(Command::from(crate::TrackCommand::InsertTrackWithDevice {
                 name: "drums".into(),
                 before_track: None,
                 slot: TrackDeviceSlot::Instrument,
                 state: crate::default_instrument_state().unwrap(),
-            })
+            }))
             .unwrap()
         else {
             panic!("source track");
         };
         let Created::Track(upstream_track) = editor
-            .execute(Command::AddTrack {
+            .execute(Command::from(crate::TrackCommand::AddTrack {
                 name: "upstream".into(),
-            })
+            }))
             .unwrap()
         else {
             panic!("upstream track");
         };
         let Created::Track(aux_track) = editor
-            .execute(Command::AddTrack {
+            .execute(Command::from(crate::TrackCommand::AddTrack {
                 name: "kick out".into(),
-            })
+            }))
             .unwrap()
         else {
             panic!("aux track");
         };
         let Created::ReturnTrack(room) = editor
-            .execute(Command::AddReturnTrack {
+            .execute(Command::from(crate::TrackCommand::AddReturnTrack {
                 name: "room".into(),
-            })
+            }))
             .unwrap()
         else {
             panic!("return");
@@ -463,10 +465,10 @@ mod tests {
             .id();
         // Route upstream_track -> source_track so routing source_track -> upstream_track would cycle.
         editor
-            .execute(Command::SetTrackOutput {
+            .execute(Command::from(crate::RoutingCommand::SetTrackOutput {
                 track: upstream_track,
                 destination: crate::TrackOutputDestination::Track(source_track),
-            })
+            }))
             .unwrap();
 
         let eligible = editor

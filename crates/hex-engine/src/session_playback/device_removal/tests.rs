@@ -10,35 +10,39 @@ fn session_audio_track_removal_fades_the_live_route_before_handoff() {
     const SIGNAL: Frame = [0.25, -0.125];
     let mut editor = Editor::new(Project::new(RATE).unwrap(), 8).unwrap();
     let Created::Imported { track, asset, .. } = editor
-        .execute(Command::ImportAudioTrack {
+        .execute(Command::from(hex_project::ClipCommand::ImportAudioTrack {
             name: "session audio".into(),
             path: "session.wav".into(),
             sample_rate: RATE,
             frames: 2048,
-        })
+        }))
         .unwrap()
     else {
         panic!("audio");
     };
     let clip = editor.project().track(track).unwrap().clips()[0].id();
-    editor.execute(Command::RemoveClip(clip)).unwrap();
+    editor
+        .execute(Command::from(hex_project::ClipCommand::RemoveClip(clip)))
+        .unwrap();
     let Created::Scene(scene) = editor
-        .execute(Command::AddScene {
+        .execute(Command::from(hex_project::ClipCommand::AddScene {
             name: "scene".into(),
-        })
+        }))
         .unwrap()
     else {
         panic!("scene");
     };
     let Created::SessionClip(clip) = editor
-        .execute(Command::CreateSessionAudioClip {
-            track,
-            scene,
-            name: "session".into(),
-            asset,
-            source_start: 0,
-            source_end: 2048,
-        })
+        .execute(Command::from(
+            hex_project::ClipCommand::CreateSessionAudioClip {
+                track,
+                scene,
+                name: "session".into(),
+                asset,
+                source_start: 0,
+                source_end: 2048,
+            },
+        ))
         .unwrap()
     else {
         panic!("session clip");
@@ -49,7 +53,9 @@ fn session_audio_track_removal_fades_the_live_route_before_handoff() {
         Arc::new(PreparedRevision::prepare(project, &media, Arc::clone(&table), None).unwrap())
     };
     let before = prepare(editor.project());
-    editor.execute(Command::RemoveTrack(track)).unwrap();
+    editor
+        .execute(Command::from(hex_project::TrackCommand::RemoveTrack(track)))
+        .unwrap();
     let after = prepare(editor.project());
     for cancel in [false, true] {
         let mut old = SessionPlayback::new(Arc::clone(&before)).unwrap();
@@ -129,12 +135,12 @@ fn live_mute_unmute_solo_cancel_and_compensated_fade_smoothly() {
             asset: asset_a,
             ..
         } = editor
-            .execute(Command::ImportAudioTrack {
+            .execute(Command::from(hex_project::ClipCommand::ImportAudioTrack {
                 name: "a".into(),
                 path: "a.wav".into(),
                 sample_rate: rate,
                 frames: len as u64,
-            })
+            }))
             .unwrap()
         else {
             panic!("import a");
@@ -144,12 +150,12 @@ fn live_mute_unmute_solo_cancel_and_compensated_fade_smoothly() {
             asset: asset_b,
             ..
         } = editor
-            .execute(Command::ImportAudioTrack {
+            .execute(Command::from(hex_project::ClipCommand::ImportAudioTrack {
                 name: "b".into(),
                 path: "b.wav".into(),
                 sample_rate: rate,
                 frames: len as u64,
-            })
+            }))
             .unwrap()
         else {
             panic!("import b");
@@ -165,30 +171,30 @@ fn live_mute_unmute_solo_cancel_and_compensated_fade_smoothly() {
         let sum = [sig_a[0] + sig_b[0], sig_a[1] + sig_b[1]];
         let rev_both = prep(editor.project());
         editor
-            .execute(Command::Mute {
+            .execute(Command::from(hex_project::TrackCommand::Mute {
                 track: track_b,
                 muted: true,
-            })
+            }))
             .unwrap();
         let rev_b_muted = prep(editor.project());
         editor
-            .execute(Command::Mute {
+            .execute(Command::from(hex_project::TrackCommand::Mute {
                 track: track_b,
                 muted: false,
-            })
+            }))
             .unwrap();
         editor
-            .execute(Command::ToggleSolo {
+            .execute(Command::from(hex_project::TrackCommand::ToggleSolo {
                 track: track_a,
                 exclusive: true,
-            })
+            }))
             .unwrap();
         let rev_a_solo = prep(editor.project());
         editor
-            .execute(Command::ToggleSolo {
+            .execute(Command::from(hex_project::TrackCommand::ToggleSolo {
                 track: track_a,
                 exclusive: true,
-            })
+            }))
             .unwrap();
         let rev_unsolo = prep(editor.project());
 
@@ -313,12 +319,12 @@ fn live_mute_unmute_solo_cancel_and_compensated_fade_smoothly() {
         asset: asset_a,
         ..
     } = editor
-        .execute(Command::ImportAudioTrack {
+        .execute(Command::from(hex_project::ClipCommand::ImportAudioTrack {
             name: "comp-a".into(),
             path: "comp-a.wav".into(),
             sample_rate: rate,
             frames: len as u64,
-        })
+        }))
         .unwrap()
     else {
         panic!("comp a");
@@ -328,12 +334,12 @@ fn live_mute_unmute_solo_cancel_and_compensated_fade_smoothly() {
         asset: asset_b,
         ..
     } = editor
-        .execute(Command::ImportAudioTrack {
+        .execute(Command::from(hex_project::ClipCommand::ImportAudioTrack {
             name: "comp-b".into(),
             path: "comp-b.wav".into(),
             sample_rate: rate,
             frames: len as u64,
-        })
+        }))
         .unwrap()
     else {
         panic!("comp b");
@@ -346,11 +352,11 @@ fn live_mute_unmute_solo_cancel_and_compensated_fade_smoothly() {
     )
     .unwrap();
     editor
-        .execute(Command::InsertDevice {
+        .execute(Command::from(hex_project::DeviceCommand::InsertDevice {
             track: track_a,
             before: None,
             state: limiter_state,
-        })
+        }))
         .unwrap();
     let media = BTreeMap::from([
         (asset_a, Audio::new(rate, vec![[0.15, 0.15]; len]).unwrap()),
@@ -362,10 +368,10 @@ fn live_mute_unmute_solo_cancel_and_compensated_fade_smoothly() {
     );
     assert!(before.arrangement().main_latency_frames() > 0);
     editor
-        .execute(Command::Mute {
+        .execute(Command::from(hex_project::TrackCommand::Mute {
             track: track_b,
             muted: true,
-        })
+        }))
         .unwrap();
     let after = Arc::new(
         PreparedRevision::prepare(editor.project(), &media, Arc::clone(&table), None).unwrap(),

@@ -92,7 +92,7 @@ fn trim_payload_rejects_stale_generation_revision_viewport_owner_and_asset() {
     ));
 
     editor
-        .execute(Command::RemoveClip(clip_id))
+        .execute(Command::from(hex_project::ClipCommand::RemoveClip(clip_id)))
         .expect("remove clip");
     let removed = ViewState {
         canonical_audio_source: None,
@@ -120,19 +120,19 @@ fn trim_payload_rejects_stale_generation_revision_viewport_owner_and_asset() {
 
     let (mut moved_editor, moved_state, old_owner, moved_clip) = state_fixture(300);
     let Created::Track(new_owner) = moved_editor
-        .execute(Command::AddTrack {
+        .execute(Command::from(hex_project::TrackCommand::AddTrack {
             name: "new owner".into(),
-        })
+        }))
         .expect("new owner")
     else {
         panic!("track result")
     };
     moved_editor
-        .execute(Command::MoveClip {
+        .execute(Command::from(hex_project::ClipCommand::MoveClip {
             clip: moved_clip,
             track: new_owner,
             start: 300,
-        })
+        }))
         .expect("move clip");
     let moved_payload = trim_drag(
         old_owner,

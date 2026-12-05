@@ -91,9 +91,11 @@ fn loaded_resident_library_import_comparison_and_direct_source_requests_are_atom
     let mut h = ResidentHarness::with_frame_limit(32_768);
     h.next();
     let (mut applied, _) = h.applied(0);
-    let added = h.run(Request::Edit(Command::AddMidiTrack {
-        name: "sampler".into(),
-    }));
+    let added = h.run(Request::Edit(Command::from(
+        hex_project::MidiCommand::AddMidiTrack {
+            name: "sampler".into(),
+        },
+    )));
     let Some(Created::Track(track)) = added.created else {
         panic!("track")
     };
@@ -133,28 +135,32 @@ fn loaded_resident_library_import_comparison_and_direct_source_requests_are_atom
     (applied, _) = h.applied(applied);
     assert_eq!(noop.state.project, assigned.state.project);
     assert_eq!(noop.state.revision, assigned.state.revision);
-    let placed = h.run(Request::Edit(Command::PlaceMidiClip {
-        track,
-        start: BeatTime::ZERO,
-        length: BeatTime::ONE,
-    }));
+    let placed = h.run(Request::Edit(Command::from(
+        hex_project::MidiCommand::PlaceMidiClip {
+            track,
+            start: BeatTime::ZERO,
+            length: BeatTime::ONE,
+        },
+    )));
     let Some(Created::Clip(clip)) = placed.created else {
         panic!("clip")
     };
     (applied, _) = h.applied(applied);
-    let authored = h.run(Request::Edit(Command::AddMidiNote {
-        clip,
-        start: BeatTime::ZERO,
-        duration: BeatTime::ONE,
-        pitch: 60,
-        channel: 0,
-        velocity: 127,
-    }));
+    let authored = h.run(Request::Edit(Command::from(
+        hex_project::MidiCommand::AddMidiNote {
+            clip,
+            start: BeatTime::ZERO,
+            duration: BeatTime::ONE,
+            pitch: 60,
+            channel: 0,
+            velocity: 127,
+        },
+    )));
     (applied, _) = h.applied(applied);
     seek_pcm(&mut h, &authored, &mut applied, 10, 1, 1.0);
-    let authored = h.run(Request::Edit(Command::SetTuning(super::sampler::tuning(
-        440.0,
-    ))));
+    let authored = h.run(Request::Edit(Command::from(
+        hex_project::TrackCommand::SetTuning(super::sampler::tuning(440.0)),
+    )));
     (applied, _) = h.applied(applied);
 
     let tuned = super::sampler::tuning(880.0);
@@ -227,10 +233,12 @@ fn loaded_resident_library_import_comparison_and_direct_source_requests_are_atom
         0.5,
     )
     .unwrap();
-    let _edited = h.run(Request::Edit(Command::ReplaceDeviceState {
-        device,
-        state: quiet,
-    }));
+    let _edited = h.run(Request::Edit(Command::from(
+        hex_project::DeviceCommand::ReplaceDeviceState {
+            device,
+            state: quiet,
+        },
+    )));
     (applied, _) = h.applied(applied);
     let undone = h.run(Request::Undo);
     (applied, _) = h.applied(applied);
@@ -350,50 +358,58 @@ fn resource_free_library_import_and_audible_comparison_publish_native_graphs() {
     let mut h = ResidentHarness::new();
     h.next();
     let (mut applied, _) = h.applied(0);
-    let added = h.run(Request::Edit(Command::InsertTrackWithDevice {
-        name: "sine".into(),
-        before_track: None,
-        slot: hex_project::TrackDeviceSlot::Instrument,
-        state: hex_project::default_instrument_state().unwrap(),
-    }));
+    let added = h.run(Request::Edit(Command::from(
+        hex_project::TrackCommand::InsertTrackWithDevice {
+            name: "sine".into(),
+            before_track: None,
+            slot: hex_project::TrackDeviceSlot::Instrument,
+            state: hex_project::default_instrument_state().unwrap(),
+        },
+    )));
     let Some(Created::Track(track)) = added.created else {
         panic!("track")
     };
     (applied, _) = h.applied(applied);
-    let utility = h.run(Request::Edit(Command::InsertDevice {
-        track,
-        before: None,
-        state: hex_engine::default_native_device_state_for_class(
-            hex_engine::NativeDeviceClass::Effect,
-            hex_engine::DeviceTypeId::from_static("hex.utility"),
-        )
-        .unwrap(),
-    }));
+    let utility = h.run(Request::Edit(Command::from(
+        hex_project::DeviceCommand::InsertDevice {
+            track,
+            before: None,
+            state: hex_engine::default_native_device_state_for_class(
+                hex_engine::NativeDeviceClass::Effect,
+                hex_engine::DeviceTypeId::from_static("hex.utility"),
+            )
+            .unwrap(),
+        },
+    )));
     let Some(Created::Device(device)) = utility.created else {
         panic!("utility")
     };
     (applied, _) = h.applied(applied);
-    let placed = h.run(Request::Edit(Command::PlaceMidiClip {
-        track,
-        start: BeatTime::ZERO,
-        length: BeatTime::ONE,
-    }));
+    let placed = h.run(Request::Edit(Command::from(
+        hex_project::MidiCommand::PlaceMidiClip {
+            track,
+            start: BeatTime::ZERO,
+            length: BeatTime::ONE,
+        },
+    )));
     let Some(Created::Clip(clip)) = placed.created else {
         panic!("clip")
     };
     (applied, _) = h.applied(applied);
-    h.run(Request::Edit(Command::AddMidiNote {
-        clip,
-        start: BeatTime::ZERO,
-        duration: BeatTime::ONE,
-        pitch: 60,
-        channel: 0,
-        velocity: 127,
-    }));
+    h.run(Request::Edit(Command::from(
+        hex_project::MidiCommand::AddMidiNote {
+            clip,
+            start: BeatTime::ZERO,
+            duration: BeatTime::ONE,
+            pitch: 60,
+            channel: 0,
+            velocity: 127,
+        },
+    )));
     (applied, _) = h.applied(applied);
-    let enabled = h.run(Request::Edit(Command::SetTuning(super::sampler::tuning(
-        440.0,
-    ))));
+    let enabled = h.run(Request::Edit(Command::from(
+        hex_project::TrackCommand::SetTuning(super::sampler::tuning(440.0)),
+    )));
     (applied, _) = h.applied(applied);
     let (start, original) = seek_output(&mut h, &enabled, &mut applied, 20);
     assert!(original.iter().flatten().any(|sample| sample.abs() > 0.01));
@@ -457,10 +473,12 @@ fn resource_free_library_import_and_audible_comparison_publish_native_graphs() {
         hex_session::device_gesture::ParameterValue::Float(0.5),
     )
     .unwrap();
-    let edited = h.run(Request::Edit(Command::ReplaceDeviceState {
-        device,
-        state: quiet,
-    }));
+    let edited = h.run(Request::Edit(Command::from(
+        hex_project::DeviceCommand::ReplaceDeviceState {
+            device,
+            state: quiet,
+        },
+    )));
     (applied, _) = h.applied(applied);
     let (_, quiet) = seek_output(&mut h, &edited, &mut applied, 22);
     for (actual, expected) in quiet.into_iter().flatten().zip(loud.into_iter().flatten()) {

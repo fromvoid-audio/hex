@@ -247,7 +247,9 @@ fn pitch_knob_real_worker_history_entry_reset_group_scope_and_save_reopen(cx: &m
     });
     pump(&editor, &mut visual);
     editor.update(cx, |v, _| {
-        assert!(v.enqueue(Request::Edit(Command::SetAudioClipPitch { clip, cents: 0 })))
+        assert!(v.enqueue(Request::Edit(Command::from(
+            hex_project::ClipCommand::SetAudioClipPitch { clip, cents: 0 }
+        ))))
     });
     pump(&editor, &mut visual);
     editor.update(cx, |v, _| assert!(v.enqueue(Request::Open(save))));
@@ -266,15 +268,17 @@ fn pitch_knob_real_worker_history_entry_reset_group_scope_and_save_reopen(cx: &m
         )
     });
     editor.update(cx, |v, _| {
-        assert!(v.enqueue(Request::Edit(Command::PlaceClip {
-            track,
-            asset,
-            start: sample_rate * 4,
-            duration: sample_rate,
-            source_offset: 0,
-            source_length: sample_rate,
-            looping: false
-        })))
+        assert!(v.enqueue(Request::Edit(Command::from(
+            hex_project::ClipCommand::PlaceClip {
+                track,
+                asset,
+                start: sample_rate * 4,
+                duration: sample_rate,
+                source_offset: 0,
+                source_length: sample_rate,
+                looping: false
+            }
+        ))))
     });
     pump(&editor, &mut visual);
     let second = editor.read_with(cx, |v, _| {
@@ -293,10 +297,12 @@ fn pitch_knob_real_worker_history_entry_reset_group_scope_and_save_reopen(cx: &m
             .id()
     });
     editor.update(cx, |v, _| {
-        assert!(v.enqueue(Request::Edit(Command::SetAudioClipPitch {
-            clip: second,
-            cents: 700
-        })))
+        assert!(v.enqueue(Request::Edit(Command::from(
+            hex_project::ClipCommand::SetAudioClipPitch {
+                clip: second,
+                cents: 700
+            }
+        ))))
     });
     pump(&editor, &mut visual);
     editor.update(cx, |v, cx| {
@@ -387,10 +393,10 @@ fn pitch_source_replacement_cancels_held_draft_and_repitch_keeps_transpose_unava
     )
     .unwrap();
     model
-        .execute(Command::SetAudioClipWarp {
+        .execute(Command::from(hex_project::ClipCommand::SetAudioClipWarp {
             clip,
             settings: Some(settings),
-        })
+        }))
         .unwrap();
     let mut event = super::super::super::arrangement_main_track_ui_test::completed_event(&before);
     let state = std::sync::Arc::get_mut(&mut event.state).unwrap();

@@ -89,10 +89,10 @@ pub(super) fn assert_guarded_continuation(
     )
     .unwrap();
     f.editor
-        .execute(Command::ReplaceDeviceState {
+        .execute(Command::from(hex_project::DeviceCommand::ReplaceDeviceState {
             device,
             state: after.clone(),
-        })
+        }))
         .unwrap();
     let revision = loop {
         match Hosting::prepare_with_canonical_bases_on_control(

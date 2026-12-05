@@ -138,9 +138,9 @@ fn loading_start_refuses_changed_revision_and_real_applied_source_loss(cx: &mut 
         let revision = view.state.as_ref().unwrap().revision;
         view.service
             .submit(hex_session::service::Request::Edit(
-                hex_project::Command::AddScene {
+                hex_project::Command::from(hex_project::ClipCommand::AddScene {
                     name: "later".into(),
-                },
+                }),
             ))
             .unwrap();
         let deadline = crate::test_wait::hang_deadline();
@@ -252,9 +252,11 @@ fn malformed_real_load_preserves_bytes_and_drops_waiting_start(cx: &mut TestAppC
 fn real_loader_captures_session_scene_launch_policy_before_queueing(cx: &mut TestAppContext) {
     let mut fixture = open_applied_source(
         cx,
-        vec![hex_project::Command::AddScene {
-            name: "scene".into(),
-        }],
+        vec![hex_project::Command::from(
+            hex_project::ClipCommand::AddScene {
+                name: "scene".into(),
+            },
+        )],
     );
     let editor = fixture.editor.clone();
     editor.update(cx, |view, cx| {
@@ -471,34 +473,34 @@ fn feedback_recovery_commands() -> Vec<hex_project::Command> {
     .unwrap();
     let mut editor =
         hex_project::Editor::new(hex_project::Project::new(48_000).unwrap(), 8).unwrap();
-    let track_command = Command::InsertTrackWithDevice {
+    let track_command = Command::from(hex_project::TrackCommand::InsertTrackWithDevice {
         name: "recovery".into(),
         before_track: None,
         slot: hex_project::TrackDeviceSlot::Instrument,
         state,
-    };
+    });
     let Created::Track(track) = editor.execute(track_command.clone()).unwrap() else {
         panic!("instrument track")
     };
-    let clip_command = Command::PlaceMidiClip {
+    let clip_command = Command::from(hex_project::MidiCommand::PlaceMidiClip {
         track,
         start: BeatTime::ZERO,
         length: BeatTime::ONE,
-    };
+    });
     let Created::Clip(clip) = editor.execute(clip_command.clone()).unwrap() else {
         panic!("midi clip")
     };
     vec![
         track_command,
         clip_command,
-        Command::AddMidiNote {
+        Command::from(hex_project::MidiCommand::AddMidiNote {
             clip,
             start: BeatTime::ZERO,
             duration: BeatTime::ONE,
             pitch: 60,
             channel: 0,
             velocity: 100,
-        },
+        }),
     ]
 }
 
@@ -668,15 +670,15 @@ fn stopped_edit_pending_gesture_is_not_replayed_on_the_installed_successor(
     let mut fixture = super::super::worker_ui_fixture::open_with_section_support(
         cx,
         vec![
-            Command::AddTrack {
+            Command::from(hex_project::TrackCommand::AddTrack {
                 name: "track".into(),
-            },
-            Command::AddArrangementSection {
+            }),
+            Command::from(hex_project::SectionCommand::AddArrangementSection {
                 name: "section".into(),
                 color: ElementColor::Blue,
                 start: BeatTime::ZERO,
                 end: BeatTime::ONE,
-            },
+            }),
         ],
         false,
         true,
@@ -690,7 +692,9 @@ fn stopped_edit_pending_gesture_is_not_replayed_on_the_installed_successor(
             view.enqueue(hex_session::service::Request::EditArrangementSection {
                 project_generation: view.project_generation,
                 revision: view.state.as_ref().unwrap().revision,
-                command: Command::DuplicateArrangementSection(section),
+                command: Command::from(hex_project::SectionCommand::DuplicateArrangementSection(
+                    section
+                )),
             })
         );
         source
@@ -832,14 +836,18 @@ fn section_gesture_keeps_its_loaded_policy_through_a_held_loop_receipt(cx: &mut 
         probe.execute(command.clone()).unwrap();
     }
     for existing in probe.project().arrangement_sections() {
-        commands.push(Command::RemoveArrangementSection(existing.id()));
+        commands.push(Command::from(
+            hex_project::SectionCommand::RemoveArrangementSection(existing.id()),
+        ));
     }
-    commands.push(Command::AddArrangementSection {
-        name: "held note".into(),
-        color: ElementColor::Blue,
-        start: BeatTime::from_ratio(1, 16).unwrap(),
-        end: BeatTime::from_ratio(1, 8).unwrap(),
-    });
+    commands.push(Command::from(
+        hex_project::SectionCommand::AddArrangementSection {
+            name: "held note".into(),
+            color: ElementColor::Blue,
+            start: BeatTime::from_ratio(1, 16).unwrap(),
+            end: BeatTime::from_ratio(1, 8).unwrap(),
+        },
+    ));
     let mut fixture = open_applied_source(cx, commands);
     let editor = fixture.editor.clone();
     let section = editor.update(cx, |view, cx| {
@@ -1117,15 +1125,17 @@ fn attach_vst3_device_to_view_state(view: &mut EditorView) {
     let current = view.state.as_ref().expect("editor state");
     let mut editor = hex_project::Editor::new((*current.project).clone(), 4).unwrap();
     editor
-        .execute(hex_project::Command::InsertMainDevice {
-            before: None,
-            state: hex_lattice_contract::NativeDeviceState::new(
-                hex_lattice_contract::DeviceTypeId::from_static("hex.vst3"),
-                1,
-                vec![0],
-            )
-            .unwrap(),
-        })
+        .execute(hex_project::Command::from(
+            hex_project::DeviceCommand::InsertMainDevice {
+                before: None,
+                state: hex_lattice_contract::NativeDeviceState::new(
+                    hex_lattice_contract::DeviceTypeId::from_static("hex.vst3"),
+                    1,
+                    vec![0],
+                )
+                .unwrap(),
+            },
+        ))
         .unwrap();
     view.state = Some(Arc::new(hex_session::service::ViewState {
         canonical_audio_source: current.canonical_audio_source.clone(),
@@ -1326,14 +1336,14 @@ fn unrouted_vst3_source_keeps_pause_and_restart_on_the_normal_transport(cx: &mut
     let mut fixture = open_applied_source(
         cx,
         vec![
-            Command::AddTrack {
+            Command::from(hex_project::TrackCommand::AddTrack {
                 name: "audio".into(),
-            },
-            Command::CreateNativeSource {
+            }),
+            Command::from(hex_project::DeviceCommand::CreateNativeSource {
                 name: "library instrument".into(),
                 devices: vec![plugin],
                 instrument_index: 0,
-            },
+            }),
         ],
     );
     let editor = &fixture.editor;
@@ -1482,9 +1492,11 @@ fn device_and_tuning_gesture_begins_wait_for_stopped_vst3_restore_without_breaki
     use super::super::audio_admission::StoppedPlaybackRestore;
     let fixture = open_applied_source(
         cx,
-        vec![hex_project::Command::AddTrack {
-            name: "track".into(),
-        }],
+        vec![hex_project::Command::from(
+            hex_project::TrackCommand::AddTrack {
+                name: "track".into(),
+            },
+        )],
     );
     let editor = fixture.editor.clone();
     editor.update(cx, |view, _| {

@@ -169,12 +169,12 @@ fn clipboard_frame_translation_preserves_uneven_peak_bins() {
     use hex_project::{Command, Created, Editor, Project};
     let mut editor = Editor::new(Project::new(48_000).unwrap(), 4).unwrap();
     let Created::Imported { clip, .. } = editor
-        .execute(Command::ImportAudioTrack {
+        .execute(Command::from(hex_project::ClipCommand::ImportAudioTrack {
             name: "clip".into(),
             path: "clip.wav".into(),
             sample_rate: 48_000,
             frames: 16_384,
-        })
+        }))
         .unwrap()
     else {
         panic!("expected audio")

@@ -51,9 +51,11 @@ fn verified_preview_submission_waits_for_exact_view_without_canonical_promotion(
     );
     let canonical = request(
         &service,
-        Request::Edit(hex_project::Command::AddTrack {
-            name: "gain".into(),
-        }),
+        Request::Edit(hex_project::Command::from(
+            hex_project::TrackCommand::AddTrack {
+                name: "gain".into(),
+            },
+        )),
     )
     .state;
     let track = canonical.project.tracks()[0].id();
@@ -227,18 +229,22 @@ fn verified_streaming_held_clip_move_submits_tracks_callback_ack_and_handles_ref
     );
     let added = request(
         &service,
-        Request::Edit(hex_project::Command::AddTrack {
-            name: "clip".into(),
-        }),
+        Request::Edit(hex_project::Command::from(
+            hex_project::TrackCommand::AddTrack {
+                name: "clip".into(),
+            },
+        )),
     );
     let track = added.state.project.tracks()[0].id();
     let placed = request(
         &service,
-        Request::Edit(hex_project::Command::PlaceMidiClip {
-            track,
-            start: hex_project::BeatTime::ZERO,
-            length: hex_project::BeatTime::from_quarters(2).unwrap(),
-        }),
+        Request::Edit(hex_project::Command::from(
+            hex_project::MidiCommand::PlaceMidiClip {
+                track,
+                start: hex_project::BeatTime::ZERO,
+                length: hex_project::BeatTime::from_quarters(2).unwrap(),
+            },
+        )),
     );
     let canonical = placed.state;
     let Some(hex_project::Created::Clip(clip)) = placed.created else {

@@ -12,39 +12,43 @@ fn authored() -> Project {
         .with_output_gain_millidb(-250)
         .unwrap();
     editor
-        .execute(Command::InsertMainDevice {
-            before: None,
-            state,
-        })
+        .execute(Command::from(
+            hex_project::DeviceCommand::InsertMainDevice {
+                before: None,
+                state,
+            },
+        ))
         .unwrap();
     let id = editor.project().main_devices()[0].id();
     editor
-        .execute(Command::CompareDevice {
+        .execute(Command::from(hex_project::DeviceCommand::CompareDevice {
             device: id,
             expected: DeviceVariant::A,
             action: DeviceComparisonAction::Switch,
-        })
+        }))
         .unwrap();
     editor
-        .execute(Command::ReplaceDeviceState {
-            device: id,
-            state: NativeDeviceState::new(
-                DeviceTypeId::from_static("hex.utility"),
-                1,
-                vec![9, 8, 7],
-            )
-            .unwrap()
-            .with_input_gain_millidb(125)
-            .unwrap()
-            .with_output_gain_millidb(-250)
-            .unwrap(),
-        })
+        .execute(Command::from(
+            hex_project::DeviceCommand::ReplaceDeviceState {
+                device: id,
+                state: NativeDeviceState::new(
+                    DeviceTypeId::from_static("hex.utility"),
+                    1,
+                    vec![9, 8, 7],
+                )
+                .unwrap()
+                .with_input_gain_millidb(125)
+                .unwrap()
+                .with_output_gain_millidb(-250)
+                .unwrap(),
+            },
+        ))
         .unwrap();
     editor
-        .execute(Command::SetDeviceBypass {
+        .execute(Command::from(hex_project::DeviceCommand::SetDeviceBypass {
             device: id,
             bypassed: true,
-        })
+        }))
         .unwrap();
     editor.project().clone()
 }

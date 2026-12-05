@@ -745,35 +745,39 @@ mod tests {
 
         let mut editor = Editor::new(Project::new(48_000).unwrap(), 32).unwrap();
         let Created::Track(track) = editor
-            .execute(Command::AddMidiTrack {
+            .execute(Command::from(hex_project::MidiCommand::AddMidiTrack {
                 name: "lead".into(),
-            })
+            }))
             .unwrap()
         else {
             panic!("track")
         };
         let Created::Device(midi_id) = editor
-            .execute(Command::InsertMidiProcessor {
-                track,
-                state: default_native_device_state_for_class(
-                    NativeDeviceClass::MidiProcessor,
-                    midi_proc,
-                )
-                .unwrap(),
-            })
+            .execute(Command::from(
+                hex_project::DeviceCommand::InsertMidiProcessor {
+                    track,
+                    state: default_native_device_state_for_class(
+                        NativeDeviceClass::MidiProcessor,
+                        midi_proc,
+                    )
+                    .unwrap(),
+                },
+            ))
             .unwrap()
         else {
             panic!("midi processor")
         };
         let Created::Device(vector_id) = editor
-            .execute(Command::InsertInstrument {
-                track,
-                state: default_native_device_state_for_class(
-                    NativeDeviceClass::Instrument,
-                    operator,
-                )
-                .unwrap(),
-            })
+            .execute(Command::from(
+                hex_project::DeviceCommand::InsertInstrument {
+                    track,
+                    state: default_native_device_state_for_class(
+                        NativeDeviceClass::Instrument,
+                        operator,
+                    )
+                    .unwrap(),
+                },
+            ))
             .unwrap()
         else {
             panic!("vector")
@@ -789,11 +793,13 @@ mod tests {
         );
 
         let Created::Device(delay_child) = editor
-            .execute(Command::InsertNestedDevice {
-                parent: vector_id,
-                state: default_native_device_state_for_class(NativeDeviceClass::Effect, delay)
-                    .unwrap(),
-            })
+            .execute(Command::from(
+                hex_project::DeviceCommand::InsertNestedDevice {
+                    parent: vector_id,
+                    state: default_native_device_state_for_class(NativeDeviceClass::Effect, delay)
+                        .unwrap(),
+                },
+            ))
             .unwrap()
         else {
             panic!("delay child")
@@ -811,10 +817,10 @@ mod tests {
             delay_child
         ));
         editor
-            .execute(Command::SetDeviceBypass {
+            .execute(Command::from(hex_project::DeviceCommand::SetDeviceBypass {
                 device: vector_id,
                 bypassed: true,
-            })
+            }))
             .unwrap();
         assert!(project_device_ancestor_bypassed(
             editor.project(),
@@ -826,11 +832,11 @@ mod tests {
         let utility_state =
             default_native_device_state_for_class(NativeDeviceClass::Effect, utility).unwrap();
         let Created::Device(mut current) = editor
-            .execute(Command::InsertDevice {
+            .execute(Command::from(hex_project::DeviceCommand::InsertDevice {
                 track,
                 before: None,
                 state: utility_state.clone(),
-            })
+            }))
             .unwrap()
         else {
             panic!("root effect")
@@ -840,10 +846,12 @@ mod tests {
                 native_effect_admitted_for_nested_parent(editor.project(), current, delay).is_ok()
             );
             let Created::Device(next) = editor
-                .execute(Command::InsertNestedDevice {
-                    parent: current,
-                    state: utility_state.clone(),
-                })
+                .execute(Command::from(
+                    hex_project::DeviceCommand::InsertNestedDevice {
+                        parent: current,
+                        state: utility_state.clone(),
+                    },
+                ))
                 .unwrap()
             else {
                 panic!("child")

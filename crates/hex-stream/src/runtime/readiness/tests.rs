@@ -82,11 +82,13 @@ fn pair_with_frames_using(
     let mut editor =
         hex_project::Editor::new(hex_project::Project::new(48000).unwrap(), 4).unwrap();
     let hex_project::Created::Asset(asset) = editor
-        .execute(hex_project::Command::AddAsset {
-            path: "source.wav".into(),
-            sample_rate: 48000,
-            frames: u64::from(frames),
-        })
+        .execute(hex_project::Command::from(
+            hex_project::ClipCommand::AddAsset {
+                path: "source.wav".into(),
+                sample_rate: 48000,
+                frames: u64::from(frames),
+            },
+        ))
         .unwrap()
     else {
         panic!("asset")

@@ -169,19 +169,19 @@ fn check_group_route(partition: usize, direction: RouteDirection, end: RouteEnd)
     let mut editor = Editor::new(project, 8).unwrap();
     let selection = TrackSelectionIds::new(&[sibling]).unwrap();
     let Created::Tracks { first: leaf, .. } = editor
-        .execute(Command::DuplicateTracks {
+        .execute(Command::from(hex_project::TrackCommand::DuplicateTracks {
             tracks: selection.clone(),
             without_clips: false,
-        })
+        }))
         .unwrap()
     else {
         panic!("second leaf");
     };
     let Created::Track(group) = editor
-        .execute(Command::GroupTracks {
+        .execute(Command::from(hex_project::TrackCommand::GroupTracks {
             tracks: selection,
             name: "group".into(),
-        })
+        }))
         .unwrap()
     else {
         panic!("group");
@@ -190,23 +190,23 @@ fn check_group_route(partition: usize, direction: RouteDirection, end: RouteEnd)
         // Keep the populated fixture's other WAV audible as an unrelated root.
         // The empty Group still owns its Utility before receiving the leaf.
         editor
-            .execute(Command::ReparentTracks {
+            .execute(Command::from(hex_project::TrackCommand::ReparentTracks {
                 tracks: TrackSelectionIds::new(&[sibling]).unwrap(),
                 destination: TrackDestination {
                     parent_group: None,
                     before: Some(group),
                 },
-            })
+            }))
             .unwrap();
     }
     editor
-        .execute(Command::Gain {
+        .execute(Command::from(hex_project::TrackCommand::Gain {
             track: sibling,
             gain: 0.25,
-        })
+        }))
         .unwrap();
     editor
-        .execute(Command::InsertDevice {
+        .execute(Command::from(hex_project::DeviceCommand::InsertDevice {
             track: group,
             before: None,
             state: UTILITY_DEFINITION
@@ -216,7 +216,7 @@ fn check_group_route(partition: usize, direction: RouteDirection, end: RouteEnd)
                     ParameterValue::Bool(true),
                 )
                 .unwrap(),
-        })
+        }))
         .unwrap();
     if stateful {
         let state = hex_lattice_contract::NativeDeviceState::new(
@@ -230,11 +230,11 @@ fn check_group_route(partition: usize, direction: RouteDirection, end: RouteEnd)
         .unwrap();
         for track in [group, leaf] {
             editor
-                .execute(Command::InsertDevice {
+                .execute(Command::from(hex_project::DeviceCommand::InsertDevice {
                     track,
                     before: None,
                     state: state.clone(),
-                })
+                }))
                 .unwrap();
         }
     }
@@ -244,13 +244,13 @@ fn check_group_route(partition: usize, direction: RouteDirection, end: RouteEnd)
     };
     let reparent = |editor: &mut Editor, parent_group| {
         editor
-            .execute(Command::ReparentTracks {
+            .execute(Command::from(hex_project::TrackCommand::ReparentTracks {
                 tracks: TrackSelectionIds::new(&[leaf]).unwrap(),
                 destination: TrackDestination {
                     parent_group,
                     before: None,
                 },
-            })
+            }))
             .unwrap();
     };
     if predecessor_grouped {

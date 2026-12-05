@@ -14,14 +14,16 @@ fn reverb_power_cycle_installs_the_exact_new_room_without_callback_allocations()
 
     let mut editor = Editor::new(Project::new(RATE).unwrap(), 8).unwrap();
     let Created::Imported { asset, .. } = editor
-        .execute(Command::ImportPreparedAudioTrack {
-            name: "reverb input".into(),
-            path: "memory/reverb-input.wav".into(),
-            source_sample_rate: RATE,
-            source_frames: source.len() as u64,
-            playback_frames: source.len() as u64,
-            conversion_version: hex_project::IDENTITY_CONVERSION,
-        })
+        .execute(Command::from(
+            hex_project::ClipCommand::ImportPreparedAudioTrack {
+                name: "reverb input".into(),
+                path: "memory/reverb-input.wav".into(),
+                source_sample_rate: RATE,
+                source_frames: source.len() as u64,
+                playback_frames: source.len() as u64,
+                conversion_version: hex_project::IDENTITY_CONVERSION,
+            },
+        ))
         .unwrap()
     else {
         panic!("reverb reference input");
@@ -38,10 +40,12 @@ fn reverb_power_cycle_installs_the_exact_new_room_without_callback_allocations()
         .patch_parameter(&state, parameter::DECAY, ParameterValue::Float(15.0))
         .unwrap();
     let Created::Device(device) = editor
-        .execute(Command::InsertMainDevice {
-            before: None,
-            state,
-        })
+        .execute(Command::from(
+            hex_project::DeviceCommand::InsertMainDevice {
+                before: None,
+                state,
+            },
+        ))
         .unwrap()
     else {
         panic!("reverb insertion");
@@ -55,10 +59,10 @@ fn reverb_power_cycle_installs_the_exact_new_room_without_callback_allocations()
     };
     let wet = prepare(editor.project());
     editor
-        .execute(Command::SetDeviceBypass {
+        .execute(Command::from(hex_project::DeviceCommand::SetDeviceBypass {
             device,
             bypassed: true,
-        })
+        }))
         .unwrap();
     let dry = prepare(editor.project());
 

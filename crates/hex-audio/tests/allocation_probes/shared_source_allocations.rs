@@ -36,9 +36,10 @@ fn independent_paused_track_monitor_renders_and_drains_without_allocations()
 -> Result<(), Box<dyn Error>> {
     use hex_engine::session_playback::{MAX_ARRANGEMENT_PREROLL_STORAGE_BYTES, PausedTrackMonitor};
     let mut editor = Editor::new(Project::new(48_000)?, 16)?;
-    let Created::Track(track) = editor.execute(Command::AddTrack {
-        name: "input".into(),
-    })?
+    let Created::Track(track) =
+        editor.execute(Command::from(hex_project::TrackCommand::AddTrack {
+            name: "input".into(),
+        }))?
     else {
         return Err("missing input track".into());
     };
@@ -46,11 +47,11 @@ fn independent_paused_track_monitor_renders_and_drains_without_allocations()
         hex_engine::NativeDeviceClass::Effect,
         hex_lattice_contract::DeviceTypeId::from_static("hex.limiter"),
     )?;
-    editor.execute(Command::InsertDevice {
+    editor.execute(Command::from(hex_project::DeviceCommand::InsertDevice {
         track,
         before: None,
         state: limiter,
-    })?;
+    }))?;
     let revision = prepared(editor.project())?;
     let latency = revision.arrangement().main_latency_frames() as usize;
     assert!((1..256).contains(&latency));
@@ -93,57 +94,63 @@ fn compensated_shared_analytic_receiver_has_no_callback_allocations() -> Result<
         hex_engine::NativeDeviceClass::Instrument,
         hex_devices::SINE_INSTRUMENT_TYPE_ID,
     )?;
-    let Created::NativeSource(source) = editor.execute(Command::CreateNativeSource {
-        name: "shared".into(),
-        devices: vec![state],
-        instrument_index: 0,
-    })?
+    let Created::NativeSource(source) = editor.execute(Command::from(
+        hex_project::DeviceCommand::CreateNativeSource {
+            name: "shared".into(),
+            devices: vec![state],
+            instrument_index: 0,
+        },
+    ))?
     else {
         return Err("source".into());
     };
     let mut tracks = Vec::new();
     for pitch in [60, 67] {
-        let Created::Track(track) = editor.execute(Command::AddMidiTrack {
-            name: "midi".into(),
-        })?
+        let Created::Track(track) =
+            editor.execute(Command::from(hex_project::MidiCommand::AddMidiTrack {
+                name: "midi".into(),
+            }))?
         else {
             return Err("track".into());
         };
-        editor.execute(Command::BindTrackSource {
+        editor.execute(Command::from(hex_project::DeviceCommand::BindTrackSource {
             track,
             source: Some(source),
-        })?;
-        let Created::Clip(clip) = editor.execute(Command::PlaceMidiClip {
-            track,
-            start: BeatTime::ZERO,
-            length: BeatTime::from_quarters(4)?,
-        })?
+        }))?;
+        let Created::Clip(clip) =
+            editor.execute(Command::from(hex_project::MidiCommand::PlaceMidiClip {
+                track,
+                start: BeatTime::ZERO,
+                length: BeatTime::from_quarters(4)?,
+            }))?
         else {
             return Err("clip".into());
         };
-        editor.execute(Command::AddMidiNote {
+        editor.execute(Command::from(hex_project::MidiCommand::AddMidiNote {
             clip,
             start: BeatTime::ZERO,
             duration: BeatTime::ONE,
             pitch,
             velocity: 96,
             channel: 0,
-        })?;
+        }))?;
         tracks.push(track);
     }
-    editor.execute(Command::SetNativeSourceReceiver {
-        source,
-        track: Some(tracks[0]),
-    })?;
+    editor.execute(Command::from(
+        hex_project::DeviceCommand::SetNativeSourceReceiver {
+            source,
+            track: Some(tracks[0]),
+        },
+    ))?;
     let limiter = hex_engine::default_native_device_state_for_class(
         hex_engine::NativeDeviceClass::Effect,
         hex_lattice_contract::DeviceTypeId::from_static("hex.limiter"),
     )?;
-    editor.execute(Command::InsertDevice {
+    editor.execute(Command::from(hex_project::DeviceCommand::InsertDevice {
         track: tracks[0],
         before: None,
         state: limiter,
-    })?;
+    }))?;
     let revision = prepared(editor.project())?;
     let mut reference = hex_engine::SessionPlayback::new(Arc::clone(&revision))?;
     reference.apply(hex_engine::SessionPlaybackCommand::Play)?;
@@ -238,12 +245,14 @@ fn shared_source_live_pressure(simultaneous: bool) -> Result<(), Box<dyn Error>>
             ParameterValue::Float(if simultaneous { 0.001 } else { 1.0 }),
         )?;
     }
-    let Created::Track(receiver) = editor.execute(Command::InsertTrackWithDevice {
-        name: "receiver".into(),
-        before_track: None,
-        slot: hex_project::TrackDeviceSlot::Instrument,
-        state,
-    })?
+    let Created::Track(receiver) = editor.execute(Command::from(
+        hex_project::TrackCommand::InsertTrackWithDevice {
+            name: "receiver".into(),
+            before_track: None,
+            slot: hex_project::TrackDeviceSlot::Instrument,
+            state,
+        },
+    ))?
     else {
         return Err("receiver missing".into());
     };
@@ -252,30 +261,32 @@ fn shared_source_live_pressure(simultaneous: bool) -> Result<(), Box<dyn Error>>
         .track(receiver)
         .and_then(|track| track.source_id())
         .ok_or("source missing")?;
-    let Created::Track(contributor) = editor.execute(Command::AddMidiTrack {
-        name: "contributor".into(),
-    })?
+    let Created::Track(contributor) =
+        editor.execute(Command::from(hex_project::MidiCommand::AddMidiTrack {
+            name: "contributor".into(),
+        }))?
     else {
         return Err("contributor missing".into());
     };
-    editor.execute(Command::BindTrackSource {
+    editor.execute(Command::from(hex_project::DeviceCommand::BindTrackSource {
         track: contributor,
         source: Some(source),
-    })?;
+    }))?;
     for (track, pitches) in [
         (receiver, vec![60, 61]),
         (contributor, (0..45).collect::<Vec<u8>>()),
     ] {
-        let Created::Clip(clip) = editor.execute(Command::PlaceMidiClip {
-            track,
-            start: BeatTime::ZERO,
-            length: BeatTime::ONE,
-        })?
+        let Created::Clip(clip) =
+            editor.execute(Command::from(hex_project::MidiCommand::PlaceMidiClip {
+                track,
+                start: BeatTime::ZERO,
+                length: BeatTime::ONE,
+            }))?
         else {
             return Err("clip missing".into());
         };
         for pitch in pitches {
-            editor.execute(Command::AddMidiNote {
+            editor.execute(Command::from(hex_project::MidiCommand::AddMidiNote {
                 clip,
                 // A late peer occupies a physical slot in the first case;
                 // simultaneous onsets leave it eligible for voice stealing.
@@ -292,33 +303,36 @@ fn shared_source_live_pressure(simultaneous: bool) -> Result<(), Box<dyn Error>>
                 pitch,
                 velocity: 100,
                 channel: 0,
-            })?;
+            }))?;
         }
     }
-    let Created::Scene(scene) = editor.execute(Command::AddScene {
-        name: "pressure".into(),
-    })?
+    let Created::Scene(scene) =
+        editor.execute(Command::from(hex_project::ClipCommand::AddScene {
+            name: "pressure".into(),
+        }))?
     else {
         return Err("scene missing".into());
     };
-    let Created::SessionClip(session_clip) = editor.execute(Command::CreateSessionMidiClip {
-        track: receiver,
-        scene,
-        name: "pressure".into(),
-        source_length: BeatTime::ONE,
-    })?
+    let Created::SessionClip(session_clip) = editor.execute(Command::from(
+        hex_project::ClipCommand::CreateSessionMidiClip {
+            track: receiver,
+            scene,
+            name: "pressure".into(),
+            source_length: BeatTime::ONE,
+        },
+    ))?
     else {
         return Err("session clip missing".into());
     };
     for pitch in 60..78 {
-        editor.execute(Command::AddMidiNote {
+        editor.execute(Command::from(hex_project::MidiCommand::AddMidiNote {
             clip: session_clip,
             start: BeatTime::ZERO,
             duration: BeatTime::ONE,
             pitch,
             velocity: 100,
             channel: 0,
-        })?;
+        }))?;
     }
     let input = Arc::new(ComputerKeyboardInput::default());
     let initial = playback(
@@ -362,10 +376,10 @@ fn shared_source_live_pressure(simultaneous: bool) -> Result<(), Box<dyn Error>>
             .flatten()
             .any(|sample| sample.abs() > 0.000_001)
     );
-    editor.execute(Command::Mute {
+    editor.execute(Command::from(hex_project::TrackCommand::Mute {
         track: contributor,
         muted: true,
-    })?;
+    }))?;
     let candidate = playback(
         editor.project(),
         prepared(editor.project())?,
@@ -489,12 +503,14 @@ fn shared_source_higher_arrangement_peak_refuses_publication_without_callback_al
     let state = registry.default_state(hex_devices::operator_state::OPERATOR_TYPE_ID)?;
     let state =
         registry.patch_parameter(&state, parameter::GLOBAL_MODE, ParameterValue::Choice(1))?;
-    let Created::Track(receiver) = editor.execute(Command::InsertTrackWithDevice {
-        name: "receiver".into(),
-        before_track: None,
-        slot: hex_project::TrackDeviceSlot::Instrument,
-        state,
-    })?
+    let Created::Track(receiver) = editor.execute(Command::from(
+        hex_project::TrackCommand::InsertTrackWithDevice {
+            name: "receiver".into(),
+            before_track: None,
+            slot: hex_project::TrackDeviceSlot::Instrument,
+            state,
+        },
+    ))?
     else {
         return Err("receiver missing".into());
     };
@@ -503,34 +519,36 @@ fn shared_source_higher_arrangement_peak_refuses_publication_without_callback_al
         .track(receiver)
         .and_then(|track| track.source_id())
         .ok_or("source missing")?;
-    let Created::Track(contributor) = editor.execute(Command::AddMidiTrack {
-        name: "contributor".into(),
-    })?
+    let Created::Track(contributor) =
+        editor.execute(Command::from(hex_project::MidiCommand::AddMidiTrack {
+            name: "contributor".into(),
+        }))?
     else {
         return Err("contributor missing".into());
     };
-    editor.execute(Command::BindTrackSource {
+    editor.execute(Command::from(hex_project::DeviceCommand::BindTrackSource {
         track: contributor,
         source: Some(source),
-    })?;
+    }))?;
     let mut receiver_clip = None;
     for track in [receiver, contributor] {
-        let Created::Clip(clip) = editor.execute(Command::PlaceMidiClip {
-            track,
-            start: BeatTime::ZERO,
-            length: BeatTime::ONE,
-        })?
+        let Created::Clip(clip) =
+            editor.execute(Command::from(hex_project::MidiCommand::PlaceMidiClip {
+                track,
+                start: BeatTime::ZERO,
+                length: BeatTime::ONE,
+            }))?
         else {
             return Err("clip missing".into());
         };
-        editor.execute(Command::AddMidiNote {
+        editor.execute(Command::from(hex_project::MidiCommand::AddMidiNote {
             clip,
             start: BeatTime::ZERO,
             duration: BeatTime::ONE,
             pitch: 60,
             velocity: 100,
             channel: 0,
-        })?;
+        }))?;
         if track == receiver {
             receiver_clip = Some(clip);
         }
@@ -578,14 +596,14 @@ fn shared_source_higher_arrangement_peak_refuses_publication_without_callback_al
     assert!(!input.rejected(), "the fixture must admit its live keys");
     let clip = receiver_clip.ok_or("receiver clip missing")?;
     for pitch in 0..50 {
-        editor.execute(Command::AddMidiNote {
+        editor.execute(Command::from(hex_project::MidiCommand::AddMidiNote {
             clip,
             start: BeatTime::from_ratio(1, 16)?,
             duration: BeatTime::from_ratio(1, 2)?,
             pitch,
             velocity: 100,
             channel: 0,
-        })?;
+        }))?;
     }
     let candidate = playback(
         editor.project(),
@@ -643,12 +661,14 @@ fn shared_source_authored_release_pressure_refuses_publication_without_callback_
             ParameterValue::Float(1.0),
         )?;
     }
-    let Created::Track(receiver) = editor.execute(Command::InsertTrackWithDevice {
-        name: "receiver".into(),
-        before_track: None,
-        slot: hex_project::TrackDeviceSlot::Instrument,
-        state,
-    })?
+    let Created::Track(receiver) = editor.execute(Command::from(
+        hex_project::TrackCommand::InsertTrackWithDevice {
+            name: "receiver".into(),
+            before_track: None,
+            slot: hex_project::TrackDeviceSlot::Instrument,
+            state,
+        },
+    ))?
     else {
         return Err("receiver missing".into());
     };
@@ -657,36 +677,38 @@ fn shared_source_authored_release_pressure_refuses_publication_without_callback_
         .track(receiver)
         .and_then(|track| track.source_id())
         .ok_or("source missing")?;
-    let Created::Track(contributor) = editor.execute(Command::AddMidiTrack {
-        name: "contributor".into(),
-    })?
+    let Created::Track(contributor) =
+        editor.execute(Command::from(hex_project::MidiCommand::AddMidiTrack {
+            name: "contributor".into(),
+        }))?
     else {
         return Err("contributor missing".into());
     };
-    editor.execute(Command::BindTrackSource {
+    editor.execute(Command::from(hex_project::DeviceCommand::BindTrackSource {
         track: contributor,
         source: Some(source),
-    })?;
+    }))?;
     let mut contributor_clip = None;
     for track in [receiver, contributor] {
-        let Created::Clip(clip) = editor.execute(Command::PlaceMidiClip {
-            track,
-            start: BeatTime::ZERO,
-            length: BeatTime::ONE,
-        })?
+        let Created::Clip(clip) =
+            editor.execute(Command::from(hex_project::MidiCommand::PlaceMidiClip {
+                track,
+                start: BeatTime::ZERO,
+                length: BeatTime::ONE,
+            }))?
         else {
             return Err("clip missing".into());
         };
         let count = if track == contributor { 48 } else { 1 };
         for pitch in 0..count {
-            editor.execute(Command::AddMidiNote {
+            editor.execute(Command::from(hex_project::MidiCommand::AddMidiNote {
                 clip,
                 start: BeatTime::ZERO,
                 duration: BeatTime::ONE,
                 pitch,
                 velocity: 100,
                 channel: 0,
-            })?;
+            }))?;
         }
         if track == contributor {
             contributor_clip = Some(clip);
@@ -739,17 +761,19 @@ fn shared_source_authored_release_pressure_refuses_publication_without_callback_
         return Err("fixture did not create 48 authored notes".into());
     }
     for note in notes {
-        editor.execute(Command::RemoveMidiNote(note))?;
+        editor.execute(Command::from(hex_project::MidiCommand::RemoveMidiNote(
+            note,
+        )))?;
     }
     for pitch in 32..80 {
-        editor.execute(Command::AddMidiNote {
+        editor.execute(Command::from(hex_project::MidiCommand::AddMidiNote {
             clip,
             start: BeatTime::from_ratio(1, 16)?,
             duration: BeatTime::from_ratio(1, 2)?,
             pitch,
             velocity: 100,
             channel: 0,
-        })?;
+        }))?;
     }
     let candidate = Playback::try_from_prepared_with_session(prepared(editor.project())?)?;
     let candidate_revision = control.publish(candidate).map_err(|error| error.reason)?;
@@ -785,12 +809,14 @@ fn shared_source_authored_release_pressure_refuses_publication_without_callback_
 
 fn shared_source_callback(analytic: bool, start: PlaybackCommand) -> Result<(), Box<dyn Error>> {
     let mut editor = Editor::new(Project::new(48_000)?, 32)?;
-    let Created::Track(a) = editor.execute(Command::InsertTrackWithDevice {
-        name: "source".into(),
-        before_track: None,
-        slot: hex_project::TrackDeviceSlot::Instrument,
-        state: hex_project::default_instrument_state()?,
-    })?
+    let Created::Track(a) = editor.execute(Command::from(
+        hex_project::TrackCommand::InsertTrackWithDevice {
+            name: "source".into(),
+            before_track: None,
+            slot: hex_project::TrackDeviceSlot::Instrument,
+            state: hex_project::default_instrument_state()?,
+        },
+    ))?
     else {
         return Err("source track missing".into());
     };
@@ -817,39 +843,43 @@ fn shared_source_callback(analytic: bool, start: PlaybackCommand) -> Result<(), 
             ParameterValue::Float(0.001),
         )?;
     }
-    editor.execute(Command::ReplaceDeviceState { device, state })?;
+    editor.execute(Command::from(
+        hex_project::DeviceCommand::ReplaceDeviceState { device, state },
+    ))?;
     let source = editor
         .project()
         .track(a)
         .and_then(|track| track.source_id())
         .ok_or("source missing")?;
-    let Created::Track(b) = editor.execute(Command::AddMidiTrack {
-        name: "contributor".into(),
-    })?
+    let Created::Track(b) =
+        editor.execute(Command::from(hex_project::MidiCommand::AddMidiTrack {
+            name: "contributor".into(),
+        }))?
     else {
         return Err("contributor missing".into());
     };
-    editor.execute(Command::BindTrackSource {
+    editor.execute(Command::from(hex_project::DeviceCommand::BindTrackSource {
         track: b,
         source: Some(source),
-    })?;
+    }))?;
     for (track, pitch) in [(a, 60), (b, 67)] {
-        let Created::Clip(clip) = editor.execute(Command::PlaceMidiClip {
-            track,
-            start: BeatTime::ZERO,
-            length: BeatTime::from_quarters(4)?,
-        })?
+        let Created::Clip(clip) =
+            editor.execute(Command::from(hex_project::MidiCommand::PlaceMidiClip {
+                track,
+                start: BeatTime::ZERO,
+                length: BeatTime::from_quarters(4)?,
+            }))?
         else {
             return Err("clip missing".into());
         };
-        editor.execute(Command::AddMidiNote {
+        editor.execute(Command::from(hex_project::MidiCommand::AddMidiNote {
             clip,
             start: BeatTime::ZERO,
             duration: BeatTime::from_quarters(3)?,
             pitch,
             velocity: 100,
             channel: 0,
-        })?;
+        }))?;
     }
     let input = Arc::new(ComputerKeyboardInput::default());
     input.set_key(0, Some((64, 100, 1)))?;
@@ -870,10 +900,10 @@ fn shared_source_callback(analytic: bool, start: PlaybackCommand) -> Result<(), 
         let mut published = None;
         match step {
             1 => {
-                editor.execute(Command::Mute {
+                editor.execute(Command::from(hex_project::TrackCommand::Mute {
                     track: b,
                     muted: true,
-                })?;
+                }))?;
                 let candidate = playback(
                     editor.project(),
                     prepared(editor.project())?,
@@ -889,10 +919,10 @@ fn shared_source_callback(analytic: bool, start: PlaybackCommand) -> Result<(), 
                     .map_err(|error| error.reason)?;
             }
             2 => {
-                editor.execute(Command::Mute {
+                editor.execute(Command::from(hex_project::TrackCommand::Mute {
                     track: b,
                     muted: false,
-                })?;
+                }))?;
                 let candidate = playback(
                     editor.project(),
                     prepared(editor.project())?,
@@ -913,10 +943,12 @@ fn shared_source_callback(analytic: bool, start: PlaybackCommand) -> Result<(), 
                 // mute and unmute must preserve a physically sounding voice.
                 input.set_key(0, None)?;
                 input.set_key(1, Some((67, 100, 2)))?;
-                editor.execute(Command::SetNativeSourceReceiver {
-                    source,
-                    track: Some(b),
-                })?;
+                editor.execute(Command::from(
+                    hex_project::DeviceCommand::SetNativeSourceReceiver {
+                        source,
+                        track: Some(b),
+                    },
+                ))?;
                 let candidate = playback(
                     editor.project(),
                     prepared(editor.project())?,
@@ -932,10 +964,10 @@ fn shared_source_callback(analytic: bool, start: PlaybackCommand) -> Result<(), 
                     .map_err(|error| error.reason)?;
             }
             4 | 5 => {
-                editor.execute(Command::Mute {
+                editor.execute(Command::from(hex_project::TrackCommand::Mute {
                     track: a,
                     muted: step == 4,
-                })?;
+                }))?;
                 let candidate = playback(
                     editor.project(),
                     prepared(editor.project())?,
@@ -956,10 +988,10 @@ fn shared_source_callback(analytic: bool, start: PlaybackCommand) -> Result<(), 
                 .command(PlaybackCommand::Pause)
                 .map_err(|_| "command queue full")?,
             7 => {
-                editor.execute(Command::BindTrackSource {
+                editor.execute(Command::from(hex_project::DeviceCommand::BindTrackSource {
                     track: a,
                     source: None,
-                })?;
+                }))?;
                 let candidate = playback(
                     editor.project(),
                     prepared(editor.project())?,
@@ -1040,13 +1072,15 @@ fn shared_source_callback(analytic: bool, start: PlaybackCommand) -> Result<(), 
 fn shared_authored_unmute_chase_allocates_and_frees_nothing_in_callback()
 -> Result<(), Box<dyn Error>> {
     let mut editor = Editor::new(Project::new(48_000)?, 32)?;
-    let Created::Track(receiver) = editor.execute(Command::InsertTrackWithDevice {
-        name: "source".into(),
-        before_track: None,
-        slot: hex_project::TrackDeviceSlot::Instrument,
-        state: hex_devices::native_instrument_registry()?
-            .default_state(hex_devices::operator_state::OPERATOR_TYPE_ID)?,
-    })?
+    let Created::Track(receiver) = editor.execute(Command::from(
+        hex_project::TrackCommand::InsertTrackWithDevice {
+            name: "source".into(),
+            before_track: None,
+            slot: hex_project::TrackDeviceSlot::Instrument,
+            state: hex_devices::native_instrument_registry()?
+                .default_state(hex_devices::operator_state::OPERATOR_TYPE_ID)?,
+        },
+    ))?
     else {
         return Err("source track missing".into());
     };
@@ -1055,38 +1089,40 @@ fn shared_authored_unmute_chase_allocates_and_frees_nothing_in_callback()
         .track(receiver)
         .and_then(|track| track.source_id())
         .ok_or("source missing")?;
-    let Created::Track(contributor) = editor.execute(Command::AddMidiTrack {
-        name: "contributor".into(),
-    })?
+    let Created::Track(contributor) =
+        editor.execute(Command::from(hex_project::MidiCommand::AddMidiTrack {
+            name: "contributor".into(),
+        }))?
     else {
         return Err("contributor missing".into());
     };
-    editor.execute(Command::BindTrackSource {
+    editor.execute(Command::from(hex_project::DeviceCommand::BindTrackSource {
         track: contributor,
         source: Some(source),
-    })?;
+    }))?;
     for (track, pitch) in [(receiver, 60), (contributor, 67)] {
-        let Created::Clip(clip) = editor.execute(Command::PlaceMidiClip {
-            track,
-            start: BeatTime::ZERO,
-            length: BeatTime::from_quarters(4)?,
-        })?
+        let Created::Clip(clip) =
+            editor.execute(Command::from(hex_project::MidiCommand::PlaceMidiClip {
+                track,
+                start: BeatTime::ZERO,
+                length: BeatTime::from_quarters(4)?,
+            }))?
         else {
             return Err("clip missing".into());
         };
-        editor.execute(Command::AddMidiNote {
+        editor.execute(Command::from(hex_project::MidiCommand::AddMidiNote {
             clip,
             start: BeatTime::ZERO,
             duration: BeatTime::from_quarters(3)?,
             pitch,
             velocity: 100,
             channel: 0,
-        })?;
+        }))?;
     }
-    editor.execute(Command::Mute {
+    editor.execute(Command::from(hex_project::TrackCommand::Mute {
         track: contributor,
         muted: true,
-    })?;
+    }))?;
     let input = Arc::new(ComputerKeyboardInput::default());
     let initial = playback(
         editor.project(),
@@ -1125,10 +1161,10 @@ fn shared_authored_unmute_chase_allocates_and_frees_nothing_in_callback()
     reference_callback.begin_block();
     reference_callback.render(&mut reference_output)?;
     assert_eq!(output, reference_output);
-    editor.execute(Command::Mute {
+    editor.execute(Command::from(hex_project::TrackCommand::Mute {
         track: contributor,
         muted: false,
-    })?;
+    }))?;
     let candidate = playback(
         editor.project(),
         prepared(editor.project())?,
@@ -1180,13 +1216,15 @@ fn shared_authored_unmute_chase_allocates_and_frees_nothing_in_callback()
 fn shared_live_unmute_chase_allocates_and_frees_nothing_in_callback() -> Result<(), Box<dyn Error>>
 {
     let mut editor = Editor::new(Project::new(48_000)?, 32)?;
-    let Created::Track(receiver) = editor.execute(Command::InsertTrackWithDevice {
-        name: "source".into(),
-        before_track: None,
-        slot: hex_project::TrackDeviceSlot::Instrument,
-        state: hex_devices::native_instrument_registry()?
-            .default_state(hex_devices::operator_state::OPERATOR_TYPE_ID)?,
-    })?
+    let Created::Track(receiver) = editor.execute(Command::from(
+        hex_project::TrackCommand::InsertTrackWithDevice {
+            name: "source".into(),
+            before_track: None,
+            slot: hex_project::TrackDeviceSlot::Instrument,
+            state: hex_devices::native_instrument_registry()?
+                .default_state(hex_devices::operator_state::OPERATOR_TYPE_ID)?,
+        },
+    ))?
     else {
         return Err("source track missing".into());
     };
@@ -1195,38 +1233,40 @@ fn shared_live_unmute_chase_allocates_and_frees_nothing_in_callback() -> Result<
         .track(receiver)
         .and_then(|track| track.source_id())
         .ok_or("source missing")?;
-    let Created::Track(contributor) = editor.execute(Command::AddMidiTrack {
-        name: "contributor".into(),
-    })?
+    let Created::Track(contributor) =
+        editor.execute(Command::from(hex_project::MidiCommand::AddMidiTrack {
+            name: "contributor".into(),
+        }))?
     else {
         return Err("contributor missing".into());
     };
-    editor.execute(Command::BindTrackSource {
+    editor.execute(Command::from(hex_project::DeviceCommand::BindTrackSource {
         track: contributor,
         source: Some(source),
-    })?;
+    }))?;
     for (track, pitch) in [(receiver, 60), (contributor, 67)] {
-        let Created::Clip(clip) = editor.execute(Command::PlaceMidiClip {
-            track,
-            start: BeatTime::ZERO,
-            length: BeatTime::from_quarters(4)?,
-        })?
+        let Created::Clip(clip) =
+            editor.execute(Command::from(hex_project::MidiCommand::PlaceMidiClip {
+                track,
+                start: BeatTime::ZERO,
+                length: BeatTime::from_quarters(4)?,
+            }))?
         else {
             return Err("clip missing".into());
         };
-        editor.execute(Command::AddMidiNote {
+        editor.execute(Command::from(hex_project::MidiCommand::AddMidiNote {
             clip,
             start: BeatTime::ZERO,
             duration: BeatTime::from_quarters(3)?,
             pitch,
             velocity: 100,
             channel: 0,
-        })?;
+        }))?;
     }
-    editor.execute(Command::Mute {
+    editor.execute(Command::from(hex_project::TrackCommand::Mute {
         track: contributor,
         muted: true,
-    })?;
+    }))?;
     let input = Arc::new(ComputerKeyboardInput::default());
     input.set_key(0, Some((64, 100, 1)))?;
     let reference_input = Arc::new(ComputerKeyboardInput::default());
@@ -1267,10 +1307,10 @@ fn shared_live_unmute_chase_allocates_and_frees_nothing_in_callback() -> Result<
     reference_callback.begin_block();
     reference_callback.render(&mut reference_output)?;
     assert_eq!(output, reference_output);
-    editor.execute(Command::Mute {
+    editor.execute(Command::from(hex_project::TrackCommand::Mute {
         track: contributor,
         muted: false,
-    })?;
+    }))?;
     let candidate = playback(
         editor.project(),
         prepared(editor.project())?,
@@ -1344,13 +1384,15 @@ fn shared_contributor_mute_unmute_and_solo_unsolo_allocate_and_free_nothing_in_c
 -> Result<(), Box<dyn Error>> {
     for solo in [false, true] {
         let mut editor = Editor::new(Project::new(48_000)?, 32)?;
-        let Created::Track(receiver) = editor.execute(Command::InsertTrackWithDevice {
-            name: "source".into(),
-            before_track: None,
-            slot: hex_project::TrackDeviceSlot::Instrument,
-            state: hex_devices::native_instrument_registry()?
-                .default_state(hex_devices::operator_state::OPERATOR_TYPE_ID)?,
-        })?
+        let Created::Track(receiver) = editor.execute(Command::from(
+            hex_project::TrackCommand::InsertTrackWithDevice {
+                name: "source".into(),
+                before_track: None,
+                slot: hex_project::TrackDeviceSlot::Instrument,
+                state: hex_devices::native_instrument_registry()?
+                    .default_state(hex_devices::operator_state::OPERATOR_TYPE_ID)?,
+            },
+        ))?
         else {
             return Err("source track missing".into());
         };
@@ -1359,33 +1401,35 @@ fn shared_contributor_mute_unmute_and_solo_unsolo_allocate_and_free_nothing_in_c
             .track(receiver)
             .and_then(|track| track.source_id())
             .ok_or("source missing")?;
-        let Created::Track(contributor) = editor.execute(Command::AddMidiTrack {
-            name: "contributor".into(),
-        })?
+        let Created::Track(contributor) =
+            editor.execute(Command::from(hex_project::MidiCommand::AddMidiTrack {
+                name: "contributor".into(),
+            }))?
         else {
             return Err("contributor missing".into());
         };
-        editor.execute(Command::BindTrackSource {
+        editor.execute(Command::from(hex_project::DeviceCommand::BindTrackSource {
             track: contributor,
             source: Some(source),
-        })?;
+        }))?;
         for (track, pitch) in [(receiver, 60), (contributor, 67)] {
-            let Created::Clip(clip) = editor.execute(Command::PlaceMidiClip {
-                track,
-                start: BeatTime::ZERO,
-                length: BeatTime::from_quarters(4)?,
-            })?
+            let Created::Clip(clip) =
+                editor.execute(Command::from(hex_project::MidiCommand::PlaceMidiClip {
+                    track,
+                    start: BeatTime::ZERO,
+                    length: BeatTime::from_quarters(4)?,
+                }))?
             else {
                 return Err("clip missing".into());
             };
-            editor.execute(Command::AddMidiNote {
+            editor.execute(Command::from(hex_project::MidiCommand::AddMidiNote {
                 clip,
                 start: BeatTime::ZERO,
                 duration: BeatTime::from_quarters(3)?,
                 pitch,
                 velocity: 100,
                 channel: 0,
-            })?;
+            }))?;
         }
         let initial = Playback::try_from_prepared_with_session(prepared(editor.project())?)?;
         let (mut control, mut callback) = prepared::channel(48_000)?;
@@ -1406,15 +1450,15 @@ fn shared_contributor_mute_unmute_and_solo_unsolo_allocate_and_free_nothing_in_c
 
         // Transition 1: Mute contributor (or solo receiver) while both voices sound.
         editor.execute(if solo {
-            Command::ToggleSolo {
+            Command::from(hex_project::TrackCommand::ToggleSolo {
                 track: receiver,
                 exclusive: true,
-            }
+            })
         } else {
-            Command::Mute {
+            Command::from(hex_project::TrackCommand::Mute {
                 track: contributor,
                 muted: true,
-            }
+            })
         })?;
         let muted_candidate =
             Playback::try_from_prepared_with_session(prepared(editor.project())?)?;

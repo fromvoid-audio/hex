@@ -53,12 +53,14 @@ fn clip_cc_pitch_bend_and_per_note_mpe_reach_fm4_and_operator() {
     for type_name in ["hex.instrument.fm4", "hex.instrument.operator"] {
         let mut editor = Editor::new(Project::new(RATE).unwrap(), 16).unwrap();
         let Created::Track(track) = editor
-            .execute(Command::InsertTrackWithDevice {
-                name: format!("{type_name} expr"),
-                before_track: None,
-                slot: hex_project::TrackDeviceSlot::Instrument,
-                state: hex_project::default_instrument_state().unwrap(),
-            })
+            .execute(Command::from(
+                hex_project::TrackCommand::InsertTrackWithDevice {
+                    name: format!("{type_name} expr"),
+                    before_track: None,
+                    slot: hex_project::TrackDeviceSlot::Instrument,
+                    state: hex_project::default_instrument_state().unwrap(),
+                },
+            ))
             .unwrap()
         else {
             panic!("track");
@@ -75,30 +77,32 @@ fn clip_cc_pitch_bend_and_per_note_mpe_reach_fm4_and_operator() {
         )
         .unwrap();
         editor
-            .execute(Command::ReplaceDeviceState {
-                device: instrument,
-                state,
-            })
+            .execute(Command::from(
+                hex_project::DeviceCommand::ReplaceDeviceState {
+                    device: instrument,
+                    state,
+                },
+            ))
             .unwrap();
         let Created::Clip(clip) = editor
-            .execute(Command::PlaceMidiClip {
+            .execute(Command::from(hex_project::MidiCommand::PlaceMidiClip {
                 track,
                 start: BeatTime::ZERO,
                 length: beat(4),
-            })
+            }))
             .unwrap()
         else {
             panic!("clip");
         };
         let Created::Note(note) = editor
-            .execute(Command::AddMidiNote {
+            .execute(Command::from(hex_project::MidiCommand::AddMidiNote {
                 clip,
                 start: BeatTime::ZERO,
                 duration: beat(2),
                 pitch: 60,
                 channel: 0,
                 velocity: 120,
-            })
+            }))
             .unwrap()
         else {
             panic!("note");
@@ -112,16 +116,18 @@ fn clip_cc_pitch_bend_and_per_note_mpe_reach_fm4_and_operator() {
 
         // 1. Per-note MPE pitch offset + timbre changes rendered pitch & waveform.
         editor
-            .execute(Command::SetMidiNoteExpression {
-                clip,
-                note,
-                expression: NoteExpression {
-                    pitch_offset_cents: 500,
-                    timbre: 110,
-                    pressure: 90,
+            .execute(Command::from(
+                hex_project::MidiCommand::SetMidiNoteExpression {
+                    clip,
+                    note,
+                    expression: NoteExpression {
+                        pitch_offset_cents: 500,
+                        timbre: 110,
+                        pressure: 90,
+                    },
+                    points: Vec::new(),
                 },
-                points: Vec::new(),
-            })
+            ))
             .unwrap();
         let with_mpe = render_native_instrument(editor.project(), 2_048);
         assert!(
@@ -131,26 +137,30 @@ fn clip_cc_pitch_bend_and_per_note_mpe_reach_fm4_and_operator() {
 
         // 2. Clip Pitch Bend + CC74 expression lanes further modulate the instrument.
         editor
-            .execute(Command::SetMidiExpressionLane {
-                clip,
-                kind: MidiLaneKind::PitchBend,
-                points: vec![MidiLanePoint {
-                    beat: BeatTime::from_ratio(1, 64).unwrap(),
-                    channel: 0,
-                    value: 4096,
-                }],
-            })
+            .execute(Command::from(
+                hex_project::MidiCommand::SetMidiExpressionLane {
+                    clip,
+                    kind: MidiLaneKind::PitchBend,
+                    points: vec![MidiLanePoint {
+                        beat: BeatTime::from_ratio(1, 64).unwrap(),
+                        channel: 0,
+                        value: 4096,
+                    }],
+                },
+            ))
             .unwrap();
         editor
-            .execute(Command::SetMidiExpressionLane {
-                clip,
-                kind: MidiLaneKind::ControlChange(74),
-                points: vec![MidiLanePoint {
-                    beat: BeatTime::from_ratio(1, 64).unwrap(),
-                    channel: 0,
-                    value: 120,
-                }],
-            })
+            .execute(Command::from(
+                hex_project::MidiCommand::SetMidiExpressionLane {
+                    clip,
+                    kind: MidiLaneKind::ControlChange(74),
+                    points: vec![MidiLanePoint {
+                        beat: BeatTime::from_ratio(1, 64).unwrap(),
+                        channel: 0,
+                        value: 120,
+                    }],
+                },
+            ))
             .unwrap();
         let with_lanes = render_native_instrument(editor.project(), 2_048);
         assert!(
@@ -277,73 +287,81 @@ impl ForeignProcessors for RecordingForeignEndpoint {
 fn clip_cc_pitch_bend_and_per_note_mpe_reach_hosted_vst3_instrument() {
     let mut editor = Editor::new(Project::new(RATE).unwrap(), 16).unwrap();
     let Created::Track(track) = editor
-        .execute(Command::AddMidiTrack {
+        .execute(Command::from(hex_project::MidiCommand::AddMidiTrack {
             name: "vst3 expr".into(),
-        })
+        }))
         .unwrap()
     else {
         panic!("track");
     };
     let state = NativeDeviceState::new(VST3, 1, vec![19]).unwrap();
     editor
-        .execute(Command::InsertInstrument { track, state })
+        .execute(Command::from(
+            hex_project::DeviceCommand::InsertInstrument { track, state },
+        ))
         .unwrap();
     let Created::Clip(clip) = editor
-        .execute(Command::PlaceMidiClip {
+        .execute(Command::from(hex_project::MidiCommand::PlaceMidiClip {
             track,
             start: BeatTime::ZERO,
             length: beat(4),
-        })
+        }))
         .unwrap()
     else {
         panic!("clip");
     };
     let Created::Note(note) = editor
-        .execute(Command::AddMidiNote {
+        .execute(Command::from(hex_project::MidiCommand::AddMidiNote {
             clip,
             start: BeatTime::ZERO,
             duration: beat(1),
             pitch: 64,
             channel: 2,
             velocity: 112,
-        })
+        }))
         .unwrap()
     else {
         panic!("note");
     };
     editor
-        .execute(Command::SetMidiNoteExpression {
-            clip,
-            note,
-            expression: NoteExpression {
-                pitch_offset_cents: 700,
-                timbre: 96,
-                pressure: 80,
+        .execute(Command::from(
+            hex_project::MidiCommand::SetMidiNoteExpression {
+                clip,
+                note,
+                expression: NoteExpression {
+                    pitch_offset_cents: 700,
+                    timbre: 96,
+                    pressure: 80,
+                },
+                points: Vec::new(),
             },
-            points: Vec::new(),
-        })
+        ))
         .unwrap();
     editor
-        .execute(Command::SetMidiExpressionLane {
-            clip,
-            kind: MidiLaneKind::ControlChange(1),
-            points: vec![MidiLanePoint {
-                beat: BeatTime::ZERO,
-                channel: 2,
-                value: 105,
-            }],
-        })
+        .execute(Command::from(
+            hex_project::MidiCommand::SetMidiExpressionLane {
+                clip,
+                kind: MidiLaneKind::ControlChange(1),
+                points: vec![MidiLanePoint {
+                    beat: BeatTime::ZERO,
+                    channel: 2,
+                    value: 105,
+                }],
+            },
+        ))
         .unwrap();
     editor
-        .execute(Command::SetMidiExpressionLane {
-            clip,
-            kind: MidiLaneKind::PitchBend,
-            points: vec![MidiLanePoint {
-                beat: BeatTime::ZERO,
-                channel: 2,
-                value: 4096,
-            }],
-        })
+        .execute(Command::from(
+            hex_project::MidiCommand::SetMidiExpressionLane {
+                clip,
+                kind: MidiLaneKind::PitchBend,
+                points: vec![MidiLanePoint {
+                    beat: BeatTime::ZERO,
+                    channel: 2,
+                    value: 4096,
+                }],
+            },
+        ))
         .unwrap();
 
     let instrument = editor.project().track(track).unwrap().instrument().unwrap();

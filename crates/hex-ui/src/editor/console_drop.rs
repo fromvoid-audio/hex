@@ -220,16 +220,20 @@ impl EditorView {
                 ClipPosition::Audio { .. }
                     if state.project.session_cell(track, scene).is_none() =>
                 {
-                    Some(Command::CopyArrangementAudioClipToSession {
-                        source: drag.clip,
-                        scene,
-                    })
+                    Some(Command::from(
+                        hex_project::ClipCommand::CopyArrangementAudioClipToSession {
+                            source: drag.clip,
+                            scene,
+                        },
+                    ))
                 }
                 ClipPosition::Midi { .. } if state.project.session_cell(track, scene).is_none() => {
-                    Some(Command::CopyArrangementMidiToSession {
-                        source: drag.clip,
-                        scene,
-                    })
+                    Some(Command::from(
+                        hex_project::ClipCommand::CopyArrangementMidiToSession {
+                            source: drag.clip,
+                            scene,
+                        },
+                    ))
                 }
                 _ => None,
             })
@@ -296,7 +300,9 @@ impl EditorView {
                 .as_ref()
                 .map_or(1, |state| state.project.scenes().len() + 1)
         );
-        self.enqueue(Request::Edit(Command::InsertScene { name, before }));
+        self.enqueue(Request::Edit(Command::from(
+            hex_project::ClipCommand::InsertScene { name, before },
+        )));
         cx.notify();
     }
 }

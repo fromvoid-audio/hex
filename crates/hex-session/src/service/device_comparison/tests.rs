@@ -28,12 +28,14 @@ fn typed_comparison_copy_noop_switch_undo_redo_and_stale_owner_are_atomic() {
     let service = Service::new(48_000, 32, 0).unwrap();
     event(&service);
     service
-        .submit(Request::Edit(Command::InsertTrackWithDevice {
-            name: "source".into(),
-            before_track: None,
-            slot: hex_project::TrackDeviceSlot::Instrument,
-            state: hex_project::default_instrument_state().expect("fixture instrument state"),
-        }))
+        .submit(Request::Edit(Command::from(
+            hex_project::TrackCommand::InsertTrackWithDevice {
+                name: "source".into(),
+                before_track: None,
+                slot: hex_project::TrackDeviceSlot::Instrument,
+                state: hex_project::default_instrument_state().expect("fixture instrument state"),
+            },
+        )))
         .unwrap();
     let initial = event(&service);
     let device = initial.state.project.tracks()[0].instrument().unwrap().id();
@@ -178,28 +180,34 @@ fn every_available_catalog_device_uses_shared_pair_on_track_and_return() {
                     .unwrap();
                 let added = if *on_return {
                     service
-                        .submit(Request::Edit(Command::AddReturnTrack {
-                            name: "return owner".into(),
-                        }))
+                        .submit(Request::Edit(Command::from(
+                            hex_project::TrackCommand::AddReturnTrack {
+                                name: "return owner".into(),
+                            },
+                        )))
                         .unwrap();
                     let bus = event(&service).state.project.return_tracks()[0].id();
                     service
-                        .submit(Request::Edit(Command::InsertReturnDevice {
-                            return_track: bus,
-                            before: None,
-                            state,
-                        }))
+                        .submit(Request::Edit(Command::from(
+                            hex_project::DeviceCommand::InsertReturnDevice {
+                                return_track: bus,
+                                before: None,
+                                state,
+                            },
+                        )))
                         .unwrap();
                     event(&service)
                 } else {
                     service
-                        .submit(Request::Edit(Command::InsertTrackWithDevice {
-                            name: "track owner".into(),
-                            before_track: None,
-                            slot: hex_project::TrackDeviceSlot::Instrument,
-                            state: hex_project::default_instrument_state()
-                                .expect("fixture instrument state"),
-                        }))
+                        .submit(Request::Edit(Command::from(
+                            hex_project::TrackCommand::InsertTrackWithDevice {
+                                name: "track owner".into(),
+                                before_track: None,
+                                slot: hex_project::TrackDeviceSlot::Instrument,
+                                state: hex_project::default_instrument_state()
+                                    .expect("fixture instrument state"),
+                            },
+                        )))
                         .unwrap();
                     let added = event(&service);
                     let track = added.state.project.tracks()[0].id();
@@ -213,15 +221,19 @@ fn every_available_catalog_device_uses_shared_pair_on_track_and_return() {
                             .unwrap()
                             .id();
                         service
-                            .submit(Request::Edit(Command::ReplaceDeviceState { device, state }))
+                            .submit(Request::Edit(Command::from(
+                                hex_project::DeviceCommand::ReplaceDeviceState { device, state },
+                            )))
                             .unwrap();
                     } else {
                         service
-                            .submit(Request::Edit(Command::InsertDevice {
-                                track,
-                                before: None,
-                                state,
-                            }))
+                            .submit(Request::Edit(Command::from(
+                                hex_project::DeviceCommand::InsertDevice {
+                                    track,
+                                    before: None,
+                                    state,
+                                },
+                            )))
                             .unwrap();
                     }
                     event(&service)
@@ -251,10 +263,12 @@ fn every_available_catalog_device_uses_shared_pair_on_track_and_return() {
                 assert!(switched.error.is_none(), "{:?}", switched.error);
                 let b = changed_state(class, &a).unwrap_or_else(|| a.clone());
                 service
-                    .submit(Request::Edit(Command::ReplaceDeviceState {
-                        device,
-                        state: b.clone(),
-                    }))
+                    .submit(Request::Edit(Command::from(
+                        hex_project::DeviceCommand::ReplaceDeviceState {
+                            device,
+                            state: b.clone(),
+                        },
+                    )))
                     .unwrap();
                 let edited = event(&service);
                 assert!(edited.error.is_none(), "{:?}", edited.error);
@@ -328,12 +342,14 @@ fn stale_comparison_does_not_finalize_an_unrelated_live_draft() {
     let service = Service::new(48_000, 32, 0).unwrap();
     event(&service);
     service
-        .submit(Request::Edit(Command::InsertTrackWithDevice {
-            name: "draft owner".into(),
-            before_track: None,
-            slot: hex_project::TrackDeviceSlot::Instrument,
-            state: hex_project::default_instrument_state().expect("fixture instrument state"),
-        }))
+        .submit(Request::Edit(Command::from(
+            hex_project::TrackCommand::InsertTrackWithDevice {
+                name: "draft owner".into(),
+                before_track: None,
+                slot: hex_project::TrackDeviceSlot::Instrument,
+                state: hex_project::default_instrument_state().expect("fixture instrument state"),
+            },
+        )))
         .unwrap();
     let initial = event(&service);
     let track = initial.state.project.tracks()[0].id();
@@ -389,9 +405,11 @@ fn review_2845_public_reserved_edit_cannot_retarget_an_identical_slot_switch() {
     let service = Service::new(48_000, 32, 0).unwrap();
     event(&service);
     service
-        .submit(Request::Edit(Command::AddTrack {
-            name: "reserved".into(),
-        }))
+        .submit(Request::Edit(Command::from(
+            hex_project::TrackCommand::AddTrack {
+                name: "reserved".into(),
+            },
+        )))
         .unwrap();
     let initial = event(&service);
     let track = initial.state.project.tracks()[0].id();
@@ -401,24 +419,28 @@ fn review_2845_public_reserved_edit_cannot_retarget_an_identical_slot_switch() {
     )
     .unwrap();
     service
-        .submit(Request::Edit(Command::InsertDevice {
-            track,
-            before: None,
-            state: utility,
-        }))
+        .submit(Request::Edit(Command::from(
+            hex_project::DeviceCommand::InsertDevice {
+                track,
+                before: None,
+                state: utility,
+            },
+        )))
         .unwrap();
     let initial = event(&service);
     let device = initial.state.project.track(track).unwrap().devices()[0].id();
     let entry = initial.state.project.device(device).unwrap();
-    let command = Command::ReplaceDeviceStateWithIdentityReservation {
-        automation: None,
-        device,
-        expected_state: entry.state().clone(),
-        expected_variant: entry.active_variant(),
-        state: changed_state(NativeDeviceClass::Effect, entry.state()).unwrap(),
-        expected_next_id: initial.state.project.next_identity(),
-        reserved_ids: 0,
-    };
+    let command = Command::from(
+        hex_project::DeviceCommand::ReplaceDeviceStateWithIdentityReservation {
+            automation: None,
+            device,
+            expected_state: entry.state().clone(),
+            expected_variant: entry.active_variant(),
+            state: changed_state(NativeDeviceClass::Effect, entry.state()).unwrap(),
+            expected_next_id: initial.state.project.next_identity(),
+            reserved_ids: 0,
+        },
+    );
     service
         .submit(Request::CompareDevice {
             owner: owner(&initial, device, NativeDeviceClass::Effect),

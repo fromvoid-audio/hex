@@ -138,15 +138,17 @@ impl Fixture {
         assert!(imported.error.is_none(), "{:?}", imported.error);
         let track = imported.state.project.tracks()[0].id();
         service
-            .submit(Request::Edit(Command::InsertDevice {
-                track,
-                before: None,
-                state: hex_engine::default_native_device_state_for_class(
-                    hex_engine::NativeDeviceClass::Effect,
-                    hex_lattice_contract::DeviceTypeId::from_static("hex.utility"),
-                )
-                .unwrap(),
-            }))
+            .submit(Request::Edit(Command::from(
+                hex_project::DeviceCommand::InsertDevice {
+                    track,
+                    before: None,
+                    state: hex_engine::default_native_device_state_for_class(
+                        hex_engine::NativeDeviceClass::Effect,
+                        hex_lattice_contract::DeviceTypeId::from_static("hex.utility"),
+                    )
+                    .unwrap(),
+                },
+            )))
             .unwrap();
         let inserted = receive();
         assert!(inserted.error.is_none(), "{:?}", inserted.error);
@@ -159,7 +161,9 @@ impl Fixture {
                 .submit(Request::EditArrangementSection {
                     project_generation: 0,
                     revision: section_revision,
-                    command: Command::RemoveArrangementSection(auto.id()),
+                    command: Command::from(hex_project::SectionCommand::RemoveArrangementSection(
+                        auto.id(),
+                    )),
                 })
                 .unwrap();
             let removed = receive();
@@ -170,12 +174,12 @@ impl Fixture {
             .submit(Request::EditArrangementSection {
                 project_generation: 0,
                 revision: section_revision,
-                command: Command::AddArrangementSection {
+                command: Command::from(hex_project::SectionCommand::AddArrangementSection {
                     name: "verse".into(),
                     color: hex_project::ElementColor::Rose,
                     start: hex_project::BeatTime::ZERO,
                     end: hex_project::BeatTime::from_quarters(4).unwrap(),
-                },
+                }),
             })
             .unwrap();
         let added = receive();
@@ -209,7 +213,9 @@ impl Fixture {
             .submit(Request::EditArrangementSection {
                 project_generation: 0,
                 revision: self.revision,
-                command: Command::DuplicateArrangementSection(self.section),
+                command: Command::from(hex_project::SectionCommand::DuplicateArrangementSection(
+                    self.section,
+                )),
             })
             .unwrap();
         self.service
@@ -225,9 +231,11 @@ impl Fixture {
             })
             .unwrap();
         self.service
-            .submit(Request::Edit(Command::AddScene {
-                name: "later".into(),
-            }))
+            .submit(Request::Edit(Command::from(
+                hex_project::ClipCommand::AddScene {
+                    name: "later".into(),
+                },
+            )))
             .unwrap();
     }
 }
@@ -275,7 +283,9 @@ fn late_fence_answer_completes_or_refuses_before_later_mutations() {
         .submit(Request::EditArrangementSection {
             project_generation: 0,
             revision: fixture.revision,
-            command: Command::DuplicateArrangementSection(fixture.section),
+            command: Command::from(hex_project::SectionCommand::DuplicateArrangementSection(
+                fixture.section,
+            )),
         })
         .unwrap();
     let edit = fixture.receive();
@@ -294,9 +304,11 @@ fn late_fence_answer_completes_or_refuses_before_later_mutations() {
     assert_eq!(fixture.begun.load(Ordering::Acquire), 1, "begun once");
     fixture
         .service
-        .submit(Request::Edit(Command::AddScene {
-            name: "later".into(),
-        }))
+        .submit(Request::Edit(Command::from(
+            hex_project::ClipCommand::AddScene {
+                name: "later".into(),
+            },
+        )))
         .unwrap();
     let later = fixture.receive();
     assert!(later.error.is_none(), "{:?}", later.error);
@@ -333,7 +345,9 @@ fn parked_wait_is_reported_apart_from_the_dispatched_section_phases() {
         .submit(Request::EditArrangementSection {
             project_generation: 0,
             revision: fixture.revision,
-            command: Command::DuplicateArrangementSection(fixture.section),
+            command: Command::from(hex_project::SectionCommand::DuplicateArrangementSection(
+                fixture.section,
+            )),
         })
         .unwrap();
     let edit = fixture.receive();
@@ -395,12 +409,12 @@ fn parked_wait_is_reported_apart_from_the_dispatched_section_phases() {
         .submit(Request::EditArrangementSection {
             project_generation: 0,
             revision: edit.state.revision,
-            command: Command::AddArrangementSection {
+            command: Command::from(hex_project::SectionCommand::AddArrangementSection {
                 name: "marker".into(),
                 color: hex_project::ElementColor::Rose,
                 start: hex_project::BeatTime::from_quarters(8).unwrap(),
                 end: hex_project::BeatTime::from_quarters(12).unwrap(),
-            },
+            }),
         })
         .unwrap();
     let marker = fixture.receive();
@@ -425,12 +439,12 @@ fn parked_wait_is_reported_apart_from_the_dispatched_section_phases() {
         .submit(Request::EditArrangementSection {
             project_generation: 0,
             revision: marker.state.revision,
-            command: Command::AddArrangementSection {
+            command: Command::from(hex_project::SectionCommand::AddArrangementSection {
                 name: "invalid".into(),
                 color: hex_project::ElementColor::Rose,
                 start: hex_project::BeatTime::ZERO,
                 end: hex_project::BeatTime::ZERO,
-            },
+            }),
         })
         .unwrap();
     let refused = fixture.receive();
@@ -465,9 +479,11 @@ fn solo_and_mute_report_their_own_resident_transition_phases() {
         .unwrap();
     fixture
         .service
-        .submit(Request::Edit(Command::AddTrack {
-            name: "switch target".into(),
-        }))
+        .submit(Request::Edit(Command::from(
+            hex_project::TrackCommand::AddTrack {
+                name: "switch target".into(),
+            },
+        )))
         .unwrap();
     let added = fixture.receive();
     assert!(added.error.is_none());
@@ -476,13 +492,16 @@ fn solo_and_mute_report_their_own_resident_transition_phases() {
     assert!(!details.contains("track_switch_prepare_us="));
     for (command, operation) in [
         (
-            Command::ToggleSolo {
+            Command::from(hex_project::TrackCommand::ToggleSolo {
                 track,
                 exclusive: true,
-            },
+            }),
             "toggle_solo",
         ),
-        (Command::ToggleMute(track), "toggle_mute"),
+        (
+            Command::from(hex_project::TrackCommand::ToggleMute(track)),
+            "toggle_mute",
+        ),
     ] {
         fixture.service.submit(Request::Edit(command)).unwrap();
         let event = fixture.receive();
@@ -613,9 +632,11 @@ fn pending_stopped_restore_refuses_gesture_begin_and_finishes_cleanly() {
     let initial = receive();
     assert!(initial.error.is_none(), "{:?}", initial.error);
     service
-        .submit(Request::Edit(Command::AddTrack {
-            name: "track".into(),
-        }))
+        .submit(Request::Edit(Command::from(
+            hex_project::TrackCommand::AddTrack {
+                name: "track".into(),
+            },
+        )))
         .unwrap();
     let added = receive();
     assert!(added.error.is_none(), "{:?}", added.error);
@@ -709,9 +730,11 @@ fn cancelled_pending_stopped_restore_reports_cancellation_without_error() {
     // An intervening canonical edit changes the revision and cancels the
     // pending stopped restore without emitting a restore publication.
     service
-        .submit(Request::Edit(Command::AddTrack {
-            name: "extra".into(),
-        }))
+        .submit(Request::Edit(Command::from(
+            hex_project::TrackCommand::AddTrack {
+                name: "extra".into(),
+            },
+        )))
         .unwrap();
     let edited = receive();
     assert!(edited.error.is_none(), "{:?}", edited.error);

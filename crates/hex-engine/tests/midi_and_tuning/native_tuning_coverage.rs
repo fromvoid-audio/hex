@@ -112,9 +112,9 @@ fn expected_hz(key: u8, cents: &[f32; MAX_DEGREES], count: usize, period: f32) -
 fn project(kind: DeviceTypeId, pitch: u8, tuning: ProjectTuning) -> (Project, ClipId) {
     let mut editor = Editor::new(Project::new(RATE).unwrap(), 32).unwrap();
     let Created::Track(track) = editor
-        .execute(Command::AddTrack {
+        .execute(Command::from(hex_project::TrackCommand::AddTrack {
             name: "tuning oracle".into(),
-        })
+        }))
         .unwrap()
     else {
         panic!("track")
@@ -128,48 +128,58 @@ fn project(kind: DeviceTypeId, pitch: u8, tuning: ProjectTuning) -> (Project, Cl
         .instrument()
         .is_some()
     {
-        editor.execute(Command::RemoveInstrument { track }).unwrap();
+        editor
+            .execute(Command::from(
+                hex_project::DeviceCommand::RemoveInstrument { track },
+            ))
+            .unwrap();
     }
     editor
-        .execute(Command::InsertInstrument {
-            track,
-            state: tone_state(kind),
-        })
+        .execute(Command::from(
+            hex_project::DeviceCommand::InsertInstrument {
+                track,
+                state: tone_state(kind),
+            },
+        ))
         .unwrap();
-    editor.execute(Command::SetTuning(tuning)).unwrap();
+    editor
+        .execute(Command::from(hex_project::TrackCommand::SetTuning(tuning)))
+        .unwrap();
     let Created::Clip(clip) = editor
-        .execute(Command::PlaceMidiClip {
+        .execute(Command::from(hex_project::MidiCommand::PlaceMidiClip {
             track,
             start: BeatTime::ZERO,
             length: BeatTime::ONE,
-        })
+        }))
         .unwrap()
     else {
         panic!("clip")
     };
     editor
-        .execute(Command::AddMidiNote {
+        .execute(Command::from(hex_project::MidiCommand::AddMidiNote {
             clip,
             start: BeatTime::ZERO,
             duration: BeatTime::ONE,
             pitch,
             channel: 0,
             velocity: 127,
-        })
+        }))
         .unwrap();
     let Created::Scene(scene) = editor
-        .execute(Command::AddScene {
+        .execute(Command::from(hex_project::ClipCommand::AddScene {
             name: "tuning oracle".into(),
-        })
+        }))
         .unwrap()
     else {
         panic!("scene")
     };
     let Created::SessionClip(session) = editor
-        .execute(Command::CopyArrangementMidiToSession {
-            source: clip,
-            scene,
-        })
+        .execute(Command::from(
+            hex_project::ClipCommand::CopyArrangementMidiToSession {
+                source: clip,
+                scene,
+            },
+        ))
         .unwrap()
     else {
         panic!("session")
@@ -289,7 +299,9 @@ fn with_state(project: Project, state: NativeDeviceState) -> Project {
     let device = project.tracks()[0].instrument().unwrap().id();
     let mut editor = Editor::new(project, 8).unwrap();
     editor
-        .execute(Command::ReplaceDeviceState { device, state })
+        .execute(Command::from(
+            hex_project::DeviceCommand::ReplaceDeviceState { device, state },
+        ))
         .unwrap();
     editor.project().clone()
 }
@@ -458,7 +470,9 @@ fn native_tuning_held_and_released_live_voices_retarget_unequal_maps_without_res
             // Snapshot reconstruction is an Open/fresh source, not continuation.
             let mut editor = Editor::new(project.clone(), 8).unwrap();
             editor
-                .execute(Command::SetTuning(unequal_tuning(false).0))
+                .execute(Command::from(hex_project::TrackCommand::SetTuning(
+                    unequal_tuning(false).0,
+                )))
                 .unwrap();
             let target = editor.project().clone();
             let first = prepare(&project, None);
@@ -562,10 +576,10 @@ fn native_tuning_fresh_or_ordinary_edit_sources_cannot_rebind_a_keyboard_family(
         );
         let mut editor = Editor::new(target, 8).unwrap();
         editor
-            .execute(Command::RenameTrack {
+            .execute(Command::from(hex_project::TrackCommand::RenameTrack {
                 track,
                 name: "ordinary edit".into(),
-            })
+            }))
             .unwrap();
         assert!(
             PreparedRevision::prepare_tuning_from(
@@ -608,7 +622,9 @@ fn native_tuning_oscillator_ratio_multiplies_the_effective_pitch_in_both_hosts()
             .unwrap();
         let mut editor = Editor::new(project, 8).unwrap();
         editor
-            .execute(Command::ReplaceDeviceState { device, state })
+            .execute(Command::from(
+                hex_project::DeviceCommand::ReplaceDeviceState { device, state },
+            ))
             .unwrap();
         let revision = prepare(editor.project(), None);
         for session in [false, true] {
@@ -628,11 +644,11 @@ fn native_tuning_seek_and_repeated_arrangement_loops_keep_current_non_octave_pit
         let (project, _) = project(kind, 69, tuning);
         let mut editor = Editor::new(project, 8).unwrap();
         editor
-            .execute(Command::SetLoopRegion {
+            .execute(Command::from(hex_project::TrackCommand::SetLoopRegion {
                 start: 0,
                 end: 24_000,
                 enabled: true,
-            })
+            }))
             .unwrap();
         let revision = prepare(editor.project(), None);
         // Mutable native voices require the real control-prepared seek path;

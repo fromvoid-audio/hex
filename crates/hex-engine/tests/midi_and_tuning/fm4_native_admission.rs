@@ -14,12 +14,14 @@ fn beat(quarters: u64) -> BeatTime {
 fn fixture() -> (Project, hex_project::ClipId, hex_project::TrackId) {
     let mut editor = Editor::new(Project::new(RATE).expect("project"), 16).expect("editor");
     let Created::Track(track) = editor
-        .execute(Command::InsertTrackWithDevice {
-            name: "fm4 route".into(),
-            before_track: None,
-            slot: hex_project::TrackDeviceSlot::Instrument,
-            state: hex_project::default_instrument_state().expect("fixture instrument state"),
-        })
+        .execute(Command::from(
+            hex_project::TrackCommand::InsertTrackWithDevice {
+                name: "fm4 route".into(),
+                before_track: None,
+                slot: hex_project::TrackDeviceSlot::Instrument,
+                state: hex_project::default_instrument_state().expect("fixture instrument state"),
+            },
+        ))
         .expect("midi track")
     else {
         panic!("midi track result")
@@ -37,64 +39,68 @@ fn fixture() -> (Project, hex_project::ClipId, hex_project::TrackId) {
     )
     .expect("built-in FM4 state");
     editor
-        .execute(Command::ReplaceDeviceState {
-            device: instrument,
-            state: fm4_state,
-        })
+        .execute(Command::from(
+            hex_project::DeviceCommand::ReplaceDeviceState {
+                device: instrument,
+                state: fm4_state,
+            },
+        ))
         .expect("replace default sine with FM4");
 
     let Created::Clip(arrangement_clip) = editor
-        .execute(Command::PlaceMidiClip {
+        .execute(Command::from(hex_project::MidiCommand::PlaceMidiClip {
             track,
             start: BeatTime::ZERO,
             length: beat(8),
-        })
+        }))
         .expect("Arrangement clip")
     else {
         panic!("Arrangement clip result")
     };
     editor
-        .execute(Command::AddMidiNote {
+        .execute(Command::from(hex_project::MidiCommand::AddMidiNote {
             clip: arrangement_clip,
             start: BeatTime::ZERO,
             duration: beat(2),
             pitch: 69,
             channel: 0,
             velocity: 127,
-        })
+        }))
         .expect("Arrangement note");
 
     let Created::Scene(scene) = editor
-        .execute(Command::AddScene {
+        .execute(Command::from(hex_project::ClipCommand::AddScene {
             name: "fm4 scene".into(),
-        })
+        }))
         .expect("scene")
     else {
         panic!("scene result")
     };
     let Created::SessionClip(session_clip) = editor
-        .execute(Command::CreateSessionMidiClip {
-            track,
-            scene,
-            name: "fm4 session".into(),
-            source_length: beat(4),
-        })
+        .execute(Command::from(
+            hex_project::ClipCommand::CreateSessionMidiClip {
+                track,
+                scene,
+                name: "fm4 session".into(),
+                source_length: beat(4),
+            },
+        ))
         .expect("Session clip")
     else {
         panic!("Session clip result")
     };
     editor
-        .execute(Command::AddMidiNote {
+        .execute(Command::from(hex_project::MidiCommand::AddMidiNote {
             clip: session_clip,
             start: BeatTime::ZERO,
             duration: beat(2),
             pitch: 69,
             channel: 0,
             velocity: 127,
-        })
+        }))
         .expect("Session note");
     editor
-        .execute(Command::SetMidiClipSource {
+        .execute(Command::from(hex_project::MidiCommand::SetMidiClipSource {
             clip: arrangement_clip,
             source_length: beat(4),
             source_start: BeatTime::ZERO,
@@ -102,7 +108,7 @@ fn fixture() -> (Project, hex_project::ClipId, hex_project::TrackId) {
             loop_end: beat(4),
             looping: true,
             length: beat(8),
-        })
+        }))
         .expect("loop Arrangement source for a second FM4 onset");
     (editor.project().clone(), session_clip, track)
 }
@@ -294,7 +300,9 @@ fn ordinary_fm4_oscillator_edit_adopts_phase_continuous_target_law_in_both_hosts
         let device = device.id();
         let mut editor = Editor::new(project, 8).unwrap();
         editor
-            .execute(Command::ReplaceDeviceState { device, state })
+            .execute(Command::from(
+                hex_project::DeviceCommand::ReplaceDeviceState { device, state },
+            ))
             .unwrap();
         let next = Arc::new(
             PreparedRevision::prepare(
@@ -337,20 +345,20 @@ fn shortening_release_filters_retired_gain_ids_and_surviving_note_off_reaches_si
         let mut editor = Editor::new(project, 16).unwrap();
         let clip_gain = hex_project::ClipGain::new(-6000).unwrap();
         editor
-            .execute(Command::SetMidiClipGain {
+            .execute(Command::from(hex_project::MidiCommand::SetMidiClipGain {
                 clip,
                 gain: clip_gain,
-            })
+            }))
             .unwrap();
         editor
-            .execute(Command::AddMidiNote {
+            .execute(Command::from(hex_project::MidiCommand::AddMidiNote {
                 clip,
                 start: BeatTime::ZERO,
                 duration: BeatTime::from_raw((32_u64 << 32) / 24000),
                 pitch: 72,
                 channel: 0,
                 velocity: 127,
-            })
+            }))
             .unwrap();
         let table = Arc::new(SineTable::new());
         let first = Arc::new(
@@ -392,7 +400,9 @@ fn shortening_release_filters_retired_gain_ids_and_surviving_note_off_reaches_si
             .unwrap();
         let device = device.id();
         editor
-            .execute(Command::ReplaceDeviceState { device, state })
+            .execute(Command::from(
+                hex_project::DeviceCommand::ReplaceDeviceState { device, state },
+            ))
             .unwrap();
         let next = Arc::new(
             PreparedRevision::prepare(
@@ -435,24 +445,24 @@ fn unsupported_authored_fm4_pitch_is_refused_during_control_preparation() {
     let (project, _, track) = fixture();
     let mut editor = Editor::new(project, 8).unwrap();
     let Created::Clip(clip) = editor
-        .execute(Command::PlaceMidiClip {
+        .execute(Command::from(hex_project::MidiCommand::PlaceMidiClip {
             track,
             start: beat(8),
             length: beat(1),
-        })
+        }))
         .unwrap()
     else {
         panic!("clip fixture")
     };
     editor
-        .execute(Command::AddMidiNote {
+        .execute(Command::from(hex_project::MidiCommand::AddMidiNote {
             clip,
             start: BeatTime::ZERO,
             duration: beat(1),
             pitch: 127,
             channel: 0,
             velocity: 100,
-        })
+        }))
         .unwrap();
     assert!(
         PreparedRevision::prepare(
@@ -470,9 +480,9 @@ fn unsupported_authored_fm4_pitch_is_refused_during_control_preparation() {
 fn subtractive_registered_path_renders_seeks_roundtrips_history_and_snapshot() {
     let mut editor = Editor::new(Project::new(RATE).unwrap(), 16).unwrap();
     let Created::Track(track) = editor
-        .execute(Command::AddMidiTrack {
+        .execute(Command::from(hex_project::MidiCommand::AddMidiTrack {
             name: "subtractive".into(),
-        })
+        }))
         .unwrap()
     else {
         panic!("track")
@@ -484,7 +494,11 @@ fn subtractive_registered_path_renders_seeks_roundtrips_history_and_snapshot() {
         .instrument()
         .is_some()
     {
-        editor.execute(Command::RemoveInstrument { track }).unwrap();
+        editor
+            .execute(Command::from(
+                hex_project::DeviceCommand::RemoveInstrument { track },
+            ))
+            .unwrap();
     }
     let default_state = hex_engine::default_native_device_state_for_class(
         hex_engine::NativeDeviceClass::Instrument,
@@ -492,10 +506,12 @@ fn subtractive_registered_path_renders_seeks_roundtrips_history_and_snapshot() {
     )
     .unwrap();
     editor
-        .execute(Command::InsertInstrument {
-            track,
-            state: default_state.clone(),
-        })
+        .execute(Command::from(
+            hex_project::DeviceCommand::InsertInstrument {
+                track,
+                state: default_state.clone(),
+            },
+        ))
         .unwrap();
     let device = editor
         .project()
@@ -512,10 +528,12 @@ fn subtractive_registered_path_renders_seeks_roundtrips_history_and_snapshot() {
     )
     .unwrap();
     editor
-        .execute(Command::ReplaceDeviceState {
-            device,
-            state: darker.clone(),
-        })
+        .execute(Command::from(
+            hex_project::DeviceCommand::ReplaceDeviceState {
+                device,
+                state: darker.clone(),
+            },
+        ))
         .unwrap();
     // Snapshot round-trip and Undo/Redo preserve exact subtractive device state.
     let reopened = Project::from_snapshot(editor.project().snapshot()).unwrap();
@@ -529,24 +547,24 @@ fn subtractive_registered_path_renders_seeks_roundtrips_history_and_snapshot() {
     assert_eq!(editor.project().device(device).unwrap().state(), &darker);
 
     let Created::Clip(clip) = editor
-        .execute(Command::PlaceMidiClip {
+        .execute(Command::from(hex_project::MidiCommand::PlaceMidiClip {
             track,
             start: BeatTime::ZERO,
             length: beat(2),
-        })
+        }))
         .unwrap()
     else {
         panic!("clip")
     };
     editor
-        .execute(Command::AddMidiNote {
+        .execute(Command::from(hex_project::MidiCommand::AddMidiNote {
             clip,
             start: BeatTime::ZERO,
             duration: beat(1),
             pitch: 60,
             channel: 0,
             velocity: 110,
-        })
+        }))
         .unwrap();
 
     let table = Arc::new(SineTable::new());
@@ -593,10 +611,12 @@ fn subtractive_registered_path_renders_seeks_roundtrips_history_and_snapshot() {
     )
     .unwrap();
     editor
-        .execute(Command::ReplaceDeviceState {
-            device,
-            state: brighter,
-        })
+        .execute(Command::from(
+            hex_project::DeviceCommand::ReplaceDeviceState {
+                device,
+                state: brighter,
+            },
+        ))
         .unwrap();
     let second = Arc::new(
         PreparedRevision::prepare(

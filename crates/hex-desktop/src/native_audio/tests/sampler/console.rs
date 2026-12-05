@@ -109,32 +109,38 @@ fn sampler_console_actual_current_launch_stop_cancel_and_tuning_are_callback_all
         let mut h = Harness::resident_sampler(12);
         let (track, asset) = authored(&mut h, &files, true, tuned, false);
         let Some(Created::Scene(scene)) = h
-            .run(Request::Edit(Command::AddScene {
-                name: "scene".into(),
-            }))
+            .run(Request::Edit(Command::from(
+                hex_project::ClipCommand::AddScene {
+                    name: "scene".into(),
+                },
+            )))
             .created
         else {
             panic!("scene")
         };
         let Some(Created::SessionClip(clip)) = h
-            .run(Request::Edit(Command::CreateSessionMidiClip {
-                track,
-                scene,
-                name: "pattern".into(),
-                source_length: BeatTime::ONE,
-            }))
+            .run(Request::Edit(Command::from(
+                hex_project::ClipCommand::CreateSessionMidiClip {
+                    track,
+                    scene,
+                    name: "pattern".into(),
+                    source_length: BeatTime::ONE,
+                },
+            )))
             .created
         else {
             panic!("clip")
         };
-        h.run(Request::Edit(Command::AddMidiNote {
-            clip,
-            start: BeatTime::ZERO,
-            duration: BeatTime::ONE,
-            pitch: 60,
-            channel: 0,
-            velocity: 127,
-        }));
+        h.run(Request::Edit(Command::from(
+            hex_project::MidiCommand::AddMidiNote {
+                clip,
+                start: BeatTime::ZERO,
+                duration: BeatTime::ONE,
+                pitch: 60,
+                channel: 0,
+                velocity: 127,
+            },
+        )));
         let old = h.audio.as_ref().unwrap().control.output_identity().unwrap();
         h.run(Request::AssignSampler { track, asset });
         h.open_sampler(old);
@@ -260,31 +266,37 @@ fn sampler_console_held_quantized_cut_is_literal_partition_independent_and_callb
         let mut clips = Vec::new();
         for (name, pitch, quarters) in [("held", 60, 5), ("incoming", 72, 1)] {
             let Some(Created::Scene(scene)) = h
-                .run(Request::Edit(Command::AddScene { name: name.into() }))
+                .run(Request::Edit(Command::from(
+                    hex_project::ClipCommand::AddScene { name: name.into() },
+                )))
                 .created
             else {
                 panic!("scene")
             };
             let length = BeatTime::from_quarters(quarters).unwrap();
             let Some(Created::SessionClip(clip)) = h
-                .run(Request::Edit(Command::CreateSessionMidiClip {
-                    track,
-                    scene,
-                    name: name.into(),
-                    source_length: length,
-                }))
+                .run(Request::Edit(Command::from(
+                    hex_project::ClipCommand::CreateSessionMidiClip {
+                        track,
+                        scene,
+                        name: name.into(),
+                        source_length: length,
+                    },
+                )))
                 .created
             else {
                 panic!("clip")
             };
-            h.run(Request::Edit(Command::AddMidiNote {
-                clip,
-                start: BeatTime::ZERO,
-                duration: length,
-                pitch,
-                channel: 0,
-                velocity: 127,
-            }));
+            h.run(Request::Edit(Command::from(
+                hex_project::MidiCommand::AddMidiNote {
+                    clip,
+                    start: BeatTime::ZERO,
+                    duration: length,
+                    pitch,
+                    channel: 0,
+                    velocity: 127,
+                },
+            )));
             clips.push(clip);
         }
         let old = h.audio.as_ref().unwrap().control.output_identity().unwrap();

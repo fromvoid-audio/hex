@@ -833,9 +833,11 @@ fn clear_search_preserves_scope_focus_and_reserved_geometry(cx: &mut TestAppCont
         // This browser fixture begins with a projected UI snapshot. Establish
         // matching real worker state before comparing it across later ticks.
         editor.update(visual, |view, _| {
-            assert!(view.enqueue(Request::Edit(Command::AddTrack {
-                name: "target".into()
-            })))
+            assert!(view.enqueue(Request::Edit(Command::from(
+                hex_project::TrackCommand::AddTrack {
+                    name: "target".into()
+                }
+            ))))
         });
         super::super::super::clip_drag_ui_test::pump_move(&editor, visual);
         let before = editor.read_with(visual, |view, cx| {

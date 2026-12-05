@@ -559,38 +559,46 @@ mod tests {
                 let asset = editor.project().assets().next().unwrap().id();
                 for index in 1..count {
                     let hex_project::Created::Track(track) = editor
-                        .execute(hex_project::Command::InsertTrackWithDevice {
-                            name: format!("audio {index}"),
-                            before_track: None,
-                            slot: hex_project::TrackDeviceSlot::Instrument,
-                            state: hex_project::default_instrument_state()
-                                .expect("fixture instrument state"),
-                        })
+                        .execute(hex_project::Command::from(
+                            hex_project::TrackCommand::InsertTrackWithDevice {
+                                name: format!("audio {index}"),
+                                before_track: None,
+                                slot: hex_project::TrackDeviceSlot::Instrument,
+                                state: hex_project::default_instrument_state()
+                                    .expect("fixture instrument state"),
+                            },
+                        ))
                         .unwrap()
                     else {
                         panic!("track");
                     };
                     editor
-                        .execute(hex_project::Command::RemoveInstrument { track })
+                        .execute(hex_project::Command::from(
+                            hex_project::DeviceCommand::RemoveInstrument { track },
+                        ))
                         .unwrap();
                     editor
-                        .execute(hex_project::Command::PlaceClip {
-                            track,
-                            asset,
-                            start: 0,
-                            duration: 8,
-                            source_offset: 0,
-                            source_length: 8,
-                            looping: false,
-                        })
+                        .execute(hex_project::Command::from(
+                            hex_project::ClipCommand::PlaceClip {
+                                track,
+                                asset,
+                                start: 0,
+                                duration: 8,
+                                source_offset: 0,
+                                source_length: 8,
+                                looping: false,
+                            },
+                        ))
                         .unwrap();
                 }
             }
             if count > 0 {
                 let hex_project::Created::Scene(scene) = editor
-                    .execute(hex_project::Command::AddScene {
-                        name: "audio scene".into(),
-                    })
+                    .execute(hex_project::Command::from(
+                        hex_project::ClipCommand::AddScene {
+                            name: "audio scene".into(),
+                        },
+                    ))
                     .unwrap()
                 else {
                     panic!("scene");
@@ -604,14 +612,16 @@ mod tests {
                     .collect::<Vec<_>>();
                 for track in tracks {
                     editor
-                        .execute(hex_project::Command::CreateSessionAudioClip {
-                            track,
-                            scene,
-                            name: "audio cell".into(),
-                            asset,
-                            source_start: 0,
-                            source_end: 8,
-                        })
+                        .execute(hex_project::Command::from(
+                            hex_project::ClipCommand::CreateSessionAudioClip {
+                                track,
+                                scene,
+                                name: "audio cell".into(),
+                                asset,
+                                source_start: 0,
+                                source_end: 8,
+                            },
+                        ))
                         .unwrap();
                 }
             }
@@ -682,12 +692,15 @@ mod tests {
         let mut editor =
             hex_project::Editor::new(hex_project::Project::new(48000).unwrap(), 8).unwrap();
         editor
-            .execute(hex_project::Command::InsertTrackWithDevice {
-                name: "instrument".into(),
-                before_track: None,
-                slot: hex_project::TrackDeviceSlot::Instrument,
-                state: hex_project::default_instrument_state().expect("fixture instrument state"),
-            })
+            .execute(hex_project::Command::from(
+                hex_project::TrackCommand::InsertTrackWithDevice {
+                    name: "instrument".into(),
+                    before_track: None,
+                    slot: hex_project::TrackDeviceSlot::Instrument,
+                    state: hex_project::default_instrument_state()
+                        .expect("fixture instrument state"),
+                },
+            ))
             .unwrap();
         assert!(matches!(
             AudioCandidateReservationQuote::for_project(editor.project(), 0),

@@ -4,12 +4,14 @@ fn fixture(legacy: bool) -> (Service, Arc<ViewState>, TrackId, DeviceId) {
     let service = Service::new(48000, 16, 8000000).unwrap();
     let _ = receive_service_event(&service);
     service
-        .submit(Request::Edit(Command::InsertTrackWithDevice {
-            name: "eq source".into(),
-            before_track: None,
-            slot: hex_project::TrackDeviceSlot::Instrument,
-            state: hex_project::default_instrument_state().expect("fixture instrument state"),
-        }))
+        .submit(Request::Edit(Command::from(
+            hex_project::TrackCommand::InsertTrackWithDevice {
+                name: "eq source".into(),
+                before_track: None,
+                slot: hex_project::TrackDeviceSlot::Instrument,
+                state: hex_project::default_instrument_state().expect("fixture instrument state"),
+            },
+        )))
         .unwrap();
     let event = receive_service_event(&service);
     let Created::Track(track) = event.created.unwrap() else {
@@ -95,15 +97,17 @@ fn seed_existing_lane(
                 }],
             })
             .unwrap();
-        let request = Request::Edit(Command::ReplaceDeviceStateWithIdentityReservation {
-            automation: None,
-            device,
-            expected_state,
-            expected_variant,
-            state: state.encode().unwrap(),
-            expected_next_id: project.next_identity(),
-            reserved_ids: 0,
-        });
+        let request = Request::Edit(Command::from(
+            hex_project::DeviceCommand::ReplaceDeviceStateWithIdentityReservation {
+                automation: None,
+                device,
+                expected_state,
+                expected_variant,
+                state: state.encode().unwrap(),
+                expected_next_id: project.next_identity(),
+                reserved_ids: 0,
+            },
+        ));
         assert!(view.enqueue(request));
     });
     pump_until(editor, cx, |v| {
@@ -528,17 +532,21 @@ fn creation_history_and_round_trip(cx: &mut TestAppContext, owner: CreationOwner
     let (service, mut state, track, mut device) = fixture(false);
     if owner != CreationOwner::Track {
         service
-            .submit(Request::Edit(Command::AddReturnTrack {
-                name: "return sentinel".into(),
-            }))
+            .submit(Request::Edit(Command::from(
+                hex_project::TrackCommand::AddReturnTrack {
+                    name: "return sentinel".into(),
+                },
+            )))
             .unwrap();
         state = receive_service_event(&service).state;
         service
-            .submit(Request::Edit(Command::InsertReturnDevice {
-                return_track: state.project.return_tracks()[0].id(),
-                before: None,
-                state: EqState::default().encode().unwrap(),
-            }))
+            .submit(Request::Edit(Command::from(
+                hex_project::DeviceCommand::InsertReturnDevice {
+                    return_track: state.project.return_tracks()[0].id(),
+                    before: None,
+                    state: EqState::default().encode().unwrap(),
+                },
+            )))
             .unwrap();
         state = receive_service_event(&service).state;
     }
@@ -899,9 +907,11 @@ fn eq_creation_outside_release_clamps_and_allocator_or_project_change_cancels(
     // The EQ source is unchanged, but another identity reservation invalidates
     // the provisional ID. It must never be rebased onto a replacement ID.
     editor.update(cx, |v, _| {
-        assert!(v.enqueue(Request::Edit(Command::AddTrack {
-            name: "concurrent track".into(),
-        })))
+        assert!(v.enqueue(Request::Edit(Command::from(
+            hex_project::TrackCommand::AddTrack {
+                name: "concurrent track".into(),
+            }
+        ))))
     });
     pump_until(&editor, cx, |v| {
         settled(v) && v.state.as_ref().unwrap().project.tracks().len() == 2
@@ -1380,7 +1390,9 @@ fn eq_notch_hint_retires_for_real_pending_work_and_invalid_numeric_draft(cx: &mu
             .unwrap()
             .name()
             .to_owned();
-        assert!(v.enqueue(Request::Edit(Command::RenameTrack { track, name })));
+        assert!(v.enqueue(Request::Edit(Command::from(
+            hex_project::TrackCommand::RenameTrack { track, name }
+        ))));
         assert_eq!(v.worker_requests_pending, 1);
         cx.notify();
     });

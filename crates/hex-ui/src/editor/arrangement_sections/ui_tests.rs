@@ -50,9 +50,11 @@ pub(in crate::editor) fn fixture(
     let service = Service::new(48_000, 32, 8_000_000).unwrap();
     next(&service);
     service
-        .submit(Request::Edit(Command::AddTrack {
-            name: "track".into(),
-        }))
+        .submit(Request::Edit(Command::from(
+            hex_project::TrackCommand::AddTrack {
+                name: "track".into(),
+            },
+        )))
         .unwrap();
     let mut state = next(&service).state;
     let track = state.project.tracks()[0].id();
@@ -65,12 +67,12 @@ pub(in crate::editor) fn fixture(
             .submit(Request::EditArrangementSection {
                 project_generation: 0,
                 revision: state.revision,
-                command: Command::AddArrangementSection {
+                command: Command::from(hex_project::SectionCommand::AddArrangementSection {
                     name: name.into(),
                     color,
                     start: BeatTime::from_quarters(start).unwrap(),
                     end: BeatTime::from_quarters(end).unwrap(),
-                },
+                }),
             })
             .unwrap();
         let event = next(&service);
@@ -82,11 +84,13 @@ pub(in crate::editor) fn fixture(
         state = event.state;
     }
     service
-        .submit(Request::Edit(Command::PlaceMidiClip {
-            track,
-            start: BeatTime::ZERO,
-            length: BeatTime::from_quarters(16).unwrap(),
-        }))
+        .submit(Request::Edit(Command::from(
+            hex_project::MidiCommand::PlaceMidiClip {
+                track,
+                start: BeatTime::ZERO,
+                length: BeatTime::from_quarters(16).unwrap(),
+            },
+        )))
         .unwrap();
     let state = next(&service).state;
     let (handle, editor) = section_test_window(cx, service, state);
@@ -166,11 +170,11 @@ fn touching_fixture(
             .submit(Request::EditArrangementSection {
                 project_generation: v.project_generation,
                 revision: v.state.as_ref().unwrap().revision,
-                command: Command::SetArrangementSectionRange {
+                command: Command::from(hex_project::SectionCommand::SetArrangementSectionRange {
                     section: ids[1],
                     start: BeatTime::from_quarters(4).unwrap(),
                     end: BeatTime::from_quarters(8).unwrap(),
-                },
+                }),
             })
             .unwrap();
         let event = next(&v.service);
@@ -204,16 +208,20 @@ fn newer_selection_rejects_ahead_section_copy(cx: &mut TestAppContext, pointer_f
     editor.update(&mut visual, |view, _| {
         view.select_section_metadata(Some(ids[0]));
         let first = if pointer_first {
-            Command::DuplicateArrangementSectionAt {
+            Command::from(hex_project::SectionCommand::DuplicateArrangementSectionAt {
                 section: ids[0],
                 target: ids[0],
                 after: true,
-            }
+            })
         } else {
-            Command::DuplicateArrangementSection(ids[0])
+            Command::from(hex_project::SectionCommand::DuplicateArrangementSection(
+                ids[0],
+            ))
         };
         view.section_metadata(first);
-        view.section_metadata(Command::DuplicateArrangementSection(ids[0]));
+        view.section_metadata(Command::from(
+            hex_project::SectionCommand::DuplicateArrangementSection(ids[0]),
+        ));
     });
     let deadline = crate::test_wait::hang_deadline();
     let first = loop {
@@ -269,23 +277,25 @@ fn held_recovery_allows_queued_duplicate(cx: &mut TestAppContext, copy_kind: u8)
     let environment = super::super::test_environment::Environment::new().unwrap();
     let recovery = environment.root().join("held-section.hex-journal");
     let mut commands = vec![
-        Command::AddTrack {
+        Command::from(hex_project::TrackCommand::AddTrack {
             name: "track".into(),
-        },
-        Command::AddArrangementSection {
+        }),
+        Command::from(hex_project::SectionCommand::AddArrangementSection {
             name: "section".into(),
             color: ElementColor::Blue,
             start: BeatTime::from_quarters(8).unwrap(),
             end: BeatTime::from_quarters(12).unwrap(),
-        },
+        }),
     ];
     if copy_kind == 3 {
-        commands.push(Command::AddArrangementSection {
-            name: "target".into(),
-            color: ElementColor::Blue,
-            start: BeatTime::from_quarters(12).unwrap(),
-            end: BeatTime::from_quarters(16).unwrap(),
-        });
+        commands.push(Command::from(
+            hex_project::SectionCommand::AddArrangementSection {
+                name: "target".into(),
+                color: ElementColor::Blue,
+                start: BeatTime::from_quarters(12).unwrap(),
+                end: BeatTime::from_quarters(16).unwrap(),
+            },
+        ));
     }
     let mut fixture = super::super::worker_ui_fixture::open_with_section_and_recovery(
         cx,
@@ -305,30 +315,34 @@ fn held_recovery_allows_queued_duplicate(cx: &mut TestAppContext, copy_kind: u8)
         let expected = view.playback_start_frame();
         let revision = view.state.as_ref().unwrap().revision;
         let first = if copy_kind == 1 {
-            Command::DuplicateArrangementSectionAt {
+            Command::from(hex_project::SectionCommand::DuplicateArrangementSectionAt {
                 section,
                 target: section,
                 after: true,
-            }
+            })
         } else if copy_kind == 2 {
-            Command::AppendArrangementSectionCopy {
+            Command::from(hex_project::SectionCommand::AppendArrangementSectionCopy {
                 section,
                 start: BeatTime::from_quarters(16).unwrap(),
                 gap_name: "gap".into(),
                 gap_color: ElementColor::Blue,
-            }
+            })
         } else if copy_kind == 3 {
             let target = view.state.as_ref().unwrap().project.arrangement_sections()[1].id();
-            Command::ReplaceArrangementSection {
+            Command::from(hex_project::SectionCommand::ReplaceArrangementSection {
                 source: section,
                 target,
                 copy: true,
-            }
+            })
         } else {
-            Command::DuplicateArrangementSection(section)
+            Command::from(hex_project::SectionCommand::DuplicateArrangementSection(
+                section,
+            ))
         };
         view.section_metadata(first);
-        view.section_metadata(Command::DuplicateArrangementSection(section));
+        view.section_metadata(Command::from(
+            hex_project::SectionCommand::DuplicateArrangementSection(section),
+        ));
         (revision, expected)
     });
     let deadline = Instant::now() + Duration::from_secs(8);
@@ -573,23 +587,25 @@ fn pointer_section_copy_plays_from_the_selected_copy(cx: &mut TestAppContext, co
     let environment = super::super::test_environment::Environment::new().unwrap();
     let recovery = environment.root().join("held-pointer-section.hex-journal");
     let mut commands = vec![
-        Command::AddTrack {
+        Command::from(hex_project::TrackCommand::AddTrack {
             name: "track".into(),
-        },
-        Command::AddArrangementSection {
+        }),
+        Command::from(hex_project::SectionCommand::AddArrangementSection {
             name: "section".into(),
             color: ElementColor::Blue,
             start: BeatTime::from_quarters(8).unwrap(),
             end: BeatTime::from_quarters(12).unwrap(),
-        },
+        }),
     ];
     if copy_kind == 2 {
-        commands.push(Command::AddArrangementSection {
-            name: "target".into(),
-            color: ElementColor::Blue,
-            start: BeatTime::from_quarters(12).unwrap(),
-            end: BeatTime::from_quarters(16).unwrap(),
-        });
+        commands.push(Command::from(
+            hex_project::SectionCommand::AddArrangementSection {
+                name: "target".into(),
+                color: ElementColor::Blue,
+                start: BeatTime::from_quarters(12).unwrap(),
+                end: BeatTime::from_quarters(16).unwrap(),
+            },
+        ));
     }
     let mut fixture = super::super::worker_ui_fixture::open_with_section_and_recovery(
         cx,
@@ -608,25 +624,25 @@ fn pointer_section_copy_plays_from_the_selected_copy(cx: &mut TestAppContext, co
         view.interaction.play_start_at_beginning = false;
         let revision = view.state.as_ref().unwrap().revision;
         let command = if copy_kind == 1 {
-            Command::AppendArrangementSectionCopy {
+            Command::from(hex_project::SectionCommand::AppendArrangementSectionCopy {
                 section,
                 start: BeatTime::from_quarters(16).unwrap(),
                 gap_name: "gap".into(),
                 gap_color: ElementColor::Blue,
-            }
+            })
         } else if copy_kind == 2 {
             let target = view.state.as_ref().unwrap().project.arrangement_sections()[1].id();
-            Command::ReplaceArrangementSection {
+            Command::from(hex_project::SectionCommand::ReplaceArrangementSection {
                 source: section,
                 target,
                 copy: true,
-            }
+            })
         } else {
-            Command::DuplicateArrangementSectionAt {
+            Command::from(hex_project::SectionCommand::DuplicateArrangementSectionAt {
                 section,
                 target: section,
                 after: true,
-            }
+            })
         };
         view.section_metadata(command);
         revision
@@ -840,11 +856,13 @@ fn section_hit_uses_the_rendered_frame_at_a_fractional_seam(cx: &mut TestAppCont
                 .submit(Request::EditArrangementSection {
                     project_generation: view.project_generation,
                     revision: view.state.as_ref().unwrap().revision,
-                    command: Command::SetArrangementSectionRange {
-                        section,
-                        start,
-                        end,
-                    },
+                    command: Command::from(
+                        hex_project::SectionCommand::SetArrangementSectionRange {
+                            section,
+                            start,
+                            end,
+                        },
+                    ),
                 })
                 .unwrap();
             let event = next(&view.service);
@@ -893,7 +911,9 @@ fn launch_action_geometry_matches_raw_exclusion_without_enlarging_tiny_sections(
             editor.update(cx, |view, cx| {
                 let track = view.state.as_ref().unwrap().project.tracks()[0].id();
                 view.service
-                    .submit(Request::Edit(Command::RemoveTrack(track)))
+                    .submit(Request::Edit(Command::from(
+                        hex_project::TrackCommand::RemoveTrack(track),
+                    )))
                     .unwrap();
                 let event = next(&view.service);
                 assert!(event.error.is_none());
@@ -980,12 +1000,12 @@ fn launch_action_geometry_matches_raw_exclusion_without_enlarging_tiny_sections(
                 .submit(Request::EditArrangementSection {
                     project_generation: view.project_generation,
                     revision: view.state.as_ref().unwrap().revision,
-                    command: Command::AddArrangementSection {
+                    command: Command::from(hex_project::SectionCommand::AddArrangementSection {
                         name: "tiny".into(),
                         color: ElementColor::Red,
                         start,
                         end: BeatTime::from_raw(start.raw() + 1),
-                    },
+                    }),
                 })
                 .unwrap();
             let event = next(&view.service);
@@ -1010,7 +1030,9 @@ fn launch_action_geometry_matches_raw_exclusion_without_enlarging_tiny_sections(
                 .submit(Request::EditArrangementSection {
                     project_generation: view.project_generation,
                     revision: view.state.as_ref().unwrap().revision,
-                    command: Command::RemoveArrangementSection(ids[1]),
+                    command: Command::from(hex_project::SectionCommand::RemoveArrangementSection(
+                        ids[1],
+                    )),
                 })
                 .unwrap();
             let event = next(&view.service);
@@ -1051,11 +1073,13 @@ fn section_autoplay_click_dispatches_stateless_loop_and_toggle_off_cancels(
     let region = hex_project::LoopRegion::new(0, 96_000, true).unwrap();
     editor.update(cx, |view, _| {
         view.service
-            .submit(Request::Edit(Command::SetLoopRegion {
-                start: region.start(),
-                end: region.end(),
-                enabled: true,
-            }))
+            .submit(Request::Edit(Command::from(
+                hex_project::TrackCommand::SetLoopRegion {
+                    start: region.start(),
+                    end: region.end(),
+                    enabled: true,
+                },
+            )))
             .unwrap();
         let event = next(&view.service);
         assert!(event.error.is_none());
@@ -1255,9 +1279,11 @@ fn section_lower_body_paints_all_tracks_without_section_edit_even_when_focused(
     for focused in [false, true] {
         let (handle, editor, ids) = fixture(cx);
         editor.update(cx, |view, cx| {
-            assert!(view.enqueue(Request::Edit(Command::AddTrack {
-                name: "hidden empty track".into()
-            })));
+            assert!(view.enqueue(Request::Edit(Command::from(
+                hex_project::TrackCommand::AddTrack {
+                    name: "hidden empty track".into()
+                }
+            ))));
             let event = next(&view.service);
             assert!(event.error.is_none());
             view.receive(event);

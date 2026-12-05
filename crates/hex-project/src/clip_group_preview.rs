@@ -309,17 +309,19 @@ mod tests {
     fn capture_validates_selection_anchor_and_tracks_source_invalidation() {
         let mut editor = Editor::new(Project::new(48_000).unwrap(), 8).unwrap();
         let Created::Track(track) = editor
-            .execute(Command::AddTrack { name: "m".into() })
+            .execute(Command::from(crate::TrackCommand::AddTrack {
+                name: "m".into(),
+            }))
             .unwrap()
         else {
             panic!("track")
         };
         let Created::Clip(clip) = editor
-            .execute(Command::PlaceMidiClip {
+            .execute(Command::from(crate::MidiCommand::PlaceMidiClip {
                 track,
                 start: BeatTime::ZERO,
                 length: BeatTime::from_quarters(4).unwrap(),
-            })
+            }))
             .unwrap()
         else {
             panic!("clip")

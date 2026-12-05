@@ -207,7 +207,9 @@ fn saturator_parameter_revision_retargets_live_track_and_return_processors() {
             )
             .expect("patched state");
         editor
-            .execute(Command::ReplaceDeviceState { device, state })
+            .execute(Command::from(
+                hex_project::DeviceCommand::ReplaceDeviceState { device, state },
+            ))
             .expect("replace device state");
     }
     let persisted_snapshot = editor.project().snapshot();

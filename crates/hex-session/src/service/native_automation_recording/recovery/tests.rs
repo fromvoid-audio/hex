@@ -124,21 +124,23 @@ fn recovery_refuses_wrong_stamp_class_target_and_source_without_mutating_file_or
     }
     session
         .editor
-        .execute(Command::ReplaceDeviceState {
-            device: target.device,
-            state: hex_plugin_state::encode(hex_plugin_state::State {
-                identity: hex_plugin_state::Identity {
-                    class: hex_plugin_state::ClassId::new([8; 16]).unwrap(),
-                    binary: hex_plugin_state::BinaryIdentity {
-                        executable_sha256: [6; 32],
-                        info_sha256: [7; 32],
+        .execute(Command::from(
+            hex_project::DeviceCommand::ReplaceDeviceState {
+                device: target.device,
+                state: hex_plugin_state::encode(hex_plugin_state::State {
+                    identity: hex_plugin_state::Identity {
+                        class: hex_plugin_state::ClassId::new([8; 16]).unwrap(),
+                        binary: hex_plugin_state::BinaryIdentity {
+                            executable_sha256: [6; 32],
+                            info_sha256: [7; 32],
+                        },
                     },
-                },
-                component: Some(&[42; 12]),
-                controller: Some(&[]),
-            })
-            .unwrap(),
-        })
+                    component: Some(&[42; 12]),
+                    controller: Some(&[]),
+                })
+                .unwrap(),
+            },
+        ))
         .unwrap();
     let changed = session.project().clone();
     assert!(recover(&session, scope, &path).is_err());

@@ -21,20 +21,24 @@ fn delete_mixed_clips(cx: &mut TestAppContext, key: &str) {
         let (_files, handle, editor, audio) = fixture(cx);
         let mut visual = VisualTestContext::from_window(handle, cx);
         editor.update(&mut visual, |v, _| {
-            assert!(v.enqueue(Request::Edit(Command::AddMidiTrack {
-                name: "notes".into()
-            })))
+            assert!(v.enqueue(Request::Edit(Command::from(
+                hex_project::MidiCommand::AddMidiTrack {
+                    name: "notes".into()
+                }
+            ))))
         });
         pump(&editor, &mut visual);
         let track = editor.read_with(&visual, |v, _| {
             v.state.as_ref().unwrap().project.tracks()[1].id()
         });
         editor.update(&mut visual, |v, _| {
-            assert!(v.enqueue(Request::Edit(Command::PlaceMidiClip {
-                track,
-                start: BeatTime::ONE,
-                length: BeatTime::ONE
-            })))
+            assert!(v.enqueue(Request::Edit(Command::from(
+                hex_project::MidiCommand::PlaceMidiClip {
+                    track,
+                    start: BeatTime::ONE,
+                    length: BeatTime::ONE
+                }
+            ))))
         });
         pump(&editor, &mut visual);
         let midi = editor.read_with(&visual, |v, _| {
@@ -48,14 +52,16 @@ fn delete_mixed_clips(cx: &mut TestAppContext, key: &str) {
                 .id()
         });
         editor.update(&mut visual, |v, _| {
-            assert!(v.enqueue(Request::Edit(Command::AddMidiNote {
-                clip: midi,
-                start: BeatTime::ZERO,
-                duration: BeatTime::from_raw(1 << 31),
-                pitch: 61,
-                channel: 2,
-                velocity: 91
-            })))
+            assert!(v.enqueue(Request::Edit(Command::from(
+                hex_project::MidiCommand::AddMidiNote {
+                    clip: midi,
+                    start: BeatTime::ZERO,
+                    duration: BeatTime::from_raw(1 << 31),
+                    pitch: 61,
+                    channel: 2,
+                    velocity: 91
+                }
+            ))))
         });
         pump(&editor, &mut visual);
         click(&mut visual, audio[0], false);

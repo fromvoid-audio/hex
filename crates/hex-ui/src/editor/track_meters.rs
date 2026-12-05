@@ -531,7 +531,9 @@ mod tests {
         );
         let mut editor = Editor::new(Project::new(48_000).unwrap(), 8).unwrap();
         let Created::Track(track) = editor
-            .execute(Command::AddTrack { name: "t".into() })
+            .execute(Command::from(hex_project::TrackCommand::AddTrack {
+                name: "t".into(),
+            }))
             .unwrap()
         else {
             panic!("track")
@@ -561,17 +563,17 @@ mod tests {
     fn revision_handoffs_decay_accepted_levels_without_crossing_projects() {
         let mut editor = Editor::new(Project::new(48_000).unwrap(), 8).unwrap();
         let Created::Track(track) = editor
-            .execute(Command::AddTrack {
+            .execute(Command::from(hex_project::TrackCommand::AddTrack {
                 name: "track".into(),
-            })
+            }))
             .unwrap()
         else {
             panic!("track fixture");
         };
         let Created::ReturnTrack(bus) = editor
-            .execute(Command::AddReturnTrack {
+            .execute(Command::from(hex_project::TrackCommand::AddReturnTrack {
                 name: "return".into(),
-            })
+            }))
             .unwrap()
         else {
             panic!("return fixture");
@@ -615,9 +617,9 @@ mod tests {
 
         let mut model = Editor::new(Project::new(48_000).unwrap(), 8).unwrap();
         let Created::Track(track) = model
-            .execute(Command::AddTrack {
+            .execute(Command::from(hex_project::TrackCommand::AddTrack {
                 name: "track".into(),
-            })
+            }))
             .unwrap()
         else {
             panic!("track fixture");
@@ -667,13 +669,15 @@ mod tests {
         let mut model = Editor::new(Project::new(48_000).unwrap(), 8).unwrap();
         for name in ["a", "b"] {
             model
-                .execute(Command::AddTrack { name: name.into() })
+                .execute(Command::from(hex_project::TrackCommand::AddTrack {
+                    name: name.into(),
+                }))
                 .unwrap();
         }
         let Created::ReturnTrack(bus) = model
-            .execute(Command::AddReturnTrack {
+            .execute(Command::from(hex_project::TrackCommand::AddReturnTrack {
                 name: "return".into(),
-            })
+            }))
             .unwrap()
         else {
             panic!("return fixture")

@@ -36,50 +36,56 @@ fn prepared(workload: Workload) -> Result<Arc<PreparedRevision>, Box<dyn Error>>
     let mut editor = Editor::new(fixture.project, 8)?;
     let limiter = hex_devices::limiter::DEFINITION.default_state()?;
     if matches!(workload, Workload::Return) {
-        let Created::ReturnTrack(bus) = editor.execute(Command::AddReturnTrack {
-            name: "profile return".into(),
-        })?
+        let Created::ReturnTrack(bus) =
+            editor.execute(Command::from(hex_project::TrackCommand::AddReturnTrack {
+                name: "profile return".into(),
+            }))?
         else {
             return Err("expected return track".into());
         };
-        editor.execute(Command::InsertReturnDevice {
-            return_track: bus,
-            before: None,
-            state: limiter,
-        })?;
+        editor.execute(Command::from(
+            hex_project::DeviceCommand::InsertReturnDevice {
+                return_track: bus,
+                before: None,
+                state: limiter,
+            },
+        ))?;
         for track in &fixture.tracks {
-            editor.execute(Command::SetReturnSend {
+            editor.execute(Command::from(hex_project::TrackCommand::SetReturnSend {
                 track: *track,
                 return_track: bus,
                 gain: 0.125,
-            })?;
+            }))?;
         }
     } else {
-        editor.execute(Command::InsertDevice {
+        editor.execute(Command::from(hex_project::DeviceCommand::InsertDevice {
             track: *fixture.tracks.first().ok_or("fixture has no tracks")?,
             before: None,
             state: limiter,
-        })?;
+        }))?;
     }
     if matches!(workload, Workload::Mixed | Workload::MeteredNotes) {
         // Interleave mutable instruments with already-aligned audio tracks,
         // including an instrument first in the Main mix order.
         let state = hex_devices::operator_state::OPERATOR_METADATA.default_state()?;
         for (ordinal, &before_track) in fixture.tracks.iter().step_by(25).enumerate() {
-            let Created::Track(track) = editor.execute(Command::InsertTrackWithDevice {
-                name: "profile operator".into(),
-                before_track: Some(before_track),
-                slot: TrackDeviceSlot::Instrument,
-                state: state.clone(),
-            })?
+            let Created::Track(track) = editor.execute(Command::from(
+                hex_project::TrackCommand::InsertTrackWithDevice {
+                    name: "profile operator".into(),
+                    before_track: Some(before_track),
+                    slot: TrackDeviceSlot::Instrument,
+                    state: state.clone(),
+                },
+            ))?
             else {
                 return Err("expected instrument track".into());
             };
-            let Created::Clip(clip) = editor.execute(Command::PlaceMidiClip {
-                track,
-                start: BeatTime::ZERO,
-                length: BeatTime::from_quarters(4)?,
-            })?
+            let Created::Clip(clip) =
+                editor.execute(Command::from(hex_project::MidiCommand::PlaceMidiClip {
+                    track,
+                    start: BeatTime::ZERO,
+                    length: BeatTime::from_quarters(4)?,
+                }))?
             else {
                 return Err("expected MIDI clip".into());
             };
@@ -87,32 +93,32 @@ fn prepared(workload: Workload) -> Result<Arc<PreparedRevision>, Box<dyn Error>>
                 let duration = editor.project().tempo_map().frame_to_beat(192)?;
                 for (note, frame) in (ordinal * 117..8_192).step_by(512).enumerate() {
                     let start = editor.project().tempo_map().frame_to_beat(frame as u64)?;
-                    editor.execute(Command::AddMidiNote {
+                    editor.execute(Command::from(hex_project::MidiCommand::AddMidiNote {
                         clip,
                         start,
                         duration,
                         pitch: 48 + ordinal as u8 + (note % 5) as u8,
                         channel: 0,
                         velocity: 96,
-                    })?;
+                    }))?;
                 }
             } else {
-                editor.execute(Command::AddMidiNote {
+                editor.execute(Command::from(hex_project::MidiCommand::AddMidiNote {
                     clip,
                     start: BeatTime::ZERO,
                     duration: BeatTime::ONE,
                     pitch: 48 + ordinal as u8,
                     channel: 0,
                     velocity: 96,
-                })?;
+                }))?;
             }
         }
     }
-    editor.execute(Command::SetLoopRegion {
+    editor.execute(Command::from(hex_project::TrackCommand::SetLoopRegion {
         start: 0,
         end: 8_192,
         enabled: true,
-    })?;
+    }))?;
     let revision = Arc::new(PreparedRevision::prepare(
         editor.project(),
         &fixture.media,

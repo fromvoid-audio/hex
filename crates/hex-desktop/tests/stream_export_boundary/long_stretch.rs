@@ -172,20 +172,22 @@ fn stretch(
         .unwrap();
         before = run(
             service,
-            Request::Edit(Command::SetAudioClipWarp {
+            Request::Edit(Command::from(hex_project::ClipCommand::SetAudioClipWarp {
                 clip,
                 settings: Some(settings),
-            }),
+            })),
         );
     }
     let frame = source_frames * 6 / 5;
     let after = run(
         service,
-        Request::Edit(Command::StretchAudioClipEdge {
-            clip,
-            edge: TrimEdge::Right,
-            frame,
-        }),
+        Request::Edit(Command::from(
+            hex_project::ClipCommand::StretchAudioClipEdge {
+                clip,
+                edge: TrimEdge::Right,
+                frame,
+            },
+        )),
     );
     let clip = after.state.project.clip(clip).unwrap();
     assert_eq!(clip.duration(), frame);

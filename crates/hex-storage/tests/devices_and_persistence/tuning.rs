@@ -12,7 +12,9 @@ fn tuned(enabled: bool, waveform: Waveform) -> Project {
     )
     .unwrap();
     let mut editor = Editor::new(Project::new(48_000).unwrap(), 8).unwrap();
-    editor.execute(Command::SetTuning(tuning)).unwrap();
+    editor
+        .execute(Command::from(hex_project::TrackCommand::SetTuning(tuning)))
+        .unwrap();
     editor.project().clone()
 }
 fn document() -> Value {
@@ -139,7 +141,9 @@ fn fractional_reference_frequencies_roundtrip_without_changing_the_tuning() {
         scale.set_reference(60, root_hz, 0).unwrap();
         let tuning = ProjectTuning::new(true, scale, Audition::default()).unwrap();
         let mut editor = Editor::new(Project::new(48_000).unwrap(), 8).unwrap();
-        editor.execute(Command::SetTuning(tuning)).unwrap();
+        editor
+            .execute(Command::from(hex_project::TrackCommand::SetTuning(tuning)))
+            .unwrap();
         let reopened = decode(&encode(editor.project()).unwrap()).unwrap();
         assert_eq!(reopened.tuning().scale().root_hz(), root_hz);
         assert_eq!(reopened, *editor.project());

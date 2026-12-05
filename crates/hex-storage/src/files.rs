@@ -842,9 +842,9 @@ mod tests {
         let path = dir.0.join("saturator.hex");
         let mut editor = Editor::new(Project::new(48_000).expect("project"), 8).expect("editor");
         let track = match editor
-            .execute(Command::AddMidiTrack {
+            .execute(Command::from(hex_project::MidiCommand::AddMidiTrack {
                 name: "saturator persistence".into(),
-            })
+            }))
             .expect("track")
         {
             Created::Track(track) => track,
@@ -898,9 +898,9 @@ mod tests {
         let path = dir.0.join("compressor.hex");
         let mut editor = Editor::new(Project::new(48_000).expect("project"), 8).expect("editor");
         let track = match editor
-            .execute(Command::AddMidiTrack {
+            .execute(Command::from(hex_project::MidiCommand::AddMidiTrack {
                 name: "compressor persistence".into(),
-            })
+            }))
             .expect("track")
         {
             Created::Track(track) => track,
@@ -959,9 +959,9 @@ mod tests {
         let path = dir.0.join("gate.hex");
         let mut editor = Editor::new(Project::new(48_000).expect("project"), 8).expect("editor");
         let track = match editor
-            .execute(Command::AddMidiTrack {
+            .execute(Command::from(hex_project::MidiCommand::AddMidiTrack {
                 name: "gate persistence".into(),
-            })
+            }))
             .expect("track")
         {
             Created::Track(track) => track,
@@ -1016,17 +1016,17 @@ mod tests {
         let path = dir.0.join("reverb.hex");
         let mut editor = Editor::new(Project::new(48_000).unwrap(), 16).unwrap();
         let Created::Track(track) = editor
-            .execute(Command::AddTrack {
+            .execute(Command::from(hex_project::TrackCommand::AddTrack {
                 name: "room".into(),
-            })
+            }))
             .unwrap()
         else {
             panic!("track");
         };
         let Created::ReturnTrack(bus) = editor
-            .execute(Command::AddReturnTrack {
+            .execute(Command::from(hex_project::TrackCommand::AddReturnTrack {
                 name: "room return".into(),
-            })
+            }))
             .unwrap()
         else {
             panic!("return");
@@ -1038,34 +1038,36 @@ mod tests {
         let state =
             NativeDeviceState::new(DeviceTypeId::from_static("hex.reverb"), 1, payload).unwrap();
         let Created::Device(device) = editor
-            .execute(Command::InsertDevice {
+            .execute(Command::from(hex_project::DeviceCommand::InsertDevice {
                 track,
                 before: None,
                 state: state.clone(),
-            })
+            }))
             .unwrap()
         else {
             panic!("device");
         };
         editor
-            .execute(Command::InsertReturnDevice {
-                return_track: bus,
-                before: None,
-                state,
-            })
+            .execute(Command::from(
+                hex_project::DeviceCommand::InsertReturnDevice {
+                    return_track: bus,
+                    before: None,
+                    state,
+                },
+            ))
             .unwrap();
         editor
-            .execute(Command::SetReturnSend {
+            .execute(Command::from(hex_project::TrackCommand::SetReturnSend {
                 track,
                 return_track: bus,
                 gain: 0.7,
-            })
+            }))
             .unwrap();
         editor
-            .execute(Command::SetDeviceBypass {
+            .execute(Command::from(hex_project::DeviceCommand::SetDeviceBypass {
                 device,
                 bypassed: true,
-            })
+            }))
             .unwrap();
         save_new(&path, editor.project()).unwrap();
         assert_eq!(load(&path).unwrap(), *editor.project());
@@ -1080,9 +1082,9 @@ mod tests {
         let path = dir.0.join("auto-pan.hex");
         let mut editor = Editor::new(Project::new(48_000).expect("project"), 8).expect("editor");
         let track = match editor
-            .execute(Command::AddMidiTrack {
+            .execute(Command::from(hex_project::MidiCommand::AddMidiTrack {
                 name: "auto pan persistence".into(),
-            })
+            }))
             .expect("track")
         {
             Created::Track(track) => track,
@@ -1522,9 +1524,11 @@ mod tests {
         let path = dir.0.join("single-parse.hex");
         let mut editor = hex_project::Editor::new(Project::new(48_000).unwrap(), 16).unwrap();
         editor
-            .execute(hex_project::Command::AddTrack {
-                name: "track 1".into(),
-            })
+            .execute(hex_project::Command::from(
+                hex_project::TrackCommand::AddTrack {
+                    name: "track 1".into(),
+                },
+            ))
             .unwrap();
         let project = editor.project().clone();
         // Force a capability-manifest schema (schema 126+) document.
@@ -1578,9 +1582,11 @@ mod tests {
         fs::write(&path, &bytes).unwrap();
         let mut editor = hex_project::Editor::new(loaded, 16).unwrap();
         editor
-            .execute(hex_project::Command::AddTrack {
-                name: "added".into(),
-            })
+            .execute(hex_project::Command::from(
+                hex_project::TrackCommand::AddTrack {
+                    name: "added".into(),
+                },
+            ))
             .unwrap();
         let updated = editor.project().clone();
         let outcome = crate::replace_existing(&path, &token, &updated).unwrap();

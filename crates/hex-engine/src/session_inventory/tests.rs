@@ -7,7 +7,9 @@ fn beat(value: u64) -> BeatTime {
 
 fn add_track(editor: &mut Editor, name: &str) -> TrackId {
     match editor
-        .execute(Command::AddMidiTrack { name: name.into() })
+        .execute(Command::from(hex_project::MidiCommand::AddMidiTrack {
+            name: name.into(),
+        }))
         .expect("add instrument track")
     {
         Created::Track(id) => id,
@@ -17,7 +19,9 @@ fn add_track(editor: &mut Editor, name: &str) -> TrackId {
 
 fn add_scene(editor: &mut Editor, name: &str) -> SceneId {
     match editor
-        .execute(Command::AddScene { name: name.into() })
+        .execute(Command::from(hex_project::ClipCommand::AddScene {
+            name: name.into(),
+        }))
         .expect("add scene")
     {
         Created::Scene(id) => id,
@@ -27,7 +31,9 @@ fn add_scene(editor: &mut Editor, name: &str) -> SceneId {
 
 fn add_audio_track(editor: &mut Editor, name: &str) -> TrackId {
     match editor
-        .execute(Command::AddTrack { name: name.into() })
+        .execute(Command::from(hex_project::TrackCommand::AddTrack {
+            name: name.into(),
+        }))
         .expect("add audio track")
     {
         Created::Track(id) => id,
@@ -37,12 +43,14 @@ fn add_audio_track(editor: &mut Editor, name: &str) -> TrackId {
 
 fn add_cell(editor: &mut Editor, track: TrackId, scene: SceneId, name: &str) -> ClipId {
     match editor
-        .execute(Command::CreateSessionMidiClip {
-            track,
-            scene,
-            name: name.into(),
-            source_length: beat(4),
-        })
+        .execute(Command::from(
+            hex_project::ClipCommand::CreateSessionMidiClip {
+                track,
+                scene,
+                name: name.into(),
+                source_length: beat(4),
+            },
+        ))
         .expect("create Session clip")
     {
         Created::SessionClip(id) => id,
@@ -52,14 +60,14 @@ fn add_cell(editor: &mut Editor, track: TrackId, scene: SceneId, name: &str) -> 
 
 fn add_note(editor: &mut Editor, clip: ClipId, pitch: u8) {
     editor
-        .execute(Command::AddMidiNote {
+        .execute(Command::from(hex_project::MidiCommand::AddMidiNote {
             clip,
             start: BeatTime::ZERO,
             duration: beat(1),
             pitch,
             channel: 0,
             velocity: 100,
-        })
+        }))
         .expect("add MIDI note");
 }
 
@@ -90,17 +98,19 @@ fn shared_source_retains_independent_console_cells_and_bounds_combined_voices() 
     let first = add_track(&mut editor, "receiver");
     let second = add_track(&mut editor, "contributor");
     editor
-        .execute(Command::InsertInstrument {
-            track: first,
-            state: hex_project::default_instrument_state().unwrap(),
-        })
+        .execute(Command::from(
+            hex_project::DeviceCommand::InsertInstrument {
+                track: first,
+                state: hex_project::default_instrument_state().unwrap(),
+            },
+        ))
         .unwrap();
     let source = editor.project().track(first).unwrap().source_id().unwrap();
     editor
-        .execute(Command::BindTrackSource {
+        .execute(Command::from(hex_project::DeviceCommand::BindTrackSource {
             track: second,
             source: Some(source),
-        })
+        }))
         .unwrap();
     let scene = add_scene(&mut editor, "scene");
     let first_clip = add_cell(&mut editor, first, scene, "first");
@@ -152,10 +162,12 @@ fn scene_cell_index_matches_canonical_filter_for_interleaved_and_empty_scenes() 
     add_cell(&mut editor, first_track, scene_b, "first b");
     add_cell(&mut editor, second_track, scene_a, "second a");
     editor
-        .execute(Command::SetSessionStopCell {
-            track: second_track,
-            scene: scene_b,
-        })
+        .execute(Command::from(
+            hex_project::ClipCommand::SetSessionStopCell {
+                track: second_track,
+                scene: scene_b,
+            },
+        ))
         .expect("set stop cell");
 
     let mut snapshot = editor.project().snapshot();
@@ -243,10 +255,12 @@ fn inventory_preserves_sparse_cell_order_reuses_unchanged_templates_and_sums_tra
         add_note(&mut editor, fourth, pitch);
     }
     editor
-        .execute(Command::SetSessionStopCell {
-            track: audio_track,
-            scene: scene_b,
-        })
+        .execute(Command::from(
+            hex_project::ClipCommand::SetSessionStopCell {
+                track: audio_track,
+                scene: scene_b,
+            },
+        ))
         .expect("set stop cell");
 
     let table = Arc::new(SineTable::new());
@@ -339,10 +353,10 @@ fn inventory_preserves_sparse_cell_order_reuses_unchanged_templates_and_sums_tra
         .expect("prepared source")
         .source_template();
     editor
-        .execute(Command::Gain {
+        .execute(Command::from(hex_project::TrackCommand::Gain {
             track: first_track,
             gain: 0.5,
-        })
+        }))
         .expect("edit track mix");
     let reused =
         PreparedSessionInventory::prepare(editor.project(), Arc::clone(&table), Some(&initial))
@@ -372,10 +386,10 @@ fn inventory_preserves_sparse_cell_order_reuses_unchanged_templates_and_sums_tra
     ));
 
     editor
-        .execute(Command::SetTempoPoint {
+        .execute(Command::from(hex_project::TrackCommand::SetTempoPoint {
             beat: BeatTime::ZERO,
             tempo: Tempo::new(90_000_000).expect("tempo"),
-        })
+        }))
         .expect("tempo change");
     let changed_timing =
         PreparedSessionInventory::prepare(editor.project(), Arc::clone(&table), Some(&detached))
@@ -406,10 +420,12 @@ fn indexed_program_query_checks_receiver_device_and_bounds() {
     let second = add_track(&mut editor, "second");
     for track in [first, second] {
         editor
-            .execute(Command::InsertInstrument {
-                track,
-                state: state.clone(),
-            })
+            .execute(Command::from(
+                hex_project::DeviceCommand::InsertInstrument {
+                    track,
+                    state: state.clone(),
+                },
+            ))
             .unwrap();
     }
     let device = editor
@@ -430,15 +446,17 @@ fn indexed_program_query_checks_receiver_device_and_bounds() {
         PreparedSessionInventory::prepare(editor.project(), Arc::new(SineTable::new()), None)
             .unwrap();
     editor
-        .execute(Command::ReplaceDeviceAutomation {
-            device,
-            parameter: hex_devices::fm4::device::parameter::carrier(1),
-            points: vec![hex_project::AutomationPoint {
-                beat: BeatTime::ZERO,
-                value: hex_project::AutomationValue::new(0.25).unwrap(),
-                outgoing: hex_project::AutomationInterpolation::Step,
-            }],
-        })
+        .execute(Command::from(
+            hex_project::AutomationCommand::ReplaceDeviceAutomation {
+                device,
+                parameter: hex_devices::fm4::device::parameter::carrier(1),
+                points: vec![hex_project::AutomationPoint {
+                    beat: BeatTime::ZERO,
+                    value: hex_project::AutomationValue::new(0.25).unwrap(),
+                    outgoing: hex_project::AutomationInterpolation::Step,
+                }],
+            },
+        ))
         .unwrap();
     let program = instrument_automation::prepare(
         editor.project().device(device).unwrap(),

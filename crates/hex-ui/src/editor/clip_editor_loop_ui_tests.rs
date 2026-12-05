@@ -40,21 +40,23 @@ fn check_midi_loop_keys(cx: &mut TestAppContext, console: bool) {
     let (mut visual, editor, environment, mut clip) = midi_canvas::creation_tests::fixture(cx);
     if console {
         editor.update(&mut visual, |v, _| {
-            assert!(v.enqueue(Request::Edit(Command::AddScene {
-                name: "scene".into()
-            })));
+            assert!(v.enqueue(Request::Edit(Command::from(
+                hex_project::ClipCommand::AddScene {
+                    name: "scene".into()
+                }
+            ))));
         });
         midi_canvas::creation_tests::pump(&editor, &mut visual);
         let scene = editor.read_with(&visual, |v, _| {
             v.state.as_ref().unwrap().project.scenes()[0].id()
         });
         editor.update(&mut visual, |v, _| {
-            assert!(
-                v.enqueue(Request::Edit(Command::CopyArrangementMidiToSession {
+            assert!(v.enqueue(Request::Edit(Command::from(
+                hex_project::ClipCommand::CopyArrangementMidiToSession {
                     source: clip,
                     scene
-                }))
-            );
+                }
+            ))));
         });
         midi_canvas::creation_tests::pump(&editor, &mut visual);
         clip = editor.update(&mut visual, |v, cx| {

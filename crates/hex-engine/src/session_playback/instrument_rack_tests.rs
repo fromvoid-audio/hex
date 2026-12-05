@@ -74,27 +74,29 @@ fn build_shared_source_project(
 ) -> (Editor, SourceId, TrackId, TrackId) {
     let mut editor = Editor::new(Project::new(RATE).unwrap(), 32).unwrap();
     let Created::NativeSource(source) = editor
-        .execute(Command::CreateNativeSource {
-            name: "shared-rack".into(),
-            devices: vec![source_instrument],
-            instrument_index: 0,
-        })
+        .execute(Command::from(
+            hex_project::DeviceCommand::CreateNativeSource {
+                name: "shared-rack".into(),
+                devices: vec![source_instrument],
+                instrument_index: 0,
+            },
+        ))
         .unwrap()
     else {
         panic!("expected native source");
     };
     let Created::Track(track_a) = editor
-        .execute(Command::AddMidiTrack {
+        .execute(Command::from(hex_project::MidiCommand::AddMidiTrack {
             name: "contributor-a".into(),
-        })
+        }))
         .unwrap()
     else {
         panic!("expected track a");
     };
     let Created::Track(track_b) = editor
-        .execute(Command::AddMidiTrack {
+        .execute(Command::from(hex_project::MidiCommand::AddMidiTrack {
             name: "contributor-b".into(),
-        })
+        }))
         .unwrap()
     else {
         panic!("expected track b");
@@ -107,13 +109,17 @@ fn build_shared_source_project(
             .instrument()
             .is_some()
         {
-            editor.execute(Command::RemoveInstrument { track }).unwrap();
+            editor
+                .execute(Command::from(
+                    hex_project::DeviceCommand::RemoveInstrument { track },
+                ))
+                .unwrap();
         }
         editor
-            .execute(Command::BindTrackSource {
+            .execute(Command::from(hex_project::DeviceCommand::BindTrackSource {
                 track,
                 source: Some(source),
-            })
+            }))
             .unwrap();
     }
     // Single retained native source shared by two contributor tracks; track_a is the single receiver.
@@ -125,45 +131,45 @@ fn build_shared_source_project(
 
     // Contributor A plays C4 (60) at beat 0; Contributor B plays G4 (67) at beat 1/64.
     let Created::Clip(clip_a) = editor
-        .execute(Command::PlaceMidiClip {
+        .execute(Command::from(hex_project::MidiCommand::PlaceMidiClip {
             track: track_a,
             start: BeatTime::ZERO,
             length: beat(2),
-        })
+        }))
         .unwrap()
     else {
         panic!("clip a");
     };
     editor
-        .execute(Command::AddMidiNote {
+        .execute(Command::from(hex_project::MidiCommand::AddMidiNote {
             clip: clip_a,
             start: BeatTime::ZERO,
             duration: beat_frac(1, 32),
             pitch: 60,
             channel: 0,
             velocity: 110,
-        })
+        }))
         .unwrap();
 
     let Created::Clip(clip_b) = editor
-        .execute(Command::PlaceMidiClip {
+        .execute(Command::from(hex_project::MidiCommand::PlaceMidiClip {
             track: track_b,
             start: BeatTime::ZERO,
             length: beat(2),
-        })
+        }))
         .unwrap()
     else {
         panic!("clip b");
     };
     editor
-        .execute(Command::AddMidiNote {
+        .execute(Command::from(hex_project::MidiCommand::AddMidiNote {
             clip: clip_b,
             start: beat_frac(1, 64),
             duration: beat_frac(1, 32),
             pitch: 67,
             channel: 0,
             velocity: 95,
-        })
+        }))
         .unwrap();
 
     (editor, source, track_a, track_b)
@@ -282,10 +288,12 @@ fn two_branch_shared_source_rack_matches_exact_summed_pcm_bypass_removal_history
     let mut bypassed_spec = rack_spec.clone();
     bypassed_spec.branches[1].bypassed = true;
     rack_editor
-        .execute(Command::ReplaceDeviceState {
-            device: source_device,
-            state: bypassed_spec.encode_state().unwrap(),
-        })
+        .execute(Command::from(
+            hex_project::DeviceCommand::ReplaceDeviceState {
+                device: source_device,
+                state: bypassed_spec.encode_state().unwrap(),
+            },
+        ))
         .unwrap();
     let bypassed_rev = prepare_with_rack(rack_editor.project()).unwrap();
     let mut bypassed_pb = SessionPlayback::new(bypassed_rev).unwrap();
@@ -301,10 +309,12 @@ fn two_branch_shared_source_rack_matches_exact_summed_pcm_bypass_removal_history
     let mut removed_spec = rack_spec.clone();
     removed_spec.branches[1].state = None;
     rack_editor
-        .execute(Command::ReplaceDeviceState {
-            device: source_device,
-            state: removed_spec.encode_state().unwrap(),
-        })
+        .execute(Command::from(
+            hex_project::DeviceCommand::ReplaceDeviceState {
+                device: source_device,
+                state: removed_spec.encode_state().unwrap(),
+            },
+        ))
         .unwrap();
     let removed_rev = prepare_with_rack(rack_editor.project()).unwrap();
     let mut removed_pb = SessionPlayback::new(removed_rev).unwrap();
@@ -385,33 +395,37 @@ fn instrument_rack_key_velocity_zones_crossfade_overlap_live_edit_and_migration_
         |inst: NativeDeviceState, pitch: u8, start: BeatTime, vel: u8| {
             let mut editor = Editor::new(Project::new(RATE).unwrap(), 16).unwrap();
             let Created::Track(track) = editor
-                .execute(Command::AddMidiTrack { name: "ref".into() })
+                .execute(Command::from(hex_project::MidiCommand::AddMidiTrack {
+                    name: "ref".into(),
+                }))
                 .unwrap()
             else {
                 panic!("track");
             };
             editor
-                .execute(Command::InsertInstrument { track, state: inst })
+                .execute(Command::from(
+                    hex_project::DeviceCommand::InsertInstrument { track, state: inst },
+                ))
                 .unwrap();
             let Created::Clip(clip) = editor
-                .execute(Command::PlaceMidiClip {
+                .execute(Command::from(hex_project::MidiCommand::PlaceMidiClip {
                     track,
                     start: BeatTime::ZERO,
                     length: beat(2),
-                })
+                }))
                 .unwrap()
             else {
                 panic!("clip");
             };
             editor
-                .execute(Command::AddMidiNote {
+                .execute(Command::from(hex_project::MidiCommand::AddMidiNote {
                     clip,
                     start,
                     duration: beat_frac(1, 32),
                     pitch,
                     channel: 0,
                     velocity: vel,
-                })
+                }))
                 .unwrap();
             editor
         };
@@ -467,10 +481,12 @@ fn instrument_rack_key_velocity_zones_crossfade_overlap_live_edit_and_migration_
         .instrument()
         .id();
     rack_editor
-        .execute(Command::ReplaceDeviceState {
-            device: rack_device_id,
-            state: edited_spec.encode_state().unwrap(),
-        })
+        .execute(Command::from(
+            hex_project::DeviceCommand::ReplaceDeviceState {
+                device: rack_device_id,
+                state: edited_spec.encode_state().unwrap(),
+            },
+        ))
         .unwrap();
     let rack_rev_edited = prepare_with_rack(rack_editor.project()).unwrap();
 
@@ -578,33 +594,37 @@ fn nested_two_level_shared_source_instrument_rack_matches_pcm_oracle_across_live
         |inst: NativeDeviceState, pitch: u8, start: BeatTime, vel: u8| {
             let mut editor = Editor::new(Project::new(RATE).unwrap(), 16).unwrap();
             let Created::Track(track) = editor
-                .execute(Command::AddMidiTrack { name: "ref".into() })
+                .execute(Command::from(hex_project::MidiCommand::AddMidiTrack {
+                    name: "ref".into(),
+                }))
                 .unwrap()
             else {
                 panic!("track");
             };
             editor
-                .execute(Command::InsertInstrument { track, state: inst })
+                .execute(Command::from(
+                    hex_project::DeviceCommand::InsertInstrument { track, state: inst },
+                ))
                 .unwrap();
             let Created::Clip(clip) = editor
-                .execute(Command::PlaceMidiClip {
+                .execute(Command::from(hex_project::MidiCommand::PlaceMidiClip {
                     track,
                     start: BeatTime::ZERO,
                     length: beat(2),
-                })
+                }))
                 .unwrap()
             else {
                 panic!("clip");
             };
             editor
-                .execute(Command::AddMidiNote {
+                .execute(Command::from(hex_project::MidiCommand::AddMidiNote {
                     clip,
                     start,
                     duration: beat_frac(1, 32),
                     pitch,
                     channel: 0,
                     velocity: vel,
-                })
+                }))
                 .unwrap();
             editor
         };
@@ -671,10 +691,12 @@ fn nested_two_level_shared_source_instrument_rack_matches_pcm_oracle_across_live
         .instrument()
         .id();
     rack_editor
-        .execute(Command::ReplaceDeviceState {
-            device: rack_dev_id,
-            state: edited_spec.encode_state().unwrap(),
-        })
+        .execute(Command::from(
+            hex_project::DeviceCommand::ReplaceDeviceState {
+                device: rack_dev_id,
+                state: edited_spec.encode_state().unwrap(),
+            },
+        ))
         .unwrap();
     let rev_edited = prepare_with_rack(rack_editor.project()).unwrap();
 

@@ -34,35 +34,37 @@ fn block(callback: &mut Callback, output: &mut [Frame]) {
 fn editor_with_delay() -> (Editor, hex_project::TrackId, hex_project::DeviceId) {
     let mut editor = Editor::new(Project::new(48000).unwrap(), 16).unwrap();
     let Created::Track(track) = editor
-        .execute(Command::InsertTrackWithDevice {
-            name: "delay".into(),
-            before_track: None,
-            slot: hex_project::TrackDeviceSlot::Instrument,
-            state: hex_project::default_instrument_state().unwrap(),
-        })
+        .execute(Command::from(
+            hex_project::TrackCommand::InsertTrackWithDevice {
+                name: "delay".into(),
+                before_track: None,
+                slot: hex_project::TrackDeviceSlot::Instrument,
+                state: hex_project::default_instrument_state().unwrap(),
+            },
+        ))
         .unwrap()
     else {
         panic!("track")
     };
     let Created::Clip(clip) = editor
-        .execute(Command::PlaceMidiClip {
+        .execute(Command::from(hex_project::MidiCommand::PlaceMidiClip {
             track,
             start: BeatTime::ZERO,
             length: BeatTime::ONE,
-        })
+        }))
         .unwrap()
     else {
         panic!("clip")
     };
     editor
-        .execute(Command::AddMidiNote {
+        .execute(Command::from(hex_project::MidiCommand::AddMidiNote {
             clip,
             start: BeatTime::ZERO,
             duration: BeatTime::ONE,
             pitch: 60,
             channel: 1,
             velocity: 100,
-        })
+        }))
         .unwrap();
     let d = &hex_devices::delay::DEFINITION;
     let mut initial = d.default_state().unwrap();
@@ -86,11 +88,11 @@ fn editor_with_delay() -> (Editor, hex_project::TrackId, hex_project::DeviceId) 
         )
         .unwrap();
     let Created::Device(device) = editor
-        .execute(Command::InsertDevice {
+        .execute(Command::from(hex_project::DeviceCommand::InsertDevice {
             track,
             before: None,
             state: state.clone(),
-        })
+        }))
         .unwrap()
     else {
         panic!("delay")
@@ -108,38 +110,38 @@ fn fenced_live_retained_receiver_restart_installs_at_current_cursor_without_allo
         .source_id()
         .unwrap();
     let Created::Track(peer) = editor
-        .execute(Command::AddMidiTrack {
+        .execute(Command::from(hex_project::MidiCommand::AddMidiTrack {
             name: "peer".into(),
-        })
+        }))
         .unwrap()
     else {
         panic!("peer")
     };
     editor
-        .execute(Command::BindTrackSource {
+        .execute(Command::from(hex_project::DeviceCommand::BindTrackSource {
             track: peer,
             source: Some(source),
-        })
+        }))
         .unwrap();
     let Created::Clip(clip) = editor
-        .execute(Command::PlaceMidiClip {
+        .execute(Command::from(hex_project::MidiCommand::PlaceMidiClip {
             track: peer,
             start: BeatTime::ZERO,
             length: BeatTime::ONE,
-        })
+        }))
         .unwrap()
     else {
         panic!("clip")
     };
     editor
-        .execute(Command::AddMidiNote {
+        .execute(Command::from(hex_project::MidiCommand::AddMidiNote {
             clip,
             start: BeatTime::ZERO,
             duration: BeatTime::ONE,
             pitch: 64,
             channel: 0,
             velocity: 100,
-        })
+        }))
         .unwrap();
     let ordinary = editor.project().clone();
     let mut snapshot = ordinary.snapshot();
@@ -337,38 +339,38 @@ fn retained_receiver_reopened_from_storage_renders_peer_without_callback_allocat
         .source_id()
         .unwrap();
     let Created::Track(peer) = editor
-        .execute(Command::AddMidiTrack {
+        .execute(Command::from(hex_project::MidiCommand::AddMidiTrack {
             name: "peer".into(),
-        })
+        }))
         .unwrap()
     else {
         panic!("peer")
     };
     editor
-        .execute(Command::BindTrackSource {
+        .execute(Command::from(hex_project::DeviceCommand::BindTrackSource {
             track: peer,
             source: Some(source),
-        })
+        }))
         .unwrap();
     let Created::Clip(clip) = editor
-        .execute(Command::PlaceMidiClip {
+        .execute(Command::from(hex_project::MidiCommand::PlaceMidiClip {
             track: peer,
             start: BeatTime::ZERO,
             length: BeatTime::ONE,
-        })
+        }))
         .unwrap()
     else {
         panic!("clip")
     };
     editor
-        .execute(Command::AddMidiNote {
+        .execute(Command::from(hex_project::MidiCommand::AddMidiNote {
             clip,
             start: BeatTime::ZERO,
             duration: BeatTime::ONE,
             pitch: 64,
             channel: 0,
             velocity: 100,
-        })
+        }))
         .unwrap();
     let mut snapshot = editor.project().snapshot();
     snapshot.retained_source_paths.push(receiver.value());
@@ -415,7 +417,9 @@ fn play_from_chases_vector_with_fresh_delay_without_callback_allocations() {
         )
         .unwrap();
     editor
-        .execute(Command::ReplaceDeviceState { device, state })
+        .execute(Command::from(
+            hex_project::DeviceCommand::ReplaceDeviceState { device, state },
+        ))
         .unwrap();
     let (mut control, mut callback) = channel(48_000).unwrap();
     control.publish(graph(editor.project())).unwrap();
@@ -492,10 +496,12 @@ fn delay_prepared_publication_parameter_handoff_tail_retirement_and_stop_allocat
         )
         .unwrap();
     editor
-        .execute(Command::ReplaceDeviceState {
-            device,
-            state: changed,
-        })
+        .execute(Command::from(
+            hex_project::DeviceCommand::ReplaceDeviceState {
+                device,
+                state: changed,
+            },
+        ))
         .unwrap();
     control.publish(graph(editor.project())).unwrap();
     block(&mut callback, &mut output); // actual full-history handoff is measured too
@@ -509,15 +515,21 @@ fn delay_prepared_publication_parameter_handoff_tail_retirement_and_stop_allocat
         )
         .unwrap();
     editor
-        .execute(Command::ReplaceDeviceState {
-            device,
-            state: frozen,
-        })
+        .execute(Command::from(
+            hex_project::DeviceCommand::ReplaceDeviceState {
+                device,
+                state: frozen,
+            },
+        ))
         .unwrap();
     control.publish(graph(editor.project())).unwrap();
     block(&mut callback, &mut output);
     control.reclaim();
-    editor.execute(Command::RemoveDevice(device)).unwrap();
+    editor
+        .execute(Command::from(hex_project::DeviceCommand::RemoveDevice(
+            device,
+        )))
+        .unwrap();
     control.publish(graph(editor.project())).unwrap();
     for _ in 0..4 {
         block(&mut callback, &mut output);
@@ -543,23 +555,25 @@ fn solo_toggles(session: bool) {
     let (mut editor, track, _) = editor_with_delay();
     let launch = session.then(|| {
         let Created::Scene(scene) = editor
-            .execute(Command::AddScene {
+            .execute(Command::from(hex_project::ClipCommand::AddScene {
                 name: "scene".into(),
-            })
+            }))
             .unwrap()
         else {
             panic!("scene")
         };
         let source = editor.project().track(track).unwrap().midi_clips()[0].id();
         editor
-            .execute(Command::CopyArrangementMidiToSession { source, scene })
+            .execute(Command::from(
+                hex_project::ClipCommand::CopyArrangementMidiToSession { source, scene },
+            ))
             .unwrap();
         scene
     });
     let Created::Track(solo_track) = editor
-        .execute(Command::AddTrack {
+        .execute(Command::from(hex_project::TrackCommand::AddTrack {
             name: "solo".into(),
-        })
+        }))
         .unwrap()
     else {
         panic!("track")
@@ -583,10 +597,10 @@ fn solo_toggles(session: bool) {
     assert!(output.iter().flatten().any(|v| v.abs() > 1e-6));
     for iteration in 0..130 {
         editor
-            .execute(Command::ToggleSolo {
+            .execute(Command::from(hex_project::TrackCommand::ToggleSolo {
                 track: solo_track,
                 exclusive: true,
-            })
+            }))
             .unwrap();
         let revision = control.publish(graph(editor.project())).unwrap();
         block(&mut callback, &mut output);
@@ -617,66 +631,70 @@ fn changing_a_silent_routed_track_preserves_compensated_callback_audio() {
     for (partition, grouped) in [(1, false), (257, false), (1, true), (257, true)] {
         let (mut editor, track, _) = editor_with_delay();
         editor
-            .execute(Command::InsertDevice {
+            .execute(Command::from(hex_project::DeviceCommand::InsertDevice {
                 track,
                 before: None,
                 state: hex_devices::limiter::DEFINITION.default_state().unwrap(),
-            })
+            }))
             .unwrap();
         let Created::ReturnTrack(bus) = editor
-            .execute(Command::AddReturnTrack { name: "bus".into() })
+            .execute(Command::from(hex_project::TrackCommand::AddReturnTrack {
+                name: "bus".into(),
+            }))
             .unwrap()
         else {
             panic!("return");
         };
         editor
-            .execute(Command::SetReturnSend {
+            .execute(Command::from(hex_project::TrackCommand::SetReturnSend {
                 track,
                 return_track: bus,
                 gain: 0.5,
-            })
+            }))
             .unwrap();
         let group = grouped.then(|| {
             let Created::Track(group) = editor
-                .execute(Command::GroupTracks {
+                .execute(Command::from(hex_project::TrackCommand::GroupTracks {
                     tracks: TrackSelectionIds::new(&[track]).unwrap(),
                     name: "group".into(),
-                })
+                }))
                 .unwrap()
             else {
                 panic!("group");
             };
             let Created::Track(destination) = editor
-                .execute(Command::AddTrack {
+                .execute(Command::from(hex_project::TrackCommand::AddTrack {
                     name: "feed".into(),
-                })
+                }))
                 .unwrap()
             else {
                 panic!("feed destination");
             };
             editor
-                .execute(Command::SetAudioFeed {
+                .execute(Command::from(hex_project::RoutingCommand::SetAudioFeed {
                     source: hex_project::RoutingOwner::Track(track),
                     destination,
                     gain: 0.25,
-                })
+                }))
                 .unwrap();
             let Created::Device(compressor) = editor
-                .execute(Command::InsertMainDevice {
-                    before: None,
-                    state: hex_devices::compressor::COMPRESSOR_DEFINITION
-                        .default_state()
-                        .unwrap(),
-                })
+                .execute(Command::from(
+                    hex_project::DeviceCommand::InsertMainDevice {
+                        before: None,
+                        state: hex_devices::compressor::COMPRESSOR_DEFINITION
+                            .default_state()
+                            .unwrap(),
+                    },
+                ))
                 .unwrap()
             else {
                 panic!("compressor");
             };
             editor
-                .execute(Command::SetSidechain {
+                .execute(Command::from(hex_project::RoutingCommand::SetSidechain {
                     device: compressor,
                     source: Some(track),
-                })
+                }))
                 .unwrap();
             group
         });
@@ -697,32 +715,34 @@ fn changing_a_silent_routed_track_preserves_compensated_callback_audio() {
         }
         assert!(expected.iter().flatten().any(|v| v.abs() > 1e-6));
         let Created::Track(empty) = editor
-            .execute(Command::AddTrack {
+            .execute(Command::from(hex_project::TrackCommand::AddTrack {
                 name: "empty".into(),
-            })
+            }))
             .unwrap()
         else {
             panic!("track");
         };
         let route = if let Some(group) = group {
-            Command::ReparentTracks {
+            Command::from(hex_project::TrackCommand::ReparentTracks {
                 tracks: TrackSelectionIds::new(&[empty]).unwrap(),
                 destination: TrackDestination {
                     parent_group: Some(group),
                     before: None,
                 },
-            }
+            })
         } else {
-            Command::SetReturnSend {
+            Command::from(hex_project::TrackCommand::SetReturnSend {
                 track: empty,
                 return_track: bus,
                 gain: 0.75,
-            }
+            })
         };
         editor.execute(route).unwrap();
         for removed in [false, true] {
             if removed {
-                editor.execute(Command::RemoveTrack(empty)).unwrap();
+                editor
+                    .execute(Command::from(hex_project::TrackCommand::RemoveTrack(empty)))
+                    .unwrap();
             }
             let revision = control.publish(graph(editor.project())).unwrap();
             for (actual, expected) in output
@@ -762,8 +782,18 @@ fn track_mix_edits_preserve_delay_history_under_new_gain_and_balance() {
     assert_eq!(output, expected);
     let mut current_gain = [1.0_f32; 2];
     for (gain, balance) in [(0.5, 0.0), (0.25, -1.0), (0.75, 1.0), (1.0, 0.0)] {
-        editor.execute(Command::Gain { track, gain }).unwrap();
-        editor.execute(Command::Balance { track, balance }).unwrap();
+        editor
+            .execute(Command::from(hex_project::TrackCommand::Gain {
+                track,
+                gain,
+            }))
+            .unwrap();
+        editor
+            .execute(Command::from(hex_project::TrackCommand::Balance {
+                track,
+                balance,
+            }))
+            .unwrap();
         let revision = control.publish(graph(editor.project())).unwrap();
         block(&mut callback, &mut output);
         block(&mut reference, &mut expected);

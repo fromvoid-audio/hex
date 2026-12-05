@@ -11,9 +11,9 @@ use hex_session::service::Request;
 fn rejected_scene_duplicate_clears_only_its_completion_selection_intent() {
     let mut editor = Editor::new(Project::new(48_000).expect("project"), 4).expect("editor");
     let Created::Scene(scene) = editor
-        .execute(Command::AddScene {
+        .execute(Command::from(hex_project::ClipCommand::AddScene {
             name: "source".into(),
-        })
+        }))
         .expect("scene")
     else {
         panic!("scene creation returns a scene id")
@@ -27,16 +27,21 @@ fn rejected_scene_duplicate_clears_only_its_completion_selection_intent() {
     };
     let mut pending = intent();
 
-    clear_rejected_scene_duplicate(&mut pending, &Request::Edit(Command::DuplicateScene(scene)));
+    clear_rejected_scene_duplicate(
+        &mut pending,
+        &Request::Edit(Command::from(hex_project::ClipCommand::DuplicateScene(
+            scene,
+        ))),
+    );
     assert!(pending.is_none());
 
     let mut pending = intent();
     clear_rejected_scene_duplicate(
         &mut pending,
-        &Request::Edit(Command::MoveScene {
+        &Request::Edit(Command::from(hex_project::ClipCommand::MoveScene {
             scene,
             before: None,
-        }),
+        })),
     );
     assert!(pending.is_some());
 }
@@ -86,9 +91,9 @@ fn project_edit_backpressure_preserves_transport_but_invalidates_session_actions
 fn launch_and_transport_actions_have_explicit_play_intents() {
     let mut editor = Editor::new(Project::new(48_000).expect("project"), 1).expect("editor");
     let Created::Scene(scene) = editor
-        .execute(Command::AddScene {
+        .execute(Command::from(hex_project::ClipCommand::AddScene {
             name: "scene".into(),
-        })
+        }))
         .expect("scene")
     else {
         panic!("scene")

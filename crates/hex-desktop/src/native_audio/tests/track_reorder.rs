@@ -72,11 +72,11 @@ fn native_reorder_case(group: bool) {
     let placed = run_applied(
         &mut h,
         &mut applied,
-        Request::Edit(Command::PlaceMidiClip {
+        Request::Edit(Command::from(hex_project::MidiCommand::PlaceMidiClip {
             track: midi,
             start: BeatTime::ZERO,
             length: BeatTime::ONE,
-        }),
+        })),
     );
     let Some(hex_project::Created::Clip(clip)) = placed.created else {
         panic!("clip")
@@ -84,31 +84,31 @@ fn native_reorder_case(group: bool) {
     run_applied(
         &mut h,
         &mut applied,
-        Request::Edit(Command::AddMidiNote {
+        Request::Edit(Command::from(hex_project::MidiCommand::AddMidiNote {
             clip,
             start: BeatTime::ZERO,
             duration: BeatTime::ONE,
             pitch: 60,
             channel: 0,
             velocity: 80,
-        }),
+        })),
     );
     let third = run_applied(
         &mut h,
         &mut applied,
-        Request::Edit(Command::AddTrack {
+        Request::Edit(Command::from(hex_project::TrackCommand::AddTrack {
             name: "empty".into(),
-        }),
+        })),
     );
     let empty = third.state.project.tracks()[2].id();
     let original = run_applied(
         &mut h,
         &mut applied,
-        Request::Edit(Command::SetAudioFeed {
+        Request::Edit(Command::from(hex_project::RoutingCommand::SetAudioFeed {
             source: hex_project::RoutingOwner::Track(audio),
             destination: midi,
             gain: 0.5,
-        }),
+        })),
     );
     let pcm = resident_pcm(&original);
     let asset = original.state.project.assets().next().unwrap().id();
@@ -269,15 +269,15 @@ fn reorder_track_latency_100_tracks() {
         event = run_applied(
             &mut h,
             &mut applied,
-            Request::Edit(Command::AddTrack {
+            Request::Edit(Command::from(hex_project::TrackCommand::AddTrack {
                 name: format!("audio {i}"),
-            }),
+            })),
         );
         let track = event.state.project.tracks().last().unwrap().id();
         event = run_applied(
             &mut h,
             &mut applied,
-            Request::Edit(Command::PlaceClip {
+            Request::Edit(Command::from(hex_project::ClipCommand::PlaceClip {
                 track,
                 asset,
                 start: 0,
@@ -285,7 +285,7 @@ fn reorder_track_latency_100_tracks() {
                 source_offset: 0,
                 source_length: 8192,
                 looping: true,
-            }),
+            })),
         );
     }
     for _ in 0..50 {
@@ -294,11 +294,11 @@ fn reorder_track_latency_100_tracks() {
         event = run_applied(
             &mut h,
             &mut applied,
-            Request::Edit(Command::PlaceMidiClip {
+            Request::Edit(Command::from(hex_project::MidiCommand::PlaceMidiClip {
                 track,
                 start: BeatTime::ZERO,
                 length: BeatTime::ONE,
-            }),
+            })),
         );
         let Some(hex_project::Created::Clip(clip)) = event.created else {
             panic!("clip")
@@ -306,14 +306,14 @@ fn reorder_track_latency_100_tracks() {
         event = run_applied(
             &mut h,
             &mut applied,
-            Request::Edit(Command::AddMidiNote {
+            Request::Edit(Command::from(hex_project::MidiCommand::AddMidiNote {
                 clip,
                 start: BeatTime::ZERO,
                 duration: BeatTime::ONE,
                 pitch: 60,
                 channel: 0,
                 velocity: 80,
-            }),
+            })),
         );
     }
     assert_eq!(event.state.project.tracks().len(), 100);

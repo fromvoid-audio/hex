@@ -52,11 +52,11 @@ fn fixture(cx: &mut TestAppContext) -> Fixture {
     edit(
         &editor,
         &mut visual,
-        Command::PlaceMidiClip {
+        Command::from(hex_project::MidiCommand::PlaceMidiClip {
             track: tracks[1],
             start: BeatTime::ONE,
             length: BeatTime::from_quarters(4).unwrap(),
-        },
+        }),
     );
     let midi = editor.read_with(&visual, |view, _| {
         view.state
@@ -71,14 +71,14 @@ fn fixture(cx: &mut TestAppContext) -> Fixture {
     edit(
         &editor,
         &mut visual,
-        Command::AddMidiNote {
+        Command::from(hex_project::MidiCommand::AddMidiNote {
             clip: midi,
             start: BeatTime::ZERO,
             duration: BeatTime::ONE,
             pitch: 60,
             channel: 0,
             velocity: 100,
-        },
+        }),
     );
     // The cache intentionally caps samples at32;33 real notes also mount its
     // ordinary count badge, proving compact mode removes an existing detail.
@@ -86,34 +86,34 @@ fn fixture(cx: &mut TestAppContext) -> Fixture {
         edit(
             &editor,
             &mut visual,
-            Command::AddMidiNote {
+            Command::from(hex_project::MidiCommand::AddMidiNote {
                 clip: midi,
                 start: BeatTime::ZERO,
                 duration: BeatTime::ONE,
                 pitch,
                 channel: 0,
                 velocity: 100,
-            },
+            }),
         );
     }
     for (clip, name) in [(audio, "audio compact"), (midi, "midi compact")] {
         edit(
             &editor,
             &mut visual,
-            Command::RenameClip {
+            Command::from(hex_project::ClipCommand::RenameClip {
                 clip,
                 name: name.into(),
-            },
+            }),
         );
     }
     edit(
         &editor,
         &mut visual,
-        Command::SetClipFades {
+        Command::from(hex_project::ClipCommand::SetClipFades {
             clip: audio,
             fade_in: 12_000,
             fade_out: 12_000,
-        },
+        }),
     );
     editor.update(&mut visual, |view, cx| {
         view.snap_grid = super::musical_time::SnapGrid::Off;

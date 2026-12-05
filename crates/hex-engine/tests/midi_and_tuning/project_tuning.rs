@@ -10,9 +10,9 @@ fn tuning(project: &Project, hz: f64) -> Project {
     scale.set_reference(60, hz, 0).unwrap();
     let mut editor = Editor::new(project.clone(), 8).unwrap();
     editor
-        .execute(Command::SetTuning(
+        .execute(Command::from(hex_project::TrackCommand::SetTuning(
             ProjectTuning::new(true, scale, Audition::default()).unwrap(),
-        ))
+        )))
         .unwrap();
     editor.project().clone()
 }
@@ -23,12 +23,14 @@ fn fixture(
 ) -> (Project, hex_project::ClipId) {
     let mut e = Editor::new(Project::new(48000).unwrap(), 32).unwrap();
     let Created::Track(track) = e
-        .execute(Command::InsertTrackWithDevice {
-            name: "tuned".into(),
-            before_track: None,
-            slot: hex_project::TrackDeviceSlot::Instrument,
-            state: hex_project::default_instrument_state().unwrap(),
-        })
+        .execute(Command::from(
+            hex_project::TrackCommand::InsertTrackWithDevice {
+                name: "tuned".into(),
+                before_track: None,
+                slot: hex_project::TrackDeviceSlot::Instrument,
+                state: hex_project::default_instrument_state().unwrap(),
+            },
+        ))
         .unwrap()
     else {
         panic!("track")
@@ -39,19 +41,21 @@ fn fixture(
         kind,
     )
     .unwrap();
-    e.execute(Command::ReplaceDeviceState { device, state })
-        .unwrap();
+    e.execute(Command::from(
+        hex_project::DeviceCommand::ReplaceDeviceState { device, state },
+    ))
+    .unwrap();
     let Created::Clip(clip) = e
-        .execute(Command::PlaceMidiClip {
+        .execute(Command::from(hex_project::MidiCommand::PlaceMidiClip {
             track,
             start: BeatTime::ZERO,
             length: BeatTime::ONE,
-        })
+        }))
         .unwrap()
     else {
         panic!("clip")
     };
-    e.execute(Command::AddMidiNote {
+    e.execute(Command::from(hex_project::MidiCommand::AddMidiNote {
         clip,
         start: BeatTime::ZERO,
         duration: if short {
@@ -62,21 +66,23 @@ fn fixture(
         pitch: 60,
         channel: 0,
         velocity: 100,
-    })
+    }))
     .unwrap();
     let Created::Scene(scene) = e
-        .execute(Command::AddScene {
+        .execute(Command::from(hex_project::ClipCommand::AddScene {
             name: "tuning".into(),
-        })
+        }))
         .unwrap()
     else {
         panic!("scene")
     };
     let Created::SessionClip(session) = e
-        .execute(Command::CopyArrangementMidiToSession {
-            source: clip,
-            scene,
-        })
+        .execute(Command::from(
+            hex_project::ClipCommand::CopyArrangementMidiToSession {
+                source: clip,
+                scene,
+            },
+        ))
         .unwrap()
     else {
         panic!("session")

@@ -353,35 +353,35 @@ fn section_edit_benchmark() {
     let operations: [(&str, Command); 4] = [
         (
             "reorder",
-            Command::ReorderSectionAfter {
+            Command::from(hex_project::SectionCommand::ReorderSectionAfter {
                 section: first.0,
                 after: last.0,
-            },
+            }),
         ),
         (
             "duplicate_at",
-            Command::DuplicateArrangementSectionAt {
+            Command::from(hex_project::SectionCommand::DuplicateArrangementSectionAt {
                 section: first.0,
                 target: last.0,
                 after: true,
-            },
+            }),
         ),
         (
             "resize_edge",
-            Command::ResizeArrangementSectionEdge {
+            Command::from(hex_project::SectionCommand::ResizeArrangementSectionEdge {
                 section: last.0,
                 edge: TrimEdge::Right,
                 boundary: bar_after,
-            },
+            }),
         ),
         (
             "add_marker",
-            Command::AddArrangementSection {
+            Command::from(hex_project::SectionCommand::AddArrangementSection {
                 name: "bench".into(),
                 color: ElementColor::Cyan,
                 start: last.2,
                 end: bar_after,
-            },
+            }),
         ),
     ];
     for (cursor_name, frame) in cursors {

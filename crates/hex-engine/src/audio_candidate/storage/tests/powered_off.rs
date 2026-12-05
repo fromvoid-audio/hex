@@ -81,12 +81,12 @@ fn verify_typed_off(on_return: bool) {
     let effects = AudioCandidateEffects::new(&registry);
     let mut editor = Editor::new(Project::new(48_000).unwrap(), 8).unwrap();
     let Created::Imported { track, asset, .. } = editor
-        .execute(Command::ImportAudioTrack {
+        .execute(Command::from(hex_project::ClipCommand::ImportAudioTrack {
             name: "input".into(),
             path: "memory/off.wav".into(),
             sample_rate: 48_000,
             frames: 514,
-        })
+        }))
         .unwrap()
     else {
         panic!("audio")
@@ -94,34 +94,34 @@ fn verify_typed_off(on_return: bool) {
     let state = definition.default_state().unwrap();
     let (command, owner) = if on_return {
         let Created::ReturnTrack(bus) = editor
-            .execute(Command::AddReturnTrack {
+            .execute(Command::from(hex_project::TrackCommand::AddReturnTrack {
                 name: "send".into(),
-            })
+            }))
             .unwrap()
         else {
             panic!("return");
         };
         editor
-            .execute(Command::SetReturnSend {
+            .execute(Command::from(hex_project::TrackCommand::SetReturnSend {
                 track,
                 return_track: bus,
                 gain: 0.5,
-            })
+            }))
             .unwrap();
         (
-            Command::InsertReturnDevice {
+            Command::from(hex_project::DeviceCommand::InsertReturnDevice {
                 return_track: bus,
                 before: None,
                 state: state.clone(),
-            },
+            }),
             hex_lattice::ProcessorChainOwner::Return(bus.value()),
         )
     } else {
         (
-            Command::InsertMainDevice {
+            Command::from(hex_project::DeviceCommand::InsertMainDevice {
                 before: None,
                 state: state.clone(),
-            },
+            }),
             hex_lattice::ProcessorChainOwner::Main,
         )
     };
@@ -129,10 +129,10 @@ fn verify_typed_off(on_return: bool) {
         panic!("off device")
     };
     editor
-        .execute(Command::SetDeviceBypass {
+        .execute(Command::from(hex_project::DeviceCommand::SetDeviceBypass {
             device,
             bypassed: true,
-        })
+        }))
         .unwrap();
     let quote = effects.quote(editor.project(), 1).unwrap();
     let mut candidate = AudioCandidatePreparation::try_new_on_control(
@@ -268,20 +268,20 @@ fn ordinary_main_off_does_not_consume_the_full_stateful_budget() {
     let state = native.default_state().unwrap();
     for _ in 0..hex_lattice::MAX_STATEFUL_PROCESSORS / hex_project::MAX_DEVICES_PER_TRACK {
         let Created::Track(track) = editor
-            .execute(Command::AddTrack {
+            .execute(Command::from(hex_project::TrackCommand::AddTrack {
                 name: "budget".into(),
-            })
+            }))
             .unwrap()
         else {
             panic!("track")
         };
         for _ in 0..hex_project::MAX_DEVICES_PER_TRACK {
             editor
-                .execute(Command::InsertDevice {
+                .execute(Command::from(hex_project::DeviceCommand::InsertDevice {
                     track,
                     before: None,
                     state: state.clone(),
-                })
+                }))
                 .unwrap();
         }
     }
@@ -302,19 +302,21 @@ fn ordinary_main_off_does_not_consume_the_full_stateful_budget() {
         hex_lattice::MAX_STATEFUL_PROCESSORS
     );
     let Created::Device(device) = editor
-        .execute(Command::InsertMainDevice {
-            before: None,
-            state: definition.default_state().unwrap(),
-        })
+        .execute(Command::from(
+            hex_project::DeviceCommand::InsertMainDevice {
+                before: None,
+                state: definition.default_state().unwrap(),
+            },
+        ))
         .unwrap()
     else {
         panic!("main")
     };
     editor
-        .execute(Command::SetDeviceBypass {
+        .execute(Command::from(hex_project::DeviceCommand::SetDeviceBypass {
             device,
             bypassed: true,
-        })
+        }))
         .unwrap();
     let off = compile(editor.project()).unwrap();
     assert!(
@@ -326,19 +328,19 @@ fn ordinary_main_off_does_not_consume_the_full_stateful_budget() {
     );
     // A genuine additional runtime still exceeds the same global limit.
     let Created::Track(track) = editor
-        .execute(Command::AddTrack {
+        .execute(Command::from(hex_project::TrackCommand::AddTrack {
             name: "overflow".into(),
-        })
+        }))
         .unwrap()
     else {
         panic!("track")
     };
     editor
-        .execute(Command::InsertDevice {
+        .execute(Command::from(hex_project::DeviceCommand::InsertDevice {
             track,
             before: None,
             state,
-        })
+        }))
         .unwrap();
     assert_eq!(
         compile(editor.project()).err(),

@@ -65,25 +65,25 @@ fn saved_loop_edge_trims_and_recursive_splits_preserve_absolute_pcm() {
     let fixture = Fixture::new();
     let mut editor = Editor::new(Project::new(48_000).unwrap(), 16).unwrap();
     let Created::Track(track) = editor
-        .execute(Command::AddTrack {
+        .execute(Command::from(hex_project::TrackCommand::AddTrack {
             name: "loop".into(),
-        })
+        }))
         .unwrap()
     else {
         panic!("track created");
     };
     let Created::Asset(asset) = editor
-        .execute(Command::AddAsset {
+        .execute(Command::from(hex_project::ClipCommand::AddAsset {
             path: "source.wav".into(),
             sample_rate: 48_000,
             frames: 5,
-        })
+        }))
         .unwrap()
     else {
         panic!("asset created");
     };
     let Created::Clip(clip) = editor
-        .execute(Command::PlaceClip {
+        .execute(Command::from(hex_project::ClipCommand::PlaceClip {
             track,
             asset,
             start: 10,
@@ -91,7 +91,7 @@ fn saved_loop_edge_trims_and_recursive_splits_preserve_absolute_pcm() {
             source_offset: 1,
             source_length: 3,
             looping: true,
-        })
+        }))
         .unwrap()
     else {
         panic!("clip created");
@@ -105,11 +105,11 @@ fn saved_loop_edge_trims_and_recursive_splits_preserve_absolute_pcm() {
         ],
     );
     editor
-        .execute(Command::TrimClipEdge {
+        .execute(Command::from(hex_project::ClipCommand::TrimClipEdge {
             clip,
             edge: TrimEdge::Left,
             frame: 12,
-        })
+        }))
         .unwrap();
     assert_eq!(editor.project().clip(clip).unwrap().source_phase(), 2);
     let trimmed = fixture.render(editor.project(), "trimmed");
@@ -120,36 +120,39 @@ fn saved_loop_edge_trims_and_recursive_splits_preserve_absolute_pcm() {
     assert!(editor.try_redo().unwrap());
     assert_eq!(fixture.render(editor.project(), "redo"), trimmed);
     editor
-        .execute(Command::TrimClipEdge {
+        .execute(Command::from(hex_project::ClipCommand::TrimClipEdge {
             clip,
             edge: TrimEdge::Left,
             frame: 11,
-        })
+        }))
         .unwrap();
     assert_eq!(editor.project().clip(clip).unwrap().source_phase(), 1);
     editor
-        .execute(Command::TrimClipEdge {
+        .execute(Command::from(hex_project::ClipCommand::TrimClipEdge {
             clip,
             edge: TrimEdge::Right,
             frame: 25,
-        })
+        }))
         .unwrap();
     assert_eq!(editor.project().clip(clip).unwrap().source_length(), 3);
     let extended = fixture.render(editor.project(), "extended");
     assert_eq!(&extended[11..22], &original[11..22]);
     assert_near(&extended[22..], &[8192, 16384, -8192]);
     let Created::Clip(right) = editor
-        .execute(Command::SplitClip { clip, frame: 17 })
+        .execute(Command::from(hex_project::ClipCommand::SplitClip {
+            clip,
+            frame: 17,
+        }))
         .unwrap()
     else {
         panic!("right child created");
     };
     assert_eq!(editor.project().clip(right).unwrap().source_phase(), 1);
     editor
-        .execute(Command::SplitClip {
+        .execute(Command::from(hex_project::ClipCommand::SplitClip {
             clip: right,
             frame: 19,
-        })
+        }))
         .unwrap();
     assert_eq!(fixture.render(editor.project(), "split"), extended);
 }

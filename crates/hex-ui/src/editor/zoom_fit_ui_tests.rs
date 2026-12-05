@@ -19,20 +19,26 @@ fn midi_fit_targets_current_selected_notes_or_all_notes_in_both_axes(cx: &mut Te
     let beat = BeatTime::ONE.raw();
     editor.update(&mut visual, |v, _| {
         assert!(
-            v.enqueue(Request::Edit(Command::AddMidiNotes {
-                clip,
-                notes: [(0, 48), (beat, 64), (3 * beat, 90)]
-                    .into_iter()
-                    .map(|(start, pitch)| MidiNoteInsert {
-                        active: true,
-                        start: BeatTime::from_raw(start),
-                        duration: BeatTime::from_raw(if start == 0 { beat / 4 } else { beat / 2 }),
-                        pitch,
-                        channel: 0,
-                        velocity: 100,
-                    })
-                    .collect(),
-            }))
+            v.enqueue(Request::Edit(Command::from(
+                hex_project::MidiCommand::AddMidiNotes {
+                    clip,
+                    notes: [(0, 48), (beat, 64), (3 * beat, 90)]
+                        .into_iter()
+                        .map(|(start, pitch)| MidiNoteInsert {
+                            active: true,
+                            start: BeatTime::from_raw(start),
+                            duration: BeatTime::from_raw(if start == 0 {
+                                beat / 4
+                            } else {
+                                beat / 2
+                            }),
+                            pitch,
+                            channel: 0,
+                            velocity: 100,
+                        })
+                        .collect(),
+                }
+            )))
         );
     });
     pump(&editor, &mut visual);
@@ -156,7 +162,9 @@ fn midi_fit_targets_current_selected_notes_or_all_notes_in_both_axes(cx: &mut Te
     });
     visual.simulate_keystrokes("z");
     editor.update(&mut visual, |v, _| {
-        assert!(v.enqueue(Request::Edit(Command::RemoveMidiNote(selected))))
+        assert!(v.enqueue(Request::Edit(Command::from(
+            hex_project::MidiCommand::RemoveMidiNote(selected)
+        ))))
     });
     pump(&editor, &mut visual);
     editor.update(&mut visual, |v, cx| {
@@ -174,20 +182,22 @@ fn midi_fit_targets_current_selected_notes_or_all_notes_in_both_axes(cx: &mut Te
     });
     editor.update(&mut visual, |v, _| {
         assert!(
-            v.enqueue(Request::Edit(Command::AddMidiNotes {
-                clip,
-                notes: [0, 127]
-                    .into_iter()
-                    .map(|pitch| MidiNoteInsert {
-                        active: true,
-                        start: BeatTime::ZERO,
-                        duration: BeatTime::ONE,
-                        pitch,
-                        channel: 0,
-                        velocity: 100
-                    })
-                    .collect(),
-            }))
+            v.enqueue(Request::Edit(Command::from(
+                hex_project::MidiCommand::AddMidiNotes {
+                    clip,
+                    notes: [0, 127]
+                        .into_iter()
+                        .map(|pitch| MidiNoteInsert {
+                            active: true,
+                            start: BeatTime::ZERO,
+                            duration: BeatTime::ONE,
+                            pitch,
+                            channel: 0,
+                            velocity: 100
+                        })
+                        .collect(),
+                }
+            )))
         )
     });
     pump(&editor, &mut visual);
@@ -383,10 +393,12 @@ fn empty_midi_fit_keeps_ruler_selection_and_back_geometry_through_ack_and_reset(
     // A canonical unrelated ACK retains both manual view and the pending Back owner.
     click(&mut visual, "midi-zoom-fit");
     editor.update(&mut visual, |v, _| {
-        assert!(v.enqueue(Request::Edit(Command::RenameTrack {
-            track: v.selected_track.unwrap(),
-            name: "fit ack".into()
-        })))
+        assert!(v.enqueue(Request::Edit(Command::from(
+            hex_project::TrackCommand::RenameTrack {
+                track: v.selected_track.unwrap(),
+                name: "fit ack".into()
+            }
+        ))))
     });
     pump(&editor, &mut visual);
     visual.simulate_keystrokes("z");
@@ -496,7 +508,9 @@ fn empty_arrangement_fits_existing_horizon_and_restores_without_a_musical_edit(
 ) {
     let (mut visual, editor, _environment, clip) = fixture(cx);
     editor.update(&mut visual, |v, _| {
-        assert!(v.enqueue(Request::Edit(Command::RemoveMidiClip(clip))))
+        assert!(v.enqueue(Request::Edit(Command::from(
+            hex_project::MidiCommand::RemoveMidiClip(clip)
+        ))))
     });
     pump(&editor, &mut visual);
     let prior = Some(Viewport {
@@ -526,21 +540,23 @@ fn empty_arrangement_fits_existing_horizon_and_restores_without_a_musical_edit(
 fn console_midi_fit_back_is_local_and_explicit_clip_changes_retire_back(cx: &mut TestAppContext) {
     let (mut visual, editor, _environment, original) = fixture(cx);
     editor.update(&mut visual, |v, _| {
-        assert!(v.enqueue(Request::Edit(Command::AddScene {
-            name: "fit console".into()
-        })))
+        assert!(v.enqueue(Request::Edit(Command::from(
+            hex_project::ClipCommand::AddScene {
+                name: "fit console".into()
+            }
+        ))))
     });
     pump(&editor, &mut visual);
     let scene = editor.read_with(&visual, |v, _| {
         v.state.as_ref().unwrap().project.scenes()[0].id()
     });
     editor.update(&mut visual, |v, _| {
-        assert!(
-            v.enqueue(Request::Edit(Command::CopyArrangementMidiToSession {
+        assert!(v.enqueue(Request::Edit(Command::from(
+            hex_project::ClipCommand::CopyArrangementMidiToSession {
                 source: original,
                 scene
-            }))
-        )
+            }
+        ))))
     });
     pump(&editor, &mut visual);
     let (track, clip) = editor.read_with(&visual, |v, _| {
@@ -634,7 +650,9 @@ fn shortening_edit_preserves_arranger_view_through_real_ack_and_repaints(cx: &mu
             assert!(v.enqueue(Request::EditArrangementSection {
                 project_generation: v.project_generation,
                 revision,
-                command: Command::RemoveArrangementSection(section),
+                command: Command::from(hex_project::SectionCommand::RemoveArrangementSection(
+                    section
+                )),
             }));
         });
         pump(&editor, &mut visual);
@@ -644,15 +662,17 @@ fn shortening_edit_preserves_arranger_view_through_real_ack_and_repaints(cx: &mu
         (p.tracks()[0].id(), p.clip(audio).unwrap().asset())
     });
     editor.update(&mut visual, |v, _| {
-        assert!(v.enqueue(Request::Edit(Command::PlaceClip {
-            track,
-            asset,
-            start: 9_000_000,
-            duration: 48_000,
-            source_offset: 0,
-            source_length: 48_000,
-            looping: false,
-        })));
+        assert!(v.enqueue(Request::Edit(Command::from(
+            hex_project::ClipCommand::PlaceClip {
+                track,
+                asset,
+                start: 9_000_000,
+                duration: 48_000,
+                source_offset: 0,
+                source_length: 48_000,
+                looping: false,
+            }
+        ))));
     });
     pump(&editor, &mut visual);
     let tail = editor.read_with(&visual, |v, _| {
@@ -911,15 +931,17 @@ fn arranger_bounds_include_unfocused_automation_and_empty_project_buffer(cx: &mu
     });
     let beat = BeatTime::from_quarters(100).unwrap();
     editor.update(&mut visual, |v, _| {
-        assert!(v.enqueue(Request::Edit(Command::ReplaceTrackGainEnvelope {
-            track,
-            points: vec![hex_project::GainPoint {
-                incoming_gain: None,
-                beat,
-                gain: 0.5,
-                outgoing: hex_project::GainInterpolation::Linear
-            }],
-        })))
+        assert!(v.enqueue(Request::Edit(Command::from(
+            hex_project::AutomationCommand::ReplaceTrackGainEnvelope {
+                track,
+                points: vec![hex_project::GainPoint {
+                    incoming_gain: None,
+                    beat,
+                    gain: 0.5,
+                    outgoing: hex_project::GainInterpolation::Linear
+                }],
+            }
+        ))))
     });
     pump(&editor, &mut visual);
     visual.simulate_keystrokes("cmd-0");
@@ -948,7 +970,9 @@ fn arranger_bounds_include_unfocused_automation_and_empty_project_buffer(cx: &mu
             .iter()
             .map(|t| t.id())
             .collect();
-        assert!(v.enqueue(Request::Edit(Command::RemoveTracks(tracks))));
+        assert!(v.enqueue(Request::Edit(Command::from(
+            hex_project::TrackCommand::RemoveTracks(tracks)
+        ))));
     });
     pump(&editor, &mut visual);
     editor.read_with(&visual, |v, _| {
@@ -985,9 +1009,11 @@ fn arrange_vertical_back_prunes_removed_rows_and_clamps_scroll_after_resize(
     let (mut visual, editor, _environment, _) = fixture(cx);
     for index in 0..4 {
         editor.update(&mut visual, |view, _| {
-            assert!(view.enqueue(Request::Edit(Command::AddTrack {
-                name: format!("fit {index}")
-            })))
+            assert!(view.enqueue(Request::Edit(Command::from(
+                hex_project::TrackCommand::AddTrack {
+                    name: format!("fit {index}")
+                }
+            ))))
         });
         pump(&editor, &mut visual);
     }
@@ -1033,7 +1059,9 @@ fn arrange_vertical_back_prunes_removed_rows_and_clamps_scroll_after_resize(
     visual.simulate_keystrokes("z");
     visual.run_until_parked();
     editor.update(&mut visual, |view, _| {
-        assert!(view.enqueue(Request::Edit(Command::RemoveTrack(tracks[0]))))
+        assert!(view.enqueue(Request::Edit(Command::from(
+            hex_project::TrackCommand::RemoveTrack(tracks[0])
+        ))))
     });
     pump(&editor, &mut visual);
     visual.simulate_resize(gpui::size(px(1200.0), px(680.0)));

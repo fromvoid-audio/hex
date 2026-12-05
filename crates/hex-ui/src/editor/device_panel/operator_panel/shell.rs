@@ -129,7 +129,9 @@ pub(super) fn operator_row(
                 match next {
                     Ok(state) => {
                         let _ = view.enqueue_device_barrier(hex_session::service::Request::Edit(
-                            hex_project::Command::ReplaceDeviceState { device, state },
+                            hex_project::Command::from(
+                                hex_project::DeviceCommand::ReplaceDeviceState { device, state },
+                            ),
                         ));
                     }
                     Err(error) => {

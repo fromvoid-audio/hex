@@ -13,9 +13,11 @@ fn track_switch_observation_does_not_hide_a_recovery_conflict() {
     let mut service = Service::with_recovery(48_000, 16, 8_000_000, path.clone()).unwrap();
     next(&service);
     service
-        .submit(Request::Edit(Command::AddTrack {
-            name: "first".into(),
-        }))
+        .submit(Request::Edit(Command::from(
+            hex_project::TrackCommand::AddTrack {
+                name: "first".into(),
+            },
+        )))
         .unwrap();
     let added = next(&service);
     wait_for_journal(&path, &added.state.project);
@@ -27,10 +29,12 @@ fn track_switch_observation_does_not_hide_a_recovery_conflict() {
         .unwrap()
         .push((path.clone(), entered_tx, release_rx));
     service
-        .submit(Request::Edit(Command::ToggleSolo {
-            track,
-            exclusive: true,
-        }))
+        .submit(Request::Edit(Command::from(
+            hex_project::TrackCommand::ToggleSolo {
+                track,
+                exclusive: true,
+            },
+        )))
         .unwrap();
     entered
         .recv_timeout(std::time::Duration::from_millis(500))
@@ -61,18 +65,22 @@ fn unread_track_switch_observation_never_blocks_later_terminals() {
     let mut service = Service::new(48_000, 16, 8_000_000).unwrap();
     next(&service);
     service
-        .submit(Request::Edit(Command::AddTrack {
-            name: "first".into(),
-        }))
+        .submit(Request::Edit(Command::from(
+            hex_project::TrackCommand::AddTrack {
+                name: "first".into(),
+            },
+        )))
         .unwrap();
     let added = next(&service);
     let track = added.state.project.tracks()[0].id();
     for expected in [true, false] {
         service
-            .submit(Request::Edit(Command::ToggleSolo {
-                track,
-                exclusive: true,
-            }))
+            .submit(Request::Edit(Command::from(
+                hex_project::TrackCommand::ToggleSolo {
+                    track,
+                    exclusive: true,
+                },
+            )))
             .unwrap();
         let terminal = next(&service);
         assert!(terminal.request_complete && terminal.error.is_none());

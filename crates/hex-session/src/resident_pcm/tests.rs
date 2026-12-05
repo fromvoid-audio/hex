@@ -231,17 +231,17 @@ fn batch_union_refuses_atomically_and_session_cells_retain_original_rate() {
     assert_eq!(session.project(), &before);
     assert_eq!(session.resident_frames(), 0);
     let Created::Track(track) = session
-        .command(Command::AddTrack {
+        .command(Command::from(hex_project::TrackCommand::AddTrack {
             name: "sample".into(),
-        })
+        }))
         .unwrap()
     else {
         panic!("track")
     };
     let Created::Scene(scene) = session
-        .command(Command::AddScene {
+        .command(Command::from(hex_project::ClipCommand::AddScene {
             name: "scene".into(),
-        })
+        }))
         .unwrap()
     else {
         panic!("scene")

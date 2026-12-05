@@ -619,11 +619,11 @@ mod tests {
         let reader = hex_media::VerifiedWavReader::open(&fixture.0, limits).unwrap();
         let mut editor = Editor::new(Project::new(48000).unwrap(), 2).unwrap();
         let Created::Asset(asset) = editor
-            .execute(Command::AddAsset {
+            .execute(Command::from(hex_project::ClipCommand::AddAsset {
                 path: "source.wav".into(),
                 sample_rate: 48000,
                 frames: 4096,
-            })
+            }))
             .unwrap()
         else {
             panic!("asset")
@@ -667,11 +667,13 @@ mod tests {
         let mut editor =
             hex_project::Editor::new(hex_project::Project::new(48_000).unwrap(), 2).unwrap();
         let hex_project::Created::Asset(asset) = editor
-            .execute(hex_project::Command::AddAsset {
-                path: "source.wav".into(),
-                sample_rate: 48_000,
-                frames: 8192,
-            })
+            .execute(hex_project::Command::from(
+                hex_project::ClipCommand::AddAsset {
+                    path: "source.wav".into(),
+                    sample_rate: 48_000,
+                    frames: 8192,
+                },
+            ))
             .unwrap()
         else {
             panic!("asset")

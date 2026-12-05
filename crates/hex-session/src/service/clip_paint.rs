@@ -29,11 +29,13 @@ impl PaintMidiClip {
         if gesture_active {
             return Err("finish or cancel the active gesture before painting clips".into());
         }
-        Ok(Command::PlaceMidiClipWithOverwrite {
-            track: self.track,
-            start: self.start,
-            length: self.length,
-        })
+        Ok(Command::from(
+            hex_project::MidiCommand::PlaceMidiClipWithOverwrite {
+                track: self.track,
+                start: self.start,
+                length: self.length,
+            },
+        ))
     }
 }
 
@@ -58,9 +60,9 @@ mod tests {
         next_event(&service);
         let state = run(
             &service,
-            Request::Edit(Command::AddTrack {
+            Request::Edit(Command::from(hex_project::TrackCommand::AddTrack {
                 name: "track".into(),
-            }),
+            })),
         );
         let track = state.state.project.tracks()[0].id();
         (service, state, track)
@@ -95,11 +97,11 @@ mod tests {
         let (service, _, track) = fixture();
         let before = run(
             &service,
-            Request::Edit(Command::PlaceMidiClip {
+            Request::Edit(Command::from(hex_project::MidiCommand::PlaceMidiClip {
                 track,
                 start: BeatTime::ZERO,
                 length: BeatTime::from_quarters(4).unwrap(),
-            }),
+            })),
         );
         run(
             &service,
@@ -176,13 +178,16 @@ mod tests {
         );
         let changed = run(
             &service,
-            Request::Edit(Command::RenameTrack {
+            Request::Edit(Command::from(hex_project::TrackCommand::RenameTrack {
                 track,
                 name: "new".into(),
-            }),
+            })),
         );
         refused(&service, captured, &changed);
-        let removed = run(&service, Request::Edit(Command::RemoveTrack(track)));
+        let removed = run(
+            &service,
+            Request::Edit(Command::from(hex_project::TrackCommand::RemoveTrack(track))),
+        );
         refused(
             &service,
             PaintMidiClip {
@@ -207,9 +212,9 @@ mod tests {
         assert!(replaced.project_replaced);
         let same_ids = run(
             &service,
-            Request::Edit(Command::AddTrack {
+            Request::Edit(Command::from(hex_project::TrackCommand::AddTrack {
                 name: "replacement".into(),
-            }),
+            })),
         );
         assert_eq!(same_ids.state.project.tracks()[0].id(), track);
         refused(&service, captured, &same_ids);

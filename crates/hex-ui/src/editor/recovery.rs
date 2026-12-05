@@ -6,7 +6,9 @@ use super::{
 };
 use hex_engine::playback::{PlaybackAction, PlaybackCommand};
 use hex_engine::{AudioSourceContext, NativeDeviceClass};
-use hex_project::{AudioViewResizeOperation, ClipId, Command};
+use hex_project::{
+    AudioViewResizeOperation, ClipCommand, ClipId, Command, DeviceCommand, TrackCommand,
+};
 use hex_session::service::{
     DeviceClipboardAction, NativeDeviceDropSource, Request, SamplerEdit, TrackClipboardAction,
     ViewState,
@@ -22,8 +24,11 @@ pub(in crate::editor) mod tests;
 mod classification_tests;
 
 fn clip_play_start(request: &Request) -> Option<ClipId> {
-    match request {
-        Request::Edit(Command::ResizeAudioClipView {
+    let Request::Edit(command) = request else {
+        return None;
+    };
+    match command.as_clip() {
+        Some(ClipCommand::ResizeAudioClipView {
             clip,
             operation: AudioViewResizeOperation::PlayStart { .. },
         }) => Some(*clip),
@@ -32,27 +37,33 @@ fn clip_play_start(request: &Request) -> Option<ClipId> {
 }
 
 fn is_mixer_control_edit(request: &Request) -> bool {
+    let Request::Edit(command) = request else {
+        return false;
+    };
     matches!(
-        request,
-        Request::Edit(
-            Command::Gain { .. }
-                | Command::SetTrackGains { .. }
-                | Command::MasterGain { .. }
-                | Command::ReturnGain { .. }
-                | Command::Balance { .. }
+        command.as_track(),
+        Some(
+            TrackCommand::Gain { .. }
+                | TrackCommand::SetTrackGains { .. }
+                | TrackCommand::MasterGain { .. }
+                | TrackCommand::ReturnGain { .. }
+                | TrackCommand::Balance { .. }
         )
     )
 }
 
 fn is_track_switch_edit(request: &Request) -> bool {
+    let Request::Edit(command) = request else {
+        return false;
+    };
     matches!(
-        request,
-        Request::Edit(
-            Command::ToggleSolo { .. }
-                | Command::ToggleSoloTracks { .. }
-                | Command::ToggleMute(_)
-                | Command::ToggleTracksMute(_)
-                | Command::Mute { .. }
+        command.as_track(),
+        Some(
+            TrackCommand::ToggleSolo { .. }
+                | TrackCommand::ToggleSoloTracks { .. }
+                | TrackCommand::ToggleMute(_)
+                | TrackCommand::ToggleTracksMute(_)
+                | TrackCommand::Mute { .. }
         )
     )
 }
@@ -206,12 +217,17 @@ pub(super) fn is_graph_republishing_edit(request: &Request) -> bool {
 
 fn deferred_graph_edit_waiting_status(request: &Request) -> &'static str {
     match request {
-        Request::Edit(Command::ToggleSolo { .. } | Command::ToggleSoloTracks { .. }) => {
-            "restarting audio · solo will update when ready"
-        }
-        Request::Edit(
-            Command::ToggleMute(_) | Command::ToggleTracksMute(_) | Command::Mute { .. },
-        ) => "restarting audio · mute will update when ready",
+        Request::Edit(command) => match command.as_track() {
+            Some(TrackCommand::ToggleSolo { .. } | TrackCommand::ToggleSoloTracks { .. }) => {
+                "restarting audio · solo will update when ready"
+            }
+            Some(
+                TrackCommand::ToggleMute(_)
+                | TrackCommand::ToggleTracksMute(_)
+                | TrackCommand::Mute { .. },
+            ) => "restarting audio · mute will update when ready",
+            _ => "restarting audio · edit will apply when ready",
+        },
         Request::Undo => "restarting audio · undo will apply when ready",
         Request::Redo => "restarting audio · redo will apply when ready",
         _ => "restarting audio · edit will apply when ready",
@@ -220,12 +236,17 @@ fn deferred_graph_edit_waiting_status(request: &Request) -> &'static str {
 
 fn deferred_graph_edit_applying_status(request: &Request) -> &'static str {
     match request {
-        Request::Edit(Command::ToggleSolo { .. } | Command::ToggleSoloTracks { .. }) => {
-            "updating solo"
-        }
-        Request::Edit(
-            Command::ToggleMute(_) | Command::ToggleTracksMute(_) | Command::Mute { .. },
-        ) => "updating mute",
+        Request::Edit(command) => match command.as_track() {
+            Some(TrackCommand::ToggleSolo { .. } | TrackCommand::ToggleSoloTracks { .. }) => {
+                "updating solo"
+            }
+            Some(
+                TrackCommand::ToggleMute(_)
+                | TrackCommand::ToggleTracksMute(_)
+                | TrackCommand::Mute { .. },
+            ) => "updating mute",
+            _ => "applying edit",
+        },
         Request::Undo => "undoing",
         Request::Redo => "redoing",
         _ => "applying edit",
@@ -464,34 +485,41 @@ fn request_is_current_for_recovery(
             (project_generation, revision) == (context.project_generation, context.editor_revision)
         }
         Request::AddNativeDevice { track, .. } => state.project.track(*track).is_some(),
-        Request::Edit(Command::RemoveDevice(device))
-        | Request::Edit(Command::ToggleDeviceBypass { device }) => {
-            state.project.device(*device).is_some()
-        }
-        Request::Edit(
-            Command::Gain { track, .. }
-            | Command::Balance { track, .. }
-            | Command::ToggleSolo { track, .. }
-            | Command::ToggleMute(track)
-            | Command::Mute { track, .. },
-        ) => state.project.track(*track).is_some(),
-        Request::Edit(Command::ToggleSoloTracks { tracks, .. })
-        | Request::Edit(Command::ToggleTracksMute(tracks)) => tracks
-            .ids()
-            .iter()
-            .all(|track| state.project.track(*track).is_some()),
-        Request::Edit(Command::SetTrackGains { gains }) => {
-            !gains.is_empty()
-                && gains
+        Request::Edit(command) => match command {
+            Command::Device(device_cmd) => match device_cmd.as_ref() {
+                DeviceCommand::RemoveDevice(device)
+                | DeviceCommand::ToggleDeviceBypass { device } => {
+                    state.project.device(*device).is_some()
+                }
+                _ => true,
+            },
+            Command::Track(track_cmd) => match track_cmd.as_ref() {
+                TrackCommand::Gain { track, .. }
+                | TrackCommand::Balance { track, .. }
+                | TrackCommand::ToggleSolo { track, .. }
+                | TrackCommand::ToggleMute(track)
+                | TrackCommand::Mute { track, .. } => state.project.track(*track).is_some(),
+                TrackCommand::ToggleSoloTracks { tracks, .. }
+                | TrackCommand::ToggleTracksMute(tracks) => tracks
+                    .ids()
                     .iter()
-                    .all(|(track, _)| state.project.track(*track).is_some())
-        }
-        Request::Edit(Command::MasterGain { .. }) => true,
-        Request::Edit(Command::ReturnGain { return_track, .. }) => state
-            .project
-            .return_tracks()
-            .iter()
-            .any(|track| track.id() == *return_track),
+                    .all(|track| state.project.track(*track).is_some()),
+                TrackCommand::SetTrackGains { gains } => {
+                    !gains.is_empty()
+                        && gains
+                            .iter()
+                            .all(|(track, _)| state.project.track(*track).is_some())
+                }
+                TrackCommand::MasterGain { .. } => true,
+                TrackCommand::ReturnGain { return_track, .. } => state
+                    .project
+                    .return_tracks()
+                    .iter()
+                    .any(|track| track.id() == *return_track),
+                _ => true,
+            },
+            _ => true,
+        },
         _ => true,
     }
 }
@@ -635,11 +663,16 @@ impl EditorView {
         {
             return Some(DeferredEditKind::SampleDrop);
         }
-        if matches!(request, Request::Edit(Command::RemoveDevice(_))) {
-            return Some(DeferredEditKind::RemoveDevice);
-        }
-        if matches!(request, Request::Edit(Command::ToggleDeviceBypass { .. })) {
-            return Some(DeferredEditKind::ToggleDeviceBypass);
+        if let Request::Edit(command) = request {
+            if matches!(command.as_device(), Some(DeviceCommand::RemoveDevice(_))) {
+                return Some(DeferredEditKind::RemoveDevice);
+            }
+            if matches!(
+                command.as_device(),
+                Some(DeviceCommand::ToggleDeviceBypass { .. })
+            ) {
+                return Some(DeferredEditKind::ToggleDeviceBypass);
+            }
         }
         if is_mixer_control_edit(request) {
             return Some(DeferredEditKind::MixerControl);
@@ -800,7 +833,11 @@ impl EditorView {
                 self.defer_play_until_audio_recovers();
             }
         }
-        let is_pan = matches!(request, Request::Edit(Command::Balance { .. }));
+        let is_pan = matches!(
+            &request,
+            Request::Edit(command)
+                if matches!(command.as_track(), Some(TrackCommand::Balance { .. }))
+        );
         let graph_status = deferred_graph_edit_waiting_status(&request);
         self.audio_pub.recovery.deferred_edit = Some(DeferredGraphEdit {
             kind,
@@ -853,7 +890,8 @@ impl EditorView {
         let graph_edit = pending.kind == DeferredEditKind::GraphEdit;
         let is_pan = matches!(
             pending.request.as_ref(),
-            Request::Edit(Command::Balance { .. })
+            Request::Edit(command)
+                if matches!(command.as_track(), Some(TrackCommand::Balance { .. }))
         );
         let graph_status = deferred_graph_edit_applying_status(pending.request.as_ref());
         if (sample_drop && !self.pending_sample_drop_matches(&pending.request))
@@ -906,7 +944,11 @@ impl EditorView {
         }
         if matches!(
             pending.request.as_ref(),
-            Request::Edit(Command::ResizeAudioClipView { .. })
+            Request::Edit(command)
+                if matches!(
+                    command.as_clip(),
+                    Some(ClipCommand::ResizeAudioClipView { .. })
+                )
         ) {
             self.mark_replayed_trim(&pending.request);
             self.mark_replayed_clip_loop(&pending.request);

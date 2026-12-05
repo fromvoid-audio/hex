@@ -69,7 +69,7 @@ pub(super) fn apply(
     // Constant-depth owner composition; no second history or publication edge.
     super::apply(
         project,
-        Command::AddArrangementSection {
+        crate::SectionCommand::AddArrangementSection {
             name: gap_name,
             color: gap_color,
             start: plan.gap_start,

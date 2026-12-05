@@ -60,12 +60,14 @@ pub fn prepare_device_take_adoption_on_control(
     let spans = collect_spans(&map, |output| {
         take.read_projected_spans_on_control(&map, &mut cursor, MAX_APPEND_EVENTS, output)
     })?;
-    Ok(hex_project::Command::SpliceDeviceAutomationTouch {
-        vst3_class,
-        device,
-        target,
-        spans,
-    })
+    Ok(hex_project::Command::from(
+        hex_project::AutomationCommand::SpliceDeviceAutomationTouch {
+            vst3_class,
+            device,
+            target,
+            spans,
+        },
+    ))
 }
 
 /// Prepare all members from one complete grouped file before requesting
@@ -104,11 +106,13 @@ pub fn prepare_group_take_adoption_on_control(
         })?;
         lanes.push((member.parameter(), spans));
     }
-    Ok(hex_project::Command::SpliceVst3AutomationTouchGroup {
-        device: target.device(),
-        class,
-        lanes,
-    })
+    Ok(hex_project::Command::from(
+        hex_project::AutomationCommand::SpliceVst3AutomationTouchGroup {
+            device: target.device(),
+            class,
+            lanes,
+        },
+    ))
 }
 
 fn adoption_extent([first, second]: [Option<Range<u64>>; 2]) -> Result<Range<u64>, String> {

@@ -22,17 +22,21 @@ fn session_automatically_auditions_notes_after_pause_without_physical_input() {
     let imported = h.run(Request::Import(files.wav(48_000, 4096)));
     assert!(imported.error.is_none());
     let (applied, _) = h.applied(applied);
-    let added = h.run(Request::Edit(Command::AddMidiTrack {
-        name: "keys".into(),
-    }));
+    let added = h.run(Request::Edit(Command::from(
+        hex_project::MidiCommand::AddMidiTrack {
+            name: "keys".into(),
+        },
+    )));
     let Some(Created::Track(track)) = added.created else {
         panic!("midi track")
     };
     let (applied, _) = h.applied(applied);
-    let instrument = h.run(Request::Edit(Command::InsertInstrument {
-        track,
-        state: hex_project::default_instrument_state().unwrap(),
-    }));
+    let instrument = h.run(Request::Edit(Command::from(
+        hex_project::DeviceCommand::InsertInstrument {
+            track,
+            state: hex_project::default_instrument_state().unwrap(),
+        },
+    )));
     assert!(instrument.error.is_none(), "{:?}", instrument.error);
     let (applied, _) = h.applied(applied);
     h.service
@@ -142,9 +146,11 @@ fn session_rearms_stopped_vst3_monitor_with_fresh_private_workers() {
     );
     assert!(h.next().error.is_none());
     let (applied, _) = h.applied(0);
-    let added = h.run(Request::Edit(Command::AddTrack {
-        name: "input".into(),
-    }));
+    let added = h.run(Request::Edit(Command::from(
+        hex_project::TrackCommand::AddTrack {
+            name: "input".into(),
+        },
+    )));
     let Some(Created::Track(track)) = added.created else {
         panic!("armed audio track");
     };

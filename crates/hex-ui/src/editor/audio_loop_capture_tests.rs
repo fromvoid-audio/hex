@@ -140,14 +140,16 @@ fn narrow_audio_scope_prioritizes_body_at_center_and_keeps_distinguishable_edges
         let start_frame = 24_000_u64;
         let end_frame = start_frame + len_frames;
         editor.update(&mut visual, |v, cx| {
-            assert!(v.enqueue(Request::Edit(Command::ResizeAudioClipView {
-                clip,
-                operation: AudioViewResizeOperation::ScopeRange {
-                    start: start_frame,
-                    end: end_frame,
-                    looping,
-                },
-            })));
+            assert!(v.enqueue(Request::Edit(Command::from(
+                hex_project::ClipCommand::ResizeAudioClipView {
+                    clip,
+                    operation: AudioViewResizeOperation::ScopeRange {
+                        start: start_frame,
+                        end: end_frame,
+                        looping,
+                    },
+                }
+            ))));
             cx.notify();
         });
         crate::editor::clip_drag_ui_test::pump_move(&editor, &mut visual);
@@ -303,14 +305,16 @@ fn returning_audio_scope_edge_inside_tolerance_restores_preview_and_skips_commit
             } = open(cx, start_edge);
             editor.update(&mut visual, |v, cx| {
                 v.set_audio_loop_grid(crate::editor::musical_time::SnapGrid::Off);
-                assert!(v.enqueue(Request::Edit(Command::ResizeAudioClipView {
-                    clip,
-                    operation: AudioViewResizeOperation::ScopeRange {
-                        start: 0,
-                        end: 96_000,
-                        looping,
-                    },
-                })));
+                assert!(v.enqueue(Request::Edit(Command::from(
+                    hex_project::ClipCommand::ResizeAudioClipView {
+                        clip,
+                        operation: AudioViewResizeOperation::ScopeRange {
+                            start: 0,
+                            end: 96_000,
+                            looping,
+                        },
+                    }
+                ))));
                 cx.notify();
             });
             crate::editor::clip_drag_ui_test::pump_move(&editor, &mut visual);
@@ -411,14 +415,16 @@ fn assert_scope_body(cx: &mut TestAppContext, looping: bool) {
         ..
     } = open(cx, true);
     editor.update(&mut visual, |v, _| {
-        assert!(v.enqueue(Request::Edit(Command::ResizeAudioClipView {
-            clip,
-            operation: AudioViewResizeOperation::ScopeRange {
-                start: 24_000,
-                end: 72_000,
-                looping,
-            },
-        })));
+        assert!(v.enqueue(Request::Edit(Command::from(
+            hex_project::ClipCommand::ResizeAudioClipView {
+                clip,
+                operation: AudioViewResizeOperation::ScopeRange {
+                    start: 24_000,
+                    end: 72_000,
+                    looping,
+                },
+            }
+        ))));
     });
     crate::editor::clip_drag_ui_test::pump_move(&editor, &mut visual);
     let before = editor.read_with(&visual, |v, _| v.state.as_ref().unwrap().project.snapshot());

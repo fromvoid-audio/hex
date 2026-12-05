@@ -35,10 +35,12 @@ impl EditorView {
                 .child(
                     button("◀", "balance left", ("balance-left", id.value())).on_click(
                         cx.listener(move |view, _, _, cx| {
-                            view.enqueue(Request::Edit(Command::BalanceBy {
-                                track: id,
-                                amount: -0.1,
-                            }));
+                            view.enqueue(Request::Edit(Command::from(
+                                hex_project::TrackCommand::BalanceBy {
+                                    track: id,
+                                    amount: -0.1,
+                                },
+                            )));
                             cx.notify();
                         }),
                     ),
@@ -50,20 +52,24 @@ impl EditorView {
                         ("balance-reset", id.value()),
                     )
                     .on_click(cx.listener(move |view, _, _, cx| {
-                        view.enqueue(Request::Edit(Command::Balance {
-                            track: id,
-                            balance: 0.0,
-                        }));
+                        view.enqueue(Request::Edit(Command::from(
+                            hex_project::TrackCommand::Balance {
+                                track: id,
+                                balance: 0.0,
+                            },
+                        )));
                         cx.notify();
                     })),
                 )
                 .child(
                     button("▶", "balance right", ("balance-right", id.value())).on_click(
                         cx.listener(move |view, _, _, cx| {
-                            view.enqueue(Request::Edit(Command::BalanceBy {
-                                track: id,
-                                amount: 0.1,
-                            }));
+                            view.enqueue(Request::Edit(Command::from(
+                                hex_project::TrackCommand::BalanceBy {
+                                    track: id,
+                                    amount: 0.1,
+                                },
+                            )));
                             cx.notify();
                         }),
                     ),

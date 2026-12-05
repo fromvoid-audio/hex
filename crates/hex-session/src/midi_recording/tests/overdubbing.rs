@@ -4,18 +4,20 @@ use super::*;
 fn capture_track_auto_creates_clip_when_empty_and_supports_undo_redo_and_save_reopen() {
     let mut editor = Editor::new(Project::new(8_000).unwrap(), 16).unwrap();
     let Created::Track(track) = editor
-        .execute(Command::AddMidiTrack {
+        .execute(Command::from(hex_project::MidiCommand::AddMidiTrack {
             name: "auto".into(),
-        })
+        }))
         .unwrap()
     else {
         panic!("track")
     };
     editor
-        .execute(Command::InsertInstrument {
-            track,
-            state: hex_project::default_instrument_state().unwrap(),
-        })
+        .execute(Command::from(
+            hex_project::DeviceCommand::InsertInstrument {
+                track,
+                state: hex_project::default_instrument_state().unwrap(),
+            },
+        ))
         .unwrap();
     let before = editor.project().snapshot();
     let binding = MidiTakeBinding::capture_track(
@@ -38,7 +40,10 @@ fn capture_track_auto_creates_clip_when_empty_and_supports_undo_redo_and_save_re
     let command = finish_take(editor.project(), &binding, &captured, 12_000)
         .unwrap()
         .unwrap();
-    assert!(matches!(command, Command::PlaceMidiClipWithNotes { .. }));
+    assert!(matches!(
+        command.as_midi(),
+        Some(hex_project::MidiCommand::PlaceMidiClipWithNotes { .. })
+    ));
     let Created::Clip(new_clip) = editor.execute(command).unwrap() else {
         panic!("auto-created clip")
     };
@@ -64,12 +69,14 @@ fn capture_track_auto_creates_clip_when_empty_and_supports_undo_redo_and_save_re
 fn extending_recording_respects_a_narrow_scope_and_refuses_hidden_notes() {
     let (project, track, clip) = fixture();
     let mut e = Editor::new(project, 8).unwrap();
-    e.execute(Command::ResizeMidiClipView {
-        clip,
-        operation: hex_project::MidiViewResizeOperation::RepeatOuterEnd { beat: beat(6) },
-    })
+    e.execute(Command::from(
+        hex_project::MidiCommand::ResizeMidiClipView {
+            clip,
+            operation: hex_project::MidiViewResizeOperation::RepeatOuterEnd { beat: beat(6) },
+        },
+    ))
     .unwrap();
-    e.execute(Command::SetMidiClipSource {
+    e.execute(Command::from(hex_project::MidiCommand::SetMidiClipSource {
         clip,
         source_length: beat(4),
         source_start: beat(1),
@@ -77,7 +84,7 @@ fn extending_recording_respects_a_narrow_scope_and_refuses_hidden_notes() {
         loop_end: beat(3),
         length: beat(2),
         looping: false,
-    })
+    }))
     .unwrap();
     let expression = [RecordedNoteExpression {
         initial: hex_project::NoteExpression {
@@ -88,14 +95,14 @@ fn extending_recording_respects_a_narrow_scope_and_refuses_hidden_notes() {
     }];
     for hidden in [false, true] {
         if hidden {
-            e.execute(Command::AddMidiNote {
+            e.execute(Command::from(hex_project::MidiCommand::AddMidiNote {
                 clip,
                 start: beat(3),
                 duration: beat(1),
                 pitch: 67,
                 channel: 0,
                 velocity: 90,
-            })
+            }))
             .unwrap();
         }
         for expr in [&[][..], &expression[..]] {
@@ -159,7 +166,10 @@ fn capture_track_extends_existing_clip_past_end_as_one_atomic_persisted_edit() {
     let command = finish_take(editor.project(), &binding, &captured, 20_000)
         .unwrap()
         .unwrap();
-    assert!(matches!(command, Command::ExtendMidiClipWithNotes { .. }));
+    assert!(matches!(
+        command.as_midi(),
+        Some(hex_project::MidiCommand::ExtendMidiClipWithNotes { .. })
+    ));
     editor.execute(command).unwrap();
     let extended = editor.project().midi_clip(clip).unwrap();
     assert_eq!(extended.start(), beat(2));
@@ -183,44 +193,48 @@ fn capture_track_extends_existing_clip_past_end_as_one_atomic_persisted_edit() {
 fn capture_track_overdub_on_merges_into_existing_clip_while_overdub_off_replaces_recorded_range() {
     let mut editor = Editor::new(Project::new(48_000).unwrap(), 16).unwrap();
     let Created::Track(track) = editor
-        .execute(Command::AddTrack {
+        .execute(Command::from(hex_project::TrackCommand::AddTrack {
             name: "synth".into(),
-        })
+        }))
         .unwrap()
     else {
         panic!("track");
     };
     editor
-        .execute(Command::InsertInstrument {
-            track,
-            state: hex_project::default_instrument_state().unwrap(),
-        })
+        .execute(Command::from(
+            hex_project::DeviceCommand::InsertInstrument {
+                track,
+                state: hex_project::default_instrument_state().unwrap(),
+            },
+        ))
         .unwrap();
     // Place an existing 4-beat clip with a note at beat 0..1 (pitch 60) and beat 3..4 (pitch 62).
     let Created::Clip(existing_clip) = editor
-        .execute(Command::PlaceMidiClipWithNotes {
-            track,
-            start: BeatTime::ZERO,
-            length: BeatTime::from_quarters(4).unwrap(),
-            notes: vec![
-                MidiNoteInsert {
-                    active: true,
-                    start: BeatTime::ZERO,
-                    duration: BeatTime::ONE,
-                    pitch: 60,
-                    channel: 0,
-                    velocity: 100,
-                },
-                MidiNoteInsert {
-                    active: true,
-                    start: BeatTime::from_quarters(3).unwrap(),
-                    duration: BeatTime::ONE,
-                    pitch: 62,
-                    channel: 0,
-                    velocity: 100,
-                },
-            ],
-        })
+        .execute(Command::from(
+            hex_project::MidiCommand::PlaceMidiClipWithNotes {
+                track,
+                start: BeatTime::ZERO,
+                length: BeatTime::from_quarters(4).unwrap(),
+                notes: vec![
+                    MidiNoteInsert {
+                        active: true,
+                        start: BeatTime::ZERO,
+                        duration: BeatTime::ONE,
+                        pitch: 60,
+                        channel: 0,
+                        velocity: 100,
+                    },
+                    MidiNoteInsert {
+                        active: true,
+                        start: BeatTime::from_quarters(3).unwrap(),
+                        duration: BeatTime::ONE,
+                        pitch: 62,
+                        channel: 0,
+                        velocity: 100,
+                    },
+                ],
+            },
+        ))
         .unwrap()
     else {
         panic!("clip");
@@ -337,72 +351,80 @@ fn capture_track_overdub_on_merges_into_existing_clip_while_overdub_off_replaces
 fn overdub_starting_outside_or_extending_across_existing_clips_merges_into_one_clip() {
     let mut editor = Editor::new(Project::new(48_000).unwrap(), 16).unwrap();
     let Created::Track(track) = editor
-        .execute(Command::AddTrack {
+        .execute(Command::from(hex_project::TrackCommand::AddTrack {
             name: "synth".into(),
-        })
+        }))
         .unwrap()
     else {
         panic!("track");
     };
     editor
-        .execute(Command::InsertInstrument {
-            track,
-            state: hex_project::default_instrument_state().unwrap(),
-        })
+        .execute(Command::from(
+            hex_project::DeviceCommand::InsertInstrument {
+                track,
+                state: hex_project::default_instrument_state().unwrap(),
+            },
+        ))
         .unwrap();
 
     // Place Clip 1 at beat 1..3 (pitch 60), Clip 2 at beat 4..6 (pitch 64),
     // and unrelated Clip 3 at beat 8..10 (pitch 72).
     let Created::Clip(clip1) = editor
-        .execute(Command::PlaceMidiClipWithNotes {
-            track,
-            start: BeatTime::from_quarters(1).unwrap(),
-            length: BeatTime::from_quarters(2).unwrap(),
-            notes: vec![MidiNoteInsert {
-                active: true,
-                start: BeatTime::ZERO,
-                duration: BeatTime::ONE,
-                pitch: 60,
-                channel: 0,
-                velocity: 100,
-            }],
-        })
+        .execute(Command::from(
+            hex_project::MidiCommand::PlaceMidiClipWithNotes {
+                track,
+                start: BeatTime::from_quarters(1).unwrap(),
+                length: BeatTime::from_quarters(2).unwrap(),
+                notes: vec![MidiNoteInsert {
+                    active: true,
+                    start: BeatTime::ZERO,
+                    duration: BeatTime::ONE,
+                    pitch: 60,
+                    channel: 0,
+                    velocity: 100,
+                }],
+            },
+        ))
         .unwrap()
     else {
         panic!("clip1");
     };
     let Created::Clip(clip2) = editor
-        .execute(Command::PlaceMidiClipWithNotes {
-            track,
-            start: BeatTime::from_quarters(4).unwrap(),
-            length: BeatTime::from_quarters(2).unwrap(),
-            notes: vec![MidiNoteInsert {
-                active: true,
-                start: BeatTime::ZERO,
-                duration: BeatTime::ONE,
-                pitch: 64,
-                channel: 0,
-                velocity: 100,
-            }],
-        })
+        .execute(Command::from(
+            hex_project::MidiCommand::PlaceMidiClipWithNotes {
+                track,
+                start: BeatTime::from_quarters(4).unwrap(),
+                length: BeatTime::from_quarters(2).unwrap(),
+                notes: vec![MidiNoteInsert {
+                    active: true,
+                    start: BeatTime::ZERO,
+                    duration: BeatTime::ONE,
+                    pitch: 64,
+                    channel: 0,
+                    velocity: 100,
+                }],
+            },
+        ))
         .unwrap()
     else {
         panic!("clip2");
     };
     let Created::Clip(clip3) = editor
-        .execute(Command::PlaceMidiClipWithNotes {
-            track,
-            start: BeatTime::from_quarters(8).unwrap(),
-            length: BeatTime::from_quarters(2).unwrap(),
-            notes: vec![MidiNoteInsert {
-                active: true,
-                start: BeatTime::ZERO,
-                duration: BeatTime::ONE,
-                pitch: 72,
-                channel: 0,
-                velocity: 100,
-            }],
-        })
+        .execute(Command::from(
+            hex_project::MidiCommand::PlaceMidiClipWithNotes {
+                track,
+                start: BeatTime::from_quarters(8).unwrap(),
+                length: BeatTime::from_quarters(2).unwrap(),
+                notes: vec![MidiNoteInsert {
+                    active: true,
+                    start: BeatTime::ZERO,
+                    duration: BeatTime::ONE,
+                    pitch: 72,
+                    channel: 0,
+                    velocity: 100,
+                }],
+            },
+        ))
         .unwrap()
     else {
         panic!("clip3");
@@ -424,10 +446,10 @@ fn overdub_starting_outside_or_extending_across_existing_clips_merges_into_one_c
         velocity: 110,
     }];
     editor
-        .execute(Command::SetClipActive {
+        .execute(Command::from(hex_project::ClipCommand::SetClipActive {
             clip: clip1,
             active: false,
-        })
+        }))
         .unwrap();
     let binding =
         MidiTakeBinding::capture_track_with_overdub(editor.project(), track, 0, grid.clone(), true)
@@ -438,10 +460,10 @@ fn overdub_starting_outside_or_extending_across_existing_clips_merges_into_one_c
             .contains("inactive clip")
     );
     editor
-        .execute(Command::SetClipActive {
+        .execute(Command::from(hex_project::ClipCommand::SetClipActive {
             clip: clip1,
             active: true,
-        })
+        }))
         .unwrap();
     let binding =
         MidiTakeBinding::capture_track_with_overdub(editor.project(), track, 0, grid.clone(), true)
@@ -453,9 +475,11 @@ fn overdub_starting_outside_or_extending_across_existing_clips_merges_into_one_c
         },
         points: vec![],
     };
-    let Some(Command::PlaceMidiClipWithExpressiveNotes { notes, .. }) =
+    let command =
         finish_take_with_expression(editor.project(), &binding, &take, &[expr], beat_frame(2))
-            .unwrap()
+            .unwrap();
+    let Some(hex_project::MidiCommand::PlaceMidiClipWithExpressiveNotes { notes, .. }) =
+        command.as_ref().and_then(Command::as_midi)
     else {
         panic!("expressive merge")
     };
@@ -574,7 +598,9 @@ fn automatic_overdub_requires_a_unique_source_at_admission_and_commit() {
     let binding = bind(editor.project()).unwrap();
     assert_eq!(binding.clip(), Some(clip));
     editor
-        .execute(Command::DuplicateAliasClips(vec![clip]))
+        .execute(Command::from(
+            hex_project::ClipCommand::DuplicateAliasClips(vec![clip]),
+        ))
         .unwrap();
     assert!(
         bind(editor.project())
@@ -590,7 +616,9 @@ fn automatic_overdub_requires_a_unique_source_at_admission_and_commit() {
             .contains("linked clip")
     );
     editor
-        .execute(Command::MakeClipsUnique(vec![clip]))
+        .execute(Command::from(hex_project::ClipCommand::MakeClipsUnique(
+            vec![clip],
+        )))
         .unwrap();
     let unique = bind(editor.project()).unwrap();
     let command = finish_take(editor.project(), &unique, &notes, 10_000)

@@ -233,13 +233,13 @@ fn armed_native_state_box_is_quoted_and_observed_once_in_closed_custody() {
     let mut editor = Editor::new(crate::audio_preparation::candidate_test_project(), 8).unwrap();
     let track = editor.project().tracks()[0].id();
     let Created::Device(device) = editor
-        .execute(Command::InsertDevice {
+        .execute(Command::from(hex_project::DeviceCommand::InsertDevice {
             track,
             before: None,
             state: hex_devices::utility::UTILITY_DEFINITION
                 .default_state()
                 .unwrap(),
-        })
+        }))
         .unwrap()
     else {
         panic!("native device fixture")
@@ -426,11 +426,13 @@ fn original_leaf_copy_keeps_original_rate_and_rebinds_catalog_to_actual_new_bank
     let mut editor =
         hex_project::Editor::new(hex_project::Project::new(16000).unwrap(), 8).unwrap();
     let hex_project::Created::Asset(asset) = editor
-        .execute(hex_project::Command::ImportDeviceAsset {
-            path: "original.wav".into(),
-            sample_rate: 8000,
-            frames: 4,
-        })
+        .execute(hex_project::Command::from(
+            hex_project::DeviceCommand::ImportDeviceAsset {
+                path: "original.wav".into(),
+                sample_rate: 8000,
+                frames: 4,
+            },
+        ))
         .unwrap()
     else {
         panic!("asset")

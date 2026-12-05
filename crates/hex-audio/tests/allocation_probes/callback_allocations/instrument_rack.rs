@@ -80,27 +80,29 @@ fn two_branch_shared_source_instrument_rack_allocates_nothing_on_callback() {
 
     let mut editor = Editor::new(Project::new(RATE).unwrap(), 16).unwrap();
     let Created::NativeSource(source) = editor
-        .execute(Command::CreateNativeSource {
-            name: "rack-probe".into(),
-            devices: vec![rack_state],
-            instrument_index: 0,
-        })
+        .execute(Command::from(
+            hex_project::DeviceCommand::CreateNativeSource {
+                name: "rack-probe".into(),
+                devices: vec![rack_state],
+                instrument_index: 0,
+            },
+        ))
         .unwrap()
     else {
         panic!("expected source");
     };
     let Created::Track(track_a) = editor
-        .execute(Command::AddMidiTrack {
+        .execute(Command::from(hex_project::MidiCommand::AddMidiTrack {
             name: "track-a".into(),
-        })
+        }))
         .unwrap()
     else {
         panic!("expected track a");
     };
     let Created::Track(track_b) = editor
-        .execute(Command::AddMidiTrack {
+        .execute(Command::from(hex_project::MidiCommand::AddMidiTrack {
             name: "track-b".into(),
-        })
+        }))
         .unwrap()
     else {
         panic!("expected track b");
@@ -113,54 +115,58 @@ fn two_branch_shared_source_instrument_rack_allocates_nothing_on_callback() {
             .instrument()
             .is_some()
         {
-            editor.execute(Command::RemoveInstrument { track }).unwrap();
+            editor
+                .execute(Command::from(
+                    hex_project::DeviceCommand::RemoveInstrument { track },
+                ))
+                .unwrap();
         }
         editor
-            .execute(Command::BindTrackSource {
+            .execute(Command::from(hex_project::DeviceCommand::BindTrackSource {
                 track,
                 source: Some(source),
-            })
+            }))
             .unwrap();
     }
     let Created::Clip(clip_a) = editor
-        .execute(Command::PlaceMidiClip {
+        .execute(Command::from(hex_project::MidiCommand::PlaceMidiClip {
             track: track_a,
             start: BeatTime::ZERO,
             length: beat(2),
-        })
+        }))
         .unwrap()
     else {
         panic!("clip a");
     };
     editor
-        .execute(Command::AddMidiNote {
+        .execute(Command::from(hex_project::MidiCommand::AddMidiNote {
             clip: clip_a,
             start: BeatTime::ZERO,
             duration: beat_frac(1, 32),
             pitch: 60,
             channel: 0,
             velocity: 110,
-        })
+        }))
         .unwrap();
     let Created::Clip(clip_b) = editor
-        .execute(Command::PlaceMidiClip {
+        .execute(Command::from(hex_project::MidiCommand::PlaceMidiClip {
             track: track_b,
             start: BeatTime::ZERO,
             length: beat(2),
-        })
+        }))
         .unwrap()
     else {
         panic!("clip b");
     };
     editor
-        .execute(Command::AddMidiNote {
+        .execute(Command::from(hex_project::MidiCommand::AddMidiNote {
             clip: clip_b,
             start: beat_frac(1, 64),
             duration: beat_frac(1, 32),
             pitch: 67,
             channel: 0,
             velocity: 95,
-        })
+        }))
         .unwrap();
 
     // Control-side preparation & preallocation strictly outside callback measurement.
@@ -305,19 +311,21 @@ fn zoned_crossfade_instrument_rack_and_live_zone_edit_allocate_nothing_on_callba
 
     let mut editor = Editor::new(Project::new(RATE).unwrap(), 16).unwrap();
     let Created::NativeSource(source) = editor
-        .execute(Command::CreateNativeSource {
-            name: "zoned-rack-probe".into(),
-            devices: vec![spec_a.encode_state().unwrap()],
-            instrument_index: 0,
-        })
+        .execute(Command::from(
+            hex_project::DeviceCommand::CreateNativeSource {
+                name: "zoned-rack-probe".into(),
+                devices: vec![spec_a.encode_state().unwrap()],
+                instrument_index: 0,
+            },
+        ))
         .unwrap()
     else {
         panic!("expected source");
     };
     let Created::Track(track) = editor
-        .execute(Command::AddMidiTrack {
+        .execute(Command::from(hex_project::MidiCommand::AddMidiTrack {
             name: "track".into(),
-        })
+        }))
         .unwrap()
     else {
         panic!("expected track");
@@ -329,34 +337,38 @@ fn zoned_crossfade_instrument_rack_and_live_zone_edit_allocate_nothing_on_callba
         .instrument()
         .is_some()
     {
-        editor.execute(Command::RemoveInstrument { track }).unwrap();
+        editor
+            .execute(Command::from(
+                hex_project::DeviceCommand::RemoveInstrument { track },
+            ))
+            .unwrap();
     }
     editor
-        .execute(Command::BindTrackSource {
+        .execute(Command::from(hex_project::DeviceCommand::BindTrackSource {
             track,
             source: Some(source),
-        })
+        }))
         .unwrap();
     let Created::Clip(clip) = editor
-        .execute(Command::PlaceMidiClip {
+        .execute(Command::from(hex_project::MidiCommand::PlaceMidiClip {
             track,
             start: BeatTime::ZERO,
             length: beat(2),
-        })
+        }))
         .unwrap()
     else {
         panic!("clip");
     };
     for (pitch, start, vel) in [(60, BeatTime::ZERO, 110), (67, beat_frac(1, 64), 95)] {
         editor
-            .execute(Command::AddMidiNote {
+            .execute(Command::from(hex_project::MidiCommand::AddMidiNote {
                 clip,
                 start,
                 duration: beat_frac(1, 32),
                 pitch,
                 channel: 0,
                 velocity: vel,
-            })
+            }))
             .unwrap();
     }
 
@@ -383,10 +395,12 @@ fn zoned_crossfade_instrument_rack_and_live_zone_edit_allocate_nothing_on_callba
         .instrument()
         .id();
     editor
-        .execute(Command::ReplaceDeviceState {
-            device: inst_id,
-            state: spec_b.encode_state().unwrap(),
-        })
+        .execute(Command::from(
+            hex_project::DeviceCommand::ReplaceDeviceState {
+                device: inst_id,
+                state: spec_b.encode_state().unwrap(),
+            },
+        ))
         .unwrap();
     let rev_b = Arc::new(
         PreparedRevision::prepare_with_instrument_registry(
@@ -506,23 +520,25 @@ fn nested_two_level_shared_source_instrument_rack_allocates_nothing_on_callback(
 
     let mut editor = Editor::new(Project::new(RATE).unwrap(), 16).unwrap();
     let Created::NativeSource(source) = editor
-        .execute(Command::CreateNativeSource {
-            name: "nested-rack-probe".into(),
-            devices: vec![
-                make_nested(InstrumentRackZone::hard(64, 127, 1, 127))
-                    .encode_state()
-                    .unwrap(),
-            ],
-            instrument_index: 0,
-        })
+        .execute(Command::from(
+            hex_project::DeviceCommand::CreateNativeSource {
+                name: "nested-rack-probe".into(),
+                devices: vec![
+                    make_nested(InstrumentRackZone::hard(64, 127, 1, 127))
+                        .encode_state()
+                        .unwrap(),
+                ],
+                instrument_index: 0,
+            },
+        ))
         .unwrap()
     else {
         panic!("expected source");
     };
     let Created::Track(track) = editor
-        .execute(Command::AddMidiTrack {
+        .execute(Command::from(hex_project::MidiCommand::AddMidiTrack {
             name: "track".into(),
-        })
+        }))
         .unwrap()
     else {
         panic!("expected track");
@@ -534,34 +550,38 @@ fn nested_two_level_shared_source_instrument_rack_allocates_nothing_on_callback(
         .instrument()
         .is_some()
     {
-        editor.execute(Command::RemoveInstrument { track }).unwrap();
+        editor
+            .execute(Command::from(
+                hex_project::DeviceCommand::RemoveInstrument { track },
+            ))
+            .unwrap();
     }
     editor
-        .execute(Command::BindTrackSource {
+        .execute(Command::from(hex_project::DeviceCommand::BindTrackSource {
             track,
             source: Some(source),
-        })
+        }))
         .unwrap();
     let Created::Clip(clip) = editor
-        .execute(Command::PlaceMidiClip {
+        .execute(Command::from(hex_project::MidiCommand::PlaceMidiClip {
             track,
             start: BeatTime::ZERO,
             length: beat(2),
-        })
+        }))
         .unwrap()
     else {
         panic!("clip");
     };
     for (pitch, start, vel) in [(60, BeatTime::ZERO, 110), (67, beat_frac(1, 64), 95)] {
         editor
-            .execute(Command::AddMidiNote {
+            .execute(Command::from(hex_project::MidiCommand::AddMidiNote {
                 clip,
                 start,
                 duration: beat_frac(1, 32),
                 pitch,
                 channel: 0,
                 velocity: vel,
-            })
+            }))
             .unwrap();
     }
 
@@ -588,12 +608,14 @@ fn nested_two_level_shared_source_instrument_rack_allocates_nothing_on_callback(
         .instrument()
         .id();
     editor
-        .execute(Command::ReplaceDeviceState {
-            device: inst_id,
-            state: make_nested(InstrumentRackZone::hard(64, 127, 100, 127))
-                .encode_state()
-                .unwrap(),
-        })
+        .execute(Command::from(
+            hex_project::DeviceCommand::ReplaceDeviceState {
+                device: inst_id,
+                state: make_nested(InstrumentRackZone::hard(64, 127, 100, 127))
+                    .encode_state()
+                    .unwrap(),
+            },
+        ))
         .unwrap();
     let rev_b = Arc::new(
         PreparedRevision::prepare_with_instrument_registry(

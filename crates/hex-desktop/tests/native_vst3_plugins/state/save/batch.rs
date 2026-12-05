@@ -18,19 +18,23 @@ fn native_effect_save_batch_captures_each_track_return_main_instance() {
     let mut state = h.run(Request::Import(files.wav(48_000, 4096))).state;
     (applied, _) = h.applied(applied);
     let track = state.project.tracks()[0].id();
-    let added = h.run(Request::Edit(Command::AddReturnTrack {
-        name: "return".into(),
-    }));
+    let added = h.run(Request::Edit(Command::from(
+        hex_project::TrackCommand::AddReturnTrack {
+            name: "return".into(),
+        },
+    )));
     let Some(Created::ReturnTrack(bus)) = added.created else {
         panic!("return")
     };
     (applied, _) = h.applied(applied);
     state = h
-        .run(Request::Edit(Command::SetReturnSend {
-            track,
-            return_track: bus,
-            gain: 0.5,
-        }))
+        .run(Request::Edit(Command::from(
+            hex_project::TrackCommand::SetReturnSend {
+                track,
+                return_track: bus,
+                gain: 0.5,
+            },
+        )))
         .state;
     (applied, _) = h.applied(applied);
     let mut devices = Vec::new();
@@ -63,10 +67,12 @@ fn native_effect_save_batch_captures_each_track_return_main_instance() {
         })
         .unwrap();
         h.service
-            .submit(Request::Edit(Command::ReplaceDeviceState {
-                device: id,
-                state: authored,
-            }))
+            .submit(Request::Edit(Command::from(
+                hex_project::DeviceCommand::ReplaceDeviceState {
+                    device: id,
+                    state: authored,
+                },
+            )))
             .unwrap();
         let changed = super::super::edits::ordinary_terminal(&mut h);
         assert!(changed.error.is_none(), "{:?}", changed.error);

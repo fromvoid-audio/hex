@@ -81,11 +81,13 @@ fn shared_fixture(receiver_effects: &[u32], contributor_effects: &[u32]) -> (Fix
     let mut f = fixture(&[receiver_effects, contributor_effects], 32);
     let Created::NativeSource(source) = f
         .editor
-        .execute(Command::CreateNativeSource {
-            name: "shared source".into(),
-            devices: vec![LegacyInstrumentDefinition.default_state().unwrap()],
-            instrument_index: 0,
-        })
+        .execute(Command::from(
+            hex_project::DeviceCommand::CreateNativeSource {
+                name: "shared source".into(),
+                devices: vec![LegacyInstrumentDefinition.default_state().unwrap()],
+                instrument_index: 0,
+            },
+        ))
         .unwrap()
     else {
         panic!("source")
@@ -93,7 +95,7 @@ fn shared_fixture(receiver_effects: &[u32], contributor_effects: &[u32]) -> (Fix
     for (index, track) in f.tracks.iter().copied().enumerate() {
         let asset = f.editor.project().assets().nth(index).unwrap().id();
         f.editor
-            .execute(Command::PlaceClip {
+            .execute(Command::from(hex_project::ClipCommand::PlaceClip {
                 track,
                 asset,
                 start: 30_000,
@@ -101,37 +103,37 @@ fn shared_fixture(receiver_effects: &[u32], contributor_effects: &[u32]) -> (Fix
                 source_offset: 0,
                 source_length: 32,
                 looping: false,
-            })
+            }))
             .unwrap();
         assert_eq!(f.editor.project().track(track).unwrap().clips().len(), 2);
         f.editor
-            .execute(Command::BindTrackSource {
+            .execute(Command::from(hex_project::DeviceCommand::BindTrackSource {
                 track,
                 source: Some(source),
-            })
+            }))
             .unwrap();
         assert_eq!(f.editor.project().track(track).unwrap().clips().len(), 2);
         let Created::Clip(clip) = f
             .editor
-            .execute(Command::PlaceMidiClip {
+            .execute(Command::from(hex_project::MidiCommand::PlaceMidiClip {
                 track,
                 start: BeatTime::ZERO,
                 length: BeatTime::ONE,
-            })
+            }))
             .unwrap()
         else {
             panic!("midi clip")
         };
         assert_eq!(f.editor.project().track(track).unwrap().clips().len(), 1);
         f.editor
-            .execute(Command::AddMidiNote {
+            .execute(Command::from(hex_project::MidiCommand::AddMidiNote {
                 clip,
                 start: BeatTime::ZERO,
                 duration: BeatTime::ONE,
                 pitch: 60 + index as u8,
                 velocity: 100,
                 channel: 0,
-            })
+            }))
             .unwrap();
     }
     (f, source)
@@ -216,72 +218,74 @@ fn retained_receiver_automates_source_effect_without_processing_printed_audio() 
     for latency in [0, 5] {
         let mut f = fixture_at_rate(&[&[latency], &[]], 600, 8_000);
         f.editor
-            .execute(Command::SetProjectTempo {
+            .execute(Command::from(hex_project::TrackCommand::SetProjectTempo {
                 tempo: hex_project::Tempo::new(1_000_000_000).unwrap(),
-            })
+            }))
             .unwrap();
         let Created::NativeSource(source) = f
             .editor
-            .execute(Command::CreateNativeSource {
-                name: "shared".into(),
-                devices: vec![LegacyInstrumentDefinition.default_state().unwrap()],
-                instrument_index: 0,
-            })
+            .execute(Command::from(
+                hex_project::DeviceCommand::CreateNativeSource {
+                    name: "shared".into(),
+                    devices: vec![LegacyInstrumentDefinition.default_state().unwrap()],
+                    instrument_index: 0,
+                },
+            ))
             .unwrap()
         else {
             panic!("source")
         };
         for &track in &f.tracks {
             f.editor
-                .execute(Command::BindTrackSource {
+                .execute(Command::from(hex_project::DeviceCommand::BindTrackSource {
                     track,
                     source: Some(source),
-                })
+                }))
                 .unwrap();
         }
         f.editor
-            .execute(Command::Gain {
+            .execute(Command::from(hex_project::TrackCommand::Gain {
                 track: f.tracks[0],
                 gain: 0.5,
-            })
+            }))
             .unwrap();
         let Created::ReturnTrack(bus) = f
             .editor
-            .execute(Command::AddReturnTrack {
+            .execute(Command::from(hex_project::TrackCommand::AddReturnTrack {
                 name: "return".into(),
-            })
+            }))
             .unwrap()
         else {
             panic!("return track")
         };
         f.editor
-            .execute(Command::SetReturnSend {
+            .execute(Command::from(hex_project::TrackCommand::SetReturnSend {
                 track: f.tracks[0],
                 return_track: bus,
                 gain: 1.0,
-            })
+            }))
             .unwrap();
         let Created::Clip(clip) = f
             .editor
-            .execute(Command::PlaceMidiClip {
+            .execute(Command::from(hex_project::MidiCommand::PlaceMidiClip {
                 track: f.tracks[1],
                 start: BeatTime::ZERO,
                 length: BeatTime::from_quarters(2).unwrap(),
-            })
+            }))
             .unwrap()
         else {
             panic!("clip")
         };
         for start in [BeatTime::ZERO, BeatTime::ONE] {
             f.editor
-                .execute(Command::AddMidiNote {
+                .execute(Command::from(hex_project::MidiCommand::AddMidiNote {
                     clip,
                     start,
                     duration: BeatTime::ONE,
                     pitch: 60,
                     velocity: 100,
                     channel: 0,
-                })
+                }))
                 .unwrap();
         }
         let node = NodeId::new(100).unwrap();
@@ -303,11 +307,11 @@ fn retained_receiver_automates_source_effect_without_processing_printed_audio() 
         })
         .unwrap();
         f.editor
-            .execute(Command::InsertDevice {
+            .execute(Command::from(hex_project::DeviceCommand::InsertDevice {
                 track: f.tracks[0],
                 before: None,
                 state: eq.encode().unwrap(),
-            })
+            }))
             .unwrap();
 
         let mut snapshot = f.editor.project().snapshot();
@@ -419,9 +423,9 @@ fn retained_receiver_session_at_latency(
     chains.extend(std::iter::repeat_n(&[][..], peer_count));
     let mut f = fixture_at_rate(&chains, 32, 8_000);
     f.editor
-        .execute(Command::SetProjectTempo {
+        .execute(Command::from(hex_project::TrackCommand::SetProjectTempo {
             tempo: hex_project::Tempo::new(1_000_000_000).unwrap(),
-        })
+        }))
         .unwrap();
     let mut state = LegacyInstrumentDefinition.default_state().unwrap();
     if canonical {
@@ -434,63 +438,65 @@ fn retained_receiver_session_at_latency(
     };
     let Created::NativeSource(source) = f
         .editor
-        .execute(Command::CreateNativeSource {
-            name: "shared".into(),
-            devices: vec![state],
-            instrument_index: 0,
-        })
+        .execute(Command::from(
+            hex_project::DeviceCommand::CreateNativeSource {
+                name: "shared".into(),
+                devices: vec![state],
+                instrument_index: 0,
+            },
+        ))
         .unwrap()
     else {
         panic!("source")
     };
     for &track in &f.tracks {
         f.editor
-            .execute(Command::BindTrackSource {
+            .execute(Command::from(hex_project::DeviceCommand::BindTrackSource {
                 track,
                 source: Some(source),
-            })
+            }))
             .unwrap();
     }
     match selection {
         Selection::Normal => {}
         Selection::MuteReceiver => {
             f.editor
-                .execute(Command::Mute {
+                .execute(Command::from(hex_project::TrackCommand::Mute {
                     track: f.tracks[0],
                     muted: true,
-                })
+                }))
                 .unwrap();
         }
         Selection::MutePeer => {
             f.editor
-                .execute(Command::Mute {
+                .execute(Command::from(hex_project::TrackCommand::Mute {
                     track: f.tracks[1],
                     muted: true,
-                })
+                }))
                 .unwrap();
         }
         Selection::SoloReceiver => {
             f.editor
-                .execute(Command::ToggleSolo {
+                .execute(Command::from(hex_project::TrackCommand::ToggleSolo {
                     track: f.tracks[0],
                     exclusive: true,
-                })
+                }))
                 .unwrap();
         }
         Selection::SoloPeer => {
             f.editor
-                .execute(Command::ToggleSolo {
+                .execute(Command::from(hex_project::TrackCommand::ToggleSolo {
                     track: f.tracks[1],
                     exclusive: true,
-                })
+                }))
                 .unwrap();
         }
     }
     f.editor
-        .execute(Command::Gain {
+        .execute(Command::from(hex_project::TrackCommand::Gain {
             track: f.tracks[0],
             gain: 0.5,
-        })
+        }))
         .unwrap();
     let mut clips = vec![(
         f.tracks[0],
@@ -509,25 +515,25 @@ fn retained_receiver_session_at_latency(
     for (track, start, length, notes) in clips {
         let Created::Clip(clip) = f
             .editor
-            .execute(Command::PlaceMidiClip {
+            .execute(Command::from(hex_project::MidiCommand::PlaceMidiClip {
                 track,
                 start,
                 length,
-            })
+            }))
             .unwrap()
         else {
             panic!("midi clip")
         };
         for note_start in notes {
             f.editor
-                .execute(Command::AddMidiNote {
+                .execute(Command::from(hex_project::MidiCommand::AddMidiNote {
                     clip,
                     start: note_start,
                     duration: BeatTime::ONE,
                     pitch: 60,
                     velocity: 100,
                     channel: 0,
-                })
+                }))
                 .unwrap();
         }
     }
@@ -647,19 +653,19 @@ fn renderer_return_path_receives_the_single_combined_source_output() {
     let (mut f, _) = shared_fixture(&[0], &[0]);
     let Created::ReturnTrack(bus) = f
         .editor
-        .execute(Command::AddReturnTrack {
+        .execute(Command::from(hex_project::TrackCommand::AddReturnTrack {
             name: "send".into(),
-        })
+        }))
         .unwrap()
     else {
         panic!("return track")
     };
     f.editor
-        .execute(Command::SetReturnSend {
+        .execute(Command::from(hex_project::TrackCommand::SetReturnSend {
             track: f.tracks[0],
             return_track: bus,
             gain: 1.0,
-        })
+        }))
         .unwrap();
     let project = compiled(&f);
     let output = render(&project, 30_100);
@@ -684,10 +690,10 @@ fn renderer_compensated_path_routes_contributors_before_receiver_effects() {
 fn muting_a_contributor_suppresses_its_midi_and_local_audio_without_affecting_receiver() {
     let (mut f, _) = shared_fixture(&[0], &[0]);
     f.editor
-        .execute(Command::Mute {
+        .execute(Command::from(hex_project::TrackCommand::Mute {
             track: f.tracks[1],
             muted: true,
-        })
+        }))
         .unwrap();
     let project = compiled(&f);
     let output = render(&project, 30_100);
@@ -700,10 +706,12 @@ fn muting_a_contributor_suppresses_its_midi_and_local_audio_without_affecting_re
 fn source_without_selected_receiver_keeps_local_audio_but_emits_no_generator() {
     let (mut f, source) = shared_fixture(&[0], &[0]);
     f.editor
-        .execute(Command::SetNativeSourceReceiver {
-            source,
-            track: None,
-        })
+        .execute(Command::from(
+            hex_project::DeviceCommand::SetNativeSourceReceiver {
+                source,
+                track: None,
+            },
+        ))
         .unwrap();
     let project = compiled(&f);
     let output = render(&project, 30_100);

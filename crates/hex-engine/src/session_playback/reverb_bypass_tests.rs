@@ -17,14 +17,16 @@ fn reverb_power_track_return_main_matches_wet_dry_and_fresh_room_references() {
     for location in 0..3 {
         let mut input = Editor::new(Project::new(48_000).unwrap(), 4).unwrap();
         let Created::Imported { asset, .. } = input
-            .execute(Command::ImportPreparedAudioTrack {
-                name: "room input".into(),
-                path: "memory/room-input.wav".into(),
-                source_sample_rate: 48_000,
-                source_frames: 8192,
-                playback_frames: 8192,
-                conversion_version: hex_project::IDENTITY_CONVERSION,
-            })
+            .execute(Command::from(
+                hex_project::ClipCommand::ImportPreparedAudioTrack {
+                    name: "room input".into(),
+                    path: "memory/room-input.wav".into(),
+                    source_sample_rate: 48_000,
+                    source_frames: 8192,
+                    playback_frames: 8192,
+                    conversion_version: hex_project::IDENTITY_CONVERSION,
+                },
+            ))
             .unwrap()
         else {
             panic!("Reverb reference input");
@@ -87,7 +89,9 @@ fn reverb_power_track_return_main_matches_wet_dry_and_fresh_room_references() {
         let mut candidate = make(&source, None);
         let mut wet = make(&source, None);
         editor
-            .execute(Command::ToggleDeviceBypass { device })
+            .execute(Command::from(
+                hex_project::DeviceCommand::ToggleDeviceBypass { device },
+            ))
             .unwrap();
         let mut dry = make(editor.project(), None);
         for playback in [&mut candidate, &mut wet, &mut dry] {
@@ -98,7 +102,9 @@ fn reverb_power_track_return_main_matches_wet_dry_and_fresh_room_references() {
         for (bypassed, fade_frames) in [(true, 240), (false, 24)] {
             if !bypassed {
                 editor
-                    .execute(Command::ToggleDeviceBypass { device })
+                    .execute(Command::from(
+                        hex_project::DeviceCommand::ToggleDeviceBypass { device },
+                    ))
                     .unwrap();
                 wet = make(&source, None);
                 wet.apply(SessionPlaybackCommand::Seek(candidate.arrangement_frame()))

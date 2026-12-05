@@ -37,8 +37,11 @@ pub(super) fn hosted_membership_operation(
 
 pub(in crate::service) fn is_tempo_edit(command: &Command) -> bool {
     matches!(
-        command,
-        Command::SetProjectTempo { .. } | Command::SetTempoPoint { .. }
+        command.as_track(),
+        Some(
+            hex_project::TrackCommand::SetProjectTempo { .. }
+                | hex_project::TrackCommand::SetTempoPoint { .. }
+        )
     )
 }
 
@@ -68,7 +71,7 @@ pub(super) fn staged_resident_operation(
     command: &Command,
     proposal: bool,
 ) -> Option<Operation> {
-    if let Command::SetTimeRangeActive { range, .. } = command
+    if let Some(hex_project::ClipCommand::SetTimeRangeActive { range, .. }) = command.as_clip()
         && range.tracks().iter().any(|id| {
             project
                 .track(*id)
@@ -163,12 +166,14 @@ pub(in crate::service) fn running_return_power_target(
     if !sink.confirms_device_inserts() {
         return None;
     }
-    let target = match command {
-        Command::ToggleDeviceBypass { device }
-        | Command::SetDeviceBypass {
-            device,
-            bypassed: true,
-        } => *device,
+    let target = match command.as_device() {
+        Some(
+            hex_project::DeviceCommand::ToggleDeviceBypass { device }
+            | hex_project::DeviceCommand::SetDeviceBypass {
+                device,
+                bypassed: true,
+            },
+        ) => *device,
         _ => return None,
     };
     let (owner, device) = super::super::audio_sink::sole_hosted_return(project)?;
@@ -228,13 +233,19 @@ pub(in crate::service) fn resident_graph_edit_operation(
     command: &Command,
     controlled: bool,
 ) -> Option<GraphEditOperation> {
+    use hex_project::{DeviceCommand, TrackCommand};
     match command {
-        Command::RemoveReturnTrack(_) => Some(GraphEditOperation::RemoveTrack),
-        Command::PasteDevices { .. } => Some(GraphEditOperation::InsertDevice),
-        // Resident route edits share exact receipt custody; the catalog/Verified
-        // dispatcher keeps its existing route publication path.
-        Command::ReparentTracks { tracks, .. } if tracks.ids().len() == 1 => {
-            Some(GraphEditOperation::MoveTrack)
+        Command::Track(cmd) => match cmd.as_ref() {
+            TrackCommand::RemoveReturnTrack(_) => Some(GraphEditOperation::RemoveTrack),
+            // Resident route edits share exact receipt custody; the catalog/Verified
+            // dispatcher keeps its existing route publication path.
+            TrackCommand::ReparentTracks { tracks, .. } if tracks.ids().len() == 1 => {
+                Some(GraphEditOperation::MoveTrack)
+            }
+            _ => catalog_graph_edit_operation(command, controlled),
+        },
+        Command::Device(cmd) if matches!(cmd.as_ref(), DeviceCommand::PasteDevices { .. }) => {
+            Some(GraphEditOperation::InsertDevice)
         }
         _ => catalog_graph_edit_operation(command, controlled),
     }
@@ -244,33 +255,46 @@ pub(super) fn catalog_graph_edit_operation(
     command: &Command,
     controlled: bool,
 ) -> Option<GraphEditOperation> {
+    use hex_project::{DeviceCommand, TrackCommand};
     match command {
-        Command::InitializeDevice(initialization) => {
-            catalog_graph_edit_operation(initialization.command(), controlled)
-        }
-        // The picker keeps the instrument's identity but uses the same exact
-        // install fence as an insertion. Ordinary state edits retain their
-        // existing publication and parameter semantics.
-        Command::ReplaceDeviceState { .. } if controlled => Some(GraphEditOperation::InsertDevice),
-        Command::InsertDevice { .. }
-        | Command::InsertInstrument { .. }
-        | Command::LoadInstrument { .. }
-        | Command::InsertMainDevice { .. }
-        | Command::InsertReturnDevice { .. }
-        | Command::InsertTrackWithDevice { .. }
-        | Command::InsertDefaultTrackWithDevice { .. }
-        | Command::InsertDefaultTrackWithDeviceAndGain { .. }
-        | Command::InsertNestedDevice { .. } => Some(GraphEditOperation::InsertDevice),
-        Command::RemoveDevice(_)
-        | Command::RemoveDevices { .. }
-        | Command::RemoveInstrument { .. } => Some(GraphEditOperation::RemoveDevice),
-        Command::MoveDevice { .. }
-        | Command::MoveMainDevice { .. }
-        | Command::MoveReturnDevice { .. }
-        | Command::MoveTrackDevice { .. }
-        | Command::MoveTrackDevices { .. }
-        | Command::ReorderDevices { .. } => Some(GraphEditOperation::MoveDevice),
-        Command::RemoveTrack(_) | Command::RemoveTracks(_) => Some(GraphEditOperation::RemoveTrack),
+        Command::Device(cmd) => match cmd.as_ref() {
+            DeviceCommand::InitializeDevice(initialization) => {
+                catalog_graph_edit_operation(initialization.command(), controlled)
+            }
+            // The picker keeps the instrument's identity but uses the same exact
+            // install fence as an insertion. Ordinary state edits retain their
+            // existing publication and parameter semantics.
+            DeviceCommand::ReplaceDeviceState { .. } if controlled => {
+                Some(GraphEditOperation::InsertDevice)
+            }
+            DeviceCommand::InsertDevice { .. }
+            | DeviceCommand::InsertInstrument { .. }
+            | DeviceCommand::LoadInstrument { .. }
+            | DeviceCommand::InsertMainDevice { .. }
+            | DeviceCommand::InsertReturnDevice { .. }
+            | DeviceCommand::InsertNestedDevice { .. } => Some(GraphEditOperation::InsertDevice),
+            DeviceCommand::RemoveDevice(_)
+            | DeviceCommand::RemoveDevices { .. }
+            | DeviceCommand::RemoveInstrument { .. } => Some(GraphEditOperation::RemoveDevice),
+            DeviceCommand::MoveDevice { .. }
+            | DeviceCommand::MoveMainDevice { .. }
+            | DeviceCommand::MoveReturnDevice { .. }
+            | DeviceCommand::MoveTrackDevice { .. }
+            | DeviceCommand::MoveTrackDevices { .. }
+            | DeviceCommand::ReorderDevices { .. } => Some(GraphEditOperation::MoveDevice),
+            _ => None,
+        },
+        Command::Track(cmd) => match cmd.as_ref() {
+            TrackCommand::InsertTrackWithDevice { .. }
+            | TrackCommand::InsertDefaultTrackWithDevice { .. }
+            | TrackCommand::InsertDefaultTrackWithDeviceAndGain { .. } => {
+                Some(GraphEditOperation::InsertDevice)
+            }
+            TrackCommand::RemoveTrack(_) | TrackCommand::RemoveTracks(_) => {
+                Some(GraphEditOperation::RemoveTrack)
+            }
+            _ => None,
+        },
         _ => None,
     }
 }

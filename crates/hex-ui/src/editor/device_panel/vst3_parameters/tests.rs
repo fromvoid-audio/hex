@@ -1362,21 +1362,23 @@ fn vst3_modulation_maps_only_fresh_continuous_rows_and_keeps_signed_pending_dept
     let source = ModulationSourceId::new(project.next_identity()).unwrap();
     let mut project = Editor::new(project, 8).unwrap();
     project
-        .execute(Command::ReplaceDeviceModulation {
-            device,
-            modulation: DeviceModulation::new(
-                vec![Modulator {
-                    id: source,
-                    color: Default::default(),
-                    enabled: true,
-                    state: hex_engine::lfo_modulator::Settings::default()
-                        .encode()
-                        .unwrap(),
-                }],
-                Vec::new(),
-            )
-            .unwrap(),
-        })
+        .execute(Command::from(
+            hex_project::DeviceCommand::ReplaceDeviceModulation {
+                device,
+                modulation: DeviceModulation::new(
+                    vec![Modulator {
+                        id: source,
+                        color: Default::default(),
+                        enabled: true,
+                        state: hex_engine::lfo_modulator::Settings::default()
+                            .encode()
+                            .unwrap(),
+                    }],
+                    Vec::new(),
+                )
+                .unwrap(),
+            },
+        ))
         .unwrap();
     let (handle, editor) =
         clip_drag_ui_test::editor_window(cx, project.project().clone(), Arc::default());
@@ -1556,15 +1558,17 @@ fn hosted_automation_indicator_requires_authored_points_and_the_current_class() 
     assert!(!row_automated(editor.project().device(device), &row));
 
     editor
-        .execute(Command::ReplaceDeviceAutomationTarget {
-            device,
-            target: DeviceAutomationTarget::Vst3 { parameter: row.id },
-            points: vec![AutomationPoint {
-                beat: BeatTime::ZERO,
-                value: AutomationValue::new(0.5).unwrap(),
-                outgoing: AutomationInterpolation::Linear,
-            }],
-        })
+        .execute(Command::from(
+            hex_project::AutomationCommand::ReplaceDeviceAutomationTarget {
+                device,
+                target: DeviceAutomationTarget::Vst3 { parameter: row.id },
+                points: vec![AutomationPoint {
+                    beat: BeatTime::ZERO,
+                    value: AutomationValue::new(0.5).unwrap(),
+                    outgoing: AutomationInterpolation::Linear,
+                }],
+            },
+        ))
         .unwrap();
 
     let canonical = editor.project().device(device);
@@ -1584,9 +1588,9 @@ fn parameter_project() -> (hex_project::Project, hex_project::TrackId, DeviceId)
     use hex_project::{Command, Created, Editor, Project};
     let mut model = Editor::new(Project::new(48_000).unwrap(), 8).unwrap();
     let Created::Track(track) = model
-        .execute(Command::AddMidiTrack {
+        .execute(Command::from(hex_project::MidiCommand::AddMidiTrack {
             name: "owner".into(),
-        })
+        }))
         .unwrap()
     else {
         panic!("track")
@@ -1598,11 +1602,11 @@ fn parameter_project() -> (hex_project::Project, hex_project::TrackId, DeviceId)
     payload[24..88].fill(3);
     let state = NativeDeviceState::new(DeviceTypeId::from_static("hex.vst3"), 1, payload).unwrap();
     let Created::Device(device) = model
-        .execute(Command::InsertDevice {
+        .execute(Command::from(hex_project::DeviceCommand::InsertDevice {
             track,
             before: None,
             state,
-        })
+        }))
         .unwrap()
     else {
         panic!("device")
@@ -1636,17 +1640,17 @@ fn vst3_sidechain_control_exposes_eligible_sources_and_excludes_self(
 
     let mut model = Editor::new(Project::new(48_000).unwrap(), 8).unwrap();
     let Created::Track(key_track) = model
-        .execute(Command::AddTrack {
+        .execute(Command::from(hex_project::TrackCommand::AddTrack {
             name: "kick".into(),
-        })
+        }))
         .unwrap()
     else {
         panic!("key track");
     };
     let Created::Track(fx_track) = model
-        .execute(Command::AddTrack {
+        .execute(Command::from(hex_project::TrackCommand::AddTrack {
             name: "bass".into(),
-        })
+        }))
         .unwrap()
     else {
         panic!("fx track");
@@ -1658,11 +1662,11 @@ fn vst3_sidechain_control_exposes_eligible_sources_and_excludes_self(
     payload[24..88].fill(3);
     let state = NativeDeviceState::new(DeviceTypeId::from_static("hex.vst3"), 1, payload).unwrap();
     let Created::Device(device) = model
-        .execute(Command::InsertDevice {
+        .execute(Command::from(hex_project::DeviceCommand::InsertDevice {
             track: fx_track,
             before: None,
             state,
-        })
+        }))
         .unwrap()
     else {
         panic!("device");
@@ -1700,28 +1704,30 @@ fn vst3_instrument_aux_output_control_exposes_eligible_destinations_and_excludes
     payload[24..88].fill(3);
     let state = NativeDeviceState::new(DeviceTypeId::from_static("hex.vst3"), 1, payload).unwrap();
     let Created::Track(inst_track) = model
-        .execute(Command::InsertTrackWithDevice {
-            name: "drums".into(),
-            before_track: None,
-            slot: TrackDeviceSlot::Instrument,
-            state,
-        })
+        .execute(Command::from(
+            hex_project::TrackCommand::InsertTrackWithDevice {
+                name: "drums".into(),
+                before_track: None,
+                slot: TrackDeviceSlot::Instrument,
+                state,
+            },
+        ))
         .unwrap()
     else {
         panic!("inst track");
     };
     let Created::Track(kick_track) = model
-        .execute(Command::AddTrack {
+        .execute(Command::from(hex_project::TrackCommand::AddTrack {
             name: "kick".into(),
-        })
+        }))
         .unwrap()
     else {
         panic!("kick track");
     };
     let Created::ReturnTrack(room) = model
-        .execute(Command::AddReturnTrack {
+        .execute(Command::from(hex_project::TrackCommand::AddReturnTrack {
             name: "room".into(),
-        })
+        }))
         .unwrap()
     else {
         panic!("return");
@@ -1767,9 +1773,9 @@ fn last_touched_vst3_device_refreshes_ahead_of_earlier_chain_devices(
 
     let mut model = Editor::new(Project::new(48_000).unwrap(), 8).unwrap();
     let Created::Track(track) = model
-        .execute(Command::AddMidiTrack {
+        .execute(Command::from(hex_project::MidiCommand::AddMidiTrack {
             name: "owner".into(),
-        })
+        }))
         .unwrap()
     else {
         panic!("track");
@@ -1783,21 +1789,21 @@ fn last_touched_vst3_device_refreshes_ahead_of_earlier_chain_devices(
         NativeDeviceState::new(DeviceTypeId::from_static("hex.vst3"), 1, payload).unwrap()
     };
     let Created::Device(dev_a) = model
-        .execute(Command::InsertDevice {
+        .execute(Command::from(hex_project::DeviceCommand::InsertDevice {
             track,
             before: None,
             state: make_vst3(2),
-        })
+        }))
         .unwrap()
     else {
         panic!("dev_a");
     };
     let Created::Device(dev_b) = model
-        .execute(Command::InsertDevice {
+        .execute(Command::from(hex_project::DeviceCommand::InsertDevice {
             track,
             before: None,
             state: make_vst3(4),
-        })
+        }))
         .unwrap()
     else {
         panic!("dev_b");

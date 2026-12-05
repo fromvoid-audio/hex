@@ -148,19 +148,23 @@ fn run_latency_change(streamed: bool, route: Route, decrease: bool) {
         Route::Track | Route::SerialTrack => PluginEffectDestination::Track(track),
         Route::Main => PluginEffectDestination::Main,
         Route::Return => {
-            let added = h.run(Request::Edit(Command::AddReturnTrack {
-                name: "latency".into(),
-            }));
+            let added = h.run(Request::Edit(Command::from(
+                hex_project::TrackCommand::AddReturnTrack {
+                    name: "latency".into(),
+                },
+            )));
             (applied, _) = h.applied(applied);
             let Some(Created::ReturnTrack(return_track)) = added.created else {
                 panic!("return track")
             };
             state = h
-                .run(Request::Edit(Command::SetReturnSend {
-                    track,
-                    return_track,
-                    gain: 0.5,
-                }))
+                .run(Request::Edit(Command::from(
+                    hex_project::TrackCommand::SetReturnSend {
+                        track,
+                        return_track,
+                        gain: 0.5,
+                    },
+                )))
                 .state;
             (applied, _) = h.applied(applied);
             PluginEffectDestination::Return(return_track)
@@ -185,10 +189,12 @@ fn run_latency_change(streamed: bool, route: Route, decrease: bool) {
         );
         let device = accepted.state.project.tracks()[0].devices()[0].id();
         h.service
-            .submit(Request::Edit(Command::ReplaceDeviceState {
-                device,
-                state: captured.clone(),
-            }))
+            .submit(Request::Edit(Command::from(
+                hex_project::DeviceCommand::ReplaceDeviceState {
+                    device,
+                    state: captured.clone(),
+                },
+            )))
             .unwrap();
         accepted = state::edits::ordinary_terminal(&mut h);
         assert!(accepted.error.is_none(), "{:?}", accepted.error);

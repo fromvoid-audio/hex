@@ -7,12 +7,12 @@ fn state(payload: Vec<u8>) -> NativeDeviceState {
 }
 fn track_id(editor: &mut crate::Editor, name: &str) -> TrackId {
     match editor
-        .execute(Command::InsertTrackWithDevice {
+        .execute(Command::from(crate::TrackCommand::InsertTrackWithDevice {
             name: name.into(),
             before_track: None,
             slot: crate::TrackDeviceSlot::Instrument,
             state: crate::default_instrument_state().unwrap(),
-        })
+        }))
         .unwrap()
     {
         crate::Created::Track(id) => id,
@@ -21,11 +21,11 @@ fn track_id(editor: &mut crate::Editor, name: &str) -> TrackId {
 }
 fn device_id(editor: &mut crate::Editor, track: TrackId) -> DeviceId {
     match editor
-        .execute(Command::InsertDevice {
+        .execute(Command::from(crate::DeviceCommand::InsertDevice {
             track,
             before: None,
             state: state(vec![7]),
-        })
+        }))
         .unwrap()
     {
         crate::Created::Device(id) => id,
@@ -39,10 +39,10 @@ fn device_preview_matches_canonical_edit_without_history_or_identity_changes() {
     let track = track_id(&mut editor, "preview");
     let device = device_id(&mut editor, track);
     let original = editor.project().clone();
-    let command = Command::ReplaceDeviceState {
+    let command = Command::from(crate::DeviceCommand::ReplaceDeviceState {
         device,
         state: state(vec![4, 2]),
-    };
+    });
     let preview = original.preview_device_edit(&command).unwrap();
     assert_eq!(editor.project(), &original);
     editor.execute(command).unwrap();
@@ -51,26 +51,31 @@ fn device_preview_matches_canonical_edit_without_history_or_identity_changes() {
     assert_eq!(editor.project(), &original);
     assert!(
         original
-            .preview_device_edit(&Command::InsertDevice {
+            .preview_device_edit(&Command::from(crate::DeviceCommand::InsertDevice {
                 track,
                 before: None,
                 state: state(vec![]),
-            })
+            }))
             .is_err()
     );
     assert!(
         original
-            .preview_device_edit(&Command::Gain { track, gain: 0.25 })
+            .preview_device_edit(&Command::from(crate::TrackCommand::Gain {
+                track,
+                gain: 0.25
+            }))
             .is_err()
     );
     let mut missing = original.clone();
-    missing.apply(Command::RemoveDevice(device)).unwrap();
+    missing
+        .apply(Command::from(crate::DeviceCommand::RemoveDevice(device)))
+        .unwrap();
     assert!(
         missing
-            .preview_device_edit(&Command::ReplaceDeviceState {
+            .preview_device_edit(&Command::from(crate::DeviceCommand::ReplaceDeviceState {
                 device,
                 state: state(vec![]),
-            })
+            }))
             .is_err()
     );
     assert_eq!(editor.project(), &original);
@@ -81,21 +86,23 @@ fn opaque_identity_reservation_slot_switch_refuses_before_prepare() {
     let mut editor = crate::Editor::new(Project::new(48000).unwrap(), 16).unwrap();
     let track = track_id(&mut editor, "track");
     let device = device_id(&mut editor, track);
-    let command = Command::ReplaceDeviceStateWithIdentityReservation {
-        automation: None,
-        device,
-        expected_state: editor.project().device(device).unwrap().state().clone(),
-        expected_variant: crate::DeviceVariant::A,
-        state: state(vec![9]),
-        expected_next_id: editor.project().next_identity(),
-        reserved_ids: 1,
-    };
+    let command = Command::from(
+        crate::DeviceCommand::ReplaceDeviceStateWithIdentityReservation {
+            automation: None,
+            device,
+            expected_state: editor.project().device(device).unwrap().state().clone(),
+            expected_variant: crate::DeviceVariant::A,
+            state: state(vec![9]),
+            expected_next_id: editor.project().next_identity(),
+            reserved_ids: 1,
+        },
+    );
     editor
-        .execute(Command::CompareDevice {
+        .execute(Command::from(crate::DeviceCommand::CompareDevice {
             device,
             expected: crate::DeviceVariant::A,
             action: crate::DeviceComparisonAction::Switch,
-        })
+        }))
         .unwrap();
     let before = editor.project().snapshot();
     let calls = std::cell::Cell::new(0);
@@ -119,15 +126,17 @@ fn opaque_identity_reservation_slot_switch_refuses_before_prepare() {
     // A fresh B-owned capture remains a valid identity-reserving edit.
     let entry = editor.project().device(device).unwrap();
     editor
-        .execute(Command::ReplaceDeviceStateWithIdentityReservation {
-            automation: None,
-            device,
-            expected_state: entry.state().clone(),
-            expected_variant: entry.active_variant(),
-            state: state(vec![9]),
-            expected_next_id: editor.project().next_identity(),
-            reserved_ids: 1,
-        })
+        .execute(Command::from(
+            crate::DeviceCommand::ReplaceDeviceStateWithIdentityReservation {
+                automation: None,
+                device,
+                expected_state: entry.state().clone(),
+                expected_variant: entry.active_variant(),
+                state: state(vec![9]),
+                expected_next_id: editor.project().next_identity(),
+                reserved_ids: 1,
+            },
+        ))
         .unwrap();
     assert_eq!(
         editor.project().device(device).unwrap().active_variant(),
@@ -151,15 +160,17 @@ fn opaque_identity_reservation_rejects_stale_edits_and_undo_never_reuses_ids() {
     let device = device_id(&mut editor, track);
     let expected = editor.project().device(device).unwrap().state().clone();
     let first = editor.project().next_identity();
-    let command = Command::ReplaceDeviceStateWithIdentityReservation {
-        automation: None,
-        device,
-        expected_state: expected.clone(),
-        expected_variant: crate::DeviceVariant::A,
-        state: state(vec![9]),
-        expected_next_id: first,
-        reserved_ids: 41,
-    };
+    let command = Command::from(
+        crate::DeviceCommand::ReplaceDeviceStateWithIdentityReservation {
+            automation: None,
+            device,
+            expected_state: expected.clone(),
+            expected_variant: crate::DeviceVariant::A,
+            state: state(vec![9]),
+            expected_next_id: first,
+            reserved_ids: 41,
+        },
+    );
     editor.execute(command.clone()).unwrap();
     assert_eq!(editor.project().next_identity(), first + 41);
     assert!(editor.execute(command).is_err());
@@ -173,15 +184,17 @@ fn opaque_identity_reservation_rejects_stale_edits_and_undo_never_reuses_ids() {
     let snapshot = editor.project().snapshot();
     assert!(
         editor
-            .execute(Command::ReplaceDeviceStateWithIdentityReservation {
-                automation: None,
-                device,
-                expected_state: expected,
-                expected_variant: crate::DeviceVariant::A,
-                state: state(vec![10]),
-                expected_next_id: first + 41,
-                reserved_ids: u64::MAX
-            })
+            .execute(Command::from(
+                crate::DeviceCommand::ReplaceDeviceStateWithIdentityReservation {
+                    automation: None,
+                    device,
+                    expected_state: expected,
+                    expected_variant: crate::DeviceVariant::A,
+                    state: state(vec![10]),
+                    expected_next_id: first + 41,
+                    reserved_ids: u64::MAX
+                }
+            ))
             .is_err()
     );
     assert_eq!(editor.project().snapshot(), snapshot);
@@ -193,21 +206,21 @@ fn generic_device_commands_allocate_stable_ids_and_order() {
     let track = track_id(&mut editor, "track");
     let first = device_id(&mut editor, track);
     let second = match editor
-        .execute(Command::InsertDevice {
+        .execute(Command::from(crate::DeviceCommand::InsertDevice {
             track,
             before: Some(first),
             state: state(vec![8]),
-        })
+        }))
         .unwrap()
     {
         crate::Created::Device(id) => id,
         _ => panic!("expected device"),
     };
     editor
-        .execute(Command::ReplaceDeviceState {
+        .execute(Command::from(crate::DeviceCommand::ReplaceDeviceState {
             device: first,
             state: state(vec![9]),
-        })
+        }))
         .unwrap();
     assert_eq!(
         editor
@@ -244,17 +257,17 @@ fn device_move_bypass_removal_and_failed_edits_are_atomic() {
     let first = device_id(&mut editor, first_track);
     let second = device_id(&mut editor, first_track);
     editor
-        .execute(Command::MoveDevice {
+        .execute(Command::from(crate::DeviceCommand::MoveDevice {
             device: first,
             track: second_track,
             before: None,
-        })
+        }))
         .unwrap();
     editor
-        .execute(Command::SetDeviceBypass {
+        .execute(Command::from(crate::DeviceCommand::SetDeviceBypass {
             device: first,
             bypassed: true,
-        })
+        }))
         .unwrap();
     assert!(editor.project().device(first).unwrap().bypassed());
     assert_eq!(
@@ -268,24 +281,26 @@ fn device_move_bypass_removal_and_failed_edits_are_atomic() {
     let before = editor.project().clone();
     assert!(
         editor
-            .execute(Command::MoveDevice {
+            .execute(Command::from(crate::DeviceCommand::MoveDevice {
                 device: first,
                 track: first_track,
                 before: Some(DeviceId(u64::MAX))
-            })
+            }))
             .is_err()
     );
     assert!(
         editor
-            .execute(Command::InsertDevice {
+            .execute(Command::from(crate::DeviceCommand::InsertDevice {
                 track: first_track,
                 before: Some(DeviceId(u64::MAX)),
                 state: state(vec![10])
-            })
+            }))
             .is_err()
     );
     assert_eq!(*editor.project(), before);
-    editor.execute(Command::RemoveDevice(first)).unwrap();
+    editor
+        .execute(Command::from(crate::DeviceCommand::RemoveDevice(first)))
+        .unwrap();
     assert!(editor.project().device(first).is_none());
     assert!(editor.undo());
     assert!(editor.project().device(first).is_some());
@@ -322,11 +337,11 @@ fn canonical_chain_moves_effects_and_instrument_across_the_persisted_gap() {
     let second = device_id(&mut editor, track);
     let move_before = |editor: &mut crate::Editor, device, before| {
         editor
-            .execute(Command::MoveTrackDevice {
+            .execute(Command::from(crate::DeviceCommand::MoveTrackDevice {
                 device,
                 track,
                 before,
-            })
+            }))
             .unwrap();
     };
     let chain_ids = |editor: &crate::Editor| {
@@ -380,11 +395,11 @@ fn canonical_chain_moves_effects_and_instrument_across_the_persisted_gap() {
         .unwrap()
         .id();
     editor
-        .execute(Command::MoveTrackDevice {
+        .execute(Command::from(crate::DeviceCommand::MoveTrackDevice {
             device: first,
             track: destination,
             before: Some(destination_instrument),
-        })
+        }))
         .unwrap();
     assert_eq!(
         editor
@@ -396,23 +411,25 @@ fn canonical_chain_moves_effects_and_instrument_across_the_persisted_gap() {
     );
     assert!(
         editor
-            .execute(Command::MoveTrackDevice {
+            .execute(Command::from(crate::DeviceCommand::MoveTrackDevice {
                 device: instrument,
                 track: destination,
                 before: None,
-            })
+            }))
             .is_err()
     );
     editor
-        .execute(Command::RemoveInstrument { track: destination })
+        .execute(Command::from(crate::DeviceCommand::RemoveInstrument {
+            track: destination,
+        }))
         .unwrap();
     let destination_effect = device_id(&mut editor, destination);
     editor
-        .execute(Command::MoveTrackDevice {
+        .execute(Command::from(crate::DeviceCommand::MoveTrackDevice {
             device: instrument,
             track: destination,
             before: Some(first),
-        })
+        }))
         .unwrap();
     assert!(
         editor
@@ -458,11 +475,11 @@ fn canonical_chain_moves_effects_and_instrument_across_the_persisted_gap() {
     let before_failure = editor.project().snapshot();
     assert!(
         editor
-            .execute(Command::MoveTrackDevice {
+            .execute(Command::from(crate::DeviceCommand::MoveTrackDevice {
                 device: first,
                 track: destination,
                 before: Some(DeviceId(u64::MAX)),
-            })
+            }))
             .is_err()
     );
     assert_eq!(editor.project().snapshot(), before_failure);
@@ -484,24 +501,26 @@ fn track_effect_replacement_preserves_the_instrument_gap_and_history() {
     let old = device_id(&mut editor, track);
     let last = device_id(&mut editor, track);
     editor
-        .execute(Command::MoveTrackDevice {
+        .execute(Command::from(crate::DeviceCommand::MoveTrackDevice {
             device: instrument,
             track,
             before: Some(last),
-        })
+        }))
         .unwrap();
     editor
-        .execute(Command::SetDeviceBypass {
+        .execute(Command::from(crate::DeviceCommand::SetDeviceBypass {
             device: old,
             bypassed: true,
-        })
+        }))
         .unwrap();
     let original = editor.project().clone();
     let replaced_state = state(vec![19]);
-    let replace = |track, replacing| Command::ReplaceTrackDevice {
-        track,
-        replacing,
-        state: replaced_state.clone(),
+    let replace = |track, replacing| {
+        Command::from(crate::DeviceCommand::ReplaceTrackDevice {
+            track,
+            replacing,
+            state: replaced_state.clone(),
+        })
     };
     assert!(editor.execute(replace(other, old)).is_err());
     assert!(editor.execute(replace(track, instrument)).is_err());
@@ -554,22 +573,22 @@ fn effect_insert_remove_and_instrument_recreate_keep_gap_consistent() {
         .unwrap()
         .id();
     let first = match editor
-        .execute(Command::InsertDevice {
+        .execute(Command::from(crate::DeviceCommand::InsertDevice {
             track,
             before: Some(instrument),
             state: state(vec![1]),
-        })
+        }))
         .unwrap()
     {
         crate::Created::Device(id) => id,
         _ => panic!("expected first effect"),
     };
     let second = match editor
-        .execute(Command::InsertDevice {
+        .execute(Command::from(crate::DeviceCommand::InsertDevice {
             track,
             before: Some(instrument),
             state: state(vec![2]),
-        })
+        }))
         .unwrap()
     {
         crate::Created::Device(id) => id,
@@ -588,21 +607,27 @@ fn effect_insert_remove_and_instrument_recreate_keep_gap_consistent() {
             .collect::<Vec<_>>(),
         [first, second, instrument]
     );
-    editor.execute(Command::RemoveDevice(first)).unwrap();
+    editor
+        .execute(Command::from(crate::DeviceCommand::RemoveDevice(first)))
+        .unwrap();
     assert_eq!(
         editor.project().track(track).unwrap().instrument_position(),
         Some(1)
     );
-    editor.execute(Command::RemoveInstrument { track }).unwrap();
+    editor
+        .execute(Command::from(crate::DeviceCommand::RemoveInstrument {
+            track,
+        }))
+        .unwrap();
     assert_eq!(
         editor.project().track(track).unwrap().instrument_position(),
         None
     );
     let new_instrument = match editor
-        .execute(Command::InsertInstrument {
+        .execute(Command::from(crate::DeviceCommand::InsertInstrument {
             track,
             state: crate::default_instrument_state().unwrap(),
-        })
+        }))
         .unwrap()
     {
         crate::Created::Device(id) => id,
@@ -629,11 +654,11 @@ fn device_limit_and_allocator_high_water_are_enforced() {
     let before = editor.project().clone();
     assert!(
         editor
-            .execute(Command::InsertDevice {
+            .execute(Command::from(crate::DeviceCommand::InsertDevice {
                 track,
                 before: None,
                 state: state(vec![])
-            })
+            }))
             .is_err()
     );
     assert_eq!(*editor.project(), before);
@@ -643,11 +668,11 @@ fn device_limit_and_allocator_high_water_are_enforced() {
     let before = exhausted.project().clone();
     assert!(
         exhausted
-            .execute(Command::InsertDevice {
+            .execute(Command::from(crate::DeviceCommand::InsertDevice {
                 track,
                 before: None,
                 state: state(vec![])
-            })
+            }))
             .is_err()
     );
     assert_eq!(*exhausted.project(), before);
@@ -667,17 +692,19 @@ fn replace_track_instrument_preserves_source_effects_and_exact_history() {
         .unwrap()
         .id();
     editor
-        .execute(Command::MoveTrackDevice {
+        .execute(Command::from(crate::DeviceCommand::MoveTrackDevice {
             device: original,
             track,
             before: None,
-        })
+        }))
         .unwrap();
     let before = editor.project().clone();
-    let replace = |replacing| Command::ReplaceTrackInstrument {
-        track,
-        replacing,
-        state: state(vec![3]),
+    let replace = |replacing| {
+        Command::from(crate::DeviceCommand::ReplaceTrackInstrument {
+            track,
+            replacing,
+            state: state(vec![3]),
+        })
     };
     assert!(editor.execute(replace(first)).is_err());
     assert_eq!(editor.project(), &before);
@@ -717,16 +744,16 @@ fn instrument_slot_state_bypass_remove_insert_and_undo_are_atomic() {
 
     let custom = state(vec![3, 9, 1]);
     editor
-        .execute(Command::ReplaceDeviceState {
+        .execute(Command::from(crate::DeviceCommand::ReplaceDeviceState {
             device: original,
             state: custom.clone(),
-        })
+        }))
         .unwrap();
     editor
-        .execute(Command::SetDeviceBypass {
+        .execute(Command::from(crate::DeviceCommand::SetDeviceBypass {
             device: original,
             bypassed: true,
-        })
+        }))
         .unwrap();
     assert!(editor.project().device(original).unwrap().bypassed());
     assert_eq!(editor.project().device(original).unwrap().state(), &custom);
@@ -738,7 +765,11 @@ fn instrument_slot_state_bypass_remove_insert_and_undo_are_atomic() {
         &crate::default_instrument_state().unwrap()
     );
 
-    editor.execute(Command::RemoveInstrument { track }).unwrap();
+    editor
+        .execute(Command::from(crate::DeviceCommand::RemoveInstrument {
+            track,
+        }))
+        .unwrap();
     assert!(
         editor
             .project()
@@ -758,12 +789,16 @@ fn instrument_slot_state_bypass_remove_insert_and_undo_are_atomic() {
             .id(),
         original
     );
-    editor.execute(Command::RemoveInstrument { track }).unwrap();
+    editor
+        .execute(Command::from(crate::DeviceCommand::RemoveInstrument {
+            track,
+        }))
+        .unwrap();
     let replacement = match editor
-        .execute(Command::InsertInstrument {
+        .execute(Command::from(crate::DeviceCommand::InsertInstrument {
             track,
             state: custom.clone(),
-        })
+        }))
         .unwrap()
     {
         crate::Created::Device(id) => id,
@@ -791,10 +826,10 @@ fn instrument_slot_state_bypass_remove_insert_and_undo_are_atomic() {
     let before_exhausted = exhausted.project().clone();
     assert!(
         exhausted
-            .execute(Command::InsertInstrument {
+            .execute(Command::from(crate::DeviceCommand::InsertInstrument {
                 track,
                 state: custom,
-            })
+            }))
             .is_err()
     );
     assert_eq!(*exhausted.project(), before_exhausted);
@@ -810,9 +845,9 @@ fn midi_processor_slot_edits_undo_redo_and_snapshot_round_trip() {
 
     let mut editor = crate::Editor::new(Project::new(48_000).unwrap(), 16).unwrap();
     let crate::Created::Track(track) = editor
-        .execute(Command::AddMidiTrack {
+        .execute(Command::from(crate::MidiCommand::AddMidiTrack {
             name: "lead".into(),
-        })
+        }))
         .unwrap()
     else {
         panic!("expected track");
@@ -820,10 +855,10 @@ fn midi_processor_slot_edits_undo_redo_and_snapshot_round_trip() {
 
     // Insert MIDI processor on ordinary track.
     let crate::Created::Device(proc_id) = editor
-        .execute(Command::InsertMidiProcessor {
+        .execute(Command::from(crate::DeviceCommand::InsertMidiProcessor {
             track,
             state: pitch_0.clone(),
-        })
+        }))
         .unwrap()
     else {
         panic!("expected device");
@@ -855,25 +890,25 @@ fn midi_processor_slot_edits_undo_redo_and_snapshot_round_trip() {
     // Duplicate insert on same track refuses atomically.
     assert!(
         editor
-            .execute(Command::InsertMidiProcessor {
+            .execute(Command::from(crate::DeviceCommand::InsertMidiProcessor {
                 track,
                 state: pitch_7.clone(),
-            })
+            }))
             .is_err()
     );
 
     // State update, bypass, and snapshot round-trip.
     editor
-        .execute(Command::ReplaceDeviceState {
+        .execute(Command::from(crate::DeviceCommand::ReplaceDeviceState {
             device: proc_id,
             state: pitch_7.clone(),
-        })
+        }))
         .unwrap();
     editor
-        .execute(Command::SetDeviceBypass {
+        .execute(Command::from(crate::DeviceCommand::SetDeviceBypass {
             device: proc_id,
             bypassed: true,
-        })
+        }))
         .unwrap();
     let snap = editor.project().snapshot();
     assert_eq!(snap.track_midi_processors.len(), 1);
@@ -890,11 +925,13 @@ fn midi_processor_slot_edits_undo_redo_and_snapshot_round_trip() {
 
     // ReplaceTrackMidiProcessor assigns fresh ID; RemoveDevice clears slot.
     let crate::Created::Device(replaced_id) = editor
-        .execute(Command::ReplaceTrackMidiProcessor {
-            track,
-            replacing: proc_id,
-            state: pitch_12.clone(),
-        })
+        .execute(Command::from(
+            crate::DeviceCommand::ReplaceTrackMidiProcessor {
+                track,
+                replacing: proc_id,
+                state: pitch_12.clone(),
+            },
+        ))
         .unwrap()
     else {
         panic!("expected replaced device");
@@ -904,7 +941,11 @@ fn midi_processor_slot_edits_undo_redo_and_snapshot_round_trip() {
         editor.project().device(replaced_id).unwrap().state(),
         &pitch_12
     );
-    editor.execute(Command::RemoveDevice(replaced_id)).unwrap();
+    editor
+        .execute(Command::from(crate::DeviceCommand::RemoveDevice(
+            replaced_id,
+        )))
+        .unwrap();
     assert!(
         editor
             .project()
@@ -924,7 +965,9 @@ fn midi_processor_slot_edits_undo_redo_and_snapshot_round_trip() {
         Some(replaced_id)
     );
     editor
-        .execute(Command::RemoveMidiProcessor { track })
+        .execute(Command::from(crate::DeviceCommand::RemoveMidiProcessor {
+            track,
+        }))
         .unwrap();
     assert!(
         editor
@@ -944,17 +987,19 @@ fn bypass_preview_preserves_other_track_payloads() {
     let second = track_id(&mut editor, "second");
     let effect = device_id(&mut editor, second);
     let crate::Created::Device(main) = editor
-        .execute(Command::InsertMainDevice {
+        .execute(Command::from(crate::DeviceCommand::InsertMainDevice {
             before: None,
             state: state(vec![9]),
-        })
+        }))
         .unwrap()
     else {
         panic!("main")
     };
     for device in [effect, main] {
         let preview = editor
-            .stage_preview(Command::ToggleDeviceBypass { device })
+            .stage_preview(Command::from(crate::DeviceCommand::ToggleDeviceBypass {
+                device,
+            }))
             .unwrap();
         assert!(preview.device(device).unwrap().bypassed());
         assert!(

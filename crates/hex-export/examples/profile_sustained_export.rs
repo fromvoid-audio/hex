@@ -108,14 +108,16 @@ fn main() -> Result<(), Box<dyn Error>> {
     fs::create_dir(&path)?;
     let directory = FixtureDir(path);
     let mut editor = Editor::new(Project::new(RATE)?, 4)?;
-    let Created::Imported { asset, .. } = editor.execute(Command::ImportPreparedAudioTrack {
-        name: "profile".into(),
-        path: "memory/profile.wav".into(),
-        source_sample_rate: RATE,
-        source_frames: FRAMES as u64,
-        playback_frames: FRAMES as u64,
-        conversion_version: hex_project::IDENTITY_CONVERSION,
-    })?
+    let Created::Imported { asset, .. } = editor.execute(Command::from(
+        hex_project::ClipCommand::ImportPreparedAudioTrack {
+            name: "profile".into(),
+            path: "memory/profile.wav".into(),
+            source_sample_rate: RATE,
+            source_frames: FRAMES as u64,
+            playback_frames: FRAMES as u64,
+            conversion_version: hex_project::IDENTITY_CONVERSION,
+        },
+    ))?
     else {
         return Err("fixture import did not create an asset".into());
     };

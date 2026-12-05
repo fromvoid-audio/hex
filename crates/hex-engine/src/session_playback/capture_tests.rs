@@ -1578,12 +1578,14 @@ fn removed_midi_contributor_cannot_capture_a_separate_shared_source_stem() {
     use hex_project::{Command, Created, Editor};
     let mut editor = Editor::new(Project::new(48_000).unwrap(), 16).unwrap();
     let Created::Track(receiver) = editor
-        .execute(Command::InsertTrackWithDevice {
-            name: "receiver".into(),
-            before_track: None,
-            slot: hex_project::TrackDeviceSlot::Instrument,
-            state: hex_project::default_instrument_state().unwrap(),
-        })
+        .execute(Command::from(
+            hex_project::TrackCommand::InsertTrackWithDevice {
+                name: "receiver".into(),
+                before_track: None,
+                slot: hex_project::TrackDeviceSlot::Instrument,
+                state: hex_project::default_instrument_state().unwrap(),
+            },
+        ))
         .unwrap()
     else {
         panic!("receiver")
@@ -1595,44 +1597,48 @@ fn removed_midi_contributor_cannot_capture_a_separate_shared_source_stem() {
         .source_id()
         .unwrap();
     let Created::Track(contributor) = editor
-        .execute(Command::AddMidiTrack {
+        .execute(Command::from(hex_project::MidiCommand::AddMidiTrack {
             name: "midi".into(),
-        })
+        }))
         .unwrap()
     else {
         panic!("contributor")
     };
     editor
-        .execute(Command::BindTrackSource {
+        .execute(Command::from(hex_project::DeviceCommand::BindTrackSource {
             track: contributor,
             source: Some(source),
-        })
+        }))
         .unwrap();
     let Created::Clip(clip) = editor
-        .execute(Command::PlaceMidiClip {
+        .execute(Command::from(hex_project::MidiCommand::PlaceMidiClip {
             track: contributor,
             start: BeatTime::ZERO,
             length: BeatTime::ONE,
-        })
+        }))
         .unwrap()
     else {
         panic!("clip")
     };
     editor
-        .execute(Command::AddMidiNote {
+        .execute(Command::from(hex_project::MidiCommand::AddMidiNote {
             clip,
             start: BeatTime::ZERO,
             duration: BeatTime::ONE,
             pitch: 60,
             velocity: 100,
             channel: 0,
-        })
+        }))
         .unwrap();
     let table = Arc::new(hex_devices::SineTable::new());
     let mut old = SessionPlayback::new(revision(editor.project(), Arc::clone(&table))).unwrap();
     old.apply(SessionPlaybackCommand::Play).unwrap();
     old.render(&mut [[0.0; 2]; 128]).unwrap();
-    editor.execute(Command::RemoveTrack(contributor)).unwrap();
+    editor
+        .execute(Command::from(hex_project::TrackCommand::RemoveTrack(
+            contributor,
+        )))
+        .unwrap();
     let mut candidate = SessionPlayback::new(revision(editor.project(), table)).unwrap();
     candidate.try_inherit_state_from(&mut old).unwrap();
     assert!(

@@ -162,46 +162,48 @@ mod tests {
         let Created::Imported {
             track, clip: audio, ..
         } = e
-            .execute(Command::ImportAudioTrack {
+            .execute(Command::from(hex_project::ClipCommand::ImportAudioTrack {
                 name: "Original Case".into(),
                 path: "Media/Missing.WAV".into(),
                 sample_rate: 48000,
                 frames: 1000,
-            })
+            }))
             .unwrap()
         else {
             panic!("audio")
         };
-        e.execute(Command::SetClipFadeEnvelope {
-            clip: audio,
-            fade: ClipFade::new(1000, 0, 100, 200)
-                .unwrap()
-                .with_shape(0, 0, 300, -400)
-                .unwrap()
-                .with_curve_positions(250, 750)
-                .unwrap(),
-        })
+        e.execute(Command::from(
+            hex_project::ClipCommand::SetClipFadeEnvelope {
+                clip: audio,
+                fade: ClipFade::new(1000, 0, 100, 200)
+                    .unwrap()
+                    .with_shape(0, 0, 300, -400)
+                    .unwrap()
+                    .with_curve_positions(250, 750)
+                    .unwrap(),
+            },
+        ))
         .unwrap();
         let Created::Clip(clip) = e
-            .execute(Command::PlaceMidiClip {
+            .execute(Command::from(hex_project::MidiCommand::PlaceMidiClip {
                 track,
                 start: b(4),
                 length: b(12),
-            })
+            }))
             .unwrap()
         else {
             panic!("midi")
         };
-        e.execute(Command::AddMidiNote {
+        e.execute(Command::from(hex_project::MidiCommand::AddMidiNote {
             clip,
             start: b(10),
             duration: b(2),
             pitch: 60,
             channel: 0,
             velocity: 100,
-        })
+        }))
         .unwrap();
-        e.execute(Command::SetMidiClipSource {
+        e.execute(Command::from(hex_project::MidiCommand::SetMidiClipSource {
             clip,
             source_length: b(12),
             source_start: b(2),
@@ -209,38 +211,42 @@ mod tests {
             loop_end: b(6),
             looping: false,
             length: b(20),
-        })
+        }))
         .unwrap();
-        e.execute(Command::ReplaceMidiClipVolume {
-            clip,
-            volume: hex_project::MidiClipVolume::new(
-                vec![
-                    hex_project::MidiClipVolumePoint::linear(
-                        b(0),
-                        hex_project::MidiClipGain::new(0.25).unwrap(),
-                    ),
-                    hex_project::MidiClipVolumePoint::linear(
-                        b(12),
-                        hex_project::MidiClipGain::new(1.5).unwrap(),
-                    ),
-                ],
-                b(12),
-            )
-            .unwrap(),
-        })
+        e.execute(Command::from(
+            hex_project::MidiCommand::ReplaceMidiClipVolume {
+                clip,
+                volume: hex_project::MidiClipVolume::new(
+                    vec![
+                        hex_project::MidiClipVolumePoint::linear(
+                            b(0),
+                            hex_project::MidiClipGain::new(0.25).unwrap(),
+                        ),
+                        hex_project::MidiClipVolumePoint::linear(
+                            b(12),
+                            hex_project::MidiClipGain::new(1.5).unwrap(),
+                        ),
+                    ],
+                    b(12),
+                )
+                .unwrap(),
+            },
+        ))
         .unwrap();
         let Created::Scene(scene) = e
-            .execute(Command::AddScene {
+            .execute(Command::from(hex_project::ClipCommand::AddScene {
                 name: "Original Scene".into(),
-            })
+            }))
             .unwrap()
         else {
             panic!("scene")
         };
-        e.execute(Command::CopyArrangementMidiToSession {
-            source: clip,
-            scene,
-        })
+        e.execute(Command::from(
+            hex_project::ClipCommand::CopyArrangementMidiToSession {
+                source: clip,
+                scene,
+            },
+        ))
         .unwrap();
         let mut s = e.project().snapshot();
         let hex_project::TrackContentSnapshot::Hybrid { midi_clips, .. } = &mut s.tracks[0].content
@@ -306,23 +312,23 @@ mod tests {
     fn legacy20_and22_writers_refuse_loop_end_without_restricting_source_end() {
         let mut e = Editor::new(Project::new(48000).unwrap(), 16).unwrap();
         let Created::Track(track) = e
-            .execute(Command::AddTrack {
+            .execute(Command::from(hex_project::TrackCommand::AddTrack {
                 name: "legacy".into(),
-            })
+            }))
             .unwrap()
         else {
             panic!("track")
         };
-        e.execute(Command::SetTrackColor {
+        e.execute(Command::from(hex_project::TrackCommand::SetTrackColor {
             track,
             color: hex_project::ElementColor::Gray,
-        })
+        }))
         .unwrap();
-        e.execute(Command::PlaceMidiClip {
+        e.execute(Command::from(hex_project::MidiCommand::PlaceMidiClip {
             track,
             start: b(0),
             length: b(12),
-        })
+        }))
         .unwrap();
         let source_end = e.project().clone();
         assert_eq!(

@@ -47,10 +47,12 @@ fn terminal(
         .unwrap();
         let mut model = Editor::new((*state.project).clone(), 16).unwrap();
         model
-            .execute(Command::ReplaceDeviceState {
-                device: request.device,
-                state: next,
-            })
+            .execute(Command::from(
+                hex_project::DeviceCommand::ReplaceDeviceState {
+                    device: request.device,
+                    state: next,
+                },
+            ))
             .unwrap();
         state.project = Arc::new(model.project().clone());
         state.revision += 1;
@@ -387,9 +389,9 @@ fn sampler_boundary_rejects_a_cursor_edit_conflicting_with_the_authored_loop(
         let source = SourceTarget::resolve(view, hex_session::service::SamplerParameterOwner::Track(track), device).unwrap();
         let mut state = copy_fixture_state(view.state.as_ref().unwrap());
         let mut model = Editor::new((*state.project).clone(), 16).unwrap();
-        model.execute(Command::ReplaceDeviceState { device,
+        model.execute(Command::from(hex_project::DeviceCommand::ReplaceDeviceState { device,
             state: hex_engine::native_device_resources::current_sampler_fixture::classic_loop_state(1024, source.asset, 0.01).unwrap(),
-        }).unwrap();
+        })).unwrap();
         state.project = Arc::new(model.project().clone());
         view.state = Some(Arc::new(state));
         cx.notify();

@@ -340,7 +340,9 @@ pub(super) fn edit(
     operation: AudioEventEdit,
 ) {
     editor.update(&mut *visual, |v, _| {
-        assert!(v.enqueue(Request::Edit(Command::EditAudioEvents { clip, operation })))
+        assert!(v.enqueue(Request::Edit(Command::from(
+            hex_project::ClipCommand::EditAudioEvents { clip, operation }
+        ))))
     });
     pump(editor, visual);
 }
@@ -531,10 +533,12 @@ fn resampled_source_range_paste_matches_normalized_pcm_offsets(cx: &mut TestAppC
     });
     pump(&editor, &mut visual);
     editor.update(&mut visual, |v, _| {
-        assert!(v.enqueue(Request::Edit(Command::Mute {
-            track: old_track,
-            muted: true
-        })))
+        assert!(v.enqueue(Request::Edit(Command::from(
+            hex_project::TrackCommand::Mute {
+                track: old_track,
+                muted: true
+            }
+        ))))
     });
     pump(&editor, &mut visual);
     editor.update(&mut visual, |v, cx| {
@@ -767,7 +771,10 @@ fn check_trim_release(cx: &mut TestAppContext, leading: bool, outside: bool) {
     }
     let mut expected = hex_project::Editor::new((*before).clone(), 8).unwrap();
     expected
-        .execute(Command::EditAudioEvents { clip, operation })
+        .execute(Command::from(hex_project::ClipCommand::EditAudioEvents {
+            clip,
+            operation,
+        }))
         .unwrap();
     pump(&editor, &mut visual);
     assert_eq!(visual.debug_bounds(selector), Some(held));
@@ -811,7 +818,9 @@ fn released_event_move_outside_keeps_completed_paint_until_its_real_worker_termi
 fn check_event_move_release(cx: &mut TestAppContext, outside: bool) {
     let (_files, mut visual, editor, clip) = open(cx);
     editor.update(&mut visual, |v, _| {
-        assert!(v.enqueue(Request::Edit(Command::DuplicateClip(clip))))
+        assert!(v.enqueue(Request::Edit(Command::from(
+            hex_project::ClipCommand::DuplicateClip(clip)
+        ))))
     });
     pump(&editor, &mut visual);
     let other = editor.read_with(&visual, |v, _| {
@@ -1648,26 +1657,29 @@ fn event_fade_drag_across_waveform_views(cx: &mut TestAppContext, fixture: Event
     let legacy = matches!(fixture, EventFadeFixture::ReversedPitchedLegacy);
     if legacy {
         editor.update(&mut visual, |view, _| {
-            assert!(view.enqueue(Request::Edit(Command::SetClipFades {
-                clip,
-                fade_in: 97,
-                fade_out: 0,
-            })));
+            assert!(view.enqueue(Request::Edit(Command::from(
+                hex_project::ClipCommand::SetClipFades {
+                    clip,
+                    fade_in: 97,
+                    fade_out: 0,
+                }
+            ))));
         });
         pump(&editor, &mut visual);
     }
     if pitched {
         editor.update(&mut visual, |view, _| {
-            assert!(view.enqueue(Request::Edit(Command::SetAudioClipPitch {
-                clip,
-                cents: 137
-            })));
+            assert!(view.enqueue(Request::Edit(Command::from(
+                hex_project::ClipCommand::SetAudioClipPitch { clip, cents: 137 }
+            ))));
         });
         pump(&editor, &mut visual);
     }
     if reversed {
         editor.update(&mut visual, |view, _| {
-            assert!(view.enqueue(Request::Edit(Command::ReverseClips(vec![clip]))));
+            assert!(view.enqueue(Request::Edit(Command::from(
+                hex_project::ClipCommand::ReverseClips(vec![clip])
+            ))));
         });
         pump(&editor, &mut visual);
         editor.read_with(&visual, |view, _| {
@@ -2133,10 +2145,12 @@ fn warped_event_fade_workflow(cx: &mut TestAppContext, fixture: WarpedFadeFixtur
             hex_project::WarpMode::RePitch,
         )
         .unwrap();
-        assert!(v.enqueue(Request::Edit(Command::SetAudioClipWarp {
-            clip,
-            settings: Some(settings)
-        })));
+        assert!(v.enqueue(Request::Edit(Command::from(
+            hex_project::ClipCommand::SetAudioClipWarp {
+                clip,
+                settings: Some(settings)
+            }
+        ))));
     });
     pump(&editor, &mut visual);
     let length = editor.read_with(&visual, |v, _| {
@@ -2181,23 +2195,23 @@ fn warped_event_fade_workflow(cx: &mut TestAppContext, fixture: WarpedFadeFixtur
             v.state.as_ref().unwrap().project.tracks()[0].id()
         });
         for command in [
-            Command::MoveClip {
+            Command::from(hex_project::ClipCommand::MoveClip {
                 clip,
                 track,
                 start: 48_000,
-            },
-            Command::ResizeAudioClipView {
+            }),
+            Command::from(hex_project::ClipCommand::ResizeAudioClipView {
                 clip,
                 operation: hex_project::AudioViewResizeOperation::RepeatOuterEnd {
                     project_frame: 336_000,
                 },
-            },
-            Command::ResizeAudioClipView {
+            }),
+            Command::from(hex_project::ClipCommand::ResizeAudioClipView {
                 clip,
                 operation: hex_project::AudioViewResizeOperation::PlayStart {
                     position: length / 4,
                 },
-            },
+            }),
         ] {
             editor.update(&mut visual, |v, _| {
                 assert!(v.enqueue(Request::Edit(command)))
@@ -2225,12 +2239,14 @@ fn warped_event_fade_workflow(cx: &mut TestAppContext, fixture: WarpedFadeFixtur
         WarpedFadeFixture::TempoRepeat | WarpedFadeFixture::ReversedTempoRepeat
     ) {
         editor.update(&mut visual, |v, _| {
-            assert!(v.enqueue(Request::Edit(Command::ResizeAudioClipView {
-                clip,
-                operation: hex_project::AudioViewResizeOperation::RepeatOuterEnd {
-                    project_frame: 216_000
-                },
-            })));
+            assert!(v.enqueue(Request::Edit(Command::from(
+                hex_project::ClipCommand::ResizeAudioClipView {
+                    clip,
+                    operation: hex_project::AudioViewResizeOperation::RepeatOuterEnd {
+                        project_frame: 216_000
+                    },
+                }
+            ))));
         });
         pump(&editor, &mut visual);
         editor.read_with(&visual, |v, _| {
@@ -2264,11 +2280,11 @@ fn warped_event_fade_workflow(cx: &mut TestAppContext, fixture: WarpedFadeFixtur
                 .duration()
         });
         for command in [
-            Command::SetClipFadeEnvelope {
+            Command::from(hex_project::ClipCommand::SetClipFadeEnvelope {
                 clip,
                 fade: hex_project::ClipFade::new(duration, 0, 4_000, 12_000).unwrap(),
-            },
-            Command::ReverseClips(vec![clip]),
+            }),
+            Command::from(hex_project::ClipCommand::ReverseClips(vec![clip])),
         ] {
             editor.update(&mut visual, |v, _| {
                 assert!(v.enqueue(Request::Edit(command)))
@@ -2775,7 +2791,7 @@ fn grouped_event_fade_workflow(cx: &mut TestAppContext, reflected_repeat: bool) 
     };
     command(
         &mut visual,
-        Command::PlaceClip {
+        Command::from(hex_project::ClipCommand::PlaceClip {
             track,
             asset,
             start: start + length + 1_000,
@@ -2783,15 +2799,15 @@ fn grouped_event_fade_workflow(cx: &mut TestAppContext, reflected_repeat: bool) 
             source_offset: 0,
             source_length: 1_000,
             looping: false,
-        },
+        }),
     );
     let second = editor.read_with(&visual, |v, _| v.selected_clip.unwrap());
     command(
         &mut visual,
-        Command::SetAudioClipGain {
+        Command::from(hex_project::ClipCommand::SetAudioClipGain {
             clip: second,
             millidb: -6_000,
-        },
+        }),
     );
     editor.update(&mut visual, |v, _| {
         assert!(v.enqueue(Request::GroupClips {
@@ -2804,11 +2820,11 @@ fn grouped_event_fade_workflow(cx: &mut TestAppContext, reflected_repeat: bool) 
     let group = editor.read_with(&visual, |v, _| v.selected_clip.unwrap());
     command(
         &mut visual,
-        Command::GroupAudioEventRange {
+        Command::from(hex_project::ClipCommand::GroupAudioEventRange {
             clip: group,
             start: length - 1_000,
             end: length,
-        },
+        }),
     );
     let range = editor.read_with(&visual, |v, _| v.selected_clip.unwrap());
     let tail = editor.read_with(&visual, |v, _| {
@@ -2826,11 +2842,11 @@ fn grouped_event_fade_workflow(cx: &mut TestAppContext, reflected_repeat: bool) 
     });
     command(
         &mut visual,
-        Command::GroupAudioEventRange {
+        Command::from(hex_project::ClipCommand::GroupAudioEventRange {
             clip: tail,
             start: length + 1_000,
             end: length + 2_000,
-        },
+        }),
     );
     let other = editor.read_with(&visual, |v, _| v.selected_clip.unwrap());
     let removed: Vec<_> = editor.read_with(&visual, |v, _| {
@@ -2847,7 +2863,10 @@ fn grouped_event_fade_workflow(cx: &mut TestAppContext, reflected_repeat: bool) 
             .collect()
     });
     for clip in removed {
-        command(&mut visual, Command::RemoveClip(clip));
+        command(
+            &mut visual,
+            Command::from(hex_project::ClipCommand::RemoveClip(clip)),
+        );
     }
     editor.update(&mut visual, |v, _| {
         assert!(v.enqueue(Request::GroupClips {
@@ -2864,18 +2883,18 @@ fn grouped_event_fade_workflow(cx: &mut TestAppContext, reflected_repeat: bool) 
             (clip.start(), clip.duration())
         });
         for edit in [
-            Command::ResizeAudioClipView {
+            Command::from(hex_project::ClipCommand::ResizeAudioClipView {
                 clip: group,
                 operation: hex_project::AudioViewResizeOperation::RepeatOuterEnd {
                     project_frame: start + 2 * duration,
                 },
-            },
-            Command::ReverseClips(vec![group]),
-            Command::TrimClipEdge {
+            }),
+            Command::from(hex_project::ClipCommand::ReverseClips(vec![group])),
+            Command::from(hex_project::ClipCommand::TrimClipEdge {
                 clip: group,
                 edge: hex_project::TrimEdge::Left,
                 frame: start + 137,
-            },
+            }),
         ] {
             command(&mut visual, edit);
         }
@@ -3021,10 +3040,12 @@ fn held_f_keeps_authored_fade_knots_aligned_in_an_offset_loop(cx: &mut TestAppCo
                     hex_project::WarpMode::RePitch,
                 )
                 .unwrap();
-                assert!(v.enqueue(Request::Edit(Command::SetAudioClipWarp {
-                    clip,
-                    settings: Some(settings)
-                })));
+                assert!(v.enqueue(Request::Edit(Command::from(
+                    hex_project::ClipCommand::SetAudioClipWarp {
+                        clip,
+                        settings: Some(settings)
+                    }
+                ))));
             });
             pump(&editor, &mut visual);
         }
@@ -3064,19 +3085,19 @@ fn held_f_keeps_authored_fade_knots_aligned_in_an_offset_loop(cx: &mut TestAppCo
             v.state.as_ref().unwrap().project.tracks()[0].id()
         });
         for command in [
-            Command::MoveClip {
+            Command::from(hex_project::ClipCommand::MoveClip {
                 clip,
                 track,
                 start: 96_000,
-            },
-            Command::ResizeAudioClipView {
+            }),
+            Command::from(hex_project::ClipCommand::ResizeAudioClipView {
                 clip,
                 operation: hex_project::AudioViewResizeOperation::CycleRange {
                     start: length / 4,
                     end: length * 3 / 4,
                     looping,
                 },
-            },
+            }),
         ] {
             editor.update(&mut visual, |v, _| {
                 assert!(v.enqueue(Request::Edit(command)))
@@ -3367,10 +3388,12 @@ fn pending_event_activation_immediately_controls_warp_marker_visibility(cx: &mut
             .audio_warp_settings_for_enable(clip)
             .unwrap();
         assert!(settings.insert_marker(24000).unwrap());
-        assert!(v.enqueue(Request::Edit(Command::SetAudioClipWarp {
-            clip,
-            settings: Some(settings)
-        })));
+        assert!(v.enqueue(Request::Edit(Command::from(
+            hex_project::ClipCommand::SetAudioClipWarp {
+                clip,
+                settings: Some(settings)
+            }
+        ))));
     });
     pump(&editor, &mut visual);
     assert!(visual.debug_bounds("audio-event-warp-marker").is_some());
@@ -3502,10 +3525,12 @@ fn dragging_a_split_event_warp_marker_retimes_only_the_selected_half(cx: &mut Te
     });
     assert!(settings.insert_marker(24_000).unwrap());
     editor.update(&mut visual, |view, _| {
-        assert!(view.enqueue(Request::Edit(Command::SetAudioClipWarp {
-            clip,
-            settings: Some(settings.clone()),
-        })));
+        assert!(view.enqueue(Request::Edit(Command::from(
+            hex_project::ClipCommand::SetAudioClipWarp {
+                clip,
+                settings: Some(settings.clone()),
+            }
+        ))));
     });
     pump(&editor, &mut visual);
     let marker = visual.debug_bounds("audio-event-warp-marker").unwrap();
@@ -3662,11 +3687,11 @@ fn grouped_event_warp_marker_drag_forks_only_the_selected_source(cx: &mut TestAp
     });
     assert!(warp.insert_marker(24_000).unwrap());
     for command in [
-        Command::SetAudioClipWarp {
+        Command::from(hex_project::ClipCommand::SetAudioClipWarp {
             clip: first,
             settings: Some(warp.clone()),
-        },
-        Command::PlaceClip {
+        }),
+        Command::from(hex_project::ClipCommand::PlaceClip {
             track,
             asset,
             start: end + 1_000,
@@ -3674,7 +3699,7 @@ fn grouped_event_warp_marker_drag_forks_only_the_selected_source(cx: &mut TestAp
             source_offset: 0,
             source_length: 1_000,
             looping: false,
-        },
+        }),
     ] {
         editor.update(&mut visual, |view, _| {
             assert!(view.enqueue(Request::Edit(command)));
@@ -4096,12 +4121,12 @@ fn event_fade_adaptive_curve_samples_resolve_short_curved_fade_on_long_event() {
     let mut model =
         hex_project::Editor::new(hex_project::Project::new(48_000).unwrap(), 4).unwrap();
     let hex_project::Created::Imported { clip, .. } = model
-        .execute(Command::ImportAudioTrack {
+        .execute(Command::from(hex_project::ClipCommand::ImportAudioTrack {
             name: "long".into(),
             path: "long.wav".into(),
             sample_rate: 48_000,
             frames: 480_000,
-        })
+        }))
         .unwrap()
     else {
         panic!("import long clip");

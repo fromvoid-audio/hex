@@ -153,38 +153,42 @@ fn build_shared_drum_project(
 ) {
     let mut editor = Editor::new(Project::new(RATE).unwrap(), 32).unwrap();
     let Created::Asset(asset) = editor
-        .execute(Command::ImportDeviceAsset {
-            path: "kick.wav".into(),
-            sample_rate: RATE,
-            frames: 8,
-        })
+        .execute(Command::from(
+            hex_project::DeviceCommand::ImportDeviceAsset {
+                path: "kick.wav".into(),
+                sample_rate: RATE,
+                frames: 8,
+            },
+        ))
         .unwrap()
     else {
         panic!("expected asset");
     };
     let instrument = build_instrument(asset);
     let Created::NativeSource(source) = editor
-        .execute(Command::CreateNativeSource {
-            name: "shared-drum-rack".into(),
-            devices: vec![instrument],
-            instrument_index: 0,
-        })
+        .execute(Command::from(
+            hex_project::DeviceCommand::CreateNativeSource {
+                name: "shared-drum-rack".into(),
+                devices: vec![instrument],
+                instrument_index: 0,
+            },
+        ))
         .unwrap()
     else {
         panic!("expected native source");
     };
     let Created::Track(track_a) = editor
-        .execute(Command::AddMidiTrack {
+        .execute(Command::from(hex_project::MidiCommand::AddMidiTrack {
             name: "kick-track".into(),
-        })
+        }))
         .unwrap()
     else {
         panic!("expected track a");
     };
     let Created::Track(track_b) = editor
-        .execute(Command::AddMidiTrack {
+        .execute(Command::from(hex_project::MidiCommand::AddMidiTrack {
             name: "snare-track".into(),
-        })
+        }))
         .unwrap()
     else {
         panic!("expected track b");
@@ -197,13 +201,17 @@ fn build_shared_drum_project(
             .instrument()
             .is_some()
         {
-            editor.execute(Command::RemoveInstrument { track }).unwrap();
+            editor
+                .execute(Command::from(
+                    hex_project::DeviceCommand::RemoveInstrument { track },
+                ))
+                .unwrap();
         }
         editor
-            .execute(Command::BindTrackSource {
+            .execute(Command::from(hex_project::DeviceCommand::BindTrackSource {
                 track,
                 source: Some(source),
-            })
+            }))
             .unwrap();
     }
     assert_eq!(editor.project().native_sources().len(), 1);
@@ -271,93 +279,93 @@ fn two_pad_sampler_and_subtractive_drum_rack_matches_exact_summed_pcm_and_choke_
 
     // Track A plays pitch 36 (Sampler pad) at beat 0; Track B plays pitch 38 (Subtractive pad) at beat 1/64.
     let Created::Clip(clip_a) = editor
-        .execute(Command::PlaceMidiClip {
+        .execute(Command::from(hex_project::MidiCommand::PlaceMidiClip {
             track: track_a,
             start: BeatTime::ZERO,
             length: beat(2),
-        })
+        }))
         .unwrap()
     else {
         panic!("clip a");
     };
     editor
-        .execute(Command::AddMidiNote {
+        .execute(Command::from(hex_project::MidiCommand::AddMidiNote {
             clip: clip_a,
             start: BeatTime::ZERO,
             duration: beat_frac(1, 8),
             pitch: 36,
             channel: 0,
             velocity: 110,
-        })
+        }))
         .unwrap();
 
     let Created::Clip(clip_b) = editor
-        .execute(Command::PlaceMidiClip {
+        .execute(Command::from(hex_project::MidiCommand::PlaceMidiClip {
             track: track_b,
             start: BeatTime::ZERO,
             length: beat(2),
-        })
+        }))
         .unwrap()
     else {
         panic!("clip b");
     };
     editor
-        .execute(Command::AddMidiNote {
+        .execute(Command::from(hex_project::MidiCommand::AddMidiNote {
             clip: clip_b,
             start: beat_frac(1, 64),
             duration: beat_frac(1, 32),
             pitch: 38,
             channel: 0,
             velocity: 95,
-        })
+        }))
         .unwrap();
 
     // Oracle 1: isolated Sampler playing pitch 60 (play_note) on clip A only.
     let (mut oracle_a_ed, store_a, _, _, oa_track_a, _) =
         build_shared_drum_project(sampler_pad_state);
     let Created::Clip(oa_clip) = oracle_a_ed
-        .execute(Command::PlaceMidiClip {
+        .execute(Command::from(hex_project::MidiCommand::PlaceMidiClip {
             track: oa_track_a,
             start: BeatTime::ZERO,
             length: beat(2),
-        })
+        }))
         .unwrap()
     else {
         panic!("oa clip");
     };
     oracle_a_ed
-        .execute(Command::AddMidiNote {
+        .execute(Command::from(hex_project::MidiCommand::AddMidiNote {
             clip: oa_clip,
             start: BeatTime::ZERO,
             duration: beat_frac(1, 8),
             pitch: 60,
             channel: 0,
             velocity: 110,
-        })
+        }))
         .unwrap();
 
     // Oracle 2: isolated Subtractive playing pitch 64 (play_note) on clip B only.
     let (mut oracle_b_ed, store_b, _, _, _, ob_track_b) =
         build_shared_drum_project(|_| subtractive_pad_state());
     let Created::Clip(ob_clip) = oracle_b_ed
-        .execute(Command::PlaceMidiClip {
+        .execute(Command::from(hex_project::MidiCommand::PlaceMidiClip {
             track: ob_track_b,
             start: BeatTime::ZERO,
             length: beat(2),
-        })
+        }))
         .unwrap()
     else {
         panic!("ob clip");
     };
     oracle_b_ed
-        .execute(Command::AddMidiNote {
+        .execute(Command::from(hex_project::MidiCommand::AddMidiNote {
             clip: ob_clip,
             start: beat_frac(1, 64),
             duration: beat_frac(1, 32),
             pitch: 64,
             channel: 0,
             velocity: 95,
-        })
+        }))
         .unwrap();
 
     let drum_pcm = render_blocks(
@@ -437,10 +445,12 @@ fn two_pad_sampler_and_subtractive_drum_rack_matches_exact_summed_pcm_and_choke_
         .instrument()
         .id();
     editor
-        .execute(Command::ReplaceDeviceState {
-            device: source_device,
-            state: choked_spec.encode_state().unwrap(),
-        })
+        .execute(Command::from(
+            hex_project::DeviceCommand::ReplaceDeviceState {
+                device: source_device,
+                state: choked_spec.encode_state().unwrap(),
+            },
+        ))
         .unwrap();
     let choked_pcm = render_blocks(
         prepare_with_drum_rack(editor.project(), &store).unwrap(),
@@ -506,24 +516,24 @@ fn live_drum_rack_pad_rename_remap_removal_undo_redo_and_snapshot_roundtrip() {
         });
 
     let Created::Clip(clip) = editor
-        .execute(Command::PlaceMidiClip {
+        .execute(Command::from(hex_project::MidiCommand::PlaceMidiClip {
             track: track_a,
             start: BeatTime::ZERO,
             length: beat(2),
-        })
+        }))
         .unwrap()
     else {
         panic!("clip");
     };
     editor
-        .execute(Command::AddMidiNote {
+        .execute(Command::from(hex_project::MidiCommand::AddMidiNote {
             clip,
             start: BeatTime::ZERO,
             duration: beat_frac(1, 16),
             pitch: 36,
             channel: 0,
             velocity: 115,
-        })
+        }))
         .unwrap();
 
     // Start playback so kick Sampler pad is actively sounding.
@@ -554,10 +564,12 @@ fn live_drum_rack_pad_rename_remap_removal_undo_redo_and_snapshot_roundtrip() {
     edited.remap_pad(id(1), 40, 60).unwrap();
     edited.remove_pad(id(2)).unwrap();
     editor
-        .execute(Command::ReplaceDeviceState {
-            device: source_device,
-            state: edited.encode_state().unwrap(),
-        })
+        .execute(Command::from(
+            hex_project::DeviceCommand::ReplaceDeviceState {
+                device: source_device,
+                state: edited.encode_state().unwrap(),
+            },
+        ))
         .unwrap();
 
     // Live handoff inherits active Sampler voice cleanly via DrumRackRetargetProof!
@@ -889,10 +901,12 @@ fn two_pad_multi_output_drum_rack_sampler_main_and_subtractive_aux_oracle_choke_
     assert_eq!(migrated.state_version(), DRUM_RACK_STATE_VERSION);
 
     editor
-        .execute(Command::ReplaceDeviceState {
-            device: source_device,
-            state: migrated,
-        })
+        .execute(Command::from(
+            hex_project::DeviceCommand::ReplaceDeviceState {
+                device: source_device,
+                state: migrated,
+            },
+        ))
         .unwrap();
     let reopened = Project::from_snapshot(editor.project().snapshot()).unwrap();
     let reopened_spec =

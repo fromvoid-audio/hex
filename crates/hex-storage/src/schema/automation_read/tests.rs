@@ -8,9 +8,9 @@ use hex_project::{
 fn fixture() -> Project {
     let mut e = Editor::new(Project::new(48_000).unwrap(), 32).unwrap();
     let Created::Track(track) = e
-        .execute(Command::AddTrack {
+        .execute(Command::from(hex_project::TrackCommand::AddTrack {
             name: "read selection".into(),
-        })
+        }))
         .unwrap()
     else {
         panic!("track")
@@ -22,93 +22,101 @@ fn fixture() -> Project {
     )
     .unwrap();
     let Created::Device(effect) = e
-        .execute(Command::InsertDevice {
+        .execute(Command::from(hex_project::DeviceCommand::InsertDevice {
             track,
             before: None,
             state: state.clone(),
-        })
+        }))
         .unwrap()
     else {
         panic!("effect")
     };
     let Created::Device(instrument) = e
-        .execute(Command::InsertInstrument {
-            track,
-            state: state.clone(),
-        })
+        .execute(Command::from(
+            hex_project::DeviceCommand::InsertInstrument {
+                track,
+                state: state.clone(),
+            },
+        ))
         .unwrap()
     else {
         panic!("instrument")
     };
     let source = e.project().track(track).unwrap().source_id().unwrap();
     let Created::Track(alias) = e
-        .execute(Command::AddTrack {
+        .execute(Command::from(hex_project::TrackCommand::AddTrack {
             name: "shared".into(),
-        })
+        }))
         .unwrap()
     else {
         panic!("alias")
     };
-    e.execute(Command::BindTrackSource {
+    e.execute(Command::from(hex_project::DeviceCommand::BindTrackSource {
         track: alias,
         source: Some(source),
-    })
+    }))
     .unwrap();
     let Created::Device(main) = e
-        .execute(Command::InsertMainDevice {
-            before: None,
-            state: state.clone(),
-        })
+        .execute(Command::from(
+            hex_project::DeviceCommand::InsertMainDevice {
+                before: None,
+                state: state.clone(),
+            },
+        ))
         .unwrap()
     else {
         panic!("main")
     };
     let Created::ReturnTrack(bus) = e
-        .execute(Command::AddReturnTrack {
+        .execute(Command::from(hex_project::TrackCommand::AddReturnTrack {
             name: "return".into(),
-        })
+        }))
         .unwrap()
     else {
         panic!("return")
     };
     let Created::Device(ret) = e
-        .execute(Command::InsertReturnDevice {
-            return_track: bus,
-            before: None,
-            state,
-        })
+        .execute(Command::from(
+            hex_project::DeviceCommand::InsertReturnDevice {
+                return_track: bus,
+                before: None,
+                state,
+            },
+        ))
         .unwrap()
     else {
         panic!("return effect")
     };
     for device in [effect, instrument, main, ret] {
-        e.execute(Command::CompareDevice {
+        e.execute(Command::from(hex_project::DeviceCommand::CompareDevice {
             device,
             expected: DeviceVariant::A,
             action: DeviceComparisonAction::Switch,
-        })
+        }))
         .unwrap();
         for target in [
             DeviceAutomationTarget::Parameter(ParameterId::from_static(7)),
             DeviceAutomationTarget::HostInputGain,
             DeviceAutomationTarget::HostOutputGain,
         ] {
-            e.execute(Command::ReplaceDeviceAutomationTarget {
-                device,
-                target,
-                points: vec![
-                    AutomationPoint {
-                        beat: BeatTime::ZERO,
-                        value: AutomationValue::new(0.25).unwrap(),
-                        outgoing: AutomationInterpolation::Linear,
-                    },
-                    AutomationPoint {
-                        beat: BeatTime::ONE,
-                        value: AutomationValue::new(0.75).unwrap(),
-                        outgoing: AutomationInterpolation::Step,
-                    },
-                ],
-            })
+            e.execute(Command::from(
+                hex_project::AutomationCommand::ReplaceDeviceAutomationTarget {
+                    device,
+                    target,
+                    points: vec![
+                        AutomationPoint {
+                            beat: BeatTime::ZERO,
+                            value: AutomationValue::new(0.25).unwrap(),
+                            outgoing: AutomationInterpolation::Linear,
+                        },
+                        AutomationPoint {
+                            beat: BeatTime::ONE,
+                            value: AutomationValue::new(0.75).unwrap(),
+                            outgoing: AutomationInterpolation::Step,
+                        },
+                    ],
+                },
+            ))
             .unwrap();
         }
     }
@@ -184,11 +192,13 @@ fn complete_selection_roundtrip_keeps_points_comparisons_and_single_source_owner
     let mut e = Editor::new(project.clone(), 8).unwrap();
     let mut points = original.points.clone();
     points[0].value = AutomationValue::new(0.5).unwrap();
-    e.execute(Command::ReplaceDeviceAutomationTarget {
-        device,
-        target,
-        points,
-    })
+    e.execute(Command::from(
+        hex_project::AutomationCommand::ReplaceDeviceAutomationTarget {
+            device,
+            target,
+            points,
+        },
+    ))
     .unwrap();
     assert_eq!(
         e.project()

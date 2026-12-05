@@ -140,20 +140,32 @@ impl EditorView {
             let copy_preview = copy_command.is_some_and(|command| {
                 copied_section_source(command).is_some()
                     || matches!(
-                        command,
-                        Command::PasteArrangementSection { .. }
-                            | Command::DuplicateArrangementTime { .. }
-                            | Command::InsertArrangementTime { .. }
+                        command.as_section(),
+                        Some(
+                            hex_project::SectionCommand::PasteArrangementSection { .. }
+                                | hex_project::SectionCommand::DuplicateArrangementTime { .. }
+                                | hex_project::SectionCommand::InsertArrangementTime { .. }
+                        )
                     )
             });
             let new_copy = m.id.is_none()
-                && copy_command.is_some_and(|command| match command {
-                    Command::AppendArrangementSectionCopy { start, .. }
-                    | Command::InsertArrangementTime { start, .. } => m.start == *start,
-                    Command::DuplicateArrangementTime { end, .. } => m.start == *end,
-                    Command::PasteArrangementSection { at, .. } => m.start == *at,
-                    Command::DuplicateArrangementSectionAt { .. }
-                    | Command::ReplaceArrangementSection { copy: true, .. } => true,
+                && copy_command.is_some_and(|command| match command.as_section() {
+                    Some(
+                        hex_project::SectionCommand::AppendArrangementSectionCopy { start, .. }
+                        | hex_project::SectionCommand::InsertArrangementTime { start, .. },
+                    ) => m.start == *start,
+                    Some(hex_project::SectionCommand::DuplicateArrangementTime { end, .. }) => {
+                        m.start == *end
+                    }
+                    Some(hex_project::SectionCommand::PasteArrangementSection { at, .. }) => {
+                        m.start == *at
+                    }
+                    Some(
+                        hex_project::SectionCommand::DuplicateArrangementSectionAt { .. }
+                        | hex_project::SectionCommand::ReplaceArrangementSection {
+                            copy: true, ..
+                        },
+                    ) => true,
                     _ => false,
                 });
             let canonical_selected = m.id.is_some_and(|id| {
@@ -455,12 +467,14 @@ mod tests {
         let mut editor =
             hex_project::Editor::new(hex_project::Project::new(48_000).unwrap(), 4).unwrap();
         let hex_project::Created::ArrangementSection(id) = editor
-            .execute(Command::AddArrangementSection {
-                name: "verse".into(),
-                color: ElementColor::Cyan,
-                start: BeatTime::from_quarters(0).unwrap(),
-                end: BeatTime::from_quarters(8).unwrap(),
-            })
+            .execute(Command::from(
+                hex_project::SectionCommand::AddArrangementSection {
+                    name: "verse".into(),
+                    color: ElementColor::Cyan,
+                    start: BeatTime::from_quarters(0).unwrap(),
+                    end: BeatTime::from_quarters(8).unwrap(),
+                },
+            ))
             .unwrap()
         else {
             panic!("expected section");

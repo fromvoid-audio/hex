@@ -11,12 +11,14 @@ fn state(value: u8) -> NativeDeviceState {
 fn fixture() -> (Editor, Vec<hex_project::DeviceId>) {
     let mut editor = Editor::new(Project::new(48_000).unwrap(), 64).unwrap();
     let Created::Track(track) = editor
-        .execute(Command::InsertTrackWithDevice {
-            name: "track".into(),
-            before_track: None,
-            slot: hex_project::TrackDeviceSlot::Instrument,
-            state: hex_project::default_instrument_state().expect("fixture instrument state"),
-        })
+        .execute(Command::from(
+            hex_project::TrackCommand::InsertTrackWithDevice {
+                name: "track".into(),
+                before_track: None,
+                slot: hex_project::TrackDeviceSlot::Instrument,
+                state: hex_project::default_instrument_state().expect("fixture instrument state"),
+            },
+        ))
         .unwrap()
     else {
         panic!("track")
@@ -29,35 +31,39 @@ fn fixture() -> (Editor, Vec<hex_project::DeviceId>) {
         .unwrap()
         .id();
     editor
-        .execute(Command::ReplaceDeviceState {
-            device: instrument,
-            state: state(1),
-        })
+        .execute(Command::from(
+            hex_project::DeviceCommand::ReplaceDeviceState {
+                device: instrument,
+                state: state(1),
+            },
+        ))
         .unwrap();
     let Created::Device(effect) = editor
-        .execute(Command::InsertDevice {
+        .execute(Command::from(hex_project::DeviceCommand::InsertDevice {
             track,
             before: None,
             state: state(1),
-        })
+        }))
         .unwrap()
     else {
         panic!("effect")
     };
     let Created::ReturnTrack(bus) = editor
-        .execute(Command::AddReturnTrack {
+        .execute(Command::from(hex_project::TrackCommand::AddReturnTrack {
             name: "return".into(),
-        })
+        }))
         .unwrap()
     else {
         panic!("return")
     };
     let Created::Device(return_effect) = editor
-        .execute(Command::InsertReturnDevice {
-            return_track: bus,
-            before: None,
-            state: state(1),
-        })
+        .execute(Command::from(
+            hex_project::DeviceCommand::InsertReturnDevice {
+                return_track: bus,
+                before: None,
+                state: state(1),
+            },
+        ))
         .unwrap()
     else {
         panic!("return effect")
@@ -69,11 +75,11 @@ fn fixture() -> (Editor, Vec<hex_project::DeviceId>) {
 fn all_device_roles_preserve_both_slots_global_metadata_and_inactive_asset_bindings() {
     let (mut editor, devices) = fixture();
     let Created::Asset(asset) = editor
-        .execute(Command::AddAsset {
+        .execute(Command::from(hex_project::ClipCommand::AddAsset {
             path: "Samples/ExactCase.WAV".into(),
             sample_rate: 48_000,
             frames: 128,
-        })
+        }))
         .unwrap()
     else {
         panic!("asset")
@@ -86,33 +92,37 @@ fn all_device_roles_preserve_both_slots_global_metadata_and_inactive_asset_bindi
             }])
             .unwrap();
         editor
-            .execute(Command::ReplaceDeviceState {
-                device,
-                state: bound,
-            })
+            .execute(Command::from(
+                hex_project::DeviceCommand::ReplaceDeviceState {
+                    device,
+                    state: bound,
+                },
+            ))
             .unwrap();
         editor
-            .execute(Command::CompareDevice {
+            .execute(Command::from(hex_project::DeviceCommand::CompareDevice {
                 device,
                 expected: DeviceVariant::A,
                 action: Action::Switch,
-            })
+            }))
             .unwrap();
         editor
-            .execute(Command::ReplaceDeviceState {
-                device,
-                state: state(2)
-                    .with_input_gain_millidb(-1200)
-                    .unwrap()
-                    .with_output_gain_millidb(2300)
-                    .unwrap(),
-            })
+            .execute(Command::from(
+                hex_project::DeviceCommand::ReplaceDeviceState {
+                    device,
+                    state: state(2)
+                        .with_input_gain_millidb(-1200)
+                        .unwrap()
+                        .with_output_gain_millidb(2300)
+                        .unwrap(),
+                },
+            ))
             .unwrap();
         editor
-            .execute(Command::SetDeviceBypass {
+            .execute(Command::from(hex_project::DeviceCommand::SetDeviceBypass {
                 device,
                 bypassed: true,
-            })
+            }))
             .unwrap();
     }
     let bytes = hex_storage::encode(editor.project()).unwrap();
@@ -128,7 +138,9 @@ fn all_device_roles_preserve_both_slots_global_metadata_and_inactive_asset_bindi
     assert!(hex_storage::encode_schema22(editor.project()).is_err());
     let mut restored = Editor::new(reopened, 8).unwrap();
     assert!(
-        restored.execute(Command::RemoveAsset(asset)).is_err(),
+        restored
+            .execute(Command::from(hex_project::ClipCommand::RemoveAsset(asset)))
+            .is_err(),
         "inactive references retain their actual media"
     );
     let mut malformed: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
@@ -141,11 +153,11 @@ fn all_device_roles_preserve_both_slots_global_metadata_and_inactive_asset_bindi
 fn missing_comparison_wrong_slot_provider_or_state_size_refuses_current_document() {
     let (mut editor, devices) = fixture();
     editor
-        .execute(Command::CompareDevice {
+        .execute(Command::from(hex_project::DeviceCommand::CompareDevice {
             device: devices[0],
             expected: DeviceVariant::A,
             action: Action::Switch,
-        })
+        }))
         .unwrap();
     let original: serde_json::Value =
         serde_json::from_slice(&hex_storage::encode(editor.project()).unwrap()).unwrap();
@@ -189,17 +201,19 @@ fn preset_pair_roundtrip_and_both_slot_portable_asset_refusal() {
     let (mut editor, devices) = fixture();
     let device = devices[0];
     editor
-        .execute(Command::CompareDevice {
+        .execute(Command::from(hex_project::DeviceCommand::CompareDevice {
             device,
             expected: DeviceVariant::A,
             action: Action::Switch,
-        })
+        }))
         .unwrap();
     editor
-        .execute(Command::ReplaceDeviceState {
-            device,
-            state: state(2),
-        })
+        .execute(Command::from(
+            hex_project::DeviceCommand::ReplaceDeviceState {
+                device,
+                state: state(2),
+            },
+        ))
         .unwrap();
     let authored = editor.project().device(device).unwrap();
     let mut preset = Preset {

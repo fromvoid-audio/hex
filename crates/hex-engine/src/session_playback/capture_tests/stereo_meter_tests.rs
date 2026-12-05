@@ -61,36 +61,36 @@ fn metered_resident_return_matches_scalar_pcm_and_meters_through_launch_and_loop
         if graph_feed {
             let source = editor.project().tracks()[1].id();
             editor
-                .execute(Command::SetAudioFeed {
+                .execute(Command::from(hex_project::RoutingCommand::SetAudioFeed {
                     source: hex_project::RoutingOwner::Track(source),
                     destination: track,
                     gain: 0.5,
-                })
+                }))
                 .unwrap();
         }
         if return_feed {
             let source = editor.project().return_tracks()[0].id();
             let Created::ReturnTrack(destination) = editor
-                .execute(Command::AddReturnTrack {
+                .execute(Command::from(hex_project::TrackCommand::AddReturnTrack {
                     name: "downstream".into(),
-                })
+                }))
                 .unwrap()
             else {
                 panic!("return expected")
             };
             editor
-                .execute(Command::SetReturnFeed {
+                .execute(Command::from(hex_project::RoutingCommand::SetReturnFeed {
                     source,
                     destination,
                     gain: 0.5,
-                })
+                }))
                 .unwrap();
         }
         let asset = editor.project().assets().next().unwrap().id();
         let Created::Scene(scene) = editor
-            .execute(Command::AddScene {
+            .execute(Command::from(hex_project::ClipCommand::AddScene {
                 name: "scene".into(),
-            })
+            }))
             .unwrap()
         else {
             panic!("scene expected");
@@ -104,35 +104,39 @@ fn metered_resident_return_matches_scalar_pcm_and_meters_through_launch_and_loop
         let mut clips = Vec::new();
         for id in track_ids {
             let Created::SessionClip(clip) = editor
-                .execute(Command::CreateSessionAudioClip {
-                    track: id,
-                    scene,
-                    name: "session".into(),
-                    asset,
-                    source_start: 0,
-                    source_end: 32,
-                })
+                .execute(Command::from(
+                    hex_project::ClipCommand::CreateSessionAudioClip {
+                        track: id,
+                        scene,
+                        name: "session".into(),
+                        asset,
+                        source_start: 0,
+                        source_end: 32,
+                    },
+                ))
                 .unwrap()
             else {
                 panic!("session clip expected")
             };
             if session {
                 editor
-                    .execute(Command::SetSessionAudioClipLoop {
-                        clip,
-                        loop_range: Some(hex_project::SessionAudioLoop::new(0, 32).unwrap()),
-                    })
+                    .execute(Command::from(
+                        hex_project::ClipCommand::SetSessionAudioClipLoop {
+                            clip,
+                            loop_range: Some(hex_project::SessionAudioLoop::new(0, 32).unwrap()),
+                        },
+                    ))
                     .unwrap();
             }
             clips.push(clip);
         }
         let clip = clips[0];
         editor
-            .execute(Command::SetLoopRegion {
+            .execute(Command::from(hex_project::TrackCommand::SetLoopRegion {
                 start: 0,
                 end: 32,
                 enabled: true,
-            })
+            }))
             .unwrap();
         let project = editor.project();
         for partition in [1, 17, 256] {
@@ -367,7 +371,7 @@ fn session_independent_alignment_matches_scalar_audio_and_visible_meters() {
     let utility = hex_lattice_contract::DeviceTypeId::from_static("hex.utility");
     for (track, kind) in [(tracks[0], limiter), (tracks[1], utility)] {
         editor
-            .execute(Command::InsertDevice {
+            .execute(Command::from(hex_project::DeviceCommand::InsertDevice {
                 track,
                 before: None,
                 state: crate::default_native_device_state_for_class(
@@ -375,15 +379,15 @@ fn session_independent_alignment_matches_scalar_audio_and_visible_meters() {
                     kind,
                 )
                 .unwrap(),
-            })
+            }))
             .unwrap();
     }
     let device = editor.project().track(tracks[1]).unwrap().devices()[0].id();
     let asset = editor.project().assets().next().unwrap().id();
     let Created::Scene(scene) = editor
-        .execute(Command::AddScene {
+        .execute(Command::from(hex_project::ClipCommand::AddScene {
             name: "scene".into(),
-        })
+        }))
         .unwrap()
     else {
         panic!("scene expected")
@@ -391,23 +395,27 @@ fn session_independent_alignment_matches_scalar_audio_and_visible_meters() {
     let mut clips = Vec::new();
     for track in &tracks {
         let Created::SessionClip(clip) = editor
-            .execute(Command::CreateSessionAudioClip {
-                track: *track,
-                scene,
-                name: "session".into(),
-                asset,
-                source_start: 0,
-                source_end: 32,
-            })
+            .execute(Command::from(
+                hex_project::ClipCommand::CreateSessionAudioClip {
+                    track: *track,
+                    scene,
+                    name: "session".into(),
+                    asset,
+                    source_start: 0,
+                    source_end: 32,
+                },
+            ))
             .unwrap()
         else {
             panic!("clip expected")
         };
         editor
-            .execute(Command::SetSessionAudioClipLoop {
-                clip,
-                loop_range: Some(hex_project::SessionAudioLoop::new(0, 32).unwrap()),
-            })
+            .execute(Command::from(
+                hex_project::ClipCommand::SetSessionAudioClipLoop {
+                    clip,
+                    loop_range: Some(hex_project::SessionAudioLoop::new(0, 32).unwrap()),
+                },
+            ))
             .unwrap();
         clips.push(clip);
     }

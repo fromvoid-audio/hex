@@ -45,7 +45,9 @@ fn granular_snapshot_quotes_distinct_roots_and_restores_identity_through_history
         assert_eq!(before.required_plain_pitch_sources().count(), 0);
         let Created::Clip(duplicate) = fixture
             .editor
-            .execute(Command::DuplicateClip(fixture.clip))
+            .execute(Command::from(hex_project::ClipCommand::DuplicateClip(
+                fixture.clip,
+            )))
             .unwrap()
         else {
             panic!("duplicate")
@@ -61,10 +63,10 @@ fn granular_snapshot_quotes_distinct_roots_and_restores_identity_through_history
         );
         fixture
             .editor
-            .execute(Command::SetAudioClipPitch {
+            .execute(Command::from(hex_project::ClipCommand::SetAudioClipPitch {
                 clip: duplicate,
                 cents: 300,
-            })
+            }))
             .unwrap();
         let changed = snapshot(&fixture);
         let changed_keys = keys(&changed, 19);
@@ -118,11 +120,11 @@ fn unsupported_snapshot_root_reports_error_instead_of_omitting_requirement() {
     );
     fixture
         .editor
-        .execute(Command::SetClipFades {
+        .execute(Command::from(hex_project::ClipCommand::SetClipFades {
             clip: fixture.clip,
             fade_in: 8,
             fade_out: 8,
-        })
+        }))
         .unwrap();
     let source = snapshot(&fixture);
     let roots: Vec<_> = source.required_granular_roots(19).collect();
@@ -157,11 +159,11 @@ fn verified_session_commits_granular_edits_and_refusal_preserves_history_and_sou
         let clip = imported.state.project.tracks()[0].clips()[0].id();
         let neutral = run(
             &service,
-            Request::Edit(Command::SetClipFades {
+            Request::Edit(Command::from(hex_project::ClipCommand::SetClipFades {
                 clip,
                 fade_in: 0,
                 fade_out: 0,
-            }),
+            })),
         );
         let warp = hex_project::default_audio_warp(
             neutral.state.project.clip(clip).unwrap(),
@@ -171,10 +173,10 @@ fn verified_session_commits_granular_edits_and_refusal_preserves_history_and_sou
         .unwrap();
         let warped = run(
             &service,
-            Request::Edit(Command::SetAudioClipWarp {
+            Request::Edit(Command::from(hex_project::ClipCommand::SetAudioClipWarp {
                 clip,
                 settings: Some(warp),
-            }),
+            })),
         );
         let expected = keys(warped.state.canonical_audio_source.as_ref().unwrap(), 19);
         assert_eq!(expected.len(), 1);
@@ -197,11 +199,13 @@ fn verified_session_commits_granular_edits_and_refusal_preserves_history_and_sou
                 .all(|source| matches!(source, crate::AudioSourceBinding::VerifiedFile(_)))
         );
         service
-            .submit(Request::Edit(Command::SetClipFades {
-                clip,
-                fade_in: 8,
-                fade_out: 8,
-            }))
+            .submit(Request::Edit(Command::from(
+                hex_project::ClipCommand::SetClipFades {
+                    clip,
+                    fade_in: 8,
+                    fade_out: 8,
+                },
+            )))
             .unwrap();
         let refused = next(&service);
         assert!(refused.error.is_some());

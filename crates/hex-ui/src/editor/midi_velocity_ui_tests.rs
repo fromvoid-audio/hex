@@ -38,10 +38,12 @@ fn setup(
 ) {
     let (mut visual, editor, environment, clip) = fixture(cx);
     editor.update(&mut visual, |view, _| {
-        assert!(view.enqueue(Request::Edit(Command::InsertInstrument {
-            track: view.selected_track.unwrap(),
-            state: hex_project::default_instrument_state().unwrap()
-        })))
+        assert!(view.enqueue(Request::Edit(Command::from(
+            hex_project::DeviceCommand::InsertInstrument {
+                track: view.selected_track.unwrap(),
+                state: hex_project::default_instrument_state().unwrap()
+            }
+        ))))
     });
     pump(&editor, &mut visual);
     let notes = [
@@ -60,7 +62,9 @@ fn setup(
     })
     .collect();
     editor.update(&mut visual, |view, _| {
-        assert!(view.enqueue(Request::Edit(Command::AddMidiNotes { clip, notes })))
+        assert!(view.enqueue(Request::Edit(Command::from(
+            hex_project::MidiCommand::AddMidiNotes { clip, notes }
+        ))))
     });
     pump(&editor, &mut visual);
     editor.update(&mut visual, |view, cx| {
@@ -434,9 +438,11 @@ impl Drop for FileCustody {
 fn velocity_session_clip_edit_round_trips_and_changes_launched_audio(cx: &mut TestAppContext) {
     let (mut visual, editor, environment, arrangement) = setup(cx);
     editor.update(&mut visual, |view, _| {
-        assert!(view.enqueue(Request::Edit(Command::AddScene {
-            name: "velocity scene".into()
-        })))
+        assert!(view.enqueue(Request::Edit(Command::from(
+            hex_project::ClipCommand::AddScene {
+                name: "velocity scene".into()
+            }
+        ))))
     });
     pump(&editor, &mut visual);
     let scene = editor.read_with(&visual, |view, _| {
@@ -450,12 +456,12 @@ fn velocity_session_clip_edit_round_trips_and_changes_launched_audio(cx: &mut Te
             .id()
     });
     editor.update(&mut visual, |view, _| {
-        assert!(
-            view.enqueue(Request::Edit(Command::CopyArrangementMidiToSession {
+        assert!(view.enqueue(Request::Edit(Command::from(
+            hex_project::ClipCommand::CopyArrangementMidiToSession {
                 source: arrangement,
                 scene
-            }))
-        )
+            }
+        ))))
     });
     pump(&editor, &mut visual);
     let clip = editor.update(&mut visual, |view, cx| {
@@ -908,16 +914,16 @@ fn velocity_range_and_marquee_cancel_on_escape_blur_resize_and_stale_view(cx: &m
                     editor.update(&mut visual, |v, _| {
                         let track = v.selected_track.unwrap();
                         let command = if cancel == "revision" {
-                            Command::RenameTrack {
+                            Command::from(hex_project::TrackCommand::RenameTrack {
                                 track,
                                 name: format!("new revision {shift}"),
-                            }
+                            })
                         } else {
-                            Command::PlaceMidiClip {
+                            Command::from(hex_project::MidiCommand::PlaceMidiClip {
                                 track,
                                 start: BeatTime::from_quarters(8 + 2 * u64::from(shift)).unwrap(),
                                 length: BeatTime::ONE,
-                            }
+                            })
                         };
                         assert!(v.enqueue(Request::Edit(command)));
                     });

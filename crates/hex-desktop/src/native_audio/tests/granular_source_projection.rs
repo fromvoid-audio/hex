@@ -34,11 +34,13 @@ fn sealed_raw_domain_does_not_cover_granular_snapshot() {
     let imported = receive(&service);
     let clip = imported.state.project.tracks()[0].clips()[0].id();
     service
-        .submit(Request::Edit(hex_project::Command::SetClipFades {
-            clip,
-            fade_in: 0,
-            fade_out: 0,
-        }))
+        .submit(Request::Edit(hex_project::Command::from(
+            hex_project::ClipCommand::SetClipFades {
+                clip,
+                fade_in: 0,
+                fade_out: 0,
+            },
+        )))
         .unwrap();
     let neutral = receive(&service);
     let plain = neutral.state.canonical_audio_source.as_ref().unwrap();
@@ -83,10 +85,12 @@ fn sealed_raw_domain_does_not_cover_granular_snapshot() {
     )
     .unwrap();
     service
-        .submit(Request::Edit(hex_project::Command::SetAudioClipWarp {
-            clip,
-            settings: Some(warp),
-        }))
+        .submit(Request::Edit(hex_project::Command::from(
+            hex_project::ClipCommand::SetAudioClipWarp {
+                clip,
+                settings: Some(warp),
+            },
+        )))
         .unwrap();
     let edited = receive(&service);
     let snapshot = edited.state.canonical_audio_source.as_ref().unwrap();

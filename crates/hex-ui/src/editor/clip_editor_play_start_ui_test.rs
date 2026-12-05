@@ -51,9 +51,9 @@ fn focused_piano_cursor_starts_playback_until_arrangement_focus_or_lock_wins(
     cx.update(editor::bind_editor_keys);
     let mut fixture = worker_ui_fixture::open_with_section_support(
         cx,
-        vec![Command::AddMidiTrack {
+        vec![Command::from(hex_project::MidiCommand::AddMidiTrack {
             name: "midi".into(),
-        }],
+        })],
         false,
         true,
     );
@@ -74,15 +74,15 @@ fn focused_piano_cursor_starts_playback_until_arrangement_focus_or_lock_wins(
     };
     let beat = |n| BeatTime::from_quarters(n).unwrap();
     for command in [
-        Command::PlaceMidiClip {
+        Command::from(hex_project::MidiCommand::PlaceMidiClip {
             track,
             start: beat(4),
             length: beat(4),
-        },
-        Command::SetTempoPoint {
+        }),
+        Command::from(hex_project::TrackCommand::SetTempoPoint {
             beat: beat(5),
             tempo: Tempo::new(60_000_000).unwrap(),
-        },
+        }),
     ] {
         let revision = editor.update(&mut visual, |view, _| {
             let revision = view.state.as_ref().unwrap().revision;

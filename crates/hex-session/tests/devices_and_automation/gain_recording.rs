@@ -4,9 +4,9 @@ use hex_session::gain_recording::{AppliedGain, GainTakeEnd, finish_take};
 fn source(looping: bool) -> (Project, hex_project::TrackId) {
     let mut editor = Editor::new(Project::new(8000).unwrap(), 8).unwrap();
     let Created::Track(track) = editor
-        .execute(Command::AddTrack {
+        .execute(Command::from(hex_project::TrackCommand::AddTrack {
             name: "take".into(),
-        })
+        }))
         .unwrap()
     else {
         panic!("track")
@@ -57,11 +57,13 @@ fn delivered_sample_positions_form_one_undoable_take_without_reanchoring_other_c
     let spans = finish_take(&project, track, 0, context(), &events, end).unwrap();
     let mut editor = Editor::new(project, 8).unwrap();
     editor
-        .execute(Command::SpliceGainTouchBatch {
-            track,
-            expected_epoch: 0,
-            spans,
-        })
+        .execute(Command::from(
+            hex_project::AutomationCommand::SpliceGainTouchBatch {
+                track,
+                expected_epoch: 0,
+                spans,
+            },
+        ))
         .unwrap();
     let lane = editor.project().track(track).unwrap().gain_lane();
     for (quarters, gain) in [
@@ -134,11 +136,13 @@ fn loop_passes_commit_atomically_and_later_passes_replace_earlier_recording() {
     );
     let mut editor = Editor::new(project, 8).unwrap();
     editor
-        .execute(Command::SpliceGainTouchBatch {
-            track,
-            expected_epoch: 0,
-            spans,
-        })
+        .execute(Command::from(
+            hex_project::AutomationCommand::SpliceGainTouchBatch {
+                track,
+                expected_epoch: 0,
+                spans,
+            },
+        ))
         .unwrap();
     let lane = editor.project().track(track).unwrap().gain_lane();
     assert_eq!(lane.touch_gain_at(BeatTime::ONE), Some(1.5));

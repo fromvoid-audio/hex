@@ -5,14 +5,16 @@ fn fixture(gains: &[f32]) -> (Editor, Vec<TrackId>) {
     let mut ids = Vec::new();
     for (i, &gain) in gains.iter().enumerate() {
         let Created::Track(track) = editor
-            .execute(Command::AddTrack {
+            .execute(Command::from(crate::TrackCommand::AddTrack {
                 name: format!("gain {i}"),
-            })
+            }))
             .unwrap()
         else {
             panic!("track")
         };
-        editor.execute(Command::Gain { track, gain }).unwrap();
+        editor
+            .execute(Command::from(crate::TrackCommand::Gain { track, gain }))
+            .unwrap();
         ids.push(track);
     }
     (editor, ids)
@@ -90,7 +92,11 @@ fn group_command_is_atomic_and_one_prepared_history_step() {
         vec![(ids[0], 0.8), (ids[1], f32::NAN)],
         vec![(ids[0], 0.8), (ids[0], 1.0)],
     ] {
-        assert!(direct.apply(Command::SetTrackGains { gains }).is_err());
+        assert!(
+            direct
+                .apply(Command::from(crate::TrackCommand::SetTrackGains { gains }))
+                .is_err()
+        );
         assert_eq!(direct, before);
     }
     let command = origin.command(&before, 0.75).unwrap();
@@ -119,13 +125,15 @@ fn group_command_is_atomic_and_one_prepared_history_step() {
         RelativeTrackGains::capture(editor.project(), ids[0], &vec![ids[0]; MAX_TRACKS + 1])
             .is_err()
     );
-    editor.execute(Command::RemoveTrack(ids[1])).unwrap();
+    editor
+        .execute(Command::from(crate::TrackCommand::RemoveTrack(ids[1])))
+        .unwrap();
     let current = editor.project().clone();
     assert!(
         editor
-            .execute(Command::SetTrackGains {
+            .execute(Command::from(crate::TrackCommand::SetTrackGains {
                 gains: vec![(ids[0], 0.3), (ids[1], 0.2)]
-            })
+            }))
             .is_err()
     );
     assert_eq!(editor.project(), &current);
@@ -137,23 +145,25 @@ fn automation_is_ineligible_and_new_automation_invalidates_the_entire_frozen_coh
     let (mut editor, ids) = fixture(&[0.5, 1.0, 1.5]);
     let frozen = RelativeTrackGains::capture(editor.project(), ids[0], &ids).unwrap();
     editor
-        .execute(Command::ReplaceTrackGainEnvelope {
-            track: ids[1],
-            points: vec![GainPoint {
-                incoming_gain: None,
-                beat: BeatTime::ZERO,
-                gain: 1.0,
-                outgoing: GainInterpolation::Linear,
-            }],
-        })
+        .execute(Command::from(
+            crate::AutomationCommand::ReplaceTrackGainEnvelope {
+                track: ids[1],
+                points: vec![GainPoint {
+                    incoming_gain: None,
+                    beat: BeatTime::ZERO,
+                    gain: 1.0,
+                    outgoing: GainInterpolation::Linear,
+                }],
+            },
+        ))
         .unwrap();
     let before = editor.project().clone();
     assert!(frozen.command(&before, 1.0).is_err());
     assert!(
         editor
-            .execute(Command::SetTrackGains {
+            .execute(Command::from(crate::TrackCommand::SetTrackGains {
                 gains: vec![(ids[0], 1.0), (ids[1], 1.0)]
-            })
+            }))
             .is_err()
     );
     assert_eq!(editor.project(), &before);
@@ -169,9 +179,9 @@ fn maximum_cohort_stays_bounded_and_looks_up_each_stable_identity() {
     let mut ids = Vec::new();
     for _ in 0..MAX_TRACKS {
         let Created::Track(id) = project
-            .apply(Command::AddTrack {
+            .apply(Command::from(crate::TrackCommand::AddTrack {
                 name: "gain".into(),
-            })
+            }))
             .unwrap()
         else {
             panic!("track")
@@ -195,9 +205,9 @@ fn unordered_gain_batch_follows_identity_after_tracks_move() {
     let mut project = editor.project().clone();
     project.tracks.reverse();
     project
-        .apply(Command::SetTrackGains {
+        .apply(Command::from(crate::TrackCommand::SetTrackGains {
             gains: vec![(ids[2], 1.2), (ids[0], 1.0), (ids[3], 1.3)],
-        })
+        }))
         .unwrap();
     for (&id, gain) in ids.iter().zip([1.0, 0.4, 1.2, 1.3]) {
         assert_eq!(project.track(id).unwrap().gain(), gain);
@@ -205,9 +215,9 @@ fn unordered_gain_batch_follows_identity_after_tracks_move() {
     let before = project.clone();
     assert!(
         project
-            .apply(Command::SetTrackGains {
+            .apply(Command::from(crate::TrackCommand::SetTrackGains {
                 gains: vec![(ids[2], 0.1), (ids[0], 0.2), (ids[2], 0.3)]
-            })
+            }))
             .is_err()
     );
     assert_eq!(project, before);

@@ -56,22 +56,22 @@ fn overdrive_modulation_matches_independent_sample_frames_in_both_compilers() {
     let state = OVERDRIVE_DEFINITION.default_state().unwrap();
     let mut editor = Editor::new(Project::new(RATE).unwrap(), 4).unwrap();
     let Created::Imported { track, asset, .. } = editor
-        .execute(Command::ImportAudioTrack {
+        .execute(Command::from(hex_project::ClipCommand::ImportAudioTrack {
             name: "overdrive".into(),
             path: "overdrive.wav".into(),
             sample_rate: RATE,
             frames: FRAMES as u64,
-        })
+        }))
         .unwrap()
     else {
         panic!("audio fixture");
     };
     let Created::Device(device) = editor
-        .execute(Command::InsertDevice {
+        .execute(Command::from(hex_project::DeviceCommand::InsertDevice {
             track,
             before: None,
             state: state.clone(),
-        })
+        }))
         .unwrap()
     else {
         panic!("effect fixture");
@@ -155,10 +155,12 @@ fn overdrive_modulation_matches_independent_sample_frames_in_both_compilers() {
     )
     .unwrap();
     editor
-        .execute(Command::ReplaceDeviceModulation {
-            device,
-            modulation: bank,
-        })
+        .execute(Command::from(
+            hex_project::DeviceCommand::ReplaceDeviceModulation {
+                device,
+                modulation: bank,
+            },
+        ))
         .unwrap();
     let project = editor.project();
     assert_eq!(project.device(device).unwrap().state(), &state);

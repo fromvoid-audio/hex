@@ -68,11 +68,11 @@ impl Drop for Wav {
 fn asset(frames: u32) -> hex_project::AssetId {
     let mut editor = Editor::new(Project::new(48_000).unwrap(), 2).unwrap();
     let Created::Asset(id) = editor
-        .execute(Command::AddAsset {
+        .execute(Command::from(hex_project::ClipCommand::AddAsset {
             path: "reference.wav".into(),
             sample_rate: 48_000,
             frames: u64::from(frames),
-        })
+        }))
         .unwrap()
     else {
         panic!("asset")
@@ -2423,52 +2423,58 @@ fn run_canonical_granular_projection_drives_verified_page_matching_resident() {
     let (reader, plan, _) = setup(&wav, 8192, 48_000, ResampleVersion::V1);
     let mut editor = Editor::new(Project::new(48_000).unwrap(), 16).unwrap();
     let Created::Imported { clip, asset, .. } = editor
-        .execute(Command::ImportAudioTrack {
+        .execute(Command::from(hex_project::ClipCommand::ImportAudioTrack {
             name: "source".into(),
             path: "source.wav".into(),
             sample_rate: 48_000,
             frames: 8192,
-        })
+        }))
         .unwrap()
     else {
         panic!("audio fixture")
     };
     editor
-        .execute(Command::SetClipFades {
+        .execute(Command::from(hex_project::ClipCommand::SetClipFades {
             clip,
             fade_in: 0,
             fade_out: 0,
-        })
+        }))
         .unwrap();
     editor
-        .execute(Command::SetClipLooping {
+        .execute(Command::from(hex_project::ClipCommand::SetClipLooping {
             clip,
             looping: true,
-        })
+        }))
         .unwrap();
     editor
-        .execute(Command::SetClipSourcePhase { clip, phase: 137 })
+        .execute(Command::from(
+            hex_project::ClipCommand::SetClipSourcePhase { clip, phase: 137 },
+        ))
         .unwrap();
     editor
-        .execute(Command::SetAudioClipSourceGain {
-            clip,
-            points: vec![
-                SourceGainPoint {
-                    frame: 0,
-                    gain_q16: 40_000,
-                },
-                SourceGainPoint {
-                    frame: 4_000,
-                    gain_q16: 60_000,
-                },
-            ],
-        })
+        .execute(Command::from(
+            hex_project::ClipCommand::SetAudioClipSourceGain {
+                clip,
+                points: vec![
+                    SourceGainPoint {
+                        frame: 0,
+                        gain_q16: 40_000,
+                    },
+                    SourceGainPoint {
+                        frame: 4_000,
+                        gain_q16: 60_000,
+                    },
+                ],
+            },
+        ))
         .unwrap();
     editor
-        .execute(Command::SetAudioClipMusical {
-            clip,
-            enabled: true,
-        })
+        .execute(Command::from(
+            hex_project::ClipCommand::SetAudioClipMusical {
+                clip,
+                enabled: true,
+            },
+        ))
         .unwrap();
     let settings = default_audio_warp(
         editor.project().clip(clip).unwrap(),
@@ -2481,13 +2487,16 @@ fn run_canonical_granular_projection_drives_verified_page_matching_resident() {
     )
     .unwrap();
     editor
-        .execute(Command::SetAudioClipWarp {
+        .execute(Command::from(hex_project::ClipCommand::SetAudioClipWarp {
             clip,
             settings: Some(settings),
-        })
+        }))
         .unwrap();
     editor
-        .execute(Command::SetAudioClipPitch { clip, cents: 300 })
+        .execute(Command::from(hex_project::ClipCommand::SetAudioClipPitch {
+            clip,
+            cents: 300,
+        }))
         .unwrap();
     let raw = StreamedSourceMetadata::new(
         StreamSourceKey::new(7, asset),

@@ -60,10 +60,12 @@ fn output_unavailable_export(grouped: bool) {
     if grouped {
         let track = imported.state.project.tracks()[0].id();
         service
-            .submit(Request::Edit(hex_project::Command::GroupTracks {
-                tracks: hex_project::TrackSelectionIds::new(&[track]).unwrap(),
-                name: "group".into(),
-            }))
+            .submit(Request::Edit(hex_project::Command::from(
+                hex_project::TrackCommand::GroupTracks {
+                    tracks: hex_project::TrackSelectionIds::new(&[track]).unwrap(),
+                    name: "group".into(),
+                },
+            )))
             .unwrap();
         imported = next();
         assert!(imported.error.is_none(), "{:?}", imported.error);
@@ -225,7 +227,9 @@ fn verified_export_turns_over_a_two_page_cache_and_refuses_overlapping_demand_wi
     assert!(!refused.exists());
     let after = run(
         &streamed,
-        Request::Edit(hex_project::Command::MasterGain { gain: 1.0 }),
+        Request::Edit(hex_project::Command::from(
+            hex_project::TrackCommand::MasterGain { gain: 1.0 },
+        )),
     );
     assert_eq!(after.state.project, imported.state.project);
 }
@@ -251,10 +255,12 @@ fn verified_export_refuses_missing_changed_and_short_sources_preserving_existing
             let track = imported.state.project.tracks()[0].id();
             imported = run(
                 &service,
-                Request::Edit(hex_project::Command::GroupTracks {
-                    tracks: hex_project::TrackSelectionIds::new(&[track]).unwrap(),
-                    name: "group".into(),
-                }),
+                Request::Edit(hex_project::Command::from(
+                    hex_project::TrackCommand::GroupTracks {
+                        tracks: hex_project::TrackSelectionIds::new(&[track]).unwrap(),
+                        name: "group".into(),
+                    },
+                )),
             );
         }
         match failure {
@@ -469,7 +475,9 @@ fn verified_export_keeps_captured_revision_through_later_edit_and_new_document()
     );
     run(
         &service,
-        Request::Edit(hex_project::Command::MasterGain { gain: 0.5 }),
+        Request::Edit(hex_project::Command::from(
+            hex_project::TrackCommand::MasterGain { gain: 0.5 },
+        )),
     );
     assert!(
         matches!(

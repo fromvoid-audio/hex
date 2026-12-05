@@ -44,9 +44,11 @@ fn check_consecutive_track_mutes(conflict: bool) {
     .unwrap();
     next(&service);
     service
-        .submit(Request::Edit(Command::AddTrack {
-            name: "track".into(),
-        }))
+        .submit(Request::Edit(Command::from(
+            hex_project::TrackCommand::AddTrack {
+                name: "track".into(),
+            },
+        )))
         .unwrap();
     let added = next(&service);
     wait_for_journal(&path, &added.state.project);
@@ -58,7 +60,9 @@ fn check_consecutive_track_mutes(conflict: bool) {
         .unwrap()
         .push((path.clone(), entered_tx, release_rx));
     service
-        .submit(Request::Edit(Command::ToggleMute(track)))
+        .submit(Request::Edit(Command::from(
+            hex_project::TrackCommand::ToggleMute(track),
+        )))
         .unwrap();
     entered.recv_timeout(Duration::from_millis(500)).unwrap();
     let first_terminal = next(&service);
@@ -76,7 +80,9 @@ fn check_consecutive_track_mutes(conflict: bool) {
         std::fs::write(&path, foreign).unwrap();
     }
     service
-        .submit(Request::Edit(Command::ToggleMute(track)))
+        .submit(Request::Edit(Command::from(
+            hex_project::TrackCommand::ToggleMute(track),
+        )))
         .unwrap();
     let second_terminal = next(&service);
     let second = service
@@ -163,9 +169,11 @@ fn check_mute_custody_on_exit(close_consumer: bool) {
     .unwrap();
     next(&service);
     service
-        .submit(Request::Edit(Command::AddTrack {
-            name: "track".into(),
-        }))
+        .submit(Request::Edit(Command::from(
+            hex_project::TrackCommand::AddTrack {
+                name: "track".into(),
+            },
+        )))
         .unwrap();
     let initial = Arc::clone(&next(&service).state.project);
     wait_for_journal(&path, &initial);
@@ -177,12 +185,16 @@ fn check_mute_custody_on_exit(close_consumer: bool) {
         .unwrap()
         .push((path.clone(), entered_tx, release_rx));
     service
-        .submit(Request::Edit(Command::ToggleMute(track)))
+        .submit(Request::Edit(Command::from(
+            hex_project::TrackCommand::ToggleMute(track),
+        )))
         .unwrap();
     entered.recv_timeout(Duration::from_millis(500)).unwrap();
     let _first = service.try_track_switch_view().unwrap();
     service
-        .submit(Request::Edit(Command::ToggleMute(track)))
+        .submit(Request::Edit(Command::from(
+            hex_project::TrackCommand::ToggleMute(track),
+        )))
         .unwrap();
     let until = Instant::now() + Duration::from_millis(180);
     let second = loop {
@@ -242,7 +254,9 @@ fn paste_does_not_wait_for_pending_track_switch_checkpoint() {
         .unwrap()
         .push((path.clone(), entered_tx, release_rx));
     service
-        .submit(Request::Edit(Command::ToggleMute(track)))
+        .submit(Request::Edit(Command::from(
+            hex_project::TrackCommand::ToggleMute(track),
+        )))
         .unwrap();
     entered.recv_timeout(Duration::from_millis(500)).unwrap();
     let first = next(&service);
@@ -299,7 +313,9 @@ fn track_switch_view_and_ack_precede_checkpoint_without_blocking() {
     let mut last = None;
     for name in ["first", "second"] {
         service
-            .submit(Request::Edit(Command::AddTrack { name: name.into() }))
+            .submit(Request::Edit(Command::from(
+                hex_project::TrackCommand::AddTrack { name: name.into() },
+            )))
             .unwrap();
         last = Some(next(&service));
     }
@@ -312,15 +328,18 @@ fn track_switch_view_and_ack_precede_checkpoint_without_blocking() {
     let mut preceding = original;
     for (command, expected) in [
         (
-            Command::ToggleSolo {
+            Command::from(hex_project::TrackCommand::ToggleSolo {
                 track: first,
                 exclusive: true,
-            },
+            }),
             [(false, true), (false, false)],
         ),
-        (Command::ToggleMute(first), [(true, true), (false, false)]),
         (
-            Command::ToggleTracksMute(both),
+            Command::from(hex_project::TrackCommand::ToggleMute(first)),
+            [(true, true), (false, false)],
+        ),
+        (
+            Command::from(hex_project::TrackCommand::ToggleTracksMute(both)),
             [(true, true), (true, false)],
         ),
     ] {
@@ -404,12 +423,12 @@ fn check_consecutive_section_copies(conflict: bool, variant: u8) {
         .submit(Request::EditArrangementSection {
             project_generation: 0,
             revision: initial.state.revision,
-            command: Command::AddArrangementSection {
+            command: Command::from(hex_project::SectionCommand::AddArrangementSection {
                 name: "intro".into(),
                 start: hex_project::BeatTime::ZERO,
                 end: hex_project::BeatTime::ONE,
                 color: hex_project::ElementColor::Cyan,
-            },
+            }),
         })
         .unwrap();
     let first_section = next(&service);
@@ -420,12 +439,12 @@ fn check_consecutive_section_copies(conflict: bool, variant: u8) {
         .submit(Request::EditArrangementSection {
             project_generation: 0,
             revision: first_section.state.revision,
-            command: Command::AddArrangementSection {
+            command: Command::from(hex_project::SectionCommand::AddArrangementSection {
                 name: "outro".into(),
                 start: hex_project::BeatTime::ONE,
                 end: hex_project::BeatTime::from_quarters(2).unwrap(),
                 color: hex_project::ElementColor::Cyan,
-            },
+            }),
         })
         .unwrap();
     let before = next(&service);
@@ -443,26 +462,30 @@ fn check_consecutive_section_copies(conflict: bool, variant: u8) {
     let duplicate = |revision| Request::EditArrangementSection {
         project_generation: 0,
         revision,
-        command: Command::DuplicateArrangementSection(section),
+        command: Command::from(hex_project::SectionCommand::DuplicateArrangementSection(
+            section,
+        )),
     };
     let first_command = match variant {
-        0 => Command::DuplicateArrangementSection(section),
-        1 => Command::DuplicateArrangementSectionAt {
+        0 => Command::from(hex_project::SectionCommand::DuplicateArrangementSection(
+            section,
+        )),
+        1 => Command::from(hex_project::SectionCommand::DuplicateArrangementSectionAt {
             section,
             target,
             after: true,
-        },
-        2 => Command::AppendArrangementSectionCopy {
+        }),
+        2 => Command::from(hex_project::SectionCommand::AppendArrangementSectionCopy {
             section,
             start: hex_project::BeatTime::from_quarters(2).unwrap(),
             gap_name: "gap".into(),
             gap_color: hex_project::ElementColor::Cyan,
-        },
-        3 => Command::ReplaceArrangementSection {
+        }),
+        3 => Command::from(hex_project::SectionCommand::ReplaceArrangementSection {
             source: section,
             target,
             copy: true,
-        },
+        }),
         _ => panic!("unknown section-copy variant"),
     };
     service
@@ -539,12 +562,12 @@ fn section_copy_and_undo_ack_immediately_and_coalesce_journal() {
         .submit(Request::EditArrangementSection {
             project_generation: 0,
             revision: initial.state.revision,
-            command: Command::AddArrangementSection {
+            command: Command::from(hex_project::SectionCommand::AddArrangementSection {
                 name: "intro".into(),
                 start: hex_project::BeatTime::ZERO,
                 end: hex_project::BeatTime::ONE,
                 color: hex_project::ElementColor::Cyan,
-            },
+            }),
         })
         .unwrap();
     let before = next(&service);
@@ -555,7 +578,9 @@ fn section_copy_and_undo_ack_immediately_and_coalesce_journal() {
     let duplicate = |revision| Request::EditArrangementSection {
         project_generation: 0,
         revision,
-        command: Command::DuplicateArrangementSection(section),
+        command: Command::from(hex_project::SectionCommand::DuplicateArrangementSection(
+            section,
+        )),
     };
     service.submit(duplicate(initial.state.revision)).unwrap();
     assert!(next(&service).error.is_some());
@@ -1367,9 +1392,11 @@ fn paste_view_and_ack_precede_checkpoint_for_single_clip_and_multi_clip_insert()
         .unwrap();
     next(&service);
     service
-        .submit(Request::Edit(Command::AddTrack {
-            name: "source".into(),
-        }))
+        .submit(Request::Edit(Command::from(
+            hex_project::TrackCommand::AddTrack {
+                name: "source".into(),
+            },
+        )))
         .unwrap();
     let track = next(&service).state.project.tracks()[0].id();
     service
@@ -1386,11 +1413,13 @@ fn paste_view_and_ack_precede_checkpoint_for_single_clip_and_multi_clip_insert()
     let mut before = refused.state;
     for start in [BeatTime::ZERO, BeatTime::ONE] {
         service
-            .submit(Request::Edit(Command::PlaceMidiClip {
-                track,
-                start,
-                length: BeatTime::ONE,
-            }))
+            .submit(Request::Edit(Command::from(
+                hex_project::MidiCommand::PlaceMidiClip {
+                    track,
+                    start,
+                    length: BeatTime::ONE,
+                },
+            )))
             .unwrap();
         let placed = next(&service);
         let Some(Created::Clip(id)) = placed.created else {
@@ -1515,45 +1544,53 @@ fn midi_note_update_reports_only_its_recovery_maintenance() {
         .unwrap();
     next(&service);
     service
-        .submit(Request::Edit(Command::AddMidiTrack {
-            name: "source".into(),
-        }))
+        .submit(Request::Edit(Command::from(
+            hex_project::MidiCommand::AddMidiTrack {
+                name: "source".into(),
+            },
+        )))
         .unwrap();
     let Some(Created::Track(track)) = next(&service).created else {
         panic!("track")
     };
     service
-        .submit(Request::Edit(Command::PlaceMidiClip {
-            track,
-            start: BeatTime::ZERO,
-            length: BeatTime::from_quarters(4).unwrap(),
-        }))
+        .submit(Request::Edit(Command::from(
+            hex_project::MidiCommand::PlaceMidiClip {
+                track,
+                start: BeatTime::ZERO,
+                length: BeatTime::from_quarters(4).unwrap(),
+            },
+        )))
         .unwrap();
     let Some(Created::Clip(clip)) = next(&service).created else {
         panic!("clip")
     };
     service
-        .submit(Request::Edit(Command::AddMidiNote {
-            clip,
-            start: BeatTime::ZERO,
-            duration: BeatTime::ONE,
-            pitch: 60,
-            channel: 0,
-            velocity: 100,
-        }))
+        .submit(Request::Edit(Command::from(
+            hex_project::MidiCommand::AddMidiNote {
+                clip,
+                start: BeatTime::ZERO,
+                duration: BeatTime::ONE,
+                pitch: 60,
+                channel: 0,
+                velocity: 100,
+            },
+        )))
         .unwrap();
     let Some(Created::Note(note)) = next(&service).created else {
         panic!("note")
     };
     service
-        .submit(Request::Edit(Command::AddMidiNote {
-            clip,
-            start: BeatTime::ZERO,
-            duration: BeatTime::ONE,
-            pitch: 64,
-            channel: 0,
-            velocity: 100,
-        }))
+        .submit(Request::Edit(Command::from(
+            hex_project::MidiCommand::AddMidiNote {
+                clip,
+                start: BeatTime::ZERO,
+                duration: BeatTime::ONE,
+                pitch: 64,
+                channel: 0,
+                velocity: 100,
+            },
+        )))
         .unwrap();
     let second_note = next(&service);
     let Some(Created::Note(other)) = second_note.created else {
@@ -1571,15 +1608,15 @@ fn midi_note_update_reports_only_its_recovery_maintenance() {
     let first = update(BeatTime::ONE);
     let second = update(BeatTime::from_quarters(2).unwrap());
     for command in [
-        Command::UpdateMidiNote {
+        Command::from(hex_project::MidiCommand::UpdateMidiNote {
             note,
             start: first.start,
             duration: first.duration,
             pitch: first.pitch,
             channel: first.channel,
             velocity: first.velocity,
-        },
-        Command::UpdateMidiNotes {
+        }),
+        Command::from(hex_project::MidiCommand::UpdateMidiNotes {
             clip,
             notes: vec![
                 second,
@@ -1589,7 +1626,7 @@ fn midi_note_update_reports_only_its_recovery_maintenance() {
                     ..second
                 },
             ],
-        },
+        }),
     ] {
         let (entered_tx, entered) = std::sync::mpsc::sync_channel(1);
         let (release, release_rx) = std::sync::mpsc::sync_channel(1);
@@ -1605,14 +1642,16 @@ fn midi_note_update_reports_only_its_recovery_maintenance() {
         wait_for_journal(&path, &terminal.state.project);
     }
     service
-        .submit(Request::Edit(Command::UpdateMidiNote {
-            note,
-            start: BeatTime::ZERO,
-            duration: BeatTime::ONE,
-            pitch: 255,
-            channel: 0,
-            velocity: 100,
-        }))
+        .submit(Request::Edit(Command::from(
+            hex_project::MidiCommand::UpdateMidiNote {
+                note,
+                start: BeatTime::ZERO,
+                duration: BeatTime::ONE,
+                pitch: 255,
+                channel: 0,
+                velocity: 100,
+            },
+        )))
         .unwrap();
     assert!(next(&service).error.is_some());
     service.submit(Request::Undo).unwrap();
@@ -1667,17 +1706,21 @@ fn duplicate_view_and_ack_precede_checkpoint_while_preserving_journal_custody() 
         .unwrap();
     next(&service);
     service
-        .submit(Request::Edit(Command::AddTrack {
-            name: "source".into(),
-        }))
+        .submit(Request::Edit(Command::from(
+            hex_project::TrackCommand::AddTrack {
+                name: "source".into(),
+            },
+        )))
         .unwrap();
     let track = next(&service).state.project.tracks()[0].id();
     service
-        .submit(Request::Edit(Command::PlaceMidiClip {
-            track,
-            start: hex_project::BeatTime::ZERO,
-            length: hex_project::BeatTime::ONE,
-        }))
+        .submit(Request::Edit(Command::from(
+            hex_project::MidiCommand::PlaceMidiClip {
+                track,
+                start: hex_project::BeatTime::ZERO,
+                length: hex_project::BeatTime::ONE,
+            },
+        )))
         .unwrap();
     let placed = next(&service);
     wait_for_journal(&path, &placed.state.project);
@@ -1738,11 +1781,13 @@ fn duplicate_view_and_ack_precede_checkpoint_while_preserving_journal_custody() 
     let end = tempo.beat_to_frame(end_beat).unwrap();
     let range = hex_project::TimeRange::new(vec![track], start, end).unwrap();
     service
-        .submit(Request::Edit(Command::CopyTimeRangeTo {
-            range,
-            track,
-            frame: end,
-        }))
+        .submit(Request::Edit(Command::from(
+            hex_project::ClipCommand::CopyTimeRangeTo {
+                range,
+                track,
+                frame: end,
+            },
+        )))
         .unwrap();
     let range_terminal = next(&service);
     assert!(range_terminal.request_complete && range_terminal.error.is_none());

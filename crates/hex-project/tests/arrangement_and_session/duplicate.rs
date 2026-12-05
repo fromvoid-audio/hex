@@ -7,27 +7,27 @@ use std::path::PathBuf;
 fn editor_with_clip(start: u64, duration: u64) -> (Editor, ClipId) {
     let mut editor = Editor::new(Project::new(48_000).expect("project"), 16).expect("editor");
     let track = match editor
-        .execute(Command::AddTrack {
+        .execute(Command::from(hex_project::TrackCommand::AddTrack {
             name: "audio".into(),
-        })
+        }))
         .expect("add track")
     {
         Created::Track(id) => id,
         other => panic!("unexpected result: {other:?}"),
     };
     let asset = match editor
-        .execute(Command::AddAsset {
+        .execute(Command::from(hex_project::ClipCommand::AddAsset {
             path: PathBuf::from("Samples/Drum.KICK.WAV"),
             sample_rate: 48_000,
             frames: 64,
-        })
+        }))
         .expect("add asset")
     {
         Created::Asset(id) => id,
         other => panic!("unexpected result: {other:?}"),
     };
     let clip = match editor
-        .execute(Command::PlaceClip {
+        .execute(Command::from(hex_project::ClipCommand::PlaceClip {
             track,
             asset,
             start,
@@ -35,7 +35,7 @@ fn editor_with_clip(start: u64, duration: u64) -> (Editor, ClipId) {
             source_offset: 7,
             source_length: 11,
             looping: true,
-        })
+        }))
         .expect("place clip")
     {
         Created::Clip(id) => id,
@@ -53,7 +53,9 @@ fn duplicate_preserves_media_interval_and_undo_redo_identity() {
         .expect("original")
         .clone();
     let duplicate_id = match editor
-        .execute(Command::DuplicateClip(original_id))
+        .execute(Command::from(hex_project::ClipCommand::DuplicateClip(
+            original_id,
+        )))
         .expect("duplicate")
     {
         Created::Clip(id) => id,
@@ -87,7 +89,9 @@ fn duplicate_preserves_media_interval_and_undo_redo_identity() {
 fn duplicate_repeat_uses_current_source_and_ids_never_rewind_on_branch() {
     let (mut editor, original_id) = editor_with_clip(0, 10);
     let first_duplicate = match editor
-        .execute(Command::DuplicateClip(original_id))
+        .execute(Command::from(hex_project::ClipCommand::DuplicateClip(
+            original_id,
+        )))
         .expect("first duplicate")
     {
         Created::Clip(id) => id,
@@ -95,16 +99,18 @@ fn duplicate_repeat_uses_current_source_and_ids_never_rewind_on_branch() {
     };
     assert!(editor.undo());
     let branch_track = match editor
-        .execute(Command::AddTrack {
+        .execute(Command::from(hex_project::TrackCommand::AddTrack {
             name: "branch".into(),
-        })
+        }))
         .expect("branch edit")
     {
         Created::Track(id) => id,
         other => panic!("unexpected result: {other:?}"),
     };
     let second_duplicate = match editor
-        .execute(Command::DuplicateClip(original_id))
+        .execute(Command::from(hex_project::ClipCommand::DuplicateClip(
+            original_id,
+        )))
         .expect("duplicate on branch")
     {
         Created::Clip(id) => id,
@@ -126,7 +132,9 @@ fn duplicate_repeat_uses_current_source_and_ids_never_rewind_on_branch() {
     // another copy immediately after it. The UI serializes repeats through the
     // returned IDs to build a contiguous chain instead of issuing this pattern.
     let repeated = match editor
-        .execute(Command::DuplicateClip(original_id))
+        .execute(Command::from(hex_project::ClipCommand::DuplicateClip(
+            original_id,
+        )))
         .expect("repeat same source")
     {
         Created::Clip(id) => id,
@@ -148,11 +156,18 @@ fn duplicate_overflow_and_clip_limit_refuse_atomically() {
     let (mut editor, clip) = editor_with_clip(u64::MAX - 1, 1);
     let track = editor.project().tracks()[0].id();
     editor
-        .execute(Command::Gain { track, gain: 0.5 })
+        .execute(Command::from(hex_project::TrackCommand::Gain {
+            track,
+            gain: 0.5,
+        }))
         .expect("gain edit");
     assert!(editor.undo());
     let before = editor.project().clone();
-    assert!(editor.execute(Command::DuplicateClip(clip)).is_err());
+    assert!(
+        editor
+            .execute(Command::from(hex_project::ClipCommand::DuplicateClip(clip)))
+            .is_err()
+    );
     assert_eq!(editor.project(), &before);
     assert!(editor.can_redo());
 
@@ -253,7 +268,9 @@ fn duplicate_overflow_and_clip_limit_refuse_atomically() {
     let before = full_editor.project().clone();
     assert!(
         full_editor
-            .execute(Command::DuplicateClip(full_clip))
+            .execute(Command::from(hex_project::ClipCommand::DuplicateClip(
+                full_clip
+            )))
             .is_err()
     );
     assert_eq!(full_editor.project(), &before);
@@ -264,6 +281,10 @@ fn missing_source_clip_is_rejected_without_mutation() {
     let (mut editor, clip) = editor_with_clip(0, 5);
     assert!(editor.undo());
     let before = editor.project().clone();
-    assert!(editor.execute(Command::DuplicateClip(clip)).is_err());
+    assert!(
+        editor
+            .execute(Command::from(hex_project::ClipCommand::DuplicateClip(clip)))
+            .is_err()
+    );
     assert_eq!(editor.project(), &before);
 }

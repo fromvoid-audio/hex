@@ -81,12 +81,12 @@ mod tests {
     fn directed_fixture() -> (Editor, hex_project::ClipId, Arc<CachedWaveform>) {
         let mut editor = Editor::new(Project::new(48_000).unwrap(), 16).unwrap();
         let Created::Imported { clip, .. } = editor
-            .execute(Command::ImportAudioTrack {
+            .execute(Command::from(hex_project::ClipCommand::ImportAudioTrack {
                 name: "source".into(),
                 path: "source.wav".into(),
                 sample_rate: 48_000,
                 frames: 8,
-            })
+            }))
             .unwrap()
         else {
             panic!("clip");
@@ -94,17 +94,23 @@ mod tests {
         // Capture a retained full root before trimming; peaks below represent
         // the accepted forward processing root, including its hidden prefix.
         editor
-            .execute(Command::SetAudioClipPitch { clip, cents: 1 })
+            .execute(Command::from(hex_project::ClipCommand::SetAudioClipPitch {
+                clip,
+                cents: 1,
+            }))
             .unwrap();
         editor
-            .execute(Command::SetAudioClipPitch { clip, cents: 0 })
+            .execute(Command::from(hex_project::ClipCommand::SetAudioClipPitch {
+                clip,
+                cents: 0,
+            }))
             .unwrap();
         editor
-            .execute(Command::TrimClipEdge {
+            .execute(Command::from(hex_project::ClipCommand::TrimClipEdge {
                 clip,
                 edge: TrimEdge::Left,
                 frame: 2,
-            })
+            }))
             .unwrap();
         let waveform = Arc::new(
             CachedWaveform::from_peaks(
@@ -126,7 +132,11 @@ mod tests {
     #[test]
     fn first_directed_repeat_preview_selects_explicit_forward_root() {
         let (mut editor, clip, root) = directed_fixture();
-        editor.execute(Command::ReverseClips(vec![clip])).unwrap();
+        editor
+            .execute(Command::from(hex_project::ClipCommand::ReverseClips(vec![
+                clip,
+            ])))
+            .unwrap();
         let original = editor.project().clip(clip).unwrap();
         assert!(original.audio_edit().unwrap().placement.is_none());
         let tempo = editor.project().tempo_map();
@@ -206,13 +216,17 @@ mod tests {
     fn directed_loop_preview_refuses_to_reflect_an_asymmetric_container_fade() {
         let (mut editor, clip, _) = directed_fixture();
         editor
-            .execute(Command::SetClipFades {
+            .execute(Command::from(hex_project::ClipCommand::SetClipFades {
                 clip,
                 fade_in: 4,
                 fade_out: 0,
-            })
+            }))
             .unwrap();
-        editor.execute(Command::ReverseClips(vec![clip])).unwrap();
+        editor
+            .execute(Command::from(hex_project::ClipCommand::ReverseClips(vec![
+                clip,
+            ])))
+            .unwrap();
         let original = editor.project().clip(clip).unwrap();
         let preview = preview_audio_view_resize(
             original,

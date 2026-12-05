@@ -34,27 +34,33 @@ fn live_instrument_window(
     let service = Service::new(48_000, 32, 8_000_000).unwrap();
     let _ = next_service_event(&service);
     service
-        .submit(Request::Edit(Command::AddMidiTrack {
-            name: "keys".into(),
-        }))
+        .submit(Request::Edit(Command::from(
+            hex_project::MidiCommand::AddMidiTrack {
+                name: "keys".into(),
+            },
+        )))
         .unwrap();
     let ev = next_service_event(&service);
     let track = ev.state.project.tracks()[0].id();
     service
-        .submit(Request::Edit(Command::InsertInstrument {
-            track,
-            state: hex_project::default_instrument_state().unwrap(),
-        }))
+        .submit(Request::Edit(Command::from(
+            hex_project::DeviceCommand::InsertInstrument {
+                track,
+                state: hex_project::default_instrument_state().unwrap(),
+            },
+        )))
         .unwrap();
     let mut ev = next_service_event(&service);
     if let Some(notes) = initial_clip {
         service
-            .submit(Request::Edit(Command::PlaceMidiClipWithNotes {
-                track,
-                start: BeatTime::ZERO,
-                length: BeatTime::from_quarters(4).unwrap(),
-                notes,
-            }))
+            .submit(Request::Edit(Command::from(
+                hex_project::MidiCommand::PlaceMidiClipWithNotes {
+                    track,
+                    start: BeatTime::ZERO,
+                    length: BeatTime::from_quarters(4).unwrap(),
+                    notes,
+                },
+            )))
             .unwrap();
         ev = next_service_event(&service);
     }
@@ -116,9 +122,9 @@ fn overflow_rejects_partial_notes_and_a_full_drain_keeps_the_release() {
     let mut editor =
         hex_project::Editor::new(hex_project::Project::new(48000).unwrap(), 2).unwrap();
     let hex_project::Created::Track(track) = editor
-        .execute(Command::AddTrack {
+        .execute(Command::from(hex_project::TrackCommand::AddTrack {
             name: "keys".into(),
-        })
+        }))
         .unwrap()
     else {
         panic!("track")
@@ -295,7 +301,9 @@ fn dense_capture_retries_after_concurrent_edit(cx: &mut TestAppContext) {
         }
         view.capture_midi(cx);
         assert!(view.capture_midi.planning);
-        assert!(view.enqueue(Request::Edit(Command::ToggleMute(track))));
+        assert!(view.enqueue(Request::Edit(Command::from(
+            hex_project::TrackCommand::ToggleMute(track)
+        ))));
     });
     visual.run_until_parked();
     pump(&editor, &mut visual);
@@ -654,9 +662,11 @@ fn admitted_hardware_releases_follow_the_old_target_during_recording() {
     let mut editor =
         hex_project::Editor::new(hex_project::Project::new(48_000).unwrap(), 1).unwrap();
     let hex_project::Created::Track(track) = editor
-        .execute(hex_project::Command::AddTrack {
-            name: "keys".into(),
-        })
+        .execute(hex_project::Command::from(
+            hex_project::TrackCommand::AddTrack {
+                name: "keys".into(),
+            },
+        ))
         .unwrap()
     else {
         panic!("track")

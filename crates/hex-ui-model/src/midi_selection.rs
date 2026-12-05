@@ -426,19 +426,19 @@ mod tests {
     fn ids(count: usize) -> Vec<NoteId> {
         let mut editor = Editor::new(Project::new(48_000).unwrap(), 4).unwrap();
         let Created::Track(track) = editor
-            .execute(Command::AddMidiTrack {
+            .execute(Command::from(hex_project::MidiCommand::AddMidiTrack {
                 name: "instrument".into(),
-            })
+            }))
             .unwrap()
         else {
             panic!("track expected")
         };
         let Created::Clip(clip) = editor
-            .execute(Command::PlaceMidiClip {
+            .execute(Command::from(hex_project::MidiCommand::PlaceMidiClip {
                 track,
                 start: BeatTime::ZERO,
                 length: BeatTime::from_quarters(16).unwrap(),
-            })
+            }))
             .unwrap()
         else {
             panic!("clip expected")
@@ -446,14 +446,14 @@ mod tests {
         (0..count)
             .map(|index| {
                 let Created::Note(note) = editor
-                    .execute(Command::AddMidiNote {
+                    .execute(Command::from(hex_project::MidiCommand::AddMidiNote {
                         clip,
                         start: BeatTime::from_quarters(index as u64).unwrap(),
                         duration: BeatTime::ONE,
                         pitch: 60,
                         channel: 0,
                         velocity: 100,
-                    })
+                    }))
                     .unwrap()
                 else {
                     panic!("note expected")

@@ -45,10 +45,12 @@ impl Session {
             .state();
         let next_state = apply_vstpreset_to_state(current, preset_bytes)
             .map_err(|error| SessionError::NativeAudio(error.to_string()))?;
-        Ok(Command::ReplaceDeviceState {
-            device,
-            state: next_state,
-        })
+        Ok(Command::from(
+            hex_project::DeviceCommand::ReplaceDeviceState {
+                device,
+                state: next_state,
+            },
+        ))
     }
 
     /// Apply a Steinberg `.vstpreset` payload directly to canonical `Editor`
@@ -105,9 +107,9 @@ mod tests {
         let mut session = Session::new(48_000, 16, 48_000 * 60).unwrap();
         let Created::Track(track) = session
             .editor
-            .execute(Command::AddTrack {
+            .execute(Command::from(hex_project::TrackCommand::AddTrack {
                 name: "synth".into(),
-            })
+            }))
             .unwrap()
         else {
             panic!("track");
@@ -115,11 +117,11 @@ mod tests {
         let initial_state = vst3_state(class_byte, component, controller);
         let Created::Device(device) = session
             .editor
-            .execute(Command::InsertDevice {
+            .execute(Command::from(hex_project::DeviceCommand::InsertDevice {
                 track,
                 before: None,
                 state: initial_state,
-            })
+            }))
             .unwrap()
         else {
             panic!("device");

@@ -11,27 +11,27 @@ fn editor_with_clip(
 ) -> (Editor, hex_project::ClipId) {
     let mut editor = Editor::new(Project::new(48_000).unwrap(), 16).unwrap();
     let track = match editor
-        .execute(Command::AddTrack {
+        .execute(Command::from(hex_project::TrackCommand::AddTrack {
             name: "audio".into(),
-        })
+        }))
         .unwrap()
     {
         Created::Track(id) => id,
         other => panic!("unexpected result: {other:?}"),
     };
     let asset = match editor
-        .execute(Command::AddAsset {
+        .execute(Command::from(hex_project::ClipCommand::AddAsset {
             path: PathBuf::from("audio.wav"),
             sample_rate: 48_000,
             frames: asset,
-        })
+        }))
         .unwrap()
     {
         Created::Asset(id) => id,
         other => panic!("unexpected result: {other:?}"),
     };
     let clip = match editor
-        .execute(Command::PlaceClip {
+        .execute(Command::from(hex_project::ClipCommand::PlaceClip {
             track,
             asset,
             start,
@@ -39,7 +39,7 @@ fn editor_with_clip(
             source_offset: offset,
             source_length: length,
             looping,
-        })
+        }))
         .unwrap()
     {
         Created::Clip(id) => id,
@@ -52,14 +52,17 @@ fn editor_with_clip(
 fn loop_split_keeps_source_region_and_advances_phase_recursively() {
     let (mut editor, clip) = editor_with_clip(true, 10, 11, 2, 3, 8);
     editor
-        .execute(Command::SetClipFades {
+        .execute(Command::from(hex_project::ClipCommand::SetClipFades {
             clip,
             fade_in: 8,
             fade_out: 7,
-        })
+        }))
         .unwrap();
     editor
-        .execute(Command::SplitClip { clip, frame: 14 })
+        .execute(Command::from(hex_project::ClipCommand::SplitClip {
+            clip,
+            frame: 14,
+        }))
         .unwrap();
     let right = editor.project().tracks()[0].clips()[1].id();
     let right_clip = editor.project().clip(right).unwrap();
@@ -72,10 +75,10 @@ fn loop_split_keeps_source_region_and_advances_phase_recursively() {
         (2, 3, 1)
     );
     editor
-        .execute(Command::SplitClip {
+        .execute(Command::from(hex_project::ClipCommand::SplitClip {
             clip: right,
             frame: 18,
-        })
+        }))
         .unwrap();
     let clips = editor.project().tracks()[0].clips();
     assert_eq!(
@@ -99,7 +102,9 @@ fn loop_split_keeps_source_region_and_advances_phase_recursively() {
     );
     let duplicate_source = clips[1].id();
     let duplicate = match editor
-        .execute(Command::DuplicateClip(duplicate_source))
+        .execute(Command::from(hex_project::ClipCommand::DuplicateClip(
+            duplicate_source,
+        )))
         .unwrap()
     {
         Created::Clip(id) => id,
@@ -112,11 +117,11 @@ fn loop_split_keeps_source_region_and_advances_phase_recursively() {
 fn edge_trim_preserves_one_shot_silent_tail_and_pads_before_source() {
     let (mut editor, clip) = editor_with_clip(false, 10, 8, 4, 5, 20);
     editor
-        .execute(Command::SetClipFades {
+        .execute(Command::from(hex_project::ClipCommand::SetClipFades {
             clip,
             fade_in: 6,
             fade_out: 5,
-        })
+        }))
         .unwrap();
     let prior = editor.project().clip(clip).unwrap().clone();
     let preview = prior.preview_edge_trim(TrimEdge::Left, 8, 20).unwrap();
@@ -130,11 +135,11 @@ fn edge_trim_preserves_one_shot_silent_tail_and_pads_before_source() {
         (8, 10, 2, 7)
     );
     editor
-        .execute(Command::TrimClipEdge {
+        .execute(Command::from(hex_project::ClipCommand::TrimClipEdge {
             clip,
             edge: TrimEdge::Left,
             frame: 8,
-        })
+        }))
         .unwrap();
     let trimmed = editor.project().clip(clip).unwrap().clone();
     assert_eq!(
@@ -165,11 +170,11 @@ fn edge_trim_preserves_one_shot_silent_tail_and_pads_before_source() {
         (29, 18)
     );
     editor
-        .execute(Command::TrimClipEdge {
+        .execute(Command::from(hex_project::ClipCommand::TrimClipEdge {
             clip,
             edge: TrimEdge::Right,
             frame: 15,
-        })
+        }))
         .unwrap();
     // The three-frame silent tail is consumed before any audible source.
     let right = editor.project().clip(clip).unwrap();
@@ -184,17 +189,17 @@ fn edge_trim_preserves_one_shot_silent_tail_and_pads_before_source() {
 fn silent_tail_fixture() -> (Editor, hex_project::ClipId) {
     let (mut editor, clip) = editor_with_clip(true, 10, 10, 0, 10, 100);
     editor
-        .execute(Command::TrimClipEdge {
+        .execute(Command::from(hex_project::ClipCommand::TrimClipEdge {
             clip,
             edge: TrimEdge::Right,
             frame: 110,
-        })
+        }))
         .unwrap();
     editor
-        .execute(Command::SetClipLooping {
+        .execute(Command::from(hex_project::ClipCommand::SetClipLooping {
             clip,
             looping: false,
-        })
+        }))
         .unwrap();
     let tail = editor.project().clip(clip).unwrap();
     assert_eq!((tail.duration(), tail.source_length()), (100, 10));
@@ -212,11 +217,11 @@ fn one_shot_right_trim_shortens_silent_tail_before_source() {
             .preview_edge_trim(TrimEdge::Right, frame, 100)
             .unwrap();
         editor
-            .execute(Command::TrimClipEdge {
+            .execute(Command::from(hex_project::ClipCommand::TrimClipEdge {
                 clip,
                 edge: TrimEdge::Right,
                 frame,
-            })
+            }))
             .unwrap();
         let trimmed = editor.project().clip(clip).unwrap();
         assert_eq!(trimmed, &preview, "frame {frame}");
@@ -235,16 +240,19 @@ fn split_inside_one_shot_silent_tail_succeeds_and_undoes_exactly() {
         let (mut editor, clip) = silent_tail_fixture();
         if let Some((fade_in, fade_out)) = fades {
             editor
-                .execute(Command::SetClipFades {
+                .execute(Command::from(hex_project::ClipCommand::SetClipFades {
                     clip,
                     fade_in,
                     fade_out,
-                })
+                }))
                 .unwrap();
         }
         let before = editor.project().clone();
         let right = match editor
-            .execute(Command::SplitClip { clip, frame: 50 })
+            .execute(Command::from(hex_project::ClipCommand::SplitClip {
+                clip,
+                frame: 50,
+            }))
             .unwrap()
         {
             Created::Clip(id) => id,
@@ -264,37 +272,40 @@ fn split_inside_one_shot_silent_tail_succeeds_and_undoes_exactly() {
 fn looping_left_trim_and_extension_update_phase_and_right_trim_keeps_region() {
     let (mut editor, clip) = editor_with_clip(true, 10, 8, 2, 3, 8);
     editor
-        .execute(Command::SplitClip { clip, frame: 14 })
+        .execute(Command::from(hex_project::ClipCommand::SplitClip {
+            clip,
+            frame: 14,
+        }))
         .unwrap();
     let right = editor.project().tracks()[0].clips()[1].id();
     editor
-        .execute(Command::TrimClipEdge {
+        .execute(Command::from(hex_project::ClipCommand::TrimClipEdge {
             clip: right,
             edge: TrimEdge::Left,
             frame: 15,
-        })
+        }))
         .unwrap();
     assert_eq!(editor.project().clip(right).unwrap().source_phase(), 2);
     editor
-        .execute(Command::TrimClipEdge {
+        .execute(Command::from(hex_project::ClipCommand::TrimClipEdge {
             clip: right,
             edge: TrimEdge::Left,
             frame: 14,
-        })
+        }))
         .unwrap();
     assert_eq!(editor.project().clip(right).unwrap().source_phase(), 1);
     editor
-        .execute(Command::TrimClipEndBy {
+        .execute(Command::from(hex_project::ClipCommand::TrimClipEndBy {
             clip: right,
             frames: -1,
-        })
+        }))
         .unwrap();
     assert_eq!(editor.project().clip(right).unwrap().duration(), 3);
     editor
-        .execute(Command::TrimClipEndBy {
+        .execute(Command::from(hex_project::ClipCommand::TrimClipEndBy {
             clip: right,
             frames: 3,
-        })
+        }))
         .unwrap();
     let extended = editor.project().clip(right).unwrap();
     assert_eq!(extended.duration(), 6);
@@ -312,13 +323,13 @@ fn looping_left_trim_and_extension_update_phase_and_right_trim_keeps_region() {
         extended.source_length(),
     );
     editor
-        .execute(Command::TrimClip {
+        .execute(Command::from(hex_project::ClipCommand::TrimClip {
             clip: right,
             start,
             duration,
             source_offset: 1,
             source_length,
-        })
+        }))
         .unwrap();
     assert_eq!(editor.project().clip(right).unwrap().source_phase(), 0);
 }
@@ -327,11 +338,11 @@ fn looping_left_trim_and_extension_update_phase_and_right_trim_keeps_region() {
 fn edge_trim_preview_noop_retains_fade_and_bounds_wrap_without_overflow() {
     let (mut editor, clip) = editor_with_clip(true, u64::MAX - 8, 8, 0, 3, 3);
     editor
-        .execute(Command::SetClipFades {
+        .execute(Command::from(hex_project::ClipCommand::SetClipFades {
             clip,
             fade_in: 3,
             fade_out: 2,
-        })
+        }))
         .unwrap();
     let original = editor.project().clip(clip).unwrap().clone();
     let unchanged = original
@@ -344,25 +355,28 @@ fn edge_trim_preview_noop_retains_fade_and_bounds_wrap_without_overflow() {
     assert_eq!(right.start() + right.duration(), u64::MAX);
     assert_eq!(right.duration(), 8);
     editor
-        .execute(Command::TrimClipEdge {
+        .execute(Command::from(hex_project::ClipCommand::TrimClipEdge {
             clip,
             edge: TrimEdge::Right,
             frame: u64::MAX,
-        })
+        }))
         .unwrap();
     assert_eq!(editor.project().clip(clip).unwrap(), &original);
     let track = editor.project().tracks()[0].id();
     editor
-        .execute(Command::Mute { track, muted: true })
+        .execute(Command::from(hex_project::TrackCommand::Mute {
+            track,
+            muted: true,
+        }))
         .unwrap();
     assert!(editor.undo());
     assert!(editor.can_redo());
     editor
-        .execute(Command::TrimClipEdge {
+        .execute(Command::from(hex_project::ClipCommand::TrimClipEdge {
             clip,
             edge: TrimEdge::Right,
             frame: u64::MAX,
-        })
+        }))
         .unwrap();
     assert!(editor.can_redo());
     assert!(editor.redo());
@@ -383,27 +397,29 @@ fn invalid_snapshot_phases_and_commands_are_rejected_without_history_changes() {
     let undo = editor.can_undo();
     assert!(
         editor
-            .execute(Command::TrimClip {
+            .execute(Command::from(hex_project::ClipCommand::TrimClip {
                 clip,
                 start: 0,
                 duration: 4,
                 source_offset: 0,
                 source_length: 0
-            })
+            }))
             .is_err()
     );
     assert_eq!(editor.project(), &before);
     assert_eq!(editor.can_undo(), undo);
-    editor.execute(Command::RemoveClip(clip)).unwrap();
+    editor
+        .execute(Command::from(hex_project::ClipCommand::RemoveClip(clip)))
+        .unwrap();
     let removed = editor.project().clone();
     let history = editor.can_undo();
     assert!(
         editor
-            .execute(Command::TrimClipEdge {
+            .execute(Command::from(hex_project::ClipCommand::TrimClipEdge {
                 clip,
                 edge: TrimEdge::Left,
                 frame: 0,
-            })
+            }))
             .is_err()
     );
     assert_eq!(editor.project(), &removed);
@@ -420,10 +436,10 @@ fn retained_edge_resize_reanchors_the_authored_fades_in_preview_and_history() {
     ] {
         let (mut editor, clip) = editor_with_clip(false, 100, 40, 0, 40, 80);
         editor
-            .execute(Command::EditAudioEvents {
+            .execute(Command::from(hex_project::ClipCommand::EditAudioEvents {
                 clip,
                 operation: AudioEventEdit::Split { at: 20 },
-            })
+            }))
             .unwrap();
         let fade = ClipFade::new(40, 0, 9, 7)
             .unwrap()
@@ -433,7 +449,9 @@ fn retained_edge_resize_reanchors_the_authored_fades_in_preview_and_history() {
             .unwrap()
             .with_curve_laws([FadeCurveLaw::SmoothStep; 2]);
         editor
-            .execute(Command::SetClipFadeEnvelope { clip, fade })
+            .execute(Command::from(
+                hex_project::ClipCommand::SetClipFadeEnvelope { clip, fade },
+            ))
             .unwrap();
         let before = editor.project().clone();
         let original = before.clip(clip).unwrap();
@@ -457,7 +475,11 @@ fn retained_edge_resize_reanchors_the_authored_fades_in_preview_and_history() {
         );
         assert_eq!(preview.audio_events(), original.audio_events());
         editor
-            .execute(Command::TrimClipEdge { clip, edge, frame })
+            .execute(Command::from(hex_project::ClipCommand::TrimClipEdge {
+                clip,
+                edge,
+                frame,
+            }))
             .unwrap();
         assert_eq!(editor.project().clip(clip), Some(&preview));
         assert!(editor.undo());
@@ -477,7 +499,9 @@ fn lower_fade_resize_uses_source_trim_preserves_upper_samples_and_one_step_histo
             .with_shape(2, 3, 700, -600)
             .unwrap();
         editor
-            .execute(Command::SetClipFadeEnvelope { clip, fade })
+            .execute(Command::from(
+                hex_project::ClipCommand::SetClipFadeEnvelope { clip, fade },
+            ))
             .unwrap();
         let original = editor.project().clone();
         for (edge, requested, expected_start, expected_duration, expected_in, expected_out) in [
@@ -500,11 +524,11 @@ fn lower_fade_resize_uses_source_trim_preserves_upper_samples_and_one_step_histo
                 .preview_fade_edge_trim(edge, requested, 40, editor.project().tempo_map())
                 .unwrap();
             editor
-                .execute(Command::TrimClipFadeEdge {
+                .execute(Command::from(hex_project::ClipCommand::TrimClipFadeEdge {
                     clip,
                     edge,
                     frame: requested,
-                })
+                }))
                 .unwrap();
             let changed = editor.project().clip(clip).unwrap();
             assert_eq!(&preview, changed);
@@ -564,11 +588,11 @@ fn lower_fade_resize_uses_source_trim_preserves_upper_samples_and_one_step_histo
 fn neutral_lower_resize_and_unchanged_or_source_clamped_edges_preserve_noop_history() {
     let (mut editor, clip) = editor_with_clip(false, 0, 10, 0, 10, 10);
     editor
-        .execute(Command::TrimClipFadeEdge {
+        .execute(Command::from(hex_project::ClipCommand::TrimClipFadeEdge {
             clip,
             edge: TrimEdge::Left,
             frame: 4,
-        })
+        }))
         .unwrap();
     assert_eq!(
         (
@@ -581,11 +605,11 @@ fn neutral_lower_resize_and_unchanged_or_source_clamped_edges_preserve_noop_hist
     assert!(editor.undo());
     for edge in [TrimEdge::Left, TrimEdge::Right] {
         editor
-            .execute(Command::TrimClipFadeEdge {
+            .execute(Command::from(hex_project::ClipCommand::TrimClipFadeEdge {
                 clip,
                 edge,
                 frame: if edge == TrimEdge::Left { 0 } else { u64::MAX },
-            })
+            }))
             .unwrap();
     }
     assert!(editor.redo(), "no-op preserves the redo branch");

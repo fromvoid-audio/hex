@@ -145,9 +145,9 @@ pub(super) fn preview_target(
 ) -> Result<(Arc<Project>, Arc<PreparedRevision>), SessionError> {
     match target {
         GestureTarget::MainGain => session.preview_mix_command(
-            hex_project::Command::MasterGain {
+            hex_project::Command::from(hex_project::TrackCommand::MasterGain {
                 gain: mix_value(value, 0.0, 2.0)?,
-            },
+            }),
             previous,
         ),
         GestureTarget::TrackBalance { track } => {
@@ -185,9 +185,9 @@ pub(super) fn commit_target(
     match target {
         GestureTarget::MainGain => session
             .command_prepared_revision(
-                hex_project::Command::MasterGain {
+                hex_project::Command::from(hex_project::TrackCommand::MasterGain {
                     gain: mix_value(value, 0.0, 2.0)?,
-                },
+                }),
                 previous,
             )
             .map(|(_, prepared)| prepared),

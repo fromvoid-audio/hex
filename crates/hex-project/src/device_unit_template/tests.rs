@@ -9,18 +9,18 @@ fn fixture(shift_ids: bool) -> (Project, DeviceId, AssetId) {
     let mut editor = Editor::new(Project::new(48_000).unwrap(), 8).unwrap();
     if shift_ids {
         editor
-            .execute(Command::AddMidiTrack {
+            .execute(Command::from(crate::MidiCommand::AddMidiTrack {
                 name: "unrelated".into(),
-            })
+            }))
             .unwrap();
     }
     let mut asset = |name: &str| {
         let Created::Asset(asset) = editor
-            .execute(Command::AddAsset {
+            .execute(Command::from(crate::ClipCommand::AddAsset {
                 path: name.into(),
                 sample_rate: 48_000,
                 frames: 16,
-            })
+            }))
             .unwrap()
         else {
             panic!("asset")
@@ -46,34 +46,34 @@ fn fixture(shift_ids: bool) -> (Project, DeviceId, AssetId) {
         }
     };
     let Created::Device(root) = editor
-        .execute(Command::InsertMainDevice {
+        .execute(Command::from(crate::DeviceCommand::InsertMainDevice {
             before: None,
             state: state(None),
-        })
+        }))
         .unwrap()
     else {
         panic!("root")
     };
     let Created::Device(child) = editor
-        .execute(Command::InsertNestedDevice {
+        .execute(Command::from(crate::DeviceCommand::InsertNestedDevice {
             parent: root,
             state: state(Some(a)),
-        })
+        }))
         .unwrap()
     else {
         panic!("child")
     };
     editor
-        .execute(Command::InsertMainDevice {
+        .execute(Command::from(crate::DeviceCommand::InsertMainDevice {
             before: None,
             state: state(None),
-        })
+        }))
         .unwrap();
     editor
-        .execute(Command::SetDeviceBypass {
+        .execute(Command::from(crate::DeviceCommand::SetDeviceBypass {
             device: child,
             bypassed: true,
-        })
+        }))
         .unwrap();
 
     let first = editor.project().snapshot().next_id;
@@ -133,10 +133,12 @@ fn fixture(shift_ids: bool) -> (Project, DeviceId, AssetId) {
     )
     .unwrap();
     editor
-        .execute(Command::ReplaceDeviceModulation {
-            device: root,
-            modulation,
-        })
+        .execute(Command::from(
+            crate::DeviceCommand::ReplaceDeviceModulation {
+                device: root,
+                modulation,
+            },
+        ))
         .unwrap();
     let mut snapshot = editor.project().snapshot();
     snapshot.main_devices[1].comparison =
@@ -245,11 +247,11 @@ fn retained_instrument_root_excludes_a_sibling_effect_and_reroots_its_child() {
     let mut editor = Editor::new(Project::new(48_000).unwrap(), 8).unwrap();
     let state = crate::default_instrument_state().unwrap();
     let Created::NativeSource(source) = editor
-        .execute(Command::CreateNativeSource {
+        .execute(Command::from(crate::DeviceCommand::CreateNativeSource {
             name: "retained".into(),
             devices: vec![state.clone(), state.clone()],
             instrument_index: 0,
-        })
+        }))
         .unwrap()
     else {
         panic!("source")
@@ -261,10 +263,10 @@ fn retained_instrument_root_excludes_a_sibling_effect_and_reroots_its_child() {
         .instrument()
         .id();
     let Created::Device(child) = editor
-        .execute(Command::InsertNestedDevice {
+        .execute(Command::from(crate::DeviceCommand::InsertNestedDevice {
             parent: instrument,
             state,
-        })
+        }))
         .unwrap()
     else {
         panic!("child")
@@ -317,10 +319,10 @@ fn portable_capture_preserves_authored_vst3_bytes_but_drops_process_local_approv
         .unwrap();
     let mut editor = Editor::new(Project::new(48_000).unwrap(), 8).unwrap();
     let Created::Device(root) = editor
-        .execute(Command::InsertMainDevice {
+        .execute(Command::from(crate::DeviceCommand::InsertMainDevice {
             before: None,
             state: state.clone(),
-        })
+        }))
         .unwrap()
     else {
         panic!("main device");

@@ -69,10 +69,10 @@ pub(super) fn evaluate_track_header_input_drop(
         if !eligible.contains(&source) {
             return Err("routing cycles are unsupported");
         }
-        Ok(Command::SetMidiSource {
+        Ok(Command::from(hex_project::RoutingCommand::SetMidiSource {
             destination,
             source: Some(source),
-        })
+        }))
     } else {
         let owner = RoutingOwner::Track(source);
         let eligible = project
@@ -81,10 +81,12 @@ pub(super) fn evaluate_track_header_input_drop(
         if !eligible.contains(&owner) {
             return Err("routing cycles are unsupported");
         }
-        Ok(Command::AssignTrackAudioInput {
-            destination,
-            source: Some(owner),
-        })
+        Ok(Command::from(
+            hex_project::RoutingCommand::AssignTrackAudioInput {
+                destination,
+                source: Some(owner),
+            },
+        ))
     }
 }
 
@@ -711,7 +713,7 @@ impl EditorView {
         }
         device_panel::enqueue_return_edit(
             self,
-            Command::SetTrackInputMonitoring { track, mode },
+            Command::from(hex_project::RoutingCommand::SetTrackInputMonitoring { track, mode }),
             cx,
         );
         cx.notify();
@@ -824,10 +826,10 @@ impl EditorView {
                             if current_midi.is_none() { "●" } else { "○" }
                         ),
                         true,
-                        Some(Command::SetMidiSource {
+                        Some(Command::from(hex_project::RoutingCommand::SetMidiSource {
                             destination: track_id,
                             source: None,
-                        }),
+                        })),
                         cx,
                     )]);
                     for candidate in state
@@ -852,10 +854,12 @@ impl EditorView {
                             format!("track-io-midi-track-{}", cid.value()),
                             label,
                             allowed,
-                            allowed.then_some(Command::SetMidiSource {
-                                destination: track_id,
-                                source: Some(cid),
-                            }),
+                            allowed.then_some(Command::from(
+                                hex_project::RoutingCommand::SetMidiSource {
+                                    destination: track_id,
+                                    source: Some(cid),
+                                },
+                            )),
                             cx,
                         )]);
                     }
@@ -888,10 +892,12 @@ impl EditorView {
                         }
                     ),
                     true,
-                    Some(Command::AssignTrackAudioInput {
-                        destination: track_id,
-                        source: None,
-                    }),
+                    Some(Command::from(
+                        hex_project::RoutingCommand::AssignTrackAudioInput {
+                            destination: track_id,
+                            source: None,
+                        },
+                    )),
                     cx,
                 )]);
                 for candidate in state.project.tracks().iter().filter(|t| t.id() != track_id) {
@@ -910,10 +916,12 @@ impl EditorView {
                         format!("track-io-audio-track-{}", candidate.id().value()),
                         label,
                         allowed,
-                        allowed.then_some(Command::AssignTrackAudioInput {
-                            destination: track_id,
-                            source: Some(owner),
-                        }),
+                        allowed.then_some(Command::from(
+                            hex_project::RoutingCommand::AssignTrackAudioInput {
+                                destination: track_id,
+                                source: Some(owner),
+                            },
+                        )),
                         cx,
                     )]);
                 }
@@ -931,10 +939,12 @@ impl EditorView {
                         format!("track-io-audio-return-{}", bus.id().value()),
                         label,
                         allowed,
-                        allowed.then_some(Command::AssignTrackAudioInput {
-                            destination: track_id,
-                            source: Some(owner),
-                        }),
+                        allowed.then_some(Command::from(
+                            hex_project::RoutingCommand::AssignTrackAudioInput {
+                                destination: track_id,
+                                source: Some(owner),
+                            },
+                        )),
                         cx,
                     )]);
                 }
@@ -978,10 +988,12 @@ impl EditorView {
                         selector,
                         format!("{} {label}", if current == dest { "●" } else { "○" }),
                         allowed,
-                        allowed.then_some(Command::SetTrackOutput {
-                            track: track_id,
-                            destination: dest,
-                        }),
+                        allowed.then_some(Command::from(
+                            hex_project::RoutingCommand::SetTrackOutput {
+                                track: track_id,
+                                destination: dest,
+                            },
+                        )),
                         cx,
                     )]);
                 }
@@ -998,10 +1010,12 @@ impl EditorView {
                         format!("track-io-out-track-{}", candidate.id().value()),
                         label,
                         allowed,
-                        allowed.then_some(Command::SetTrackOutput {
-                            track: track_id,
-                            destination: dest,
-                        }),
+                        allowed.then_some(Command::from(
+                            hex_project::RoutingCommand::SetTrackOutput {
+                                track: track_id,
+                                destination: dest,
+                            },
+                        )),
                         cx,
                     )]);
                 }
@@ -1018,10 +1032,12 @@ impl EditorView {
                         format!("track-io-out-return-{}", bus.id().value()),
                         label,
                         allowed,
-                        allowed.then_some(Command::SetTrackOutput {
-                            track: track_id,
-                            destination: dest,
-                        }),
+                        allowed.then_some(Command::from(
+                            hex_project::RoutingCommand::SetTrackOutput {
+                                track: track_id,
+                                destination: dest,
+                            },
+                        )),
                         cx,
                     )]);
                 }
@@ -1122,13 +1138,17 @@ mod tests {
     ) {
         let mut editor = Editor::new(Project::new(48_000).unwrap(), 16).unwrap();
         let Created::Track(src) = editor
-            .execute(Command::AddTrack { name: "src".into() })
+            .execute(Command::from(hex_project::TrackCommand::AddTrack {
+                name: "src".into(),
+            }))
             .unwrap()
         else {
             panic!("src");
         };
         let Created::Track(bus) = editor
-            .execute(Command::AddTrack { name: "bus".into() })
+            .execute(Command::from(hex_project::TrackCommand::AddTrack {
+                name: "bus".into(),
+            }))
             .unwrap()
         else {
             panic!("bus");
@@ -1202,28 +1222,30 @@ mod tests {
     ) {
         let mut editor = Editor::new(Project::new(48_000).unwrap(), 16).unwrap();
         let Created::Track(audio_src) = editor
-            .execute(Command::AddTrack {
+            .execute(Command::from(hex_project::TrackCommand::AddTrack {
                 name: "drums".into(),
-            })
+            }))
             .unwrap()
         else {
             panic!("drums");
         };
         let Created::Track(audio_bus) = editor
-            .execute(Command::AddTrack {
+            .execute(Command::from(hex_project::TrackCommand::AddTrack {
                 name: "drum bus".into(),
-            })
+            }))
             .unwrap()
         else {
             panic!("drum bus");
         };
         let Created::Track(synth) = editor
-            .execute(Command::InsertTrackWithDevice {
-                name: "synth".into(),
-                before_track: None,
-                slot: hex_project::TrackDeviceSlot::Instrument,
-                state: hex_project::default_instrument_state().unwrap(),
-            })
+            .execute(Command::from(
+                hex_project::TrackCommand::InsertTrackWithDevice {
+                    name: "synth".into(),
+                    before_track: None,
+                    slot: hex_project::TrackDeviceSlot::Instrument,
+                    state: hex_project::default_instrument_state().unwrap(),
+                },
+            ))
             .unwrap()
         else {
             panic!("synth");
@@ -1274,10 +1296,10 @@ mod tests {
 
         // Cyclic drop is refused cleanly with zero mutation.
         editor
-            .execute(Command::SetTrackOutput {
+            .execute(Command::from(hex_project::RoutingCommand::SetTrackOutput {
                 track: audio_bus,
                 destination: TrackOutputDestination::Track(audio_src),
-            })
+            }))
             .unwrap();
         assert!(evaluate_track_header_input_drop(editor.project(), audio_src, audio_bus).is_err());
     }
@@ -1286,9 +1308,9 @@ mod tests {
     fn track_io_menu_blocks_selection_delete_and_yields_playback_overlay(cx: &mut TestAppContext) {
         let mut editor = Editor::new(Project::new(48_000).unwrap(), 16).unwrap();
         let Created::Track(track) = editor
-            .execute(Command::AddTrack {
+            .execute(Command::from(hex_project::TrackCommand::AddTrack {
                 name: "lead".into(),
-            })
+            }))
             .unwrap()
         else {
             panic!("lead");

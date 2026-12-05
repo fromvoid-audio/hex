@@ -78,7 +78,7 @@ fn fixture(path: &Path, streamed: bool) -> (Session, TrackId, ClipId, ClipId) {
         "the streamed fixture must stay file-backed"
     );
     let Created::Clip(placed) = session
-        .command(Command::PlaceClip {
+        .command(Command::from(hex_project::ClipCommand::PlaceClip {
             track,
             asset,
             start: 10_000,
@@ -86,7 +86,7 @@ fn fixture(path: &Path, streamed: bool) -> (Session, TrackId, ClipId, ClipId) {
             source_offset: 1_000,
             source_length: 1_500,
             looping: false,
-        })
+        }))
         .unwrap()
     else {
         panic!("placement expected")
@@ -288,11 +288,11 @@ fn latent_streamed_bounce_matches_resident_and_missing_pages_remain_atomic() {
     for streamed in [false, true] {
         let (mut session, track, clip, _) = fixture(&path, streamed);
         session
-            .command(Command::InsertDevice {
+            .command(Command::from(hex_project::DeviceCommand::InsertDevice {
                 track,
                 before: None,
                 state: limiter.clone(),
-            })
+            }))
             .unwrap();
         assert!(
             session
@@ -315,11 +315,11 @@ fn latent_streamed_bounce_matches_resident_and_missing_pages_remain_atomic() {
     assert_eq!(outputs[0], outputs[1]);
     let (mut session, track, clip, _) = fixture(&path, true);
     session
-        .command(Command::InsertDevice {
+        .command(Command::from(hex_project::DeviceCommand::InsertDevice {
             track,
             before: None,
             state: limiter,
-        })
+        }))
         .unwrap();
     assert_refused_atomically(
         &mut session,

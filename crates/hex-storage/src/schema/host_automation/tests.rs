@@ -3,19 +3,19 @@ use hex_project::{BeatTime, Command, Created, Editor};
 fn fixture() -> Project {
     let mut e = Editor::new(Project::new(48_000).unwrap(), 16).unwrap();
     let Created::Track(track) = e
-        .execute(Command::AddTrack {
+        .execute(Command::from(hex_project::TrackCommand::AddTrack {
             name: "host".into(),
-        })
+        }))
         .unwrap()
     else {
         panic!("track")
     };
     let Created::Device(device) = e
-        .execute(Command::InsertDevice {
+        .execute(Command::from(hex_project::DeviceCommand::InsertDevice {
             track,
             before: None,
             state: hex_project::default_instrument_state().unwrap(),
-        })
+        }))
         .unwrap()
     else {
         panic!("device")
@@ -25,22 +25,24 @@ fn fixture() -> Project {
         DeviceAutomationTarget::HostInputGain,
         DeviceAutomationTarget::HostOutputGain,
     ] {
-        e.execute(Command::ReplaceDeviceAutomationTarget {
-            device,
-            target,
-            points: vec![
-                AutomationPoint {
-                    beat: BeatTime::ZERO,
-                    value: AutomationValue::new(0.5).unwrap(),
-                    outgoing: AutomationInterpolation::Linear,
-                },
-                AutomationPoint {
-                    beat: BeatTime::ONE,
-                    value: AutomationValue::new(1.0).unwrap(),
-                    outgoing: AutomationInterpolation::Step,
-                },
-            ],
-        })
+        e.execute(Command::from(
+            hex_project::AutomationCommand::ReplaceDeviceAutomationTarget {
+                device,
+                target,
+                points: vec![
+                    AutomationPoint {
+                        beat: BeatTime::ZERO,
+                        value: AutomationValue::new(0.5).unwrap(),
+                        outgoing: AutomationInterpolation::Linear,
+                    },
+                    AutomationPoint {
+                        beat: BeatTime::ONE,
+                        value: AutomationValue::new(1.0).unwrap(),
+                        outgoing: AutomationInterpolation::Step,
+                    },
+                ],
+            },
+        ))
         .unwrap();
     }
     e.project().clone()

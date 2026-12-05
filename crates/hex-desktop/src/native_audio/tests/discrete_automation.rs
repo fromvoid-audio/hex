@@ -43,13 +43,15 @@ fn native_toggle_and_choice_take_keeps_only_the_delivered_step() {
         let applied = h.applied(0).0;
         h.run(Request::Import(wave));
         let applied = h.applied(applied).0;
-        let before = h.run(Request::Edit(Command::InsertMainDevice {
-            before: None,
-            state: hex_engine::default_native_device_state(hex_engine::DeviceTypeId::from_static(
-                "hex.utility",
-            ))
-            .unwrap(),
-        }));
+        let before = h.run(Request::Edit(Command::from(
+            hex_project::DeviceCommand::InsertMainDevice {
+                before: None,
+                state: hex_engine::default_native_device_state(
+                    hex_engine::DeviceTypeId::from_static("hex.utility"),
+                )
+                .unwrap(),
+            },
+        )));
         let (applied, metadata) = h.applied(applied);
         let device = before.state.project.main_devices()[0].id();
         let parameter = ParameterId::new(parameter).unwrap();

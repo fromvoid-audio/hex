@@ -47,7 +47,9 @@ impl EditorView {
             || self.section_install_pending()
         {
             self.error = Some("finish the current edit before reversing clips".into());
-        } else if self.enqueue(Request::Edit(Command::ReverseClips(clips))) {
+        } else if self.enqueue(Request::Edit(Command::from(
+            hex_project::ClipCommand::ReverseClips(clips),
+        ))) {
             self.duplicate_intent.cancel_chain();
         }
         cx.notify();

@@ -118,49 +118,51 @@ fn prepared_import_compiles_exact_audio_and_waveform_summary() {
 fn session_short_note_refusal_preserves_history_and_explains_recovery() {
     let mut session = Session::new(48_000, 16, 0).unwrap();
     let Created::Track(track) = session
-        .command(Command::AddMidiTrack {
+        .command(Command::from(hex_project::MidiCommand::AddMidiTrack {
             name: "midi".into(),
-        })
+        }))
         .unwrap()
     else {
         panic!("track")
     };
     let Created::Scene(scene) = session
-        .command(Command::AddScene {
+        .command(Command::from(hex_project::ClipCommand::AddScene {
             name: "scene".into(),
-        })
+        }))
         .unwrap()
     else {
         panic!("scene")
     };
     let Created::SessionClip(clip) = session
-        .command(Command::CreateSessionMidiClip {
-            track,
-            scene,
-            name: "clip".into(),
-            source_length: BeatTime::ONE,
-        })
+        .command(Command::from(
+            hex_project::ClipCommand::CreateSessionMidiClip {
+                track,
+                scene,
+                name: "clip".into(),
+                source_length: BeatTime::ONE,
+            },
+        ))
         .unwrap()
     else {
         panic!("session clip")
     };
     session
-        .command(Command::AddScene {
+        .command(Command::from(hex_project::ClipCommand::AddScene {
             name: "redo".into(),
-        })
+        }))
         .unwrap();
     assert!(session.undo());
     assert!(session.can_redo());
     let before = session.project().snapshot();
     let result = session.command_prepared_revision(
-        Command::AddMidiNote {
+        Command::from(hex_project::MidiCommand::AddMidiNote {
             clip,
             start: BeatTime::ZERO,
             duration: BeatTime::from_raw((1_u64 << 32).div_ceil(24_000)),
             pitch: 60,
             channel: 0,
             velocity: 100,
-        },
+        }),
         None,
     );
     let Err(error) = result else {
@@ -174,14 +176,14 @@ fn session_short_note_refusal_preserves_history_and_explains_recovery() {
     assert!(session.can_redo());
     session
         .command_prepared_revision(
-            Command::AddMidiNote {
+            Command::from(hex_project::MidiCommand::AddMidiNote {
                 clip,
                 start: BeatTime::ZERO,
                 duration: BeatTime::ONE,
                 pitch: 60,
                 channel: 0,
                 velocity: 100,
-            },
+            }),
             None,
         )
         .expect("a longer note is admitted");
@@ -201,30 +203,32 @@ fn session_short_note_refusal_preserves_history_and_explains_recovery() {
 fn rejected_unlaunched_session_cell_preserves_project_history_ids_and_prepared_state() {
     let mut editor = Editor::new(Project::new(48_000).expect("project"), 32).expect("editor");
     let track = match editor
-        .execute(Command::AddMidiTrack {
+        .execute(Command::from(hex_project::MidiCommand::AddMidiTrack {
             name: "instrument".into(),
-        })
+        }))
         .expect("track")
     {
         Created::Track(id) => id,
         _ => panic!("track result"),
     };
     let scene = match editor
-        .execute(Command::AddScene {
+        .execute(Command::from(hex_project::ClipCommand::AddScene {
             name: "unlaunched".into(),
-        })
+        }))
         .expect("scene")
     {
         Created::Scene(id) => id,
         _ => panic!("scene result"),
     };
     let clip = match editor
-        .execute(Command::CreateSessionMidiClip {
-            track,
-            scene,
-            name: "dense".into(),
-            source_length: BeatTime::from_quarters(4).expect("source length"),
-        })
+        .execute(Command::from(
+            hex_project::ClipCommand::CreateSessionMidiClip {
+                track,
+                scene,
+                name: "dense".into(),
+                source_length: BeatTime::from_quarters(4).expect("source length"),
+            },
+        ))
         .expect("clip")
     {
         Created::SessionClip(id) => id,
@@ -232,14 +236,14 @@ fn rejected_unlaunched_session_cell_preserves_project_history_ids_and_prepared_s
     };
     for pitch in 0..64_u8 {
         editor
-            .execute(Command::AddMidiNote {
+            .execute(Command::from(hex_project::MidiCommand::AddMidiNote {
                 clip,
                 start: BeatTime::ZERO,
                 duration: BeatTime::from_quarters(1).expect("gate"),
                 pitch,
                 channel: 0,
                 velocity: 100,
-            })
+            }))
             .expect("admitted note");
     }
     let mut session = Session::from_prepared(editor.project().clone(), 32, 0, Vec::new())
@@ -250,9 +254,9 @@ fn rejected_unlaunched_session_cell_preserves_project_history_ids_and_prepared_s
 
     let created_scene = session
         .command_prepared_revision(
-            Command::AddScene {
+            Command::from(hex_project::ClipCommand::AddScene {
                 name: "redo".into(),
-            },
+            }),
             Some(&prepared),
         )
         .expect("prepared scene edit");
@@ -266,14 +270,14 @@ fn rejected_unlaunched_session_cell_preserves_project_history_ids_and_prepared_s
 
     let before = session.project().snapshot();
     let rejected = session.command_prepared_revision(
-        Command::AddMidiNote {
+        Command::from(hex_project::MidiCommand::AddMidiNote {
             clip,
             start: BeatTime::ZERO,
             duration: BeatTime::from_quarters(1).expect("gate"),
             pitch: 64,
             channel: 0,
             velocity: 100,
-        },
+        }),
         Some(&prepared),
     );
     assert!(rejected.is_err());
@@ -291,14 +295,14 @@ fn rejected_unlaunched_session_cell_preserves_project_history_ids_and_prepared_s
     );
 
     let before_legacy = session.project().snapshot();
-    let extra_note = Command::AddMidiNote {
+    let extra_note = Command::from(hex_project::MidiCommand::AddMidiNote {
         clip,
         start: BeatTime::ZERO,
         duration: BeatTime::from_quarters(1).expect("gate"),
         pitch: 64,
         channel: 0,
         velocity: 100,
-    };
+    });
     assert!(session.command(extra_note.clone()).is_err());
     assert!(
         session
@@ -310,14 +314,14 @@ fn rejected_unlaunched_session_cell_preserves_project_history_ids_and_prepared_s
 
     let mut invalid_editor = Editor::new(session.project().clone(), 8).expect("invalid editor");
     invalid_editor
-        .execute(Command::AddMidiNote {
+        .execute(Command::from(hex_project::MidiCommand::AddMidiNote {
             clip,
             start: BeatTime::ZERO,
             duration: BeatTime::from_quarters(1).expect("gate"),
             pitch: 64,
             channel: 0,
             velocity: 100,
-        })
+        }))
         .expect("canonical model permits 65 source notes");
     let mut invalid_session =
         Session::from_prepared(invalid_editor.project().clone(), 8, 0, Vec::new())
@@ -326,7 +330,10 @@ fn rejected_unlaunched_session_cell_preserves_project_history_ids_and_prepared_s
     assert!(invalid_session.compile_with_midi_preview().is_err());
     assert!(
         invalid_session
-            .command(Command::Gain { track, gain: 0.75 })
+            .command(Command::from(hex_project::TrackCommand::Gain {
+                track,
+                gain: 0.75
+            }))
             .is_err()
     );
 }
@@ -335,9 +342,9 @@ fn rejected_unlaunched_session_cell_preserves_project_history_ids_and_prepared_s
 fn legacy_preview_history_apis_prepare_session_inventory_before_history_moves() {
     let mut session = Session::new(48_000, 8, 0).expect("session");
     let (_, project, preview) = session
-        .command_prepared_with_midi_preview(Command::AddScene {
+        .command_prepared_with_midi_preview(Command::from(hex_project::ClipCommand::AddScene {
             name: "scene".into(),
-        })
+        }))
         .expect("prepared scene");
     assert_eq!(project.sample_rate(), 48_000);
     assert!(preview.clips().is_empty());
@@ -360,48 +367,52 @@ fn failed_prepared_import_preserves_project_ids_and_resident_media() {
     let existing_prepared = prepare(&directory, "existing.wav", 8_000, &[[3, -3]]);
     let mut editor = Editor::new(Project::new(8_000).expect("project"), 8).expect("editor");
     let Created::Imported { asset, .. } = editor
-        .execute(Command::ImportPreparedAudioTrack {
-            name: "existing audio".into(),
-            path: existing_path,
-            source_sample_rate: 8_000,
-            source_frames: 1,
-            playback_frames: 1,
-            conversion_version: hex_project::IDENTITY_CONVERSION,
-        })
+        .execute(Command::from(
+            hex_project::ClipCommand::ImportPreparedAudioTrack {
+                name: "existing audio".into(),
+                path: existing_path,
+                source_sample_rate: 8_000,
+                source_frames: 1,
+                playback_frames: 1,
+                conversion_version: hex_project::IDENTITY_CONVERSION,
+            },
+        ))
         .expect("add existing asset metadata")
     else {
         panic!("import result expected")
     };
     let Created::Track(track) = editor
-        .execute(Command::InsertTrackWithDevice {
-            name: "keys".into(),
-            before_track: None,
-            slot: hex_project::TrackDeviceSlot::Instrument,
-            state: hex_project::default_instrument_state().expect("fixture instrument state"),
-        })
+        .execute(Command::from(
+            hex_project::TrackCommand::InsertTrackWithDevice {
+                name: "keys".into(),
+                before_track: None,
+                slot: hex_project::TrackDeviceSlot::Instrument,
+                state: hex_project::default_instrument_state().expect("fixture instrument state"),
+            },
+        ))
         .expect("add instrument track")
     else {
         panic!("track expected")
     };
     let Created::Clip(clip) = editor
-        .execute(Command::PlaceMidiClip {
+        .execute(Command::from(hex_project::MidiCommand::PlaceMidiClip {
             track,
             start: BeatTime::ZERO,
             length: BeatTime::from_quarters(1).expect("clip length"),
-        })
+        }))
         .expect("place midi clip")
     else {
         panic!("clip expected")
     };
     editor
-        .execute(Command::AddMidiNote {
+        .execute(Command::from(hex_project::MidiCommand::AddMidiNote {
             clip,
             start: BeatTime::ZERO,
             duration: BeatTime::from_ratio(1, 4).expect("note gate"),
             pitch: 120,
             channel: 0,
             velocity: 100,
-        })
+        }))
         .expect("author above-nyquist note");
     let mut session = Session::from_prepared(
         editor.project().clone(),
@@ -452,24 +463,24 @@ fn split_preserves_trimmed_one_shot_render_order_across_blocks_and_persistence()
             .expect("import source"),
     );
     let Created::Track(other_track) = session
-        .command(Command::AddTrack {
+        .command(Command::from(hex_project::TrackCommand::AddTrack {
             name: "independent audio".into(),
-        })
+        }))
         .expect("other track")
     else {
         panic!("other track")
     };
     session
-        .command(Command::TrimClip {
+        .command(Command::from(hex_project::ClipCommand::TrimClip {
             clip: original,
             start: 2,
             duration: 15,
             source_offset: 1,
             source_length: 9,
-        })
+        }))
         .expect("trim one-shot");
     session
-        .command(Command::PlaceClip {
+        .command(Command::from(hex_project::ClipCommand::PlaceClip {
             track: other_track,
             asset,
             start: 5,
@@ -477,16 +488,16 @@ fn split_preserves_trimmed_one_shot_render_order_across_blocks_and_persistence()
             source_offset: 3,
             source_length: 8,
             looping: false,
-        })
+        }))
         .expect("place independent concurrent clip");
     let before = session.project().clone();
     let baseline = session.compile().expect("compile baseline");
 
     let right = match session
-        .command(Command::SplitClip {
+        .command(Command::from(hex_project::ClipCommand::SplitClip {
             clip: original,
             frame: 7,
-        })
+        }))
         .expect("split at cursor")
     {
         Created::Clip(id) => id,
@@ -531,36 +542,38 @@ fn offline_export_renders_repeated_midi_from_the_prepared_session_graph() {
     let path = directory.path().join("looped-midi.wav");
     let mut session = Session::new(48_000, 12, 0).expect("session");
     let track = match session
-        .command(Command::InsertTrackWithDevice {
-            name: "keys".into(),
-            before_track: None,
-            slot: hex_project::TrackDeviceSlot::Instrument,
-            state: hex_project::default_instrument_state().expect("fixture instrument state"),
-        })
+        .command(Command::from(
+            hex_project::TrackCommand::InsertTrackWithDevice {
+                name: "keys".into(),
+                before_track: None,
+                slot: hex_project::TrackDeviceSlot::Instrument,
+                state: hex_project::default_instrument_state().expect("fixture instrument state"),
+            },
+        ))
         .expect("instrument track")
     {
         Created::Track(id) => id,
         _ => panic!("track expected"),
     };
     session
-        .command(Command::SetTempoPoint {
+        .command(Command::from(hex_project::TrackCommand::SetTempoPoint {
             beat: BeatTime::from_quarters(4).unwrap(),
             tempo: Tempo::new(60_000_000).unwrap(),
-        })
+        }))
         .expect("tempo point");
     let clip = match session
-        .command(Command::PlaceMidiClip {
+        .command(Command::from(hex_project::MidiCommand::PlaceMidiClip {
             track,
             start: BeatTime::ZERO,
             length: BeatTime::from_quarters(4).unwrap(),
-        })
+        }))
         .expect("midi clip")
     {
         Created::Clip(id) => id,
         _ => panic!("clip expected"),
     };
     session
-        .command(Command::SetMidiClipSource {
+        .command(Command::from(hex_project::MidiCommand::SetMidiClipSource {
             clip,
             source_length: BeatTime::from_quarters(8).unwrap(),
             source_start: BeatTime::from_quarters(1).unwrap(),
@@ -568,17 +581,17 @@ fn offline_export_renders_repeated_midi_from_the_prepared_session_graph() {
             loop_end: BeatTime::from_quarters(4).unwrap(),
             looping: true,
             length: BeatTime::from_ratio(13, 2).unwrap(),
-        })
+        }))
         .expect("loop source");
     session
-        .command(Command::AddMidiNote {
+        .command(Command::from(hex_project::MidiCommand::AddMidiNote {
             clip,
             start: BeatTime::from_ratio(5, 2).unwrap(),
             duration: BeatTime::from_ratio(5, 2).unwrap(),
             pitch: 62,
             channel: 0,
             velocity: 110,
-        })
+        }))
         .expect("looped note");
 
     let graph = session.compile().expect("prepared graph");
@@ -632,35 +645,35 @@ fn edits_undo_and_redo_compile_against_the_same_resident_media() {
             .expect("import"),
     );
     let second_track = match session
-        .command(Command::AddTrack {
+        .command(Command::from(hex_project::TrackCommand::AddTrack {
             name: "second".into(),
-        })
+        }))
         .expect("add track")
     {
         Created::Track(id) => id,
         result => panic!("unexpected result: {result:?}"),
     };
     session
-        .command(Command::MoveClip {
+        .command(Command::from(hex_project::ClipCommand::MoveClip {
             clip,
             track: second_track,
             start: 2,
-        })
+        }))
         .expect("move clip");
     session
-        .command(Command::TrimClip {
+        .command(Command::from(hex_project::ClipCommand::TrimClip {
             clip,
             start: 2,
             duration: 6,
             source_offset: 1,
             source_length: 2,
-        })
+        }))
         .expect("trim clip");
     session
-        .command(Command::Gain {
+        .command(Command::from(hex_project::TrackCommand::Gain {
             track: second_track,
             gain: 0.5,
-        })
+        }))
         .expect("change gain");
 
     let playback = session.compile().expect("compile edited session");
@@ -724,10 +737,10 @@ fn deleting_asset_keeps_resident_media_for_undo_and_recompile() {
             .expect("import"),
     );
     session
-        .command(Command::RemoveTrack(track))
+        .command(Command::from(hex_project::TrackCommand::RemoveTrack(track)))
         .expect("remove track");
     session
-        .command(Command::RemoveAsset(asset))
+        .command(Command::from(hex_project::ClipCommand::RemoveAsset(asset)))
         .expect("remove unused asset metadata");
     assert!(session.project().asset(asset).is_none());
     assert_eq!(session.resident_frames(), 1);
@@ -795,37 +808,40 @@ fn rate_budget_and_raw_asset_edits_reject_without_changing_history() {
     let directory = TempDir::new();
     let mut session = Session::new(48_000, 8, 2).expect("new session");
     let track = match session
-        .command(Command::AddTrack {
+        .command(Command::from(hex_project::TrackCommand::AddTrack {
             name: "existing".into(),
-        })
+        }))
         .expect("add track")
     {
         Created::Track(id) => id,
         result => panic!("unexpected result: {result:?}"),
     };
     session
-        .command(Command::Gain { track, gain: 0.5 })
+        .command(Command::from(hex_project::TrackCommand::Gain {
+            track,
+            gain: 0.5,
+        }))
         .expect("change gain");
     assert!(session.undo());
     let before = session.project().clone();
 
     assert!(
         session
-            .command(Command::AddAsset {
+            .command(Command::from(hex_project::ClipCommand::AddAsset {
                 path: "bypass.wav".into(),
                 sample_rate: 48_000,
                 frames: 1,
-            })
+            }))
             .is_err()
     );
     assert!(
         session
-            .command(Command::ImportAudioTrack {
+            .command(Command::from(hex_project::ClipCommand::ImportAudioTrack {
                 name: "bypass".into(),
                 path: "bypass.wav".into(),
                 sample_rate: 48_000,
                 frames: 1,
-            })
+            }))
             .is_err()
     );
     assert!(
@@ -912,14 +928,16 @@ fn converted_import_preserves_source_metadata_and_uses_playback_frames_for_histo
     assert_eq!(render_blocks(&mut renderer, 480, 17), original);
     assert!(
         session
-            .command(Command::ImportPreparedAudioTrack {
-                name: "bypass".into(),
-                path,
-                source_sample_rate: 44_100,
-                source_frames: 441,
-                playback_frames: 480,
-                conversion_version: hex_project::SINC_CONVERSION_V1,
-            })
+            .command(Command::from(
+                hex_project::ClipCommand::ImportPreparedAudioTrack {
+                    name: "bypass".into(),
+                    path,
+                    source_sample_rate: 44_100,
+                    source_frames: 441,
+                    playback_frames: 480,
+                    conversion_version: hex_project::SINC_CONVERSION_V1,
+                }
+            ))
             .is_err()
     );
 }
@@ -928,12 +946,14 @@ fn converted_import_preserves_source_metadata_and_uses_playback_frames_for_histo
 fn ordered_instrument_candidate_prepares_and_roundtrips_history() {
     let mut session = Session::new(48_000, 16, 0).expect("session");
     let (track, _) = match session
-        .command(Command::InsertTrackWithDevice {
-            name: "chain".into(),
-            before_track: None,
-            slot: hex_project::TrackDeviceSlot::Instrument,
-            state: hex_project::default_instrument_state().expect("fixture instrument state"),
-        })
+        .command(Command::from(
+            hex_project::TrackCommand::InsertTrackWithDevice {
+                name: "chain".into(),
+                before_track: None,
+                slot: hex_project::TrackDeviceSlot::Instrument,
+                state: hex_project::default_instrument_state().expect("fixture instrument state"),
+            },
+        ))
         .expect("track")
     {
         Created::Track(track) => (track, ()),
@@ -944,22 +964,22 @@ fn ordered_instrument_candidate_prepares_and_roundtrips_history() {
     )
     .expect("utility default");
     let effect = match session
-        .command(Command::InsertDevice {
+        .command(Command::from(hex_project::DeviceCommand::InsertDevice {
             track,
             before: None,
             state: utility.clone(),
-        })
+        }))
         .expect("first effect")
     {
         Created::Device(id) => id,
         _ => panic!("effect result"),
     };
     let second_effect = match session
-        .command(Command::InsertDevice {
+        .command(Command::from(hex_project::DeviceCommand::InsertDevice {
             track,
             before: None,
             state: utility,
-        })
+        }))
         .expect("second effect")
     {
         Created::Device(id) => id,
@@ -975,7 +995,7 @@ fn ordered_instrument_candidate_prepares_and_roundtrips_history() {
     let before = session.project().snapshot();
     let (_, ordered) = session
         .command_prepared_revision(
-            Command::MoveTrackDevice {
+            Command::from(hex_project::DeviceCommand::MoveTrackDevice {
                 device: session
                     .project()
                     .track(track)
@@ -985,7 +1005,7 @@ fn ordered_instrument_candidate_prepares_and_roundtrips_history() {
                     .id(),
                 track,
                 before: None,
-            },
+            }),
             Some(&prepared),
         )
         .expect("ordered candidate prepares before history commits");
@@ -1034,15 +1054,15 @@ fn musical_repeat_handle_extension_prepares_pcm_history_and_reopens_without_empt
         .unwrap();
     let (_, asset, clip) = imported_ids(created);
     for command in [
-        Command::SetClipFades {
+        Command::from(hex_project::ClipCommand::SetClipFades {
             clip,
             fade_in: 0,
             fade_out: 0,
-        },
-        Command::SetAudioClipMusical {
+        }),
+        Command::from(hex_project::ClipCommand::SetAudioClipMusical {
             clip,
             enabled: true,
-        },
+        }),
     ] {
         (_, previous) = session
             .command_prepared_revision(command, Some(&previous))
@@ -1054,10 +1074,10 @@ fn musical_repeat_handle_extension_prepares_pcm_history_and_reopens_without_empt
         let end = 1_006 * repeats + u64::from(repeats == 8);
         (_, previous) = session
             .command_prepared_revision(
-                Command::ResizeAudioClipView {
+                Command::from(hex_project::ClipCommand::ResizeAudioClipView {
                     clip,
                     operation: Resize::RepeatOuterEnd { project_frame: end },
-                },
+                }),
                 Some(&previous),
             )
             .unwrap();
@@ -1127,11 +1147,11 @@ fn clip_loop_resize_preserves_audio_cycle_through_render_export_reopen_and_histo
             .unwrap(),
     );
     session
-        .command(Command::TrimClipEdge {
+        .command(Command::from(hex_project::ClipCommand::TrimClipEdge {
             clip,
             edge: TrimEdge::Left,
             frame: 2,
-        })
+        }))
         .unwrap();
     let before = session.project().clone();
     let baseline = session.compile().unwrap();
@@ -1139,17 +1159,21 @@ fn clip_loop_resize_preserves_audio_cycle_through_render_export_reopen_and_histo
     renderer.play();
     let original = render_blocks(&mut renderer, 8, 3);
     session
-        .command(Command::ResizeAudioClipView {
-            clip,
-            operation: Resize::RepeatOuterEnd { project_frame: 26 },
-        })
+        .command(Command::from(
+            hex_project::ClipCommand::ResizeAudioClipView {
+                clip,
+                operation: Resize::RepeatOuterEnd { project_frame: 26 },
+            },
+        ))
         .unwrap();
     let repeated = session.project().clone();
     session
-        .command(Command::ResizeAudioClipView {
-            clip,
-            operation: Resize::CycleEnd { project_frame: 6 },
-        })
+        .command(Command::from(
+            hex_project::ClipCommand::ResizeAudioClipView {
+                clip,
+                operation: Resize::CycleEnd { project_frame: 6 },
+            },
+        ))
         .unwrap();
     let resized = session.project().clone();
     let graph = session.compile().unwrap();
@@ -1228,28 +1252,30 @@ fn clip_loop_resize_midi_trimmed_window_reopens_and_exports_the_same_prepared_no
     let directory = TempDir::new();
     let mut session = Session::new(48_000, 16, 0).unwrap();
     let Created::Track(track) = session
-        .command(Command::InsertTrackWithDevice {
-            name: "loop keys".into(),
-            before_track: None,
-            slot: hex_project::TrackDeviceSlot::Instrument,
-            state: hex_project::default_instrument_state().unwrap(),
-        })
+        .command(Command::from(
+            hex_project::TrackCommand::InsertTrackWithDevice {
+                name: "loop keys".into(),
+                before_track: None,
+                slot: hex_project::TrackDeviceSlot::Instrument,
+                state: hex_project::default_instrument_state().unwrap(),
+            },
+        ))
         .unwrap()
     else {
         panic!("track")
     };
     let Created::Clip(clip) = session
-        .command(Command::PlaceMidiClip {
+        .command(Command::from(hex_project::MidiCommand::PlaceMidiClip {
             track,
             start: BeatTime::ZERO,
             length: beat(3),
-        })
+        }))
         .unwrap()
     else {
         panic!("clip")
     };
     session
-        .command(Command::SetMidiClipSource {
+        .command(Command::from(hex_project::MidiCommand::SetMidiClipSource {
             clip,
             source_length: beat(8),
             source_start: beat(1),
@@ -1257,38 +1283,42 @@ fn clip_loop_resize_midi_trimmed_window_reopens_and_exports_the_same_prepared_no
             loop_end: beat(4),
             looping: false,
             length: beat(3),
-        })
+        }))
         .unwrap();
     session
-        .command(Command::AddMidiNote {
+        .command(Command::from(hex_project::MidiCommand::AddMidiNote {
             clip,
             start: BeatTime::from_ratio(5, 2).unwrap(),
             duration: BeatTime::from_ratio(1, 4).unwrap(),
             pitch: 62,
             channel: 0,
             velocity: 100,
-        })
+        }))
         .unwrap();
     session
-        .command(Command::TrimMidiClipEdge {
+        .command(Command::from(hex_project::MidiCommand::TrimMidiClipEdge {
             clip,
             edge: TrimEdge::Left,
             beat: beat(1),
-        })
+        }))
         .unwrap();
     let before = session.project().clone();
     session
-        .command(Command::ResizeMidiClipView {
-            clip,
-            operation: Resize::RepeatOuterEnd { beat: beat(6) },
-        })
+        .command(Command::from(
+            hex_project::MidiCommand::ResizeMidiClipView {
+                clip,
+                operation: Resize::RepeatOuterEnd { beat: beat(6) },
+            },
+        ))
         .unwrap();
     let repeated = session.project().clone();
     session
-        .command(Command::ResizeMidiClipView {
-            clip,
-            operation: Resize::CycleEnd { beat: beat(2) },
-        })
+        .command(Command::from(
+            hex_project::MidiCommand::ResizeMidiClipView {
+                clip,
+                operation: Resize::CycleEnd { beat: beat(2) },
+            },
+        ))
         .unwrap();
     let resized = session.project().clone();
     let c = resized.midi_clip(clip).unwrap();
@@ -1361,18 +1391,26 @@ fn retained_native_sources_survive_session_history_track_removal_and_media_reope
         }])
         .unwrap();
     let Created::NativeSource(source) = session
-        .command(Command::CreateNativeSource {
-            name: "retained".into(),
-            devices: vec![state],
-            instrument_index: 0,
-        })
+        .command(Command::from(
+            hex_project::DeviceCommand::CreateNativeSource {
+                name: "retained".into(),
+                devices: vec![state],
+                instrument_index: 0,
+            },
+        ))
         .unwrap()
     else {
         panic!("source")
     };
-    session.command(Command::RemoveTrack(track)).unwrap();
+    session
+        .command(Command::from(hex_project::TrackCommand::RemoveTrack(track)))
+        .unwrap();
     let retained = session.project().native_source(source).unwrap().clone();
-    assert!(session.command(Command::RemoveAsset(asset)).is_err());
+    assert!(
+        session
+            .command(Command::from(hex_project::ClipCommand::RemoveAsset(asset)))
+            .is_err()
+    );
     let saved = directory.path().join("retained.hex");
     hex_storage::save_new(&saved, session.project()).unwrap();
     let loaded = hex_storage::load(&saved).unwrap();
@@ -1396,10 +1434,12 @@ fn retained_native_sources_survive_session_history_track_removal_and_media_reope
         "unassigned sources must not create implicit playback"
     );
     reopened
-        .command(Command::RenameNativeSource {
-            source,
-            name: "renamed".into(),
-        })
+        .command(Command::from(
+            hex_project::DeviceCommand::RenameNativeSource {
+                source,
+                name: "renamed".into(),
+            },
+        ))
         .unwrap();
     assert!(reopened.undo());
     assert_eq!(reopened.project().native_source(source), Some(&retained));
@@ -1409,7 +1449,9 @@ fn retained_native_sources_survive_session_history_track_removal_and_media_reope
         "renamed"
     );
     reopened
-        .command(Command::RemoveNativeSource(source))
+        .command(Command::from(
+            hex_project::DeviceCommand::RemoveNativeSource(source),
+        ))
         .unwrap();
     assert!(reopened.project().native_source(source).is_none());
     assert!(reopened.undo());
@@ -1427,24 +1469,24 @@ fn retained_native_sources_survive_session_history_track_removal_and_media_reope
 fn bound_synth_preserves_local_prefix_suffix_audio_mix_through_save_reopen_and_unlink() {
     fn add_note(session: &mut Session, track: TrackId) {
         let Created::Clip(clip) = session
-            .command(Command::PlaceMidiClip {
+            .command(Command::from(hex_project::MidiCommand::PlaceMidiClip {
                 track,
                 start: BeatTime::ONE,
                 length: BeatTime::ONE,
-            })
+            }))
             .unwrap()
         else {
             panic!("clip")
         };
         session
-            .command(Command::AddMidiNote {
+            .command(Command::from(hex_project::MidiCommand::AddMidiNote {
                 clip,
                 start: BeatTime::ZERO,
                 duration: BeatTime::ONE,
                 pitch: 69,
                 channel: 0,
                 velocity: 110,
-            })
+            }))
             .unwrap();
     }
     fn render(session: &Session) -> Vec<[f32; 2]> {
@@ -1463,10 +1505,12 @@ fn bound_synth_preserves_local_prefix_suffix_audio_mix_through_save_reopen_and_u
             .unwrap(),
     );
     let Created::Device(instrument) = session
-        .command(Command::InsertInstrument {
-            track,
-            state: hex_project::default_instrument_state().unwrap(),
-        })
+        .command(Command::from(
+            hex_project::DeviceCommand::InsertInstrument {
+                track,
+                state: hex_project::default_instrument_state().unwrap(),
+            },
+        ))
         .unwrap()
     else {
         panic!("instrument")
@@ -1478,29 +1522,36 @@ fn bound_synth_preserves_local_prefix_suffix_audio_mix_through_save_reopen_and_u
     )
     .unwrap();
     session
-        .command(Command::InsertDevice {
+        .command(Command::from(hex_project::DeviceCommand::InsertDevice {
             track,
             before: Some(instrument),
             state: utility.clone().with_input_gain_millidb(-6000).unwrap(),
-        })
+        }))
         .unwrap();
     session
-        .command(Command::InsertDevice {
+        .command(Command::from(hex_project::DeviceCommand::InsertDevice {
             track,
             before: None,
             state: utility.with_input_gain_millidb(3000).unwrap(),
-        })
+        }))
         .unwrap();
-    session.command(Command::Gain { track, gain: 0.7 }).unwrap();
+    session
+        .command(Command::from(hex_project::TrackCommand::Gain {
+            track,
+            gain: 0.7,
+        }))
+        .unwrap();
     add_note(&mut session, track);
     let mut reference = Session::new(48000, 8, 0).unwrap();
     let Created::Track(reference_track) = reference
-        .command(Command::InsertTrackWithDevice {
-            name: "sine oracle".into(),
-            before_track: None,
-            slot: hex_project::TrackDeviceSlot::Instrument,
-            state: hex_project::default_instrument_state().unwrap(),
-        })
+        .command(Command::from(
+            hex_project::TrackCommand::InsertTrackWithDevice {
+                name: "sine oracle".into(),
+                before_track: None,
+                slot: hex_project::TrackDeviceSlot::Instrument,
+                state: hex_project::default_instrument_state().unwrap(),
+            },
+        ))
         .unwrap()
     else {
         panic!("reference track")
@@ -1544,10 +1595,10 @@ fn bound_synth_preserves_local_prefix_suffix_audio_mix_through_save_reopen_and_u
         .unwrap()
         .receiver = None;
     reopened
-        .command(Command::BindTrackSource {
+        .command(Command::from(hex_project::DeviceCommand::BindTrackSource {
             track,
             source: None,
-        })
+        }))
         .unwrap();
     assert_eq!(
         reopened.project().snapshot().native_sources,

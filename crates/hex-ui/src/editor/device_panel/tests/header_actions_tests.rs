@@ -63,11 +63,11 @@ fn rejected_power_toggle_retires_its_pending_display(cx: &mut TestAppContext) {
     )
     .unwrap();
     controller
-        .execute(Command::InsertDevice {
+        .execute(Command::from(hex_project::DeviceCommand::InsertDevice {
             track,
             before: None,
             state,
-        })
+        }))
         .unwrap();
     let device = controller.project().track(track).unwrap().devices()[0].id();
     // This fixture's actual worker starts with an empty project, so the stale

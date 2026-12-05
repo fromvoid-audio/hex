@@ -39,14 +39,14 @@ fn verify_cut(outcome: Outcome) {
     let track = editor.project().tracks()[0].id();
     let asset = editor.project().assets().next().unwrap().id();
     editor
-        .execute(Command::SetLoopRegion {
+        .execute(Command::from(hex_project::TrackCommand::SetLoopRegion {
             start: 6000,
             end: 6300,
             enabled: true,
-        })
+        }))
         .unwrap();
     editor
-        .execute(Command::InsertDevice {
+        .execute(Command::from(hex_project::DeviceCommand::InsertDevice {
             track,
             before: None,
             state: hex_engine::default_native_device_state_for_class(
@@ -54,7 +54,7 @@ fn verify_cut(outcome: Outcome) {
                 hex_engine::DeviceTypeId::from_static("hex.limiter"),
             )
             .unwrap(),
-        })
+        }))
         .unwrap();
     let wav = stream_fixture::Wav::with_samples(frames.try_into().unwrap(), |_| 8192);
     let definition = wav.definition(asset, 11);
@@ -136,9 +136,9 @@ fn verify_cut(outcome: Outcome) {
     control.reclaim();
     let performance = control.status.performance_frame.load(Acquire);
     editor
-        .execute(Command::SetProjectTempo {
+        .execute(Command::from(hex_project::TrackCommand::SetProjectTempo {
             tempo: Tempo::new(60_000_000).unwrap(),
-        })
+        }))
         .unwrap();
     let context = AudioSourceContext {
         editor_revision: 4,

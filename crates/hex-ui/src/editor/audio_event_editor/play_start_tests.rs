@@ -339,12 +339,12 @@ fn audio_saved_start_hover_drag_delayed_ack_history_and_reopen(cx: &mut TestAppC
         let (files, mut visual, editor, clip) = open(cx);
         if scenario == "crop" {
             for command in [
-                Command::SetAudioClipPitch { clip, cents: 123 },
-                Command::TrimClipEdge {
+                Command::from(hex_project::ClipCommand::SetAudioClipPitch { clip, cents: 123 }),
+                Command::from(hex_project::ClipCommand::TrimClipEdge {
                     clip,
                     edge: hex_project::TrimEdge::Left,
                     frame: 12_345,
-                },
+                }),
             ] {
                 editor.update(&mut visual, |v, _| {
                     assert!(v.enqueue(Request::Edit(command)))
@@ -354,17 +354,17 @@ fn audio_saved_start_hover_drag_delayed_ack_history_and_reopen(cx: &mut TestAppC
         }
         if scenario == "frozen" {
             for command in [
-                Command::SetAudioClipMusical {
+                Command::from(hex_project::ClipCommand::SetAudioClipMusical {
                     clip,
                     enabled: true,
-                },
-                Command::SetTempoPoint {
+                }),
+                Command::from(hex_project::TrackCommand::SetTempoPoint {
                     beat: hex_project::BeatTime::from_quarters(2).unwrap(),
                     tempo: hex_project::Tempo::new(180_000_000).unwrap(),
-                },
-                Command::SetProjectTempo {
+                }),
+                Command::from(hex_project::TrackCommand::SetProjectTempo {
                     tempo: hex_project::Tempo::new(90_000_000).unwrap(),
-                },
+                }),
             ] {
                 editor.update(&mut visual, |v, _| {
                     assert!(v.enqueue(Request::Edit(command)))
@@ -729,7 +729,9 @@ fn directed_audio_saved_start_is_explicitly_readonly_until_its_read_contract_is_
 ) {
     let (_files, mut visual, editor, clip) = open(cx);
     editor.update(&mut visual, |v, _| {
-        assert!(v.enqueue(Request::Edit(Command::ReverseClips(vec![clip]))))
+        assert!(v.enqueue(Request::Edit(Command::from(
+            hex_project::ClipCommand::ReverseClips(vec![clip])
+        ))))
     });
     pump(&editor, &mut visual);
     let before = editor.read_with(&visual, |v, _| v.state.as_ref().unwrap().project.snapshot());
@@ -766,13 +768,13 @@ fn directed_audio_saved_start_is_explicitly_readonly_until_its_read_contract_is_
 fn frozen_start_outside_release_retains_a_readable_last_source_frame(cx: &mut TestAppContext) {
     let (_files, mut visual, editor, clip) = open(cx);
     for command in [
-        Command::SetAudioClipMusical {
+        Command::from(hex_project::ClipCommand::SetAudioClipMusical {
             clip,
             enabled: true,
-        },
-        Command::SetProjectTempo {
+        }),
+        Command::from(hex_project::TrackCommand::SetProjectTempo {
             tempo: hex_project::Tempo::new(90_000_000).unwrap(),
-        },
+        }),
     ] {
         editor.update(&mut visual, |v, _| {
             assert!(v.enqueue(Request::Edit(command)))
@@ -834,14 +836,14 @@ fn live_musical_start_keeps_grabbed_marker_visible_through_ack_and_history(
 ) {
     let (_files, mut visual, editor, clip) = open(cx);
     for command in [
-        Command::SetTempoPoint {
+        Command::from(hex_project::TrackCommand::SetTempoPoint {
             beat: hex_project::BeatTime::from_quarters(2).unwrap(),
             tempo: hex_project::Tempo::new(180_000_000).unwrap(),
-        },
-        Command::SetAudioClipMusical {
+        }),
+        Command::from(hex_project::ClipCommand::SetAudioClipMusical {
             clip,
             enabled: true,
-        },
+        }),
     ] {
         editor.update(&mut visual, |v, _| {
             assert!(v.enqueue(Request::Edit(command)))
@@ -911,14 +913,14 @@ fn live_musical_start_keeps_grabbed_marker_visible_through_ack_and_history(
 fn live_musical_outside_start_release_keeps_a_readable_source_quantum(cx: &mut TestAppContext) {
     let (files, mut visual, editor, clip) = open(cx);
     for command in [
-        Command::SetTempoPoint {
+        Command::from(hex_project::TrackCommand::SetTempoPoint {
             beat: hex_project::BeatTime::from_quarters(2).unwrap(),
             tempo: hex_project::Tempo::new(40_000_000).unwrap(),
-        },
-        Command::SetAudioClipMusical {
+        }),
+        Command::from(hex_project::ClipCommand::SetAudioClipMusical {
             clip,
             enabled: true,
-        },
+        }),
     ] {
         editor.update(&mut visual, |v, _| {
             assert!(v.enqueue(Request::Edit(command)))
@@ -1019,24 +1021,23 @@ fn directed_frame_repeat_start_matches_processed_pcm_through_receipt_and_roundtr
         let (files, mut visual, editor, clip) = open(cx);
         if pitch != 0 {
             editor.update(&mut visual, |v, _| {
-                assert!(v.enqueue(Request::Edit(Command::SetAudioClipPitch {
-                    clip,
-                    cents: pitch
-                })))
+                assert!(v.enqueue(Request::Edit(Command::from(
+                    hex_project::ClipCommand::SetAudioClipPitch { clip, cents: pitch }
+                ))))
             });
             pump(&editor, &mut visual);
         }
         let source_pcm = editor.read_with(&visual, |v, _| render_accepted_event(v, clip));
         for command in [
-            Command::ResizeAudioClipView {
+            Command::from(hex_project::ClipCommand::ResizeAudioClipView {
                 clip,
                 operation: AudioViewResizeOperation::CycleRange {
                     start: 12_000,
                     end: 36_000,
                     looping: true,
                 },
-            },
-            Command::ReverseClips(vec![clip]),
+            }),
+            Command::from(hex_project::ClipCommand::ReverseClips(vec![clip])),
         ] {
             editor.update(&mut visual, |v, _| {
                 assert!(v.enqueue(Request::Edit(command)))
@@ -1045,17 +1046,21 @@ fn directed_frame_repeat_start_matches_processed_pcm_through_receipt_and_roundtr
         }
         if trimmed {
             editor.update(&mut visual, |v, _| {
-                assert!(v.enqueue(Request::Edit(Command::TrimClipEdge {
-                    clip,
-                    edge: hex_project::TrimEdge::Left,
-                    frame: 5_000
-                })))
+                assert!(v.enqueue(Request::Edit(Command::from(
+                    hex_project::ClipCommand::TrimClipEdge {
+                        clip,
+                        edge: hex_project::TrimEdge::Left,
+                        frame: 5_000
+                    }
+                ))))
             });
             pump(&editor, &mut visual);
         }
         if !reversed {
             editor.update(&mut visual, |v, _| {
-                assert!(v.enqueue(Request::Edit(Command::ReverseClips(vec![clip]))))
+                assert!(v.enqueue(Request::Edit(Command::from(
+                    hex_project::ClipCommand::ReverseClips(vec![clip])
+                ))))
             });
             pump(&editor, &mut visual);
         }

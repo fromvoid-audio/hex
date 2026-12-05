@@ -64,8 +64,7 @@ fn clip_paint_double_click_hold_previews_then_commits_once(cx: &mut TestAppConte
                 .expect("release edit")
         });
         assert!(
-            matches!(command, Command::PlaceMidiClipWithOverwrite { track: id, start, length }
-            if id == track && start == BeatTime::from_quarters(4).unwrap()
+            matches!((command).as_midi(), Some(hex_project::MidiCommand::PlaceMidiClipWithOverwrite { track: id, start, length }) if id == track && start == BeatTime::from_quarters(4).unwrap()
                 && length == BeatTime::from_quarters(4).unwrap())
         );
         let Created::Clip(clip) = canonical.execute(command).expect("apply") else {
@@ -252,7 +251,7 @@ fn clip_review_header_selects_while_pending_and_when_leaving_rename(cx: &mut Tes
         let mut model = Editor::new(project, 8).unwrap();
         let asset = model.project().clip(clip).unwrap().asset();
         let Created::Clip(other) = model
-            .execute(Command::PlaceClip {
+            .execute(Command::from(hex_project::ClipCommand::PlaceClip {
                 track: target,
                 asset,
                 start: 0,
@@ -260,7 +259,7 @@ fn clip_review_header_selects_while_pending_and_when_leaving_rename(cx: &mut Tes
                 source_offset: 0,
                 source_length: 96_000,
                 looping: false,
-            })
+            }))
             .unwrap()
         else {
             panic!("clip")
@@ -313,11 +312,11 @@ fn clip_review_visible_body_wins_over_occluded_edges(cx: &mut TestAppContext) {
         let mut model = Editor::new(project, 8).unwrap();
         let (edge, visible) = if midi {
             let Created::Clip(visible) = model
-                .execute(Command::PlaceMidiClip {
+                .execute(Command::from(hex_project::MidiCommand::PlaceMidiClip {
                     track,
                     start: BeatTime::from_quarters(2).unwrap(),
                     length: BeatTime::from_quarters(4).unwrap(),
-                })
+                }))
                 .unwrap()
             else {
                 panic!("midi clip")
@@ -326,7 +325,7 @@ fn clip_review_visible_body_wins_over_occluded_edges(cx: &mut TestAppContext) {
         } else {
             let asset = model.project().clip(clip).unwrap().asset();
             let Created::Clip(visible) = model
-                .execute(Command::PlaceClip {
+                .execute(Command::from(hex_project::ClipCommand::PlaceClip {
                     track,
                     asset,
                     start: 48_000,
@@ -334,7 +333,7 @@ fn clip_review_visible_body_wins_over_occluded_edges(cx: &mut TestAppContext) {
                     source_offset: 0,
                     source_length: 96_000,
                     looping: false,
-                })
+                }))
                 .unwrap()
             else {
                 panic!("audio clip")

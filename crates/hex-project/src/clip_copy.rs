@@ -66,20 +66,20 @@ mod tests {
     fn audio_fixture() -> (Editor, TrackId, TrackId, ClipId) {
         let mut editor = Editor::new(Project::new(48_000).expect("project"), 8).expect("editor");
         let Created::Imported { track, clip, .. } = editor
-            .execute(Command::ImportAudioTrack {
+            .execute(Command::from(crate::ClipCommand::ImportAudioTrack {
                 name: "source".into(),
                 path: "missing.wav".into(),
                 sample_rate: 48_000,
                 frames: 96_000,
-            })
+            }))
             .expect("audio")
         else {
             panic!("import result")
         };
         let Created::Track(target) = editor
-            .execute(Command::AddTrack {
+            .execute(Command::from(crate::TrackCommand::AddTrack {
                 name: "target".into(),
-            })
+            }))
             .expect("target")
         else {
             panic!("track result")
@@ -91,28 +91,31 @@ mod tests {
     fn audio_copy_uses_fresh_id_and_preserves_source_metadata() {
         let (mut editor, source, target, clip) = audio_fixture();
         editor
-            .execute(Command::SetClipLooping {
+            .execute(Command::from(crate::ClipCommand::SetClipLooping {
                 clip,
                 looping: true,
-            })
+            }))
             .expect("looping");
         editor
-            .execute(Command::SetClipFades {
+            .execute(Command::from(crate::ClipCommand::SetClipFades {
                 clip,
                 fade_in: 120,
                 fade_out: 240,
-            })
+            }))
             .expect("fade");
         editor
-            .execute(Command::SetClipSourcePhase { clip, phase: 16 })
+            .execute(Command::from(crate::ClipCommand::SetClipSourcePhase {
+                clip,
+                phase: 16,
+            }))
             .expect("phase");
         let original = editor.project().clip(clip).expect("original").clone();
         let Created::Clip(copy) = editor
-            .execute(Command::CopyClipTo {
+            .execute(Command::from(crate::ClipCommand::CopyClipTo {
                 clip,
                 track: target,
                 start: 120_000,
-            })
+            }))
             .expect("copy")
         else {
             panic!("copy result")
@@ -135,7 +138,7 @@ mod tests {
         let (mut editor, source, target, clip) = audio_fixture();
         let asset = editor.project().clip(clip).expect("source").asset();
         let Created::Clip(victim) = editor
-            .execute(Command::PlaceClip {
+            .execute(Command::from(crate::ClipCommand::PlaceClip {
                 track: target,
                 asset,
                 start: 120_000,
@@ -143,17 +146,17 @@ mod tests {
                 source_offset: 0,
                 source_length: 96_000,
                 looping: false,
-            })
+            }))
             .expect("destination victim")
         else {
             panic!("clip result")
         };
         let Created::Clip(copy) = editor
-            .execute(Command::CopyClipTo {
+            .execute(Command::from(crate::ClipCommand::CopyClipTo {
                 clip,
                 track: target,
                 start: 144_000,
-            })
+            }))
             .expect("copy")
         else {
             panic!("copy result")
@@ -179,13 +182,13 @@ mod tests {
         let (mut editor, source, _, clip) = audio_fixture();
         let before = editor.project().tracks().len();
         let result = editor
-            .execute(Command::CopyClipToNewTrack {
+            .execute(Command::from(crate::ClipCommand::CopyClipToNewTrack {
                 initial_gain: None,
                 clip,
                 name: "track 3".into(),
                 before_track: None,
                 start: 144_000,
-            })
+            }))
             .expect("copy to new track");
         let Created::Track(created_track) = result else {
             panic!("track result")
@@ -210,21 +213,21 @@ mod tests {
             let before = editor.project().clone();
             let command = |gain| {
                 if copy {
-                    Command::CopyClipToNewTrack {
+                    Command::from(crate::ClipCommand::CopyClipToNewTrack {
                         clip,
                         name: "new".into(),
                         before_track: Some(anchor),
                         start: 144_000,
                         initial_gain: Some(gain),
-                    }
+                    })
                 } else {
-                    Command::MoveClipToNewTrack {
+                    Command::from(crate::ClipCommand::MoveClipToNewTrack {
                         clip,
                         name: "new".into(),
                         before_track: Some(anchor),
                         start: 144_000,
                         initial_gain: Some(gain),
-                    }
+                    })
                 }
             };
             for invalid in [f32::NAN, f32::INFINITY, -0.1, 2.1] {
@@ -260,33 +263,33 @@ mod tests {
     fn midi_copy_allocates_fresh_clip_and_note_ids_and_keeps_loop_metadata() {
         let mut editor = Editor::new(Project::new(48_000).expect("project"), 8).expect("editor");
         let Created::Track(source_track) = editor
-            .execute(Command::AddTrack {
+            .execute(Command::from(crate::TrackCommand::AddTrack {
                 name: "source".into(),
-            })
+            }))
             .expect("track")
         else {
             panic!("track result")
         };
         let Created::Track(target) = editor
-            .execute(Command::AddTrack {
+            .execute(Command::from(crate::TrackCommand::AddTrack {
                 name: "target".into(),
-            })
+            }))
             .expect("track")
         else {
             panic!("track result")
         };
         let Created::Clip(clip) = editor
-            .execute(Command::PlaceMidiClip {
+            .execute(Command::from(crate::MidiCommand::PlaceMidiClip {
                 track: source_track,
                 start: BeatTime::ONE,
                 length: BeatTime::from_quarters(4).expect("length"),
-            })
+            }))
             .expect("midi clip")
         else {
             panic!("clip result")
         };
         editor
-            .execute(Command::SetMidiClipSource {
+            .execute(Command::from(crate::MidiCommand::SetMidiClipSource {
                 clip,
                 source_length: BeatTime::from_quarters(8).expect("source length"),
                 source_start: BeatTime::from_quarters(1).expect("source start"),
@@ -294,27 +297,27 @@ mod tests {
                 loop_end: BeatTime::from_quarters(6).expect("loop end"),
                 looping: true,
                 length: BeatTime::from_quarters(4).expect("clip length"),
-            })
+            }))
             .expect("loop source");
         let Created::Note(note) = editor
-            .execute(Command::AddMidiNote {
+            .execute(Command::from(crate::MidiCommand::AddMidiNote {
                 clip,
                 start: BeatTime::ZERO,
                 duration: BeatTime::ONE,
                 pitch: 60,
                 channel: 0,
                 velocity: 100,
-            })
+            }))
             .expect("note")
         else {
             panic!("note result")
         };
         let Created::Clip(copy) = editor
-            .execute(Command::CopyMidiClipTo {
+            .execute(Command::from(crate::MidiCommand::CopyMidiClipTo {
                 clip,
                 track: target,
                 start: BeatTime::from_quarters(8).expect("start"),
-            })
+            }))
             .expect("copy")
         else {
             panic!("copy result")

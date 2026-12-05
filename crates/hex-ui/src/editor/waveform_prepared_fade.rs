@@ -468,12 +468,12 @@ mod tests {
     fn prepared_group_preserves_sparse_silence_and_refuses_its_baked_legacy_fade() {
         let mut editor = Editor::new(Project::new(48_000).unwrap(), 8).unwrap();
         let Created::Imported { clip, asset, .. } = editor
-            .execute(Command::ImportAudioTrack {
+            .execute(Command::from(hex_project::ClipCommand::ImportAudioTrack {
                 name: "sparse".into(),
                 path: "sparse.wav".into(),
                 sample_rate: 48_000,
                 frames: 24,
-            })
+            }))
             .unwrap()
         else {
             panic!("import source");
@@ -486,15 +486,18 @@ mod tests {
             },
         ] {
             editor
-                .execute(Command::EditAudioEvents { clip, operation })
+                .execute(Command::from(hex_project::ClipCommand::EditAudioEvents {
+                    clip,
+                    operation,
+                }))
                 .unwrap();
         }
         editor
-            .execute(Command::TrimClipEdge {
+            .execute(Command::from(hex_project::ClipCommand::TrimClipEdge {
                 clip,
                 edge: hex_project::TrimEdge::Right,
                 frame: 16_392,
-            })
+            }))
             .unwrap();
         let audio = Audio::new(48_000, vec![[2.0, -2.0]; 24]).unwrap();
         let media = BTreeMap::from([(asset, audio)]);
@@ -532,11 +535,11 @@ mod tests {
         )
         .unwrap();
         editor
-            .execute(Command::SetClipFades {
+            .execute(Command::from(hex_project::ClipCommand::SetClipFades {
                 clip,
                 fade_in: 3,
                 fade_out: 0,
-            })
+            }))
             .unwrap();
         let project = editor.project();
         let baked = prepare(project);
@@ -551,7 +554,9 @@ mod tests {
             .is_none()
         );
         editor
-            .execute(Command::SetClipFadeEnvelope { clip, fade: held })
+            .execute(Command::from(
+                hex_project::ClipCommand::SetClipFadeEnvelope { clip, fade: held },
+            ))
             .unwrap();
         let project = editor.project();
         let prepared = prepare(project);
@@ -590,12 +595,12 @@ mod tests {
     fn prepared_exact_classifies_baked_fade_crop_repeat_and_rejects_unavailable_or_incompatible() {
         let mut editor = Editor::new(Project::new(48_000).unwrap(), 4).unwrap();
         let Created::Imported { clip, .. } = editor
-            .execute(Command::ImportAudioTrack {
+            .execute(Command::from(hex_project::ClipCommand::ImportAudioTrack {
                 name: "prepared".into(),
                 path: "prepared.wav".into(),
                 sample_rate: 48_000,
                 frames: 8,
-            })
+            }))
             .unwrap()
         else {
             panic!("import")

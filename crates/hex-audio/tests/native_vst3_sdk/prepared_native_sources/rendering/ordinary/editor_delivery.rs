@@ -63,10 +63,10 @@ fn verify_editor_delivery(reading: bool) {
     let device = f.editor.project().main_devices()[0].id();
     for before in [Some(device), None] {
         f.editor
-            .execute(Command::InsertMainDevice {
+            .execute(Command::from(hex_project::DeviceCommand::InsertMainDevice {
                 before,
                 state: dry.clone(),
-            })
+            }))
             .unwrap();
     }
     let playback = compile(&f, true);
@@ -373,7 +373,7 @@ fn paired_editor_values_and_independent_restores_are_confirmed_only_at_main() {
     let ids: &[u32] = if instrument { &[0, 11, 23] } else { &[0, 11] };
     for &id in ids {
         f.editor
-            .execute(Command::ReplaceDeviceAutomationTarget {
+            .execute(Command::from(hex_project::AutomationCommand::ReplaceDeviceAutomationTarget {
                 device,
                 target: hex_project::DeviceAutomationTarget::Vst3 { parameter: id },
                 // Raw 11 has no authored lane. Its prepared canonical
@@ -390,7 +390,7 @@ fn paired_editor_values_and_independent_restores_are_confirmed_only_at_main() {
                         outgoing: hex_project::AutomationInterpolation::Step,
                     })
                     .collect(),
-            })
+            }))
             .unwrap();
     }
     let overdrive = &hex_devices::overdrive::OVERDRIVE_DEFINITION;
@@ -403,10 +403,10 @@ fn paired_editor_values_and_independent_restores_are_confirmed_only_at_main() {
         .unwrap();
     for before in [(!instrument).then_some(device), None] {
         f.editor
-            .execute(Command::InsertMainDevice {
+            .execute(Command::from(hex_project::DeviceCommand::InsertMainDevice {
                 before,
                 state: dry.clone(),
-            })
+            }))
             .unwrap();
     }
     let playback = compile(&f, true);

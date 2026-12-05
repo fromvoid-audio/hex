@@ -6,9 +6,9 @@ fn arrangement_scroll_rebuilds_drag_lane_eligibility_from_painted_rows(cx: &mut 
         Editor::new(Project::new(48_000).expect("project"), 32).expect("editor model");
     for index in 0..24 {
         project_editor
-            .execute(Command::AddTrack {
+            .execute(Command::from(hex_project::TrackCommand::AddTrack {
                 name: format!("track {index}"),
-            })
+            }))
             .expect("add track");
     }
     let first_track = project_editor.project().tracks()[0].id();
@@ -329,12 +329,12 @@ fn rendered_move_released_after_first_drag_motion_commits(cx: &mut TestAppContex
         });
         if midi {
             for command in [
-                Command::RemoveClip(audio),
-                Command::PlaceMidiClip {
+                Command::from(hex_project::ClipCommand::RemoveClip(audio)),
+                Command::from(hex_project::MidiCommand::PlaceMidiClip {
                     track,
                     start: BeatTime::ZERO,
                     length: BeatTime::from_quarters(4).unwrap(),
-                },
+                }),
             ] {
                 editor.update(&mut visual, |v, _| {
                     assert!(v.enqueue(Request::Edit(command)))

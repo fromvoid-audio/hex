@@ -72,24 +72,24 @@ mod tests {
         // Obtain an authentic packed layout through its public preparation owner.
         let mut editor = Editor::new(Project::new(44_100).unwrap(), 4).unwrap();
         let Created::Imported { clip, asset, .. } = editor
-            .execute(Command::ImportAudioTrack {
+            .execute(Command::from(hex_project::ClipCommand::ImportAudioTrack {
                 name: "source".into(),
                 path: "source.wav".into(),
                 sample_rate: 44_100,
                 frames: 4,
-            })
+            }))
             .unwrap()
         else {
             panic!("import")
         };
         editor
-            .execute(Command::EditAudioEvents {
+            .execute(Command::from(hex_project::ClipCommand::EditAudioEvents {
                 clip,
                 operation: AudioEventEdit::Place {
                     event: 1,
                     start: 1_000_000,
                 },
-            })
+            }))
             .unwrap();
         let prepared = PreparedRevision::prepare_with_audio_transforms(
             editor.project(),

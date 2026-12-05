@@ -6,18 +6,21 @@ use hex_project::{
 fn fixture(mode: AudioViewMode) -> (Project, hex_project::ClipId) {
     let mut e = Editor::new(Project::new(48_000).unwrap(), 8).unwrap();
     let Created::Imported { clip, .. } = e
-        .execute(Command::ImportAudioTrack {
+        .execute(Command::from(hex_project::ClipCommand::ImportAudioTrack {
             name: "processed crop".into(),
             path: "retained.wav".into(),
             sample_rate: 48_000,
             frames: 480_000,
-        })
+        }))
         .unwrap()
     else {
         panic!("import")
     };
-    e.execute(Command::SetAudioClipPitch { clip, cents: 137 })
-        .unwrap();
+    e.execute(Command::from(hex_project::ClipCommand::SetAudioClipPitch {
+        clip,
+        cents: 137,
+    }))
+    .unwrap();
     let mut s = e.project().snapshot();
     let c = &mut s.tracks[0].audio_clips_mut().unwrap()[0];
     let edit = c.edit.as_mut().unwrap();
@@ -41,10 +44,12 @@ fn current_format_audio_placement_roundtrips_once_and_repeat_without_saved_origi
             if musical {
                 let mut editor = Editor::new(project, 8).unwrap();
                 editor
-                    .execute(Command::SetAudioClipMusical {
-                        clip,
-                        enabled: true,
-                    })
+                    .execute(Command::from(
+                        hex_project::ClipCommand::SetAudioClipMusical {
+                            clip,
+                            enabled: true,
+                        },
+                    ))
                     .unwrap();
                 project = editor.project().clone();
             }
@@ -148,10 +153,12 @@ fn exhausted_once_consumed_cursor_and_signed_boundary_roundtrip_exactly() {
             .cycle_phase = 60_000;
         let mut e = Editor::new(Project::from_snapshot(s).unwrap(), 8).unwrap();
         if musical {
-            e.execute(Command::SetAudioClipMusical {
-                clip,
-                enabled: true,
-            })
+            e.execute(Command::from(
+                hex_project::ClipCommand::SetAudioClipMusical {
+                    clip,
+                    enabled: true,
+                },
+            ))
             .unwrap();
         }
         let bytes = hex_storage::encode(e.project()).unwrap();
@@ -171,14 +178,14 @@ fn current32_placement_keeps_required_tuning_manifest_and_refuses_old31() {
     use hex_tuning::{Audition, ProjectTuning, Scale, Waveform};
     let (project, _) = fixture(AudioViewMode::Once);
     let mut e = Editor::new(project, 8).unwrap();
-    e.execute(Command::SetTuning(
+    e.execute(Command::from(hex_project::TrackCommand::SetTuning(
         ProjectTuning::new(
             true,
             Scale::new(7, *Scale::default().cents(), 57, 432.0, 3, 1300.0).unwrap(),
             Audition::new(Waveform::Saw, 0.7, 15.0, 550.0).unwrap(),
         )
         .unwrap(),
-    ))
+    )))
     .unwrap();
     let bytes = hex_storage::encode(e.project()).unwrap();
     let original: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
@@ -227,10 +234,12 @@ fn once_consumed_cursor_and_selected_root_offset_convert_below_single_signed_ran
         .cycle_phase = phase;
     let mut model = Editor::new(Project::from_snapshot(snapshot).unwrap(), 8).unwrap();
     model
-        .execute(Command::SetAudioClipMusical {
-            clip,
-            enabled: true,
-        })
+        .execute(Command::from(
+            hex_project::ClipCommand::SetAudioClipMusical {
+                clip,
+                enabled: true,
+            },
+        ))
         .unwrap();
     let edit = model.project().clip(clip).unwrap().audio_edit().unwrap();
     let projection = edit.domain.fade_projection.as_ref().unwrap();
@@ -258,10 +267,12 @@ fn projection_codec_matches_signed_model_endpoints_and_refuses_malformed_origins
     let (project, clip) = fixture(AudioViewMode::Once);
     let mut editor = Editor::new(project, 8).unwrap();
     editor
-        .execute(Command::SetAudioClipMusical {
-            clip,
-            enabled: true,
-        })
+        .execute(Command::from(
+            hex_project::ClipCommand::SetAudioClipMusical {
+                clip,
+                enabled: true,
+            },
+        ))
         .unwrap();
     let minimum = -2 * i128::from(u64::MAX);
     let maximum = i128::from(u64::MAX);
@@ -309,16 +320,18 @@ fn phased_musical_fade_preserves_authored_age_across_tempo_and_current_codec() {
         let (project, clip) = fixture(mode);
         let mut editor = Editor::new(project, 16).unwrap();
         editor
-            .execute(Command::SetAudioClipMusical {
-                clip,
-                enabled: true,
-            })
+            .execute(Command::from(
+                hex_project::ClipCommand::SetAudioClipMusical {
+                    clip,
+                    enabled: true,
+                },
+            ))
             .unwrap();
         editor
-            .execute(Command::SetTempoPoint {
+            .execute(Command::from(hex_project::TrackCommand::SetTempoPoint {
                 beat: BeatTime::from_raw(Q / 4),
                 tempo: Tempo::new(60_000_000).unwrap(),
-            })
+            }))
             .unwrap();
         let authored = editor.project().tempo_map().clone();
         let fade = ClipFade::new(
@@ -329,15 +342,17 @@ fn phased_musical_fade_preserves_authored_age_across_tempo_and_current_codec() {
         )
         .unwrap();
         editor
-            .execute(Command::SetClipFadeEnvelope { clip, fade })
+            .execute(Command::from(
+                hex_project::ClipCommand::SetClipFadeEnvelope { clip, fade },
+            ))
             .unwrap();
         for changed in [false, true] {
             if changed {
                 editor
-                    .execute(Command::SetTempoPoint {
+                    .execute(Command::from(hex_project::TrackCommand::SetTempoPoint {
                         beat: BeatTime::from_raw(Q / 8),
                         tempo: Tempo::new(90_000_000).unwrap(),
-                    })
+                    }))
                     .unwrap();
             }
             let bytes = hex_storage::encode(editor.project()).unwrap();

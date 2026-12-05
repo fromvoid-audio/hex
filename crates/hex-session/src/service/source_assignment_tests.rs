@@ -45,9 +45,9 @@ fn captured_native_source_creation_is_unassigned_and_reversible() {
     next_event(&service);
     let added = run(
         &service,
-        Request::Edit(Command::AddMidiTrack {
+        Request::Edit(Command::from(hex_project::MidiCommand::AddMidiTrack {
             name: "track".into(),
-        }),
+        })),
     );
     let Created::Track(track) = added.created.unwrap() else {
         panic!("track")
@@ -216,12 +216,14 @@ fn captured_source_rename_and_delete_preserve_identity_and_history() {
     next_event(&service);
     let bound = run(
         &service,
-        Request::Edit(Command::InsertTrackWithDevice {
-            name: "receiver".into(),
-            before_track: None,
-            slot: TrackDeviceSlot::Instrument,
-            state: hex_project::default_instrument_state().unwrap(),
-        }),
+        Request::Edit(Command::from(
+            hex_project::TrackCommand::InsertTrackWithDevice {
+                name: "receiver".into(),
+                before_track: None,
+                slot: TrackDeviceSlot::Instrument,
+                state: hex_project::default_instrument_state().unwrap(),
+            },
+        )),
     );
     let Created::Track(track) = bound.created.unwrap() else {
         panic!("track")
@@ -235,11 +237,13 @@ fn captured_source_rename_and_delete_preserve_identity_and_history() {
         .unwrap();
     let created = run(
         &service,
-        Request::Edit(Command::CreateNativeSource {
-            name: "unused".into(),
-            devices: vec![hex_project::default_instrument_state().unwrap()],
-            instrument_index: 0,
-        }),
+        Request::Edit(Command::from(
+            hex_project::DeviceCommand::CreateNativeSource {
+                name: "unused".into(),
+                devices: vec![hex_project::default_instrument_state().unwrap()],
+                instrument_index: 0,
+            },
+        )),
     );
     let Created::NativeSource(source) = created.created.unwrap() else {
         panic!("source")
@@ -347,12 +351,14 @@ fn captured_receiver_choice_refuses_stale_and_preserves_history() {
     next_event(&service);
     let first = run(
         &service,
-        Request::Edit(Command::InsertTrackWithDevice {
-            name: "receiver".into(),
-            before_track: None,
-            slot: TrackDeviceSlot::Instrument,
-            state: hex_project::default_instrument_state().unwrap(),
-        }),
+        Request::Edit(Command::from(
+            hex_project::TrackCommand::InsertTrackWithDevice {
+                name: "receiver".into(),
+                before_track: None,
+                slot: TrackDeviceSlot::Instrument,
+                state: hex_project::default_instrument_state().unwrap(),
+            },
+        )),
     );
     let Created::Track(receiver) = first.created.unwrap() else {
         panic!("receiver")
@@ -366,19 +372,19 @@ fn captured_receiver_choice_refuses_stale_and_preserves_history() {
         .unwrap();
     let added = run(
         &service,
-        Request::Edit(Command::AddMidiTrack {
+        Request::Edit(Command::from(hex_project::MidiCommand::AddMidiTrack {
             name: "contributor".into(),
-        }),
+        })),
     );
     let Created::Track(contributor) = added.created.unwrap() else {
         panic!("contributor")
     };
     let assigned = run(
         &service,
-        Request::Edit(Command::BindTrackSource {
+        Request::Edit(Command::from(hex_project::DeviceCommand::BindTrackSource {
             track: contributor,
             source: Some(source),
-        }),
+        })),
     );
     let revision = assigned.state.revision;
     assert!(
@@ -412,9 +418,9 @@ fn captured_receiver_choice_refuses_stale_and_preserves_history() {
 
     let unlinked = run(
         &service,
-        Request::Edit(Command::AddMidiTrack {
+        Request::Edit(Command::from(hex_project::MidiCommand::AddMidiTrack {
             name: "unlinked".into(),
-        }),
+        })),
     );
     let Created::Track(unlinked_track) = unlinked.created.unwrap() else {
         panic!("track")
@@ -433,7 +439,9 @@ fn captured_receiver_choice_refuses_stale_and_preserves_history() {
     );
     let removed = run(
         &service,
-        Request::Edit(Command::RemoveTrack(unlinked_track)),
+        Request::Edit(Command::from(hex_project::TrackCommand::RemoveTrack(
+            unlinked_track,
+        ))),
     );
     refused(
         &service,
@@ -449,18 +457,22 @@ fn captured_receiver_choice_refuses_stale_and_preserves_history() {
     );
     let temporary = run(
         &service,
-        Request::Edit(Command::CreateNativeSource {
-            name: "temporary".into(),
-            devices: vec![hex_project::default_instrument_state().unwrap()],
-            instrument_index: 0,
-        }),
+        Request::Edit(Command::from(
+            hex_project::DeviceCommand::CreateNativeSource {
+                name: "temporary".into(),
+                devices: vec![hex_project::default_instrument_state().unwrap()],
+                instrument_index: 0,
+            },
+        )),
     );
     let Created::NativeSource(missing) = temporary.created.unwrap() else {
         panic!("source")
     };
     let removed = run(
         &service,
-        Request::Edit(Command::RemoveNativeSource(missing)),
+        Request::Edit(Command::from(
+            hex_project::DeviceCommand::RemoveNativeSource(missing),
+        )),
     );
     refused(
         &service,
@@ -536,12 +548,14 @@ fn captured_rebinding_preserves_shared_receiver_and_history() {
     next_event(&service);
     let first = run(
         &service,
-        Request::Edit(Command::InsertTrackWithDevice {
-            name: "receiver".into(),
-            before_track: None,
-            slot: TrackDeviceSlot::Instrument,
-            state: hex_project::default_instrument_state().unwrap(),
-        }),
+        Request::Edit(Command::from(
+            hex_project::TrackCommand::InsertTrackWithDevice {
+                name: "receiver".into(),
+                before_track: None,
+                slot: TrackDeviceSlot::Instrument,
+                state: hex_project::default_instrument_state().unwrap(),
+            },
+        )),
     );
     let Created::Track(receiver) = first.created.unwrap() else {
         panic!("receiver")
@@ -555,34 +569,36 @@ fn captured_rebinding_preserves_shared_receiver_and_history() {
         .unwrap();
     let second = run(
         &service,
-        Request::Edit(Command::CreateNativeSource {
-            name: "other".into(),
-            devices: vec![hex_project::default_instrument_state().unwrap()],
-            instrument_index: 0,
-        }),
+        Request::Edit(Command::from(
+            hex_project::DeviceCommand::CreateNativeSource {
+                name: "other".into(),
+                devices: vec![hex_project::default_instrument_state().unwrap()],
+                instrument_index: 0,
+            },
+        )),
     );
     let Created::NativeSource(new) = second.created.unwrap() else {
         panic!("source")
     };
     let added = run(
         &service,
-        Request::Edit(Command::AddMidiTrack {
+        Request::Edit(Command::from(hex_project::MidiCommand::AddMidiTrack {
             name: "contributor".into(),
-        }),
+        })),
     );
     let Created::Track(contributor) = added.created.unwrap() else {
         panic!("contributor")
     };
     let local = run(
         &service,
-        Request::Edit(Command::InsertDevice {
+        Request::Edit(Command::from(hex_project::DeviceCommand::InsertDevice {
             track: contributor,
             before: None,
             state: hex_engine::default_native_device_state(
                 hex_lattice_contract::DeviceTypeId::from_static("hex.utility"),
             )
             .unwrap(),
-        }),
+        })),
     );
     let local_devices = local
         .state
@@ -710,10 +726,12 @@ fn captured_rebinding_preserves_shared_receiver_and_history() {
     // leave without silencing the contributor that now owns the output.
     let chosen = run(
         &service,
-        Request::Edit(Command::SetNativeSourceReceiver {
-            source: old,
-            track: Some(contributor),
-        }),
+        Request::Edit(Command::from(
+            hex_project::DeviceCommand::SetNativeSourceReceiver {
+                source: old,
+                track: Some(contributor),
+            },
+        )),
     );
     let moved = run(
         &service,
@@ -735,14 +753,19 @@ fn captured_rebinding_preserves_shared_receiver_and_history() {
 
     let temp = run(
         &service,
-        Request::Edit(Command::AddMidiTrack {
+        Request::Edit(Command::from(hex_project::MidiCommand::AddMidiTrack {
             name: "deleted".into(),
-        }),
+        })),
     );
     let Created::Track(deleted) = temp.created.unwrap() else {
         panic!("deleted track")
     };
-    let removed = run(&service, Request::Edit(Command::RemoveTrack(deleted)));
+    let removed = run(
+        &service,
+        Request::Edit(Command::from(hex_project::TrackCommand::RemoveTrack(
+            deleted,
+        ))),
+    );
     refused(
         &service,
         &removed,
@@ -751,18 +774,22 @@ fn captured_rebinding_preserves_shared_receiver_and_history() {
     );
     let temp = run(
         &service,
-        Request::Edit(Command::CreateNativeSource {
-            name: "deleted".into(),
-            devices: vec![hex_project::default_instrument_state().unwrap()],
-            instrument_index: 0,
-        }),
+        Request::Edit(Command::from(
+            hex_project::DeviceCommand::CreateNativeSource {
+                name: "deleted".into(),
+                devices: vec![hex_project::default_instrument_state().unwrap()],
+                instrument_index: 0,
+            },
+        )),
     );
     let Created::NativeSource(deleted_source) = temp.created.unwrap() else {
         panic!("deleted source")
     };
     let removed = run(
         &service,
-        Request::Edit(Command::RemoveNativeSource(deleted_source)),
+        Request::Edit(Command::from(
+            hex_project::DeviceCommand::RemoveNativeSource(deleted_source),
+        )),
     );
     refused(
         &service,
@@ -904,12 +931,14 @@ fn captured_unassigned_source_binding_refuses_stale_and_preserves_history() {
     next_event(&service);
     let receiver_event = run(
         &service,
-        Request::Edit(Command::InsertTrackWithDevice {
-            name: "receiver".into(),
-            before_track: None,
-            slot: TrackDeviceSlot::Instrument,
-            state: hex_project::default_instrument_state().unwrap(),
-        }),
+        Request::Edit(Command::from(
+            hex_project::TrackCommand::InsertTrackWithDevice {
+                name: "receiver".into(),
+                before_track: None,
+                slot: TrackDeviceSlot::Instrument,
+                state: hex_project::default_instrument_state().unwrap(),
+            },
+        )),
     );
     let Created::Track(receiver) = receiver_event.created.unwrap() else {
         panic!("receiver")
@@ -923,9 +952,9 @@ fn captured_unassigned_source_binding_refuses_stale_and_preserves_history() {
         .unwrap();
     let target_event = run(
         &service,
-        Request::Edit(Command::AddMidiTrack {
+        Request::Edit(Command::from(hex_project::MidiCommand::AddMidiTrack {
             name: "target".into(),
-        }),
+        })),
     );
     let Created::Track(target) = target_event.created.unwrap() else {
         panic!("target")
@@ -934,10 +963,10 @@ fn captured_unassigned_source_binding_refuses_stale_and_preserves_history() {
     assert!(!assign(captured_revision, 0, target, source).finalizes_parameter_gesture());
     let renamed = run(
         &service,
-        Request::Edit(Command::RenameTrack {
+        Request::Edit(Command::from(hex_project::TrackCommand::RenameTrack {
             track: target,
             name: "renamed".into(),
-        }),
+        })),
     );
     refused(
         &service,
@@ -960,14 +989,19 @@ fn captured_unassigned_source_binding_refuses_stale_and_preserves_history() {
 
     let temporary = run(
         &service,
-        Request::Edit(Command::AddMidiTrack {
+        Request::Edit(Command::from(hex_project::MidiCommand::AddMidiTrack {
             name: "temporary".into(),
-        }),
+        })),
     );
     let Created::Track(deleted_track) = temporary.created.unwrap() else {
         panic!("temporary")
     };
-    let removed = run(&service, Request::Edit(Command::RemoveTrack(deleted_track)));
+    let removed = run(
+        &service,
+        Request::Edit(Command::from(hex_project::TrackCommand::RemoveTrack(
+            deleted_track,
+        ))),
+    );
     refused(
         &service,
         &removed,
@@ -976,18 +1010,22 @@ fn captured_unassigned_source_binding_refuses_stale_and_preserves_history() {
     );
     let temporary_source = run(
         &service,
-        Request::Edit(Command::CreateNativeSource {
-            name: "temporary".into(),
-            devices: vec![hex_project::default_instrument_state().unwrap()],
-            instrument_index: 0,
-        }),
+        Request::Edit(Command::from(
+            hex_project::DeviceCommand::CreateNativeSource {
+                name: "temporary".into(),
+                devices: vec![hex_project::default_instrument_state().unwrap()],
+                instrument_index: 0,
+            },
+        )),
     );
     let Created::NativeSource(deleted_source) = temporary_source.created.unwrap() else {
         panic!("temporary source")
     };
     let before = run(
         &service,
-        Request::Edit(Command::RemoveNativeSource(deleted_source)),
+        Request::Edit(Command::from(
+            hex_project::DeviceCommand::RemoveNativeSource(deleted_source),
+        )),
     );
     refused(
         &service,
@@ -1048,20 +1086,22 @@ fn captured_unassigned_source_binding_refuses_stale_and_preserves_history() {
     // receiver through the existing project command, not a second UI model.
     let unused = run(
         &service,
-        Request::Edit(Command::CreateNativeSource {
-            name: "unused".into(),
-            devices: vec![hex_project::default_instrument_state().unwrap()],
-            instrument_index: 0,
-        }),
+        Request::Edit(Command::from(
+            hex_project::DeviceCommand::CreateNativeSource {
+                name: "unused".into(),
+                devices: vec![hex_project::default_instrument_state().unwrap()],
+                instrument_index: 0,
+            },
+        )),
     );
     let Created::NativeSource(unused_source) = unused.created.unwrap() else {
         panic!("unused source")
     };
     let new_track = run(
         &service,
-        Request::Edit(Command::AddMidiTrack {
+        Request::Edit(Command::from(hex_project::MidiCommand::AddMidiTrack {
             name: "first".into(),
-        }),
+        })),
     );
     let Created::Track(first) = new_track.created.unwrap() else {
         panic!("first")
@@ -1099,12 +1139,14 @@ fn first_source_utility_requires_current_shared_owner_and_preserves_history() {
     next_event(&service);
     let added = run(
         &service,
-        Request::Edit(Command::InsertTrackWithDevice {
-            name: "receiver".into(),
-            before_track: None,
-            slot: TrackDeviceSlot::Instrument,
-            state: hex_project::default_instrument_state().unwrap(),
-        }),
+        Request::Edit(Command::from(
+            hex_project::TrackCommand::InsertTrackWithDevice {
+                name: "receiver".into(),
+                before_track: None,
+                slot: TrackDeviceSlot::Instrument,
+                state: hex_project::default_instrument_state().unwrap(),
+            },
+        )),
     );
     let Created::Track(receiver) = added.created.unwrap() else {
         panic!("receiver")
@@ -1125,21 +1167,23 @@ fn first_source_utility_requires_current_shared_owner_and_preserves_history() {
         .id();
     let other = run(
         &service,
-        Request::Edit(Command::AddMidiTrack {
+        Request::Edit(Command::from(hex_project::MidiCommand::AddMidiTrack {
             name: "contributor".into(),
-        }),
+        })),
     );
     let Created::Track(contributor) = other.created.unwrap() else {
         panic!("contributor")
     };
     let unbound = run(
         &service,
-        Request::Edit(Command::InsertTrackWithDevice {
-            name: "other".into(),
-            before_track: None,
-            slot: TrackDeviceSlot::Instrument,
-            state: hex_project::default_instrument_state().unwrap(),
-        }),
+        Request::Edit(Command::from(
+            hex_project::TrackCommand::InsertTrackWithDevice {
+                name: "other".into(),
+                before_track: None,
+                slot: TrackDeviceSlot::Instrument,
+                state: hex_project::default_instrument_state().unwrap(),
+            },
+        )),
     );
     let Created::Track(other_track) = unbound.created.unwrap() else {
         panic!("other track")
@@ -1153,7 +1197,7 @@ fn first_source_utility_requires_current_shared_owner_and_preserves_history() {
         .unwrap();
     let local = run(
         &service,
-        Request::Edit(Command::InsertDevice {
+        Request::Edit(Command::from(hex_project::DeviceCommand::InsertDevice {
             track: receiver,
             before: None,
             state: hex_engine::default_native_device_state_for_class(
@@ -1161,17 +1205,17 @@ fn first_source_utility_requires_current_shared_owner_and_preserves_history() {
                 hex_lattice_contract::DeviceTypeId::from_static("hex.utility"),
             )
             .unwrap(),
-        }),
+        })),
     );
     let Created::Device(local) = local.created.unwrap() else {
         panic!("local")
     };
     let bound = run(
         &service,
-        Request::Edit(Command::BindTrackSource {
+        Request::Edit(Command::from(hex_project::DeviceCommand::BindTrackSource {
             track: contributor,
             source: Some(source),
-        }),
+        })),
     );
     let request = |revision, generation, track, instrument| Request::AppendSourceUtility {
         project_generation: generation,
@@ -1475,11 +1519,13 @@ fn append_source_utility_refuses_a_full_or_nonutility_chain() {
         devices.extend(effects);
         let made = run(
             &service,
-            Request::Edit(Command::CreateNativeSource {
-                name: name.into(),
-                devices,
-                instrument_index: 0,
-            }),
+            Request::Edit(Command::from(
+                hex_project::DeviceCommand::CreateNativeSource {
+                    name: name.into(),
+                    devices,
+                    instrument_index: 0,
+                },
+            )),
         );
         let Created::NativeSource(source) = made.created.unwrap() else {
             panic!("source")
@@ -1493,17 +1539,19 @@ fn append_source_utility_refuses_a_full_or_nonutility_chain() {
             .id();
         let added = run(
             &service,
-            Request::Edit(Command::AddMidiTrack { name: name.into() }),
+            Request::Edit(Command::from(hex_project::MidiCommand::AddMidiTrack {
+                name: name.into(),
+            })),
         );
         let Created::Track(track) = added.created.unwrap() else {
             panic!("track")
         };
         let bound = run(
             &service,
-            Request::Edit(Command::BindTrackSource {
+            Request::Edit(Command::from(hex_project::DeviceCommand::BindTrackSource {
                 track,
                 source: Some(source),
-            }),
+            })),
         );
         refused(
             &service,
@@ -1538,12 +1586,14 @@ fn remove_source_utility_leaf(target: usize) {
     next_event(&service);
     let added = run(
         &service,
-        Request::Edit(Command::InsertTrackWithDevice {
-            name: "receiver".into(),
-            before_track: None,
-            slot: TrackDeviceSlot::Instrument,
-            state: hex_project::default_instrument_state().unwrap(),
-        }),
+        Request::Edit(Command::from(
+            hex_project::TrackCommand::InsertTrackWithDevice {
+                name: "receiver".into(),
+                before_track: None,
+                slot: TrackDeviceSlot::Instrument,
+                state: hex_project::default_instrument_state().unwrap(),
+            },
+        )),
     );
     let Created::Track(receiver) = added.created.unwrap() else {
         panic!("receiver")
@@ -1564,19 +1614,19 @@ fn remove_source_utility_leaf(target: usize) {
         .id();
     let added = run(
         &service,
-        Request::Edit(Command::AddMidiTrack {
+        Request::Edit(Command::from(hex_project::MidiCommand::AddMidiTrack {
             name: "contributor".into(),
-        }),
+        })),
     );
     let Created::Track(contributor) = added.created.unwrap() else {
         panic!("contributor")
     };
     run(
         &service,
-        Request::Edit(Command::BindTrackSource {
+        Request::Edit(Command::from(hex_project::DeviceCommand::BindTrackSource {
             track: contributor,
             source: Some(source),
-        }),
+        })),
     );
     let utility = hex_engine::default_native_device_state_for_class(
         hex_engine::NativeDeviceClass::Effect,
@@ -1585,11 +1635,11 @@ fn remove_source_utility_leaf(target: usize) {
     .unwrap();
     let mut current = run(
         &service,
-        Request::Edit(Command::InsertDevice {
+        Request::Edit(Command::from(hex_project::DeviceCommand::InsertDevice {
             track: receiver,
             before: None,
             state: utility.clone(),
-        }),
+        })),
     );
     let local = current
         .state
@@ -1601,10 +1651,12 @@ fn remove_source_utility_leaf(target: usize) {
     for _ in 0..3 {
         current = run(
             &service,
-            Request::Edit(Command::InsertNestedDevice {
-                parent: instrument,
-                state: utility.clone(),
-            }),
+            Request::Edit(Command::from(
+                hex_project::DeviceCommand::InsertNestedDevice {
+                    parent: instrument,
+                    state: utility.clone(),
+                },
+            )),
         );
     }
     let original = current
@@ -1685,10 +1737,12 @@ fn remove_source_utility_leaf(target: usize) {
         let parent = original[1].id();
         let nested = run(
             &service,
-            Request::Edit(Command::InsertNestedDevice {
-                parent,
-                state: utility,
-            }),
+            Request::Edit(Command::from(
+                hex_project::DeviceCommand::InsertNestedDevice {
+                    parent,
+                    state: utility,
+                },
+            )),
         );
         assert!(nested.state.revision > restored.state.revision);
         refused(
@@ -1706,12 +1760,14 @@ fn captured_source_utility_reorder_revalidates_siblings_and_history() {
     next_event(&service);
     let added = run(
         &service,
-        Request::Edit(Command::InsertTrackWithDevice {
-            name: "receiver".into(),
-            before_track: None,
-            slot: TrackDeviceSlot::Instrument,
-            state: hex_project::default_instrument_state().unwrap(),
-        }),
+        Request::Edit(Command::from(
+            hex_project::TrackCommand::InsertTrackWithDevice {
+                name: "receiver".into(),
+                before_track: None,
+                slot: TrackDeviceSlot::Instrument,
+                state: hex_project::default_instrument_state().unwrap(),
+            },
+        )),
     );
     let Created::Track(receiver) = added.created.unwrap() else {
         panic!("receiver")
@@ -1732,19 +1788,19 @@ fn captured_source_utility_reorder_revalidates_siblings_and_history() {
         .id();
     let added = run(
         &service,
-        Request::Edit(Command::AddMidiTrack {
+        Request::Edit(Command::from(hex_project::MidiCommand::AddMidiTrack {
             name: "contributor".into(),
-        }),
+        })),
     );
     let Created::Track(contributor) = added.created.unwrap() else {
         panic!("contributor")
     };
     run(
         &service,
-        Request::Edit(Command::BindTrackSource {
+        Request::Edit(Command::from(hex_project::DeviceCommand::BindTrackSource {
             track: contributor,
             source: Some(source),
-        }),
+        })),
     );
     let utility = hex_engine::default_native_device_state_for_class(
         hex_engine::NativeDeviceClass::Effect,
@@ -1753,11 +1809,11 @@ fn captured_source_utility_reorder_revalidates_siblings_and_history() {
     .unwrap();
     let mut current = run(
         &service,
-        Request::Edit(Command::InsertDevice {
+        Request::Edit(Command::from(hex_project::DeviceCommand::InsertDevice {
             track: receiver,
             before: None,
             state: utility.clone(),
-        }),
+        })),
     );
     let local = current
         .state
@@ -1769,10 +1825,12 @@ fn captured_source_utility_reorder_revalidates_siblings_and_history() {
     for _ in 0..3 {
         current = run(
             &service,
-            Request::Edit(Command::InsertNestedDevice {
-                parent: instrument,
-                state: utility.clone(),
-            }),
+            Request::Edit(Command::from(
+                hex_project::DeviceCommand::InsertNestedDevice {
+                    parent: instrument,
+                    state: utility.clone(),
+                },
+            )),
         );
     }
     let original = current
@@ -1915,10 +1973,12 @@ fn captured_source_utility_reorder_revalidates_siblings_and_history() {
     );
     let nested = run(
         &service,
-        Request::Edit(Command::InsertNestedDevice {
-            parent: first,
-            state: utility,
-        }),
+        Request::Edit(Command::from(
+            hex_project::DeviceCommand::InsertNestedDevice {
+                parent: first,
+                state: utility,
+            },
+        )),
     );
     let Created::Device(child) = nested.created.unwrap() else {
         panic!("child")
@@ -1946,9 +2006,9 @@ fn unassigned_source_instrument_gesture_preserves_identity_and_history() {
     let initial = next_event(&service);
     let track_event = run(
         &service,
-        Request::Edit(Command::AddMidiTrack {
+        Request::Edit(Command::from(hex_project::MidiCommand::AddMidiTrack {
             name: "track".into(),
-        }),
+        })),
     );
     let Created::Track(track) = track_event.created.unwrap() else {
         panic!("track")
@@ -2138,9 +2198,9 @@ fn unassigned_source_gesture_retires_with_replaced_instrument_state() {
     next_event(&service);
     let track_event = run(
         &service,
-        Request::Edit(Command::AddMidiTrack {
+        Request::Edit(Command::from(hex_project::MidiCommand::AddMidiTrack {
             name: "track".into(),
-        }),
+        })),
     );
     let Some(Created::Track(track)) = track_event.created else {
         panic!("track")
@@ -2185,10 +2245,10 @@ fn unassigned_source_gesture_retires_with_replaced_instrument_state() {
     assert!(preview.active_device_gesture.is_some());
     let bound = run(
         &service,
-        Request::Edit(Command::BindTrackSource {
+        Request::Edit(Command::from(hex_project::DeviceCommand::BindTrackSource {
             track,
             source: Some(source),
-        }),
+        })),
     );
     assert_eq!(
         bound.state.project.track(track).unwrap().source_id(),
@@ -2202,11 +2262,13 @@ fn unassigned_source_gesture_retires_with_replaced_instrument_state() {
     .unwrap();
     let replaced = run(
         &service,
-        Request::Edit(Command::ReplaceTrackInstrument {
-            track,
-            replacing: old,
-            state: replacement,
-        }),
+        Request::Edit(Command::from(
+            hex_project::DeviceCommand::ReplaceTrackInstrument {
+                track,
+                replacing: old,
+                state: replacement,
+            },
+        )),
     );
     let new = replaced
         .state
@@ -2306,7 +2368,12 @@ fn unassigned_source_gesture_retires_with_source_deletion() {
         }),
     );
     assert!(preview.active_device_gesture.is_some());
-    let deleted = run(&service, Request::Edit(Command::RemoveNativeSource(source)));
+    let deleted = run(
+        &service,
+        Request::Edit(Command::from(
+            hex_project::DeviceCommand::RemoveNativeSource(source),
+        )),
+    );
     assert!(deleted.state.project.native_source(source).is_none());
     assert!(deleted.active_device_gesture.is_none());
     assert!(deleted.device_preview.is_none());
@@ -2351,9 +2418,9 @@ fn unassigned_operator_gesture_fixture() -> (
     next_event(&service);
     let track_event = run(
         &service,
-        Request::Edit(Command::AddMidiTrack {
+        Request::Edit(Command::from(hex_project::MidiCommand::AddMidiTrack {
             name: "unassigned track".into(),
-        }),
+        })),
     );
     let Some(Created::Track(track)) = track_event.created else {
         panic!("track")

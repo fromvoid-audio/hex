@@ -4,14 +4,14 @@ use hex_project::{Command, Created, Editor, Invalid, Project};
 fn rejected_preparation_preserves_ids_redo_and_history() {
     let mut editor = Editor::new(Project::new(48_000).unwrap(), 8).unwrap();
     editor
-        .execute(Command::AddTrack {
+        .execute(Command::from(hex_project::TrackCommand::AddTrack {
             name: "first".into(),
-        })
+        }))
         .unwrap();
     let Created::Track(second) = editor
-        .execute(Command::AddTrack {
+        .execute(Command::from(hex_project::TrackCommand::AddTrack {
             name: "second".into(),
-        })
+        }))
         .unwrap()
     else {
         panic!("track expected")
@@ -19,9 +19,9 @@ fn rejected_preparation_preserves_ids_redo_and_history() {
     assert!(editor.undo());
     let before = editor.project().clone();
     let rejected = editor.execute_validated(
-        Command::AddMidiTrack {
+        Command::from(hex_project::MidiCommand::AddMidiTrack {
             name: "candidate".into(),
-        },
+        }),
         |candidate| {
             assert_eq!(candidate.tracks().len(), 2);
             Err(Invalid("prepared graph refused"))
@@ -35,9 +35,9 @@ fn rejected_preparation_preserves_ids_redo_and_history() {
     assert!(editor.undo());
     assert_eq!(editor.project(), &before);
     let Created::Track(next) = editor
-        .execute(Command::AddTrack {
+        .execute(Command::from(hex_project::TrackCommand::AddTrack {
             name: "accepted".into(),
-        })
+        }))
         .unwrap()
     else {
         panic!("track expected")
@@ -58,7 +58,9 @@ fn rejected_prepared_undo_and_redo_preserve_project_allocator_and_stack_order() 
     let mut editor = Editor::new(Project::new(48_000).unwrap(), 8).unwrap();
     for name in ["first", "second", "third"] {
         editor
-            .execute(Command::AddTrack { name: name.into() })
+            .execute(Command::from(hex_project::TrackCommand::AddTrack {
+                name: name.into(),
+            }))
             .unwrap();
     }
     assert!(editor.undo());

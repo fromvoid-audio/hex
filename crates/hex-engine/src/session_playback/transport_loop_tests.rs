@@ -444,9 +444,9 @@ fn live_loop_tempo_edit_keeps_pending_pcm_and_wraps_the_retimed_loop() {
             ] {
                 let mut editor = Editor::new(looped.clone(), 1).unwrap();
                 editor
-                    .execute(Command::SetProjectTempo {
+                    .execute(Command::from(hex_project::TrackCommand::SetProjectTempo {
                         tempo: Tempo::new(tempo).unwrap(),
-                    })
+                    }))
                     .unwrap();
                 let edited = prepare(editor.project());
                 let new_region = editor.project().loop_region().unwrap();
@@ -592,9 +592,9 @@ fn run_projected_tempo_cut(post_loop: bool, blocks: &'static [usize]) {
             let source = prepare(&looped);
             let mut editor = Editor::new(looped, 1).unwrap();
             editor
-                .execute(Command::SetProjectTempo {
+                .execute(Command::from(hex_project::TrackCommand::SetProjectTempo {
                     tempo: Tempo::new(90_000_000).unwrap(),
-                })
+                }))
                 .unwrap();
             let candidate = prepare(editor.project());
             for &block in blocks {
@@ -762,9 +762,9 @@ fn run_prepared_loop_anchor(post_loop: bool) {
             let incompatible = prepare(&legacy_project_from_snapshot(loop_tempo_snapshot).unwrap());
             let mut editor = Editor::new(looped, 1).unwrap();
             editor
-                .execute(Command::SetProjectTempo {
+                .execute(Command::from(hex_project::TrackCommand::SetProjectTempo {
                     tempo: Tempo::new(90_000_000).unwrap(),
-                })
+                }))
                 .unwrap();
             let loop_tempo_revision = prepare(editor.project());
             for block in [1, 257] {
@@ -2045,17 +2045,17 @@ fn resident_session_batch_loop_overflow_preserves_pending_launch_for_retry() {
     let mut fixture = crate::signal_graph::tests::fixture(&[&[7], &[], &[], &[]], 32);
     fixture
         .editor
-        .execute(Command::SetLoopRegion {
+        .execute(Command::from(hex_project::TrackCommand::SetLoopRegion {
             start: 4,
             end: 24,
             enabled: true,
-        })
+        }))
         .unwrap();
     let Created::Scene(scene) = fixture
         .editor
-        .execute(Command::AddScene {
+        .execute(Command::from(hex_project::ClipCommand::AddScene {
             name: "scene".into(),
-        })
+        }))
         .unwrap()
     else {
         panic!("scene")
@@ -2064,14 +2064,16 @@ fn resident_session_batch_loop_overflow_preserves_pending_launch_for_retry() {
         let asset = fixture.editor.project().track(track).unwrap().clips()[0].asset();
         fixture
             .editor
-            .execute(Command::CreateSessionAudioClip {
-                track,
-                scene,
-                name: "clip".into(),
-                asset,
-                source_start: 0,
-                source_end: 32,
-            })
+            .execute(Command::from(
+                hex_project::ClipCommand::CreateSessionAudioClip {
+                    track,
+                    scene,
+                    name: "clip".into(),
+                    asset,
+                    source_start: 0,
+                    source_end: 32,
+                },
+            ))
             .unwrap();
     }
     let revision = crate::signal_graph::tests::prepare(&fixture).unwrap();
@@ -2133,11 +2135,11 @@ fn resident_batch_loop_overflow_rolls_back_before_retry() {
     let mut fixture = crate::signal_graph::tests::fixture(&[&[7]], 32);
     fixture
         .editor
-        .execute(Command::SetLoopRegion {
+        .execute(Command::from(hex_project::TrackCommand::SetLoopRegion {
             start: 4,
             end: 24,
             enabled: true,
-        })
+        }))
         .unwrap();
     let revision = crate::signal_graph::tests::prepare(&fixture).unwrap();
     let mut failed = SessionPlayback::new(Arc::clone(&revision)).unwrap();
@@ -2417,11 +2419,13 @@ fn live_loop_edit_away_from_wrap_keeps_held_note_output_continuous() {
     let project = transport_loop_project(false);
     let mut editor = hex_project::Editor::new(project.clone(), 8).expect("editor");
     editor
-        .execute(hex_project::Command::SetLoopRegion {
-            start: 24_000,
-            end: 120_000,
-            enabled: true,
-        })
+        .execute(hex_project::Command::from(
+            hex_project::TrackCommand::SetLoopRegion {
+                start: 24_000,
+                end: 120_000,
+                enabled: true,
+            },
+        ))
         .expect("canonical loop edit");
     let changed = editor.project();
     let mut active = SessionPlayback::new(prepare_mutable(&project)).expect("old loop");
@@ -2529,11 +2533,13 @@ fn moving_enabled_scope_after_wrap_keeps_sounding_arrangement_note() {
     }
     let mut editor = hex_project::Editor::new(project, 8).unwrap();
     editor
-        .execute(hex_project::Command::SetLoopRegion {
-            start: 60_000,
-            end: 108_000,
-            enabled: true,
-        })
+        .execute(hex_project::Command::from(
+            hex_project::TrackCommand::SetLoopRegion {
+                start: 60_000,
+                end: 108_000,
+                enabled: true,
+            },
+        ))
         .unwrap();
     let mut moved = SessionPlayback::new(prepare_mutable(editor.project())).unwrap();
     let report = moved.try_inherit_state_live_from(&mut playing).unwrap();
@@ -2571,11 +2577,13 @@ fn canonical_loop_edit_rejects_gate_tail_boundary_and_anchor_without_consuming_d
         let project = transport_loop_project(false);
         let mut editor = hex_project::Editor::new(project.clone(), 8).unwrap();
         editor
-            .execute(hex_project::Command::SetLoopRegion {
-                start: 24_000,
-                end,
-                enabled: true,
-            })
+            .execute(hex_project::Command::from(
+                hex_project::TrackCommand::SetLoopRegion {
+                    start: 24_000,
+                    end,
+                    enabled: true,
+                },
+            ))
             .unwrap();
         let mut active = SessionPlayback::new(prepare_mutable(&project)).unwrap();
         let mut reference = SessionPlayback::new(prepare_mutable(&project)).unwrap();
@@ -2612,19 +2620,23 @@ fn canonical_loop_enable_disable_preserves_held_gate() {
     for enabled in [false, true] {
         let mut editor = hex_project::Editor::new(transport_loop_project(false), 8).unwrap();
         editor
-            .execute(hex_project::Command::SetLoopRegion {
-                start: 48_000,
-                end: 96_000,
-                enabled: !enabled,
-            })
+            .execute(hex_project::Command::from(
+                hex_project::TrackCommand::SetLoopRegion {
+                    start: 48_000,
+                    end: 96_000,
+                    enabled: !enabled,
+                },
+            ))
             .unwrap();
         let old = editor.project().clone();
         editor
-            .execute(hex_project::Command::SetLoopRegion {
-                start: 24_000,
-                end: 120_000,
-                enabled,
-            })
+            .execute(hex_project::Command::from(
+                hex_project::TrackCommand::SetLoopRegion {
+                    start: 24_000,
+                    end: 120_000,
+                    enabled,
+                },
+            ))
             .unwrap();
         let mut active = SessionPlayback::new(prepare_mutable(&old)).unwrap();
         let mut reference = SessionPlayback::new(prepare_mutable(&old)).unwrap();

@@ -17,12 +17,12 @@ pub(super) fn stage(
     match kind {
         SourceEdge::Retained { track, source } => {
             let command = if operation == GraphEditOperation::InsertDevice {
-                Command::BindTrackSource {
+                Command::from(hex_project::DeviceCommand::BindTrackSource {
                     track,
                     source: Some(source),
-                }
+                })
             } else {
-                Command::RemoveInstrument { track }
+                Command::from(hex_project::DeviceCommand::RemoveInstrument { track })
             };
             let Ok(expected) = editor.stage_edit(command) else {
                 return Ok(None);
@@ -43,10 +43,14 @@ pub(super) fn stage(
             };
             let mut stripped = Editor::new(with.clone(), 2)?;
             let exact = stripped
-                .execute(Command::RemoveInstrument { track })
+                .execute(Command::from(
+                    hex_project::DeviceCommand::RemoveInstrument { track },
+                ))
                 .is_ok()
                 && stripped
-                    .execute(Command::RemoveNativeSource(source))
+                    .execute(Command::from(
+                        hex_project::DeviceCommand::RemoveNativeSource(source),
+                    ))
                     .is_ok()
                 && stripped.project() == without;
             Ok(exact.then_some((edge, operation)))
@@ -101,21 +105,27 @@ mod tests {
     fn only_the_exact_attachment_history_uses_the_graph_receipt() {
         let mut editor = Editor::new(Project::new(48_000).unwrap(), 16).unwrap();
         let Created::Track(track) = editor
-            .execute(Command::AddMidiTrack {
+            .execute(Command::from(hex_project::MidiCommand::AddMidiTrack {
                 name: "midi".into(),
-            })
+            }))
             .unwrap()
         else {
             panic!("midi track");
         };
         editor
-            .execute(Command::InsertInstrument {
-                track,
-                state: NativeDeviceState::new(VST3_DEVICE_TYPE_ID, 1, vec![1]).unwrap(),
-            })
+            .execute(Command::from(
+                hex_project::DeviceCommand::InsertInstrument {
+                    track,
+                    state: NativeDeviceState::new(VST3_DEVICE_TYPE_ID, 1, vec![1]).unwrap(),
+                },
+            ))
             .unwrap();
         let attached = editor.project().clone();
-        editor.execute(Command::RemoveInstrument { track }).unwrap();
+        editor
+            .execute(Command::from(
+                hex_project::DeviceCommand::RemoveInstrument { track },
+            ))
+            .unwrap();
         let detached = editor.project().clone();
         let (undo, operation) = stage(&mut editor, false).unwrap().unwrap();
         assert_eq!(operation, GraphEditOperation::InsertDevice);
@@ -130,11 +140,11 @@ mod tests {
         editor
             .execute_many_prepared(
                 vec![
-                    Command::RemoveInstrument { track },
-                    Command::RenameTrack {
+                    Command::from(hex_project::DeviceCommand::RemoveInstrument { track }),
+                    Command::from(hex_project::TrackCommand::RenameTrack {
                         track,
                         name: "edited".into(),
-                    },
+                    }),
                 ],
                 |_, _| Ok::<_, Invalid>(()),
             )
@@ -146,49 +156,51 @@ mod tests {
     fn instrument_remove_and_insert_history_stages_on_tracks_with_effects_sends_and_groups() {
         let mut editor = Editor::new(Project::new(48_000).unwrap(), 16).unwrap();
         let Created::Track(track) = editor
-            .execute(Command::AddMidiTrack {
+            .execute(Command::from(hex_project::MidiCommand::AddMidiTrack {
                 name: "midi".into(),
-            })
+            }))
             .unwrap()
         else {
             panic!("midi track");
         };
         let Created::ReturnTrack(bus) = editor
-            .execute(Command::AddReturnTrack {
+            .execute(Command::from(hex_project::TrackCommand::AddReturnTrack {
                 name: "reverb".into(),
-            })
+            }))
             .unwrap()
         else {
             panic!("return track");
         };
         editor
-            .execute(Command::GroupTracks {
+            .execute(Command::from(hex_project::TrackCommand::GroupTracks {
                 tracks: hex_project::TrackSelectionIds::new(&[track]).unwrap(),
                 name: "group".into(),
-            })
+            }))
             .unwrap();
         editor
-            .execute(Command::SetReturnSend {
+            .execute(Command::from(hex_project::TrackCommand::SetReturnSend {
                 track,
                 return_track: bus,
                 gain: 0.5,
-            })
+            }))
             .unwrap();
         for tag in [2, 3] {
             editor
-                .execute(Command::InsertDevice {
+                .execute(Command::from(hex_project::DeviceCommand::InsertDevice {
                     track,
                     before: None,
                     state: NativeDeviceState::new(VST3_DEVICE_TYPE_ID, 1, vec![tag]).unwrap(),
-                })
+                }))
                 .unwrap();
         }
         // InsertInstrument history (created source, absent from detached project).
         editor
-            .execute(Command::InsertInstrument {
-                track,
-                state: NativeDeviceState::new(VST3_DEVICE_TYPE_ID, 1, vec![1]).unwrap(),
-            })
+            .execute(Command::from(
+                hex_project::DeviceCommand::InsertInstrument {
+                    track,
+                    state: NativeDeviceState::new(VST3_DEVICE_TYPE_ID, 1, vec![1]).unwrap(),
+                },
+            ))
             .unwrap();
         let with_instrument = editor.project().clone();
         let (undo_insert, op) = stage(&mut editor, false).unwrap().unwrap();
@@ -206,7 +218,11 @@ mod tests {
         editor.commit_staged_history(redo_insert).unwrap();
 
         // RemoveInstrument history (retained source, track still has effects/sends/group).
-        editor.execute(Command::RemoveInstrument { track }).unwrap();
+        editor
+            .execute(Command::from(
+                hex_project::DeviceCommand::RemoveInstrument { track },
+            ))
+            .unwrap();
         let after_remove = editor.project().clone();
         let (undo_remove, op) = stage(&mut editor, false).unwrap().unwrap();
         assert_eq!(op, GraphEditOperation::InsertDevice);
@@ -221,18 +237,20 @@ mod tests {
     fn bypassed_vst3_instrument_remove_and_undo_stages_resident_history() {
         let mut editor = Editor::new(Project::new(48_000).unwrap(), 16).unwrap();
         let Created::Track(track) = editor
-            .execute(Command::AddMidiTrack {
+            .execute(Command::from(hex_project::MidiCommand::AddMidiTrack {
                 name: "midi".into(),
-            })
+            }))
             .unwrap()
         else {
             panic!("midi track");
         };
         editor
-            .execute(Command::InsertInstrument {
-                track,
-                state: NativeDeviceState::new(VST3_DEVICE_TYPE_ID, 1, vec![1]).unwrap(),
-            })
+            .execute(Command::from(
+                hex_project::DeviceCommand::InsertInstrument {
+                    track,
+                    state: NativeDeviceState::new(VST3_DEVICE_TYPE_ID, 1, vec![1]).unwrap(),
+                },
+            ))
             .unwrap();
         let instrument = editor
             .project()
@@ -242,10 +260,10 @@ mod tests {
             .unwrap()
             .id();
         editor
-            .execute(Command::SetDeviceBypass {
+            .execute(Command::from(hex_project::DeviceCommand::SetDeviceBypass {
                 device: instrument,
                 bypassed: true,
-            })
+            }))
             .unwrap();
         let bypassed = editor.project().clone();
         assert!(
@@ -258,7 +276,11 @@ mod tests {
         );
 
         // Delete the bypassed VST3 instrument, then verify Undo and Redo both stage.
-        editor.execute(Command::RemoveInstrument { track }).unwrap();
+        editor
+            .execute(Command::from(
+                hex_project::DeviceCommand::RemoveInstrument { track },
+            ))
+            .unwrap();
         let removed = editor.project().clone();
         let (undo, op) = stage(&mut editor, false)
             .unwrap()

@@ -72,9 +72,9 @@ fn fixture(track_count: usize) -> Result<Fixture, Box<dyn Error>> {
     for index in 0..track_count {
         let event = accepted_event(
             &service,
-            Request::Edit(Command::AddTrack {
+            Request::Edit(Command::from(hex_project::TrackCommand::AddTrack {
                 name: format!("profile track {index:03}"),
-            }),
+            })),
         )?;
         let Some(Created::Track(track)) = event.created else {
             return Err("track creation returned no track id".into());
@@ -97,11 +97,11 @@ fn fixture(track_count: usize) -> Result<Fixture, Box<dyn Error>> {
         // same canonical project/compiler path without adding note-render work.
         let event = accepted_event(
             &service,
-            Request::Edit(Command::PlaceMidiClip {
+            Request::Edit(Command::from(hex_project::MidiCommand::PlaceMidiClip {
                 track,
                 start: BeatTime::ZERO,
                 length: BeatTime::from_quarters(4)?,
-            }),
+            })),
         )?;
         latest_state = Some(event.state);
         targets.push(GestureTarget::DeviceParameter {

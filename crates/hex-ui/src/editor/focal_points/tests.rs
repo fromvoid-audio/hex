@@ -86,9 +86,9 @@ fn beat_x_in_lane(
 fn quote_tap_toggles_brush_mode_without_flashing_picker_and_escape_exits(cx: &mut TestAppContext) {
     let mut model = ProjectEditor::new(Project::new(48_000).unwrap(), 16).unwrap();
     model
-        .execute(Command::AddTrack {
+        .execute(Command::from(hex_project::TrackCommand::AddTrack {
             name: "synth".into(),
-        })
+        }))
         .unwrap();
 
     let (handle, editor) = mount_hosted_window(cx, model.project().clone());
@@ -170,9 +170,9 @@ fn hold_quote_opens_brush_picker_without_crud_and_selects_brush_on_release(
 ) {
     let mut model = ProjectEditor::new(Project::new(48_000).unwrap(), 16).unwrap();
     model
-        .execute(Command::AddTrack {
+        .execute(Command::from(hex_project::TrackCommand::AddTrack {
             name: "synth".into(),
-        })
+        }))
         .unwrap();
 
     let (handle, editor) = mount_hosted_window(cx, model.project().clone());
@@ -283,17 +283,17 @@ fn brush_mode_drag_paints_with_delayed_ack_no_flicker_and_click_erases_or_repain
 ) {
     let mut model = ProjectEditor::new(Project::new(48_000).unwrap(), 16).unwrap();
     let Created::Track(synth) = model
-        .execute(Command::AddTrack {
+        .execute(Command::from(hex_project::TrackCommand::AddTrack {
             name: "synth".into(),
-        })
+        }))
         .unwrap()
     else {
         panic!("synth track");
     };
     let Created::Track(drums) = model
-        .execute(Command::AddTrack {
+        .execute(Command::from(hex_project::TrackCommand::AddTrack {
             name: "drums".into(),
-        })
+        }))
         .unwrap()
     else {
         panic!("drums track");
@@ -633,15 +633,15 @@ fn right_click_toolbar_toggle_opens_mark_type_editor_modal_for_add_rename_recolo
 ) {
     let mut model = ProjectEditor::new(Project::new(48_000).unwrap(), 16).unwrap();
     model
-        .execute(Command::AddTrack {
+        .execute(Command::from(hex_project::TrackCommand::AddTrack {
             name: "bass".into(),
-        })
+        }))
         .unwrap();
     let Created::MarkType(first_id) = model
-        .execute(Command::AddMarkType {
+        .execute(Command::from(hex_project::TrackCommand::AddMarkType {
             name: "foundation".into(),
             color: ElementColor::Orange,
-        })
+        }))
         .unwrap()
     else {
         panic!("mark type");
@@ -797,9 +797,9 @@ fn toolbar_toggle_hides_and_shows_lane_overlays_header_spotlights_and_exits_brus
 ) {
     let mut model = ProjectEditor::new(Project::new(48_000).unwrap(), 16).unwrap();
     let Created::Track(synth) = model
-        .execute(Command::AddTrack {
+        .execute(Command::from(hex_project::TrackCommand::AddTrack {
             name: "synth".into(),
-        })
+        }))
         .unwrap()
     else {
         panic!("synth track");
@@ -807,12 +807,14 @@ fn toolbar_toggle_hides_and_shows_lane_overlays_header_spotlights_and_exits_brus
     let q4 = BeatTime::from_quarters(4).unwrap();
     let q8 = BeatTime::from_quarters(8).unwrap();
     model
-        .execute(Command::ToggleTrackFocalRange {
-            tracks: vec![synth],
-            start: q4,
-            end: q8,
-            mark_type: FocalMarkTarget::Starter(0),
-        })
+        .execute(Command::from(
+            hex_project::TrackCommand::ToggleTrackFocalRange {
+                tracks: vec![synth],
+                start: q4,
+                end: q8,
+                mark_type: FocalMarkTarget::Starter(0),
+            },
+        ))
         .unwrap();
     let beat5 = model
         .project()

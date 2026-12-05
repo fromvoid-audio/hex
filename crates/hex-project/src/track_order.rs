@@ -153,22 +153,26 @@ mod tests {
 
         let mut editor = Editor::new(Project::new(48_000).unwrap(), 8).unwrap();
         let Created::Track(a) = editor
-            .execute(Command::AddTrack { name: "a".into() })
+            .execute(Command::from(crate::TrackCommand::AddTrack {
+                name: "a".into(),
+            }))
             .unwrap()
         else {
             panic!("track a")
         };
         let Created::Track(b) = editor
-            .execute(Command::AddTrack { name: "b".into() })
+            .execute(Command::from(crate::TrackCommand::AddTrack {
+                name: "b".into(),
+            }))
             .unwrap()
         else {
             panic!("track b")
         };
         editor
-            .execute(Command::MoveTrackBefore {
+            .execute(Command::from(crate::TrackCommand::MoveTrackBefore {
                 track: b,
                 before: Some(a),
-            })
+            }))
             .unwrap();
         let order: Vec<TrackId> = editor.project().tracks().iter().map(|t| t.id()).collect();
         assert_eq!(order, vec![b, a]);

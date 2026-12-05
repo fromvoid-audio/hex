@@ -379,21 +379,25 @@ fn edit_clip_notes(
 ) -> Command {
     match batch {
         CapturedNoteBatch::Plain(notes) if remove.is_empty() => {
-            Command::AddMidiNotes { clip, notes }
+            Command::from(hex_project::MidiCommand::AddMidiNotes { clip, notes })
         }
         CapturedNoteBatch::Expressive(notes) if remove.is_empty() => {
-            Command::AddMidiNotesWithExpression { clip, notes }
+            Command::from(hex_project::MidiCommand::AddMidiNotesWithExpression { clip, notes })
         }
-        CapturedNoteBatch::Plain(insert) => Command::EditMidiNotes {
-            clip,
-            remove,
-            insert,
-        },
-        CapturedNoteBatch::Expressive(insert) => Command::EditMidiNotesWithExpression {
-            clip,
-            remove,
-            insert,
-        },
+        CapturedNoteBatch::Plain(insert) => {
+            Command::from(hex_project::MidiCommand::EditMidiNotes {
+                clip,
+                remove,
+                insert,
+            })
+        }
+        CapturedNoteBatch::Expressive(insert) => {
+            Command::from(hex_project::MidiCommand::EditMidiNotesWithExpression {
+                clip,
+                remove,
+                insert,
+            })
+        }
     }
 }
 

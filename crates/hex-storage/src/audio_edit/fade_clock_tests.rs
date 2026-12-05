@@ -60,18 +60,22 @@ fn versioned_outer_fade_preserves_exact_state() {
     let mut editor =
         hex_project::Editor::new(hex_project::Project::new(48_000).unwrap(), 8).unwrap();
     let hex_project::Created::Imported { clip, .. } = editor
-        .execute(hex_project::Command::ImportAudioTrack {
-            name: "fade".into(),
-            path: "fade.wav".into(),
-            sample_rate: 48_000,
-            frames: 16_000,
-        })
+        .execute(hex_project::Command::from(
+            hex_project::ClipCommand::ImportAudioTrack {
+                name: "fade".into(),
+                path: "fade.wav".into(),
+                sample_rate: 48_000,
+                frames: 16_000,
+            },
+        ))
         .unwrap()
     else {
         panic!("audio fixture")
     };
     editor
-        .execute(hex_project::Command::SetAudioClipPitch { clip, cents: 300 })
+        .execute(hex_project::Command::from(
+            hex_project::ClipCommand::SetAudioClipPitch { clip, cents: 300 },
+        ))
         .unwrap();
     let plain = editor.project();
     let original = plain.clip(clip).unwrap();
@@ -156,21 +160,21 @@ fn schema122_preserves_musical_trim_context_inside_group_and_alias() {
     use hex_project::{BeatTime, Command, Created, Editor, Project, Tempo, WarpMode};
     let mut editor = Editor::new(Project::new(48_000).unwrap(), 12).unwrap();
     let Created::Imported { clip, track, asset } = editor
-        .execute(Command::ImportAudioTrack {
+        .execute(Command::from(hex_project::ClipCommand::ImportAudioTrack {
             name: "source".into(),
             path: "source.wav".into(),
             sample_rate: 48_000,
             frames: 48_000,
-        })
+        }))
         .unwrap()
     else {
         panic!("fixture")
     };
     editor
-        .execute(Command::SetTempoPoint {
+        .execute(Command::from(hex_project::TrackCommand::SetTempoPoint {
             beat: BeatTime::ONE,
             tempo: Tempo::new(90_000_000).unwrap(),
-        })
+        }))
         .unwrap();
     let project = editor.project();
     let settings = hex_project::default_audio_warp(
@@ -180,16 +184,16 @@ fn schema122_preserves_musical_trim_context_inside_group_and_alias() {
     )
     .unwrap();
     editor
-        .execute(Command::SetAudioClipWarp {
+        .execute(Command::from(hex_project::ClipCommand::SetAudioClipWarp {
             clip,
             settings: Some(settings),
-        })
+        }))
         .unwrap();
     editor
-        .execute(Command::SetAudioClipWarp {
+        .execute(Command::from(hex_project::ClipCommand::SetAudioClipWarp {
             clip,
             settings: None,
-        })
+        }))
         .unwrap();
     let original = editor.project().clip(clip).unwrap();
     let musical = original
@@ -207,7 +211,7 @@ fn schema122_preserves_musical_trim_context_inside_group_and_alias() {
     editor = Editor::new(Project::from_snapshot(snapshot).unwrap(), 12).unwrap();
     let start = editor.project().clip(clip).unwrap().duration() + 321;
     let Created::Clip(other) = editor
-        .execute(Command::PlaceClip {
+        .execute(Command::from(hex_project::ClipCommand::PlaceClip {
             track,
             asset,
             start,
@@ -215,17 +219,21 @@ fn schema122_preserves_musical_trim_context_inside_group_and_alias() {
             source_offset: 0,
             source_length: 4321,
             looping: false,
-        })
+        }))
         .unwrap()
     else {
         panic!("second clip")
     };
     editor
-        .execute(Command::GroupClips(vec![clip, other]))
+        .execute(Command::from(hex_project::ClipCommand::GroupClips(vec![
+            clip, other,
+        ])))
         .unwrap();
     let group = editor.project().tracks()[0].clips()[0].id();
     let Created::Clips { first: alias, .. } = editor
-        .execute(Command::DuplicateAliasClips(vec![group]))
+        .execute(Command::from(
+            hex_project::ClipCommand::DuplicateAliasClips(vec![group]),
+        ))
         .unwrap()
     else {
         panic!("alias")

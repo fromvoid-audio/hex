@@ -1,4 +1,6 @@
-use crate::{Command, Device, DeviceId, Invalid, Project, ReturnId};
+use crate::{
+    CowContent, Device, DeviceCommand, DeviceId, Invalid, Project, ReturnId, TrackCommand,
+};
 
 pub const MAX_RETURN_TRACKS: usize = 16;
 pub const MAX_RETURN_SENDS_PER_TRACK: usize = MAX_RETURN_TRACKS;
@@ -26,7 +28,7 @@ pub struct ReturnTrack {
     pub(crate) name: String,
     pub(crate) gain: f32,
     pub(crate) muted: bool,
-    pub(crate) devices: Vec<Device>,
+    pub(crate) devices: CowContent<Vec<Device>>,
 }
 impl ReturnTrack {
     pub fn id(&self) -> ReturnId {
@@ -46,11 +48,14 @@ impl ReturnTrack {
     }
 }
 
-pub(crate) fn apply(project: &mut Project, command: Command) -> Result<crate::Created, Invalid> {
+pub(crate) fn apply_track(
+    project: &mut Project,
+    command: TrackCommand,
+) -> Result<crate::Created, Invalid> {
     match command {
-        Command::AddReturnTrack { name } => add_return(project, name, 1.0),
-        Command::AddReturnTrackWithGain { name, gain } => add_return(project, name, gain),
-        Command::RemoveReturnTrack(id) => {
+        TrackCommand::AddReturnTrack { name } => add_return(project, name, 1.0),
+        TrackCommand::AddReturnTrackWithGain { name, gain } => add_return(project, name, gain),
+        TrackCommand::RemoveReturnTrack(id) => {
             let index = project
                 .returns
                 .iter()
@@ -72,24 +77,24 @@ pub(crate) fn apply(project: &mut Project, command: Command) -> Result<crate::Cr
             }
             Ok(crate::Created::None)
         }
-        Command::RenameReturnTrack { return_track, name } => {
+        TrackCommand::RenameReturnTrack { return_track, name } => {
             crate::edit::name_valid(&name)?;
             find_mut(project, return_track)?.name = name;
             Ok(crate::Created::None)
         }
-        Command::ReturnGain { return_track, gain } => {
+        TrackCommand::ReturnGain { return_track, gain } => {
             validate_gain(gain)?;
             find_mut(project, return_track)?.gain = gain;
             Ok(crate::Created::None)
         }
-        Command::ReturnMute {
+        TrackCommand::ReturnMute {
             return_track,
             muted,
         } => {
             find_mut(project, return_track)?.muted = muted;
             Ok(crate::Created::None)
         }
-        Command::SetReturnSend {
+        TrackCommand::SetReturnSend {
             track,
             return_track,
             gain,
@@ -121,7 +126,16 @@ pub(crate) fn apply(project: &mut Project, command: Command) -> Result<crate::Cr
             }
             Ok(crate::Created::None)
         }
-        Command::InsertReturnDevice {
+        _ => Err(Invalid("command is not a return-track edit")),
+    }
+}
+
+pub(crate) fn apply_device(
+    project: &mut Project,
+    command: DeviceCommand,
+) -> Result<crate::Created, Invalid> {
+    match command {
+        DeviceCommand::InsertReturnDevice {
             return_track,
             before,
             state,
@@ -147,7 +161,7 @@ pub(crate) fn apply(project: &mut Project, command: Command) -> Result<crate::Cr
                 .insert(index, Device::fresh_serial_leaf(id, state));
             Ok(crate::Created::Device(id))
         }
-        Command::ReplaceReturnDevice {
+        DeviceCommand::ReplaceReturnDevice {
             return_track,
             replacing,
             state,
@@ -167,7 +181,7 @@ pub(crate) fn apply(project: &mut Project, command: Command) -> Result<crate::Cr
             find_mut(project, return_track)?.devices[index] = Device::fresh_serial_leaf(id, state);
             Ok(crate::Created::Device(id))
         }
-        Command::MoveReturnDevice { device, before } => {
+        DeviceCommand::MoveReturnDevice { device, before } => {
             let (source, source_index) = project
                 .returns
                 .iter()
@@ -218,7 +232,7 @@ pub(crate) fn apply(project: &mut Project, command: Command) -> Result<crate::Cr
             )?;
             Ok(crate::Created::None)
         }
-        _ => Err(Invalid("command is not a return-track edit")),
+        _ => Err(Invalid("command is not a return-device edit")),
     }
 }
 
@@ -234,7 +248,7 @@ fn add_return(project: &mut Project, name: String, gain: f32) -> Result<crate::C
         name,
         gain,
         muted: false,
-        devices: Vec::new(),
+        devices: CowContent::default(),
     });
     Ok(crate::Created::ReturnTrack(id))
 }
@@ -271,23 +285,25 @@ pub(crate) fn device_count(project: &Project) -> Result<usize, Invalid> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{Created, Editor};
+    use crate::{Command, Created, Editor};
     use hex_lattice_contract::{DeviceTypeId, NativeDeviceState};
 
     #[test]
     fn return_replacement_keeps_exact_owner_neighbors_and_sends() {
         let mut editor = Editor::new(Project::new(48_000).unwrap(), 12).unwrap();
         let Created::Track(track) = editor
-            .execute(Command::AddTrack {
+            .execute(Command::from(crate::TrackCommand::AddTrack {
                 name: "source".into(),
-            })
+            }))
             .unwrap()
         else {
             panic!("source track");
         };
         let mut add_return = |name: &str| {
             let Created::ReturnTrack(id) = editor
-                .execute(Command::AddReturnTrack { name: name.into() })
+                .execute(Command::from(crate::TrackCommand::AddReturnTrack {
+                    name: name.into(),
+                }))
                 .unwrap()
             else {
                 panic!("return track");
@@ -297,36 +313,38 @@ mod tests {
         let bus = add_return("wet");
         let other = add_return("another return");
         editor
-            .execute(Command::SetReturnSend {
+            .execute(Command::from(crate::TrackCommand::SetReturnSend {
                 track,
                 return_track: bus,
                 gain: 0.5,
-            })
+            }))
             .unwrap();
         let authored =
             NativeDeviceState::new(DeviceTypeId::from_static("hex.utility"), 1, vec![1]).unwrap();
         for _ in 0..3 {
             editor
-                .execute(Command::InsertReturnDevice {
+                .execute(Command::from(crate::DeviceCommand::InsertReturnDevice {
                     return_track: bus,
                     before: None,
                     state: authored.clone(),
-                })
+                }))
                 .unwrap();
         }
         let old = find(editor.project(), bus).unwrap().devices[1].id();
         editor
-            .execute(Command::SetDeviceBypass {
+            .execute(Command::from(crate::DeviceCommand::SetDeviceBypass {
                 device: old,
                 bypassed: true,
-            })
+            }))
             .unwrap();
         let original = editor.project().clone();
         let expected = original.next_identity();
-        let replace = |return_track| Command::ReplaceReturnDevice {
-            return_track,
-            replacing: old,
-            state: authored.clone(),
+        let replace = |return_track| {
+            Command::from(DeviceCommand::ReplaceReturnDevice {
+                return_track,
+                replacing: old,
+                state: authored.clone(),
+            })
         };
         assert!(editor.execute(replace(other)).is_err());
         assert_eq!(editor.project(), &original);
@@ -351,5 +369,88 @@ mod tests {
         assert_eq!(editor.project().return_tracks(), original.return_tracks());
         assert!(editor.redo());
         assert_eq!(editor.project().return_tracks(), replaced.return_tracks());
+    }
+
+    #[test]
+    fn returns_and_main_devices_share_cow_storage_across_unrelated_edits() {
+        let mut editor = Editor::new(Project::new(48_000).unwrap(), 12).unwrap();
+        let Created::Track(track) = editor
+            .execute(Command::from(crate::TrackCommand::AddTrack {
+                name: "lead".into(),
+            }))
+            .unwrap()
+        else {
+            panic!("track");
+        };
+        let Created::ReturnTrack(bus) = editor
+            .execute(Command::from(crate::TrackCommand::AddReturnTrack {
+                name: "hall".into(),
+            }))
+            .unwrap()
+        else {
+            panic!("return track");
+        };
+        let state =
+            NativeDeviceState::new(DeviceTypeId::from_static("hex.utility"), 1, vec![1]).unwrap();
+        editor
+            .execute(Command::from(crate::DeviceCommand::InsertReturnDevice {
+                return_track: bus,
+                before: None,
+                state: state.clone(),
+            }))
+            .unwrap();
+        editor
+            .execute(Command::from(crate::DeviceCommand::InsertMainDevice {
+                before: None,
+                state: state.clone(),
+            }))
+            .unwrap();
+        let Created::Device(track_device) = editor
+            .execute(Command::from(crate::DeviceCommand::InsertDevice {
+                track,
+                before: None,
+                state,
+            }))
+            .unwrap()
+        else {
+            panic!("track device");
+        };
+
+        let baseline = editor.project().clone();
+        assert!(baseline.returns.ptr_eq(&editor.project().returns));
+        assert!(baseline.main_devices.ptr_eq(&editor.project().main_devices));
+
+        // Unrelated track gain and track-device edits must preserve Arc sharing on
+        // returns and main_devices without cloning their device chains.
+        editor
+            .execute(Command::from(crate::TrackCommand::Gain {
+                track,
+                gain: 0.75,
+            }))
+            .unwrap();
+        editor
+            .execute(Command::from(crate::DeviceCommand::SetDeviceBypass {
+                device: track_device,
+                bypassed: true,
+            }))
+            .unwrap();
+        assert!(baseline.returns.ptr_eq(&editor.project().returns));
+        assert!(baseline.main_devices.ptr_eq(&editor.project().main_devices));
+
+        // Dragging a return fader detaches the returns vec, but keeps the return's
+        // device chain and project main_devices shared in O(1).
+        editor
+            .execute(Command::from(crate::TrackCommand::ReturnGain {
+                return_track: bus,
+                gain: 0.5,
+            }))
+            .unwrap();
+        assert!(!baseline.returns.ptr_eq(&editor.project().returns));
+        assert!(
+            baseline.returns[0]
+                .devices
+                .ptr_eq(&editor.project().returns[0].devices)
+        );
+        assert!(baseline.main_devices.ptr_eq(&editor.project().main_devices));
     }
 }

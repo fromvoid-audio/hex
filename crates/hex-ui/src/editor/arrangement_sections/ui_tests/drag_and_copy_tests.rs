@@ -19,35 +19,37 @@ fn section_duplicate_shortcut_copies_a_copy_at_a_rounded_sample_seam(cx: &mut Te
     let path = wav.with_extension("hex");
     let mut project = Editor::new(Project::new(rate).unwrap(), 16).unwrap();
     for command in [
-        Command::SetTempoPoint {
+        Command::from(hex_project::TrackCommand::SetTempoPoint {
             beat: beat(0),
             tempo,
-        },
-        Command::AddArrangementSection {
+        }),
+        Command::from(hex_project::SectionCommand::AddArrangementSection {
             name: "source".into(),
             color: ElementColor::Blue,
             start: beat(0),
             end: beat(1),
-        },
+        }),
     ] {
         project.execute(command).unwrap();
     }
     let Created::Imported { clip, .. } = project
-        .execute(Command::ImportAudioTrack {
+        .execute(Command::from(hex_project::ClipCommand::ImportAudioTrack {
             name: "audio".into(),
             path: wav,
             sample_rate: rate,
             frames: section_frames,
-        })
+        }))
         .unwrap()
     else {
         panic!("audio import")
     };
     project
-        .execute(Command::SetAudioClipMusical {
-            clip,
-            enabled: true,
-        })
+        .execute(Command::from(
+            hex_project::ClipCommand::SetAudioClipMusical {
+                clip,
+                enabled: true,
+            },
+        ))
         .unwrap();
     let mut snapshot = project.project().snapshot();
     snapshot.tracks[0].audio_clips_mut().unwrap()[0]
@@ -150,11 +152,11 @@ fn stationary_non_grid_content_edge_click_does_not_change_music(cx: &mut TestApp
             .submit(Request::EditArrangementSection {
                 project_generation: v.project_generation,
                 revision: v.state.as_ref().unwrap().revision,
-                command: Command::SetArrangementSectionRange {
+                command: Command::from(hex_project::SectionCommand::SetArrangementSectionRange {
                     section: ids[0],
                     start: BeatTime::ZERO,
                     end: BeatTime::from_ratio(19, 5).unwrap(),
-                },
+                }),
             })
             .unwrap();
         let event = next(&v.service);
@@ -244,9 +246,7 @@ fn reorder_pending_keeps_completed_frames_until_its_exact_terminal(cx: &mut Test
     editor.update(cx, |v, _| {
         let g = v.sections.gesture.take().unwrap();
         let command = g.command.unwrap();
-        assert!(matches!(command,
-            Command::ReorderSectionBefore { section, before } if section == ids[1] && before == ids[0]
-        ));
+        assert!(matches!((command).as_section(), Some(hex_project::SectionCommand::ReorderSectionBefore { section, before }) if section == ids[1] && before == ids[0]));
         let mut receipt = Receipt::new(v.project_generation);
         assert!(receipt.submitted(2));
         v.sections.pending = Some(Pending {
@@ -355,10 +355,12 @@ fn pending_reorder_draws_final_clips_until_exact_terminal_and_refusal_restores(
     visual.run_until_parked();
     let renamed = editor.update(cx, |v, _| {
         v.service
-            .submit(Request::Edit(Command::RenameTrack {
-                track: committed.tracks()[0].id(),
-                name: "renamed".into(),
-            }))
+            .submit(Request::Edit(Command::from(
+                hex_project::TrackCommand::RenameTrack {
+                    track: committed.tracks()[0].id(),
+                    name: "renamed".into(),
+                },
+            )))
             .unwrap();
         next(&v.service)
     });
@@ -398,11 +400,13 @@ fn backspace_deletes_section_with_device_automation_and_undo_restores_it(cx: &mu
             hex_engine::default_native_device_state(DeviceTypeId::from_static("hex.utility"))
                 .unwrap();
         v.service
-            .submit(Request::Edit(Command::InsertDevice {
-                track,
-                before: None,
-                state,
-            }))
+            .submit(Request::Edit(Command::from(
+                hex_project::DeviceCommand::InsertDevice {
+                    track,
+                    before: None,
+                    state,
+                },
+            )))
             .unwrap();
         let event = next(&v.service);
         assert!(event.error.is_none(), "{:?}", event.error);
@@ -411,16 +415,18 @@ fn backspace_deletes_section_with_device_automation_and_undo_restores_it(cx: &mu
         };
         v.receive(event);
         v.service
-            .submit(Request::Edit(Command::ReplaceDeviceAutomationTarget {
-                device,
-                target,
-                points: vec![
-                    automation_point(0, 0.25),
-                    automation_point(9, 0.5),
-                    automation_point(12, 0.75),
-                    automation_point(14, 1.0),
-                ],
-            }))
+            .submit(Request::Edit(Command::from(
+                hex_project::AutomationCommand::ReplaceDeviceAutomationTarget {
+                    device,
+                    target,
+                    points: vec![
+                        automation_point(0, 0.25),
+                        automation_point(9, 0.5),
+                        automation_point(12, 0.75),
+                        automation_point(14, 1.0),
+                    ],
+                },
+            )))
             .unwrap();
         let event = next(&v.service);
         assert!(event.error.is_none(), "{:?}", event.error);
@@ -751,7 +757,9 @@ fn empty_track_list_can_paint_sections_and_queue_refusal_retires_display(cx: &mu
     editor.update(cx, |v, cx| {
         let track = v.state.as_ref().unwrap().project.tracks()[0].id();
         v.service
-            .submit(Request::Edit(Command::RemoveTrack(track)))
+            .submit(Request::Edit(Command::from(
+                hex_project::TrackCommand::RemoveTrack(track),
+            )))
             .unwrap();
         let event = next(&v.service);
         assert!(event.error.is_none());
@@ -854,9 +862,11 @@ fn ordinary_clip_and_text_focus_release_section_keyboard_ownership(cx: &mut Test
     });
     let return_track = editor.update(cx, |v, cx| {
         v.service
-            .submit(Request::Edit(Command::AddReturnTrack {
-                name: "return".into(),
-            }))
+            .submit(Request::Edit(Command::from(
+                hex_project::TrackCommand::AddReturnTrack {
+                    name: "return".into(),
+                },
+            )))
             .unwrap();
         let event = next(&v.service);
         assert!(event.error.is_none());

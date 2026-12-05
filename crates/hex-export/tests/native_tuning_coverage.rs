@@ -94,9 +94,9 @@ fn tone(kind: DeviceTypeId, vector: bool) -> NativeDeviceState {
 fn revision(kind: DeviceTypeId, vector: bool) -> Arc<PreparedRevision> {
     let mut editor = Editor::new(Project::new(RATE).unwrap(), 16).unwrap();
     let Created::Track(track) = editor
-        .execute(Command::AddMidiTrack {
+        .execute(Command::from(hex_project::MidiCommand::AddMidiTrack {
             name: "export oracle".into(),
-        })
+        }))
         .unwrap()
     else {
         panic!("track")
@@ -108,41 +108,47 @@ fn revision(kind: DeviceTypeId, vector: bool) -> Arc<PreparedRevision> {
         .instrument()
         .is_some()
     {
-        editor.execute(Command::RemoveInstrument { track }).unwrap();
+        editor
+            .execute(Command::from(
+                hex_project::DeviceCommand::RemoveInstrument { track },
+            ))
+            .unwrap();
     }
     editor
-        .execute(Command::InsertInstrument {
-            track,
-            state: tone(kind, vector),
-        })
+        .execute(Command::from(
+            hex_project::DeviceCommand::InsertInstrument {
+                track,
+                state: tone(kind, vector),
+            },
+        ))
         .unwrap();
     let mut cents = [0.0; MAX_DEGREES];
     cents[..5].copy_from_slice(&[0.0, 177.0, 393.0, 786.0, 1270.0]);
     let scale = Scale::new(5, cents, 64, 337.45, 2, 1901.955).unwrap();
     editor
-        .execute(Command::SetTuning(
+        .execute(Command::from(hex_project::TrackCommand::SetTuning(
             ProjectTuning::new(true, scale, Audition::default()).unwrap(),
-        ))
+        )))
         .unwrap();
     let Created::Clip(clip) = editor
-        .execute(Command::PlaceMidiClip {
+        .execute(Command::from(hex_project::MidiCommand::PlaceMidiClip {
             track,
             start: BeatTime::ZERO,
             length: BeatTime::ONE,
-        })
+        }))
         .unwrap()
     else {
         panic!("clip")
     };
     editor
-        .execute(Command::AddMidiNote {
+        .execute(Command::from(hex_project::MidiCommand::AddMidiNote {
             clip,
             start: BeatTime::ZERO,
             duration: BeatTime::ONE,
             pitch: 69,
             channel: 0,
             velocity: 127,
-        })
+        }))
         .unwrap();
     Arc::new(
         PreparedRevision::prepare(

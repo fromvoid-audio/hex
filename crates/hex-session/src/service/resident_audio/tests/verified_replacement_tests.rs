@@ -16,22 +16,22 @@ fn verified_repitch_semantic_revision_keeps_raw_session_source() {
         .unwrap();
     let mut editor = Editor::new(Project::new(16_000).unwrap(), 8).unwrap();
     let Created::Imported { track, clip, asset } = editor
-        .execute(Command::ImportAudioTrack {
+        .execute(Command::from(hex_project::ClipCommand::ImportAudioTrack {
             name: "file".into(),
             path,
             sample_rate: 16_000,
             frames: 8_000,
-        })
+        }))
         .unwrap()
     else {
         panic!("fixture")
     };
     editor
-        .execute(Command::SetClipFades {
+        .execute(Command::from(hex_project::ClipCommand::SetClipFades {
             clip,
             fade_in: 0,
             fade_out: 0,
-        })
+        }))
         .unwrap();
     let warp = default_audio_warp(
         editor.project().clip(clip).unwrap(),
@@ -40,30 +40,36 @@ fn verified_repitch_semantic_revision_keeps_raw_session_source() {
     )
     .unwrap();
     editor
-        .execute(Command::SetAudioClipWarp {
+        .execute(Command::from(hex_project::ClipCommand::SetAudioClipWarp {
             clip,
             settings: Some(warp),
-        })
+        }))
         .unwrap();
     assert!(matches!(
-        editor.execute(Command::DuplicateClip(clip)).unwrap(),
+        editor
+            .execute(Command::from(hex_project::ClipCommand::DuplicateClip(clip)))
+            .unwrap(),
         Created::Clip(_)
     ));
     let Created::Scene(scene) = editor
-        .execute(Command::AddScene { name: "raw".into() })
+        .execute(Command::from(hex_project::ClipCommand::AddScene {
+            name: "raw".into(),
+        }))
         .unwrap()
     else {
         panic!("scene")
     };
     editor
-        .execute(Command::CreateSessionAudioClip {
-            track,
-            scene,
-            name: "raw".into(),
-            asset,
-            source_start: 0,
-            source_end: 4_096,
-        })
+        .execute(Command::from(
+            hex_project::ClipCommand::CreateSessionAudioClip {
+                track,
+                scene,
+                name: "raw".into(),
+                asset,
+                source_start: 0,
+                source_end: 4_096,
+            },
+        ))
         .unwrap();
     let media = crate::audio_sources::MediaBank {
         audio_mode: DocumentAudioMode::VerifiedStreaming,
@@ -181,9 +187,9 @@ fn verified_repitch_semantic_revision_keeps_raw_session_source() {
     );
     let mut alternate = Editor::new(editor.project().clone(), 8).unwrap();
     alternate
-        .execute(Command::SetProjectTempo {
+        .execute(Command::from(hex_project::TrackCommand::SetProjectTempo {
             tempo: hex_project::Tempo::new(180_000_000).unwrap(),
-        })
+        }))
         .unwrap();
     let (other_map, other_law) = hex_engine::audio_transform::streamed_repitch_map(
         alternate
@@ -241,7 +247,10 @@ fn verified_repitch_semantic_revision_keeps_raw_session_source() {
         &expected
     );
     editor
-        .execute(Command::SetAudioClipPitch { clip, cents: 100 })
+        .execute(Command::from(hex_project::ClipCommand::SetAudioClipPitch {
+            clip,
+            cents: 100,
+        }))
         .unwrap();
     assert!(
         media
@@ -259,11 +268,11 @@ fn ordinary_catalog_refuses_more_raw_bindings_than_a_project_can_hold() {
     use hex_project::{Command, Editor, MAX_ASSETS, Project};
     let mut editor = Editor::new(Project::new(16_000).unwrap(), 1).unwrap();
     editor
-        .execute(Command::AddAsset {
+        .execute(Command::from(hex_project::ClipCommand::AddAsset {
             path: "stem.wav".into(),
             sample_rate: 16_000,
             frames: 128,
-        })
+        }))
         .unwrap();
     let mut snapshot = editor.project().snapshot();
     let template = snapshot.assets[0].clone();
@@ -319,11 +328,11 @@ fn ordinary_catalog_requires_each_raw_file_binding_exactly_once() {
         )
         .unwrap();
         let Created::Asset(id) = editor
-            .execute(Command::AddAsset {
+            .execute(Command::from(hex_project::ClipCommand::AddAsset {
                 path,
                 sample_rate: 16_000,
                 frames: 128,
-            })
+            }))
             .unwrap()
         else {
             panic!("asset")
@@ -378,28 +387,33 @@ fn ordinary_file_pitch_prepares_only_with_exact_host_metadata() {
     let other = crate::VerifiedAudioFile::inspect(other_path, 16_000, reader, || false).unwrap();
     let mut editor = Editor::new(Project::new(16_000).unwrap(), 8).unwrap();
     let Created::Imported { clip, asset, .. } = editor
-        .execute(Command::ImportAudioTrack {
+        .execute(Command::from(hex_project::ClipCommand::ImportAudioTrack {
             name: "file".into(),
             path,
             sample_rate: 16_000,
             frames: 8192,
-        })
+        }))
         .unwrap()
     else {
         panic!("file fixture")
     };
     editor
-        .execute(Command::SetClipFades {
+        .execute(Command::from(hex_project::ClipCommand::SetClipFades {
             clip,
             fade_in: 0,
             fade_out: 0,
-        })
+        }))
         .unwrap();
     editor
-        .execute(Command::SetAudioClipPitch { clip, cents: 700 })
+        .execute(Command::from(hex_project::ClipCommand::SetAudioClipPitch {
+            clip,
+            cents: 700,
+        }))
         .unwrap();
     assert!(matches!(
-        editor.execute(Command::DuplicateClip(clip)).unwrap(),
+        editor
+            .execute(Command::from(hex_project::ClipCommand::DuplicateClip(clip)))
+            .unwrap(),
         Created::Clip(_)
     ));
     let raw = file.source_metadata(asset, 7).unwrap();
@@ -766,17 +780,21 @@ fn verified_recovered_sampler_and_file_prepare_in_one_bounded_control_graph() {
         .id();
     let mut editor = hex_project::Editor::new(project.clone(), 8).unwrap();
     editor
-        .execute(hex_project::Command::SetClipFades {
-            clip: clip_id,
-            fade_in: 0,
-            fade_out: 0,
-        })
+        .execute(hex_project::Command::from(
+            hex_project::ClipCommand::SetClipFades {
+                clip: clip_id,
+                fade_in: 0,
+                fade_out: 0,
+            },
+        ))
         .unwrap();
     editor
-        .execute(hex_project::Command::SetAudioClipPitch {
-            clip: clip_id,
-            cents: 700,
-        })
+        .execute(hex_project::Command::from(
+            hex_project::ClipCommand::SetAudioClipPitch {
+                clip: clip_id,
+                cents: 700,
+            },
+        ))
         .unwrap();
     let pitched = inputs
         .prepare_for_session(editor.project(), &candidate, &mut sink, context)
@@ -799,11 +817,13 @@ fn verified_recovered_sampler_and_file_prepare_in_one_bounded_control_graph() {
     );
     let mut repitched_editor = hex_project::Editor::new(project.clone(), 8).unwrap();
     repitched_editor
-        .execute(hex_project::Command::SetClipFades {
-            clip: clip_id,
-            fade_in: 0,
-            fade_out: 0,
-        })
+        .execute(hex_project::Command::from(
+            hex_project::ClipCommand::SetClipFades {
+                clip: clip_id,
+                fade_in: 0,
+                fade_out: 0,
+            },
+        ))
         .unwrap();
     let warp = hex_project::default_audio_warp(
         repitched_editor.project().clip(clip_id).unwrap(),
@@ -812,14 +832,18 @@ fn verified_recovered_sampler_and_file_prepare_in_one_bounded_control_graph() {
     )
     .unwrap();
     repitched_editor
-        .execute(hex_project::Command::SetAudioClipWarp {
-            clip: clip_id,
-            settings: Some(warp),
-        })
+        .execute(hex_project::Command::from(
+            hex_project::ClipCommand::SetAudioClipWarp {
+                clip: clip_id,
+                settings: Some(warp),
+            },
+        ))
         .unwrap();
     assert!(matches!(
         repitched_editor
-            .execute(hex_project::Command::DuplicateClip(clip_id))
+            .execute(hex_project::Command::from(
+                hex_project::ClipCommand::DuplicateClip(clip_id)
+            ))
             .unwrap(),
         hex_project::Created::Clip(_)
     ));
@@ -888,9 +912,11 @@ fn verified_recovered_sampler_and_file_prepare_in_one_bounded_control_graph() {
     );
     let mut changed = hex_project::Editor::new(repitched_editor.project().clone(), 8).unwrap();
     changed
-        .execute(hex_project::Command::SetProjectTempo {
-            tempo: hex_project::Tempo::new(180_000_000).unwrap(),
-        })
+        .execute(hex_project::Command::from(
+            hex_project::TrackCommand::SetProjectTempo {
+                tempo: hex_project::Tempo::new(180_000_000).unwrap(),
+            },
+        ))
         .unwrap();
     let raw = source.source_metadata(*id, 7).unwrap();
     let changed_requirement = hex_engine::audio_transform::StreamedRepitchRequirement::new(
@@ -1055,9 +1081,9 @@ fn verified_recovered_sampler_and_file_prepare_in_one_bounded_control_graph() {
     assert!(
         execute_command_timed(
             &mut mixed_session,
-            Command::SetTrackGains {
+            Command::from(hex_project::TrackCommand::SetTrackGains {
                 gains: vec![(track_id, 0.5)],
-            },
+            }),
             None,
             edit_context,
             ResidentWorkerContext {
@@ -1084,9 +1110,9 @@ fn verified_recovered_sampler_and_file_prepare_in_one_bounded_control_graph() {
     );
     let (_, edited_prepared) = execute_command_timed(
         &mut mixed_session,
-        Command::SetTrackGains {
+        Command::from(hex_project::TrackCommand::SetTrackGains {
             gains: vec![(track_id, 0.5)],
-        },
+        }),
         None,
         edit_context,
         ResidentWorkerContext {
@@ -1207,22 +1233,22 @@ fn ordinary_granular_metadata_capture_rejects_missing_duplicate_stale_and_foreig
         .unwrap();
         let mut editor = Editor::new(Project::new(16_000).unwrap(), 8).unwrap();
         let Created::Imported { clip, asset, .. } = editor
-            .execute(Command::ImportAudioTrack {
+            .execute(Command::from(hex_project::ClipCommand::ImportAudioTrack {
                 name: "granular".into(),
                 path,
                 sample_rate: 16_000,
                 frames: 8192,
-            })
+            }))
             .unwrap()
         else {
             panic!("fixture")
         };
         editor
-            .execute(Command::SetClipFades {
+            .execute(Command::from(hex_project::ClipCommand::SetClipFades {
                 clip,
                 fade_in: 0,
                 fade_out: 0,
-            })
+            }))
             .unwrap();
         let warp = hex_project::default_audio_warp(
             editor.project().clip(clip).unwrap(),
@@ -1231,10 +1257,10 @@ fn ordinary_granular_metadata_capture_rejects_missing_duplicate_stale_and_foreig
         )
         .unwrap();
         editor
-            .execute(Command::SetAudioClipWarp {
+            .execute(Command::from(hex_project::ClipCommand::SetAudioClipWarp {
                 clip,
                 settings: Some(warp),
-            })
+            }))
             .unwrap();
         let raw = file.source_metadata(asset, 7).unwrap();
         let requirement = StreamedGranularRequirement::new(
@@ -1286,7 +1312,10 @@ fn ordinary_granular_metadata_capture_rejects_missing_duplicate_stale_and_foreig
                 .is_err()
         );
         editor
-            .execute(Command::SetAudioClipPitch { clip, cents: 300 })
+            .execute(Command::from(hex_project::ClipCommand::SetAudioClipPitch {
+                clip,
+                cents: 300,
+            }))
             .unwrap();
         let changed = StreamedGranularRequirement::new(
             &raw,

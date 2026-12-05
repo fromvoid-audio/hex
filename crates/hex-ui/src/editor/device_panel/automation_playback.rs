@@ -178,16 +178,18 @@ mod tests {
     fn foreign_paint_checks_the_exact_class_and_stepped_values() {
         let mut editor = Editor::new(Project::new(48_000).unwrap(), 2).unwrap();
         let Created::Track(track) = editor
-            .execute(Command::InsertTrackWithDevice {
-                name: "fixture".into(),
-                before_track: None,
-                slot: TrackDeviceSlot::Effect,
-                state: hex_engine::default_native_device_state_for_class(
-                    NativeDeviceClass::Effect,
-                    DeviceTypeId::from_static("hex.rattle"),
-                )
-                .unwrap(),
-            })
+            .execute(Command::from(
+                hex_project::TrackCommand::InsertTrackWithDevice {
+                    name: "fixture".into(),
+                    before_track: None,
+                    slot: TrackDeviceSlot::Effect,
+                    state: hex_engine::default_native_device_state_for_class(
+                        NativeDeviceClass::Effect,
+                        DeviceTypeId::from_static("hex.rattle"),
+                    )
+                    .unwrap(),
+                },
+            ))
             .unwrap()
         else {
             panic!("track");

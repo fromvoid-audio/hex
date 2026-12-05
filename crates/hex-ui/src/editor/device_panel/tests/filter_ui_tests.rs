@@ -6,11 +6,11 @@ fn filter_panel_exposes_controls_and_wet_response(cx: &mut TestAppContext) {
     let type_id = hex_lattice_contract::DeviceTypeId::from_static("hex.filter");
     let mut controller = Editor::new(project, 8).unwrap();
     controller
-        .execute(Command::InsertDevice {
+        .execute(Command::from(hex_project::DeviceCommand::InsertDevice {
             track,
             before: None,
             state: hex_engine::default_native_device_state(type_id).unwrap(),
-        })
+        }))
         .unwrap();
     let device = controller.project().track(track).unwrap().devices()[0].id();
     let (handle, editor) = crate::editor::clip_drag_ui_test::editor_window(

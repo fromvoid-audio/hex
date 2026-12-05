@@ -54,12 +54,12 @@ pub(crate) fn insert_default_track_with_device(
         TrackDeviceSlot::Instrument => device_name,
         TrackDeviceSlot::Effect => project.next_default_track_name(0),
     };
-    let created = project.apply(Command::InsertTrackWithDevice {
+    let created = project.apply(Command::from(crate::TrackCommand::InsertTrackWithDevice {
         name,
         before_track,
         slot,
         state,
-    })?;
+    }))?;
     if let Created::Track(track) = created {
         project.track_mut(track)?.automatic_name = true;
     }
@@ -83,8 +83,14 @@ pub(crate) fn load_instrument(
         return Err(Invalid("instrument replacement target changed"));
     }
     let created = match replacing {
-        Some(device) => project.apply(Command::ReplaceDeviceState { device, state })?,
-        None => project.apply(Command::InsertInstrument { track, state })?,
+        Some(device) => project.apply(Command::from(crate::DeviceCommand::ReplaceDeviceState {
+            device,
+            state,
+        }))?,
+        None => project.apply(Command::from(crate::DeviceCommand::InsertInstrument {
+            track,
+            state,
+        }))?,
     };
     let target = project.track_mut(track)?;
     if target.automatic_name {
@@ -105,7 +111,9 @@ mod tests {
         assert_eq!(editor.project().next_default_track_name(2), "track 3");
 
         let Created::Track(first) = editor
-            .execute(Command::InsertDefaultTrack { before_track: None })
+            .execute(Command::from(crate::TrackCommand::InsertDefaultTrack {
+                before_track: None,
+            }))
             .unwrap()
         else {
             panic!("track")

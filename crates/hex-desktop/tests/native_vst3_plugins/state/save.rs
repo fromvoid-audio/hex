@@ -13,10 +13,12 @@ fn native_effect_save_keeps_pending_mix_publication_and_metadata_alias() {
     let (applied, _) = h.applied(0);
     let added = same_source_edit(
         &mut h,
-        Request::Edit(Command::InsertMainDevice {
-            before: None,
-            state: hex_engine::eq::EqState::default().encode().unwrap(),
-        }),
+        Request::Edit(Command::from(
+            hex_project::DeviceCommand::InsertMainDevice {
+                before: None,
+                state: hex_engine::eq::EqState::default().encode().unwrap(),
+            },
+        )),
     );
     let Some(Created::Device(alias_device)) = added.created else {
         panic!("comparison fixture")
@@ -24,7 +26,12 @@ fn native_effect_save_keeps_pending_mix_publication_and_metadata_alias() {
     let (applied, _) = h.applied(applied);
     h.run(Request::SaveCurrent);
     let path = files.0.join("effect.hex");
-    let changed = same_source_edit(&mut h, Request::Edit(Command::MasterGain { gain: 0.5 }));
+    let changed = same_source_edit(
+        &mut h,
+        Request::Edit(Command::from(hex_project::TrackCommand::MasterGain {
+            gain: 0.5,
+        })),
+    );
     assert!(changed.state.unsaved);
     // This pending graph retains the exact accepted plugin. Save must capture
     // it and save the authored mix value without requiring a callback ACK.

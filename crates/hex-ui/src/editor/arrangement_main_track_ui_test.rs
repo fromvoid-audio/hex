@@ -8,9 +8,9 @@ fn project_with_tracks(count: usize) -> Project {
     let mut editor = Editor::new(Project::new(48_000).expect("project"), 8).expect("editor");
     for index in 0..count {
         let Created::Track(_) = editor
-            .execute(Command::AddTrack {
+            .execute(Command::from(hex_project::TrackCommand::AddTrack {
                 name: format!("track {index}"),
-            })
+            }))
             .expect("add track")
         else {
             panic!("track result")
@@ -24,9 +24,9 @@ fn project_with_returns(count: usize) -> (Project, Vec<ReturnId>) {
     let mut ids = Vec::with_capacity(count);
     for index in 0..count {
         let Created::ReturnTrack(id) = editor
-            .execute(Command::AddReturnTrack {
+            .execute(Command::from(hex_project::TrackCommand::AddReturnTrack {
                 name: format!("return {index}"),
-            })
+            }))
             .expect("add return")
         else {
             panic!("return result")
@@ -109,9 +109,9 @@ fn return_section_is_bounded_and_pinned_above_main_at_minimum_size(cx: &mut Test
     let mut model = Editor::new(project, 64).unwrap();
     for index in 0..40 {
         model
-            .execute(Command::AddTrack {
+            .execute(Command::from(hex_project::TrackCommand::AddTrack {
                 name: format!("regular {index}"),
-            })
+            }))
             .unwrap();
     }
     let (handle, editor) = editor_window(cx, model.project().clone(), Arc::default());
@@ -156,17 +156,17 @@ fn return_section_is_bounded_and_pinned_above_main_at_minimum_size(cx: &mut Test
 fn focusing_a_return_keeps_regular_selection_and_project_scope(cx: &mut TestAppContext) {
     let mut editor = Editor::new(Project::new(48_000).expect("project"), 8).expect("editor");
     let Created::Track(track) = editor
-        .execute(Command::AddTrack {
+        .execute(Command::from(hex_project::TrackCommand::AddTrack {
             name: "audio".into(),
-        })
+        }))
         .expect("track")
     else {
         panic!("track result")
     };
     let Created::ReturnTrack(return_track) = editor
-        .execute(Command::AddReturnTrack {
+        .execute(Command::from(hex_project::TrackCommand::AddReturnTrack {
             name: "return a".into(),
-        })
+        }))
         .expect("return")
     else {
         panic!("return result")
@@ -619,9 +619,9 @@ fn return_headers_share_track_geometry_without_redundant_section_chrome(cx: &mut
             let (project, returns) = project_with_returns(count);
             let mut model = Editor::new(project, 8).unwrap();
             let Created::Track(track) = model
-                .execute(Command::AddTrack {
+                .execute(Command::from(hex_project::TrackCommand::AddTrack {
                     name: "ordinary".into(),
-                })
+                }))
                 .unwrap()
             else {
                 panic!("ordinary track")
@@ -750,7 +750,9 @@ fn clips_and_main_sections_share_grid_endpoints_through_fractional_pan_and_resiz
                 assert!(v.enqueue(Request::EditArrangementSection {
                     project_generation: v.project_generation,
                     revision,
-                    command: Command::RemoveArrangementSection(section),
+                    command: Command::from(hex_project::SectionCommand::RemoveArrangementSection(
+                        section
+                    )),
                 }));
             });
             pump(&editor, &mut visual);
@@ -765,15 +767,19 @@ fn clips_and_main_sections_share_grid_endpoints_through_fractional_pan_and_resiz
                 .unwrap()
         });
         for command in [
-            editor.read_with(&visual, |v, _| Command::MoveClip {
-                clip: audio,
-                track: v.state.as_ref().unwrap().project.tracks()[0].id(),
-                start: offset,
+            editor.read_with(&visual, |v, _| {
+                Command::from(hex_project::ClipCommand::MoveClip {
+                    clip: audio,
+                    track: v.state.as_ref().unwrap().project.tracks()[0].id(),
+                    start: offset,
+                })
             }),
-            editor.read_with(&visual, |v, _| Command::MoveMidiClip {
-                clip: midi,
-                track: v.state.as_ref().unwrap().project.tracks()[1].id(),
-                start: beat,
+            editor.read_with(&visual, |v, _| {
+                Command::from(hex_project::MidiCommand::MoveMidiClip {
+                    clip: midi,
+                    track: v.state.as_ref().unwrap().project.tracks()[1].id(),
+                    start: beat,
+                })
             }),
         ] {
             editor.update(&mut visual, |v, _| {
@@ -795,12 +801,12 @@ fn clips_and_main_sections_share_grid_endpoints_through_fractional_pan_and_resiz
             assert!(v.enqueue(Request::EditArrangementSection {
                 project_generation: v.project_generation,
                 revision,
-                command: Command::AddArrangementSection {
+                command: Command::from(hex_project::SectionCommand::AddArrangementSection {
                     name: "aligned".into(),
                     color: hex_project::ElementColor::Cyan,
                     start: section_start,
                     end: BeatTime::from_raw(beat.raw() + (2 << 32)),
-                },
+                }),
             }));
         });
         pump(&editor, &mut visual);
@@ -829,16 +835,16 @@ fn clips_and_main_sections_share_grid_endpoints_through_fractional_pan_and_resiz
                 .unwrap()
         });
         for command in [
-            Command::DuplicateClip(audio),
-            Command::DuplicateMidiClip(midi),
-            Command::SplitClip {
+            Command::from(hex_project::ClipCommand::DuplicateClip(audio)),
+            Command::from(hex_project::MidiCommand::DuplicateMidiClip(midi)),
+            Command::from(hex_project::ClipCommand::SplitClip {
                 clip: audio,
                 frame: offset + 48_000 - tail,
-            },
-            Command::SplitMidiClip {
+            }),
+            Command::from(hex_project::MidiCommand::SplitMidiClip {
                 clip: midi,
                 beat: split_beat,
-            },
+            }),
         ] {
             editor.update(&mut visual, |v, _| {
                 assert!(v.enqueue(Request::Edit(command)))
@@ -849,12 +855,12 @@ fn clips_and_main_sections_share_grid_endpoints_through_fractional_pan_and_resiz
             assert!(v.enqueue(Request::EditArrangementSection {
                 project_generation: v.project_generation,
                 revision: v.state.as_ref().unwrap().revision,
-                command: Command::AddArrangementSection {
+                command: Command::from(hex_project::SectionCommand::AddArrangementSection {
                     name: "successor".into(),
                     color: hex_project::ElementColor::Cyan,
                     start: BeatTime::from_raw(beat.raw() + (2 << 32)),
                     end: BeatTime::from_raw(beat.raw() + (4 << 32)),
-                },
+                }),
             }));
         });
         pump(&editor, &mut visual);

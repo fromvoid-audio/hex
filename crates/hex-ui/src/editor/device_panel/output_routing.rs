@@ -40,11 +40,13 @@ fn submit(
     if view.edit_pending() || !super::finalize_controls(view, cx) {
         return;
     }
-    let _ = view.enqueue(Request::Edit(Command::SetDeviceOutputRoute {
-        device,
-        bus_index,
-        destination,
-    }));
+    let _ = view.enqueue(Request::Edit(Command::from(
+        hex_project::RoutingCommand::SetDeviceOutputRoute {
+            device,
+            bus_index,
+            destination,
+        },
+    )));
     cx.notify();
 }
 

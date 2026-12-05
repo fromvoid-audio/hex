@@ -69,22 +69,22 @@ fn selected_long_clip_warp_toggle_enables_tones(cx: &mut TestAppContext) {
     use hex_project::{Created, Editor, Project};
     let mut model = Editor::new(Project::new(48_000).unwrap(), 8).unwrap();
     let Created::Imported { track, clip, .. } = model
-        .execute(Command::ImportAudioTrack {
+        .execute(Command::from(hex_project::ClipCommand::ImportAudioTrack {
             name: "long".into(),
             path: "long.wav".into(),
             sample_rate: 48_000,
             frames: 20_000_000,
-        })
+        }))
         .unwrap()
     else {
         panic!("fixture import");
     };
     model
-        .execute(Command::SetClipFades {
+        .execute(Command::from(hex_project::ClipCommand::SetClipFades {
             clip,
             fade_in: 0,
             fade_out: 0,
-        })
+        }))
         .unwrap();
     let (handle, editor) =
         super::super::clip_drag_ui_test::editor_window(cx, model.project().clone(), Arc::default());
@@ -101,10 +101,9 @@ fn selected_long_clip_warp_toggle_enables_tones(cx: &mut TestAppContext) {
     let edit = editor.read_with(cx, |view, _| {
         view.test_probes.last_enqueued_edit.clone().unwrap()
     });
-    assert!(matches!(&edit,
-        Command::SetAudioClipWarp { clip: id, settings: Some(settings) }
-        if *id == clip && matches!(settings.mode, WarpMode::Tones { .. })
-    ));
+    assert!(
+        matches!(edit.as_clip(), Some(hex_project::ClipCommand::SetAudioClipWarp { clip: id, settings: Some(settings) }) if *id == clip && matches!(settings.mode, WarpMode::Tones { .. }))
+    );
     model.execute(edit).unwrap();
     let result = model.project().clip(clip).unwrap();
     assert_eq!(result.duration(), 20_000_000);
@@ -493,7 +492,7 @@ fn shift_selected_warp_applies_to_every_clip_with_its_own_source_region(cx: &mut
             hex_project::Editor::new((*view.state.as_ref().unwrap().project).clone(), 16).unwrap();
         let asset = model.project().clip(first).unwrap().asset();
         let hex_project::Created::Clip(second) = model
-            .execute(Command::PlaceClip {
+            .execute(Command::from(hex_project::ClipCommand::PlaceClip {
                 track,
                 asset,
                 start: 144_000,
@@ -501,16 +500,16 @@ fn shift_selected_warp_applies_to_every_clip_with_its_own_source_region(cx: &mut
                 source_offset: 12_000,
                 source_length: 24_000,
                 looping: false,
-            })
+            }))
             .unwrap()
         else {
             panic!("clip")
         };
         model
-            .execute(Command::SetAudioClipPitch {
+            .execute(Command::from(hex_project::ClipCommand::SetAudioClipPitch {
                 clip: second,
                 cents: 700,
-            })
+            }))
             .unwrap();
         (model, second)
     });
@@ -600,10 +599,10 @@ fn shift_selected_warp_applies_to_every_clip_with_its_own_source_region(cx: &mut
         );
         let request = view
             .resolve_clip_action_scope(
-                Request::Edit(Command::SetAudioClipGain {
+                Request::Edit(Command::from(hex_project::ClipCommand::SetAudioClipGain {
                     clip: second,
                     millidb: -6_000,
-                }),
+                })),
                 false,
             )
             .unwrap();
@@ -617,31 +616,31 @@ fn shift_selected_warp_applies_to_every_clip_with_its_own_source_region(cx: &mut
         }
         assert!(
             view.resolve_clip_action_scope(
-                Request::Edit(Command::TrimClipEdge {
+                Request::Edit(Command::from(hex_project::ClipCommand::TrimClipEdge {
                     clip: second,
                     edge: hex_project::TrimEdge::Left,
                     frame: 145_000,
-                }),
+                })),
                 false
             )
             .is_err()
         );
         assert!(
             view.resolve_clip_action_scope(
-                Request::Edit(Command::SetAudioClipWarp {
+                Request::Edit(Command::from(hex_project::ClipCommand::SetAudioClipWarp {
                     clip: second,
                     settings: None,
-                }),
+                })),
                 false
             )
             .is_err()
         );
         assert!(
             view.resolve_clip_action_scope(
-                Request::Edit(Command::SetAudioClipWarp {
+                Request::Edit(Command::from(hex_project::ClipCommand::SetAudioClipWarp {
                     clip: second,
                     settings: None,
-                }),
+                })),
                 true
             )
             .is_ok()

@@ -6,25 +6,25 @@ fn beat(value: u64) -> BeatTime {
 fn fixture(looping: bool, source_start: u64) -> (Editor, ClipId) {
     let mut editor = Editor::new(Project::new(48_000).expect("project"), 32).expect("editor");
     let Created::Track(track) = editor
-        .execute(Command::AddTrack {
+        .execute(Command::from(hex_project::TrackCommand::AddTrack {
             name: "hybrid".into(),
-        })
+        }))
         .expect("track")
     else {
         panic!("track id")
     };
     let Created::Clip(clip) = editor
-        .execute(Command::PlaceMidiClip {
+        .execute(Command::from(hex_project::MidiCommand::PlaceMidiClip {
             track,
             start: beat(10),
             length: beat(12),
-        })
+        }))
         .expect("clip")
     else {
         panic!("clip id")
     };
     editor
-        .execute(Command::SetMidiClipSource {
+        .execute(Command::from(hex_project::MidiCommand::SetMidiClipSource {
             clip,
             source_length: beat(8),
             source_start: beat(source_start),
@@ -32,17 +32,17 @@ fn fixture(looping: bool, source_start: u64) -> (Editor, ClipId) {
             loop_end: beat(6),
             looping,
             length: beat(12),
-        })
+        }))
         .expect("source");
     editor
-        .execute(Command::AddMidiNote {
+        .execute(Command::from(hex_project::MidiCommand::AddMidiNote {
             clip,
             start: beat(4),
             duration: beat(1),
             pitch: 60,
             channel: 0,
             velocity: 100,
-        })
+        }))
         .expect("note");
     (editor, clip)
 }
@@ -60,11 +60,11 @@ fn midi_trim_preserves_notes_source_and_history_and_can_reveal_them_again() {
     assert_eq!(candidate.playback_offset(), beat(3));
     assert_eq!(editor.project().midi_clip(id), Some(&original));
     editor
-        .execute(Command::TrimMidiClipEdge {
+        .execute(Command::from(hex_project::MidiCommand::TrimMidiClipEdge {
             clip: id,
             edge: TrimEdge::Left,
             beat: beat(13),
-        })
+        }))
         .expect("trim");
     let trimmed = editor.project().midi_clip(id).expect("clip").clone();
     assert_eq!(
@@ -95,11 +95,11 @@ fn midi_trim_preserves_notes_source_and_history_and_can_reveal_them_again() {
     assert!(editor.redo());
     assert_eq!(editor.project().midi_clip(id), Some(&trimmed));
     editor
-        .execute(Command::TrimMidiClipEdge {
+        .execute(Command::from(hex_project::MidiCommand::TrimMidiClipEdge {
             clip: id,
             edge: TrimEdge::Left,
             beat: beat(10),
-        })
+        }))
         .expect("reveal");
     assert_eq!(editor.project().midi_clip(id), Some(&original));
     let restored = Project::from_snapshot(editor.project().snapshot()).expect("snapshot roundtrip");
@@ -172,11 +172,11 @@ fn midi_loop_left_trim_advances_intro_and_rewinds_loop_phase_without_note_expans
         .expect("rewind");
     assert_eq!(rewound.source_start(), beat(5));
     editor
-        .execute(Command::TrimMidiClipEdge {
+        .execute(Command::from(hex_project::MidiCommand::TrimMidiClipEdge {
             clip: id,
             edge: TrimEdge::Left,
             beat: beat(8),
-        })
+        }))
         .expect("apply");
     let changed = editor.project().midi_clip(id).expect("clip");
     assert_eq!(changed.notes(), clip.notes());
@@ -194,11 +194,11 @@ fn midi_loop_left_trim_advances_intro_and_rewinds_loop_phase_without_note_expans
 fn midi_unchanged_resize_keeps_redo_and_source_identity() {
     let (mut editor, id) = fixture(true, 3);
     editor
-        .execute(Command::TrimMidiClipEdge {
+        .execute(Command::from(hex_project::MidiCommand::TrimMidiClipEdge {
             clip: id,
             edge: TrimEdge::Right,
             beat: beat(16),
-        })
+        }))
         .expect("resize");
     assert!(editor.undo());
     let before = editor
@@ -207,11 +207,11 @@ fn midi_unchanged_resize_keeps_redo_and_source_identity() {
         .expect("clip")
         .source_identity();
     editor
-        .execute(Command::TrimMidiClipEdge {
+        .execute(Command::from(hex_project::MidiCommand::TrimMidiClipEdge {
             clip: id,
             edge: TrimEdge::Left,
             beat: beat(10),
-        })
+        }))
         .expect("noop");
     assert!(editor.can_redo());
     assert_eq!(
@@ -234,11 +234,13 @@ fn one_shot_left_extension_prepends_blank_time_and_preserves_absolute_notes_and_
         value: 35,
     };
     editor
-        .execute(Command::SetMidiExpressionLane {
-            clip: id,
-            kind,
-            points: vec![point],
-        })
+        .execute(Command::from(
+            hex_project::MidiCommand::SetMidiExpressionLane {
+                clip: id,
+                kind,
+                points: vec![point],
+            },
+        ))
         .unwrap();
     let before = editor.project().snapshot();
     let original = editor.project().midi_clip(id).unwrap().clone();
@@ -251,11 +253,11 @@ fn one_shot_left_extension_prepends_blank_time_and_preserves_absolute_notes_and_
         (beat(2), beat(20), beat(5))
     );
     editor
-        .execute(Command::TrimMidiClipEdge {
+        .execute(Command::from(hex_project::MidiCommand::TrimMidiClipEdge {
             clip: id,
             edge: TrimEdge::Left,
             beat: beat(2),
-        })
+        }))
         .unwrap();
     let extended = editor.project().midi_clip(id).unwrap();
     assert_eq!(extended.source_start(), BeatTime::ZERO);
@@ -310,11 +312,11 @@ fn one_shot_left_extension_prepends_blank_time_and_preserves_absolute_notes_and_
     assert_eq!(editor.project().snapshot(), after);
     // Hiding the prefix does not destructively normalize notes or consume IDs.
     editor
-        .execute(Command::TrimMidiClipEdge {
+        .execute(Command::from(hex_project::MidiCommand::TrimMidiClipEdge {
             clip: id,
             edge: TrimEdge::Left,
             beat: beat(10),
-        })
+        }))
         .unwrap();
     let shrunk = editor.project().midi_clip(id).unwrap();
     assert_eq!(shrunk.source_start(), BeatTime::ZERO);
@@ -341,11 +343,11 @@ fn left_extension_small_domain_keeps_right_edge_and_source_note_timeline_invaria
             for requested in 0..=start {
                 let (mut editor, id) = fixture(false, source_start);
                 editor
-                    .execute(Command::MoveMidiClip {
+                    .execute(Command::from(hex_project::MidiCommand::MoveMidiClip {
                         clip: id,
                         track: editor.project().tracks()[0].id(),
                         start: beat(start),
-                    })
+                    }))
                     .unwrap();
                 let original = editor.project().midi_clip(id).unwrap().clone();
                 let preview = original
@@ -357,11 +359,11 @@ fn left_extension_small_domain_keeps_right_edge_and_source_note_timeline_invaria
                     original.start().raw() + original.length().raw()
                 );
                 editor
-                    .execute(Command::TrimMidiClipEdge {
+                    .execute(Command::from(hex_project::MidiCommand::TrimMidiClipEdge {
                         clip: id,
                         edge: TrimEdge::Left,
                         beat: beat(requested),
-                    })
+                    }))
                     .unwrap();
                 let actual = editor.project().midi_clip(id).unwrap();
                 for (before, after) in original.notes().iter().zip(actual.notes()) {
@@ -386,7 +388,7 @@ fn left_extension_small_domain_keeps_right_edge_and_source_note_timeline_invaria
 fn left_extension_checked_source_capacity_and_refused_preparation_preserve_history() {
     let (mut editor, id) = fixture(false, 0);
     editor
-        .execute(Command::SetMidiClipSource {
+        .execute(Command::from(hex_project::MidiCommand::SetMidiClipSource {
             clip: id,
             source_length: BeatTime::from_raw(u64::MAX - 3),
             source_start: BeatTime::ZERO,
@@ -394,7 +396,7 @@ fn left_extension_checked_source_capacity_and_refused_preparation_preserve_histo
             loop_end: BeatTime::from_raw(u64::MAX - 3),
             looping: false,
             length: beat(12),
-        })
+        }))
         .unwrap();
     let original = editor.project().midi_clip(id).unwrap();
     let preview = original
@@ -403,11 +405,11 @@ fn left_extension_checked_source_capacity_and_refused_preparation_preserve_histo
     assert_eq!(preview.start().raw(), original.start().raw() - 3);
     assert_eq!(preview.source_prefix().raw(), 3);
     let before = editor.project().snapshot();
-    let command = Command::TrimMidiClipEdge {
+    let command = Command::from(hex_project::MidiCommand::TrimMidiClipEdge {
         clip: id,
         edge: TrimEdge::Left,
         beat: BeatTime::ZERO,
-    };
+    });
     let result = editor.execute_validated(command.clone(), |candidate| {
         assert_eq!(
             candidate.midi_clip(id).unwrap().source_length().raw(),

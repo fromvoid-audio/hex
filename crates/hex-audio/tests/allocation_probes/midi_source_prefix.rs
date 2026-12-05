@@ -54,32 +54,35 @@ fn compare(mutable: bool, block_size: usize, looping: bool) -> Result<(), Box<dy
     } else {
         hex_project::default_instrument_state()?
     };
-    let Created::Track(track) = editor.execute(Command::InsertTrackWithDevice {
-        name: "translated held note".into(),
-        before_track: None,
-        slot: hex_project::TrackDeviceSlot::Instrument,
-        state,
-    })?
+    let Created::Track(track) = editor.execute(Command::from(
+        hex_project::TrackCommand::InsertTrackWithDevice {
+            name: "translated held note".into(),
+            before_track: None,
+            slot: hex_project::TrackDeviceSlot::Instrument,
+            state,
+        },
+    ))?
     else {
         return Err("track".into());
     };
-    let Created::Clip(clip) = editor.execute(Command::PlaceMidiClip {
-        track,
-        start: BeatTime::ZERO,
-        length: BeatTime::from_quarters(4)?,
-    })?
+    let Created::Clip(clip) =
+        editor.execute(Command::from(hex_project::MidiCommand::PlaceMidiClip {
+            track,
+            start: BeatTime::ZERO,
+            length: BeatTime::from_quarters(4)?,
+        }))?
     else {
         return Err("clip".into());
     };
-    editor.execute(Command::AddMidiNote {
+    editor.execute(Command::from(hex_project::MidiCommand::AddMidiNote {
         clip,
         start: BeatTime::ZERO,
         duration: BeatTime::from_quarters(3)?,
         pitch: 60,
         channel: 0,
         velocity: 100,
-    })?;
-    editor.execute(Command::SetMidiClipSource {
+    }))?;
+    editor.execute(Command::from(hex_project::MidiCommand::SetMidiClipSource {
         clip,
         source_length: BeatTime::from_quarters(8)?,
         source_start: BeatTime::ZERO,
@@ -87,32 +90,38 @@ fn compare(mutable: bool, block_size: usize, looping: bool) -> Result<(), Box<dy
         loop_end: BeatTime::from_ratio(5, 2)?,
         looping,
         length: BeatTime::from_quarters(4)?,
-    })?;
-    let Created::Note(moved) = editor.execute(Command::AddMidiNote {
-        clip,
-        start: BeatTime::from_quarters(6)?,
-        duration: BeatTime::from_ratio(1, 4)?,
-        pitch: 72,
-        channel: 2,
-        velocity: 71,
-    })?
+    }))?;
+    let Created::Note(moved) =
+        editor.execute(Command::from(hex_project::MidiCommand::AddMidiNote {
+            clip,
+            start: BeatTime::from_quarters(6)?,
+            duration: BeatTime::from_ratio(1, 4)?,
+            pitch: 72,
+            channel: 2,
+            velocity: 71,
+        }))?
     else {
         return Err("note".into());
     };
-    editor.execute(Command::SetTempoPoint {
+    editor.execute(Command::from(hex_project::TrackCommand::SetTempoPoint {
         beat: BeatTime::from_quarters(2)?,
         tempo: hex_project::Tempo::new(93_500_000)?,
-    })?;
-    editor.execute(Command::ReplaceMidiClipVolume {
-        clip,
-        volume: MidiClipVolume::new(
-            vec![
-                MidiClipVolumePoint::linear(BeatTime::ZERO, MidiClipGain::new(0.25)?),
-                MidiClipVolumePoint::linear(BeatTime::from_quarters(4)?, MidiClipGain::new(0.75)?),
-            ],
-            BeatTime::from_quarters(8)?,
-        )?,
-    })?;
+    }))?;
+    editor.execute(Command::from(
+        hex_project::MidiCommand::ReplaceMidiClipVolume {
+            clip,
+            volume: MidiClipVolume::new(
+                vec![
+                    MidiClipVolumePoint::linear(BeatTime::ZERO, MidiClipGain::new(0.25)?),
+                    MidiClipVolumePoint::linear(
+                        BeatTime::from_quarters(4)?,
+                        MidiClipGain::new(0.75)?,
+                    ),
+                ],
+                BeatTime::from_quarters(8)?,
+            )?,
+        },
+    ))?;
     let prepare = |project: &Project| -> Result<Arc<PreparedRevision>, Box<dyn Error>> {
         Ok(Arc::new(PreparedRevision::prepare(
             project,
@@ -195,18 +204,20 @@ fn compare(mutable: bool, block_size: usize, looping: bool) -> Result<(), Box<dy
             control.reclaim();
         }
         if limit == 30_000 {
-            editor.execute(Command::UpdateMidiNotesWithSourcePrefix {
-                clip,
-                prefix: BeatTime::from_ratio(5, 4)?,
-                notes: vec![MidiNoteUpdate {
-                    note: moved,
-                    start: BeatTime::ZERO,
-                    duration: BeatTime::from_ratio(1, 4)?,
-                    pitch: 72,
-                    channel: 2,
-                    velocity: 71,
-                }],
-            })?;
+            editor.execute(Command::from(
+                hex_project::MidiCommand::UpdateMidiNotesWithSourcePrefix {
+                    clip,
+                    prefix: BeatTime::from_ratio(5, 4)?,
+                    notes: vec![MidiNoteUpdate {
+                        note: moved,
+                        start: BeatTime::ZERO,
+                        duration: BeatTime::from_ratio(1, 4)?,
+                        pitch: 72,
+                        channel: 2,
+                        velocity: 71,
+                    }],
+                },
+            ))?;
             assert_eq!(
                 hex_engine::compile::midi_events(editor.project())?,
                 edges,

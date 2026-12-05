@@ -136,38 +136,40 @@ fn source_fixture_using(
     .to_vec();
     let mut editor = Editor::new(Project::new(rate).unwrap(), 8).unwrap();
     let Created::Imported { clip, asset, .. } = editor
-        .execute(Command::ImportAudioTrack {
+        .execute(Command::from(hex_project::ClipCommand::ImportAudioTrack {
             name: "granular".into(),
             path: wav.0.clone(),
             sample_rate: rate,
             frames: converted_frames,
-        })
+        }))
         .unwrap()
     else {
         panic!("audio fixture")
     };
     editor
-        .execute(Command::SetClipFades {
+        .execute(Command::from(hex_project::ClipCommand::SetClipFades {
             clip,
             fade_in: 0,
             fade_out: 0,
-        })
+        }))
         .unwrap();
     editor
-        .execute(Command::SetAudioClipMusical {
-            clip,
-            enabled: true,
-        })
+        .execute(Command::from(
+            hex_project::ClipCommand::SetAudioClipMusical {
+                clip,
+                enabled: true,
+            },
+        ))
         .unwrap();
     if nan_tail {
         editor
-            .execute(Command::TrimClip {
+            .execute(Command::from(hex_project::ClipCommand::TrimClip {
                 clip,
                 start: 0,
                 duration: converted_frames / 2,
                 source_offset: 0,
                 source_length: converted_frames / 2,
-            })
+            }))
             .unwrap();
     }
     let warp = default_audio_warp(
@@ -177,10 +179,10 @@ fn source_fixture_using(
     )
     .unwrap();
     editor
-        .execute(Command::SetAudioClipWarp {
+        .execute(Command::from(hex_project::ClipCommand::SetAudioClipWarp {
             clip,
             settings: Some(warp),
-        })
+        }))
         .unwrap();
     let raw = StreamedSourceMetadata::new(
         StreamSourceKey::new(7, asset),

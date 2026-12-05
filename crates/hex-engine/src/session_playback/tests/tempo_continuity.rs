@@ -365,10 +365,10 @@ fn tempo_remap_with_instrument_reenable_releases_suppression_at_new_loop_end() {
     let disabled = Project::from_legacy_snapshot(disabled_snapshot).unwrap();
     let mut edited = Editor::new(enabled, 8).unwrap();
     edited
-        .execute(Command::SetTempoPoint {
+        .execute(Command::from(hex_project::TrackCommand::SetTempoPoint {
             beat: BeatTime::ZERO,
             tempo: Tempo::new(60_000_000).unwrap(),
-        })
+        }))
         .unwrap();
 
     let mut previous = SessionPlayback::new(revision_with_instrument_registry(
@@ -431,10 +431,10 @@ fn tempo_remap_releases_held_mutable_instrument_at_the_cut_across_block_sizes() 
         );
         let mut edited = Editor::new(old_project.clone(), 8).unwrap();
         edited
-            .execute(Command::SetTempoPoint {
+            .execute(Command::from(hex_project::TrackCommand::SetTempoPoint {
                 beat: BeatTime::ZERO,
                 tempo: Tempo::new(60_000_000).unwrap(),
-            })
+            }))
             .unwrap();
         for (block, cut, released, live) in [64, 512].into_iter().flat_map(|block| {
             [(3_001_u64, false), (24_001, true)]
@@ -558,10 +558,10 @@ fn tempo_remap_after_instrument_changes_does_not_duplicate_old_note() {
 
     let mut edited = Editor::new(first_project, 8).unwrap();
     edited
-        .execute(Command::SetTempoPoint {
+        .execute(Command::from(hex_project::TrackCommand::SetTempoPoint {
             beat: BeatTime::ZERO,
             tempo: Tempo::new(60_000_000).unwrap(),
-        })
+        }))
         .unwrap();
     let mut next = SessionPlayback::new(revision_with_instrument_registry(
         edited.project(),
@@ -630,10 +630,10 @@ fn tempo_remap_preserves_session_tail_after_return_to_arrangement() {
     }
     let mut edited = Editor::new(original, 8).unwrap();
     edited
-        .execute(Command::SetTempoPoint {
+        .execute(Command::from(hex_project::TrackCommand::SetTempoPoint {
             beat: BeatTime::ZERO,
             tempo: Tempo::new(60_000_000).unwrap(),
-        })
+        }))
         .unwrap();
     let mut snapshot = edited.project().snapshot();
     snapshot.loop_region = Some(LoopRegion::new(0, 300, true).unwrap());

@@ -11,9 +11,9 @@ fn one_track_project() -> Project {
     let mut editor =
         Editor::new(Project::new(48_000).expect("project"), 8).expect("project editor");
     editor
-        .execute(Command::AddTrack {
+        .execute(Command::from(hex_project::TrackCommand::AddTrack {
             name: "arrangement".into(),
-        })
+        }))
         .expect("track");
     editor.project().clone()
 }
@@ -53,9 +53,9 @@ fn route_gate_rejects_pending_or_non_arrangement_owners() {
 fn route_gate_accepts_reordering_but_requires_every_track_exactly_once() {
     let mut editor = Editor::new(one_track_project(), 8).unwrap();
     editor
-        .execute(Command::AddTrack {
+        .execute(Command::from(hex_project::TrackCommand::AddTrack {
             name: "second".into(),
-        })
+        }))
         .unwrap();
     let project = editor.project();
     let route = |index: usize| SessionRouteEntry {

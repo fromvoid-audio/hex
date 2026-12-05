@@ -41,11 +41,13 @@ fn wheel_zoom_anchors_pointer_and_does_not_mutate_project(cx: &mut TestAppContex
 fn newly_selected_clip_fits_once_and_worker_ack_keeps_manual_zoom(cx: &mut TestAppContext) {
     let (mut visual, editor, _environment, original) = fixture(cx);
     editor.update(&mut visual, |v, _| {
-        assert!(v.enqueue(Request::Edit(Command::PlaceMidiClip {
-            track: v.selected_track.unwrap(),
-            start: BeatTime::from_quarters(8).unwrap(),
-            length: BeatTime::from_quarters(32).unwrap(),
-        })));
+        assert!(v.enqueue(Request::Edit(Command::from(
+            hex_project::MidiCommand::PlaceMidiClip {
+                track: v.selected_track.unwrap(),
+                start: BeatTime::from_quarters(8).unwrap(),
+                length: BeatTime::from_quarters(32).unwrap(),
+            }
+        ))));
     });
     pump(&editor, &mut visual);
     let selected = editor.read_with(&visual, |v, _| {
@@ -73,10 +75,12 @@ fn newly_selected_clip_fits_once_and_worker_ack_keeps_manual_zoom(cx: &mut TestA
         )
     });
     editor.update(&mut visual, |v, _| {
-        assert!(v.enqueue(Request::Edit(Command::RenameTrack {
-            track: v.selected_track.unwrap(),
-            name: "ack".into()
-        })))
+        assert!(v.enqueue(Request::Edit(Command::from(
+            hex_project::TrackCommand::RenameTrack {
+                track: v.selected_track.unwrap(),
+                name: "ack".into()
+            }
+        ))))
     });
     pump(&editor, &mut visual);
     editor.read_with(&visual, |v, _| {
@@ -249,10 +253,12 @@ fn wheel_can_zoom_out_past_source_and_ack_keeps_view(cx: &mut TestAppContext) {
         "must see space beyond a full-source note"
     );
     editor.update(&mut visual, |v, _| {
-        assert!(v.enqueue(Request::Edit(Command::RenameTrack {
-            track: v.selected_track.unwrap(),
-            name: "zoom ack".into()
-        })));
+        assert!(v.enqueue(Request::Edit(Command::from(
+            hex_project::TrackCommand::RenameTrack {
+                track: v.selected_track.unwrap(),
+                name: "zoom ack".into()
+            }
+        ))));
     });
     pump(&editor, &mut visual);
     editor.read_with(&visual, |v, _| {
@@ -415,27 +421,31 @@ fn short_source_long_arrangement_notes_visibly_shrink_when_zooming_out(cx: &mut 
     let (mut visual, editor, _environment, clip) = fixture(cx);
     let quarter = BeatTime::from_raw(BeatTime::ONE.raw() / 4);
     editor.update(&mut visual, |v, _| {
-        assert!(v.enqueue(Request::Edit(Command::SetMidiClipSource {
-            clip,
-            source_length: quarter,
-            source_start: BeatTime::ZERO,
-            loop_start: BeatTime::ZERO,
-            loop_end: quarter,
-            looping: false,
-            length: BeatTime::from_raw(BeatTime::ONE.raw() * 7 / 2),
-        })))
+        assert!(v.enqueue(Request::Edit(Command::from(
+            hex_project::MidiCommand::SetMidiClipSource {
+                clip,
+                source_length: quarter,
+                source_start: BeatTime::ZERO,
+                loop_start: BeatTime::ZERO,
+                loop_end: quarter,
+                looping: false,
+                length: BeatTime::from_raw(BeatTime::ONE.raw() * 7 / 2),
+            }
+        ))))
     });
     pump(&editor, &mut visual);
     for pitch in [59, 63] {
         editor.update(&mut visual, |v, _| {
-            assert!(v.enqueue(Request::Edit(Command::AddMidiNote {
-                clip,
-                start: BeatTime::ZERO,
-                duration: quarter,
-                pitch,
-                channel: 0,
-                velocity: 100,
-            })))
+            assert!(v.enqueue(Request::Edit(Command::from(
+                hex_project::MidiCommand::AddMidiNote {
+                    clip,
+                    start: BeatTime::ZERO,
+                    duration: quarter,
+                    pitch,
+                    channel: 0,
+                    velocity: 100,
+                }
+            ))))
         });
         pump(&editor, &mut visual);
     }
@@ -549,10 +559,12 @@ fn option_wheel_zooms_pitch_under_pointer_and_preserves_time_and_history(cx: &mu
             v.midi_editor.piano_pitch
         });
         editor.update(&mut visual, |v, _| {
-            assert!(v.enqueue(Request::Edit(Command::RenameTrack {
-                track: v.selected_track.unwrap(),
-                name: "ack".into()
-            })))
+            assert!(v.enqueue(Request::Edit(Command::from(
+                hex_project::TrackCommand::RenameTrack {
+                    track: v.selected_track.unwrap(),
+                    name: "ack".into()
+                }
+            ))))
         });
         pump(&editor, &mut visual);
         editor.read_with(&visual, |v, _| {
@@ -784,19 +796,21 @@ fn resized_grid_rebounds_manual_zoom_and_keeps_the_full_note_fit(cx: &mut TestAp
 
     editor.update(&mut visual, |view, _| {
         assert!(
-            view.enqueue(Request::Edit(Command::AddMidiNotes {
-                clip,
-                notes: [0, 127]
-                    .map(|pitch| hex_project::MidiNoteInsert {
-                        active: true,
-                        start: BeatTime::ZERO,
-                        duration: BeatTime::ONE,
-                        pitch,
-                        channel: 0,
-                        velocity: 90,
-                    })
-                    .into(),
-            }))
+            view.enqueue(Request::Edit(Command::from(
+                hex_project::MidiCommand::AddMidiNotes {
+                    clip,
+                    notes: [0, 127]
+                        .map(|pitch| hex_project::MidiNoteInsert {
+                            active: true,
+                            start: BeatTime::ZERO,
+                            duration: BeatTime::ONE,
+                            pitch,
+                            channel: 0,
+                            velocity: 90,
+                        })
+                        .into(),
+                }
+            )))
         );
     });
     pump(&editor, &mut visual);

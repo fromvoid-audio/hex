@@ -138,15 +138,18 @@ mod automatic_color_tests {
                 for (color, count) in palette.into_iter().zip(counts) {
                     for _ in 0..count {
                         let Created::Track(track) = editor
-                            .execute(Command::AddTrack {
+                            .execute(Command::from(crate::TrackCommand::AddTrack {
                                 name: "authored".into(),
-                            })
+                            }))
                             .unwrap()
                         else {
                             panic!("track");
                         };
                         editor
-                            .execute(Command::SetTrackColor { track, color })
+                            .execute(Command::from(crate::TrackCommand::SetTrackColor {
+                                track,
+                                color,
+                            }))
                             .unwrap();
                     }
                 }

@@ -114,14 +114,16 @@ mod tests {
     fn with_v2_asset() -> (Project, u64) {
         let mut editor = Editor::new(crate::decode(SCHEMA63).unwrap(), 8).unwrap();
         let Created::Imported { asset, .. } = editor
-            .execute(Command::ImportPreparedAudioTrack {
-                name: "kaiser".into(),
-                path: "Media/source-96000.wav".into(),
-                source_sample_rate: 96_000,
-                source_frames: 9_600,
-                playback_frames: 4_800,
-                conversion_version: SINC_CONVERSION_V2,
-            })
+            .execute(Command::from(
+                hex_project::ClipCommand::ImportPreparedAudioTrack {
+                    name: "kaiser".into(),
+                    path: "Media/source-96000.wav".into(),
+                    source_sample_rate: 96_000,
+                    source_frames: 9_600,
+                    playback_frames: 4_800,
+                    conversion_version: SINC_CONVERSION_V2,
+                },
+            ))
             .unwrap()
         else {
             panic!("import")

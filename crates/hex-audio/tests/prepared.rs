@@ -30,110 +30,116 @@ fn publish(control: &mut prepared::Control, playback: Playback) -> u64 {
 fn session_project() -> (CanonicalProject, hex_project::TrackId, hex_project::ClipId) {
     let mut editor = Editor::new(CanonicalProject::new(48_000).unwrap(), 8).unwrap();
     let track = match editor
-        .execute(Command::InsertTrackWithDevice {
-            name: "keys".into(),
-            before_track: None,
-            slot: hex_project::TrackDeviceSlot::Instrument,
-            state: hex_project::default_instrument_state().expect("fixture instrument state"),
-        })
+        .execute(Command::from(
+            hex_project::TrackCommand::InsertTrackWithDevice {
+                name: "keys".into(),
+                before_track: None,
+                slot: hex_project::TrackDeviceSlot::Instrument,
+                state: hex_project::default_instrument_state().expect("fixture instrument state"),
+            },
+        ))
         .unwrap()
     {
         Created::Track(track) => track,
         _ => panic!("expected instrument track"),
     };
     let arrangement = match editor
-        .execute(Command::PlaceMidiClip {
+        .execute(Command::from(hex_project::MidiCommand::PlaceMidiClip {
             track,
             start: BeatTime::ZERO,
             length: BeatTime::from_quarters(4).unwrap(),
-        })
+        }))
         .unwrap()
     {
         Created::Clip(clip) => clip,
         _ => panic!("expected arrangement clip"),
     };
     editor
-        .execute(Command::AddMidiNote {
+        .execute(Command::from(hex_project::MidiCommand::AddMidiNote {
             clip: arrangement,
             start: BeatTime::ZERO,
             duration: BeatTime::from_quarters(2).unwrap(),
             pitch: 48,
             channel: 0,
             velocity: 100,
-        })
+        }))
         .unwrap();
     let scene = match editor
-        .execute(Command::AddScene {
+        .execute(Command::from(hex_project::ClipCommand::AddScene {
             name: "scene".into(),
-        })
+        }))
         .unwrap()
     {
         Created::Scene(scene) => scene,
         _ => panic!("expected scene"),
     };
     let clip = match editor
-        .execute(Command::CreateSessionMidiClip {
-            track,
-            scene,
-            name: "session keys".into(),
-            source_length: BeatTime::from_quarters(2).unwrap(),
-        })
+        .execute(Command::from(
+            hex_project::ClipCommand::CreateSessionMidiClip {
+                track,
+                scene,
+                name: "session keys".into(),
+                source_length: BeatTime::from_quarters(2).unwrap(),
+            },
+        ))
         .unwrap()
     {
         Created::SessionClip(clip) => clip,
         _ => panic!("expected Session clip"),
     };
     editor
-        .execute(Command::AddMidiNote {
+        .execute(Command::from(hex_project::MidiCommand::AddMidiNote {
             clip,
             start: BeatTime::ZERO,
             duration: BeatTime::from_quarters(2).unwrap(),
             pitch: 72,
             channel: 0,
             velocity: 100,
-        })
+        }))
         .unwrap();
     // This track has no Session cell, so scene launches must retain its
     // Arrangement source while the first track plays independent Session MIDI.
     let companion = match editor
-        .execute(Command::InsertTrackWithDevice {
-            name: "arrangement bass".into(),
-            before_track: None,
-            slot: hex_project::TrackDeviceSlot::Instrument,
-            state: hex_project::default_instrument_state().expect("fixture instrument state"),
-        })
+        .execute(Command::from(
+            hex_project::TrackCommand::InsertTrackWithDevice {
+                name: "arrangement bass".into(),
+                before_track: None,
+                slot: hex_project::TrackDeviceSlot::Instrument,
+                state: hex_project::default_instrument_state().expect("fixture instrument state"),
+            },
+        ))
         .unwrap()
     {
         Created::Track(track) => track,
         _ => panic!("expected companion track"),
     };
     let bass = match editor
-        .execute(Command::PlaceMidiClip {
+        .execute(Command::from(hex_project::MidiCommand::PlaceMidiClip {
             track: companion,
             start: BeatTime::ZERO,
             length: BeatTime::from_quarters(4).unwrap(),
-        })
+        }))
         .unwrap()
     {
         Created::Clip(clip) => clip,
         _ => panic!("expected companion clip"),
     };
     editor
-        .execute(Command::AddMidiNote {
+        .execute(Command::from(hex_project::MidiCommand::AddMidiNote {
             clip: bass,
             start: BeatTime::ZERO,
             duration: BeatTime::from_quarters(4).unwrap(),
             pitch: 36,
             channel: 0,
             velocity: 63,
-        })
+        }))
         .unwrap();
     editor
-        .execute(Command::SetLoopRegion {
+        .execute(Command::from(hex_project::TrackCommand::SetLoopRegion {
             start: 0,
             end: 48_000,
             enabled: true,
-        })
+        }))
         .unwrap();
     (editor.project().clone(), track, clip)
 }
@@ -162,36 +168,40 @@ fn session_revision() -> (
 fn unknown_session_clip() -> hex_project::ClipId {
     let mut editor = Editor::new(CanonicalProject::new(48_000).unwrap(), 4).unwrap();
     let track = match editor
-        .execute(Command::AddMidiTrack {
+        .execute(Command::from(hex_project::MidiCommand::AddMidiTrack {
             name: "other keys".into(),
-        })
+        }))
         .unwrap()
     {
         Created::Track(track) => track,
         _ => panic!("expected instrument track"),
     };
     let scene = match editor
-        .execute(Command::AddScene {
+        .execute(Command::from(hex_project::ClipCommand::AddScene {
             name: "removed scene".into(),
-        })
+        }))
         .unwrap()
     {
         Created::Scene(scene) => scene,
         _ => panic!("expected scene"),
     };
     let clip = match editor
-        .execute(Command::CreateSessionMidiClip {
-            track,
-            scene,
-            name: "removed clip".into(),
-            source_length: BeatTime::from_quarters(4).unwrap(),
-        })
+        .execute(Command::from(
+            hex_project::ClipCommand::CreateSessionMidiClip {
+                track,
+                scene,
+                name: "removed clip".into(),
+                source_length: BeatTime::from_quarters(4).unwrap(),
+            },
+        ))
         .unwrap()
     {
         Created::SessionClip(clip) => clip,
         _ => panic!("expected Session clip"),
     };
-    editor.execute(Command::RemoveScene(scene)).unwrap();
+    editor
+        .execute(Command::from(hex_project::ClipCommand::RemoveScene(scene)))
+        .unwrap();
     clip
 }
 #[test]
@@ -885,19 +895,19 @@ fn callback_revision_transfer_matches_kernel_after_tempo_and_source_edits() {
     assert_eq!(actual, reference);
 
     for (index, edit) in [
-        Command::SetTempoPoint {
+        Command::from(hex_project::TrackCommand::SetTempoPoint {
             beat: BeatTime::ZERO,
             tempo: hex_project::Tempo::new(90_000_000).unwrap(),
-        },
-        Command::SetSessionMidiClipSource {
+        }),
+        Command::from(hex_project::ClipCommand::SetSessionMidiClipSource {
             clip,
             source_length: BeatTime::from_quarters(2).unwrap(),
             source_start: BeatTime::ONE,
             loop_start: BeatTime::ONE,
             loop_end: BeatTime::from_quarters(2).unwrap(),
             looping: true,
-        },
-        Command::Gain { track, gain: 0.5 },
+        }),
+        Command::from(hex_project::TrackCommand::Gain { track, gain: 0.5 }),
     ]
     .into_iter()
     .enumerate()

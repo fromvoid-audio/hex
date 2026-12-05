@@ -897,19 +897,23 @@ fn seek_pause_stop_case(grouped: bool) {
         let mut editor = hex_project::Editor::new(project, 8).unwrap();
         let track = editor.project().tracks()[0].id();
         let hex_project::Created::Track(group) = editor
-            .execute(hex_project::Command::GroupTracks {
-                tracks: hex_project::TrackSelectionIds::new(&[track]).unwrap(),
-                name: "group".into(),
-            })
+            .execute(hex_project::Command::from(
+                hex_project::TrackCommand::GroupTracks {
+                    tracks: hex_project::TrackSelectionIds::new(&[track]).unwrap(),
+                    name: "group".into(),
+                },
+            ))
             .unwrap()
         else {
             panic!("group")
         };
         editor
-            .execute(hex_project::Command::Gain {
-                track: group,
-                gain: 0.5,
-            })
+            .execute(hex_project::Command::from(
+                hex_project::TrackCommand::Gain {
+                    track: group,
+                    gain: 0.5,
+                },
+            ))
             .unwrap();
         editor.project().clone()
     } else {
@@ -1185,10 +1189,12 @@ fn real_immediate_scene(
         let source_track = editor.project().tracks()[0].id();
         let destination = if grouped {
             let hex_project::Created::Track(group) = editor
-                .execute(hex_project::Command::GroupTracks {
-                    tracks: hex_project::TrackSelectionIds::new(&[source_track]).unwrap(),
-                    name: "group".into(),
-                })
+                .execute(hex_project::Command::from(
+                    hex_project::TrackCommand::GroupTracks {
+                        tracks: hex_project::TrackSelectionIds::new(&[source_track]).unwrap(),
+                        name: "group".into(),
+                    },
+                ))
                 .unwrap()
             else {
                 panic!("group")
@@ -1206,39 +1212,45 @@ fn real_immediate_scene(
         ))
         .unwrap();
         let command = if upstream {
-            hex_project::Command::InsertDevice {
+            hex_project::Command::from(hex_project::DeviceCommand::InsertDevice {
                 track: destination,
                 before: None,
                 state,
-            }
+            })
         } else {
-            hex_project::Command::InsertMainDevice {
+            hex_project::Command::from(hex_project::DeviceCommand::InsertMainDevice {
                 before: None,
                 state,
-            }
+            })
         };
         editor.execute(command).unwrap();
         if feed {
             let hex_project::Created::Track(receiver) = editor
-                .execute(hex_project::Command::InsertTrackWithDevice {
-                    name: "receiver".into(),
-                    before_track: None,
-                    slot: hex_project::TrackDeviceSlot::Instrument,
-                    state: hex_project::default_instrument_state().unwrap(),
-                })
+                .execute(hex_project::Command::from(
+                    hex_project::TrackCommand::InsertTrackWithDevice {
+                        name: "receiver".into(),
+                        before_track: None,
+                        slot: hex_project::TrackDeviceSlot::Instrument,
+                        state: hex_project::default_instrument_state().unwrap(),
+                    },
+                ))
                 .unwrap()
             else {
                 panic!("receiver")
             };
             editor
-                .execute(hex_project::Command::RemoveInstrument { track: receiver })
+                .execute(hex_project::Command::from(
+                    hex_project::DeviceCommand::RemoveInstrument { track: receiver },
+                ))
                 .unwrap();
             editor
-                .execute(hex_project::Command::SetAudioFeed {
-                    source: hex_project::RoutingOwner::Track(source_track),
-                    destination: receiver,
-                    gain: 0.5,
-                })
+                .execute(hex_project::Command::from(
+                    hex_project::RoutingCommand::SetAudioFeed {
+                        source: hex_project::RoutingOwner::Track(source_track),
+                        destination: receiver,
+                        gain: 0.5,
+                    },
+                ))
                 .unwrap();
         }
         editor.project().clone()
@@ -2367,54 +2379,64 @@ fn streamed_to_resident_and_resident_to_streamed_seeks_declick() {
     let mut editor =
         hex_project::Editor::new(hex_project::Project::new(48_000).unwrap(), 1).unwrap();
     let hex_project::Created::Track(track) = editor
-        .execute(hex_project::Command::AddTrack {
-            name: "mixed".into(),
-        })
+        .execute(hex_project::Command::from(
+            hex_project::TrackCommand::AddTrack {
+                name: "mixed".into(),
+            },
+        ))
         .unwrap()
     else {
         panic!("track")
     };
     let hex_project::Created::Asset(resident_asset) = editor
-        .execute(hex_project::Command::AddAsset {
-            path: "resident.wav".into(),
-            sample_rate: 48_000,
-            frames: 4096,
-        })
+        .execute(hex_project::Command::from(
+            hex_project::ClipCommand::AddAsset {
+                path: "resident.wav".into(),
+                sample_rate: 48_000,
+                frames: 4096,
+            },
+        ))
         .unwrap()
     else {
         panic!("resident asset")
     };
     let hex_project::Created::Asset(streamed_asset) = editor
-        .execute(hex_project::Command::AddAsset {
-            path: "streamed.wav".into(),
-            sample_rate: 48_000,
-            frames: 8192,
-        })
+        .execute(hex_project::Command::from(
+            hex_project::ClipCommand::AddAsset {
+                path: "streamed.wav".into(),
+                sample_rate: 48_000,
+                frames: 8192,
+            },
+        ))
         .unwrap()
     else {
         panic!("streamed asset")
     };
     editor
-        .execute(hex_project::Command::PlaceClip {
-            track,
-            asset: resident_asset,
-            start: 0,
-            duration: 4096,
-            source_offset: 0,
-            source_length: 4096,
-            looping: false,
-        })
+        .execute(hex_project::Command::from(
+            hex_project::ClipCommand::PlaceClip {
+                track,
+                asset: resident_asset,
+                start: 0,
+                duration: 4096,
+                source_offset: 0,
+                source_length: 4096,
+                looping: false,
+            },
+        ))
         .unwrap();
     editor
-        .execute(hex_project::Command::PlaceClip {
-            track,
-            asset: streamed_asset,
-            start: 4096,
-            duration: 8192,
-            source_offset: 0,
-            source_length: 8192,
-            looping: false,
-        })
+        .execute(hex_project::Command::from(
+            hex_project::ClipCommand::PlaceClip {
+                track,
+                asset: streamed_asset,
+                start: 4096,
+                duration: 8192,
+                source_offset: 0,
+                source_length: 8192,
+                looping: false,
+            },
+        ))
         .unwrap();
     let project = editor.project().clone();
     let wav = stream_fixture::Wav::with_samples(8192, |_| -32_768);

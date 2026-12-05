@@ -3,7 +3,9 @@ use super::*;
 pub(super) fn operator_fixture() -> (Service, Arc<ViewState>, TrackId, DeviceId) {
     let (service, _, track, _, _, _) = actor_utility_fixture();
     service
-        .submit(Request::Edit(Command::RemoveInstrument { track }))
+        .submit(Request::Edit(Command::from(
+            hex_project::DeviceCommand::RemoveInstrument { track },
+        )))
         .unwrap();
     let _ = receive_service_event(&service);
     service
@@ -621,11 +623,13 @@ fn retained_operator_preview_survives_unassigned_repaints_and_retires_on_replace
     )
     .unwrap();
     service
-        .submit(Request::Edit(Command::CreateNativeSource {
-            name: "unassigned operator".into(),
-            devices: vec![operator.clone()],
-            instrument_index: 0,
-        }))
+        .submit(Request::Edit(Command::from(
+            hex_project::DeviceCommand::CreateNativeSource {
+                name: "unassigned operator".into(),
+                devices: vec![operator.clone()],
+                instrument_index: 0,
+            },
+        )))
         .unwrap();
     let created = receive_service_event(&service);
     let Some(Created::NativeSource(source)) = created.created else {
@@ -641,11 +645,13 @@ fn retained_operator_preview_survives_unassigned_repaints_and_retires_on_replace
     let mut retained = Vec::new();
     for name in ["delete operator", "replacement project"] {
         service
-            .submit(Request::Edit(Command::CreateNativeSource {
-                name: name.into(),
-                devices: vec![operator.clone()],
-                instrument_index: 0,
-            }))
+            .submit(Request::Edit(Command::from(
+                hex_project::DeviceCommand::CreateNativeSource {
+                    name: name.into(),
+                    devices: vec![operator.clone()],
+                    instrument_index: 0,
+                },
+            )))
             .unwrap();
         let event = receive_service_event(&service);
         let Some(Created::NativeSource(id)) = event.created else {
@@ -663,9 +669,11 @@ fn retained_operator_preview_survives_unassigned_repaints_and_retires_on_replace
         ));
     }
     service
-        .submit(Request::Edit(Command::AddMidiTrack {
-            name: "contributor".into(),
-        }))
+        .submit(Request::Edit(Command::from(
+            hex_project::MidiCommand::AddMidiTrack {
+                name: "contributor".into(),
+            },
+        )))
         .unwrap();
     let added = receive_service_event(&service);
     let Some(Created::Track(contributor)) = added.created else {
@@ -722,10 +730,12 @@ fn retained_operator_preview_survives_unassigned_repaints_and_retires_on_replace
         editor.update(&mut visual, |_, cx| cx.notify());
     }
     editor.update(&mut visual, |view, _| {
-        assert!(view.enqueue(Request::Edit(Command::BindTrackSource {
-            track: contributor,
-            source: Some(source)
-        })))
+        assert!(view.enqueue(Request::Edit(Command::from(
+            hex_project::DeviceCommand::BindTrackSource {
+                track: contributor,
+                source: Some(source)
+            }
+        ))))
     });
     pump_until(&editor, &mut visual, |view| {
         view.state
@@ -742,11 +752,13 @@ fn retained_operator_preview_survives_unassigned_repaints_and_retires_on_replace
         assert!(view.device_panel.operator_previews.contains_key(&device))
     });
     editor.update(&mut visual, |view, _| {
-        assert!(view.enqueue(Request::Edit(Command::ReplaceTrackInstrument {
-            track: contributor,
-            replacing: device,
-            state: operator
-        })))
+        assert!(view.enqueue(Request::Edit(Command::from(
+            hex_project::DeviceCommand::ReplaceTrackInstrument {
+                track: contributor,
+                replacing: device,
+                state: operator
+            }
+        ))))
     });
     pump_until(&editor, &mut visual, |view| {
         view.state
@@ -777,7 +789,9 @@ fn retained_operator_preview_survives_unassigned_repaints_and_retires_on_replace
     });
     let (deleted_source, deleted_device) = retained[0];
     editor.update(&mut visual, |view, _| {
-        assert!(view.enqueue(Request::Edit(Command::RemoveNativeSource(deleted_source))))
+        assert!(view.enqueue(Request::Edit(Command::from(
+            hex_project::DeviceCommand::RemoveNativeSource(deleted_source)
+        ))))
     });
     pump_until(&editor, &mut visual, |view| {
         view.state

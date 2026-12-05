@@ -156,7 +156,11 @@ fn is_hosted_leaf(chain: &[Device], device: &Device) -> bool {
 
 pub(super) fn without_effect(project: &Project, device: DeviceId) -> Option<Editor> {
     let mut stripped = Editor::new(project.clone(), 1).ok()?;
-    stripped.execute(Command::RemoveDevice(device)).ok()?;
+    stripped
+        .execute(Command::from(hex_project::DeviceCommand::RemoveDevice(
+            device,
+        )))
+        .ok()?;
     Some(stripped)
 }
 
@@ -168,7 +172,9 @@ mod tests {
 
     fn add_return(editor: &mut Editor, name: &str) -> ReturnId {
         let Created::ReturnTrack(id) = editor
-            .execute(Command::AddReturnTrack { name: name.into() })
+            .execute(Command::from(hex_project::TrackCommand::AddReturnTrack {
+                name: name.into(),
+            }))
             .unwrap()
         else {
             panic!("return");
@@ -180,51 +186,59 @@ mod tests {
     fn exact_return_swap_requires_the_same_bus_slot_and_sends_in_both_directions() {
         let mut editor = Editor::new(Project::new(48_000).unwrap(), 8).unwrap();
         let Created::Track(track) = editor
-            .execute(Command::AddTrack {
+            .execute(Command::from(hex_project::TrackCommand::AddTrack {
                 name: "source".into(),
-            })
+            }))
             .unwrap()
         else {
             panic!("source track");
         };
         let bus = add_return(&mut editor, "wet");
         let other = add_return(&mut editor, "other return");
-        let send = |gain| Command::SetReturnSend {
-            track,
-            return_track: bus,
-            gain,
+        let send = |gain| {
+            Command::from(hex_project::TrackCommand::SetReturnSend {
+                track,
+                return_track: bus,
+                gain,
+            })
         };
         editor.execute(send(0.5)).unwrap();
         let Created::Device(kept) = editor
-            .execute(Command::InsertReturnDevice {
-                return_track: bus,
-                before: None,
-                state: hex_engine::default_native_device_state(DeviceTypeId::from_static(
-                    "hex.utility",
-                ))
-                .unwrap(),
-            })
+            .execute(Command::from(
+                hex_project::DeviceCommand::InsertReturnDevice {
+                    return_track: bus,
+                    before: None,
+                    state: hex_engine::default_native_device_state(DeviceTypeId::from_static(
+                        "hex.utility",
+                    ))
+                    .unwrap(),
+                },
+            ))
             .unwrap()
         else {
             panic!("adjacent effect");
         };
         let state = |byte| NativeDeviceState::new(VST3_DEVICE_TYPE_ID, 1, vec![byte]).unwrap();
         let Created::Device(original) = editor
-            .execute(Command::InsertReturnDevice {
-                return_track: bus,
-                before: None,
-                state: state(1),
-            })
+            .execute(Command::from(
+                hex_project::DeviceCommand::InsertReturnDevice {
+                    return_track: bus,
+                    before: None,
+                    state: state(1),
+                },
+            ))
             .unwrap()
         else {
             panic!("original effect");
         };
         let Created::Device(fresh) = editor
-            .execute(Command::ReplaceReturnDevice {
-                return_track: bus,
-                replacing: original,
-                state: state(2),
-            })
+            .execute(Command::from(
+                hex_project::DeviceCommand::ReplaceReturnDevice {
+                    return_track: bus,
+                    replacing: original,
+                    state: state(2),
+                },
+            ))
             .unwrap()
         else {
             panic!("replacement");
@@ -238,18 +252,20 @@ mod tests {
         assert!(replaces_one_return(&replaced, undo.project()));
 
         for commands in [
-            vec![Command::MoveReturnDevice {
-                device: fresh,
-                before: Some(kept),
-            }],
+            vec![Command::from(
+                hex_project::DeviceCommand::MoveReturnDevice {
+                    device: fresh,
+                    before: Some(kept),
+                },
+            )],
             vec![send(0.25)],
             vec![
-                Command::RemoveDevice(fresh),
-                Command::InsertReturnDevice {
+                Command::from(hex_project::DeviceCommand::RemoveDevice(fresh)),
+                Command::from(hex_project::DeviceCommand::InsertReturnDevice {
                     return_track: other,
                     before: None,
                     state: state(2),
-                },
+                }),
             ],
         ] {
             let mut changed = Editor::new(replaced.clone(), 1).unwrap();
@@ -271,12 +287,14 @@ mod tests {
     fn exact_track_swap_requires_the_same_direct_slot_and_instrument_gap() {
         let mut editor = Editor::new(Project::new(48_000).unwrap(), 8).unwrap();
         let Created::Track(track) = editor
-            .execute(Command::InsertTrackWithDevice {
-                name: "instrument track".into(),
-                before_track: None,
-                slot: TrackDeviceSlot::Instrument,
-                state: hex_project::default_instrument_state().unwrap(),
-            })
+            .execute(Command::from(
+                hex_project::TrackCommand::InsertTrackWithDevice {
+                    name: "instrument track".into(),
+                    before_track: None,
+                    slot: TrackDeviceSlot::Instrument,
+                    state: hex_project::default_instrument_state().unwrap(),
+                },
+            ))
             .unwrap()
         else {
             panic!("track");
@@ -291,10 +309,12 @@ mod tests {
         let utility =
             hex_engine::default_native_device_state(DeviceTypeId::from_static("hex.utility"))
                 .unwrap();
-        let insert = |state| Command::InsertDevice {
-            track,
-            before: None,
-            state,
+        let insert = |state| {
+            Command::from(hex_project::DeviceCommand::InsertDevice {
+                track,
+                before: None,
+                state,
+            })
         };
         let Created::Device(neighbor) = editor.execute(insert(utility)).unwrap() else {
             panic!("neighbor");
@@ -303,18 +323,22 @@ mod tests {
         let Created::Device(original) = editor.execute(insert(hosted(1))).unwrap() else {
             panic!("original effect");
         };
-        let move_device = |device, before| Command::MoveTrackDevice {
-            device,
-            track,
-            before,
+        let move_device = |device, before| {
+            Command::from(hex_project::DeviceCommand::MoveTrackDevice {
+                device,
+                track,
+                before,
+            })
         };
         editor
             .execute(move_device(instrument, Some(original)))
             .unwrap();
-        let replace = || Command::ReplaceTrackDevice {
-            track,
-            replacing: original,
-            state: hosted(2),
+        let replace = || {
+            Command::from(hex_project::DeviceCommand::ReplaceTrackDevice {
+                track,
+                replacing: original,
+                state: hosted(2),
+            })
         };
         let Created::Device(fresh) = editor.execute(replace()).unwrap() else {
             panic!("replacement");
@@ -356,10 +380,10 @@ mod tests {
         assert!(replaces_one_track(editor.project(), redo.project()));
 
         editor
-            .execute(Command::GroupTracks {
+            .execute(Command::from(hex_project::TrackCommand::GroupTracks {
                 tracks: TrackSelectionIds::new(&[track]).unwrap(),
                 name: "group".into(),
-            })
+            }))
             .unwrap();
         assert!(
             editor

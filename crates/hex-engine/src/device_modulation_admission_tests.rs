@@ -7,12 +7,14 @@ use hex_project::{Command, Created, DeviceModulation, Editor, ModulationSourceId
 fn arrangement_and_session_refuse_unknown_modulator_without_committing() {
     let mut editor = Editor::new(hex_project::Project::new(48_000).unwrap(), 4).unwrap();
     let Created::Device(id) = editor
-        .execute(Command::InsertMainDevice {
-            before: None,
-            state: hex_devices::utility::UTILITY_DEFINITION
-                .default_state()
-                .unwrap(),
-        })
+        .execute(Command::from(
+            hex_project::DeviceCommand::InsertMainDevice {
+                before: None,
+                state: hex_devices::utility::UTILITY_DEFINITION
+                    .default_state()
+                    .unwrap(),
+            },
+        ))
         .unwrap()
     else {
         panic!("device")
@@ -20,7 +22,7 @@ fn arrangement_and_session_refuse_unknown_modulator_without_committing() {
     assert!(validate_project(editor.project()).is_ok());
     let before = editor.project().snapshot();
     let refused = editor.execute_prepared(
-        Command::ReplaceDeviceModulation {
+        Command::from(hex_project::DeviceCommand::ReplaceDeviceModulation {
             device: id,
             modulation: DeviceModulation::new(
                 vec![Modulator {
@@ -37,30 +39,32 @@ fn arrangement_and_session_refuse_unknown_modulator_without_committing() {
                 vec![],
             )
             .unwrap(),
-        },
+        }),
         |candidate| crate::compile::project(candidate, &Default::default()),
     );
     assert!(refused.is_err());
     assert_eq!(editor.project().snapshot(), before);
     editor
-        .execute(Command::ReplaceDeviceModulation {
-            device: id,
-            modulation: DeviceModulation::new(
-                vec![Modulator {
-                    color: Default::default(),
-                    id: ModulationSourceId::new(editor.project().snapshot().next_id).unwrap(),
-                    enabled: true,
-                    state: NativeDeviceState::new(
-                        DeviceTypeId::from_static("test.modulator"),
-                        1,
-                        vec![1],
-                    )
-                    .unwrap(),
-                }],
-                vec![],
-            )
-            .unwrap(),
-        })
+        .execute(Command::from(
+            hex_project::DeviceCommand::ReplaceDeviceModulation {
+                device: id,
+                modulation: DeviceModulation::new(
+                    vec![Modulator {
+                        color: Default::default(),
+                        id: ModulationSourceId::new(editor.project().snapshot().next_id).unwrap(),
+                        enabled: true,
+                        state: NativeDeviceState::new(
+                            DeviceTypeId::from_static("test.modulator"),
+                            1,
+                            vec![1],
+                        )
+                        .unwrap(),
+                    }],
+                    vec![],
+                )
+                .unwrap(),
+            },
+        ))
         .unwrap();
     let project = editor.project();
     assert_eq!(
@@ -104,11 +108,11 @@ fn saved_lfos_modulate_automation_per_sample_in_arrangement_session_and_sealed_p
     let track = editor.project().tracks()[0].id();
     let asset = editor.project().assets().next().unwrap().id();
     let Created::Device(device) = editor
-        .execute(Command::InsertDevice {
+        .execute(Command::from(hex_project::DeviceCommand::InsertDevice {
             track,
             before: None,
             state: UTILITY_DEFINITION.default_state().unwrap(),
-        })
+        }))
         .unwrap()
     else {
         panic!("utility fixture");
@@ -124,33 +128,37 @@ fn saved_lfos_modulate_automation_per_sample_in_arrangement_session_and_sealed_p
         hex_lattice_contract::ParameterId::from_static(u32::MAX),
     ));
     editor
-        .execute(Command::ReplaceDeviceAutomation {
-            device,
-            parameter: parameter::GAIN,
-            points: vec![AutomationPoint {
-                beat: BeatTime::ZERO,
-                value: AutomationValue::new(2.0 / MAX_UTILITY_GAIN).unwrap(),
-                outgoing: AutomationInterpolation::Step,
-            }],
-        })
+        .execute(Command::from(
+            hex_project::AutomationCommand::ReplaceDeviceAutomation {
+                device,
+                parameter: parameter::GAIN,
+                points: vec![AutomationPoint {
+                    beat: BeatTime::ZERO,
+                    value: AutomationValue::new(2.0 / MAX_UTILITY_GAIN).unwrap(),
+                    outgoing: AutomationInterpolation::Step,
+                }],
+            },
+        ))
         .unwrap();
     let Created::Scene(scene) = editor
-        .execute(Command::AddScene {
+        .execute(Command::from(hex_project::ClipCommand::AddScene {
             name: "modulation".into(),
-        })
+        }))
         .unwrap()
     else {
         panic!("scene fixture");
     };
     let Created::SessionClip(clip) = editor
-        .execute(Command::CreateSessionAudioClip {
-            track,
-            scene,
-            name: "modulation".into(),
-            asset,
-            source_start: 0,
-            source_end: 8,
-        })
+        .execute(Command::from(
+            hex_project::ClipCommand::CreateSessionAudioClip {
+                track,
+                scene,
+                name: "modulation".into(),
+                asset,
+                source_start: 0,
+                source_end: 8,
+            },
+        ))
         .unwrap()
     else {
         panic!("session clip fixture");
@@ -207,10 +215,10 @@ fn saved_lfos_modulate_automation_per_sample_in_arrangement_session_and_sealed_p
     let media = BTreeMap::from([(asset, audio.clone())]);
     editor
         .execute_prepared(
-            Command::ReplaceDeviceModulation {
+            Command::from(hex_project::DeviceCommand::ReplaceDeviceModulation {
                 device,
                 modulation: bank,
-            },
+            }),
             |project| crate::compile::project(project, &media),
         )
         .unwrap();
@@ -271,10 +279,12 @@ fn saved_lfos_modulate_automation_per_sample_in_arrangement_session_and_sealed_p
     let mut routes = bank.routes().to_vec();
     routes[0].amount = ModulationAmount::new(0.5 / MAX_UTILITY_GAIN).unwrap();
     editor
-        .execute(Command::ReplaceDeviceModulation {
-            device,
-            modulation: DeviceModulation::new(bank.sources().to_vec(), routes).unwrap(),
-        })
+        .execute(Command::from(
+            hex_project::DeviceCommand::ReplaceDeviceModulation {
+                device,
+                modulation: DeviceModulation::new(bank.sources().to_vec(), routes).unwrap(),
+            },
+        ))
         .unwrap();
     let successor = PreparedRevision::prepare(
         editor.project(),
@@ -377,11 +387,11 @@ fn assert_utility_input_modulation(
     let track = editor.project().tracks()[0].id();
     let asset = editor.project().assets().next().unwrap().id();
     let Created::Device(device) = editor
-        .execute(Command::InsertDevice {
+        .execute(Command::from(hex_project::DeviceCommand::InsertDevice {
             track,
             before: None,
             state: UTILITY_DEFINITION.default_state().unwrap(),
-        })
+        }))
         .unwrap()
     else {
         panic!("utility fixture");
@@ -423,7 +433,10 @@ fn assert_utility_input_modulation(
     let media = BTreeMap::from([(asset, crate::Audio::new(48_000, inputs.to_vec()).unwrap())]);
     editor
         .execute_prepared(
-            Command::ReplaceDeviceModulation { device, modulation },
+            Command::from(hex_project::DeviceCommand::ReplaceDeviceModulation {
+                device,
+                modulation,
+            }),
             |project| crate::compile::project(project, &media),
         )
         .unwrap();
@@ -458,11 +471,11 @@ fn saved_square_lfo_uses_its_shape_at_each_utility_sample() {
     let asset = editor.project().assets().next().unwrap().id();
     let state = UTILITY_DEFINITION.default_state().unwrap();
     let Created::Device(device) = editor
-        .execute(Command::InsertDevice {
+        .execute(Command::from(hex_project::DeviceCommand::InsertDevice {
             track,
             before: None,
             state: state.clone(),
-        })
+        }))
         .unwrap()
     else {
         panic!("utility fixture");
@@ -477,31 +490,33 @@ fn saved_square_lfo_uses_its_shape_at_each_utility_sample() {
     .encode()
     .unwrap();
     editor
-        .execute(Command::ReplaceDeviceModulation {
-            device,
-            modulation: DeviceModulation::new(
-                vec![Modulator {
-                    id: source,
-                    color: Default::default(),
-                    enabled: true,
-                    state: saved,
-                }],
-                vec![DeviceModulationRoute {
-                    id: ModulationRouteId::new(next + 1).unwrap(),
-                    source,
-                    output: ModulationOutputId::MAIN,
-                    destination: ModulationDestination::Device {
-                        device_type: UTILITY_TYPE_ID,
-                        target: DeviceAutomationTarget::Parameter(parameter::GAIN),
-                        vst3_class: None,
-                    },
-                    amount: ModulationAmount::new(0.5 / MAX_UTILITY_GAIN).unwrap(),
-                    range: ModulationRange::default(),
-                    enabled: true,
-                }],
-            )
-            .unwrap(),
-        })
+        .execute(Command::from(
+            hex_project::DeviceCommand::ReplaceDeviceModulation {
+                device,
+                modulation: DeviceModulation::new(
+                    vec![Modulator {
+                        id: source,
+                        color: Default::default(),
+                        enabled: true,
+                        state: saved,
+                    }],
+                    vec![DeviceModulationRoute {
+                        id: ModulationRouteId::new(next + 1).unwrap(),
+                        source,
+                        output: ModulationOutputId::MAIN,
+                        destination: ModulationDestination::Device {
+                            device_type: UTILITY_TYPE_ID,
+                            target: DeviceAutomationTarget::Parameter(parameter::GAIN),
+                            vst3_class: None,
+                        },
+                        amount: ModulationAmount::new(0.5 / MAX_UTILITY_GAIN).unwrap(),
+                        range: ModulationRange::default(),
+                        enabled: true,
+                    }],
+                )
+                .unwrap(),
+            },
+        ))
         .unwrap();
 
     let project = editor.project();
@@ -529,31 +544,35 @@ fn source_utility_static_matrix_eligibility_tracks_owner_and_filters() {
     use hex_lattice_contract::ParameterValue;
     let mut editor = Editor::new(hex_project::Project::new(48_000).unwrap(), 8).unwrap();
     let Created::Track(track) = editor
-        .execute(Command::AddMidiTrack {
+        .execute(Command::from(hex_project::MidiCommand::AddMidiTrack {
             name: "receiver".into(),
-        })
+        }))
         .unwrap()
     else {
         panic!("track")
     };
     let Created::Device(local) = editor
-        .execute(Command::InsertMainDevice {
-            before: None,
-            state: UTILITY_DEFINITION.default_state().unwrap(),
-        })
+        .execute(Command::from(
+            hex_project::DeviceCommand::InsertMainDevice {
+                before: None,
+                state: UTILITY_DEFINITION.default_state().unwrap(),
+            },
+        ))
         .unwrap()
     else {
         panic!("local")
     };
     let Created::NativeSource(source) = editor
-        .execute(Command::CreateNativeSource {
-            name: "source".into(),
-            devices: vec![
-                hex_project::default_instrument_state().unwrap(),
-                UTILITY_DEFINITION.default_state().unwrap(),
-            ],
-            instrument_index: 0,
-        })
+        .execute(Command::from(
+            hex_project::DeviceCommand::CreateNativeSource {
+                name: "source".into(),
+                devices: vec![
+                    hex_project::default_instrument_state().unwrap(),
+                    UTILITY_DEFINITION.default_state().unwrap(),
+                ],
+                instrument_index: 0,
+            },
+        ))
         .unwrap()
     else {
         panic!("source")
@@ -614,10 +633,10 @@ fn source_utility_static_matrix_eligibility_tracks_owner_and_filters() {
         device
     ));
     editor
-        .execute(Command::BindTrackSource {
+        .execute(Command::from(hex_project::DeviceCommand::BindTrackSource {
             track,
             source: Some(source),
-        })
+        }))
         .unwrap();
     assert!(eligible(&editor, device));
     assert!(crate::project_source_utility_mute_edit_supported(
@@ -656,7 +675,9 @@ fn source_utility_static_matrix_eligibility_tracks_owner_and_filters() {
             .patch_parameter(editor.project().device(device).unwrap().state(), id, value)
             .unwrap();
         editor
-            .execute(Command::ReplaceDeviceState { device, state })
+            .execute(Command::from(
+                hex_project::DeviceCommand::ReplaceDeviceState { device, state },
+            ))
             .unwrap();
         assert!(!width(&editor));
         assert_eq!(mid_side(&editor), id == parameter::MID_SIDE_ENABLED);
@@ -673,7 +694,9 @@ fn source_utility_static_matrix_eligibility_tracks_owner_and_filters() {
             )
             .unwrap();
         editor
-            .execute(Command::ReplaceDeviceState { device, state })
+            .execute(Command::from(
+                hex_project::DeviceCommand::ReplaceDeviceState { device, state },
+            ))
             .unwrap();
         assert!(eligible(&editor, device));
         assert!(width(&editor));
@@ -684,10 +707,10 @@ fn source_utility_static_matrix_eligibility_tracks_owner_and_filters() {
         assert!(editor.undo());
     }
     editor
-        .execute(Command::SetDeviceBypass {
+        .execute(Command::from(hex_project::DeviceCommand::SetDeviceBypass {
             device,
             bypassed: true,
-        })
+        }))
         .unwrap();
     assert!(!eligible(&editor, device));
     assert!(!crate::project_source_utility_mute_edit_supported(

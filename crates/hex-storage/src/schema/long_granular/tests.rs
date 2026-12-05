@@ -14,22 +14,22 @@ fn fixture() -> (Project, Project) {
     .enumerate()
     {
         let Created::Imported { clip, .. } = editor
-            .execute(Command::ImportAudioTrack {
+            .execute(Command::from(hex_project::ClipCommand::ImportAudioTrack {
                 name: format!("long-{index}"),
                 path: format!("long-{index}.wav").into(),
                 sample_rate: 48_000,
                 frames: 20_000_000,
-            })
+            }))
             .unwrap()
         else {
             panic!("import fixture")
         };
         editor
-            .execute(Command::SetClipFades {
+            .execute(Command::from(hex_project::ClipCommand::SetClipFades {
                 clip,
                 fade_in: 0,
                 fade_out: 0,
-            })
+            }))
             .unwrap();
         // Author while the clip is plain so its captured root is a true
         // predecessor fixture rather than a newly authored Outer envelope.
@@ -47,7 +47,9 @@ fn fixture() -> (Project, Project) {
                 hex_project::FadeCurveLaw::Linear,
             ]);
         editor
-            .execute(Command::SetClipFadeEnvelope { clip, fade })
+            .execute(Command::from(
+                hex_project::ClipCommand::SetClipFadeEnvelope { clip, fade },
+            ))
             .unwrap();
         let warp = hex_project::default_audio_warp(
             editor.project().clip(clip).unwrap(),
@@ -56,21 +58,24 @@ fn fixture() -> (Project, Project) {
         )
         .unwrap();
         editor
-            .execute(Command::SetAudioClipWarp {
+            .execute(Command::from(hex_project::ClipCommand::SetAudioClipWarp {
                 clip,
                 settings: Some(warp),
-            })
+            }))
             .unwrap();
         editor
-            .execute(Command::SetAudioClipPitch { clip, cents: 300 })
+            .execute(Command::from(hex_project::ClipCommand::SetAudioClipPitch {
+                clip,
+                cents: 300,
+            }))
             .unwrap();
         let start = editor.project().clip(clip).unwrap().start();
         editor
-            .execute(Command::TrimClipEdge {
+            .execute(Command::from(hex_project::ClipCommand::TrimClipEdge {
                 clip,
                 edge: hex_project::TrimEdge::Left,
                 frame: start + 1000,
-            })
+            }))
             .unwrap();
     }
     let expected = editor.project().clone();
@@ -151,7 +156,9 @@ fn long_granular_aliases_round_trip_shared_content() {
     let mut editor = Editor::new(project, 16).unwrap();
     let clip = editor.project().tracks()[0].clips()[0].id();
     editor
-        .execute(Command::DuplicateAliasClips(vec![clip]))
+        .execute(Command::from(
+            hex_project::ClipCommand::DuplicateAliasClips(vec![clip]),
+        ))
         .unwrap();
     let expected = editor.project();
     let bytes = crate::encode(expected).unwrap();
@@ -193,12 +200,12 @@ fn long_inactive_warp_wraps_schema120_and_round_trips_with_overwrite_warning() {
     let mut editor = Editor::new(Project::new(48_000).unwrap(), 8).unwrap();
     let clips = ["a", "b"].map(|name| {
         let Created::Imported { clip, .. } = editor
-            .execute(Command::ImportAudioTrack {
+            .execute(Command::from(hex_project::ClipCommand::ImportAudioTrack {
                 name: name.into(),
                 path: format!("{name}.wav").into(),
                 sample_rate: 48_000,
                 frames: 20_000_000,
-            })
+            }))
             .unwrap()
         else {
             panic!("fixture import");
@@ -208,10 +215,10 @@ fn long_inactive_warp_wraps_schema120_and_round_trips_with_overwrite_warning() {
             .audio_warp_settings_for_enable(clip)
             .unwrap();
         editor
-            .execute(Command::SetAudioClipWarp {
+            .execute(Command::from(hex_project::ClipCommand::SetAudioClipWarp {
                 clip,
                 settings: Some(settings),
-            })
+            }))
             .unwrap();
         clip
     });
@@ -223,10 +230,10 @@ fn long_inactive_warp_wraps_schema120_and_round_trips_with_overwrite_warning() {
     );
     assert_eq!(crate::decode(&older).unwrap(), active);
     editor
-        .execute(Command::SetAudioClipWarp {
+        .execute(Command::from(hex_project::ClipCommand::SetAudioClipWarp {
             clip: clips[0],
             settings: None,
-        })
+        }))
         .unwrap();
     let inactive = editor.project();
     let bytes = crate::encode_stacked_legacy(inactive).unwrap();
@@ -264,7 +271,9 @@ fn authored_neutral_outer_fade_composes_over_schema120() {
     let clip = row.id();
     let fade = row.retained_fade().reanchor(row.duration()).unwrap();
     editor
-        .execute(Command::SetClipFadeEnvelope { clip, fade })
+        .execute(Command::from(
+            hex_project::ClipCommand::SetClipFadeEnvelope { clip, fade },
+        ))
         .unwrap();
     let project = editor.project();
     assert_eq!(

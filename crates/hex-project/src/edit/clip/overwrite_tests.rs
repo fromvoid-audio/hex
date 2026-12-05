@@ -12,7 +12,7 @@ fn audio_overwrite_clip_limit_failure_preserves_candidate_exactly() {
         .add_prepared_asset(PathBuf::from("fixture.wav"), 48_000, 128, 128, 0)
         .expect("asset");
     let _victim = match project
-        .apply(Command::PlaceClip {
+        .apply(Command::from(crate::ClipCommand::PlaceClip {
             track: target,
             asset,
             start: 0,
@@ -20,14 +20,14 @@ fn audio_overwrite_clip_limit_failure_preserves_candidate_exactly() {
             source_offset: 0,
             source_length: 10,
             looping: true,
-        })
+        }))
         .expect("victim")
     {
         Created::Clip(clip) => clip,
         other => panic!("unexpected victim: {other:?}"),
     };
     let incoming = match project
-        .apply(Command::PlaceClip {
+        .apply(Command::from(crate::ClipCommand::PlaceClip {
             track: source,
             asset,
             start: 0,
@@ -35,7 +35,7 @@ fn audio_overwrite_clip_limit_failure_preserves_candidate_exactly() {
             source_offset: 20,
             source_length: 2,
             looping: false,
-        })
+        }))
         .expect("incoming")
     {
         Created::Clip(clip) => clip,
@@ -73,11 +73,11 @@ fn audio_overwrite_clip_limit_failure_preserves_candidate_exactly() {
     let before = project.clone();
     assert!(
         project
-            .apply(Command::MoveClipWithOverwrite {
+            .apply(Command::from(crate::ClipCommand::MoveClipWithOverwrite {
                 clip: incoming,
                 track: target,
                 start: 4,
-            })
+            }))
             .is_err()
     );
     assert_eq!(project, before);
@@ -91,7 +91,7 @@ fn prepared_audio_overwrite_can_replace_fully_covered_clip_at_clip_limit() {
         .add_prepared_asset(PathBuf::from("fixture.wav"), 48_000, 128, 128, 0)
         .expect("asset");
     let victim = match project
-        .apply(Command::PlaceClip {
+        .apply(Command::from(crate::ClipCommand::PlaceClip {
             track: target,
             asset,
             start: 0,
@@ -99,7 +99,7 @@ fn prepared_audio_overwrite_can_replace_fully_covered_clip_at_clip_limit() {
             source_offset: 0,
             source_length: 4,
             looping: false,
-        })
+        }))
         .expect("victim")
     {
         Created::Clip(clip) => clip,
@@ -139,15 +139,17 @@ fn prepared_audio_overwrite_can_replace_fully_covered_clip_at_clip_limit() {
         MAX_CLIPS
     );
     let created = project
-        .apply(Command::ImportPreparedAudioClipWithOverwrite {
-            track: target,
-            start: 0,
-            path: PathBuf::from("replacement.wav"),
-            source_sample_rate: 48_000,
-            source_frames: 4,
-            playback_frames: 4,
-            conversion_version: 0,
-        })
+        .apply(Command::from(
+            crate::ClipCommand::ImportPreparedAudioClipWithOverwrite {
+                track: target,
+                start: 0,
+                path: PathBuf::from("replacement.wav"),
+                source_sample_rate: 48_000,
+                source_frames: 4,
+                playback_frames: 4,
+                conversion_version: 0,
+            },
+        ))
         .expect("full-cover replacement at the clip limit");
     let Created::Imported { clip, .. } = created else {
         panic!("expected imported clip, got {created:?}");

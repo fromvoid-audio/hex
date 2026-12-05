@@ -33,35 +33,37 @@ fn fixture() -> (Session, TrackId, ClipId) {
 fn fixture_at_rate(rate: u32) -> (Session, TrackId, ClipId) {
     let mut session = Session::new(rate, 32, 2_000_000).unwrap();
     let Created::Track(track) = session
-        .command(Command::InsertTrackWithDevice {
-            name: "source".into(),
-            before_track: None,
-            slot: hex_project::TrackDeviceSlot::Instrument,
-            state: hex_project::default_instrument_state().unwrap(),
-        })
+        .command(Command::from(
+            hex_project::TrackCommand::InsertTrackWithDevice {
+                name: "source".into(),
+                before_track: None,
+                slot: hex_project::TrackDeviceSlot::Instrument,
+                state: hex_project::default_instrument_state().unwrap(),
+            },
+        ))
         .unwrap()
     else {
         panic!()
     };
     let Created::Clip(clip) = session
-        .command(Command::PlaceMidiClip {
+        .command(Command::from(hex_project::MidiCommand::PlaceMidiClip {
             track,
             start: BeatTime::ONE,
             length: BeatTime::ONE,
-        })
+        }))
         .unwrap()
     else {
         panic!()
     };
     session
-        .command(Command::AddMidiNote {
+        .command(Command::from(hex_project::MidiCommand::AddMidiNote {
             clip,
             start: BeatTime::ZERO,
             duration: BeatTime::ONE,
             pitch: 60,
             channel: 0,
             velocity: 110,
-        })
+        }))
         .unwrap();
     (session, track, clip)
 }
@@ -120,7 +122,12 @@ fn whole_track_in_place_bounce_preserves_release_pcm_and_history() {
 fn selected_bounce_case(inplace: bool, whole_track: bool) {
     let folder = Folder::new();
     let (mut session, track, clip) = fixture();
-    session.command(Command::Gain { track, gain: 0.7 }).unwrap();
+    session
+        .command(Command::from(hex_project::TrackCommand::Gain {
+            track,
+            gain: 0.7,
+        }))
+        .unwrap();
     let effect = hex_engine::default_native_device_state_for_class(
         hex_engine::NativeDeviceClass::Effect,
         hex_lattice_contract::DeviceTypeId::from_static("hex.utility"),
@@ -134,11 +141,11 @@ fn selected_bounce_case(inplace: bool, whole_track: bool) {
     )
     .unwrap();
     session
-        .command(Command::InsertDevice {
+        .command(Command::from(hex_project::DeviceCommand::InsertDevice {
             track,
             before: None,
             state: effect,
-        })
+        }))
         .unwrap();
     let instrument = session
         .project()
@@ -147,38 +154,40 @@ fn selected_bounce_case(inplace: bool, whole_track: bool) {
         .instrument()
         .unwrap();
     session
-        .command(Command::ReplaceDeviceState {
-            device: instrument.id(),
-            state: instrument
-                .state()
-                .clone()
-                .with_input_gain_db(-6.0)
-                .unwrap()
-                .with_output_gain_db(24.0)
-                .unwrap(),
-        })
+        .command(Command::from(
+            hex_project::DeviceCommand::ReplaceDeviceState {
+                device: instrument.id(),
+                state: instrument
+                    .state()
+                    .clone()
+                    .with_input_gain_db(-6.0)
+                    .unwrap()
+                    .with_output_gain_db(24.0)
+                    .unwrap(),
+            },
+        ))
         .unwrap();
     let total_frames = if whole_track { 180_000 } else { 80_000 };
     if whole_track {
         let Created::Clip(second) = session
-            .command(Command::PlaceMidiClip {
+            .command(Command::from(hex_project::MidiCommand::PlaceMidiClip {
                 track,
                 start: BeatTime::from_raw(3 << 32),
                 length: BeatTime::ONE,
-            })
+            }))
             .unwrap()
         else {
             panic!("second midi clip")
         };
         session
-            .command(Command::AddMidiNote {
+            .command(Command::from(hex_project::MidiCommand::AddMidiNote {
                 clip: second,
                 start: BeatTime::ZERO,
                 duration: BeatTime::ONE,
                 pitch: 67,
                 channel: 0,
                 velocity: 91,
-            })
+            }))
             .unwrap();
         let path = folder.0.join("original.wav");
         write_fixture(&path, 48_000, &[[0.2, -0.1]; 64]);
@@ -350,19 +359,19 @@ fn selected_bounce_case(inplace: bool, whole_track: bool) {
                 .fold(0.0_f32, |peak, s| peak.max(s.abs()))
         };
         session
-            .command(Command::SetClipActive {
+            .command(Command::from(hex_project::ClipCommand::SetClipActive {
                 clip,
                 active: false,
-            })
+            }))
             .unwrap();
         assert!(tail(&session) < 1e-6, "view end hides the tail");
         let bounced = session.project().track(destination).unwrap().clips()[0].clone();
         session
-            .command(Command::TrimClipEdge {
+            .command(Command::from(hex_project::ClipCommand::TrimClipEdge {
                 clip: bounced.id(),
                 edge: hex_project::TrimEdge::Right,
                 frame: bounced.start() + rendered_frames,
-            })
+            }))
             .unwrap();
         assert!(tail(&session) > 1e-3, "extended edge plays the tail");
     }

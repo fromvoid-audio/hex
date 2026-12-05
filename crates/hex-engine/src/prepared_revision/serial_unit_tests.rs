@@ -6,30 +6,32 @@ use hex_project::{Command, Created, Editor};
 fn changed_parent_is_not_the_same_mutable_effect_topology() {
     let mut editor = Editor::new(Project::new(48_000).unwrap(), 8).unwrap();
     let Created::Track(track) = editor
-        .execute(Command::AddMidiTrack {
+        .execute(Command::from(hex_project::MidiCommand::AddMidiTrack {
             name: "mutable".into(),
-        })
+        }))
         .unwrap()
     else {
         panic!("track")
     };
     editor
-        .execute(Command::InsertInstrument {
-            track,
-            state: hex_devices::fm4::device::FM4_DEFINITION
-                .default_state()
-                .unwrap(),
-        })
+        .execute(Command::from(
+            hex_project::DeviceCommand::InsertInstrument {
+                track,
+                state: hex_devices::fm4::device::FM4_DEFINITION
+                    .default_state()
+                    .unwrap(),
+            },
+        ))
         .unwrap();
     for _ in 0..3 {
         editor
-            .execute(Command::InsertDevice {
+            .execute(Command::from(hex_project::DeviceCommand::InsertDevice {
                 track,
                 before: None,
                 state: hex_devices::utility::UTILITY_DEFINITION
                     .default_state()
                     .unwrap(),
-            })
+            }))
             .unwrap();
     }
     let mut snapshot = editor.project().snapshot();

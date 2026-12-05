@@ -33,15 +33,17 @@ fn saved_authored_effect_opens_with_restored_or_unavailable_source() {
     let device = fixture.project.main_devices()[0].id();
     let mut editor = hex_project::Editor::new(fixture.project.clone(), 8).unwrap();
     editor
-        .execute(Command::ReplaceDeviceAutomationTarget {
-            device,
-            target: DeviceAutomationTarget::Vst3 { parameter: 7 },
-            points: vec![AutomationPoint {
-                beat: BeatTime::ZERO,
-                value: AutomationValue::new(0.5).unwrap(),
-                outgoing: AutomationInterpolation::Step,
-            }],
-        })
+        .execute(Command::from(
+            hex_project::AutomationCommand::ReplaceDeviceAutomationTarget {
+                device,
+                target: DeviceAutomationTarget::Vst3 { parameter: 7 },
+                points: vec![AutomationPoint {
+                    beat: BeatTime::ZERO,
+                    value: AutomationValue::new(0.5).unwrap(),
+                    outgoing: AutomationInterpolation::Step,
+                }],
+            },
+        ))
         .unwrap();
     fixture.path = fixture.files.0.join("reading.hex");
     fixture.project = editor.project().clone();

@@ -13,10 +13,10 @@ fn grouped_passthrough_preserves_nested_inputs_and_delayed_stereo_pcm() {
     let dry = f.tracks[1];
     let group = |editor: &mut hex_project::Editor, tracks: &[hex_project::TrackId]| {
         let result = editor
-            .execute(Command::GroupTracks {
+            .execute(Command::from(hex_project::TrackCommand::GroupTracks {
                 tracks: TrackSelectionIds::new(tracks).unwrap(),
                 name: "bus".into(),
-            })
+            }))
             .unwrap();
         let Created::Track(id) = result else {
             panic!("expected group track")
@@ -26,7 +26,12 @@ fn grouped_passthrough_preserves_nested_inputs_and_delayed_stereo_pcm() {
     let inner = group(&mut f.editor, &f.tracks[..2]);
     let outer = group(&mut f.editor, &[inner, f.tracks[2]]);
     for (track, gain) in [(dry, 0.25), (inner, 0.5), (outer, 0.75)] {
-        f.editor.execute(Command::Gain { track, gain }).unwrap();
+        f.editor
+            .execute(Command::from(hex_project::TrackCommand::Gain {
+                track,
+                gain,
+            }))
+            .unwrap();
     }
     let revision = crate::signal_graph::tests::prepare(&f).unwrap();
     let mut block = SessionPlayback::new(Arc::clone(&revision)).unwrap();
@@ -81,11 +86,13 @@ fn aligned_main_sum_preserves_sample_order_across_a_loop() {
         *audio = crate::Audio::new(48_000, vec![frame; 384]).unwrap();
     }
     f.editor
-        .execute(hex_project::Command::SetLoopRegion {
-            start: 32,
-            end: 321,
-            enabled: true,
-        })
+        .execute(hex_project::Command::from(
+            hex_project::TrackCommand::SetLoopRegion {
+                start: 32,
+                end: 321,
+                enabled: true,
+            },
+        ))
         .unwrap();
     let revision = crate::signal_graph::tests::prepare(&f).unwrap();
     assert_eq!(revision.arrangement().main_latency_frames(), 7);
@@ -233,35 +240,37 @@ fn return_capture_and_refusal(gain: f32, session: bool) {
     let track = f.tracks[0];
     let Created::ReturnTrack(bus) = f
         .editor
-        .execute(Command::AddReturnTrack {
+        .execute(Command::from(hex_project::TrackCommand::AddReturnTrack {
             name: "return".into(),
-        })
+        }))
         .unwrap()
     else {
         panic!("return fixture")
     };
     f.editor
-        .execute(Command::InsertReturnDevice {
-            return_track: bus,
-            before: None,
-            state: hex_devices::limiter::DEFINITION.default_state().unwrap(),
-        })
+        .execute(Command::from(
+            hex_project::DeviceCommand::InsertReturnDevice {
+                return_track: bus,
+                before: None,
+                state: hex_devices::limiter::DEFINITION.default_state().unwrap(),
+            },
+        ))
         .unwrap();
     for &id in &f.tracks {
         f.editor
-            .execute(Command::SetReturnSend {
+            .execute(Command::from(hex_project::TrackCommand::SetReturnSend {
                 track: id,
                 return_track: bus,
                 gain: 0.5,
-            })
+            }))
             .unwrap();
     }
     let scene = if session {
         let Created::Scene(scene) = f
             .editor
-            .execute(Command::AddScene {
+            .execute(Command::from(hex_project::ClipCommand::AddScene {
                 name: "session".into(),
-            })
+            }))
             .unwrap()
         else {
             panic!("scene")
@@ -269,14 +278,16 @@ fn return_capture_and_refusal(gain: f32, session: bool) {
         for &id in &f.tracks {
             let asset = f.editor.project().track(id).unwrap().clips()[0].asset();
             f.editor
-                .execute(Command::CreateSessionAudioClip {
-                    track: id,
-                    scene,
-                    name: "clip".into(),
-                    asset,
-                    source_start: 0,
-                    source_end: 1024,
-                })
+                .execute(Command::from(
+                    hex_project::ClipCommand::CreateSessionAudioClip {
+                        track: id,
+                        scene,
+                        name: "clip".into(),
+                        asset,
+                        source_start: 0,
+                        source_end: 1024,
+                    },
+                ))
                 .unwrap();
         }
         Some(scene)
@@ -439,34 +450,36 @@ fn session_return_quantized_relaunch_matches_scalar_at_boundary() {
     let replacement_asset = f.editor.project().track(f.tracks[1]).unwrap().clips()[0].asset();
     let Created::ReturnTrack(bus) = f
         .editor
-        .execute(Command::AddReturnTrack {
+        .execute(Command::from(hex_project::TrackCommand::AddReturnTrack {
             name: "return".into(),
-        })
+        }))
         .unwrap()
     else {
         panic!("return")
     };
     f.editor
-        .execute(Command::InsertReturnDevice {
-            return_track: bus,
-            before: None,
-            state: hex_devices::limiter::DEFINITION.default_state().unwrap(),
-        })
+        .execute(Command::from(
+            hex_project::DeviceCommand::InsertReturnDevice {
+                return_track: bus,
+                before: None,
+                state: hex_devices::limiter::DEFINITION.default_state().unwrap(),
+            },
+        ))
         .unwrap();
     let Created::Scene(scene) = f
         .editor
-        .execute(Command::AddScene {
+        .execute(Command::from(hex_project::ClipCommand::AddScene {
             name: "scene".into(),
-        })
+        }))
         .unwrap()
     else {
         panic!("scene")
     };
     let Created::Scene(next) = f
         .editor
-        .execute(Command::AddScene {
+        .execute(Command::from(hex_project::ClipCommand::AddScene {
             name: "next".into(),
-        })
+        }))
         .unwrap()
     else {
         panic!("scene")
@@ -475,33 +488,37 @@ fn session_return_quantized_relaunch_matches_scalar_at_boundary() {
     for (index, &track) in f.tracks.iter().enumerate() {
         let asset = f.editor.project().track(track).unwrap().clips()[0].asset();
         f.editor
-            .execute(Command::SetReturnSend {
+            .execute(Command::from(hex_project::TrackCommand::SetReturnSend {
                 track,
                 return_track: bus,
                 gain: 0.25,
-            })
+            }))
             .unwrap();
         f.editor
-            .execute(Command::CreateSessionAudioClip {
-                track,
-                scene,
-                name: "first".into(),
-                asset,
-                source_start: 0,
-                source_end: 256,
-            })
+            .execute(Command::from(
+                hex_project::ClipCommand::CreateSessionAudioClip {
+                    track,
+                    scene,
+                    name: "first".into(),
+                    asset,
+                    source_start: 0,
+                    source_end: 256,
+                },
+            ))
             .unwrap();
         if index == 0 {
             let Created::SessionClip(clip) = f
                 .editor
-                .execute(Command::CreateSessionAudioClip {
-                    track,
-                    scene: next,
-                    name: "replacement".into(),
-                    asset: replacement_asset,
-                    source_start: 32,
-                    source_end: 256,
-                })
+                .execute(Command::from(
+                    hex_project::ClipCommand::CreateSessionAudioClip {
+                        track,
+                        scene: next,
+                        name: "replacement".into(),
+                        asset: replacement_asset,
+                        source_start: 32,
+                        source_end: 256,
+                    },
+                ))
                 .unwrap()
             else {
                 panic!("clip")
@@ -575,25 +592,25 @@ fn compensated_clock_keeps_meter_and_cycle_across_the_actual_loop_wrap() {
     let mut f = fixture(&[&[]], 24_010);
     let limiter = hex_lattice_contract::DeviceTypeId::from_static("hex.limiter");
     f.editor
-        .execute(Command::InsertDevice {
+        .execute(Command::from(hex_project::DeviceCommand::InsertDevice {
             track: f.tracks[0],
             before: None,
             state: crate::default_native_device_state(limiter).unwrap(),
-        })
+        }))
         .unwrap();
     let seven_eight = Meter::new(7, 8).unwrap();
     f.editor
-        .execute(Command::SetMeterPoint {
+        .execute(Command::from(hex_project::TrackCommand::SetMeterPoint {
             beat: BeatTime::from_ratio(1, 1).unwrap(),
             meter: seven_eight,
-        })
+        }))
         .unwrap();
     f.editor
-        .execute(Command::SetLoopRegion {
+        .execute(Command::from(hex_project::TrackCommand::SetLoopRegion {
             start,
             end,
             enabled: true,
-        })
+        }))
         .unwrap();
     let revision = Arc::new(
         PreparedRevision::prepare(
@@ -686,20 +703,25 @@ fn resident_alignment_matches_scalar_automation_capture_seek_and_rollback() {
         *audio = crate::Audio::new(48_000, vec![[0.125, -0.375]; 333]).unwrap();
     }
     f.editor
-        .execute(hex_project::Command::SetLoopRegion {
-            start: 49,
-            end: 313,
-            enabled: true,
-        })
+        .execute(hex_project::Command::from(
+            hex_project::TrackCommand::SetLoopRegion {
+                start: 49,
+                end: 313,
+                enabled: true,
+            },
+        ))
         .unwrap();
     let wet = f.tracks[1];
     for kind in ["hex.rattle", "hex.utility"] {
         f.editor
-            .execute(hex_project::Command::InsertDevice {
-                track: wet,
-                before: None,
-                state: crate::default_native_device_state(DeviceTypeId::from_static(kind)).unwrap(),
-            })
+            .execute(hex_project::Command::from(
+                hex_project::DeviceCommand::InsertDevice {
+                    track: wet,
+                    before: None,
+                    state: crate::default_native_device_state(DeviceTypeId::from_static(kind))
+                        .unwrap(),
+                },
+            ))
             .unwrap();
     }
     // A long independent path must retain its scalar processing without
@@ -713,44 +735,50 @@ fn resident_alignment_matches_scalar_automation_capture_seek_and_rollback() {
         )
         .unwrap();
     f.editor
-        .execute(hex_project::Command::InsertDevice {
-            track: f.tracks[2],
-            before: None,
-            state: limiter_state,
-        })
+        .execute(hex_project::Command::from(
+            hex_project::DeviceCommand::InsertDevice {
+                track: f.tracks[2],
+                before: None,
+                state: limiter_state,
+            },
+        ))
         .unwrap();
     let second_stage = f.editor.project().track(wet).unwrap().devices()[1].id();
     let step = f.editor.project().tempo_map().frame_to_beat(170).unwrap();
     f.editor
-        .execute(hex_project::Command::ReplaceDeviceAutomationTarget {
-            device: second_stage,
-            target: DeviceAutomationTarget::HostOutputGain,
-            points: [
-                (BeatTime::ZERO, HostGain::ZERO),
-                (step, HostGain::from_millidb(-3000).unwrap()),
-            ]
-            .into_iter()
-            .map(|(beat, gain)| AutomationPoint {
-                beat,
-                value: AutomationValue::new(gain.normalized()).unwrap(),
-                outgoing: AutomationInterpolation::Step,
-            })
-            .collect(),
-        })
-        .unwrap();
-    f.editor
-        .execute(hex_project::Command::ReplaceTrackGainEnvelope {
-            track: wet,
-            points: [(BeatTime::ZERO, 0.3), (step, 1.1)]
+        .execute(hex_project::Command::from(
+            hex_project::AutomationCommand::ReplaceDeviceAutomationTarget {
+                device: second_stage,
+                target: DeviceAutomationTarget::HostOutputGain,
+                points: [
+                    (BeatTime::ZERO, HostGain::ZERO),
+                    (step, HostGain::from_millidb(-3000).unwrap()),
+                ]
                 .into_iter()
-                .map(|(beat, gain)| GainPoint {
-                    incoming_gain: None,
+                .map(|(beat, gain)| AutomationPoint {
                     beat,
-                    gain,
-                    outgoing: GainInterpolation::Linear,
+                    value: AutomationValue::new(gain.normalized()).unwrap(),
+                    outgoing: AutomationInterpolation::Step,
                 })
                 .collect(),
-        })
+            },
+        ))
+        .unwrap();
+    f.editor
+        .execute(hex_project::Command::from(
+            hex_project::AutomationCommand::ReplaceTrackGainEnvelope {
+                track: wet,
+                points: [(BeatTime::ZERO, 0.3), (step, 1.1)]
+                    .into_iter()
+                    .map(|(beat, gain)| GainPoint {
+                        incoming_gain: None,
+                        beat,
+                        gain,
+                        outgoing: GainInterpolation::Linear,
+                    })
+                    .collect(),
+            },
+        ))
         .unwrap();
     let revision = Arc::new(
         PreparedRevision::prepare(
@@ -846,93 +874,97 @@ fn grouped_sidechain_fixture() -> (
         *audio = crate::Audio::new(48_000, frames).unwrap();
     }
     f.editor
-        .execute(Command::SetLoopRegion {
+        .execute(Command::from(hex_project::TrackCommand::SetLoopRegion {
             start: 49,
             end: 313,
             enabled: true,
-        })
+        }))
         .unwrap();
     // Sidechain compressor on track 1 keyed from track 0, plus latency-bearing
     // Saturator on track 0 and EQ + Delay on track 2.
     f.editor
-        .execute(Command::InsertDevice {
+        .execute(Command::from(hex_project::DeviceCommand::InsertDevice {
             track: f.tracks[0],
             before: None,
             state: crate::default_native_device_state(DeviceTypeId::from_static("hex.saturator"))
                 .unwrap(),
-        })
+        }))
         .unwrap();
     f.editor
-        .execute(Command::InsertDevice {
+        .execute(Command::from(hex_project::DeviceCommand::InsertDevice {
             track: f.tracks[1],
             before: None,
             state: crate::default_native_device_state(DeviceTypeId::from_static("hex.compressor"))
                 .unwrap(),
-        })
+        }))
         .unwrap();
     let comp_id = f.editor.project().track(f.tracks[1]).unwrap().devices()[0].id();
     f.editor
-        .execute(Command::SetSidechain {
+        .execute(Command::from(hex_project::RoutingCommand::SetSidechain {
             device: comp_id,
             source: Some(f.tracks[0]),
-        })
+        }))
         .unwrap();
     for kind in ["hex.eq", "hex.delay"] {
         f.editor
-            .execute(Command::InsertDevice {
+            .execute(Command::from(hex_project::DeviceCommand::InsertDevice {
                 track: f.tracks[2],
                 before: None,
                 state: crate::default_native_device_state(DeviceTypeId::from_static(kind)).unwrap(),
-            })
+            }))
             .unwrap();
     }
     // Group track wrapping track 1 and track 2, with a Saturator on the group bus.
     let Created::Track(group) = f
         .editor
-        .execute(Command::GroupTracks {
+        .execute(Command::from(hex_project::TrackCommand::GroupTracks {
             tracks: TrackSelectionIds::new(&[f.tracks[1], f.tracks[2]]).unwrap(),
             name: "bus".into(),
-        })
+        }))
         .unwrap()
     else {
         panic!("group");
     };
     f.editor
-        .execute(Command::InsertDevice {
+        .execute(Command::from(hex_project::DeviceCommand::InsertDevice {
             track: group,
             before: None,
             state: crate::default_native_device_state(DeviceTypeId::from_static("hex.saturator"))
                 .unwrap(),
-        })
+        }))
         .unwrap();
     // Return bus fed by track 0 and the group bus, plus Main Limiter.
     let Created::ReturnTrack(ret) = f
         .editor
-        .execute(Command::AddReturnTrack { name: "ret".into() })
+        .execute(Command::from(hex_project::TrackCommand::AddReturnTrack {
+            name: "ret".into(),
+        }))
         .unwrap()
     else {
         panic!("return");
     };
     f.editor
-        .execute(Command::SetReturnSend {
+        .execute(Command::from(hex_project::TrackCommand::SetReturnSend {
             track: f.tracks[0],
             return_track: ret,
             gain: 0.35,
-        })
+        }))
         .unwrap();
     f.editor
-        .execute(Command::SetReturnSend {
+        .execute(Command::from(hex_project::TrackCommand::SetReturnSend {
             track: group,
             return_track: ret,
             gain: 0.25,
-        })
+        }))
         .unwrap();
     f.editor
-        .execute(Command::InsertMainDevice {
-            before: None,
-            state: crate::default_native_device_state(DeviceTypeId::from_static("hex.limiter"))
-                .unwrap(),
-        })
+        .execute(Command::from(
+            hex_project::DeviceCommand::InsertMainDevice {
+                before: None,
+                state: crate::default_native_device_state(DeviceTypeId::from_static("hex.limiter"))
+                    .unwrap(),
+            },
+        ))
         .unwrap();
 
     (f, group, comp_id)
@@ -947,27 +979,27 @@ fn active_browser_insert_blocks_match_single_frames_through_launch_finish_and_wr
         let track = f.tracks[0];
         let clip = f.editor.project().track(track).unwrap().clips()[0].id();
         f.editor
-            .execute(Command::MoveClip {
+            .execute(Command::from(hex_project::ClipCommand::MoveClip {
                 clip,
                 track,
                 start: 247,
-            })
+            }))
             .unwrap();
         if grouped {
             f.editor
-                .execute(Command::GroupTracks {
+                .execute(Command::from(hex_project::TrackCommand::GroupTracks {
                     tracks: TrackSelectionIds::new(&f.tracks).unwrap(),
                     name: "bus".into(),
-                })
+                }))
                 .unwrap();
         }
         if looped {
             f.editor
-                .execute(Command::SetLoopRegion {
+                .execute(Command::from(hex_project::TrackCommand::SetLoopRegion {
                     start: 3,
                     end: 351,
                     enabled: true,
-                })
+                }))
                 .unwrap();
         }
         let project = f.editor.project();
@@ -1041,10 +1073,10 @@ fn completed_browser_insert_audition_restores_compensated_blocks() {
 
     let mut f = crate::signal_graph::tests::fixture_at_rate(&[&[], &[]], 128, 44_100);
     f.editor
-        .execute(Command::GroupTracks {
+        .execute(Command::from(hex_project::TrackCommand::GroupTracks {
             tracks: TrackSelectionIds::new(&f.tracks).unwrap(),
             name: "bus".into(),
-        })
+        }))
         .unwrap();
     let revision = crate::signal_graph::tests::prepare(&f).unwrap();
     let previous = SessionPlayback::new(Arc::clone(&revision)).unwrap();
@@ -1236,10 +1268,12 @@ fn monitored_keyboard_blocks_match_scalar_press_and_release() {
         let mut f = fixture(&[&[7], &[]], 2048);
         let track = f.tracks[1];
         f.editor
-            .execute(Command::InsertInstrument {
-                track,
-                state: instrument,
-            })
+            .execute(Command::from(
+                hex_project::DeviceCommand::InsertInstrument {
+                    track,
+                    state: instrument,
+                },
+            ))
             .unwrap();
         let revision = crate::signal_graph::tests::prepare(&f).unwrap();
         let run = |scalar: bool| {
@@ -1285,12 +1319,14 @@ fn compensated_parameter_gestures_match_scalar_pcm_and_receipts() {
     let ret = f.editor.project().return_tracks()[0].id();
     let hex_project::Created::Device(bus) = f
         .editor
-        .execute(hex_project::Command::InsertReturnDevice {
-            return_track: ret,
-            before: None,
-            state: crate::default_native_device_state(DeviceTypeId::from_static("hex.utility"))
-                .unwrap(),
-        })
+        .execute(hex_project::Command::from(
+            hex_project::DeviceCommand::InsertReturnDevice {
+                return_track: ret,
+                before: None,
+                state: crate::default_native_device_state(DeviceTypeId::from_static("hex.utility"))
+                    .unwrap(),
+            },
+        ))
         .unwrap()
     else {
         panic!("expected a return effect")
@@ -1435,37 +1471,39 @@ fn parallel_wave_executes_return_buses_behind_512_frame_pdc() {
     .unwrap();
     for _ in 0..2 {
         f.editor
-            .execute(Command::InsertDevice {
+            .execute(Command::from(hex_project::DeviceCommand::InsertDevice {
                 track: f.tracks[0],
                 before: None,
                 state: limiter_6ms.clone(),
-            })
+            }))
             .unwrap();
     }
     for r in 0..4 {
         let Created::ReturnTrack(ret) = f
             .editor
-            .execute(Command::AddReturnTrack {
+            .execute(Command::from(hex_project::TrackCommand::AddReturnTrack {
                 name: format!("r{r}"),
-            })
+            }))
             .unwrap()
         else {
             panic!("return track");
         };
         f.editor
-            .execute(Command::SetReturnSend {
+            .execute(Command::from(hex_project::TrackCommand::SetReturnSend {
                 track: f.tracks[0],
                 return_track: ret,
                 gain: 0.25,
-            })
+            }))
             .unwrap();
         f.editor
-            .execute(Command::InsertReturnDevice {
-                return_track: ret,
-                before: None,
-                state: crate::default_native_device_state(DeviceTypeId::from_static("hex.eq"))
-                    .unwrap(),
-            })
+            .execute(Command::from(
+                hex_project::DeviceCommand::InsertReturnDevice {
+                    return_track: ret,
+                    before: None,
+                    state: crate::default_native_device_state(DeviceTypeId::from_static("hex.eq"))
+                        .unwrap(),
+                },
+            ))
             .unwrap();
     }
     let revision = Arc::new(
@@ -1540,23 +1578,25 @@ fn block_compensated_route_handles_active_audio_release_and_scalar_automation() 
         let mut f = fixture(&[&[16], &[]], 2048);
         let Created::Scene(scene) = f
             .editor
-            .execute(Command::AddScene {
+            .execute(Command::from(hex_project::ClipCommand::AddScene {
                 name: "session".into(),
-            })
+            }))
             .unwrap()
         else {
             panic!("scene");
         };
         let asset = f.editor.project().track(f.tracks[0]).unwrap().clips()[0].asset();
         f.editor
-            .execute(Command::CreateSessionAudioClip {
-                track: f.tracks[0],
-                scene,
-                name: "clip".into(),
-                asset,
-                source_start: 0,
-                source_end: 2048,
-            })
+            .execute(Command::from(
+                hex_project::ClipCommand::CreateSessionAudioClip {
+                    track: f.tracks[0],
+                    scene,
+                    name: "clip".into(),
+                    asset,
+                    source_start: 0,
+                    source_end: 2048,
+                },
+            ))
             .unwrap();
         let revision = crate::signal_graph::tests::prepare(&f).unwrap();
         let mut block = SessionPlayback::new(Arc::clone(&revision)).unwrap();
@@ -1643,21 +1683,21 @@ fn block_compensated_route_handles_active_audio_release_and_scalar_automation() 
 
         let mut f = fixture(&[&[], &[]], 4096);
         f.editor
-            .execute(Command::InsertDevice {
+            .execute(Command::from(hex_project::DeviceCommand::InsertDevice {
                 track: f.tracks[0],
                 before: None,
                 state: crate::default_native_device_state(DeviceTypeId::from_static("hex.limiter"))
                     .unwrap(),
-            })
+            }))
             .unwrap();
         let Created::Device(util) = f
             .editor
-            .execute(Command::InsertDevice {
+            .execute(Command::from(hex_project::DeviceCommand::InsertDevice {
                 track: f.tracks[0],
                 before: None,
                 state: crate::default_native_device_state(DeviceTypeId::from_static("hex.utility"))
                     .unwrap(),
-            })
+            }))
             .unwrap()
         else {
             panic!("utility device");
@@ -1767,42 +1807,45 @@ fn in_place_resident_tracks_and_zero_delay_static_sends_match_scalar_bit_for_bit
     // while track 1's send edge is delayed (non-zero PDC delay path).
     let mut f = fixture(&[&[], &[]], 4096);
     f.editor
-        .execute(Command::InsertDevice {
+        .execute(Command::from(hex_project::DeviceCommand::InsertDevice {
             track: f.tracks[0],
             before: None,
             state: crate::default_native_device_state(DeviceTypeId::from_static("hex.limiter"))
                 .unwrap(),
-        })
+        }))
         .unwrap();
     let Created::ReturnTrack(ret) = f
         .editor
-        .execute(Command::AddReturnTrack {
+        .execute(Command::from(hex_project::TrackCommand::AddReturnTrack {
             name: "send-bus".into(),
-        })
+        }))
         .unwrap()
     else {
         panic!("return track");
     };
     f.editor
-        .execute(Command::SetReturnSend {
+        .execute(Command::from(hex_project::TrackCommand::SetReturnSend {
             track: f.tracks[0],
             return_track: ret,
             gain: 0.4,
-        })
+        }))
         .unwrap();
     f.editor
-        .execute(Command::SetReturnSend {
+        .execute(Command::from(hex_project::TrackCommand::SetReturnSend {
             track: f.tracks[1],
             return_track: ret,
             gain: 0.35,
-        })
+        }))
         .unwrap();
     f.editor
-        .execute(Command::InsertReturnDevice {
-            return_track: ret,
-            before: None,
-            state: crate::default_native_device_state(DeviceTypeId::from_static("hex.eq")).unwrap(),
-        })
+        .execute(Command::from(
+            hex_project::DeviceCommand::InsertReturnDevice {
+                return_track: ret,
+                before: None,
+                state: crate::default_native_device_state(DeviceTypeId::from_static("hex.eq"))
+                    .unwrap(),
+            },
+        ))
         .unwrap();
 
     let revision = Arc::new(
@@ -1927,12 +1970,12 @@ fn streamed_tracks_batch_in_per_frame_compensated_fallback_without_per_frame_pag
     let mut page_data = BTreeMap::new();
     for track_idx in 0..2_u64 {
         let Created::Imported { asset, .. } = editor
-            .execute(Command::ImportAudioTrack {
+            .execute(Command::from(hex_project::ClipCommand::ImportAudioTrack {
                 name: format!("stream-{track_idx}"),
                 path: format!("stream-{track_idx}.wav").into(),
                 sample_rate: rate,
                 frames: clip_len as u64,
-            })
+            }))
             .unwrap()
         else {
             panic!("import");
@@ -1960,11 +2003,13 @@ fn streamed_tracks_batch_in_per_frame_compensated_fallback_without_per_frame_pag
     // Insert a latency-bearing Main limiter so startup pre-roll runs through the
     // per-frame compensated fallback (`prepare_resident_sources`).
     editor
-        .execute(Command::InsertMainDevice {
-            before: None,
-            state: crate::default_native_device_state(DeviceTypeId::from_static("hex.limiter"))
-                .unwrap(),
-        })
+        .execute(Command::from(
+            hex_project::DeviceCommand::InsertMainDevice {
+                before: None,
+                state: crate::default_native_device_state(DeviceTypeId::from_static("hex.limiter"))
+                    .unwrap(),
+            },
+        ))
         .unwrap();
     let revision = Arc::new(
         PreparedRevision::prepare_with_prepared_audio_sources(
@@ -2035,18 +2080,21 @@ fn muted_streamed_track_with_active_fader_smoothing_reports_stream_demand() {
     let clip_len = STREAM_PAGE_FRAMES as u64;
     let mut editor = Editor::new(Project::new(rate).unwrap(), 4).unwrap();
     let Created::Imported { track, asset, .. } = editor
-        .execute(Command::ImportAudioTrack {
+        .execute(Command::from(hex_project::ClipCommand::ImportAudioTrack {
             name: "muted-smoothing".into(),
             path: "muted.wav".into(),
             sample_rate: rate,
             frames: clip_len,
-        })
+        }))
         .unwrap()
     else {
         panic!("import");
     };
     editor
-        .execute(Command::Mute { track, muted: true })
+        .execute(Command::from(hex_project::TrackCommand::Mute {
+            track,
+            muted: true,
+        }))
         .unwrap();
     let key = StreamSourceKey::new(1, asset);
     let metadata = StreamedSourceMetadata::new(

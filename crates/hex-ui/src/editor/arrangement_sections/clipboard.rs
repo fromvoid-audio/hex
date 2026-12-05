@@ -82,9 +82,14 @@ impl EditorView {
             }
         };
         self.error = None;
-        self.section_metadata(Command::DeleteArrangementSection(section));
+        self.section_metadata(Command::from(
+            hex_project::SectionCommand::DeleteArrangementSection(section),
+        ));
         if let Some(pending) = self.sections.pending.as_mut()
-            && matches!(pending.command, Command::DeleteArrangementSection(id) if id == section)
+            && matches!(
+                pending.command.as_section(),
+                Some(hex_project::SectionCommand::DeleteArrangementSection(id)) if *id == section
+            )
         {
             pending.cut_clipboard = Some(captured);
             pending.cut_cursor = Some(cut_start);
@@ -123,12 +128,12 @@ impl EditorView {
             return true;
         };
         let (gap_name, gap_color) = section_appearance::new_marker(&state.project);
-        let command = Command::PasteArrangementSection {
+        let command = Command::from(hex_project::SectionCommand::PasteArrangementSection {
             clipboard: Arc::clone(&captured.clipboard),
             at: cursor.beat,
             gap_name,
             gap_color,
-        };
+        });
         self.error = None;
         self.select_section_metadata(None);
         self.section_metadata(command);

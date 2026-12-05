@@ -9,12 +9,12 @@ pub fn render(input: &Path, output: &Path) -> Result<(), Box<dyn Error>> {
     let media = decode_wav_file(input, Limits::new(64 * 1024 * 1024, 8_000_000))?;
     let frames = u64::try_from(media.frames())?;
     let mut editor = Editor::new(Project::new(media.sample_rate())?, 32)?;
-    let asset = match editor.execute(Command::ImportAudioTrack {
+    let asset = match editor.execute(Command::from(hex_project::ClipCommand::ImportAudioTrack {
         name: "imported audio".into(),
         path: media.path().into(),
         sample_rate: media.sample_rate(),
         frames,
-    })? {
+    }))? {
         Created::Imported { asset, .. } => asset,
         _ => return Err("import did not return its asset id".into()),
     };

@@ -4,18 +4,23 @@ fn editor(capacity: usize) -> Editor {
     Editor::new(Project::new(48_000).unwrap(), capacity).unwrap()
 }
 fn track(e: &mut Editor, name: &str) -> TrackId {
-    match e.execute(Command::AddTrack { name: name.into() }).unwrap() {
+    match e
+        .execute(Command::from(hex_project::TrackCommand::AddTrack {
+            name: name.into(),
+        }))
+        .unwrap()
+    {
         Created::Track(id) => id,
         _ => panic!("track id required"),
     }
 }
 fn asset(e: &mut Editor) -> AssetId {
     match e
-        .execute(Command::AddAsset {
+        .execute(Command::from(hex_project::ClipCommand::AddAsset {
             path: "Media/Original.WAV".into(),
             sample_rate: 48_000,
             frames: 100,
-        })
+        }))
         .unwrap()
     {
         Created::Asset(id) => id,
@@ -24,7 +29,7 @@ fn asset(e: &mut Editor) -> AssetId {
 }
 fn clip(e: &mut Editor, t: TrackId, a: AssetId) -> ClipId {
     match e
-        .execute(Command::PlaceClip {
+        .execute(Command::from(hex_project::ClipCommand::PlaceClip {
             track: t,
             asset: a,
             start: 10,
@@ -32,7 +37,7 @@ fn clip(e: &mut Editor, t: TrackId, a: AssetId) -> ClipId {
             source_offset: 5,
             source_length: 20,
             looping: true,
-        })
+        }))
         .unwrap()
     {
         Created::Clip(id) => id,
@@ -46,21 +51,21 @@ fn move_trim_and_history_restore_complete_content() {
     let t = track(&mut e, "Original Case");
     let destination = track(&mut e, "destination");
     let c = clip(&mut e, t, a);
-    e.execute(Command::MoveClip {
+    e.execute(Command::from(hex_project::ClipCommand::MoveClip {
         clip: c,
         track: destination,
         start: 25,
-    })
+    }))
     .unwrap();
     assert!(e.project().track(t).unwrap().clips().is_empty());
     assert_eq!(e.project().track(destination).unwrap().clips()[0].id(), c);
-    e.execute(Command::TrimClip {
+    e.execute(Command::from(hex_project::ClipCommand::TrimClip {
         clip: c,
         start: 27,
         duration: 10,
         source_offset: 9,
         source_length: 8,
-    })
+    }))
     .unwrap();
     assert_eq!(e.project().clip(c).unwrap().source_offset(), 9);
     assert!(e.undo());
@@ -82,36 +87,36 @@ fn rejected_edits_leave_project_and_redo_intact() {
     let a = asset(&mut e);
     let t = track(&mut e, "one");
     let c = clip(&mut e, t, a);
-    e.execute(Command::Gain {
+    e.execute(Command::from(hex_project::TrackCommand::Gain {
         track: t,
         gain: 0.5,
-    })
+    }))
     .unwrap();
     assert!(e.undo());
     let before = e.project().clone();
     for cmd in [
-        Command::Gain {
+        Command::from(hex_project::TrackCommand::Gain {
             track: t,
             gain: f32::NAN,
-        },
-        Command::MoveClip {
+        }),
+        Command::from(hex_project::ClipCommand::MoveClip {
             clip: c,
             track: t,
             start: u64::MAX,
-        },
-        Command::TrimClip {
+        }),
+        Command::from(hex_project::ClipCommand::TrimClip {
             clip: c,
             start: 1,
             duration: 10,
             source_offset: 99,
             source_length: 2,
-        },
-        Command::RemoveAsset(a),
-        Command::AddAsset {
+        }),
+        Command::from(hex_project::ClipCommand::RemoveAsset(a)),
+        Command::from(hex_project::ClipCommand::AddAsset {
             path: "mismatch.wav".into(),
             sample_rate: 44_100,
             frames: 10,
-        },
+        }),
     ] {
         assert!(e.execute(cmd).is_err());
         assert_eq!(e.project(), &before);
@@ -129,7 +134,10 @@ fn ids_never_reuse_after_undo_branch_and_stale_commands_fail() {
     assert!(next.value() > first.value());
     assert!(!e.can_redo());
     let before = e.project().clone();
-    assert!(e.execute(Command::RemoveTrack(first)).is_err());
+    assert!(
+        e.execute(Command::from(hex_project::TrackCommand::RemoveTrack(first)))
+            .is_err()
+    );
     assert_eq!(e.project(), &before);
 }
 #[test]
@@ -138,13 +146,16 @@ fn deleting_track_restores_owned_clips_and_asset_references() {
     let a = asset(&mut e);
     let t = track(&mut e, "one");
     let c = clip(&mut e, t, a);
-    e.execute(Command::RemoveTrack(t)).unwrap();
+    e.execute(Command::from(hex_project::TrackCommand::RemoveTrack(t)))
+        .unwrap();
     assert!(e.project().clip(c).is_none());
     assert!(e.project().asset(a).is_some());
     assert!(e.undo());
     assert_eq!(e.project().clip(c).unwrap().asset(), a);
-    e.execute(Command::RemoveClip(c)).unwrap();
-    e.execute(Command::RemoveAsset(a)).unwrap();
+    e.execute(Command::from(hex_project::ClipCommand::RemoveClip(c)))
+        .unwrap();
+    e.execute(Command::from(hex_project::ClipCommand::RemoveAsset(a)))
+        .unwrap();
     assert!(e.project().asset(a).is_none());
     assert!(e.undo());
     assert!(e.undo());
@@ -154,21 +165,21 @@ fn deleting_track_restores_owned_clips_and_asset_references() {
 fn history_capacity_and_noop_do_not_lose_redo() {
     let mut e = editor(2);
     let t = track(&mut e, "one");
-    e.execute(Command::Gain {
+    e.execute(Command::from(hex_project::TrackCommand::Gain {
         track: t,
         gain: 0.5,
-    })
+    }))
     .unwrap();
-    e.execute(Command::Mute {
+    e.execute(Command::from(hex_project::TrackCommand::Mute {
         track: t,
         muted: true,
-    })
+    }))
     .unwrap();
     assert!(e.undo());
-    e.execute(Command::Mute {
+    e.execute(Command::from(hex_project::TrackCommand::Mute {
         track: t,
         muted: false,
-    })
+    }))
     .unwrap();
     assert!(e.can_redo());
     assert!(e.redo());
@@ -192,7 +203,7 @@ fn source_and_timeline_intervals_are_checked() {
     ] {
         let before = e.project().clone();
         assert!(
-            e.execute(Command::PlaceClip {
+            e.execute(Command::from(hex_project::ClipCommand::PlaceClip {
                 track: t,
                 asset: a,
                 start,
@@ -200,12 +211,17 @@ fn source_and_timeline_intervals_are_checked() {
                 source_offset: offset,
                 source_length: length,
                 looping: false
-            })
+            }))
             .is_err()
         );
         assert_eq!(e.project(), &before);
     }
-    assert!(e.execute(Command::AddTrack { name: "\n".into() }).is_err());
+    assert!(
+        e.execute(Command::from(hex_project::TrackCommand::AddTrack {
+            name: "\n".into()
+        }))
+        .is_err()
+    );
     assert!(Project::new(0).is_err());
 }
 
@@ -216,7 +232,7 @@ fn unchanged_move_preserves_order_and_redo_branch() {
     let t = track(&mut e, "one");
     let first = clip(&mut e, t, a);
     let _second = e
-        .execute(Command::PlaceClip {
+        .execute(Command::from(hex_project::ClipCommand::PlaceClip {
             track: t,
             asset: a,
             start: 60,
@@ -224,20 +240,20 @@ fn unchanged_move_preserves_order_and_redo_branch() {
             source_offset: 5,
             source_length: 20,
             looping: true,
-        })
+        }))
         .unwrap();
-    e.execute(Command::Gain {
+    e.execute(Command::from(hex_project::TrackCommand::Gain {
         track: t,
         gain: 0.5,
-    })
+    }))
     .unwrap();
     assert!(e.undo());
     let before = e.project().clone();
-    e.execute(Command::MoveClip {
+    e.execute(Command::from(hex_project::ClipCommand::MoveClip {
         clip: first,
         track: t,
         start: 10,
-    })
+    }))
     .unwrap();
     assert_eq!(e.project(), &before);
     assert!(e.can_redo());

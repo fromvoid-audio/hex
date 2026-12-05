@@ -456,18 +456,22 @@ mod tests {
         let mut session = Session::new(48_000, 4, 0).expect("session");
         let (hex_project::Created::Track(track), _) = session
             .command_prepared_revision(
-                Command::AddTrack {
+                Command::from(hex_project::TrackCommand::AddTrack {
                     name: "audio".into(),
-                },
+                }),
                 None,
             )
             .expect("track")
         else {
             panic!("expected track");
         };
-        assert!(is_track_switch(&Command::ToggleMute(track)));
-        assert!(!is_track_switch(&Command::AddTrack {
-            name: "other".into()
-        }));
+        assert!(is_track_switch(&Command::from(
+            hex_project::TrackCommand::ToggleMute(track)
+        )));
+        assert!(!is_track_switch(&Command::from(
+            hex_project::TrackCommand::AddTrack {
+                name: "other".into()
+            }
+        )));
     }
 }

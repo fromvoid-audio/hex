@@ -581,7 +581,9 @@ mod tests {
             .unwrap()
             .id();
         editor
-            .execute(Command::ReplaceDeviceState { device, state })
+            .execute(Command::from(
+                hex_project::DeviceCommand::ReplaceDeviceState { device, state },
+            ))
             .unwrap();
         let before = editor.project().snapshot();
         let input = Arc::new(
@@ -614,12 +616,14 @@ mod mutable_pcm_tests {
             .unwrap()
             .id();
         source
-            .execute(Command::ReplaceDeviceState {
-                device,
-                state: hex_devices::operator_state::OPERATOR_METADATA
-                    .default_state()
-                    .unwrap(),
-            })
+            .execute(Command::from(
+                hex_project::DeviceCommand::ReplaceDeviceState {
+                    device,
+                    state: hex_devices::operator_state::OPERATOR_METADATA
+                        .default_state()
+                        .unwrap(),
+                },
+            ))
             .unwrap();
         let input = Arc::new(
             ComputerKeyboardInput::default()
@@ -628,25 +632,25 @@ mod mutable_pcm_tests {
         );
         let mut actual = playback(source.project(), track, &input);
         let Created::Clip(clip) = source
-            .execute(Command::PlaceMidiClip {
+            .execute(Command::from(hex_project::MidiCommand::PlaceMidiClip {
                 track,
                 start: BeatTime::ZERO,
                 length: BeatTime::ONE,
-            })
+            }))
             .unwrap()
         else {
             panic!("fixture clip")
         };
         for (pitch, velocity) in [(60, 37), (64, 93)] {
             source
-                .execute(Command::AddMidiNote {
+                .execute(Command::from(hex_project::MidiCommand::AddMidiNote {
                     clip,
                     start: BeatTime::ZERO,
                     duration: BeatTime::from_raw(BeatTime::ONE.raw() / 64),
                     pitch,
                     channel: 0,
                     velocity,
-                })
+                }))
                 .unwrap();
         }
         let mut expected = Playback::from_prepared(prepared(source.project()));

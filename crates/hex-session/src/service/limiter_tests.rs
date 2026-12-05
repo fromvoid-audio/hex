@@ -61,9 +61,9 @@ fn limiter_uses_track_main_and_return_chains_and_round_trips_inactive_state() {
     next_event(&service);
     let track_event = run(
         &service,
-        Request::Edit(Command::AddTrack {
+        Request::Edit(Command::from(hex_project::TrackCommand::AddTrack {
             name: "limiter track".into(),
-        }),
+        })),
     );
     assert!(track_event.error.is_none(), "{:?}", track_event.error);
     let track = track_event.state.project.tracks()[0].id();
@@ -72,11 +72,11 @@ fn limiter_uses_track_main_and_return_chains_and_round_trips_inactive_state() {
             .expect("Limiter defaults");
     let track_event = run(
         &service,
-        Request::Edit(Command::InsertDevice {
+        Request::Edit(Command::from(hex_project::DeviceCommand::InsertDevice {
             track,
             before: None,
             state: track_state,
-        }),
+        })),
     );
     assert!(track_event.error.is_none(), "{:?}", track_event.error);
     let track_limiter = track_event.state.project.track(track).unwrap().devices()[0].id();
@@ -124,9 +124,9 @@ fn limiter_uses_track_main_and_return_chains_and_round_trips_inactive_state() {
 
     let return_event = run(
         &service,
-        Request::Edit(Command::AddReturnTrack {
+        Request::Edit(Command::from(hex_project::TrackCommand::AddReturnTrack {
             name: "limiter return".into(),
-        }),
+        })),
     );
     assert!(return_event.error.is_none(), "{:?}", return_event.error);
     let return_id = return_event.state.project.return_tracks()[0].id();

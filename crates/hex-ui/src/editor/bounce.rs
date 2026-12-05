@@ -602,10 +602,12 @@ mod tests {
                 .iter()
                 .map(hex_project::Track::id)
                 .collect();
-            assert!(v.enqueue(Request::Edit(Command::GroupTracks {
-                tracks: TrackSelectionIds::new(&tracks).unwrap(),
-                name: "sources".into(),
-            })));
+            assert!(v.enqueue(Request::Edit(Command::from(
+                hex_project::TrackCommand::GroupTracks {
+                    tracks: TrackSelectionIds::new(&tracks).unwrap(),
+                    name: "sources".into(),
+                }
+            ))));
         });
         pump(&editor, &mut visual);
         let (group, before) = editor.update(&mut visual, |v, cx| {
@@ -1011,26 +1013,30 @@ mod tests {
         visual.simulate_resize(gpui::size(gpui::px(1280.0), gpui::px(900.0)));
         visual.run_until_parked();
         editor.update(&mut visual, |v, _| {
-            assert!(v.enqueue(Request::Edit(Command::DuplicateClip(audio))));
+            assert!(v.enqueue(Request::Edit(Command::from(
+                hex_project::ClipCommand::DuplicateClip(audio)
+            ))));
         });
         pump(&editor, &mut visual);
         click(&mut visual, audio, false);
         editor.update(&mut visual, |v, _| {
-            assert!(v.enqueue(Request::Edit(Command::AddScene {
-                name: "console".into()
-            })));
+            assert!(v.enqueue(Request::Edit(Command::from(
+                hex_project::ClipCommand::AddScene {
+                    name: "console".into()
+                }
+            ))));
         });
         pump(&editor, &mut visual);
         let scene = editor.read_with(&visual, |v, _| {
             v.state.as_ref().unwrap().project.scenes()[0].id()
         });
         editor.update(&mut visual, |v, _| {
-            assert!(
-                v.enqueue(Request::Edit(Command::CopyArrangementAudioClipToSession {
+            assert!(v.enqueue(Request::Edit(Command::from(
+                hex_project::ClipCommand::CopyArrangementAudioClipToSession {
                     source: audio,
                     scene
-                }))
-            );
+                }
+            ))));
         });
         pump(&editor, &mut visual);
         let cell = editor.read_with(&visual, |v, _| {
@@ -1043,10 +1049,12 @@ mod tests {
             c.id()
         });
         editor.update(&mut visual, |v, _| {
-            assert!(v.enqueue(Request::Edit(Command::SetSessionAudioClipLoop {
-                clip: cell,
-                loop_range: Some(hex_project::SessionAudioLoop::new(0, 24000).unwrap())
-            })));
+            assert!(v.enqueue(Request::Edit(Command::from(
+                hex_project::ClipCommand::SetSessionAudioClipLoop {
+                    clip: cell,
+                    loop_range: Some(hex_project::SessionAudioLoop::new(0, 24000).unwrap())
+                }
+            ))));
         });
         pump(&editor, &mut visual);
 

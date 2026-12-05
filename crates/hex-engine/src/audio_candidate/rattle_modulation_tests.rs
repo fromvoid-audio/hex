@@ -38,23 +38,23 @@ impl NativeParameterAutomation for DriveFrames {
 fn rattle_modulation_preserves_drive_smoothing_and_aligned_bypass_in_both_graphs() {
     let mut editor = Editor::new(Project::new(RATE).unwrap(), 4).unwrap();
     let Created::Imported { track, asset, .. } = editor
-        .execute(Command::ImportAudioTrack {
+        .execute(Command::from(hex_project::ClipCommand::ImportAudioTrack {
             name: "rattle".into(),
             path: "rattle.wav".into(),
             sample_rate: RATE,
             frames: FRAMES as u64,
-        })
+        }))
         .unwrap()
     else {
         panic!("audio fixture");
     };
     let state = RATTLE_DEFINITION.default_state().unwrap();
     let Created::Device(device) = editor
-        .execute(Command::InsertDevice {
+        .execute(Command::from(hex_project::DeviceCommand::InsertDevice {
             track,
             before: None,
             state: state.clone(),
-        })
+        }))
         .unwrap()
     else {
         panic!("rattle fixture");
@@ -99,10 +99,12 @@ fn rattle_modulation_preserves_drive_smoothing_and_aligned_bypass_in_both_graphs
     )
     .unwrap();
     editor
-        .execute(Command::ReplaceDeviceModulation {
-            device,
-            modulation: bank.clone(),
-        })
+        .execute(Command::from(
+            hex_project::DeviceCommand::ReplaceDeviceModulation {
+                device,
+                modulation: bank.clone(),
+            },
+        ))
         .unwrap();
 
     let dry: [[f32; 2]; FRAMES] = std::array::from_fn(|frame| {
@@ -135,7 +137,10 @@ fn rattle_modulation_preserves_drive_smoothing_and_aligned_bypass_in_both_graphs
 
     for (bypassed, expected) in [(false, wet), (true, aligned_dry)] {
         editor
-            .execute(Command::SetDeviceBypass { device, bypassed })
+            .execute(Command::from(hex_project::DeviceCommand::SetDeviceBypass {
+                device,
+                bypassed,
+            }))
             .unwrap();
         let project = editor.project();
         assert_eq!(project.device(device).unwrap().state(), &state);

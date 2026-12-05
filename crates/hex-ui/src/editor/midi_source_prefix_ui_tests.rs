@@ -40,39 +40,43 @@ fn negative_moves_keep_released_geometry_and_translate_origin_only_on_success(
         let beat = |n, d| BeatTime::from_ratio(n, d).unwrap();
         editor.update(&mut visual, |v, _| {
             assert!(
-                v.enqueue(Request::Edit(Command::AddMidiNotes {
-                    clip,
-                    notes: [
-                        (beat(1, 2), beat(1, 1), 60),
-                        (BeatTime::ZERO, beat(3, 1), 64),
-                        (BeatTime::ZERO, beat(1, 4), 60),
-                        (beat(3, 2), beat(1, 2), 67),
-                    ]
-                    .into_iter()
-                    .map(|(start, duration, pitch)| MidiNoteInsert {
-                        active: true,
-                        start,
-                        duration,
-                        pitch,
-                        channel: 2,
-                        velocity: 93
-                    })
-                    .collect()
-                }))
+                v.enqueue(Request::Edit(Command::from(
+                    hex_project::MidiCommand::AddMidiNotes {
+                        clip,
+                        notes: [
+                            (beat(1, 2), beat(1, 1), 60),
+                            (BeatTime::ZERO, beat(3, 1), 64),
+                            (BeatTime::ZERO, beat(1, 4), 60),
+                            (beat(3, 2), beat(1, 2), 67),
+                        ]
+                        .into_iter()
+                        .map(|(start, duration, pitch)| MidiNoteInsert {
+                            active: true,
+                            start,
+                            duration,
+                            pitch,
+                            channel: 2,
+                            velocity: 93
+                        })
+                        .collect()
+                    }
+                )))
             );
         });
         pump(&editor, &mut visual);
         if looping {
             editor.update(&mut visual, |v, _| {
-                assert!(v.enqueue(Request::Edit(Command::SetMidiClipSource {
-                    clip,
-                    source_length: beat(4, 1),
-                    source_start: BeatTime::ZERO,
-                    loop_start: BeatTime::ZERO,
-                    loop_end: beat(4, 1),
-                    looping: true,
-                    length: beat(4, 1)
-                })))
+                assert!(v.enqueue(Request::Edit(Command::from(
+                    hex_project::MidiCommand::SetMidiClipSource {
+                        clip,
+                        source_length: beat(4, 1),
+                        source_start: BeatTime::ZERO,
+                        loop_start: BeatTime::ZERO,
+                        loop_end: beat(4, 1),
+                        looping: true,
+                        length: beat(4, 1)
+                    }
+                ))))
             });
             pump(&editor, &mut visual);
         }
@@ -170,13 +174,13 @@ fn negative_moves_keep_released_geometry_and_translate_origin_only_on_success(
             else {
                 panic!("prefix command")
             };
-            assert!(!v.pending_midi_drag_matches(&Request::Edit(
-                Command::UpdateMidiNotesWithSourcePrefix {
+            assert!(!v.pending_midi_drag_matches(&Request::Edit(Command::from(
+                hex_project::MidiCommand::UpdateMidiNotesWithSourcePrefix {
                     clip,
                     prefix: BeatTime::from_raw(prefix.raw() + 1),
                     notes
                 }
-            )));
+            ))));
             assert_eq!(
                 v.midi_editor.piano_beat_start,
                 -i128::from(beat(1, 1).raw())
@@ -292,20 +296,22 @@ fn negative_keyboard_nudge_uses_one_history_edit_and_exact_origin_ack(cx: &mut T
         let beat = |n, d| BeatTime::from_ratio(n, d).unwrap();
         editor.update(&mut visual, |v, _| {
             assert!(
-                v.enqueue(Request::Edit(Command::AddMidiNotes {
-                    clip,
-                    notes: [(0, 60), (1, 64)]
-                        .into_iter()
-                        .map(|(start, pitch)| MidiNoteInsert {
-                            active: true,
-                            start: beat(start, 1),
-                            duration: beat(1, 2),
-                            pitch,
-                            channel: 2,
-                            velocity: 71
-                        })
-                        .collect()
-                }))
+                v.enqueue(Request::Edit(Command::from(
+                    hex_project::MidiCommand::AddMidiNotes {
+                        clip,
+                        notes: [(0, 60), (1, 64)]
+                            .into_iter()
+                            .map(|(start, pitch)| MidiNoteInsert {
+                                active: true,
+                                start: beat(start, 1),
+                                duration: beat(1, 2),
+                                pitch,
+                                channel: 2,
+                                velocity: 71
+                            })
+                            .collect()
+                    }
+                )))
             )
         });
         pump(&editor, &mut visual);

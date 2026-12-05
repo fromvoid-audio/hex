@@ -47,24 +47,26 @@ fn foreign_bounce_requires_completed_provider_before_wav_publication() {
     }
     let mut editor = Editor::new(Project::new(48_000).unwrap(), 4).unwrap();
     let Created::Imported { track, asset, .. } = editor
-        .execute(Command::ImportPreparedAudioTrack {
-            name: "source".into(),
-            path: "memory.wav".into(),
-            source_sample_rate: 48_000,
-            source_frames: 64,
-            playback_frames: 64,
-            conversion_version: hex_project::IDENTITY_CONVERSION,
-        })
+        .execute(Command::from(
+            hex_project::ClipCommand::ImportPreparedAudioTrack {
+                name: "source".into(),
+                path: "memory.wav".into(),
+                source_sample_rate: 48_000,
+                source_frames: 64,
+                playback_frames: 64,
+                conversion_version: hex_project::IDENTITY_CONVERSION,
+            },
+        ))
         .unwrap()
     else {
         panic!("import")
     };
     editor
-        .execute(Command::InsertDevice {
+        .execute(Command::from(hex_project::DeviceCommand::InsertDevice {
             track,
             before: None,
             state: latency_fixture::Definition.default_state().unwrap(),
-        })
+        }))
         .unwrap();
     let definitions: [&dyn NativeDeviceDefinition; 1] = [&latency_fixture::Definition];
     let effects = NativeDeviceRegistry::new(&definitions).unwrap();
@@ -229,33 +231,35 @@ fn latent_bounce_matches_reference_across_render_partitions() {
     for device_count in [0, 1, 40] {
         let mut editor = Editor::new(Project::new(48_000).unwrap(), 128).unwrap();
         let Created::Imported { track, asset, .. } = editor
-            .execute(Command::ImportPreparedAudioTrack {
-                name: "source".into(),
-                path: "memory.wav".into(),
-                source_sample_rate: 48_000,
-                source_frames: 557,
-                playback_frames: 557,
-                conversion_version: hex_project::IDENTITY_CONVERSION,
-            })
+            .execute(Command::from(
+                hex_project::ClipCommand::ImportPreparedAudioTrack {
+                    name: "source".into(),
+                    path: "memory.wav".into(),
+                    source_sample_rate: 48_000,
+                    source_frames: 557,
+                    playback_frames: 557,
+                    conversion_version: hex_project::IDENTITY_CONVERSION,
+                },
+            ))
             .unwrap()
         else {
             panic!("import")
         };
         for _ in 0..device_count {
             editor
-                .execute(Command::InsertDevice {
+                .execute(Command::from(hex_project::DeviceCommand::InsertDevice {
                     track,
                     before: None,
                     state: latency_fixture::Definition.default_state().unwrap(),
-                })
+                }))
                 .unwrap();
         }
         editor
-            .execute(Command::InsertDevice {
+            .execute(Command::from(hex_project::DeviceCommand::InsertDevice {
                 track,
                 before: None,
                 state: hex_lattice::conformance::owned_delay::state(37).unwrap(),
-            })
+            }))
             .unwrap();
         let media = BTreeMap::from([(asset, Audio::new(48_000, samples.clone()).unwrap())]);
         let revision = PreparedRevision::prepare_with_test_registries(

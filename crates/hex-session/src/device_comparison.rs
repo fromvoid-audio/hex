@@ -128,11 +128,13 @@ pub(crate) fn metadata_pair(
                 hex_project::DeviceComparisonAction::CopyFrom(device.active_variant()),
             ] {
                 let mut trial = hex_project::Editor::new(from.clone(), 1)?;
-                trial.execute(hex_project::Command::CompareDevice {
-                    device: device.id(),
-                    expected: device.active_variant(),
-                    action,
-                })?;
+                trial.execute(hex_project::Command::from(
+                    hex_project::DeviceCommand::CompareDevice {
+                        device: device.id(),
+                        expected: device.active_variant(),
+                        action,
+                    },
+                ))?;
                 if trial.project() == to {
                     return Ok(true);
                 }
@@ -150,23 +152,25 @@ mod metadata_tests {
     fn main_comparison_typed_metadata_edges_include_main_without_stripping_audio() {
         let mut editor = Editor::new(Project::new(48_000).unwrap(), 16).unwrap();
         editor
-            .execute(Command::InsertMainDevice {
-                before: None,
-                state: hex_engine::default_native_device_state_for_class(
-                    NativeDeviceClass::Effect,
-                    hex_lattice_contract::DeviceTypeId::from_static("hex.utility"),
-                )
-                .unwrap(),
-            })
+            .execute(Command::from(
+                hex_project::DeviceCommand::InsertMainDevice {
+                    before: None,
+                    state: hex_engine::default_native_device_state_for_class(
+                        NativeDeviceClass::Effect,
+                        hex_lattice_contract::DeviceTypeId::from_static("hex.utility"),
+                    )
+                    .unwrap(),
+                },
+            ))
             .unwrap();
         let source = editor.project().clone();
         let device = source.main_devices()[0].id();
         editor
-            .execute(Command::CompareDevice {
+            .execute(Command::from(hex_project::DeviceCommand::CompareDevice {
                 device,
                 expected: Slot::A,
                 action: Action::Switch,
-            })
+            }))
             .unwrap();
         let switched = editor.project().clone();
         assert!(
@@ -178,20 +182,20 @@ mod metadata_tests {
             "exact undo edge"
         );
         editor
-            .execute(Command::CompareDevice {
+            .execute(Command::from(hex_project::DeviceCommand::CompareDevice {
                 device,
                 expected: Slot::B,
                 action: Action::CopyToInactive,
-            })
+            }))
             .unwrap();
         // When banks already match, Copy is an honest no-op rather than a metadata edit.
         assert_eq!(editor.project(), &switched);
         let mut copy = Editor::new(source.clone(), 16).unwrap();
-        copy.execute(Command::CompareDevice {
+        copy.execute(Command::from(hex_project::DeviceCommand::CompareDevice {
             device,
             expected: Slot::A,
             action: Action::CopyToInactive,
-        })
+        }))
         .unwrap();
         assert_eq!(
             copy.project(),
@@ -202,11 +206,11 @@ mod metadata_tests {
             !metadata_pair(&source, copy.project()).unwrap(),
             "no-op is not a metadata edit"
         );
-        copy.execute(Command::CompareDevice {
+        copy.execute(Command::from(hex_project::DeviceCommand::CompareDevice {
             device,
             expected: Slot::A,
             action: Action::CopyFrom(Slot::A),
-        })
+        }))
         .unwrap();
         assert!(
             metadata_pair(&source, copy.project()).unwrap(),
@@ -228,18 +232,20 @@ mod metadata_tests {
         .unwrap();
         assert_ne!(active, inactive);
         copy = Editor::new(switched.clone(), 16).unwrap();
-        copy.execute(Command::ReplaceDeviceComparison {
-            device,
-            state: active,
-            comparison: Some(DeviceComparison::new(Slot::B, inactive)),
-        })
+        copy.execute(Command::from(
+            hex_project::DeviceCommand::ReplaceDeviceComparison {
+                device,
+                state: active,
+                comparison: Some(DeviceComparison::new(Slot::B, inactive)),
+            },
+        ))
         .unwrap();
         let before_copy = copy.project().clone();
-        copy.execute(Command::CompareDevice {
+        copy.execute(Command::from(hex_project::DeviceCommand::CompareDevice {
             device,
             expected: Slot::B,
             action: Action::CopyToInactive,
-        })
+        }))
         .unwrap();
         assert_eq!(
             copy.project(),
@@ -251,10 +257,10 @@ mod metadata_tests {
             metadata_pair(copy.project(), &before_copy).unwrap(),
             "exact copy Undo edge"
         );
-        copy.execute(Command::SetDeviceBypass {
+        copy.execute(Command::from(hex_project::DeviceCommand::SetDeviceBypass {
             device,
             bypassed: true,
-        })
+        }))
         .unwrap();
         assert!(
             !metadata_pair(&switched, copy.project()).unwrap(),
@@ -267,11 +273,13 @@ mod metadata_tests {
      {
         let mut editor = Editor::new(Project::new(48_000).unwrap(), 16).unwrap();
         editor
-            .execute(Command::AddMidiTrack { name: "one".into() })
+            .execute(Command::from(hex_project::MidiCommand::AddMidiTrack {
+                name: "one".into(),
+            }))
             .unwrap();
         let track = editor.project().tracks()[0].id();
         editor
-            .execute(Command::InsertDevice {
+            .execute(Command::from(hex_project::DeviceCommand::InsertDevice {
                 track,
                 before: None,
                 state: hex_engine::default_native_device_state_for_class(
@@ -279,16 +287,16 @@ mod metadata_tests {
                     hex_lattice_contract::DeviceTypeId::from_static("hex.utility"),
                 )
                 .unwrap(),
-            })
+            }))
             .unwrap();
         let source = editor.project().clone();
         let device = source.tracks()[0].devices()[0].id();
         editor
-            .execute(Command::CompareDevice {
+            .execute(Command::from(hex_project::DeviceCommand::CompareDevice {
                 device,
                 expected: Slot::A,
                 action: Action::Switch,
-            })
+            }))
             .unwrap();
         let compared = editor.project().clone();
         assert!(metadata_pair(&source, &compared).unwrap());
@@ -297,10 +305,10 @@ mod metadata_tests {
             "exact history inverse"
         );
         editor
-            .execute(Command::SetDeviceBypass {
+            .execute(Command::from(hex_project::DeviceCommand::SetDeviceBypass {
                 device,
                 bypassed: true,
-            })
+            }))
             .unwrap();
         assert!(!metadata_pair(&compared, editor.project()).unwrap());
         let mut trim = Editor::new(compared.clone(), 16).unwrap();
@@ -311,8 +319,10 @@ mod metadata_tests {
             .clone()
             .with_input_gain_db(-3.0)
             .unwrap();
-        trim.execute(Command::ReplaceDeviceState { device, state })
-            .unwrap();
+        trim.execute(Command::from(
+            hex_project::DeviceCommand::ReplaceDeviceState { device, state },
+        ))
+        .unwrap();
         assert!(
             !metadata_pair(&compared, trim.project()).unwrap(),
             "global host trim is audible"
@@ -331,11 +341,13 @@ mod metadata_tests {
         .with_host_metadata_from(&active)
         .unwrap();
         arbitrary
-            .execute(Command::ReplaceDeviceComparison {
-                device,
-                state: active.clone(),
-                comparison: Some(DeviceComparison::new(Slot::A, inactive)),
-            })
+            .execute(Command::from(
+                hex_project::DeviceCommand::ReplaceDeviceComparison {
+                    device,
+                    state: active.clone(),
+                    comparison: Some(DeviceComparison::new(Slot::A, inactive)),
+                },
+            ))
             .unwrap();
         assert!(
             !metadata_pair(&source, arbitrary.project()).unwrap(),
@@ -345,11 +357,13 @@ mod metadata_tests {
             NativeDeviceState::new(active.type_id(), active.state_version(), vec![255]).unwrap();
         let mut broken = Editor::new(source.clone(), 16).unwrap();
         broken
-            .execute(Command::ReplaceDeviceComparison {
-                device,
-                state: active,
-                comparison: Some(DeviceComparison::new(Slot::A, malformed)),
-            })
+            .execute(Command::from(
+                hex_project::DeviceCommand::ReplaceDeviceComparison {
+                    device,
+                    state: active,
+                    comparison: Some(DeviceComparison::new(Slot::A, malformed)),
+                },
+            ))
             .unwrap();
         assert!(metadata_pair(&source, broken.project()).is_err());
     }

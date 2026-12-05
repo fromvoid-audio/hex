@@ -414,12 +414,13 @@ impl EditorView {
         }
         #[cfg(test)]
         if let Request::PaintMidiClip(intent) = &request {
-            self.test_probes.last_enqueued_edit =
-                Some(hex_project::Command::PlaceMidiClipWithOverwrite {
+            self.test_probes.last_enqueued_edit = Some(hex_project::Command::from(
+                hex_project::MidiCommand::PlaceMidiClipWithOverwrite {
                     track: intent.track,
                     start: intent.start,
                     length: intent.length,
-                });
+                },
+            ));
         }
         #[cfg(test)]
         if let Request::AddNativeDevice {

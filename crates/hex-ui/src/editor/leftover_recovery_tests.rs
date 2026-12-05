@@ -25,9 +25,11 @@ fn leave_untitled_journal(slot: &std::path::Path) -> Vec<u8> {
     };
     next();
     crashed
-        .submit(Request::Edit(Command::AddTrack {
-            name: "unsaved".into(),
-        }))
+        .submit(Request::Edit(Command::from(
+            hex_project::TrackCommand::AddTrack {
+                name: "unsaved".into(),
+            },
+        )))
         .unwrap();
     let edited = next();
     assert!(edited.error.is_none(), "{:?}", edited.error);

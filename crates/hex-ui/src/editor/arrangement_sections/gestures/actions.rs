@@ -52,10 +52,12 @@ impl EditorView {
         };
         let name = n.input.read(cx).text().to_owned();
         if self.section_stamp_current(n.generation, n.revision, n.id) {
-            self.section_metadata(Command::RenameArrangementSection {
-                section: n.id,
-                name,
-            });
+            self.section_metadata(Command::from(
+                hex_project::SectionCommand::RenameArrangementSection {
+                    section: n.id,
+                    name,
+                },
+            ));
         }
         cx.notify();
     }
@@ -122,9 +124,9 @@ impl EditorView {
                 );
             } else {
                 self.section_metadata(if marker_only {
-                    Command::RemoveArrangementSection(id)
+                    Command::from(hex_project::SectionCommand::RemoveArrangementSection(id))
                 } else {
-                    Command::DeleteArrangementSection(id)
+                    Command::from(hex_project::SectionCommand::DeleteArrangementSection(id))
                 });
             }
         }
@@ -142,7 +144,9 @@ impl EditorView {
                 "select one section to duplicate, or press g to merge the selected span".into(),
             );
         } else {
-            self.section_metadata(Command::DuplicateArrangementSection(id));
+            self.section_metadata(Command::from(
+                hex_project::SectionCommand::DuplicateArrangementSection(id),
+            ));
         }
         true
     }
@@ -181,10 +185,12 @@ impl EditorView {
             self.error = Some("edit cursor must be strictly inside a section to split".into());
             return true;
         };
-        self.section_metadata(Command::SplitArrangementSection {
-            section: section.id(),
-            at: cursor.beat,
-        });
+        self.section_metadata(Command::from(
+            hex_project::SectionCommand::SplitArrangementSection {
+                section: section.id(),
+                at: cursor.beat,
+            },
+        ));
         true
     }
     pub(in crate::editor) fn merge_sections(&mut self, window: &Window) -> bool {
@@ -257,12 +263,14 @@ impl EditorView {
             return false;
         }
         let (name, color) = section_appearance::new_marker(&state.project);
-        self.section_metadata(Command::AddArrangementSection {
-            name,
-            color,
-            start,
-            end,
-        });
+        self.section_metadata(Command::from(
+            hex_project::SectionCommand::AddArrangementSection {
+                name,
+                color,
+                start,
+                end,
+            },
+        ));
         true
     }
     /// Merge the current section selection, or explain why it cannot merge.
@@ -272,8 +280,10 @@ impl EditorView {
         } else if !self.section_input_open() {
             self.error = Some("applying edit · wait before merging sections".into());
         } else {
-            self.section_metadata(Command::MergeArrangementSections(
-                self.sections.selection.clone(),
+            self.section_metadata(Command::from(
+                hex_project::SectionCommand::MergeArrangementSections(
+                    self.sections.selection.clone(),
+                ),
             ));
         }
     }
@@ -307,8 +317,11 @@ impl EditorView {
             marker_only: false,
             drop_feedback: None,
         };
-        match &command {
-            Command::AddArrangementSection {
+        let Some(section_command) = command.as_section() else {
+            return;
+        };
+        match section_command {
+            hex_project::SectionCommand::AddArrangementSection {
                 name,
                 color,
                 start,
@@ -328,32 +341,34 @@ impl EditorView {
                     },
                 );
             }
-            Command::RenameArrangementSection { section, name } => {
+            hex_project::SectionCommand::RenameArrangementSection { section, name } => {
                 if let Some(m) = display.markers.iter_mut().find(|m| m.id == Some(*section)) {
                     m.name = name.clone();
                 }
             }
-            Command::SetArrangementSectionColor { section, color } => {
+            hex_project::SectionCommand::SetArrangementSectionColor { section, color } => {
                 if let Some(m) = display.markers.iter_mut().find(|m| m.id == Some(*section)) {
                     m.color = *color;
                 }
             }
-            Command::RemoveArrangementSection(id) => display.markers.retain(|m| m.id != Some(*id)),
-            Command::ResizeArrangementSection { .. }
-            | Command::ResizeArrangementSectionEdge { .. }
-            | Command::ResizeArrangementSectionBoundary { .. }
-            | Command::DeleteArrangementSection(_)
-            | Command::DeleteArrangementTime { .. }
-            | Command::DuplicateArrangementSection(_)
-            | Command::DuplicateArrangementTime { .. }
-            | Command::InsertArrangementTime { .. }
-            | Command::DuplicateArrangementSectionAt { .. }
-            | Command::AppendArrangementSectionCopy { .. }
-            | Command::MoveArrangementSectionBeyondEnd { .. }
-            | Command::ReplaceArrangementSection { .. }
-            | Command::PasteArrangementSection { .. }
-            | Command::SplitArrangementSection { .. }
-            | Command::MergeArrangementSections(_) => {
+            hex_project::SectionCommand::RemoveArrangementSection(id) => {
+                display.markers.retain(|m| m.id != Some(*id))
+            }
+            hex_project::SectionCommand::ResizeArrangementSection { .. }
+            | hex_project::SectionCommand::ResizeArrangementSectionEdge { .. }
+            | hex_project::SectionCommand::ResizeArrangementSectionBoundary { .. }
+            | hex_project::SectionCommand::DeleteArrangementSection(_)
+            | hex_project::SectionCommand::DeleteArrangementTime { .. }
+            | hex_project::SectionCommand::DuplicateArrangementSection(_)
+            | hex_project::SectionCommand::DuplicateArrangementTime { .. }
+            | hex_project::SectionCommand::InsertArrangementTime { .. }
+            | hex_project::SectionCommand::DuplicateArrangementSectionAt { .. }
+            | hex_project::SectionCommand::AppendArrangementSectionCopy { .. }
+            | hex_project::SectionCommand::MoveArrangementSectionBeyondEnd { .. }
+            | hex_project::SectionCommand::ReplaceArrangementSection { .. }
+            | hex_project::SectionCommand::PasteArrangementSection { .. }
+            | hex_project::SectionCommand::SplitArrangementSection { .. }
+            | hex_project::SectionCommand::MergeArrangementSections(_) => {
                 match state.project.preview_arrangement_section_edit(&command) {
                     Ok(preview) => {
                         display.markers = preview.sections().iter().map(Marker::from).collect();
@@ -384,9 +399,9 @@ impl EditorView {
         let Some(primary) = self.sections.pending.as_ref() else {
             return;
         };
-        let section = match &primary.command {
-            Command::DuplicateArrangementSection(section) => *section,
-            command => match copied_section_source(command) {
+        let section = match primary.command.as_section() {
+            Some(hex_project::SectionCommand::DuplicateArrangementSection(section)) => *section,
+            _ => match copied_section_source(&primary.command) {
                 Some(section) => section,
                 None => return,
             },
@@ -395,7 +410,11 @@ impl EditorView {
             return;
         };
         if queued.generation != self.project_generation
-            || !matches!(queued.command, Command::DuplicateArrangementSection(id) if id == section)
+            || !matches!(
+                queued.command.as_section(),
+                Some(hex_project::SectionCommand::DuplicateArrangementSection(id))
+                    if *id == section
+            )
             || primary.generation != self.project_generation
             || primary.selection_intent_epoch != self.interaction.selection_intent_epoch
             || self.sections.selected_ids() != [section]
@@ -691,7 +710,9 @@ impl EditorView {
             }
             MenuKind::Color(color) => {
                 if let Some(section) = a.section {
-                    self.section_metadata(Command::SetArrangementSectionColor { section, color });
+                    self.section_metadata(Command::from(
+                        hex_project::SectionCommand::SetArrangementSectionColor { section, color },
+                    ));
                 }
             }
             MenuKind::Remove => {

@@ -1,7 +1,7 @@
 //! One accepted group-copy or clip-paste completion; actual Service FIFO owns
 //! its terminal.
 use super::{EditorMode, EditorView};
-use hex_project::{ClipGroupPosition, ClipId, Command, Project, TrackId};
+use hex_project::{ClipCommand, ClipGroupPosition, ClipId, Command, Project, TrackId};
 use hex_session::service::{ArrangementEditViewObservation, Event, Request, ViewState};
 use std::sync::Arc;
 
@@ -50,8 +50,8 @@ impl Pending {
         })
     }
     pub(super) fn capture(view: &EditorView, command: &Command) -> Option<Self> {
-        let kind = match command {
-            Command::MoveClipsWithOverwrite {
+        let kind = match command.as_clip()? {
+            ClipCommand::MoveClipsWithOverwrite {
                 clips,
                 anchor,
                 track,
@@ -64,7 +64,7 @@ impl Pending {
                 count: clips.len(),
                 alias: false,
             },
-            Command::DuplicateAliasClipsAt {
+            ClipCommand::DuplicateAliasClipsAt {
                 clips,
                 anchor,
                 track,
@@ -76,7 +76,7 @@ impl Pending {
                 count: clips.len(),
                 alias: true,
             },
-            Command::DuplicateAliasClipToNewTrack {
+            ClipCommand::DuplicateAliasClipToNewTrack {
                 clip,
                 before_track,
                 position,
@@ -176,8 +176,16 @@ impl Pending {
                 count,
                 alias: false,
             } => {
-                matches!(command, Command::MoveClipsWithOverwrite { clips, anchor: a, track: t, position: p, copy: true }
-                    if *a == anchor && *t == track && *p == position && clips.len() == count)
+                matches!(
+                    command.as_clip(),
+                    Some(ClipCommand::MoveClipsWithOverwrite {
+                        clips,
+                        anchor: a,
+                        track: t,
+                        position: p,
+                        copy: true,
+                    }) if *a == anchor && *t == track && *p == position && clips.len() == count
+                )
             }
             Kind::Move {
                 anchor,
@@ -186,16 +194,30 @@ impl Pending {
                 count,
                 alias: true,
             } => {
-                matches!(command, Command::DuplicateAliasClipsAt { clips, anchor: a, track: t, position: p }
-                    if *a == anchor && *t == track && *p == position && clips.len() == count)
+                matches!(
+                    command.as_clip(),
+                    Some(ClipCommand::DuplicateAliasClipsAt {
+                        clips,
+                        anchor: a,
+                        track: t,
+                        position: p,
+                    }) if *a == anchor && *t == track && *p == position && clips.len() == count
+                )
             }
             Kind::NewTrack {
                 clip,
                 before_track,
                 position,
             } => {
-                matches!(command, Command::DuplicateAliasClipToNewTrack { clip: c, before_track: b, position: p, .. }
-                    if *c == clip && *b == before_track && *p == position)
+                matches!(
+                    command.as_clip(),
+                    Some(ClipCommand::DuplicateAliasClipToNewTrack {
+                        clip: c,
+                        before_track: b,
+                        position: p,
+                        ..
+                    }) if *c == clip && *b == before_track && *p == position
+                )
             }
             Kind::Paste { .. } | Kind::PasteInto(_) => false,
         }

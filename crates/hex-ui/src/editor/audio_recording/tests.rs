@@ -141,9 +141,9 @@ fn monitored_fixture(
     use hex_project::Command;
     let mut fixture = super::super::worker_ui_fixture::open_with_section_support(
         cx,
-        vec![Command::AddTrack {
+        vec![Command::from(hex_project::TrackCommand::AddTrack {
             name: "input".into(),
-        }],
+        })],
         false,
         true,
     );
@@ -643,10 +643,12 @@ fn audio_record_target_refuses_a_group_track(cx: &mut TestAppContext) {
     let (project, first, _, _) = audio_project();
     let mut editor = hex_project::Editor::new(project, 8).unwrap();
     editor
-        .execute(hex_project::Command::GroupTracks {
-            tracks: hex_project::TrackSelectionIds::new(&[first]).unwrap(),
-            name: "group".into(),
-        })
+        .execute(hex_project::Command::from(
+            hex_project::TrackCommand::GroupTracks {
+                tracks: hex_project::TrackSelectionIds::new(&[first]).unwrap(),
+                name: "group".into(),
+            },
+        ))
         .unwrap();
     let project = editor.project();
     let group = project
@@ -865,9 +867,11 @@ fn preparation_cancellation_and_failed_take_do_not_submit_a_clip(cx: &mut TestAp
             )
             .is_err()
         );
-        assert!(!view.enqueue(Request::Edit(hex_project::Command::AddTrack {
-            name: "blocked".into()
-        })));
+        assert!(!view.enqueue(Request::Edit(hex_project::Command::from(
+            hex_project::TrackCommand::AddTrack {
+                name: "blocked".into()
+            }
+        ))));
         assert!(!view.finish_audio_recording_before_stop());
         assert!(cancel.load(Acquire));
         sender.send(Err("canceled".into())).unwrap();
@@ -917,9 +921,11 @@ fn recorded_take_commits_at_captured_frame_without_import_auto_warp(cx: &mut Tes
     let service = Service::new(48_000, 32, 8_000_000).unwrap();
     next(&service);
     service
-        .submit(Request::Edit(hex_project::Command::AddTrack {
-            name: "record".into(),
-        }))
+        .submit(Request::Edit(hex_project::Command::from(
+            hex_project::TrackCommand::AddTrack {
+                name: "record".into(),
+            },
+        )))
         .unwrap();
     let state = next(&service).state;
     let track = state.project.tracks()[0].id();

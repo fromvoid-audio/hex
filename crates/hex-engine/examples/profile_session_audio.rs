@@ -163,10 +163,10 @@ fn profile_control_edits(
         let started = Instant::now();
         let candidate = prepare_edit(
             &mut editor,
-            Command::Gain {
+            Command::from(hex_project::TrackCommand::Gain {
                 track,
                 gain: next_gain,
-            },
+            }),
             media,
             sine_table,
             &previous,
@@ -198,12 +198,12 @@ fn profile_control_edits(
         let started = Instant::now();
         let candidate = prepare_edit(
             &mut editor,
-            Command::SetSessionAudioClipSource {
+            Command::from(hex_project::ClipCommand::SetSessionAudioClipSource {
                 clip: source_clip,
                 asset,
                 source_start: start,
                 source_end: fixture::WINDOW_A.1,
-            },
+            }),
             media,
             sine_table,
             &previous,
@@ -489,12 +489,12 @@ fn verify_source_and_tempo_handoff(
         .project()
         .session_audio_clip(clip)
         .ok_or("missing one-shot source for handoff")?;
-    let source_edit = Command::SetSessionAudioClipSource {
+    let source_edit = Command::from(hex_project::ClipCommand::SetSessionAudioClipSource {
         clip,
         asset: source.asset(),
         source_start: source.source_start() + 256,
         source_end: source.source_end(),
-    };
+    });
     let source_revision = prepare_edit(&mut editor, source_edit, media, &table, &initial)?;
     let mut source_candidate =
         Playback::try_from_prepared_with_session(Arc::clone(&source_revision))?;
@@ -504,10 +504,10 @@ fn verify_source_and_tempo_handoff(
 
     let tempo_revision = prepare_edit(
         &mut editor,
-        Command::SetTempoPoint {
+        Command::from(hex_project::TrackCommand::SetTempoPoint {
             beat: BeatTime::ZERO,
             tempo: Tempo::new(60_000_000)?,
-        },
+        }),
         media,
         &table,
         &source_revision,

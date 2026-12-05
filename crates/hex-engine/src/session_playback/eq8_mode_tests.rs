@@ -53,7 +53,9 @@ fn live_eq8_bypass_inherits_sounding_filter_without_detached_tail_or_click() {
     let device = original.tracks()[0].devices()[0].id();
     let mut editor = Editor::new(original, 8).unwrap();
     editor
-        .execute(Command::ToggleDeviceBypass { device })
+        .execute(Command::from(
+            hex_project::DeviceCommand::ToggleDeviceBypass { device },
+        ))
         .unwrap();
     let changed = Arc::new(
         PreparedRevision::prepare(
@@ -126,13 +128,17 @@ fn combined_live_parameter_edit_and_bypass_preserves_filter_history_and_continui
             .unwrap();
         let mut editor = Editor::new(original, 8).unwrap();
         editor
-            .execute(Command::ReplaceDeviceState {
-                device,
-                state: edited_state,
-            })
+            .execute(Command::from(
+                hex_project::DeviceCommand::ReplaceDeviceState {
+                    device,
+                    state: edited_state,
+                },
+            ))
             .unwrap();
         editor
-            .execute(Command::ToggleDeviceBypass { device })
+            .execute(Command::from(
+                hex_project::DeviceCommand::ToggleDeviceBypass { device },
+            ))
             .unwrap();
         let changed = Arc::new(
             PreparedRevision::prepare(
@@ -167,10 +173,12 @@ fn combined_live_parameter_edit_and_bypass_preserves_filter_history_and_continui
             )
             .unwrap();
         editor
-            .execute(Command::ReplaceDeviceState {
-                device,
-                state: interim_state,
-            })
+            .execute(Command::from(
+                hex_project::DeviceCommand::ReplaceDeviceState {
+                    device,
+                    state: interim_state,
+                },
+            ))
             .unwrap();
         let interim_revision = Arc::new(
             PreparedRevision::prepare(
@@ -206,13 +214,17 @@ fn combined_live_parameter_edit_and_bypass_preserves_filter_history_and_continui
             )
             .unwrap();
         editor
-            .execute(Command::ReplaceDeviceState {
-                device,
-                state: edited_state,
-            })
+            .execute(Command::from(
+                hex_project::DeviceCommand::ReplaceDeviceState {
+                    device,
+                    state: edited_state,
+                },
+            ))
             .unwrap();
         editor
-            .execute(Command::ToggleDeviceBypass { device })
+            .execute(Command::from(
+                hex_project::DeviceCommand::ToggleDeviceBypass { device },
+            ))
             .unwrap();
         let reversed_revision = Arc::new(
             PreparedRevision::prepare(
@@ -252,10 +264,12 @@ fn switch_mode(
 ) -> Arc<PreparedRevision> {
     let device = editor.project().tracks()[0].devices()[0].id();
     editor
-        .execute(Command::ReplaceDeviceState {
-            device,
-            state: eq8_state(mode),
-        })
+        .execute(Command::from(
+            hex_project::DeviceCommand::ReplaceDeviceState {
+                device,
+                state: eq8_state(mode),
+            },
+        ))
         .expect("switch mode");
     Arc::new(
         PreparedRevision::prepare(
@@ -350,10 +364,12 @@ fn eq8_mode_switch_retargets_live_chain_without_a_detached_tail() {
     let device = original.tracks()[0].devices()[0].id();
     let mut editor = Editor::new(original, 8).expect("editor");
     editor
-        .execute(Command::ReplaceDeviceState {
-            device,
-            state: eq8_state(2),
-        })
+        .execute(Command::from(
+            hex_project::DeviceCommand::ReplaceDeviceState {
+                device,
+                state: eq8_state(2),
+            },
+        ))
         .expect("switch mode");
     let changed_revision = Arc::new(
         PreparedRevision::prepare(

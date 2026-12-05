@@ -110,9 +110,11 @@ fn canonical_edit_invalidates_pending_plugin_in_the_same_event_without_retargeti
         .unwrap();
     receive(&service);
     service
-        .submit(Request::Edit(Command::AddTrack {
-            name: "next".into(),
-        }))
+        .submit(Request::Edit(Command::from(
+            hex_project::TrackCommand::AddTrack {
+                name: "next".into(),
+            },
+        )))
         .unwrap();
     let edited = receive(&service);
     assert!(edited.error.is_none(), "{:?}", edited.error);
@@ -196,9 +198,11 @@ fn invalid_plugin_metadata_and_stale_context_never_reach_native_preparation() {
 fn stale_vst3_drop_placement_never_starts_native_preparation() {
     let (service, observed, _) = service();
     service
-        .submit(Request::Edit(Command::AddTrack {
-            name: "target".into(),
-        }))
+        .submit(Request::Edit(Command::from(
+            hex_project::TrackCommand::AddTrack {
+                name: "target".into(),
+            },
+        )))
         .unwrap();
     let original = receive(&service);
     let track = original.state.project.tracks()[0].id();
@@ -250,9 +254,9 @@ fn plugin_transaction_cancel_race_is_resolved_at_final_publication_admission() {
             *observed.cancel_after_admission.lock().unwrap() = Some(Arc::clone(&control));
         }
         let result = session.plugin_effect_resident_snapshot(
-            Command::AddTrack {
+            Command::from(hex_project::TrackCommand::AddTrack {
                 name: "transaction".into(),
-            },
+            }),
             Arc::clone(&control),
             hex_engine::AudioSourceContext {
                 project_generation: 0,
@@ -294,10 +298,12 @@ fn accepted_eq_write_survives_pending_vst3_failure_or_cancel() {
         )
         .unwrap();
         service
-            .submit(Request::Edit(Command::InsertMainDevice {
-                before: None,
-                state: eq.clone(),
-            }))
+            .submit(Request::Edit(Command::from(
+                hex_project::DeviceCommand::InsertMainDevice {
+                    before: None,
+                    state: eq.clone(),
+                },
+            )))
             .unwrap();
         let before = receive(&service);
         assert!(before.error.is_none(), "{:?}", before.error);
@@ -376,10 +382,12 @@ fn ready_vst3_preparation_waits_for_the_independent_eq_gesture_terminal() {
             service.submit(request).unwrap();
             receive(&service)
         };
-        let before = submit(Request::Edit(Command::InsertMainDevice {
-            before: None,
-            state: eq.clone(),
-        }));
+        let before = submit(Request::Edit(Command::from(
+            hex_project::DeviceCommand::InsertMainDevice {
+                before: None,
+                state: eq.clone(),
+            },
+        )));
         assert!(before.error.is_none(), "{:?}", before.error);
         let device = before.state.project.main_devices()[0].id();
         let plugin = insertion(&before.state);

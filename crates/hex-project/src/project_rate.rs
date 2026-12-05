@@ -603,12 +603,12 @@ mod silent_repeat_tests {
     fn sample_rate_change_rescales_silent_repeat_period_and_retains_source() {
         let mut editor = Editor::new(Project::new(32_000).unwrap(), 8).unwrap();
         let Created::Imported { clip, asset, .. } = editor
-            .execute(Command::ImportAudioTrack {
+            .execute(Command::from(crate::ClipCommand::ImportAudioTrack {
                 name: "source".into(),
                 path: "source.wav".into(),
                 sample_rate: 32_000,
                 frames: 8_000,
-            })
+            }))
             .unwrap()
         else {
             panic!("audio fixture")
@@ -622,7 +622,10 @@ mod silent_repeat_tests {
             },
         ] {
             editor
-                .execute(Command::ResizeAudioClipView { clip, operation })
+                .execute(Command::from(crate::ClipCommand::ResizeAudioClipView {
+                    clip,
+                    operation,
+                }))
                 .unwrap();
         }
         let before = editor.project().snapshot();
@@ -648,21 +651,21 @@ mod silent_repeat_tests {
     fn sample_rate_change_rescales_frozen_track_and_round_trips_snapshot() {
         let mut editor = Editor::new(Project::new(48_000).unwrap(), 8).unwrap();
         let Created::Track(track) = editor
-            .execute(Command::AddTrack {
+            .execute(Command::from(crate::TrackCommand::AddTrack {
                 name: "frozen".into(),
-            })
+            }))
             .unwrap()
         else {
             panic!("track");
         };
         let Created::Asset(frozen_asset) = editor
-            .execute(Command::FreezeTrack {
+            .execute(Command::from(crate::TrackCommand::FreezeTrack {
                 track,
                 path: "freeze/frozen.wav".into(),
                 start: 24_000,
                 duration: 48_000,
                 frames: 48_000,
-            })
+            }))
             .unwrap()
         else {
             panic!("frozen asset");

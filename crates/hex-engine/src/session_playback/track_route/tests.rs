@@ -7,9 +7,9 @@ use std::{collections::BTreeMap, sync::Arc};
 fn one_resident_leaf_reroutes_between_main_and_group_and_other_edits_refuse() {
     let (mut editor, media, leaf, group) = fixture();
     let Created::Track(unrelated) = editor
-        .execute(Command::AddTrack {
+        .execute(Command::from(hex_project::TrackCommand::AddTrack {
             name: "unrelated".into(),
-        })
+        }))
         .unwrap()
     else {
         panic!("track");
@@ -23,13 +23,13 @@ fn one_resident_leaf_reroutes_between_main_and_group_and_other_edits_refuse() {
     let before = prepare(editor.project());
     let mut next_editor = Editor::new(editor.project().clone(), 16).unwrap();
     next_editor
-        .execute(Command::ReparentTracks {
+        .execute(Command::from(hex_project::TrackCommand::ReparentTracks {
             tracks: TrackSelectionIds::new(&[leaf]).unwrap(),
             destination: TrackDestination {
                 parent_group: Some(group),
                 before: None,
             },
-        })
+        }))
         .unwrap();
     let after = prepare(next_editor.project());
     let old = SessionPlayback::new(Arc::clone(&before)).unwrap();
@@ -45,11 +45,11 @@ fn one_resident_leaf_reroutes_between_main_and_group_and_other_edits_refuse() {
     assert_eq!(changed.group_reroute_from(&old), None);
     let device = next_editor.project().track(leaf).unwrap().devices()[0].id();
     for command in [
-        Command::SetDeviceBypass {
+        Command::from(hex_project::DeviceCommand::SetDeviceBypass {
             device,
             bypassed: true,
-        },
-        Command::ReplaceDeviceAutomation {
+        }),
+        Command::from(hex_project::AutomationCommand::ReplaceDeviceAutomation {
             device,
             parameter: hex_devices::delay::DRY_WET,
             points: vec![hex_project::AutomationPoint {
@@ -57,24 +57,24 @@ fn one_resident_leaf_reroutes_between_main_and_group_and_other_edits_refuse() {
                 value: hex_project::AutomationValue::new(0.3).unwrap(),
                 outgoing: hex_project::AutomationInterpolation::Step,
             }],
-        },
-        Command::Gain {
+        }),
+        Command::from(hex_project::TrackCommand::Gain {
             track: group,
             gain: 0.5,
-        },
-        Command::MoveTracksBefore {
+        }),
+        Command::from(hex_project::TrackCommand::MoveTracksBefore {
             tracks: TrackSelectionIds::new(&[leaf]).unwrap(),
             before: Some(group),
-        },
-        Command::MoveTracksBefore {
+        }),
+        Command::from(hex_project::TrackCommand::MoveTracksBefore {
             tracks: TrackSelectionIds::new(&[unrelated]).unwrap(),
             before: Some(group),
-        },
-        Command::InsertDevice {
+        }),
+        Command::from(hex_project::DeviceCommand::InsertDevice {
             track: group,
             before: None,
             state: hex_engine_delay(),
-        },
+        }),
     ] {
         let mut changed = Editor::new(next_editor.project().clone(), 8).unwrap();
         changed.execute(command).unwrap();
@@ -190,33 +190,33 @@ fn verified_first_child_requires_exact_rows_and_source_across_the_flat_boundary(
         .unwrap()
         .id();
     editor
-        .execute(Command::ReparentTracks {
+        .execute(Command::from(hex_project::TrackCommand::ReparentTracks {
             tracks: TrackSelectionIds::new(&[sibling]).unwrap(),
             destination: TrackDestination {
                 parent_group: None,
                 before: Some(group),
             },
-        })
+        }))
         .unwrap();
     let flat = SessionPlayback::new(streamed(editor.project(), &media, [19; 32])).unwrap();
     assert!(flat.compensation.is_none());
     let selection = TrackSelectionIds::new(&[leaf]).unwrap();
     let mut shifted = Editor::new(editor.project().clone(), 8).unwrap();
     shifted
-        .execute(Command::MoveTracksBefore {
+        .execute(Command::from(hex_project::TrackCommand::MoveTracksBefore {
             tracks: selection.clone(),
             before: Some(group),
-        })
+        }))
         .unwrap();
     let shifted = SessionPlayback::new(streamed(shifted.project(), &media, [19; 32])).unwrap();
     editor
-        .execute(Command::ReparentTracks {
+        .execute(Command::from(hex_project::TrackCommand::ReparentTracks {
             tracks: selection,
             destination: TrackDestination {
                 parent_group: Some(group),
                 before: None,
             },
-        })
+        }))
         .unwrap();
     let grouped = SessionPlayback::new(streamed(editor.project(), &media, [19; 32])).unwrap();
     assert!(grouped.compensation.is_some());
@@ -232,20 +232,20 @@ fn verified_first_child_requires_exact_rows_and_source_across_the_flat_boundary(
     assert_eq!(flat.group_reroute_from(&different_source), None);
 
     editor
-        .execute(Command::GroupTracks {
+        .execute(Command::from(hex_project::TrackCommand::GroupTracks {
             tracks: TrackSelectionIds::new(&[sibling]).unwrap(),
             name: "unrelated group".into(),
-        })
+        }))
         .unwrap();
     let two_groups = SessionPlayback::new(streamed(editor.project(), &media, [19; 32])).unwrap();
     editor
-        .execute(Command::ReparentTracks {
+        .execute(Command::from(hex_project::TrackCommand::ReparentTracks {
             tracks: TrackSelectionIds::new(&[leaf]).unwrap(),
             destination: TrackDestination {
                 parent_group: None,
                 before: None,
             },
-        })
+        }))
         .unwrap();
     let other_group = SessionPlayback::new(streamed(editor.project(), &media, [19; 32])).unwrap();
     assert!(other_group.compensation.is_some());
@@ -297,11 +297,11 @@ fn group_reroute_refuses_a_delayed_leaf_to_group_edge_in_either_direction() {
         .unwrap()
         .id();
     editor
-        .execute(Command::InsertDevice {
+        .execute(Command::from(hex_project::DeviceCommand::InsertDevice {
             track: child,
             before: None,
             state: hex_devices::limiter::DEFINITION.default_state().unwrap(),
-        })
+        }))
         .unwrap();
     let prepare = |project: &Project| {
         Arc::new(
@@ -311,13 +311,13 @@ fn group_reroute_refuses_a_delayed_leaf_to_group_edge_in_either_direction() {
     };
     let before = prepare(editor.project());
     editor
-        .execute(Command::ReparentTracks {
+        .execute(Command::from(hex_project::TrackCommand::ReparentTracks {
             tracks: TrackSelectionIds::new(&[leaf]).unwrap(),
             destination: TrackDestination {
                 parent_group: Some(group),
                 before: None,
             },
-        })
+        }))
         .unwrap();
     let after = prepare(editor.project());
     let delay = before.arrangement().main_latency_frames();
@@ -334,25 +334,25 @@ fn aligned_group_entry_and_exit_require_reciprocal_row_shifts() {
     use hex_lattice_contract::NativeDeviceMetadata;
     let (mut editor, media, leaf, group) = fixture();
     let Created::Track(unrelated) = editor
-        .execute(Command::AddTrack {
+        .execute(Command::from(hex_project::TrackCommand::AddTrack {
             name: "unrelated".into(),
-        })
+        }))
         .unwrap()
     else {
         panic!("unrelated track");
     };
     editor
-        .execute(Command::InsertDevice {
+        .execute(Command::from(hex_project::DeviceCommand::InsertDevice {
             track: unrelated,
             before: None,
             state: hex_devices::limiter::DEFINITION.default_state().unwrap(),
-        })
+        }))
         .unwrap();
     editor
-        .execute(Command::MoveTracksBefore {
+        .execute(Command::from(hex_project::TrackCommand::MoveTracksBefore {
             tracks: TrackSelectionIds::new(&[leaf]).unwrap(),
             before: Some(group),
-        })
+        }))
         .unwrap();
     let prepare = |editor: &Editor| {
         Arc::new(
@@ -367,13 +367,13 @@ fn aligned_group_entry_and_exit_require_reciprocal_row_shifts() {
     };
     let before = prepare(&editor);
     editor
-        .execute(Command::ReparentTracks {
+        .execute(Command::from(hex_project::TrackCommand::ReparentTracks {
             tracks: TrackSelectionIds::new(&[leaf]).unwrap(),
             destination: TrackDestination {
                 parent_group: Some(group),
                 before: None,
             },
-        })
+        }))
         .unwrap();
     let after = prepare(&editor);
     let latency = before.arrangement().main_latency_frames();
@@ -386,23 +386,23 @@ fn aligned_group_entry_and_exit_require_reciprocal_row_shifts() {
 
     let mut below = Editor::new(editor.project().clone(), 4).unwrap();
     below
-        .execute(Command::ReparentTracks {
+        .execute(Command::from(hex_project::TrackCommand::ReparentTracks {
             tracks: TrackSelectionIds::new(&[leaf]).unwrap(),
             destination: TrackDestination {
                 parent_group: None,
                 before: None,
             },
-        })
+        }))
         .unwrap();
     let below = SessionPlayback::new(prepare(&below)).unwrap();
     assert_eq!(below.group_reroute_from(&next), None);
     assert_eq!(next.group_reroute_from(&below), None);
 
     editor
-        .execute(Command::MoveTracksBefore {
+        .execute(Command::from(hex_project::TrackCommand::MoveTracksBefore {
             tracks: TrackSelectionIds::new(&[unrelated]).unwrap(),
             before: Some(group),
-        })
+        }))
         .unwrap();
     let compound = SessionPlayback::new(prepare(&editor)).unwrap();
     assert_eq!(compound.group_reroute_from(&old), None);
@@ -414,10 +414,10 @@ fn aligned_nested_group_reroute_requires_immediately_related_groups() {
     let (mut editor, media, leaf, inner) = fixture();
     let group = |editor: &mut Editor, track, name: &str| {
         let Created::Track(id) = editor
-            .execute(Command::GroupTracks {
+            .execute(Command::from(hex_project::TrackCommand::GroupTracks {
                 tracks: TrackSelectionIds::new(&[track]).unwrap(),
                 name: name.into(),
-            })
+            }))
             .unwrap()
         else {
             panic!("enclosing group");
@@ -427,29 +427,29 @@ fn aligned_nested_group_reroute_requires_immediately_related_groups() {
     let enclosing = group(&mut editor, inner, "enclosing");
     let outermost = group(&mut editor, enclosing, "outermost");
     let Created::Track(unrelated) = editor
-        .execute(Command::AddTrack {
+        .execute(Command::from(hex_project::TrackCommand::AddTrack {
             name: "unrelated".into(),
-        })
+        }))
         .unwrap()
     else {
         panic!("unrelated track");
     };
     editor
-        .execute(Command::InsertDevice {
+        .execute(Command::from(hex_project::DeviceCommand::InsertDevice {
             track: unrelated,
             before: None,
             state: hex_devices::limiter::DEFINITION.default_state().unwrap(),
-        })
+        }))
         .unwrap();
     let mut prepare_with_parent = |parent_group| {
         editor
-            .execute(Command::ReparentTracks {
+            .execute(Command::from(hex_project::TrackCommand::ReparentTracks {
                 tracks: TrackSelectionIds::new(&[leaf]).unwrap(),
                 destination: TrackDestination {
                     parent_group: Some(parent_group),
                     before: None,
                 },
-            })
+            }))
             .unwrap();
         Arc::new(
             PreparedRevision::prepare(
@@ -503,12 +503,12 @@ fn fixture() -> (
     let mut group = None;
     for name in ["inside", "moving"] {
         let Created::Imported { track, asset, .. } = editor
-            .execute(Command::ImportAudioTrack {
+            .execute(Command::from(hex_project::ClipCommand::ImportAudioTrack {
                 name: name.into(),
                 path: format!("{name}.wav").into(),
                 sample_rate: 48_000,
                 frames: 2048,
-            })
+            }))
             .unwrap()
         else {
             panic!("audio")
@@ -516,18 +516,18 @@ fn fixture() -> (
         media.insert(asset, Audio::new(48_000, vec![[0.25; 2]; 2048]).unwrap());
         tracks.push(track);
         editor
-            .execute(Command::InsertDevice {
+            .execute(Command::from(hex_project::DeviceCommand::InsertDevice {
                 track,
                 before: None,
                 state: hex_engine_delay(),
-            })
+            }))
             .unwrap();
         if group.is_none() {
             let Created::Track(id) = editor
-                .execute(Command::GroupTracks {
+                .execute(Command::from(hex_project::TrackCommand::GroupTracks {
                     tracks: TrackSelectionIds::new(&[track]).unwrap(),
                     name: "group".into(),
-                })
+                }))
                 .unwrap()
             else {
                 panic!("group")

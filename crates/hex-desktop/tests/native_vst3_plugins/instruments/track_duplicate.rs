@@ -35,30 +35,36 @@ fn duplicate_track_captures_live_vst3_preset_for_a_new_instance() {
     );
     assert!(h.next().error.is_none());
     let (applied, _) = h.applied(0);
-    let added = h.run(Request::Edit(Command::AddMidiTrack {
-        name: "synth".into(),
-    }));
+    let added = h.run(Request::Edit(Command::from(
+        hex_project::MidiCommand::AddMidiTrack {
+            name: "synth".into(),
+        },
+    )));
     let Some(Created::Track(track)) = added.created else {
         panic!("midi track");
     };
     let (applied, _) = h.applied(applied);
-    let placed = h.run(Request::Edit(Command::PlaceMidiClip {
-        track,
-        start: BeatTime::ZERO,
-        length: BeatTime::from_quarters(1).unwrap(),
-    }));
+    let placed = h.run(Request::Edit(Command::from(
+        hex_project::MidiCommand::PlaceMidiClip {
+            track,
+            start: BeatTime::ZERO,
+            length: BeatTime::from_quarters(1).unwrap(),
+        },
+    )));
     let Some(Created::Clip(clip)) = placed.created else {
         panic!("midi clip");
     };
     let (applied, _) = h.applied(applied);
-    let note = h.run(Request::Edit(Command::AddMidiNote {
-        clip,
-        start: BeatTime::ZERO,
-        duration: BeatTime::from_ratio(1, 2).unwrap(),
-        pitch: 60,
-        channel: 0,
-        velocity: 100,
-    }));
+    let note = h.run(Request::Edit(Command::from(
+        hex_project::MidiCommand::AddMidiNote {
+            clip,
+            start: BeatTime::ZERO,
+            duration: BeatTime::from_ratio(1, 2).unwrap(),
+            pitch: 60,
+            channel: 0,
+            velocity: 100,
+        },
+    )));
     let (applied, _) = h.applied(applied);
     h.service
         .submit(Request::InsertPluginEffect(request(
@@ -123,10 +129,10 @@ fn duplicate_track_captures_live_vst3_preset_for_a_new_instance() {
     );
     let bypassed = run_callback(
         &mut h,
-        Request::Edit(Command::SetDeviceBypass {
+        Request::Edit(Command::from(hex_project::DeviceCommand::SetDeviceBypass {
             device: copied_device.id(),
             bypassed: true,
-        }),
+        })),
     );
     assert!(bypassed.error.is_none(), "{:?}", bypassed.error);
     let project = &bypassed.state.project;

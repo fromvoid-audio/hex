@@ -22,40 +22,46 @@ const SETTLE_BLOCKS: usize = 4;
 
 fn main() -> Result<(), Box<dyn Error>> {
     let mut editor = Editor::new(Project::new(RATE)?, 1)?;
-    let Created::Scene(scene) = editor.execute(Command::AddScene {
-        name: "scene".into(),
-    })?
+    let Created::Scene(scene) =
+        editor.execute(Command::from(hex_project::ClipCommand::AddScene {
+            name: "scene".into(),
+        }))?
     else {
         return Err("scene creation returned another object".into());
     };
     for index in 0..TRACKS {
-        let Created::Track(track) = editor.execute(Command::AddMidiTrack {
-            name: format!("keys {index}"),
-        })?
+        let Created::Track(track) =
+            editor.execute(Command::from(hex_project::MidiCommand::AddMidiTrack {
+                name: format!("keys {index}"),
+            }))?
         else {
             return Err("track creation returned another object".into());
         };
-        editor.execute(Command::InsertInstrument {
-            track,
-            state: hex_project::default_instrument_state()?,
-        })?;
-        let Created::SessionClip(clip) = editor.execute(Command::CreateSessionMidiClip {
-            track,
-            scene,
-            name: format!("clip {index}"),
-            source_length: BeatTime::from_quarters(4)?,
-        })?
+        editor.execute(Command::from(
+            hex_project::DeviceCommand::InsertInstrument {
+                track,
+                state: hex_project::default_instrument_state()?,
+            },
+        ))?;
+        let Created::SessionClip(clip) = editor.execute(Command::from(
+            hex_project::ClipCommand::CreateSessionMidiClip {
+                track,
+                scene,
+                name: format!("clip {index}"),
+                source_length: BeatTime::from_quarters(4)?,
+            },
+        ))?
         else {
             return Err("clip creation returned another object".into());
         };
-        editor.execute(Command::AddMidiNote {
+        editor.execute(Command::from(hex_project::MidiCommand::AddMidiNote {
             clip,
             start: BeatTime::ZERO,
             duration: BeatTime::from_quarters(4)?,
             pitch: 36 + (index % 48) as u8,
             channel: 0,
             velocity: 63,
-        })?;
+        }))?;
     }
     let revision = Arc::new(PreparedRevision::prepare(
         editor.project(),

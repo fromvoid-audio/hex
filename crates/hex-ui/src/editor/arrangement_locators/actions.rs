@@ -224,7 +224,9 @@ impl EditorView {
             receipt: Receipt::new(self.project_generation),
             frame,
         });
-        if !self.enqueue(Request::Edit(Command::AddArrangementLocator { frame })) {
+        if !self.enqueue(Request::Edit(Command::from(
+            hex_project::SectionCommand::AddArrangementLocator { frame },
+        ))) {
             self.locators.refuse_add(frame);
         }
     }

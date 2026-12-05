@@ -98,10 +98,12 @@ fn nondefault_fixture_with_frames(frames: u32) -> SavedEffectFixture {
     .unwrap();
     let mut editor = hex_project::Editor::new(saved.project.as_ref().clone(), 16).unwrap();
     editor
-        .execute(Command::ReplaceDeviceState {
-            device: device.id(),
-            state: expected.clone(),
-        })
+        .execute(Command::from(
+            hex_project::DeviceCommand::ReplaceDeviceState {
+                device: device.id(),
+                state: expected.clone(),
+            },
+        ))
         .unwrap();
     let path = files.0.join("nondefault.hex");
     hex_storage::save_new(&path, editor.project()).unwrap();
@@ -464,11 +466,13 @@ fn native_effect_saved_state_restores_fresh_instance_and_nondefault_pcm() {
     // newly restored native source. Compare the same PCM before the first wrap.
     let loop_region = hex_project::LoopRegion::new(0, 2048, true).unwrap();
     h.service
-        .submit(Request::Edit(Command::SetLoopRegion {
-            start: loop_region.start(),
-            end: loop_region.end(),
-            enabled: true,
-        }))
+        .submit(Request::Edit(Command::from(
+            hex_project::TrackCommand::SetLoopRegion {
+                start: loop_region.start(),
+                end: loop_region.end(),
+                enabled: true,
+            },
+        )))
         .unwrap();
     let loop_edit = edits::ordinary_terminal(&mut h);
     assert!(loop_edit.error.is_none(), "{:?}", loop_edit.error);
@@ -545,10 +549,12 @@ fn native_effect_reopen_source_refusals_preserve_state_without_defaults() {
                 .unwrap();
                 let mut editor = hex_project::Editor::new(saved.project.clone(), 16).unwrap();
                 editor
-                    .execute(Command::ReplaceDeviceState {
-                        device: saved.project.main_devices()[0].id(),
-                        state: saved.expected.clone(),
-                    })
+                    .execute(Command::from(
+                        hex_project::DeviceCommand::ReplaceDeviceState {
+                            device: saved.project.main_devices()[0].id(),
+                            state: saved.expected.clone(),
+                        },
+                    ))
                     .unwrap();
                 saved.project = editor.project().clone();
                 saved.path = saved.files.0.join("refused.hex");
@@ -625,10 +631,13 @@ fn native_effect_reopen_preserves_sealed_same_audio_authoring_alias() {
         .unwrap()
         .type_id;
     let Created::Device(utility) = editor
-        .execute(Command::InsertMainDevice {
-            before: None,
-            state: hex_engine::default_native_device_state_for_class(class, utility_type).unwrap(),
-        })
+        .execute(Command::from(
+            hex_project::DeviceCommand::InsertMainDevice {
+                before: None,
+                state: hex_engine::default_native_device_state_for_class(class, utility_type)
+                    .unwrap(),
+            },
+        ))
         .unwrap()
     else {
         panic!("utility")

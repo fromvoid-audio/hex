@@ -1359,7 +1359,9 @@ fn without_instrument_slot(project: &Project) -> Project {
     let track = project.tracks()[0].id();
     let mut editor = Editor::new(project.clone(), 8).unwrap();
     editor
-        .execute(hex_project::Command::RemoveInstrument { track })
+        .execute(hex_project::Command::from(
+            hex_project::DeviceCommand::RemoveInstrument { track },
+        ))
         .unwrap();
     editor.project().clone()
 }
@@ -1371,7 +1373,9 @@ fn with_inserted_instrument_slot(
     let track = project.tracks()[0].id();
     let mut editor = Editor::new(project.clone(), 8).unwrap();
     editor
-        .execute(hex_project::Command::InsertInstrument { track, state })
+        .execute(hex_project::Command::from(
+            hex_project::DeviceCommand::InsertInstrument { track, state },
+        ))
         .unwrap();
     editor.project().clone()
 }
@@ -1972,10 +1976,10 @@ fn interactive_preroll_warmed_state_inherits_into_compiled_revision() {
     let mut editor = Editor::new(source_project, 8).unwrap();
     let (_, edited_revision) = editor
         .execute_prepared(
-            Command::RenameTrack {
+            Command::from(hex_project::TrackCommand::RenameTrack {
                 track,
                 name: "renamed track".to_owned(),
-            },
+            }),
             |candidate| {
                 Ok::<_, hex_project::Invalid>(revision_with_instrument_registry(
                     candidate,
@@ -2320,14 +2324,16 @@ fn mixed_streamed_resident_and_midi_compensation_case(
     let mut editor = Editor::new(source_project, 16).unwrap();
     let track = editor.project().tracks().last().unwrap().id();
     editor
-        .execute(Command::ImportPreparedAudioTrack {
-            name: "resident".into(),
-            path: "resident.wav".into(),
-            source_sample_rate: 48_000,
-            source_frames: 32,
-            playback_frames: 32,
-            conversion_version: hex_project::IDENTITY_CONVERSION,
-        })
+        .execute(Command::from(
+            hex_project::ClipCommand::ImportPreparedAudioTrack {
+                name: "resident".into(),
+                path: "resident.wav".into(),
+                source_sample_rate: 48_000,
+                source_frames: 32,
+                playback_frames: 32,
+                conversion_version: hex_project::IDENTITY_CONVERSION,
+            },
+        ))
         .unwrap();
     let limiter = crate::default_native_device_state_for_class(
         crate::NativeDeviceClass::Effect,
@@ -2335,48 +2341,50 @@ fn mixed_streamed_resident_and_midi_compensation_case(
     )
     .unwrap();
     editor
-        .execute(Command::InsertDevice {
+        .execute(Command::from(hex_project::DeviceCommand::InsertDevice {
             track,
             before: None,
             state: limiter.clone(),
-        })
+        }))
         .unwrap();
     if let Some(gain) = return_gain {
         let Created::ReturnTrack(bus) = editor
-            .execute(Command::AddReturnTrack {
+            .execute(Command::from(hex_project::TrackCommand::AddReturnTrack {
                 name: "latency return".into(),
-            })
+            }))
             .unwrap()
         else {
             panic!("return track expected");
         };
         editor
-            .execute(Command::SetReturnSend {
+            .execute(Command::from(hex_project::TrackCommand::SetReturnSend {
                 track,
                 return_track: bus,
                 gain: 1.0,
-            })
+            }))
             .unwrap();
         editor
-            .execute(Command::ReturnGain {
+            .execute(Command::from(hex_project::TrackCommand::ReturnGain {
                 return_track: bus,
                 gain,
-            })
+            }))
             .unwrap();
         editor
-            .execute(Command::InsertReturnDevice {
-                return_track: bus,
-                before: None,
-                state: limiter,
-            })
+            .execute(Command::from(
+                hex_project::DeviceCommand::InsertReturnDevice {
+                    return_track: bus,
+                    before: None,
+                    state: limiter,
+                },
+            ))
             .unwrap();
     }
     editor
-        .execute(Command::SetLoopRegion {
+        .execute(Command::from(hex_project::TrackCommand::SetLoopRegion {
             start: 0,
             end: 24,
             enabled: true,
-        })
+        }))
         .unwrap();
     let project = editor.project();
     let media: BTreeMap<_, _> = project

@@ -397,25 +397,31 @@ mod tests {
             asset,
             clip,
         } = editor
-            .execute(Command::ImportAudioTrack {
+            .execute(Command::from(crate::ClipCommand::ImportAudioTrack {
                 name: "t1".into(),
                 path: "loop.wav".into(),
                 sample_rate: 48_000,
                 frames: 192_000,
-            })
+            }))
             .unwrap()
         else {
             panic!("import")
         };
-        editor.execute(Command::RemoveClip(clip)).unwrap();
+        editor
+            .execute(Command::from(crate::ClipCommand::RemoveClip(clip)))
+            .unwrap();
         let Created::Track(t2) = editor
-            .execute(Command::AddTrack { name: "t2".into() })
+            .execute(Command::from(crate::TrackCommand::AddTrack {
+                name: "t2".into(),
+            }))
             .unwrap()
         else {
             panic!("t2")
         };
         let Created::Track(t3) = editor
-            .execute(Command::AddTrack { name: "t3".into() })
+            .execute(Command::from(crate::TrackCommand::AddTrack {
+                name: "t3".into(),
+            }))
             .unwrap()
         else {
             panic!("t3")
@@ -432,7 +438,7 @@ mod tests {
         looping: bool,
     ) -> ClipId {
         let Created::Clip(id) = editor
-            .execute(Command::PlaceClip {
+            .execute(Command::from(crate::ClipCommand::PlaceClip {
                 track,
                 asset,
                 start,
@@ -440,7 +446,7 @@ mod tests {
                 source_offset: 0,
                 source_length: duration,
                 looping,
-            })
+            }))
             .unwrap()
         else {
             panic!("audio clip")
@@ -456,10 +462,10 @@ mod tests {
         let range = TimeRange::new(vec![first, second], 0, 1).unwrap();
         let clipboard = Arc::new(editor.project().capture_time_range(&range).unwrap());
         editor
-            .execute(Command::PasteTimeRangeInto {
+            .execute(Command::from(crate::ClipCommand::PasteTimeRangeInto {
                 clipboard,
                 target: TimeRange::new(vec![second], 24_000, 1_024_000).unwrap(),
-            })
+            }))
             .unwrap();
         assert!(editor.project().clip(removed).is_none());
         assert!(editor.project().clip(retained).is_some());
@@ -476,18 +482,18 @@ mod tests {
         pitch: u8,
     ) -> ClipId {
         let Created::Clip(id) = editor
-            .execute(Command::PlaceMidiClip {
+            .execute(Command::from(crate::MidiCommand::PlaceMidiClip {
                 track,
                 start,
                 length,
-            })
+            }))
             .unwrap()
         else {
             panic!("midi clip")
         };
         if looping {
             editor
-                .execute(Command::SetMidiClipSource {
+                .execute(Command::from(crate::MidiCommand::SetMidiClipSource {
                     clip: id,
                     source_length: length,
                     source_start: BeatTime::ZERO,
@@ -495,18 +501,18 @@ mod tests {
                     loop_end: length,
                     looping: true,
                     length,
-                })
+                }))
                 .unwrap();
         }
         editor
-            .execute(Command::AddMidiNote {
+            .execute(Command::from(crate::MidiCommand::AddMidiNote {
                 clip: id,
                 start: BeatTime::ZERO,
                 duration: beat(1).min(length),
                 pitch,
                 channel: 0,
                 velocity: 100,
-            })
+            }))
             .unwrap();
         id
     }
@@ -522,10 +528,10 @@ mod tests {
         // Target spans 60_000 frames: two full 24_000 tiles + one cropped 12_000 tile.
         let target = TimeRange::new(vec![t2], 48_000, 108_000).unwrap();
         let created = editor
-            .execute(Command::PasteClipsInto {
+            .execute(Command::from(crate::ClipCommand::PasteClipsInto {
                 clipboard: Arc::clone(&clipboard),
                 target,
-            })
+            }))
             .unwrap();
         assert!(matches!(created, Created::Clips { .. }));
 
@@ -555,10 +561,10 @@ mod tests {
         // Shorter target selection crops the single tile cleanly.
         let short_target = TimeRange::new(vec![t2], 48_000, 60_000).unwrap();
         editor
-            .execute(Command::PasteClipsInto {
+            .execute(Command::from(crate::ClipCommand::PasteClipsInto {
                 clipboard,
                 target: short_target,
-            })
+            }))
             .unwrap();
         let short_spans: Vec<(u64, u64)> = editor
             .project()
@@ -580,10 +586,10 @@ mod tests {
         // Single looped audio clip pasted onto t2 fills 48_000..168_000 as ONE looped clip.
         let target = TimeRange::new(vec![t2], 48_000, 168_000).unwrap();
         let created = editor
-            .execute(Command::PasteClipsInto {
+            .execute(Command::from(crate::ClipCommand::PasteClipsInto {
                 clipboard: Arc::clone(&audio_cb),
                 target,
-            })
+            }))
             .unwrap();
         assert!(matches!(created, Created::Clip(_)));
         let clips = editor.project().track(t2).unwrap().clips();
@@ -601,10 +607,10 @@ mod tests {
 
         let fill_target = TimeRange::new(vec![t2], 96_000, 288_000).unwrap();
         editor
-            .execute(Command::PasteClipsInto {
+            .execute(Command::from(crate::ClipCommand::PasteClipsInto {
                 clipboard: midi_clip_cb,
                 target: fill_target.clone(),
-            })
+            }))
             .unwrap();
         let midi_clips = editor.project().track(t2).unwrap().midi_clips();
         assert_eq!(midi_clips.len(), 1);
@@ -614,10 +620,10 @@ mod tests {
 
         // RangeClipboard full-span looped MIDI clip also fills as ONE looped clip.
         editor
-            .execute(Command::PasteTimeRangeInto {
+            .execute(Command::from(crate::ClipCommand::PasteTimeRangeInto {
                 clipboard: midi_range_cb,
                 target: fill_target,
-            })
+            }))
             .unwrap();
         let midi_clips = editor.project().track(t2).unwrap().midi_clips();
         assert_eq!(midi_clips.len(), 1);
@@ -640,7 +646,10 @@ mod tests {
         // Fill 96_000..216_000 (2.5 periods: clips at 96k..120k, 144k..168k, 192k..216k).
         let target = TimeRange::new(vec![t2], 96_000, 216_000).unwrap();
         editor
-            .execute(Command::PasteTimeRangeInto { clipboard, target })
+            .execute(Command::from(crate::ClipCommand::PasteTimeRangeInto {
+                clipboard,
+                target,
+            }))
             .unwrap();
 
         let spans: Vec<(u64, u64)> = editor
@@ -668,10 +677,10 @@ mod tests {
         let before_noop = editor.project().snapshot();
         let undo_before = editor.can_undo();
         let created = editor
-            .execute(Command::PasteClipsInto {
+            .execute(Command::from(crate::ClipCommand::PasteClipsInto {
                 clipboard: Arc::clone(&multi_cb),
                 target: TimeRange::new(vec![t3], 48_000, 144_000).unwrap(),
-            })
+            }))
             .unwrap();
         assert_eq!(created, Created::None);
         assert_eq!(editor.project().snapshot(), before_noop);
@@ -680,10 +689,10 @@ mod tests {
 
         // 2) Multi-track copied [t1, t2], pasted onto single track [t1]: fills ONLY t1 with t1's clip.
         editor
-            .execute(Command::PasteClipsInto {
+            .execute(Command::from(crate::ClipCommand::PasteClipsInto {
                 clipboard: Arc::clone(&multi_cb),
                 target: TimeRange::new(vec![t1], 48_000, 96_000).unwrap(),
-            })
+            }))
             .unwrap();
         let t1_spans: Vec<(u64, u64)> = editor
             .project()
@@ -701,10 +710,10 @@ mod tests {
 
         // 3) Multi-track copied [t1, t2], pasted onto [t1, t2, t3]: fills t1 and t2, leaves t3 untouched.
         editor
-            .execute(Command::PasteClipsInto {
+            .execute(Command::from(crate::ClipCommand::PasteClipsInto {
                 clipboard: multi_cb,
                 target: TimeRange::new(vec![t1, t2, t3], 144_000, 192_000).unwrap(),
-            })
+            }))
             .unwrap();
         let t1_new: Vec<(u64, u64)> = editor
             .project()
@@ -738,10 +747,10 @@ mod tests {
         let looped_cb = Arc::new(editor.project().capture_clips(&[a_loop, m_loop]).unwrap());
 
         editor
-            .execute(Command::PasteClipsInto {
+            .execute(Command::from(crate::ClipCommand::PasteClipsInto {
                 clipboard: looped_cb,
                 target: TimeRange::new(vec![t1, t2], 48_000, 144_000).unwrap(),
-            })
+            }))
             .unwrap();
         let t1_pasted: Vec<_> = editor
             .project()
@@ -778,10 +787,10 @@ mod tests {
         let a_loop2 = place_audio(&mut editor, t1, asset, 240_000, 24_000, true);
         let mixed_cb = Arc::new(editor.project().capture_clips(&[a_loop2, m_once]).unwrap());
         editor
-            .execute(Command::PasteClipsInto {
+            .execute(Command::from(crate::ClipCommand::PasteClipsInto {
                 clipboard: Arc::clone(&mixed_cb),
                 target: TimeRange::new(vec![t1, t2], 360_000, 408_000).unwrap(),
-            })
+            }))
             .unwrap();
         let t1_mixed: Vec<(u64, u64)> = editor
             .project()
@@ -797,10 +806,10 @@ mod tests {
         // Pasting that same mixed clipboard onto ONLY t1 (whose matched clip is 1 looped clip)
         // extends t1's clip as a single looped clip.
         editor
-            .execute(Command::PasteClipsInto {
+            .execute(Command::from(crate::ClipCommand::PasteClipsInto {
                 clipboard: mixed_cb,
                 target: TimeRange::new(vec![t1], 480_000, 576_000).unwrap(),
-            })
+            }))
             .unwrap();
         let t1_single_loop: Vec<_> = editor
             .project()
@@ -827,19 +836,19 @@ mod tests {
 
         // Single-track copy from t1 pasted into multi-track [t2, t3] does nothing.
         editor
-            .execute(Command::PasteClipsInto {
+            .execute(Command::from(crate::ClipCommand::PasteClipsInto {
                 clipboard: Arc::clone(&cb),
                 target: TimeRange::new(vec![t2, t3], 48_000, 96_000).unwrap(),
-            })
+            }))
             .unwrap();
         assert_eq!(editor.project().snapshot(), before);
 
         // Single-track copy from t1 pasted into multi-track [t1, t2] fills only t1.
         editor
-            .execute(Command::PasteClipsInto {
+            .execute(Command::from(crate::ClipCommand::PasteClipsInto {
                 clipboard: cb,
                 target: TimeRange::new(vec![t1, t2], 48_000, 96_000).unwrap(),
-            })
+            }))
             .unwrap();
         assert_eq!(editor.project().track(t1).unwrap().clips().len(), 3);
         assert!(editor.project().track(t2).unwrap().clips().is_empty());
@@ -865,10 +874,10 @@ mod tests {
         let huge = TimeRange::new(vec![t2], 0, (MAX_CLIPS as u64 + 10) * 10).unwrap();
         assert!(
             editor
-                .execute(Command::PasteClipsInto {
+                .execute(Command::from(crate::ClipCommand::PasteClipsInto {
                     clipboard: cb,
                     target: huge,
-                })
+                }))
                 .is_err()
         );
         assert_eq!(editor.project().snapshot(), before);

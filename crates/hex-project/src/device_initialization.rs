@@ -2,8 +2,8 @@
 //! This bounded wrapper reuses existing creation, naming and source ownership
 //! commands. It accepts no arbitrary batches, nested wrappers, filesystem or DSP.
 use crate::{
-    AssetId, Command, Created, DeviceComparison, DeviceId, Invalid, OriginalSourceFacts,
-    PortableDeviceUnit, Project, TrackDeviceSlot,
+    AssetId, Command, Created, DeviceCommand, DeviceComparison, DeviceId, Invalid,
+    OriginalSourceFacts, PortableDeviceUnit, Project, TrackCommand, TrackDeviceSlot,
 };
 use hex_lattice_contract::NativeDeviceState;
 use std::path::PathBuf;
@@ -202,32 +202,38 @@ impl DeviceInitialization {
             return Ok(created);
         }
         let state = entry.state().clone();
-        project.apply(Command::ReplaceDeviceComparison {
-            device,
-            state,
-            comparison,
-        })?;
+        project.apply(Command::from(
+            crate::DeviceCommand::ReplaceDeviceComparison {
+                device,
+                state,
+                comparison,
+            },
+        ))?;
         Ok(created)
     }
 }
 
 fn replacement(command: &Command) -> Option<DeviceId> {
-    match command {
-        Command::ReplaceDeviceState { device, .. }
-        | Command::LoadInstrument {
-            replacing: Some(device),
-            ..
-        } => Some(*device),
+    match command.as_device() {
+        Some(
+            DeviceCommand::ReplaceDeviceState { device, .. }
+            | DeviceCommand::LoadInstrument {
+                replacing: Some(device),
+                ..
+            },
+        ) => Some(*device),
         _ => None,
     }
 }
 
 fn apply_root(project: &mut Project, command: Command) -> Result<(Created, DeviceId), Invalid> {
     let replacement = replacement(&command);
-    let slot = match &command {
-        Command::InsertTrackWithDevice { slot, .. }
-        | Command::InsertDefaultTrackWithDevice { slot, .. }
-        | Command::InsertDefaultTrackWithDeviceAndGain { slot, .. } => Some(*slot),
+    let slot = match command.as_track() {
+        Some(
+            TrackCommand::InsertTrackWithDevice { slot, .. }
+            | TrackCommand::InsertDefaultTrackWithDevice { slot, .. }
+            | TrackCommand::InsertDefaultTrackWithDeviceAndGain { slot, .. },
+        ) => Some(*slot),
         _ => None,
     };
     let created = project.apply(command)?;
@@ -252,18 +258,28 @@ fn apply_root(project: &mut Project, command: Command) -> Result<(Created, Devic
 
 fn state_mut(command: &mut Command) -> Result<&mut NativeDeviceState, Invalid> {
     match command {
-        Command::InsertDevice { state, .. }
-        | Command::InsertNestedDevice { state, .. }
-        | Command::InsertMidiProcessor { state, .. }
-        | Command::ReplaceTrackMidiProcessor { state, .. }
-        | Command::InsertInstrument { state, .. }
-        | Command::LoadInstrument { state, .. }
-        | Command::InsertMainDevice { state, .. }
-        | Command::InsertReturnDevice { state, .. }
-        | Command::InsertTrackWithDevice { state, .. }
-        | Command::InsertDefaultTrackWithDevice { state, .. }
-        | Command::InsertDefaultTrackWithDeviceAndGain { state, .. }
-        | Command::ReplaceDeviceState { state, .. } => Ok(state),
+        Command::Device(cmd) => match cmd.as_mut() {
+            DeviceCommand::InsertDevice { state, .. }
+            | DeviceCommand::InsertNestedDevice { state, .. }
+            | DeviceCommand::InsertMidiProcessor { state, .. }
+            | DeviceCommand::ReplaceTrackMidiProcessor { state, .. }
+            | DeviceCommand::InsertInstrument { state, .. }
+            | DeviceCommand::LoadInstrument { state, .. }
+            | DeviceCommand::InsertMainDevice { state, .. }
+            | DeviceCommand::InsertReturnDevice { state, .. }
+            | DeviceCommand::ReplaceDeviceState { state, .. } => Ok(state),
+            _ => Err(Invalid(
+                "device initialization requires a device creation or replacement",
+            )),
+        },
+        Command::Track(cmd) => match cmd.as_mut() {
+            TrackCommand::InsertTrackWithDevice { state, .. }
+            | TrackCommand::InsertDefaultTrackWithDevice { state, .. }
+            | TrackCommand::InsertDefaultTrackWithDeviceAndGain { state, .. } => Ok(state),
+            _ => Err(Invalid(
+                "device initialization requires a device creation or replacement",
+            )),
+        },
         _ => Err(Invalid(
             "device initialization requires a device creation or replacement",
         )),

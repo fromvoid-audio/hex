@@ -8,9 +8,9 @@ fn fixture() -> (Session, Vec<TrackId>, RelativeTrackGains) {
     for gain in [0.5, 1.5, 0.0, 0.25] {
         let (Created::Track(track), _) = session
             .command_prepared_revision(
-                Command::AddTrack {
+                Command::from(hex_project::TrackCommand::AddTrack {
                     name: "gain".into(),
-                },
+                }),
                 None,
             )
             .unwrap()
@@ -18,7 +18,10 @@ fn fixture() -> (Session, Vec<TrackId>, RelativeTrackGains) {
             panic!("track")
         };
         session
-            .command_prepared_revision(Command::Gain { track, gain }, None)
+            .command_prepared_revision(
+                Command::from(hex_project::TrackCommand::Gain { track, gain }),
+                None,
+            )
             .unwrap();
         ids.push(track);
     }
@@ -121,10 +124,10 @@ fn stale_cohorts_refuse_together_and_failed_native_terminal_keeps_the_whole_prev
     let (mut session, ids, group) = fixture();
     session
         .command_prepared_revision(
-            Command::Gain {
+            Command::from(hex_project::TrackCommand::Gain {
                 track: ids[1],
                 gain: 1.0,
-            },
+            }),
             None,
         )
         .unwrap();
@@ -259,9 +262,9 @@ fn profile_group_gain_control_and_visible_queries() {
     let mut ids = Vec::new();
     for _ in 0..hex_project::MAX_TRACKS {
         let hex_project::Created::Track(id) = editor
-            .execute(Command::AddTrack {
+            .execute(Command::from(hex_project::TrackCommand::AddTrack {
                 name: "gain".into(),
-            })
+            }))
             .unwrap()
         else {
             panic!("track")

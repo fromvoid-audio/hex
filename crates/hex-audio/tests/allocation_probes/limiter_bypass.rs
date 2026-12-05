@@ -28,14 +28,16 @@ fn check(lookahead: u32, mode: u32, routing: u32, location: usize, block: usize)
     let kind = "hex.limiter";
     let mut editor = Editor::new(Project::new(48_000).unwrap(), 32).unwrap();
     let Created::Imported { asset, .. } = editor
-        .execute(Command::ImportPreparedAudioTrack {
-            name: "excitation".into(),
-            path: "memory/aligned-bypass.wav".into(),
-            source_sample_rate: 48_000,
-            source_frames: 8192,
-            playback_frames: 8192,
-            conversion_version: hex_project::IDENTITY_CONVERSION,
-        })
+        .execute(Command::from(
+            hex_project::ClipCommand::ImportPreparedAudioTrack {
+                name: "excitation".into(),
+                path: "memory/aligned-bypass.wav".into(),
+                source_sample_rate: 48_000,
+                source_frames: 8192,
+                playback_frames: 8192,
+                conversion_version: hex_project::IDENTITY_CONVERSION,
+            },
+        ))
         .unwrap()
     else {
         panic!("import");
@@ -44,14 +46,16 @@ fn check(lookahead: u32, mode: u32, routing: u32, location: usize, block: usize)
     let Created::Imported {
         asset: room_asset, ..
     } = editor
-        .execute(Command::ImportPreparedAudioTrack {
-            name: "independent room excitation".into(),
-            path: "memory/room-excitation.wav".into(),
-            source_sample_rate: 48_000,
-            source_frames: 8192,
-            playback_frames: 8192,
-            conversion_version: hex_project::IDENTITY_CONVERSION,
-        })
+        .execute(Command::from(
+            hex_project::ClipCommand::ImportPreparedAudioTrack {
+                name: "independent room excitation".into(),
+                path: "memory/room-excitation.wav".into(),
+                source_sample_rate: 48_000,
+                source_frames: 8192,
+                playback_frames: 8192,
+                conversion_version: hex_project::IDENTITY_CONVERSION,
+            },
+        ))
         .unwrap()
     else {
         panic!("room import");
@@ -60,19 +64,19 @@ fn check(lookahead: u32, mode: u32, routing: u32, location: usize, block: usize)
     // An unrelated room keeps sounding after the source becomes silent. Its
     // routed output must be identical in both counterfactuals and every handoff.
     let Created::ReturnTrack(room) = editor
-        .execute(Command::AddReturnTrack {
+        .execute(Command::from(hex_project::TrackCommand::AddReturnTrack {
             name: "room".into(),
-        })
+        }))
         .unwrap()
     else {
         panic!("room");
     };
     editor
-        .execute(Command::SetReturnSend {
+        .execute(Command::from(hex_project::TrackCommand::SetReturnSend {
             track: room_track,
             return_track: room,
             gain: 0.25,
-        })
+        }))
         .unwrap();
     let definition = &hex_devices::reverb::REVERB_DEFINITION;
     let room_state = definition
@@ -83,11 +87,13 @@ fn check(lookahead: u32, mode: u32, routing: u32, location: usize, block: usize)
         )
         .unwrap();
     editor
-        .execute(Command::InsertReturnDevice {
-            return_track: room,
-            before: None,
-            state: room_state,
-        })
+        .execute(Command::from(
+            hex_project::DeviceCommand::InsertReturnDevice {
+                return_track: room,
+                before: None,
+                state: room_state,
+            },
+        ))
         .unwrap();
     let mut state = hex_engine::default_native_device_state(DeviceTypeId::from_static(kind))
         .unwrap()
@@ -107,59 +113,61 @@ fn check(lookahead: u32, mode: u32, routing: u32, location: usize, block: usize)
         .unwrap();
     }
     let command = match location {
-        0 => Command::InsertDevice {
+        0 => Command::from(hex_project::DeviceCommand::InsertDevice {
             track,
             before: None,
             state,
-        },
+        }),
         1 => {
             let Created::ReturnTrack(target) = editor
-                .execute(Command::AddReturnTrack {
+                .execute(Command::from(hex_project::TrackCommand::AddReturnTrack {
                     name: "drive".into(),
-                })
+                }))
                 .unwrap()
             else {
                 panic!("return");
             };
             editor
-                .execute(Command::SetReturnSend {
+                .execute(Command::from(hex_project::TrackCommand::SetReturnSend {
                     track,
                     return_track: target,
                     gain: 0.5,
-                })
+                }))
                 .unwrap();
-            Command::InsertReturnDevice {
+            Command::from(hex_project::DeviceCommand::InsertReturnDevice {
                 return_track: target,
                 before: None,
                 state,
-            }
+            })
         }
-        _ => Command::InsertMainDevice {
+        _ => Command::from(hex_project::DeviceCommand::InsertMainDevice {
             before: None,
             state,
-        },
+        }),
     };
     let Created::Device(device) = editor.execute(command).unwrap() else {
         panic!("device");
     };
     {
         editor
-            .execute(Command::ReplaceDeviceAutomationTarget {
-                device,
-                target: hex_lattice_contract::DeviceAutomationTarget::HostOutputGain,
-                points: vec![
-                    hex_project::AutomationPoint {
-                        beat: hex_project::BeatTime::ZERO,
-                        value: hex_project::AutomationValue::new(0.75).unwrap(),
-                        outgoing: hex_project::AutomationInterpolation::Linear,
-                    },
-                    hex_project::AutomationPoint {
-                        beat: hex_project::BeatTime::from_raw(1 << 32),
-                        value: hex_project::AutomationValue::new(0.9).unwrap(),
-                        outgoing: hex_project::AutomationInterpolation::Linear,
-                    },
-                ],
-            })
+            .execute(Command::from(
+                hex_project::AutomationCommand::ReplaceDeviceAutomationTarget {
+                    device,
+                    target: hex_lattice_contract::DeviceAutomationTarget::HostOutputGain,
+                    points: vec![
+                        hex_project::AutomationPoint {
+                            beat: hex_project::BeatTime::ZERO,
+                            value: hex_project::AutomationValue::new(0.75).unwrap(),
+                            outgoing: hex_project::AutomationInterpolation::Linear,
+                        },
+                        hex_project::AutomationPoint {
+                            beat: hex_project::BeatTime::from_raw(1 << 32),
+                            value: hex_project::AutomationValue::new(0.9).unwrap(),
+                            outgoing: hex_project::AutomationInterpolation::Linear,
+                        },
+                    ],
+                },
+            ))
             .unwrap();
     }
     let audio = Audio::new(
@@ -187,10 +195,10 @@ fn check(lookahead: u32, mode: u32, routing: u32, location: usize, block: usize)
     };
     let wet_revision = prepare(&editor);
     editor
-        .execute(Command::SetDeviceBypass {
+        .execute(Command::from(hex_project::DeviceCommand::SetDeviceBypass {
             device,
             bypassed: true,
-        })
+        }))
         .unwrap();
     let dry_revision = prepare(&editor);
     let latency = wet_revision.arrangement().main_latency_frames();
@@ -231,7 +239,10 @@ fn check(lookahead: u32, mode: u32, routing: u32, location: usize, block: usize)
         (false, latency as usize),
     ] {
         editor
-            .execute(Command::SetDeviceBypass { device, bypassed })
+            .execute(Command::from(hex_project::DeviceCommand::SetDeviceBypass {
+                device,
+                bypassed,
+            }))
             .unwrap();
         let next = prepare(&editor);
         control
@@ -329,14 +340,16 @@ fn reserved_dry_owners_survive_full_retirement_cancel_stop_and_shutdown() {
     use std::sync::atomic::Ordering::Acquire;
     let mut editor = Editor::new(Project::new(48_000).unwrap(), 8).unwrap();
     let Created::Imported { asset, .. } = editor
-        .execute(Command::ImportPreparedAudioTrack {
-            name: "custody".into(),
-            path: "memory/limiter-custody.wav".into(),
-            source_sample_rate: 48_000,
-            source_frames: 4096,
-            playback_frames: 4096,
-            conversion_version: hex_project::IDENTITY_CONVERSION,
-        })
+        .execute(Command::from(
+            hex_project::ClipCommand::ImportPreparedAudioTrack {
+                name: "custody".into(),
+                path: "memory/limiter-custody.wav".into(),
+                source_sample_rate: 48_000,
+                source_frames: 4096,
+                playback_frames: 4096,
+                conversion_version: hex_project::IDENTITY_CONVERSION,
+            },
+        ))
         .unwrap()
     else {
         panic!("import");
@@ -352,10 +365,12 @@ fn reserved_dry_owners_survive_full_retirement_cancel_stop_and_shutdown() {
         .unwrap();
     }
     editor
-        .execute(Command::InsertMainDevice {
-            before: None,
-            state,
-        })
+        .execute(Command::from(
+            hex_project::DeviceCommand::InsertMainDevice {
+                before: None,
+                state,
+            },
+        ))
         .unwrap();
     let media = BTreeMap::from([(
         asset,

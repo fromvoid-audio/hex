@@ -20,32 +20,32 @@ struct Original {
 fn key() -> MutableOccurrenceKey {
     let mut editor = Editor::new(Project::new(48_000).unwrap(), 1).unwrap();
     let Created::Track(track) = editor
-        .execute(Command::AddTrack {
+        .execute(Command::from(hex_project::TrackCommand::AddTrack {
             name: "proof".into(),
-        })
+        }))
         .unwrap()
     else {
         panic!("track");
     };
     let Created::Clip(clip) = editor
-        .execute(Command::PlaceMidiClip {
+        .execute(Command::from(hex_project::MidiCommand::PlaceMidiClip {
             track,
             start: BeatTime::ZERO,
             length: BeatTime::from_raw(8 << 32),
-        })
+        }))
         .unwrap()
     else {
         panic!("clip");
     };
     let Created::Note(note) = editor
-        .execute(Command::AddMidiNote {
+        .execute(Command::from(hex_project::MidiCommand::AddMidiNote {
             clip,
             start: BeatTime::ZERO,
             duration: BeatTime::from_raw(1 << 32),
             pitch: 60,
             channel: 0,
             velocity: 100,
-        })
+        }))
         .unwrap()
     else {
         panic!("note");

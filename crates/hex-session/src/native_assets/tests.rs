@@ -115,16 +115,16 @@ fn native_asset_import_keeps_original_pcm_capacity_and_rejects_clip_reuse() {
     assert_eq!(s.native_assets.capacity_frames().unwrap(), capacity as u64);
     assert!(s.can_undo());
     let Created::Track(track) = s
-        .command(Command::AddTrack {
+        .command(Command::from(hex_project::TrackCommand::AddTrack {
             name: "audio".into(),
-        })
+        }))
         .unwrap()
     else {
         panic!("track")
     };
     let before = s.project().clone();
     assert!(
-        matches!(s.command(Command::PlaceClip { track, asset: id, start: 0, duration: 8, source_offset: 0, source_length: 8, looping: false }), Err(SessionError::DeviceAssetClipUnsupported(found)) if found == id)
+        matches!(s.command(Command::from(hex_project::ClipCommand::PlaceClip { track, asset: id, start: 0, duration: 8, source_offset: 0, source_length: 8, looping: false })), Err(SessionError::DeviceAssetClipUnsupported(found)) if found == id)
     );
     assert_eq!(s.project(), &before);
     // An unassigned source does not change ordinary compiled playback.
@@ -368,11 +368,11 @@ fn native_asset_import_and_ordinary_import_share_frame_and_byte_limits() {
     let mut model = Editor::new(Project::new(16000).unwrap(), 8).unwrap();
     assert!(
         model
-            .execute(Command::AddAsset {
+            .execute(Command::from(hex_project::ClipCommand::AddAsset {
                 path: fixture.0.clone(),
                 sample_rate: 8000,
                 frames: 4
-            })
+            }))
             .is_err()
     );
     let mut limited = Session::new(8000, 8, 7)
@@ -497,9 +497,9 @@ fn first_sampler_staged_prepare_failure_or_late_cancel_keeps_source_model_and_hi
         );
         let Created::Track(track) = s
             .editor
-            .execute(Command::AddMidiTrack {
+            .execute(Command::from(hex_project::MidiCommand::AddMidiTrack {
                 name: "target".into(),
-            })
+            }))
             .unwrap()
         else {
             panic!("track")

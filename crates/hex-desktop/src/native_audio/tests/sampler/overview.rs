@@ -22,11 +22,11 @@ fn source_overview_quotes_match_actual_heap_and_backing_is_freed_before_budget_r
     }
     let mut editor = hex_project::Editor::new(hex_project::Project::new(8000).unwrap(), 1).unwrap();
     let Created::Asset(asset) = editor
-        .execute(Command::AddAsset {
+        .execute(Command::from(hex_project::ClipCommand::AddAsset {
             path: "original.wav".into(),
             sample_rate: 8000,
             frames: 1,
-        })
+        }))
         .unwrap()
     else {
         panic!("asset")
@@ -80,11 +80,11 @@ fn detailed_source_overview_heap_quote_and_last_release_match_actual_capacity() 
     use hex_session::source_overview_test_support::Fixture;
     let mut editor = hex_project::Editor::new(hex_project::Project::new(8000).unwrap(), 1).unwrap();
     let Created::Asset(asset) = editor
-        .execute(Command::AddAsset {
+        .execute(Command::from(hex_project::ClipCommand::AddAsset {
             path: "original.wav".into(),
             sample_rate: 8000,
             frames: 8195,
-        })
+        }))
         .unwrap()
     else {
         panic!("asset");

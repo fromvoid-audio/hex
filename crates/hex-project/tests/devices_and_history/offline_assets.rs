@@ -6,12 +6,12 @@ fn imported() -> (Project, hex_project::AssetId, hex_project::AssetId) {
     let mut assets = Vec::new();
     for name in ["kick", "snare"] {
         let Created::Imported { asset, .. } = editor
-            .execute(Command::ImportAudioTrack {
+            .execute(Command::from(hex_project::ClipCommand::ImportAudioTrack {
                 name: name.into(),
                 path: PathBuf::from(format!("/gone/{name}.wav")),
                 sample_rate: 48_000,
                 frames: 64,
-            })
+            }))
             .unwrap()
         else {
             panic!("import");
@@ -41,9 +41,9 @@ fn offline_assets_are_runtime_only_kept_through_edits_and_history() {
 
     let mut editor = Editor::new(offline, 8).unwrap();
     editor
-        .execute(Command::AddTrack {
+        .execute(Command::from(hex_project::TrackCommand::AddTrack {
             name: "extra".into(),
-        })
+        }))
         .unwrap();
     assert!(editor.project().asset_offline(kick));
     assert!(editor.undo());
@@ -55,11 +55,11 @@ fn offline_marking_refuses_unknown_assets_without_partial_changes() {
     let (project, kick, _) = imported();
     let mut later = Editor::new(project.clone(), 1).unwrap();
     let Created::Asset(foreign) = later
-        .execute(Command::AddAsset {
+        .execute(Command::from(hex_project::ClipCommand::AddAsset {
             path: "/gone/later.wav".into(),
             sample_rate: 48_000,
             frames: 1,
-        })
+        }))
         .unwrap()
     else {
         panic!("asset");
@@ -73,11 +73,11 @@ fn offline_marking_refuses_unknown_assets_without_partial_changes() {
     );
     let mut empty = Editor::new(Project::new(48_000).unwrap(), 1).unwrap();
     let Created::Asset(unused) = empty
-        .execute(Command::AddAsset {
+        .execute(Command::from(hex_project::ClipCommand::AddAsset {
             path: "/gone/unused.wav".into(),
             sample_rate: 48_000,
             frames: 1,
-        })
+        }))
         .unwrap()
     else {
         panic!("asset");
@@ -89,7 +89,9 @@ fn offline_marking_refuses_unknown_assets_without_partial_changes() {
         .with_offline_assets([unused])
         .unwrap();
     let mut editor = Editor::new(offline, 4).unwrap();
-    editor.execute(Command::RemoveAsset(unused)).unwrap();
+    editor
+        .execute(Command::from(hex_project::ClipCommand::RemoveAsset(unused)))
+        .unwrap();
     assert_eq!(editor.project().offline_assets().count(), 0);
 }
 
@@ -105,7 +107,11 @@ fn relinking_offline_media_is_one_undoable_step_and_refuses_bad_targets() {
         vec![(kick, PathBuf::from("relative/kick.wav"))],
         vec![(kick, found.clone()), (kick, found.clone())],
     ] {
-        assert!(editor.execute(Command::RelinkAssets(bad)).is_err());
+        assert!(
+            editor
+                .execute(Command::from(hex_project::ClipCommand::RelinkAssets(bad)))
+                .is_err()
+        );
         assert_eq!(
             editor.project(),
             &offline,
@@ -113,7 +119,9 @@ fn relinking_offline_media_is_one_undoable_step_and_refuses_bad_targets() {
         );
     }
     editor
-        .execute(Command::RelinkAssets(vec![(kick, found.clone())]))
+        .execute(Command::from(hex_project::ClipCommand::RelinkAssets(vec![
+            (kick, found.clone()),
+        ])))
         .unwrap();
     assert!(!editor.project().asset_offline(kick));
     assert_eq!(editor.project().asset(kick).unwrap().path(), found);

@@ -5,29 +5,29 @@ fn long_pitch_and_fades_can_be_edited_in_either_order() {
     for pitch_first in [false, true] {
         let mut editor = Editor::new(Project::new(48_000).unwrap(), 16).unwrap();
         let Created::Imported { clip, .. } = editor
-            .execute(Command::ImportAudioTrack {
+            .execute(Command::from(crate::ClipCommand::ImportAudioTrack {
                 name: "long".into(),
                 path: "long.wav".into(),
                 sample_rate: 48_000,
                 frames: 20_000_000,
-            })
+            }))
             .unwrap()
         else {
             panic!("audio fixture")
         };
         editor
-            .execute(Command::SetClipFades {
+            .execute(Command::from(crate::ClipCommand::SetClipFades {
                 clip,
                 fade_in: 0,
                 fade_out: 0,
-            })
+            }))
             .unwrap();
-        let pitch = Command::SetAudioClipPitch { clip, cents: 700 };
-        let fades = Command::SetClipFades {
+        let pitch = Command::from(crate::ClipCommand::SetAudioClipPitch { clip, cents: 700 });
+        let fades = Command::from(crate::ClipCommand::SetClipFades {
             clip,
             fade_in: 1000,
             fade_out: 2000,
-        };
+        });
         let (first, second) = if pitch_first {
             (pitch, fades)
         } else {
@@ -55,7 +55,10 @@ fn long_pitch_and_fades_can_be_edited_in_either_order() {
         assert_eq!(editor.project().snapshot(), after);
         let clip = editor.project().tracks()[0].clips()[0].id();
         editor
-            .execute(Command::SetAudioClipPitch { clip, cents: 0 })
+            .execute(Command::from(crate::ClipCommand::SetAudioClipPitch {
+                clip,
+                cents: 0,
+            }))
             .unwrap();
         let reset = editor.project().clip(clip).unwrap();
         assert!(reset.audio_edit().is_none());
@@ -68,26 +71,29 @@ fn long_pitch_and_fades_can_be_edited_in_either_order() {
 fn full_long_pitch_round_trips_history_and_reset_without_admitting_processed_shapes() {
     let mut editor = Editor::new(Project::new(48_000).unwrap(), 16).unwrap();
     let Created::Imported { clip, .. } = editor
-        .execute(Command::ImportAudioTrack {
+        .execute(Command::from(crate::ClipCommand::ImportAudioTrack {
             name: "long".into(),
             path: "long.wav".into(),
             sample_rate: 48_000,
             frames: 20_000_000,
-        })
+        }))
         .unwrap()
     else {
         panic!("audio fixture")
     };
     editor
-        .execute(Command::SetClipFades {
+        .execute(Command::from(crate::ClipCommand::SetClipFades {
             clip,
             fade_in: 0,
             fade_out: 0,
-        })
+        }))
         .unwrap();
     let plain = editor.project().snapshot();
     editor
-        .execute(Command::SetAudioClipPitch { clip, cents: -700 })
+        .execute(Command::from(crate::ClipCommand::SetAudioClipPitch {
+            clip,
+            cents: -700,
+        }))
         .unwrap();
     let pitched = editor.project().snapshot();
     assert_eq!(
@@ -118,18 +124,24 @@ fn full_long_pitch_round_trips_history_and_reset_without_admitting_processed_sha
     );
     assert!(
         editor
-            .execute(Command::SetClipLooping {
+            .execute(Command::from(crate::ClipCommand::SetClipLooping {
                 clip,
                 looping: true
-            })
+            }))
             .is_err()
     );
     assert_eq!(editor.project().snapshot(), pitched);
     editor
-        .execute(Command::SetAudioClipPitch { clip, cents: 700 })
+        .execute(Command::from(crate::ClipCommand::SetAudioClipPitch {
+            clip,
+            cents: 700,
+        }))
         .unwrap();
     editor
-        .execute(Command::SetAudioClipPitch { clip, cents: 0 })
+        .execute(Command::from(crate::ClipCommand::SetAudioClipPitch {
+            clip,
+            cents: 0,
+        }))
         .unwrap();
     assert_eq!(editor.project().snapshot(), plain);
     assert!(editor.undo());
@@ -152,29 +164,29 @@ fn full_long_pitch_round_trips_history_and_reset_without_admitting_processed_sha
 fn long_pitch_refuses_a_partial_asset_even_when_the_clip_region_is_complete() {
     let mut editor = Editor::new(Project::new(48_000).unwrap(), 8).unwrap();
     let Created::Imported { clip, .. } = editor
-        .execute(Command::ImportAudioTrack {
+        .execute(Command::from(crate::ClipCommand::ImportAudioTrack {
             name: "long".into(),
             path: "long.wav".into(),
             sample_rate: 48_000,
             frames: 20_000_000,
-        })
+        }))
         .unwrap()
     else {
         panic!("audio fixture")
     };
     editor
-        .execute(Command::SetClipFades {
+        .execute(Command::from(crate::ClipCommand::SetClipFades {
             clip,
             fade_in: 0,
             fade_out: 0,
-        })
+        }))
         .unwrap();
     editor
-        .execute(Command::TrimClipEdge {
+        .execute(Command::from(crate::ClipCommand::TrimClipEdge {
             clip,
             edge: crate::TrimEdge::Right,
             frame: 19_000_000,
-        })
+        }))
         .unwrap();
     let trimmed = editor.project().clip(clip).unwrap();
     assert_eq!(
@@ -188,7 +200,10 @@ fn long_pitch_refuses_a_partial_asset_even_when_the_clip_region_is_complete() {
     let before = editor.project().snapshot();
     assert!(
         editor
-            .execute(Command::SetAudioClipPitch { clip, cents: 700 })
+            .execute(Command::from(crate::ClipCommand::SetAudioClipPitch {
+                clip,
+                cents: 700
+            }))
             .is_err()
     );
     assert_eq!(editor.project().snapshot(), before);
@@ -198,18 +213,18 @@ fn long_pitch_refuses_a_partial_asset_even_when_the_clip_region_is_complete() {
 fn long_repitch_refuses_a_partial_source() {
     let mut editor = Editor::new(Project::new(48_000).unwrap(), 8).unwrap();
     let Created::Imported { track, asset, .. } = editor
-        .execute(Command::ImportAudioTrack {
+        .execute(Command::from(crate::ClipCommand::ImportAudioTrack {
             name: "long".into(),
             path: "long.wav".into(),
             sample_rate: 48_000,
             frames: 20_000_000,
-        })
+        }))
         .unwrap()
     else {
         panic!("audio fixture")
     };
     let Created::Clip(clip) = editor
-        .execute(Command::PlaceClip {
+        .execute(Command::from(crate::ClipCommand::PlaceClip {
             track,
             asset,
             start: 20_000_000,
@@ -217,7 +232,7 @@ fn long_repitch_refuses_a_partial_source() {
             source_offset: 0,
             source_length: 19_000_000,
             looping: false,
-        })
+        }))
         .unwrap()
     else {
         panic!("clip fixture")
@@ -231,10 +246,10 @@ fn long_repitch_refuses_a_partial_source() {
     let before = editor.project().snapshot();
     assert!(
         editor
-            .execute(Command::SetAudioClipWarp {
+            .execute(Command::from(crate::ClipCommand::SetAudioClipWarp {
                 clip,
                 settings: Some(warp)
-            })
+            }))
             .is_err()
     );
     assert_eq!(editor.project().snapshot(), before);

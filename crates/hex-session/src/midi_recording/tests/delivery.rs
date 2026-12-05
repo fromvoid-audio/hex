@@ -204,10 +204,10 @@ fn seven_frame_corrected_note_commits_at_the_heard_arrangement_beat() {
             loop_pass: 0,
         })
         .unwrap();
-    let Command::AddMidiNotes { notes, .. } = finish_take(&project, &binding, take.notes(), end)
+    let command = finish_take(&project, &binding, take.notes(), end)
         .unwrap()
-        .unwrap()
-    else {
+        .unwrap();
+    let Some(hex_project::MidiCommand::AddMidiNotes { notes, .. }) = command.as_midi() else {
         panic!("midi take command")
     };
     // At 120 bpm and 8 kHz the audible frame is 1/8 beat into the clip,
@@ -256,11 +256,11 @@ fn loop_enabled_midi_recording_wraps_across_passes_with_undo_redo_and_save_reope
     let mut editor = Editor::new(project, 8).unwrap();
     // Clip spans beats 2..4 = frames 8_000..16_000 at 120 bpm, 8 kHz.
     editor
-        .execute(Command::SetLoopRegion {
+        .execute(Command::from(hex_project::TrackCommand::SetLoopRegion {
             start: 8_000,
             end: 16_000,
             enabled: true,
-        })
+        }))
         .unwrap();
     let before = editor.project().snapshot();
     let binding = MidiTakeBinding::capture(editor.project(), track, clip).unwrap();
@@ -397,11 +397,11 @@ fn loop_enabled_midi_recording_wraps_across_passes_with_undo_redo_and_save_reope
     // Changing the Arrangement loop region mid-take refuses without mutating the project.
     let mut mutated = Editor::new(editor.project().clone(), 8).unwrap();
     mutated
-        .execute(Command::SetLoopRegion {
+        .execute(Command::from(hex_project::TrackCommand::SetLoopRegion {
             start: 8_000,
             end: 16_000,
             enabled: false,
-        })
+        }))
         .unwrap();
     assert!(finish_take(mutated.project(), &binding, take.notes(), stop_frame).is_err());
 
@@ -432,11 +432,11 @@ fn automatic_overdub_keeps_onsets_after_a_wrap_before_the_selected_clip() {
     let (project, track, clip) = fixture();
     let mut editor = Editor::new(project, 16).unwrap();
     editor
-        .execute(Command::SetLoopRegion {
+        .execute(Command::from(hex_project::TrackCommand::SetLoopRegion {
             start: 4_000,
             end: 16_000,
             enabled: true,
-        })
+        }))
         .unwrap();
     let binding = MidiTakeBinding::capture_track(
         editor.project(),
@@ -545,11 +545,11 @@ fn later_loop_pass_wins_even_when_its_gate_starts_earlier() {
     let (project, track, clip) = fixture();
     let mut editor = Editor::new(project, 8).unwrap();
     editor
-        .execute(Command::SetLoopRegion {
+        .execute(Command::from(hex_project::TrackCommand::SetLoopRegion {
             start: 8000,
             end: 16000,
             enabled: true,
-        })
+        }))
         .unwrap();
     let binding = MidiTakeBinding::capture(editor.project(), track, clip).unwrap();
     let origin = MidiCaptureClock {

@@ -415,9 +415,9 @@ mod tests {
         let mut editor = Editor::new(Project::new(48000).unwrap(), 1).unwrap();
         for _ in 0..256 {
             let Created::Track(_) = editor
-                .execute(Command::AddTrack {
+                .execute(Command::from(hex_project::TrackCommand::AddTrack {
                     name: "capacity".into(),
-                })
+                }))
                 .unwrap()
             else {
                 panic!("track")

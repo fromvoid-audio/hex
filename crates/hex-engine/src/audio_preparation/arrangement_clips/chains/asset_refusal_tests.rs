@@ -7,23 +7,30 @@ fn closed_utility_paths_refuse_asset_metadata_before_constructor_or_migration() 
     for bypassed in [false, true] {
         let mut editor = Editor::new(Project::new(48000).unwrap(), 16).unwrap();
         let Created::Track(track) = editor
-            .execute(Command::InsertTrackWithDevice {
-                name: "audio".into(),
-                before_track: None,
-                slot: hex_project::TrackDeviceSlot::Instrument,
-                state: hex_project::default_instrument_state().expect("fixture instrument state"),
-            })
+            .execute(Command::from(
+                hex_project::TrackCommand::InsertTrackWithDevice {
+                    name: "audio".into(),
+                    before_track: None,
+                    slot: hex_project::TrackDeviceSlot::Instrument,
+                    state: hex_project::default_instrument_state()
+                        .expect("fixture instrument state"),
+                },
+            ))
             .unwrap()
         else {
             panic!("track")
         };
-        editor.execute(Command::RemoveInstrument { track }).unwrap();
+        editor
+            .execute(Command::from(
+                hex_project::DeviceCommand::RemoveInstrument { track },
+            ))
+            .unwrap();
         let Created::Asset(asset) = editor
-            .execute(Command::AddAsset {
+            .execute(Command::from(hex_project::ClipCommand::AddAsset {
                 path: "Original.WAV".into(),
                 sample_rate: 48000,
                 frames: 8,
-            })
+            }))
             .unwrap()
         else {
             panic!("asset")
@@ -37,17 +44,20 @@ fn closed_utility_paths_refuse_asset_metadata_before_constructor_or_migration() 
             }])
             .unwrap();
         let Created::Device(device) = editor
-            .execute(Command::InsertDevice {
+            .execute(Command::from(hex_project::DeviceCommand::InsertDevice {
                 track,
                 before: None,
                 state,
-            })
+            }))
             .unwrap()
         else {
             panic!("device")
         };
         editor
-            .execute(Command::SetDeviceBypass { device, bypassed })
+            .execute(Command::from(hex_project::DeviceCommand::SetDeviceBypass {
+                device,
+                bypassed,
+            }))
             .unwrap();
         assert_eq!(
             crate::audio_preparation::validate_constructor_project(editor.project()),

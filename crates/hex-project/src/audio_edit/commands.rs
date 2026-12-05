@@ -372,16 +372,16 @@ pub fn default_audio_warp(
 
 pub(crate) fn apply(
     project: &mut crate::Project,
-    command: crate::Command,
+    command: crate::ClipCommand,
 ) -> Result<crate::Created, Invalid> {
-    use crate::Command;
+    use crate::ClipCommand;
     let id = match &command {
-        Command::SetAudioClipPitch { clip, .. }
-        | Command::SetAudioClipMusical { clip, .. }
-        | Command::SetAudioClipWarp { clip, .. }
-        | Command::SetAudioClipSampleBpm { clip, .. }
-        | Command::StretchAudioClipEdge { clip, .. }
-        | Command::SetAudioClipSourceGain { clip, .. } => *clip,
+        ClipCommand::SetAudioClipPitch { clip, .. }
+        | ClipCommand::SetAudioClipMusical { clip, .. }
+        | ClipCommand::SetAudioClipWarp { clip, .. }
+        | ClipCommand::SetAudioClipSampleBpm { clip, .. }
+        | ClipCommand::StretchAudioClipEdge { clip, .. }
+        | ClipCommand::SetAudioClipSourceGain { clip, .. } => *clip,
         _ => return Err(Invalid("unsupported audio editing command")),
     };
     let mut clip = project.clip(id).cloned().ok_or(Invalid(
@@ -392,16 +392,16 @@ pub(crate) fn apply(
         .is_some_and(|edit| edit.processing_projection.is_some())
         && matches!(
             command,
-            Command::StretchAudioClipEdge { .. }
-                | Command::SetAudioClipSampleBpm { .. }
-                | Command::SetAudioClipMusical { enabled: false, .. }
+            ClipCommand::StretchAudioClipEdge { .. }
+                | ClipCommand::SetAudioClipSampleBpm { .. }
+                | ClipCommand::SetAudioClipMusical { enabled: false, .. }
         )
     {
         return Err(Invalid(
             "audio timing edits after section reorder require an unsupported processing rebase; undo the reorder first",
         ));
     }
-    if let Command::StretchAudioClipEdge { edge, frame, .. } = command {
+    if let ClipCommand::StretchAudioClipEdge { edge, frame, .. } = command {
         let frames = project
             .asset(clip.asset)
             .ok_or(Invalid("audio media missing"))?
@@ -418,15 +418,18 @@ pub(crate) fn apply(
     if clip.edit.is_none()
         && matches!(
             &command,
-            Command::SetAudioClipPitch { cents: 0, .. }
-                | Command::SetAudioClipMusical { enabled: false, .. }
-                | Command::SetAudioClipWarp { settings: None, .. }
+            ClipCommand::SetAudioClipPitch { cents: 0, .. }
+                | ClipCommand::SetAudioClipMusical { enabled: false, .. }
+                | ClipCommand::SetAudioClipWarp { settings: None, .. }
         )
     {
         return Ok(crate::Created::None);
     }
     if clip.edit.is_none()
-        && matches!(&command, Command::SetAudioClipSourceGain { points, .. } if points.is_empty())
+        && matches!(
+            &command,
+            ClipCommand::SetAudioClipSourceGain { points, .. } if points.is_empty()
+        )
     {
         return Ok(crate::Created::None);
     }
@@ -435,15 +438,15 @@ pub(crate) fn apply(
         .clone()
         .unwrap_or_else(|| Arc::new(AudioClipEdit::capture(&clip)));
     let edit = Arc::make_mut(&mut owned_edit);
-    let reset_pitch = matches!(&command, Command::SetAudioClipPitch { cents: 0, .. });
+    let reset_pitch = matches!(&command, ClipCommand::SetAudioClipPitch { cents: 0, .. });
     match command {
-        Command::SetAudioClipPitch { cents, .. } => {
+        ClipCommand::SetAudioClipPitch { cents, .. } => {
             if !(-4_800..=4_800).contains(&cents) {
                 return Err(Invalid("audio pitch must be within -4800..4800 cents"));
             }
             Arc::make_mut(&mut edit.domain).pitch_cents = cents;
         }
-        Command::SetAudioClipMusical { enabled, .. } => {
+        ClipCommand::SetAudioClipMusical { enabled, .. } => {
             if enabled {
                 edit.anchor(clip.start, project.tempo_map())?;
             } else {
@@ -454,7 +457,7 @@ pub(crate) fn apply(
                 }
             }
         }
-        Command::SetAudioClipWarp { settings, .. } => {
+        ClipCommand::SetAudioClipWarp { settings, .. } => {
             if let Some(settings) = settings {
                 edit.anchor(clip.start, project.tempo_map())?;
                 let domain = Arc::make_mut(&mut edit.domain);
@@ -464,7 +467,7 @@ pub(crate) fn apply(
                 Arc::make_mut(&mut edit.domain).warp_enabled = false;
             }
         }
-        Command::SetAudioClipSampleBpm { tempo, .. } => {
+        ClipCommand::SetAudioClipSampleBpm { tempo, .. } => {
             if !edit.domain.warp_enabled {
                 return Err(Invalid("enable warp before editing sample bpm"));
             }
@@ -496,7 +499,7 @@ pub(crate) fn apply(
             )?;
             Arc::make_mut(&mut edit.domain).sample_bpm = Some(tempo);
         }
-        Command::SetAudioClipSourceGain { points, .. } => {
+        ClipCommand::SetAudioClipSourceGain { points, .. } => {
             Arc::make_mut(&mut edit.domain).source_gain = points
         }
         _ => return Err(Invalid("unsupported audio editing command")),

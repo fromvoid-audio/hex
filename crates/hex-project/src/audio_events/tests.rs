@@ -351,41 +351,43 @@ fn console_source_windows_refuse_inner_edits_without_changing_project_or_history
     use crate::{Command, Created, Editor};
     let mut editor = Editor::new(Project::new(48000).unwrap(), 16).unwrap();
     let Created::Imported { clip, .. } = editor
-        .execute(Command::ImportAudioTrack {
+        .execute(Command::from(crate::ClipCommand::ImportAudioTrack {
             name: "audio".into(),
             path: "original.wav".into(),
             sample_rate: 48000,
             frames: 100,
-        })
+        }))
         .unwrap()
     else {
         panic!("import")
     };
     let before_copy = editor.project().clone();
     let Created::Scene(scene) = editor
-        .execute(Command::AddScene {
+        .execute(Command::from(crate::ClipCommand::AddScene {
             name: "scene".into(),
-        })
+        }))
         .unwrap()
     else {
         panic!("scene")
     };
     let before_cell = editor.project().clone();
     let Created::SessionClip(console) = editor
-        .execute(Command::CopyArrangementAudioClipToSession {
-            source: clip,
-            scene,
-        })
+        .execute(Command::from(
+            crate::ClipCommand::CopyArrangementAudioClipToSession {
+                source: clip,
+                scene,
+            },
+        ))
         .unwrap()
     else {
         panic!("cell")
     };
     let before = editor.project().clone();
     assert_eq!(
-        editor.execute(Command::EditAudioEvents {
+        editor.execute(Command::from(crate::ClipCommand::EditAudioEvents {
             clip: console,
             operation: AudioEventEdit::Delete { start: 10, end: 20 }
-        }),
+        })),
         Err(Invalid(
             "audio event editing is unavailable for console source windows"
         ))
@@ -411,12 +413,12 @@ fn grouped_warp_forks_only_the_selected_retained_audio_source() {
 
     let mut editor = Editor::new(Project::new(48_000).unwrap(), 16).unwrap();
     let Created::Imported { track, asset, clip } = editor
-        .execute(Command::ImportAudioTrack {
+        .execute(Command::from(crate::ClipCommand::ImportAudioTrack {
             name: "warp source".into(),
             path: "warp.wav".into(),
             sample_rate: 48_000,
             frames: 96_000,
-        })
+        }))
         .unwrap()
     else {
         panic!("audio source");
@@ -427,13 +429,13 @@ fn grouped_warp_forks_only_the_selected_retained_audio_source() {
         .unwrap();
     assert!(warp.insert_marker(24_000).unwrap());
     editor
-        .execute(Command::SetAudioClipWarp {
+        .execute(Command::from(crate::ClipCommand::SetAudioClipWarp {
             clip,
             settings: Some(warp.clone()),
-        })
+        }))
         .unwrap();
     let Created::Clip(other) = editor
-        .execute(Command::PlaceClip {
+        .execute(Command::from(crate::ClipCommand::PlaceClip {
             track,
             asset,
             start: 97_000,
@@ -441,20 +443,24 @@ fn grouped_warp_forks_only_the_selected_retained_audio_source() {
             source_offset: 0,
             source_length: 1_000,
             looping: false,
-        })
+        }))
         .unwrap()
     else {
         panic!("adjacent audio");
     };
     let Created::Clip(group) = editor
-        .execute(Command::GroupClips(vec![clip, other]))
+        .execute(Command::from(crate::ClipCommand::GroupClips(vec![
+            clip, other,
+        ])))
         .unwrap()
     else {
         panic!("group");
     };
-    let command = |operation| Command::EditAudioEvents {
-        clip: group,
-        operation,
+    let command = |operation| {
+        Command::from(crate::ClipCommand::EditAudioEvents {
+            clip: group,
+            operation,
+        })
     };
     editor
         .execute(command(AudioEventEdit::Split { at: 48_000 }))
@@ -534,12 +540,12 @@ fn split_marker_move_keeps_both_sources_in_the_live_beat_clock() {
 
     let mut editor = Editor::new(Project::new(48_000).unwrap(), 16).unwrap();
     let Created::Imported { clip, .. } = editor
-        .execute(Command::ImportAudioTrack {
+        .execute(Command::from(crate::ClipCommand::ImportAudioTrack {
             name: "split warp".into(),
             path: "split-warp.wav".into(),
             sample_rate: 48_000,
             frames: 96_000,
-        })
+        }))
         .unwrap()
     else {
         panic!("audio source");
@@ -550,12 +556,13 @@ fn split_marker_move_keeps_both_sources_in_the_live_beat_clock() {
         .unwrap();
     assert!(warp.insert_marker(24_000).unwrap());
     editor
-        .execute(Command::SetAudioClipWarp {
+        .execute(Command::from(crate::ClipCommand::SetAudioClipWarp {
             clip,
             settings: Some(warp.clone()),
-        })
+        }))
         .unwrap();
-    let command = |operation| Command::EditAudioEvents { clip, operation };
+    let command =
+        |operation| Command::from(crate::ClipCommand::EditAudioEvents { clip, operation });
     let root = editor.project().clip(clip).unwrap().audio_event_root();
     let clock = root.domain.clock;
     assert!(matches!(clock, AudioDomainClock::Beats(_)));
@@ -629,10 +636,10 @@ fn split_marker_move_keeps_both_sources_in_the_live_beat_clock() {
     assert!(editor.redo());
     assert_eq!(editor.project(), &after);
     editor
-        .execute(Command::SetTempoPoint {
+        .execute(Command::from(crate::TrackCommand::SetTempoPoint {
             beat: BeatTime::ONE,
             tempo: Tempo::new(180_000_000).unwrap(),
-        })
+        }))
         .unwrap();
     let project = editor.project();
     let actual = project.clip(clip).unwrap().audio_event_root();
@@ -651,21 +658,21 @@ fn moving_an_audio_event_to_its_current_start_preserves_the_clip() {
     use crate::{Command, Created, Editor};
     let mut editor = Editor::new(Project::new(48000).unwrap(), 16).unwrap();
     let Created::Imported { clip, .. } = editor
-        .execute(Command::ImportAudioTrack {
+        .execute(Command::from(crate::ClipCommand::ImportAudioTrack {
             name: "take".into(),
             path: "take.wav".into(),
             sample_rate: 48000,
             frames: 128,
-        })
+        }))
         .unwrap()
     else {
         panic!("import");
     };
     editor
-        .execute(Command::EditAudioEvents {
+        .execute(Command::from(crate::ClipCommand::EditAudioEvents {
             clip,
             operation: AudioEventEdit::Split { at: 48 },
-        })
+        }))
         .unwrap();
     let before = editor.project().clone();
     let original = before.clip(clip).unwrap();
@@ -680,7 +687,10 @@ fn moving_an_audio_event_to_its_current_start_preserves_the_clip() {
             .unwrap();
         assert_eq!(preview, stored, "stationary move removed an event");
         editor
-            .execute(Command::EditAudioEvents { clip, operation })
+            .execute(Command::from(crate::ClipCommand::EditAudioEvents {
+                clip,
+                operation,
+            }))
             .unwrap();
         assert_eq!(editor.project(), &before);
     }
@@ -691,21 +701,21 @@ fn canonical_events_undo_and_outer_splits_keep_the_full_retained_sequence() {
     use crate::{Command, Created, Editor};
     let mut editor = Editor::new(Project::new(48000).unwrap(), 16).unwrap();
     let Created::Imported { clip, .. } = editor
-        .execute(Command::ImportAudioTrack {
+        .execute(Command::from(crate::ClipCommand::ImportAudioTrack {
             name: "test".into(),
             path: "test.wav".into(),
             sample_rate: 48000,
             frames: 100,
-        })
+        }))
         .unwrap()
     else {
         panic!("fixture")
     };
     editor
-        .execute(Command::EditAudioEvents {
+        .execute(Command::from(crate::ClipCommand::EditAudioEvents {
             clip,
             operation: AudioEventEdit::Split { at: 30 },
-        })
+        }))
         .unwrap();
     let events = editor.project().clip(clip).unwrap().audio_events();
     assert_eq!(events.events.len(), 2);
@@ -713,7 +723,10 @@ fn canonical_events_undo_and_outer_splits_keep_the_full_retained_sequence() {
     assert!(editor.project().clip(clip).unwrap().audio_edit().is_none());
     assert!(editor.redo());
     let Created::Clip(right) = editor
-        .execute(Command::SplitClip { clip, frame: 50 })
+        .execute(Command::from(crate::ClipCommand::SplitClip {
+            clip,
+            frame: 50,
+        }))
         .unwrap()
     else {
         panic!("split")
@@ -849,12 +862,12 @@ mod cropped_capacity_regression {
     fn delete_from_cropped_full_sequence_checks_final_capacity_and_undo() {
         let mut editor = Editor::new(Project::new(48000).unwrap(), 8).unwrap();
         let Created::Imported { clip, .. } = editor
-            .execute(Command::ImportAudioTrack {
+            .execute(Command::from(crate::ClipCommand::ImportAudioTrack {
                 name: "capacity".into(),
                 path: "capacity.wav".into(),
                 sample_rate: 48000,
                 frames: 4096,
-            })
+            }))
             .unwrap()
         else {
             panic!("fixture")
@@ -891,7 +904,10 @@ mod cropped_capacity_regression {
         );
         let mut editor = Editor::new(project, 8).unwrap();
         let Created::Clip(right) = editor
-            .execute(Command::SplitClip { clip, frame: 2 })
+            .execute(Command::from(crate::ClipCommand::SplitClip {
+                clip,
+                frame: 2,
+            }))
             .unwrap()
         else {
             panic!("split")
@@ -908,22 +924,22 @@ mod cropped_capacity_regression {
         );
         assert!(
             editor
-                .execute(Command::EditAudioEvents {
+                .execute(Command::from(crate::ClipCommand::EditAudioEvents {
                     clip: right,
                     operation: AudioEventEdit::Split { at: 3 },
-                })
+                }))
                 .is_err(),
             "an increasing edit must still enforce the final limit"
         );
         assert_eq!(*editor.project(), before);
         editor
-            .execute(Command::EditAudioEvents {
+            .execute(Command::from(crate::ClipCommand::EditAudioEvents {
                 clip: right,
                 operation: AudioEventEdit::Delete {
                     start: 2,
                     end: 4096,
                 },
-            })
+            }))
             .unwrap();
         let sequence = editor.project().clip(right).unwrap().audio_events();
         assert_eq!(sequence.events.len(), 1);
@@ -1066,26 +1082,26 @@ mod cropped_capacity_regression {
         // Atomic Undo/Redo through Editor.
         let mut editor = Editor::new(Project::new(48_000).unwrap(), 4).unwrap();
         let Created::Imported { clip, .. } = editor
-            .execute(Command::ImportAudioTrack {
+            .execute(Command::from(crate::ClipCommand::ImportAudioTrack {
                 name: "range-mute".into(),
                 path: "range-mute.wav".into(),
                 sample_rate: 48_000,
                 frames: 100,
-            })
+            }))
             .unwrap()
         else {
             panic!("import");
         };
         let before = editor.project().clone();
         editor
-            .execute(Command::EditAudioEvents {
+            .execute(Command::from(crate::ClipCommand::EditAudioEvents {
                 clip,
                 operation: AudioEventEdit::SetRangeActive {
                     start: 25,
                     end: 75,
                     active: false,
                 },
-            })
+            }))
             .unwrap();
         assert_eq!(
             spans(&editor.project().clip(clip).unwrap().audio_events()),

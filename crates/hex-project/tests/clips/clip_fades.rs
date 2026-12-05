@@ -27,27 +27,27 @@ fn envelope_gain(part: &Clip, frame: u64) -> f32 {
 fn editor_with_clip(duration: u64) -> (Editor, ClipId) {
     let mut editor = Editor::new(Project::new(48_000).expect("project"), 16).expect("editor");
     let track = match editor
-        .execute(Command::AddTrack {
+        .execute(Command::from(hex_project::TrackCommand::AddTrack {
             name: "audio".into(),
-        })
+        }))
         .expect("track")
     {
         Created::Track(id) => id,
         other => panic!("unexpected result: {other:?}"),
     };
     let asset = match editor
-        .execute(Command::AddAsset {
+        .execute(Command::from(hex_project::ClipCommand::AddAsset {
             path: PathBuf::from("audio.wav"),
             sample_rate: 48_000,
             frames: duration,
-        })
+        }))
         .expect("asset")
     {
         Created::Asset(id) => id,
         other => panic!("unexpected result: {other:?}"),
     };
     let clip = match editor
-        .execute(Command::PlaceClip {
+        .execute(Command::from(hex_project::ClipCommand::PlaceClip {
             track,
             asset,
             start: 0,
@@ -55,7 +55,7 @@ fn editor_with_clip(duration: u64) -> (Editor, ClipId) {
             source_offset: 0,
             source_length: duration,
             looping: false,
-        })
+        }))
         .expect("clip")
     {
         Created::Clip(id) => id,
@@ -133,11 +133,11 @@ fn malformed_domains_and_fade_commands_are_atomic_and_undoable() {
     let can_undo = editor.can_undo();
     assert!(
         editor
-            .execute(Command::SetClipFades {
+            .execute(Command::from(hex_project::ClipCommand::SetClipFades {
                 clip,
                 fade_in: 9,
                 fade_out: 0,
-            })
+            }))
             .is_err()
     );
     assert_eq!(editor.project(), &before);
@@ -145,11 +145,11 @@ fn malformed_domains_and_fade_commands_are_atomic_and_undoable() {
     assert_eq!(editor.can_undo(), can_undo);
 
     editor
-        .execute(Command::SetClipFades {
+        .execute(Command::from(hex_project::ClipCommand::SetClipFades {
             clip,
             fade_in: 7,
             fade_out: 6,
-        })
+        }))
         .expect("set fades");
     assert_eq!(
         editor.project().clip(clip).unwrap().fade(),
@@ -165,14 +165,17 @@ fn malformed_domains_and_fade_commands_are_atomic_and_undoable() {
 fn duplicate_and_move_preserve_domain_while_trim_reanchors_and_clamps() {
     let (mut editor, clip) = editor_with_clip(8);
     editor
-        .execute(Command::SetClipFades {
+        .execute(Command::from(hex_project::ClipCommand::SetClipFades {
             clip,
             fade_in: 6,
             fade_out: 5,
-        })
+        }))
         .unwrap();
     let original_fade = editor.project().clip(clip).unwrap().fade();
-    let duplicate = match editor.execute(Command::DuplicateClip(clip)).unwrap() {
+    let duplicate = match editor
+        .execute(Command::from(hex_project::ClipCommand::DuplicateClip(clip)))
+        .unwrap()
+    {
         Created::Clip(id) => id,
         other => panic!("unexpected result: {other:?}"),
     };
@@ -182,11 +185,11 @@ fn duplicate_and_move_preserve_domain_while_trim_reanchors_and_clamps() {
     );
     let track = editor.project().tracks()[0].id();
     editor
-        .execute(Command::MoveClip {
+        .execute(Command::from(hex_project::ClipCommand::MoveClip {
             clip: duplicate,
             track,
             start: 20,
-        })
+        }))
         .unwrap();
     assert_eq!(
         editor.project().clip(duplicate).unwrap().fade(),
@@ -194,13 +197,13 @@ fn duplicate_and_move_preserve_domain_while_trim_reanchors_and_clamps() {
     );
 
     editor
-        .execute(Command::TrimClip {
+        .execute(Command::from(hex_project::ClipCommand::TrimClip {
             clip,
             start: 0,
             duration: 4,
             source_offset: 0,
             source_length: 4,
-        })
+        }))
         .unwrap();
     assert_eq!(
         editor.project().clip(clip).unwrap().fade(),
@@ -212,22 +215,25 @@ fn duplicate_and_move_preserve_domain_while_trim_reanchors_and_clamps() {
 fn recursive_split_preserves_every_sample_of_original_envelope() {
     let (mut editor, clip) = editor_with_clip(11);
     editor
-        .execute(Command::SetClipFades {
+        .execute(Command::from(hex_project::ClipCommand::SetClipFades {
             clip,
             fade_in: 7,
             fade_out: 6,
-        })
+        }))
         .unwrap();
     let original = editor.project().clip(clip).unwrap().fade();
     editor
-        .execute(Command::SplitClip { clip, frame: 4 })
+        .execute(Command::from(hex_project::ClipCommand::SplitClip {
+            clip,
+            frame: 4,
+        }))
         .unwrap();
     let right = editor.project().tracks()[0].clips()[1].id();
     editor
-        .execute(Command::SplitClip {
+        .execute(Command::from(hex_project::ClipCommand::SplitClip {
             clip: right,
             frame: 8,
-        })
+        }))
         .unwrap();
     let segments = editor.project().tracks()[0].clips();
     assert_eq!(segments.len(), 3);
@@ -287,7 +293,9 @@ fn shaped_fades_have_independent_silent_endpoints_curves_and_split_continuity() 
     assert!(fade.with_shape(0, 0, 1001, 0).is_err());
     let (mut editor, clip) = editor_with_clip(101);
     editor
-        .execute(Command::SetClipFadeEnvelope { clip, fade })
+        .execute(Command::from(
+            hex_project::ClipCommand::SetClipFadeEnvelope { clip, fade },
+        ))
         .unwrap();
     assert!(editor.undo());
     assert!(editor.project().clip(clip).unwrap().fade().is_neutral());
@@ -295,15 +303,20 @@ fn shaped_fades_have_independent_silent_endpoints_curves_and_split_continuity() 
     let before = editor.project().clone();
     assert!(
         editor
-            .execute(Command::SetClipFadeEnvelope {
-                clip,
-                fade: fade.with_offset(1, 100).unwrap()
-            })
+            .execute(Command::from(
+                hex_project::ClipCommand::SetClipFadeEnvelope {
+                    clip,
+                    fade: fade.with_offset(1, 100).unwrap()
+                }
+            ))
             .is_err()
     );
     assert_eq!(editor.project(), &before);
     editor
-        .execute(Command::SplitClip { clip, frame: 35 })
+        .execute(Command::from(hex_project::ClipCommand::SplitClip {
+            clip,
+            frame: 35,
+        }))
         .unwrap();
     let parts = editor.project().tracks()[0].clips();
     assert_eq!(
@@ -429,7 +442,9 @@ fn two_axis_command_history_split_and_reanchor_retain_shape() {
         .unwrap();
     let before = editor.project().clone();
     editor
-        .execute(Command::SetClipFadeEnvelope { clip, fade })
+        .execute(Command::from(
+            hex_project::ClipCommand::SetClipFadeEnvelope { clip, fade },
+        ))
         .unwrap();
     let after = editor.project().clone();
     assert!(editor.undo());
@@ -437,7 +452,10 @@ fn two_axis_command_history_split_and_reanchor_retain_shape() {
     assert!(editor.redo());
     assert_eq!(editor.project(), &after);
     editor
-        .execute(Command::SplitClip { clip, frame: 35 })
+        .execute(Command::from(hex_project::ClipCommand::SplitClip {
+            clip,
+            frame: 35,
+        }))
         .unwrap();
     let parts = editor.project().tracks()[0].clips();
     // Both split halves anchor their retained fade strictly to their own corners.

@@ -16,20 +16,24 @@ fn fixture() -> (
     let service = Service::new(48_000, 32, 8_000_000).unwrap();
     next(&service);
     service
-        .submit(Request::Edit(Command::AddTrack {
-            name: "notes".into(),
-        }))
+        .submit(Request::Edit(Command::from(
+            hex_project::TrackCommand::AddTrack {
+                name: "notes".into(),
+            },
+        )))
         .unwrap();
     let added = next(&service);
     let Created::Track(track) = added.created.unwrap() else {
         panic!("track")
     };
     service
-        .submit(Request::Edit(Command::PlaceMidiClip {
-            track,
-            start: hex_project::BeatTime::ZERO,
-            length: hex_project::BeatTime::from_quarters(4).unwrap(),
-        }))
+        .submit(Request::Edit(Command::from(
+            hex_project::MidiCommand::PlaceMidiClip {
+                track,
+                start: hex_project::BeatTime::ZERO,
+                length: hex_project::BeatTime::from_quarters(4).unwrap(),
+            },
+        )))
         .unwrap();
     let added = next(&service);
     let Created::Clip(clip) = added.created.unwrap() else {
@@ -135,9 +139,11 @@ fn console_clip_column_stale_generation_or_revision_is_rejected_without_births()
 fn console_clip_column_queued_after_an_edit_uses_captured_revision_and_keeps_that_edit() {
     let (service, track, clip, before) = fixture();
     service
-        .submit(Request::Edit(Command::AddScene {
-            name: "intervening".into(),
-        }))
+        .submit(Request::Edit(Command::from(
+            hex_project::ClipCommand::AddScene {
+                name: "intervening".into(),
+            },
+        )))
         .unwrap();
     service
         .submit(request(before.revision, clip, Some(track)))

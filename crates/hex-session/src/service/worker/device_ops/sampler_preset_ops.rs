@@ -180,13 +180,15 @@ pub(super) fn handle(ctx: &mut WorkerDispatch<'_>, request: Request) -> ControlF
                     .track(track)
                     .ok_or(SessionError::Invalid("sampler track no longer exists"))?;
                 let command = target.instrument().map_or(
-                    Command::InsertInstrument {
+                    Command::from(hex_project::DeviceCommand::InsertInstrument {
                         track,
                         state: state.clone(),
-                    },
-                    |device| Command::ReplaceDeviceState {
-                        device: device.id(),
-                        state,
+                    }),
+                    |device| {
+                        Command::from(hex_project::DeviceCommand::ReplaceDeviceState {
+                            device: device.id(),
+                            state,
+                        })
                     },
                 );
                 if ctx.worker.io.events.resident_publication_enabled()
@@ -655,7 +657,6 @@ pub(super) fn handle(ctx: &mut WorkerDispatch<'_>, request: Request) -> ControlF
 #[cfg(test)]
 mod tests {
     use super::super::device_track_command;
-    use super::*;
 
     #[test]
     fn device_track_command_selects_gain_variant_when_gain_provided() {
@@ -678,8 +679,8 @@ mod tests {
             Some(0.5),
         );
         assert!(matches!(
-            cmd,
-            Command::InsertDefaultTrackWithDeviceAndGain { .. }
+            (cmd).as_track(),
+            Some(hex_project::TrackCommand::InsertDefaultTrackWithDeviceAndGain { .. })
         ));
     }
 }

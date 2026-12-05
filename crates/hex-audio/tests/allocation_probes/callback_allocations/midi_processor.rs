@@ -46,9 +46,9 @@ fn subtractive_state() -> hex_lattice_contract::NativeDeviceState {
 fn build_project() -> (Editor, hex_project::TrackId, hex_project::ClipId) {
     let mut editor = Editor::new(Project::new(RATE).unwrap(), 16).unwrap();
     let Created::Track(track) = editor
-        .execute(Command::AddMidiTrack {
+        .execute(Command::from(hex_project::MidiCommand::AddMidiTrack {
             name: "midi-proc-probe".into(),
-        })
+        }))
         .unwrap()
     else {
         panic!("expected track");
@@ -60,80 +60,88 @@ fn build_project() -> (Editor, hex_project::TrackId, hex_project::ClipId) {
         .instrument()
         .is_some()
     {
-        editor.execute(Command::RemoveInstrument { track }).unwrap();
+        editor
+            .execute(Command::from(
+                hex_project::DeviceCommand::RemoveInstrument { track },
+            ))
+            .unwrap();
     }
     editor
-        .execute(Command::InsertInstrument {
-            track,
-            state: subtractive_state(),
-        })
+        .execute(Command::from(
+            hex_project::DeviceCommand::InsertInstrument {
+                track,
+                state: subtractive_state(),
+            },
+        ))
         .unwrap();
     let Created::Clip(arr_clip) = editor
-        .execute(Command::PlaceMidiClip {
+        .execute(Command::from(hex_project::MidiCommand::PlaceMidiClip {
             track,
             start: BeatTime::ZERO,
             length: beat(2),
-        })
+        }))
         .unwrap()
     else {
         panic!("expected arrangement clip");
     };
     // Overlapping same-pitch C4 notes.
     editor
-        .execute(Command::AddMidiNote {
+        .execute(Command::from(hex_project::MidiCommand::AddMidiNote {
             clip: arr_clip,
             start: BeatTime::ZERO,
             duration: beat_frac(1, 32),
             pitch: 60,
             channel: 0,
             velocity: 110,
-        })
+        }))
         .unwrap();
     editor
-        .execute(Command::AddMidiNote {
+        .execute(Command::from(hex_project::MidiCommand::AddMidiNote {
             clip: arr_clip,
             start: beat_frac(1, 64),
             duration: beat_frac(1, 32),
             pitch: 60,
             channel: 0,
             velocity: 90,
-        })
+        }))
         .unwrap();
     editor
-        .execute(Command::SetLoopRegion {
+        .execute(Command::from(hex_project::TrackCommand::SetLoopRegion {
             start: 0,
             end: 1_500,
             enabled: true,
-        })
+        }))
         .unwrap();
     let Created::Scene(scene) = editor
-        .execute(Command::AddScene {
+        .execute(Command::from(hex_project::ClipCommand::AddScene {
             name: "scene 1".into(),
-        })
+        }))
         .unwrap()
     else {
         panic!("expected scene");
     };
     let Created::SessionClip(session_clip) = editor
-        .execute(Command::CreateSessionMidiClip {
-            track,
-            scene,
-            name: "session-midi".into(),
-            source_length: beat_frac(1, 16),
-        })
+        .execute(Command::from(
+            hex_project::ClipCommand::CreateSessionMidiClip {
+                track,
+                scene,
+                name: "session-midi".into(),
+                source_length: beat_frac(1, 16),
+            },
+        ))
         .unwrap()
     else {
         panic!("expected session clip");
     };
     editor
-        .execute(Command::AddMidiNote {
+        .execute(Command::from(hex_project::MidiCommand::AddMidiNote {
             clip: session_clip,
             start: BeatTime::ZERO,
             duration: beat_frac(1, 32),
             pitch: 64,
             channel: 0,
             velocity: 100,
-        })
+        }))
         .unwrap();
     (editor, track, session_clip)
 }
@@ -238,10 +246,12 @@ fn canonical_pitch_midi_processor_transposition_and_bypass_handoff_allocate_noth
     .encode()
     .unwrap();
     let Created::Device(pitch_id) = editor
-        .execute(Command::InsertMidiProcessor {
-            track,
-            state: pitch_7,
-        })
+        .execute(Command::from(
+            hex_project::DeviceCommand::InsertMidiProcessor {
+                track,
+                state: pitch_7,
+            },
+        ))
         .unwrap()
     else {
         panic!("expected midi processor id");
@@ -260,10 +270,12 @@ fn canonical_pitch_midi_processor_transposition_and_bypass_handoff_allocate_noth
     .encode()
     .unwrap();
     editor
-        .execute(Command::ReplaceDeviceState {
-            device: pitch_id,
-            state: pitch_12,
-        })
+        .execute(Command::from(
+            hex_project::DeviceCommand::ReplaceDeviceState {
+                device: pitch_id,
+                state: pitch_12,
+            },
+        ))
         .unwrap();
     let rev_12 = Arc::new(
         PreparedRevision::prepare(editor.project(), &BTreeMap::new(), Arc::clone(&table), None)
@@ -271,10 +283,10 @@ fn canonical_pitch_midi_processor_transposition_and_bypass_handoff_allocate_noth
     );
 
     editor
-        .execute(Command::SetDeviceBypass {
+        .execute(Command::from(hex_project::DeviceCommand::SetDeviceBypass {
             device: pitch_id,
             bypassed: true,
-        })
+        }))
         .unwrap();
     let rev_bypassed = Arc::new(
         PreparedRevision::prepare(editor.project(), &BTreeMap::new(), Arc::clone(&table), None)
@@ -323,10 +335,12 @@ fn canonical_chord_midi_processor_fanout_voicing_edit_and_bypass_allocate_nothin
     .encode()
     .unwrap();
     let Created::Device(chord_id) = editor
-        .execute(Command::InsertMidiProcessor {
-            track,
-            state: major,
-        })
+        .execute(Command::from(
+            hex_project::DeviceCommand::InsertMidiProcessor {
+                track,
+                state: major,
+            },
+        ))
         .unwrap()
     else {
         panic!("expected chord processor id");
@@ -345,10 +359,12 @@ fn canonical_chord_midi_processor_fanout_voicing_edit_and_bypass_allocate_nothin
     .encode()
     .unwrap();
     editor
-        .execute(Command::ReplaceDeviceState {
-            device: chord_id,
-            state: minor,
-        })
+        .execute(Command::from(
+            hex_project::DeviceCommand::ReplaceDeviceState {
+                device: chord_id,
+                state: minor,
+            },
+        ))
         .unwrap();
     let rev_minor = Arc::new(
         PreparedRevision::prepare(editor.project(), &BTreeMap::new(), Arc::clone(&table), None)
@@ -356,10 +372,10 @@ fn canonical_chord_midi_processor_fanout_voicing_edit_and_bypass_allocate_nothin
     );
 
     editor
-        .execute(Command::SetDeviceBypass {
+        .execute(Command::from(hex_project::DeviceCommand::SetDeviceBypass {
             device: chord_id,
             bypassed: true,
-        })
+        }))
         .unwrap();
     let rev_bypassed = Arc::new(
         PreparedRevision::prepare(editor.project(), &BTreeMap::new(), Arc::clone(&table), None)
@@ -409,10 +425,12 @@ fn canonical_velocity_midi_processor_mapping_live_edit_and_bypass_allocate_nothi
     .encode()
     .unwrap();
     let Created::Device(vel_id) = editor
-        .execute(Command::InsertMidiProcessor {
-            track,
-            state: fixed,
-        })
+        .execute(Command::from(
+            hex_project::DeviceCommand::InsertMidiProcessor {
+                track,
+                state: fixed,
+            },
+        ))
         .unwrap()
     else {
         panic!("expected velocity processor id");
@@ -433,10 +451,12 @@ fn canonical_velocity_midi_processor_mapping_live_edit_and_bypass_allocate_nothi
     .encode()
     .unwrap();
     editor
-        .execute(Command::ReplaceDeviceState {
-            device: vel_id,
-            state: gated,
-        })
+        .execute(Command::from(
+            hex_project::DeviceCommand::ReplaceDeviceState {
+                device: vel_id,
+                state: gated,
+            },
+        ))
         .unwrap();
     let rev_gated = Arc::new(
         PreparedRevision::prepare(editor.project(), &BTreeMap::new(), Arc::clone(&table), None)
@@ -444,10 +464,10 @@ fn canonical_velocity_midi_processor_mapping_live_edit_and_bypass_allocate_nothi
     );
 
     editor
-        .execute(Command::SetDeviceBypass {
+        .execute(Command::from(hex_project::DeviceCommand::SetDeviceBypass {
             device: vel_id,
             bypassed: true,
-        })
+        }))
         .unwrap();
     let rev_bypassed = Arc::new(
         PreparedRevision::prepare(editor.project(), &BTreeMap::new(), Arc::clone(&table), None)
@@ -495,10 +515,12 @@ fn canonical_scale_midi_processor_mapping_live_edit_and_bypass_allocate_nothing_
     .encode()
     .unwrap();
     let Created::Device(scale_id) = editor
-        .execute(Command::InsertMidiProcessor {
-            track,
-            state: major,
-        })
+        .execute(Command::from(
+            hex_project::DeviceCommand::InsertMidiProcessor {
+                track,
+                state: major,
+            },
+        ))
         .unwrap()
     else {
         panic!("expected scale processor id");
@@ -518,10 +540,12 @@ fn canonical_scale_midi_processor_mapping_live_edit_and_bypass_allocate_nothing_
     .encode()
     .unwrap();
     editor
-        .execute(Command::ReplaceDeviceState {
-            device: scale_id,
-            state: minor,
-        })
+        .execute(Command::from(
+            hex_project::DeviceCommand::ReplaceDeviceState {
+                device: scale_id,
+                state: minor,
+            },
+        ))
         .unwrap();
     let rev_b = Arc::new(
         PreparedRevision::prepare(editor.project(), &BTreeMap::new(), Arc::clone(&table), None)
@@ -529,10 +553,10 @@ fn canonical_scale_midi_processor_mapping_live_edit_and_bypass_allocate_nothing_
     );
 
     editor
-        .execute(Command::SetDeviceBypass {
+        .execute(Command::from(hex_project::DeviceCommand::SetDeviceBypass {
             device: scale_id,
             bypassed: true,
-        })
+        }))
         .unwrap();
     let rev_bypassed = Arc::new(
         PreparedRevision::prepare(editor.project(), &BTreeMap::new(), Arc::clone(&table), None)
@@ -583,10 +607,12 @@ fn canonical_random_midi_processor_seeded_live_edit_and_bypass_allocate_nothing_
     .encode()
     .unwrap();
     let Created::Device(random_id) = editor
-        .execute(Command::InsertMidiProcessor {
-            track,
-            state: seed_a,
-        })
+        .execute(Command::from(
+            hex_project::DeviceCommand::InsertMidiProcessor {
+                track,
+                state: seed_a,
+            },
+        ))
         .unwrap()
     else {
         panic!("expected random processor id");
@@ -609,10 +635,12 @@ fn canonical_random_midi_processor_seeded_live_edit_and_bypass_allocate_nothing_
     .encode()
     .unwrap();
     editor
-        .execute(Command::ReplaceDeviceState {
-            device: random_id,
-            state: seed_b,
-        })
+        .execute(Command::from(
+            hex_project::DeviceCommand::ReplaceDeviceState {
+                device: random_id,
+                state: seed_b,
+            },
+        ))
         .unwrap();
     let rev_b = Arc::new(
         PreparedRevision::prepare(editor.project(), &BTreeMap::new(), Arc::clone(&table), None)
@@ -620,10 +648,10 @@ fn canonical_random_midi_processor_seeded_live_edit_and_bypass_allocate_nothing_
     );
 
     editor
-        .execute(Command::SetDeviceBypass {
+        .execute(Command::from(hex_project::DeviceCommand::SetDeviceBypass {
             device: random_id,
             bypassed: true,
-        })
+        }))
         .unwrap();
     let rev_bypassed = Arc::new(
         PreparedRevision::prepare(editor.project(), &BTreeMap::new(), Arc::clone(&table), None)
@@ -667,9 +695,9 @@ fn bounded_control_change_remapping_and_fm4_consumption_allocate_nothing_on_call
 
     let mut editor = Editor::new(Project::new(RATE).unwrap(), 16).unwrap();
     let Created::Track(track) = editor
-        .execute(Command::AddMidiTrack {
+        .execute(Command::from(hex_project::MidiCommand::AddMidiTrack {
             name: "cc-probe".into(),
-        })
+        }))
         .unwrap()
     else {
         panic!("expected track");
@@ -681,7 +709,11 @@ fn bounded_control_change_remapping_and_fm4_consumption_allocate_nothing_on_call
         .instrument()
         .is_some()
     {
-        editor.execute(Command::RemoveInstrument { track }).unwrap();
+        editor
+            .execute(Command::from(
+                hex_project::DeviceCommand::RemoveInstrument { track },
+            ))
+            .unwrap();
     }
     let base = default_native_device_state_for_class(
         NativeDeviceClass::Instrument,
@@ -696,48 +728,52 @@ fn bounded_control_change_remapping_and_fm4_consumption_allocate_nothing_on_call
     )
     .unwrap();
     editor
-        .execute(Command::InsertInstrument {
-            track,
-            state: with_mod,
-        })
+        .execute(Command::from(
+            hex_project::DeviceCommand::InsertInstrument {
+                track,
+                state: with_mod,
+            },
+        ))
         .unwrap();
     let Created::Clip(clip) = editor
-        .execute(Command::PlaceMidiClip {
+        .execute(Command::from(hex_project::MidiCommand::PlaceMidiClip {
             track,
             start: BeatTime::ZERO,
             length: beat(2),
-        })
+        }))
         .unwrap()
     else {
         panic!("expected clip");
     };
     editor
-        .execute(Command::AddMidiNote {
+        .execute(Command::from(hex_project::MidiCommand::AddMidiNote {
             clip,
             start: BeatTime::ZERO,
             duration: beat_frac(1, 16),
             pitch: 60,
             channel: 0,
             velocity: 110,
-        })
+        }))
         .unwrap();
     editor
-        .execute(Command::SetMidiExpressionLane {
-            clip,
-            kind: MidiLaneKind::ControlChange(20),
-            points: vec![
-                MidiLanePoint {
-                    beat: BeatTime::ZERO,
-                    channel: 0,
-                    value: 127,
-                },
-                MidiLanePoint {
-                    beat: beat_frac(1, 64),
-                    channel: 0,
-                    value: 32,
-                },
-            ],
-        })
+        .execute(Command::from(
+            hex_project::MidiCommand::SetMidiExpressionLane {
+                clip,
+                kind: MidiLaneKind::ControlChange(20),
+                points: vec![
+                    MidiLanePoint {
+                        beat: BeatTime::ZERO,
+                        channel: 0,
+                        value: 127,
+                    },
+                    MidiLanePoint {
+                        beat: beat_frac(1, 64),
+                        channel: 0,
+                        value: 32,
+                    },
+                ],
+            },
+        ))
         .unwrap();
 
     let table = Arc::new(SineTable::new());
@@ -799,10 +835,12 @@ fn canonical_cc_control_midi_processor_live_edit_slew_and_bypass_allocate_nothin
     .encode()
     .unwrap();
     let Created::Device(cc_id) = editor
-        .execute(Command::InsertMidiProcessor {
-            track,
-            state: state_a,
-        })
+        .execute(Command::from(
+            hex_project::DeviceCommand::InsertMidiProcessor {
+                track,
+                state: state_a,
+            },
+        ))
         .unwrap()
     else {
         panic!("expected cc control processor id");
@@ -831,10 +869,12 @@ fn canonical_cc_control_midi_processor_live_edit_slew_and_bypass_allocate_nothin
     .encode()
     .unwrap();
     editor
-        .execute(Command::ReplaceDeviceState {
-            device: cc_id,
-            state: state_b,
-        })
+        .execute(Command::from(
+            hex_project::DeviceCommand::ReplaceDeviceState {
+                device: cc_id,
+                state: state_b,
+            },
+        ))
         .unwrap();
     let rev_b = Arc::new(
         PreparedRevision::prepare(editor.project(), &BTreeMap::new(), Arc::clone(&table), None)
@@ -842,10 +882,10 @@ fn canonical_cc_control_midi_processor_live_edit_slew_and_bypass_allocate_nothin
     );
 
     editor
-        .execute(Command::SetDeviceBypass {
+        .execute(Command::from(hex_project::DeviceCommand::SetDeviceBypass {
             device: cc_id,
             bypassed: true,
-        })
+        }))
         .unwrap();
     let rev_bypassed = Arc::new(
         PreparedRevision::prepare(editor.project(), &BTreeMap::new(), Arc::clone(&table), None)
@@ -892,10 +932,10 @@ fn timed_future_midi_event_queue_and_tempo_change_allocate_nothing_on_callback()
 
     let (mut editor, track, _session_clip) = build_project();
     editor
-        .execute(Command::SetTempoPoint {
+        .execute(Command::from(hex_project::TrackCommand::SetTempoPoint {
             beat: beat_frac(1, 64),
             tempo: Tempo::new(180_000_000).unwrap(),
-        })
+        }))
         .unwrap();
     let table = Arc::new(SineTable::new());
     let rev = Arc::new(
@@ -958,10 +998,12 @@ fn canonical_note_length_midi_processor_sync_live_edit_and_bypass_allocate_nothi
     .encode()
     .unwrap();
     let Created::Device(nl_id) = editor
-        .execute(Command::InsertMidiProcessor {
-            track,
-            state: state_a,
-        })
+        .execute(Command::from(
+            hex_project::DeviceCommand::InsertMidiProcessor {
+                track,
+                state: state_a,
+            },
+        ))
         .unwrap()
     else {
         panic!("expected note length processor id");
@@ -982,10 +1024,12 @@ fn canonical_note_length_midi_processor_sync_live_edit_and_bypass_allocate_nothi
     .encode()
     .unwrap();
     editor
-        .execute(Command::ReplaceDeviceState {
-            device: nl_id,
-            state: state_b,
-        })
+        .execute(Command::from(
+            hex_project::DeviceCommand::ReplaceDeviceState {
+                device: nl_id,
+                state: state_b,
+            },
+        ))
         .unwrap();
     let rev_b = Arc::new(
         PreparedRevision::prepare(editor.project(), &BTreeMap::new(), Arc::clone(&table), None)
@@ -993,10 +1037,10 @@ fn canonical_note_length_midi_processor_sync_live_edit_and_bypass_allocate_nothi
     );
 
     editor
-        .execute(Command::SetDeviceBypass {
+        .execute(Command::from(hex_project::DeviceCommand::SetDeviceBypass {
             device: nl_id,
             bypassed: true,
-        })
+        }))
         .unwrap();
     let rev_bypassed = Arc::new(
         PreparedRevision::prepare(editor.project(), &BTreeMap::new(), Arc::clone(&table), None)
@@ -1049,10 +1093,12 @@ fn canonical_arpeggiator_midi_processor_stepping_live_edit_and_bypass_allocate_n
     .encode()
     .unwrap();
     let Created::Device(arp_id) = editor
-        .execute(Command::InsertMidiProcessor {
-            track,
-            state: state_a,
-        })
+        .execute(Command::from(
+            hex_project::DeviceCommand::InsertMidiProcessor {
+                track,
+                state: state_a,
+            },
+        ))
         .unwrap()
     else {
         panic!("expected arpeggiator processor id");
@@ -1074,10 +1120,12 @@ fn canonical_arpeggiator_midi_processor_stepping_live_edit_and_bypass_allocate_n
     .encode()
     .unwrap();
     editor
-        .execute(Command::ReplaceDeviceState {
-            device: arp_id,
-            state: state_b,
-        })
+        .execute(Command::from(
+            hex_project::DeviceCommand::ReplaceDeviceState {
+                device: arp_id,
+                state: state_b,
+            },
+        ))
         .unwrap();
     let rev_b = Arc::new(
         PreparedRevision::prepare(editor.project(), &BTreeMap::new(), Arc::clone(&table), None)
@@ -1085,10 +1133,10 @@ fn canonical_arpeggiator_midi_processor_stepping_live_edit_and_bypass_allocate_n
     );
 
     editor
-        .execute(Command::SetDeviceBypass {
+        .execute(Command::from(hex_project::DeviceCommand::SetDeviceBypass {
             device: arp_id,
             bypassed: true,
-        })
+        }))
         .unwrap();
     let rev_bypassed = Arc::new(
         PreparedRevision::prepare(editor.project(), &BTreeMap::new(), Arc::clone(&table), None)
@@ -1163,10 +1211,12 @@ fn canonical_two_branch_midi_rack_fanout_live_edit_and_bypass_allocate_nothing_o
         ],
     };
     let Created::Device(rack_id) = editor
-        .execute(Command::InsertMidiProcessor {
-            track,
-            state: spec_a.encode_state().unwrap(),
-        })
+        .execute(Command::from(
+            hex_project::DeviceCommand::InsertMidiProcessor {
+                track,
+                state: spec_a.encode_state().unwrap(),
+            },
+        ))
         .unwrap()
     else {
         panic!("expected midi rack id");
@@ -1181,10 +1231,12 @@ fn canonical_two_branch_midi_rack_fanout_live_edit_and_bypass_allocate_nothing_o
     let mut spec_b = spec_a.clone();
     spec_b.branches[1].bypassed = true;
     editor
-        .execute(Command::ReplaceDeviceState {
-            device: rack_id,
-            state: spec_b.encode_state().unwrap(),
-        })
+        .execute(Command::from(
+            hex_project::DeviceCommand::ReplaceDeviceState {
+                device: rack_id,
+                state: spec_b.encode_state().unwrap(),
+            },
+        ))
         .unwrap();
     let rev_b = Arc::new(
         PreparedRevision::prepare(editor.project(), &BTreeMap::new(), Arc::clone(&table), None)
@@ -1192,10 +1244,10 @@ fn canonical_two_branch_midi_rack_fanout_live_edit_and_bypass_allocate_nothing_o
     );
 
     editor
-        .execute(Command::SetDeviceBypass {
+        .execute(Command::from(hex_project::DeviceCommand::SetDeviceBypass {
             device: rack_id,
             bypassed: true,
-        })
+        }))
         .unwrap();
     let rev_bypassed = Arc::new(
         PreparedRevision::prepare(editor.project(), &BTreeMap::new(), Arc::clone(&table), None)
@@ -1297,10 +1349,12 @@ fn canonical_nested_two_level_midi_rack_fanout_live_edit_and_bypass_allocate_not
         ],
     };
     let Created::Device(rack_id) = editor
-        .execute(Command::InsertMidiProcessor {
-            track,
-            state: make_nested_spec(false).encode_state().unwrap(),
-        })
+        .execute(Command::from(
+            hex_project::DeviceCommand::InsertMidiProcessor {
+                track,
+                state: make_nested_spec(false).encode_state().unwrap(),
+            },
+        ))
         .unwrap()
     else {
         panic!("expected nested midi rack device");
@@ -1312,20 +1366,22 @@ fn canonical_nested_two_level_midi_rack_fanout_live_edit_and_bypass_allocate_not
             .unwrap(),
     );
     editor
-        .execute(Command::ReplaceDeviceState {
-            device: rack_id,
-            state: make_nested_spec(true).encode_state().unwrap(),
-        })
+        .execute(Command::from(
+            hex_project::DeviceCommand::ReplaceDeviceState {
+                device: rack_id,
+                state: make_nested_spec(true).encode_state().unwrap(),
+            },
+        ))
         .unwrap();
     let rev_b = Arc::new(
         PreparedRevision::prepare(editor.project(), &BTreeMap::new(), Arc::clone(&table), None)
             .unwrap(),
     );
     editor
-        .execute(Command::SetDeviceBypass {
+        .execute(Command::from(hex_project::DeviceCommand::SetDeviceBypass {
             device: rack_id,
             bypassed: true,
-        })
+        }))
         .unwrap();
     let rev_bypassed = Arc::new(
         PreparedRevision::prepare(editor.project(), &BTreeMap::new(), Arc::clone(&table), None)

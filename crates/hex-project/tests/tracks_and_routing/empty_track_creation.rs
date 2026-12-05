@@ -19,31 +19,31 @@ fn empty(project: &Project, id: TrackId) {
 fn ordinary_audio_midi_menu_and_import_routes_create_empty_stable_tracks() {
     let mut editor = Editor::new(Project::new(48_000).unwrap(), 16).unwrap();
     for command in [
-        Command::AddTrack {
+        Command::from(hex_project::TrackCommand::AddTrack {
             name: "ordinary".into(),
-        },
-        Command::AddMidiTrack {
+        }),
+        Command::from(hex_project::MidiCommand::AddMidiTrack {
             name: "midi".into(),
-        },
-        Command::InsertTrack {
+        }),
+        Command::from(hex_project::TrackCommand::InsertTrack {
             name: "menu".into(),
             before_track: None,
-        },
-        Command::ImportAudioTrack {
+        }),
+        Command::from(hex_project::ClipCommand::ImportAudioTrack {
             name: "raw import".into(),
             path: "not-read.wav".into(),
             sample_rate: 48_000,
             frames: 480,
-        },
-        Command::ImportPreparedAudioTrack {
+        }),
+        Command::from(hex_project::ClipCommand::ImportPreparedAudioTrack {
             name: "prepared".into(),
             path: "not-read2.wav".into(),
             source_sample_rate: 48_000,
             source_frames: 480,
             playback_frames: 480,
             conversion_version: 0,
-        },
-        Command::ImportPreparedAudioTrackAt {
+        }),
+        Command::from(hex_project::ClipCommand::ImportPreparedAudioTrackAt {
             name: "positioned".into(),
             before_track: None,
             start: 480,
@@ -52,7 +52,7 @@ fn ordinary_audio_midi_menu_and_import_routes_create_empty_stable_tracks() {
             source_frames: 480,
             playback_frames: 480,
             conversion_version: 0,
-        },
+        }),
     ] {
         let id = track(editor.execute(command).unwrap());
         empty(editor.project(), id);
@@ -71,12 +71,14 @@ fn explicit_device_drop_creates_only_chosen_device_and_keeps_existing_tracks() {
     let state = hex_project::default_instrument_state().unwrap();
     let instrument = track(
         editor
-            .execute(Command::InsertTrackWithDevice {
-                name: "chosen instrument".into(),
-                before_track: None,
-                slot: TrackDeviceSlot::Instrument,
-                state: state.clone(),
-            })
+            .execute(Command::from(
+                hex_project::TrackCommand::InsertTrackWithDevice {
+                    name: "chosen instrument".into(),
+                    before_track: None,
+                    slot: TrackDeviceSlot::Instrument,
+                    state: state.clone(),
+                },
+            ))
             .unwrap(),
     );
     let authored = editor.project().track(instrument).unwrap().clone();
@@ -90,12 +92,14 @@ fn explicit_device_drop_creates_only_chosen_device_and_keeps_existing_tracks() {
     .unwrap();
     let fx = track(
         editor
-            .execute(Command::InsertTrackWithDevice {
-                name: "chosen effect".into(),
-                before_track: None,
-                slot: TrackDeviceSlot::Effect,
-                state: effect.clone(),
-            })
+            .execute(Command::from(
+                hex_project::TrackCommand::InsertTrackWithDevice {
+                    name: "chosen effect".into(),
+                    before_track: None,
+                    slot: TrackDeviceSlot::Effect,
+                    state: effect.clone(),
+                },
+            ))
             .unwrap(),
     );
     let t = editor.project().track(fx).unwrap();
@@ -107,9 +111,9 @@ fn explicit_device_drop_creates_only_chosen_device_and_keeps_existing_tracks() {
     assert_eq!(t.devices()[0].state(), &effect);
     let new = track(
         editor
-            .execute(Command::AddTrack {
+            .execute(Command::from(hex_project::TrackCommand::AddTrack {
                 name: "empty neighbor".into(),
-            })
+            }))
             .unwrap(),
     );
     empty(editor.project(), new);
@@ -124,18 +128,20 @@ fn ordinary_creation_allocates_only_track_identity_and_later_instrument_is_expli
     let mut e = Editor::new(Project::new(48_000).unwrap(), 8).unwrap();
     let next = e.project().snapshot().next_id;
     let id = track(
-        e.execute(Command::AddMidiTrack {
+        e.execute(Command::from(hex_project::MidiCommand::AddMidiTrack {
             name: "empty keys".into(),
-        })
+        }))
         .unwrap(),
     );
     empty(e.project(), id);
     assert_eq!(e.project().snapshot().next_id, next + 1);
     let Created::Device(device) = e
-        .execute(Command::InsertInstrument {
-            track: id,
-            state: hex_project::default_instrument_state().unwrap(),
-        })
+        .execute(Command::from(
+            hex_project::DeviceCommand::InsertInstrument {
+                track: id,
+                state: hex_project::default_instrument_state().unwrap(),
+            },
+        ))
         .unwrap()
     else {
         panic!("explicit instrument")
@@ -160,16 +166,18 @@ fn midi_clip_transfer_to_new_track_keeps_destination_empty_and_source_devices_ow
         let mut editor = Editor::new(Project::new(48_000).unwrap(), 16).unwrap();
         let source = track(
             editor
-                .execute(Command::InsertTrackWithDevice {
-                    name: "authored source".into(),
-                    before_track: None,
-                    slot: TrackDeviceSlot::Instrument,
-                    state: hex_project::default_instrument_state().unwrap(),
-                })
+                .execute(Command::from(
+                    hex_project::TrackCommand::InsertTrackWithDevice {
+                        name: "authored source".into(),
+                        before_track: None,
+                        slot: TrackDeviceSlot::Instrument,
+                        state: hex_project::default_instrument_state().unwrap(),
+                    },
+                ))
                 .unwrap(),
         );
         editor
-            .execute(Command::InsertDevice {
+            .execute(Command::from(hex_project::DeviceCommand::InsertDevice {
                 track: source,
                 before: None,
                 state: hex_lattice_contract::NativeDeviceState::new(
@@ -178,27 +186,27 @@ fn midi_clip_transfer_to_new_track_keeps_destination_empty_and_source_devices_ow
                     Vec::new(),
                 )
                 .unwrap(),
-            })
+            }))
             .unwrap();
         let Created::Clip(clip) = editor
-            .execute(Command::PlaceMidiClip {
+            .execute(Command::from(hex_project::MidiCommand::PlaceMidiClip {
                 track: source,
                 start: BeatTime::ZERO,
                 length: BeatTime::ONE,
-            })
+            }))
             .unwrap()
         else {
             panic!("clip")
         };
         let Created::Note(note) = editor
-            .execute(Command::AddMidiNote {
+            .execute(Command::from(hex_project::MidiCommand::AddMidiNote {
                 clip,
                 start: BeatTime::ZERO,
                 duration: BeatTime::ONE,
                 pitch: 64,
                 channel: 2,
                 velocity: 91,
-            })
+            }))
             .unwrap()
         else {
             panic!("note")
@@ -207,21 +215,21 @@ fn midi_clip_transfer_to_new_track_keeps_destination_empty_and_source_devices_ow
         let start = BeatTime::from_quarters(2).unwrap();
         let command = |gain| {
             if copy {
-                Command::CopyMidiClipToNewTrack {
+                Command::from(hex_project::MidiCommand::CopyMidiClipToNewTrack {
                     initial_gain: Some(gain),
                     clip,
                     name: "copied clip".into(),
                     before_track: None,
                     start,
-                }
+                })
             } else {
-                Command::MoveMidiClipToNewTrack {
+                Command::from(hex_project::MidiCommand::MoveMidiClipToNewTrack {
                     initial_gain: Some(gain),
                     clip,
                     name: "moved clip".into(),
                     before_track: None,
                     start,
-                }
+                })
             }
         };
         for invalid in [f32::NAN, f32::INFINITY, -0.1, 2.1] {

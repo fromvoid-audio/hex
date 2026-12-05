@@ -184,17 +184,19 @@ mod tests {
                 .is_err()
         );
         let Created::Track(track) = editor
-            .execute(Command::AddTrack { name: "a".into() })
+            .execute(Command::from(crate::TrackCommand::AddTrack {
+                name: "a".into(),
+            }))
             .unwrap()
         else {
             panic!("track")
         };
         assert!(
             editor
-                .execute(Command::SetSidechain {
+                .execute(Command::from(crate::RoutingCommand::SetSidechain {
                     device: DeviceId(999),
                     source: Some(track),
-                })
+                }))
                 .is_err()
         );
     }
@@ -203,17 +205,17 @@ mod tests {
     fn replacing_sidechained_compressor_with_other_effect_prunes_sidechain_and_undoes() {
         let mut editor = Editor::new(Project::new(48_000).unwrap(), 16).unwrap();
         let Created::Track(source) = editor
-            .execute(Command::AddTrack {
+            .execute(Command::from(crate::TrackCommand::AddTrack {
                 name: "kick".into(),
-            })
+            }))
             .unwrap()
         else {
             panic!("source track")
         };
         let Created::Track(dest) = editor
-            .execute(Command::AddTrack {
+            .execute(Command::from(crate::TrackCommand::AddTrack {
                 name: "bass".into(),
-            })
+            }))
             .unwrap()
         else {
             panic!("dest track")
@@ -225,20 +227,20 @@ mod tests {
         )
         .unwrap();
         let Created::Device(device) = editor
-            .execute(Command::InsertDevice {
+            .execute(Command::from(crate::DeviceCommand::InsertDevice {
                 track: dest,
                 before: None,
                 state: comp_state.clone(),
-            })
+            }))
             .unwrap()
         else {
             panic!("compressor")
         };
         editor
-            .execute(Command::SetSidechain {
+            .execute(Command::from(crate::RoutingCommand::SetSidechain {
                 device,
                 source: Some(source),
-            })
+            }))
             .unwrap();
         assert_eq!(
             editor.project().sidechains(),
@@ -252,10 +254,10 @@ mod tests {
         )
         .unwrap();
         editor
-            .execute(Command::ReplaceDeviceState {
+            .execute(Command::from(crate::DeviceCommand::ReplaceDeviceState {
                 device,
                 state: utility_state.clone(),
-            })
+            }))
             .unwrap();
         assert!(
             editor.project().sidechains().is_empty(),
@@ -289,17 +291,17 @@ mod tests {
     fn vst3_effect_supports_sidechain_routing_with_cycle_detection_and_undo() {
         let mut editor = Editor::new(Project::new(48_000).unwrap(), 16).unwrap();
         let Created::Track(source) = editor
-            .execute(Command::AddTrack {
+            .execute(Command::from(crate::TrackCommand::AddTrack {
                 name: "kick".into(),
-            })
+            }))
             .unwrap()
         else {
             panic!("source track")
         };
         let Created::Track(dest) = editor
-            .execute(Command::AddTrack {
+            .execute(Command::from(crate::TrackCommand::AddTrack {
                 name: "synth".into(),
-            })
+            }))
             .unwrap()
         else {
             panic!("dest track")
@@ -311,20 +313,20 @@ mod tests {
         )
         .unwrap();
         let Created::Device(device) = editor
-            .execute(Command::InsertDevice {
+            .execute(Command::from(crate::DeviceCommand::InsertDevice {
                 track: dest,
                 before: None,
                 state: vst3_state,
-            })
+            }))
             .unwrap()
         else {
             panic!("vst3 device")
         };
         editor
-            .execute(Command::SetSidechain {
+            .execute(Command::from(crate::RoutingCommand::SetSidechain {
                 device,
                 source: Some(source),
-            })
+            }))
             .unwrap();
         assert_eq!(
             editor.project().sidechains(),
@@ -340,10 +342,10 @@ mod tests {
         // Self-sidechain cycle must still refuse.
         assert!(
             editor
-                .execute(Command::SetSidechain {
+                .execute(Command::from(crate::RoutingCommand::SetSidechain {
                     device,
                     source: Some(dest),
-                })
+                }))
                 .is_err()
         );
         assert!(editor.undo());

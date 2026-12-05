@@ -5,27 +5,27 @@ use hex_lattice_contract::{DeviceAssetKey, DeviceAssetReference, DeviceAssetSlot
 fn fixture(kind: usize) -> (Editor, DeviceChainOwner, Vec<DeviceId>, AssetId) {
     let mut editor = Editor::new(Project::new(48_000).unwrap(), 16).unwrap();
     let Created::Track(track) = editor
-        .execute(Command::AddMidiTrack {
+        .execute(Command::from(crate::MidiCommand::AddMidiTrack {
             name: "local".into(),
-        })
+        }))
         .unwrap()
     else {
         panic!("track")
     };
     let Created::ReturnTrack(bus) = editor
-        .execute(Command::AddReturnTrack {
+        .execute(Command::from(crate::TrackCommand::AddReturnTrack {
             name: "return".into(),
-        })
+        }))
         .unwrap()
     else {
         panic!("return")
     };
     let Created::Asset(asset) = editor
-        .execute(Command::AddAsset {
+        .execute(Command::from(crate::ClipCommand::AddAsset {
             path: "nested.wav".into(),
             sample_rate: 48_000,
             frames: 16,
-        })
+        }))
         .unwrap()
     else {
         panic!("asset")
@@ -39,20 +39,22 @@ fn fixture(kind: usize) -> (Editor, DeviceChainOwner, Vec<DeviceId>, AssetId) {
     for _ in 0..4 {
         let state = crate::default_instrument_state().unwrap();
         let command = match owner {
-            DeviceChainOwner::Main => Command::InsertMainDevice {
+            DeviceChainOwner::Main => Command::from(crate::DeviceCommand::InsertMainDevice {
                 before: None,
                 state,
-            },
-            DeviceChainOwner::Return(return_track) => Command::InsertReturnDevice {
-                return_track,
-                before: None,
-                state,
-            },
-            DeviceChainOwner::Track(track) => Command::InsertDevice {
+            }),
+            DeviceChainOwner::Return(return_track) => {
+                Command::from(crate::DeviceCommand::InsertReturnDevice {
+                    return_track,
+                    before: None,
+                    state,
+                })
+            }
+            DeviceChainOwner::Track(track) => Command::from(crate::DeviceCommand::InsertDevice {
                 track,
                 before: None,
                 state,
-            },
+            }),
         };
         let Created::Device(id) = editor.execute(command).unwrap() else {
             panic!("effect")
@@ -60,15 +62,17 @@ fn fixture(kind: usize) -> (Editor, DeviceChainOwner, Vec<DeviceId>, AssetId) {
         ids.push(id);
     }
     editor
-        .execute(Command::ReplaceDeviceAutomation {
-            device: ids[1],
-            parameter: hex_lattice_contract::ParameterId::from_static(1),
-            points: vec![crate::AutomationPoint {
-                beat: crate::BeatTime::ZERO,
-                value: crate::AutomationValue::new(0.25).unwrap(),
-                outgoing: crate::AutomationInterpolation::Linear,
-            }],
-        })
+        .execute(Command::from(
+            crate::AutomationCommand::ReplaceDeviceAutomation {
+                device: ids[1],
+                parameter: hex_lattice_contract::ParameterId::from_static(1),
+                points: vec![crate::AutomationPoint {
+                    beat: crate::BeatTime::ZERO,
+                    value: crate::AutomationValue::new(0.25).unwrap(),
+                    outgoing: crate::AutomationInterpolation::Linear,
+                }],
+            },
+        ))
         .unwrap();
     let mut snapshot = editor.project().snapshot();
     let devices = match owner {
@@ -132,11 +136,11 @@ fn serial_capture_normalizes_overlaps_and_paste_remaps_complete_authored_units()
         let before = editor.project().snapshot();
         let clipboard = capture(&editor, owner, &[ids[2], ids[0]]);
         editor
-            .execute(Command::PasteDevices {
+            .execute(Command::from(crate::DeviceCommand::PasteDevices {
                 clipboard,
                 owner: destination,
                 before: None,
-            })
+            }))
             .unwrap();
         let chain = devices(editor.project(), destination);
         let start = if cross_owner { 0 } else { 4 };
@@ -170,11 +174,11 @@ fn selected_nested_subtree_copies_as_a_root_and_bulk_cut_removes_each_unit_once(
         let (mut editor, owner, ids, asset) = fixture(kind);
         let clipboard = capture(&editor, owner, &[ids[1]]);
         editor
-            .execute(Command::PasteDevices {
+            .execute(Command::from(crate::DeviceCommand::PasteDevices {
                 clipboard,
                 owner,
                 before: Some(ids[3]),
-            })
+            }))
             .unwrap();
         let chain = devices(editor.project(), owner);
         assert_eq!(chain.len(), 6);
@@ -184,10 +188,10 @@ fn selected_nested_subtree_copies_as_a_root_and_bulk_cut_removes_each_unit_once(
         assert!(editor.undo());
         let before = editor.project().snapshot();
         editor
-            .execute(Command::RemoveDevices {
+            .execute(Command::from(crate::DeviceCommand::RemoveDevices {
                 owner,
                 selected: DeviceSelectionIds::new(&[ids[0], ids[1], ids[2]]).unwrap(),
-            })
+            }))
             .unwrap();
         assert_eq!(
             devices(editor.project(), owner)
@@ -196,7 +200,9 @@ fn selected_nested_subtree_copies_as_a_root_and_bulk_cut_removes_each_unit_once(
                 .collect::<Vec<_>>(),
             vec![ids[3]]
         );
-        editor.execute(Command::RemoveAsset(asset)).unwrap();
+        editor
+            .execute(Command::from(crate::ClipCommand::RemoveAsset(asset)))
+            .unwrap();
         assert!(editor.undo());
         assert!(editor.undo());
         assert_eq!(editor.project().snapshot(), before);
@@ -227,11 +233,11 @@ fn serial_clipboard_refusals_preserve_media_ids_and_redo() {
     );
     let before = editor.project().snapshot();
     let rejected: Result<_, Invalid> = editor.execute_prepared(
-        Command::PasteDevices {
+        Command::from(crate::DeviceCommand::PasteDevices {
             clipboard: Arc::clone(&clipboard),
             owner,
             before: None,
-        },
+        }),
         |candidate| {
             assert_eq!(candidate.main_devices().len(), 7);
             Err::<(), _>(Invalid("preparation refused"))
@@ -243,11 +249,11 @@ fn serial_clipboard_refusals_preserve_media_ids_and_redo() {
     for anchor in [ids[1], DeviceId(u64::MAX)] {
         assert!(
             editor
-                .execute(Command::PasteDevices {
+                .execute(Command::from(crate::DeviceCommand::PasteDevices {
                     clipboard: Arc::clone(&clipboard),
                     owner,
                     before: Some(anchor)
-                })
+                }))
                 .is_err()
         );
         assert_eq!(editor.project().snapshot(), before);
@@ -263,11 +269,11 @@ fn serial_clipboard_refusals_preserve_media_ids_and_redo() {
     let mut crowded = Editor::new(Project::from_snapshot(full.clone()).unwrap(), 16).unwrap();
     assert!(
         crowded
-            .execute(Command::PasteDevices {
+            .execute(Command::from(crate::DeviceCommand::PasteDevices {
                 clipboard: Arc::clone(&clipboard),
                 owner,
                 before: None
-            })
+            }))
             .is_err()
     );
     assert_eq!(crowded.project().snapshot(), full);
@@ -278,24 +284,28 @@ fn serial_clipboard_refusals_preserve_media_ids_and_redo() {
     let unchanged = changed.project().snapshot();
     assert!(
         changed
-            .execute(Command::PasteDevices {
+            .execute(Command::from(crate::DeviceCommand::PasteDevices {
                 clipboard: Arc::clone(&clipboard),
                 owner,
                 before: None
-            })
+            }))
             .is_err()
     );
     assert_eq!(changed.project().snapshot(), unchanged);
-    editor.execute(Command::RemoveDevice(ids[0])).unwrap();
-    editor.execute(Command::RemoveAsset(asset)).unwrap();
+    editor
+        .execute(Command::from(crate::DeviceCommand::RemoveDevice(ids[0])))
+        .unwrap();
+    editor
+        .execute(Command::from(crate::ClipCommand::RemoveAsset(asset)))
+        .unwrap();
     let missing = editor.project().snapshot();
     assert!(
         editor
-            .execute(Command::PasteDevices {
+            .execute(Command::from(crate::DeviceCommand::PasteDevices {
                 clipboard: Arc::clone(&clipboard),
                 owner,
                 before: None
-            })
+            }))
             .is_err()
     );
     assert_eq!(editor.project().snapshot(), missing);
@@ -303,22 +313,22 @@ fn serial_clipboard_refusals_preserve_media_ids_and_redo() {
     assert!(editor.can_redo());
     assert!(
         editor
-            .execute(Command::PasteDevices {
+            .execute(Command::from(crate::DeviceCommand::PasteDevices {
                 clipboard: Arc::clone(&clipboard),
                 owner,
                 before: Some(DeviceId(u64::MAX))
-            })
+            }))
             .is_err()
     );
     assert!(editor.can_redo());
     let mut other_rate = Editor::new(Project::new(44_100).unwrap(), 16).unwrap();
     assert!(
         other_rate
-            .execute(Command::PasteDevices {
+            .execute(Command::from(crate::DeviceCommand::PasteDevices {
                 clipboard,
                 owner: DeviceChainOwner::Main,
                 before: None
-            })
+            }))
             .is_err()
     );
     assert!(!other_rate.can_undo());

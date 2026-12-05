@@ -73,9 +73,11 @@ fn catalog_entry(owner: DevicePanelOwner) -> String {
 fn meter_add_inserts_at_middle_and_end_with_one_undo_in_all_owners(cx: &mut TestAppContext) {
     let (service, _, track, _, _, _) = actor_utility_fixture();
     service
-        .submit(Request::Edit(Command::AddReturnTrack {
-            name: "return".into(),
-        }))
+        .submit(Request::Edit(Command::from(
+            hex_project::TrackCommand::AddReturnTrack {
+                name: "return".into(),
+            },
+        )))
         .unwrap();
     let state = receive_service_event(&service).state;
     let return_id = state.project.return_tracks()[0].id();
@@ -203,7 +205,9 @@ fn meter_add_inserts_at_middle_and_end_with_one_undo_in_all_owners(cx: &mut Test
     click(&mut visual, "device-add-toggle".into());
     click(&mut visual, format!("device-{}-add-after", source.value()));
     editor.update(&mut visual, |view, _| {
-        assert!(view.enqueue(Request::Edit(Command::RemoveDevice(source))))
+        assert!(view.enqueue(Request::Edit(Command::from(
+            hex_project::DeviceCommand::RemoveDevice(source)
+        ))))
     });
     pump(&editor, &mut visual);
     let before = editor.read_with(&visual, |view, _| {

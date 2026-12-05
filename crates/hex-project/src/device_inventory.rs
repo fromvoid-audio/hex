@@ -246,7 +246,9 @@ mod tests {
         let mut editor = Editor::new(Project::new(48_000).unwrap(), 16).unwrap();
         let mut add_track = |name: &str| {
             let Created::Track(track) = editor
-                .execute(Command::AddMidiTrack { name: name.into() })
+                .execute(Command::from(crate::MidiCommand::AddMidiTrack {
+                    name: name.into(),
+                }))
                 .unwrap()
             else {
                 panic!("track")
@@ -256,11 +258,11 @@ mod tests {
         let track = add_track("one");
         let other = add_track("two");
         let Created::NativeSource(source) = editor
-            .execute(Command::CreateNativeSource {
+            .execute(Command::from(crate::DeviceCommand::CreateNativeSource {
                 name: "shared".into(),
                 devices: vec![state.clone()],
                 instrument_index: 0,
-            })
+            }))
             .unwrap()
         else {
             panic!("source")
@@ -272,9 +274,9 @@ mod tests {
             .instrument()
             .id();
         let Created::ReturnTrack(bus) = editor
-            .execute(Command::AddReturnTrack {
+            .execute(Command::from(crate::TrackCommand::AddReturnTrack {
                 name: "return".into(),
-            })
+            }))
             .unwrap()
         else {
             panic!("return")
@@ -285,32 +287,32 @@ mod tests {
             };
             device
         };
-        let local = add(Command::InsertDevice {
+        let local = add(Command::from(crate::DeviceCommand::InsertDevice {
             track,
             before: None,
             state: state.clone(),
-        });
-        let main = add(Command::InsertMainDevice {
+        }));
+        let main = add(Command::from(crate::DeviceCommand::InsertMainDevice {
             before: None,
             state: state.clone(),
-        });
-        let ret = add(Command::InsertReturnDevice {
+        }));
+        let ret = add(Command::from(crate::DeviceCommand::InsertReturnDevice {
             return_track: bus,
             before: None,
             state: state.clone(),
-        });
+        }));
         let children = [local, main, ret, instrument].map(|parent| {
-            add(Command::InsertNestedDevice {
+            add(Command::from(crate::DeviceCommand::InsertNestedDevice {
                 parent,
                 state: state.clone(),
-            })
+            }))
         });
         for owner in [track, other] {
             editor
-                .execute(Command::BindTrackSource {
+                .execute(Command::from(crate::DeviceCommand::BindTrackSource {
                     track: owner,
                     source: Some(source),
-                })
+                }))
                 .unwrap();
         }
         let project = editor.project();
@@ -359,10 +361,10 @@ mod tests {
             DeviceOwner::Source(source)
         );
         editor
-            .execute(Command::BindTrackSource {
+            .execute(Command::from(crate::DeviceCommand::BindTrackSource {
                 track: other,
                 source: None,
-            })
+            }))
             .unwrap();
         assert!(
             editor
@@ -377,26 +379,26 @@ mod tests {
     fn local_units_cannot_cross_the_track_instrument_slot() {
         let mut editor = Editor::new(Project::new(48_000).unwrap(), 8).unwrap();
         let Created::Track(track) = editor
-            .execute(Command::AddMidiTrack {
+            .execute(Command::from(crate::MidiCommand::AddMidiTrack {
                 name: "source".into(),
-            })
+            }))
             .unwrap()
         else {
             panic!("track")
         };
         editor
-            .execute(Command::InsertInstrument {
+            .execute(Command::from(crate::DeviceCommand::InsertInstrument {
                 track,
                 state: default_instrument_state().unwrap(),
-            })
+            }))
             .unwrap();
         for _ in 0..2 {
             editor
-                .execute(Command::InsertDevice {
+                .execute(Command::from(crate::DeviceCommand::InsertDevice {
                     track,
                     before: None,
                     state: default_instrument_state().unwrap(),
-                })
+                }))
                 .unwrap();
         }
         let snapshot = editor.project().snapshot();
@@ -424,10 +426,10 @@ mod tests {
         let mut editor = Editor::new(Project::new(48_000).unwrap(), 16).unwrap();
         for _ in 0..9 {
             editor
-                .execute(Command::InsertMainDevice {
+                .execute(Command::from(crate::DeviceCommand::InsertMainDevice {
                     before: None,
                     state: default_instrument_state().unwrap(),
-                })
+                }))
                 .unwrap();
         }
         let mut snapshot = editor.project().snapshot();
@@ -442,10 +444,10 @@ mod tests {
         let mut editor = Editor::new(project, 8).unwrap();
         let before = editor.project().snapshot();
         editor
-            .execute(Command::SetDeviceBypass {
+            .execute(Command::from(crate::DeviceCommand::SetDeviceBypass {
                 device: child,
                 bypassed: true,
-            })
+            }))
             .unwrap();
         assert_eq!(
             editor
@@ -463,7 +465,9 @@ mod tests {
         let authored = editor.project().snapshot();
         // Removal and capture both own the whole subtree.
         let root = editor.project().main_devices()[0].id();
-        editor.execute(Command::RemoveDevice(root)).unwrap();
+        editor
+            .execute(Command::from(crate::DeviceCommand::RemoveDevice(root)))
+            .unwrap();
         assert_eq!(editor.project().main_devices().len(), 1);
         assert!(editor.undo());
         assert_eq!(editor.project().snapshot(), authored);
@@ -504,7 +508,9 @@ mod tests {
         let mut tracks = Vec::new();
         for name in ["receiver", "contributor"] {
             let Created::Track(track) = editor
-                .execute(Command::AddMidiTrack { name: name.into() })
+                .execute(Command::from(crate::MidiCommand::AddMidiTrack {
+                    name: name.into(),
+                }))
                 .unwrap()
             else {
                 panic!("track fixture")
@@ -512,55 +518,57 @@ mod tests {
             tracks.push(track);
         }
         let Created::NativeSource(shared) = editor
-            .execute(Command::CreateNativeSource {
+            .execute(Command::from(crate::DeviceCommand::CreateNativeSource {
                 name: "shared".into(),
                 devices: vec![state.clone()],
                 instrument_index: 0,
-            })
+            }))
             .unwrap()
         else {
             panic!("source fixture")
         };
         for &track in &tracks {
             editor
-                .execute(Command::BindTrackSource {
+                .execute(Command::from(crate::DeviceCommand::BindTrackSource {
                     track,
                     source: Some(shared),
-                })
+                }))
                 .unwrap();
         }
         editor
-            .execute(Command::InsertDevice {
+            .execute(Command::from(crate::DeviceCommand::InsertDevice {
                 track: tracks[0],
                 before: None,
                 state: state.clone(),
-            })
+            }))
             .unwrap();
         let Created::ReturnTrack(bus) = editor
-            .execute(Command::AddReturnTrack { name: "bus".into() })
+            .execute(Command::from(crate::TrackCommand::AddReturnTrack {
+                name: "bus".into(),
+            }))
             .unwrap()
         else {
             panic!("return fixture")
         };
         editor
-            .execute(Command::InsertReturnDevice {
+            .execute(Command::from(crate::DeviceCommand::InsertReturnDevice {
                 return_track: bus,
                 before: None,
                 state: state.clone(),
-            })
+            }))
             .unwrap();
         editor
-            .execute(Command::InsertMainDevice {
+            .execute(Command::from(crate::DeviceCommand::InsertMainDevice {
                 before: None,
                 state: state.clone(),
-            })
+            }))
             .unwrap();
         let Created::NativeSource(unbound) = editor
-            .execute(Command::CreateNativeSource {
+            .execute(Command::from(crate::DeviceCommand::CreateNativeSource {
                 name: "unbound chain".into(),
                 devices: vec![state.clone(), state.clone(), state],
                 instrument_index: 1,
-            })
+            }))
             .unwrap()
         else {
             panic!("unbound fixture")
@@ -597,7 +605,9 @@ mod tests {
 
         // Deleting every binding keeps the canonical source and its capacity.
         for track in tracks {
-            editor.execute(Command::RemoveTrack(track)).unwrap();
+            editor
+                .execute(Command::from(crate::TrackCommand::RemoveTrack(track)))
+                .unwrap();
         }
         assert_eq!(crate::returns::device_count(editor.project()).unwrap(), 6);
         assert!(editor.project().device(expected[3]).is_some());

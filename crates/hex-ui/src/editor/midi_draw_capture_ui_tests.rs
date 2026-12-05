@@ -42,20 +42,22 @@ fn open(
     if erase {
         editor.update(&mut visual, |v, _| {
             assert!(
-                v.enqueue(Request::Edit(Command::AddMidiNotes {
-                    clip,
-                    notes: [0.5, 1.0]
-                        .into_iter()
-                        .map(|start| MidiNoteInsert {
-                            active: true,
-                            start: beat(start),
-                            duration: beat(0.5),
-                            pitch: 60,
-                            channel: 0,
-                            velocity: 93
-                        })
-                        .collect()
-                }))
+                v.enqueue(Request::Edit(Command::from(
+                    hex_project::MidiCommand::AddMidiNotes {
+                        clip,
+                        notes: [0.5, 1.0]
+                            .into_iter()
+                            .map(|start| MidiNoteInsert {
+                                active: true,
+                                start: beat(start),
+                                duration: beat(0.5),
+                                pitch: 60,
+                                channel: 0,
+                                velocity: 93
+                            })
+                            .collect()
+                    }
+                )))
             )
         });
         pump(&editor, &mut visual);

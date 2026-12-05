@@ -120,9 +120,9 @@ mod tests {
         let mut ids = Vec::new();
         for n in 0..5 {
             let Created::Track(id) = editor
-                .execute(Command::AddTrack {
+                .execute(Command::from(hex_project::TrackCommand::AddTrack {
                     name: format!("track {n}"),
-                })
+                }))
                 .unwrap()
             else {
                 panic!("expected track")
@@ -164,7 +164,11 @@ mod tests {
         assert_eq!(zero_width.next, Some(ids[2]));
 
         let old = page.columns[0];
-        editor.execute(Command::RemoveTrack(ids[0])).unwrap();
+        editor
+            .execute(Command::from(hex_project::TrackCommand::RemoveTrack(
+                ids[0],
+            )))
+            .unwrap();
         assert_eq!((old.index, old.id), (2, ids[2]));
         assert_ne!(editor.project().tracks()[old.index].id(), old.id);
     }
@@ -183,9 +187,9 @@ mod tests {
         let mut editor = Editor::new(Project::new(48_000).unwrap(), 8).unwrap();
         for n in 0..4 {
             editor
-                .execute(Command::AddTrack {
+                .execute(Command::from(hex_project::TrackCommand::AddTrack {
                     name: format!("track {n}"),
-                })
+                }))
                 .unwrap();
         }
         let project = editor.project();
@@ -229,9 +233,9 @@ mod tests {
         let mut editor = Editor::new(Project::new(48_000).unwrap(), 8).unwrap();
         for n in 0..3 {
             editor
-                .execute(Command::AddTrack {
+                .execute(Command::from(hex_project::TrackCommand::AddTrack {
                     name: format!("track {n}"),
-                })
+                }))
                 .unwrap();
         }
         let project = editor.project();

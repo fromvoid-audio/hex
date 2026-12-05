@@ -422,11 +422,11 @@ mod tests {
     fn musical_preview_matches_moved_event_pcm_across_a_tempo_seam() {
         let (mut editor, clip, media) = fixture(false);
         editor
-            .execute(Command::SetClipFades {
+            .execute(Command::from(hex_project::ClipCommand::SetClipFades {
                 clip,
                 fade_in: 0,
                 fade_out: 0,
-            })
+            }))
             .unwrap();
         let project = editor.project();
         let settings = default_audio_warp(
@@ -437,14 +437,14 @@ mod tests {
         .unwrap();
         let half = BeatTime::from_ratio(1, 2).unwrap();
         for command in [
-            Command::SetAudioClipWarp {
+            Command::from(hex_project::ClipCommand::SetAudioClipWarp {
                 clip,
                 settings: Some(settings),
-            },
-            Command::SetTempoPoint {
+            }),
+            Command::from(hex_project::TrackCommand::SetTempoPoint {
                 beat: half,
                 tempo: hex_project::Tempo::new(240_000_000).unwrap(),
-            },
+            }),
         ] {
             editor.execute(command).unwrap();
         }
@@ -480,14 +480,19 @@ mod tests {
             },
         ] {
             editor
-                .execute(Command::EditAudioEvents { clip, operation })
+                .execute(Command::from(hex_project::ClipCommand::EditAudioEvents {
+                    clip,
+                    operation,
+                }))
                 .unwrap();
         }
         editor
-            .execute(Command::SetClipFadeEnvelope {
-                clip,
-                fade: ClipFade::new(6_000, 0, 0, 357).unwrap(),
-            })
+            .execute(Command::from(
+                hex_project::ClipCommand::SetClipFadeEnvelope {
+                    clip,
+                    fade: ClipFade::new(6_000, 0, 0, 357).unwrap(),
+                },
+            ))
             .unwrap();
         let project = editor.project();
         let clip = project.clip(clip).unwrap();

@@ -18,9 +18,9 @@ fn fixture(
     let tracks = (0..count)
         .map(|index| {
             let Created::Track(id) = model
-                .execute(Command::AddTrack {
+                .execute(Command::from(hex_project::TrackCommand::AddTrack {
                     name: format!("track {index}"),
-                })
+                }))
                 .unwrap()
             else {
                 panic!("track");
@@ -58,12 +58,12 @@ fn waveform_detail_starts_at_the_partially_scrolled_track(cx: &mut TestAppContex
     let mut clips = Vec::new();
     for index in 0..48 {
         let Created::Imported { clip, .. } = model
-            .execute(Command::ImportAudioTrack {
+            .execute(Command::from(hex_project::ClipCommand::ImportAudioTrack {
                 name: format!("track {index}"),
                 path: format!("sample-{index}.wav").into(),
                 sample_rate: 48_000,
                 frames: 4_096,
-            })
+            }))
             .unwrap()
         else {
             panic!("expected imported clip")
@@ -813,13 +813,15 @@ fn command_h_overview_roundtrip_preserves_distinct_heights_and_pinned_return_mai
     let mut model = Editor::new(Project::new(48_000).unwrap(), 8).unwrap();
     for name in ["first", "second"] {
         model
-            .execute(Command::AddTrack { name: name.into() })
+            .execute(Command::from(hex_project::TrackCommand::AddTrack {
+                name: name.into(),
+            }))
             .unwrap();
     }
     model
-        .execute(Command::AddReturnTrack {
+        .execute(Command::from(hex_project::TrackCommand::AddReturnTrack {
             name: "return".into(),
-        })
+        }))
         .unwrap();
     let tracks: Vec<_> = model.project().tracks().iter().map(|t| t.id()).collect();
     let return_track = model.project().return_tracks()[0].id();
@@ -1060,10 +1062,12 @@ fn h_enabled_keyboard_owns_note_69_and_release_while_pending_edits_block_overvie
     let (mut visual, editor, _environment, _) = midi_fixture(cx);
     let track = editor.read_with(&visual, |view, _| view.selected_track.unwrap());
     editor.update(&mut visual, |view, _| {
-        assert!(view.enqueue(Request::Edit(Command::InsertInstrument {
-            track,
-            state: hex_project::default_instrument_state().unwrap(),
-        })));
+        assert!(view.enqueue(Request::Edit(Command::from(
+            hex_project::DeviceCommand::InsertInstrument {
+                track,
+                state: hex_project::default_instrument_state().unwrap(),
+            }
+        ))));
     });
     pump(&editor, &mut visual);
     let edge = bounds(&mut visual, "track-height-resize", track).center();
@@ -1125,9 +1129,11 @@ fn h_enabled_keyboard_owns_note_69_and_release_while_pending_edits_block_overvie
     visual.simulate_keystrokes("m");
     editor.update(&mut visual, |view, _| {
         assert!(!view.computer_keyboard.enabled);
-        assert!(view.enqueue(Request::Edit(Command::AddTrack {
-            name: "pending".into()
-        })));
+        assert!(view.enqueue(Request::Edit(Command::from(
+            hex_project::TrackCommand::AddTrack {
+                name: "pending".into()
+            }
+        ))));
         assert!(view.edit_pending());
     });
     visual.simulate_keystrokes("cmd-h");
@@ -1158,7 +1164,11 @@ fn command_h_overview_topology_prunes_both_height_maps_and_generation_restarts_n
         view.state.as_ref().unwrap().project.as_ref().clone()
     });
     let mut model = Editor::new(project, 8).unwrap();
-    model.execute(Command::RemoveTrack(tracks[0])).unwrap();
+    model
+        .execute(Command::from(hex_project::TrackCommand::RemoveTrack(
+            tracks[0],
+        )))
+        .unwrap();
     install_layout_project(&mut visual, &editor, model.project());
     assert_heights(&mut visual, &[tracks[1]], &[22.0]);
     assert!(model.undo());
@@ -1166,7 +1176,9 @@ fn command_h_overview_topology_prunes_both_height_maps_and_generation_restarts_n
     // Reappearing stable IDs must not recover either removed height entry.
     assert_heights(&mut visual, &tracks, &[22.0, 22.0]);
     let Created::Track(new) = model
-        .execute(Command::AddTrack { name: "new".into() })
+        .execute(Command::from(hex_project::TrackCommand::AddTrack {
+            name: "new".into(),
+        }))
         .unwrap()
     else {
         panic!("track")

@@ -446,10 +446,12 @@ fn eq_creation_commits_and_cancels_after_vst3_worker_receives_the_preview() {
     let initial = h.next();
     assert!(initial.error.is_none());
     let (mut applied, _) = h.applied(0);
-    let added = h.run(Request::Edit(Command::InsertMainDevice {
-        before: None,
-        state: EqState::default().encode().unwrap(),
-    }));
+    let added = h.run(Request::Edit(Command::from(
+        hex_project::DeviceCommand::InsertMainDevice {
+            before: None,
+            state: EqState::default().encode().unwrap(),
+        },
+    )));
     let Some(Created::Device(eq)) = added.created else {
         panic!("eq device");
     };

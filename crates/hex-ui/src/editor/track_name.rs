@@ -39,8 +39,12 @@ impl Target {
     }
     fn rename(self, name: String) -> Command {
         match self {
-            Self::Track(track) => Command::RenameTrack { track, name },
-            Self::Return(return_track) => Command::RenameReturnTrack { return_track, name },
+            Self::Track(track) => {
+                Command::from(hex_project::TrackCommand::RenameTrack { track, name })
+            }
+            Self::Return(return_track) => {
+                Command::from(hex_project::TrackCommand::RenameReturnTrack { return_track, name })
+            }
         }
     }
 }
@@ -175,7 +179,9 @@ impl EditorView {
             return true;
         }
         if super::device_panel::finalize_controls(self, cx)
-            && self.enqueue_device_barrier(Request::Edit(Command::RemoveTracks(tracks)))
+            && self.enqueue_device_barrier(Request::Edit(Command::from(
+                hex_project::TrackCommand::RemoveTracks(tracks),
+            )))
         {
             self.duplicate_intent.cancel_chain();
         }
@@ -450,10 +456,9 @@ impl EditorView {
             if edit.tags.is_some() {
                 match (edit.target, parse_tags(&name)) {
                     (Target::Track(track), Ok(tags)) => {
-                        self.enqueue_device_barrier(Request::Edit(Command::SetTrackTags {
-                            track,
-                            tags,
-                        }));
+                        self.enqueue_device_barrier(Request::Edit(Command::from(
+                            hex_project::TrackCommand::SetTrackTags { track, tags },
+                        )));
                     }
                     (_, Err(error)) => {
                         self.error = Some(error.to_string().into());
@@ -659,9 +664,11 @@ mod tests {
         let service = Service::new(48_000, 32, 8_000_000).unwrap();
         next(&service);
         service
-            .submit(Request::Edit(Command::AddTrack {
-                name: "audio source".into(),
-            }))
+            .submit(Request::Edit(Command::from(
+                hex_project::TrackCommand::AddTrack {
+                    name: "audio source".into(),
+                },
+            )))
             .unwrap();
         let before = next(&service);
         assert_eq!(before.state.project.tracks()[0].id(), track);

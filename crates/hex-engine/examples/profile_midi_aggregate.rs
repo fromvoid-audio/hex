@@ -28,7 +28,9 @@ impl Workload {
         gate_beats: u64,
     ) -> Result<Self, Box<dyn std::error::Error>> {
         let mut editor = Editor::new(Project::new(RATE)?, 8)?;
-        let track = match editor.execute(Command::AddMidiTrack { name: name.into() })? {
+        let track = match editor.execute(Command::from(hex_project::MidiCommand::AddMidiTrack {
+            name: name.into(),
+        }))? {
             Created::Track(track) => track,
             _ => return Err("expected instrument track".into()),
         };
@@ -36,15 +38,15 @@ impl Workload {
         // Dense repeats include the actual intro chord and its first release
         // seam; one-sided tail admission must not count imaginary prior cycles.
         let source_start = BeatTime::ZERO;
-        let clip = match editor.execute(Command::PlaceMidiClip {
+        let clip = match editor.execute(Command::from(hex_project::MidiCommand::PlaceMidiClip {
             track,
             start: BeatTime::ZERO,
             length: extent,
-        })? {
+        }))? {
             Created::Clip(clip) => clip,
             _ => return Err("expected midi clip".into()),
         };
-        editor.execute(Command::SetMidiClipSource {
+        editor.execute(Command::from(hex_project::MidiCommand::SetMidiClipSource {
             clip,
             length: extent,
             source_length: extent,
@@ -52,16 +54,16 @@ impl Workload {
             loop_start: BeatTime::ZERO,
             loop_end: extent,
             looping,
-        })?;
+        }))?;
         for voice in 0..voices {
-            editor.execute(Command::AddMidiNote {
+            editor.execute(Command::from(hex_project::MidiCommand::AddMidiNote {
                 clip,
                 start: BeatTime::ZERO,
                 duration: BeatTime::from_quarters(gate_beats)?,
                 pitch: 48 + (voice % 24) as u8,
                 channel: 0,
                 velocity: 100,
-            })?;
+            }))?;
         }
         let project = editor.project();
         let timing = PreparedTempoMap::prepare(project.tempo_map().clone(), RATE)?;

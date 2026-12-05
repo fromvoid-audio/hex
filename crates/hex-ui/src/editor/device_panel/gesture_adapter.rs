@@ -107,33 +107,41 @@ pub fn commit_owned_numeric_edit(
         ) && view.audio_pub.document_audio_mode != hex_session::DocumentAudioMode::Resident)
     {
         let command = match target {
-            GestureTarget::MainGain => Request::Edit(Command::MasterGain {
-                gain: match value {
-                    ParameterValue::Float(gain) => gain,
-                    _ => return Err("main gain requires a float value"),
-                },
-            }),
-            GestureTarget::TrackBalance { track } => Request::Edit(Command::Balance {
-                track,
-                balance: match value {
-                    ParameterValue::Float(balance) => balance,
-                    _ => return Err("track balance requires a float value"),
-                },
-            }),
-            GestureTarget::ReturnGain { return_track } => Request::Edit(Command::ReturnGain {
-                return_track,
-                gain: match value {
-                    ParameterValue::Float(gain) => gain,
-                    _ => return Err("return gain requires a float value"),
-                },
-            }),
-            GestureTarget::TrackGain { track } => Request::Edit(Command::Gain {
-                track,
-                gain: match value {
-                    ParameterValue::Float(gain) => gain,
-                    _ => return Err("track gain requires a float value"),
-                },
-            }),
+            GestureTarget::MainGain => {
+                Request::Edit(Command::from(hex_project::TrackCommand::MasterGain {
+                    gain: match value {
+                        ParameterValue::Float(gain) => gain,
+                        _ => return Err("main gain requires a float value"),
+                    },
+                }))
+            }
+            GestureTarget::TrackBalance { track } => {
+                Request::Edit(Command::from(hex_project::TrackCommand::Balance {
+                    track,
+                    balance: match value {
+                        ParameterValue::Float(balance) => balance,
+                        _ => return Err("track balance requires a float value"),
+                    },
+                }))
+            }
+            GestureTarget::ReturnGain { return_track } => {
+                Request::Edit(Command::from(hex_project::TrackCommand::ReturnGain {
+                    return_track,
+                    gain: match value {
+                        ParameterValue::Float(gain) => gain,
+                        _ => return Err("return gain requires a float value"),
+                    },
+                }))
+            }
+            GestureTarget::TrackGain { track } => {
+                Request::Edit(Command::from(hex_project::TrackCommand::Gain {
+                    track,
+                    gain: match value {
+                        ParameterValue::Float(gain) => gain,
+                        _ => return Err("track gain requires a float value"),
+                    },
+                }))
+            }
             GestureTarget::DeviceParameter { device, parameter } => {
                 view.manual_device_parameter_request(device, parameter, value)?
             }
@@ -151,14 +159,14 @@ pub fn commit_owned_numeric_edit(
             GestureTarget::ReturnSend {
                 track,
                 return_track,
-            } => Request::Edit(Command::SetReturnSend {
+            } => Request::Edit(Command::from(hex_project::TrackCommand::SetReturnSend {
                 track,
                 return_track,
                 gain: match value {
                     ParameterValue::Float(gain) => gain,
                     _ => return Err("return send requires a float value"),
                 },
-            }),
+            })),
         };
         if view.enqueue_device_barrier(command) {
             return Ok(());

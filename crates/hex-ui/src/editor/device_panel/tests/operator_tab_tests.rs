@@ -293,9 +293,11 @@ fn operator_tab_targets_retire_on_track_owner_change(cx: &mut TestAppContext) {
     cx.update(crate::editor::bind_editor_keys);
     let (service, _, track, device) = operator_navigation_tests::operator_fixture();
     service
-        .submit(Request::Edit(Command::AddTrack {
-            name: "other".into(),
-        }))
+        .submit(Request::Edit(Command::from(
+            hex_project::TrackCommand::AddTrack {
+                name: "other".into(),
+            },
+        )))
         .unwrap();
     let event = receive_service_event(&service);
     let Created::Track(other) = event.created.unwrap() else {

@@ -177,14 +177,16 @@ fn device_chain_bottom_toggle_preserves_return_owner_and_short_chain_is_safe(
     let (service, mut state, track, return_track, _, _) = actor_return_utility_fixture();
     for _ in 0..8 {
         service
-            .submit(Request::Edit(Command::InsertReturnDevice {
-                return_track,
-                before: None,
-                state: hex_engine::default_native_device_state(
-                    hex_lattice_contract::DeviceTypeId::from_static("hex.utility"),
-                )
-                .expect("utility"),
-            }))
+            .submit(Request::Edit(Command::from(
+                hex_project::DeviceCommand::InsertReturnDevice {
+                    return_track,
+                    before: None,
+                    state: hex_engine::default_native_device_state(
+                        hex_lattice_contract::DeviceTypeId::from_static("hex.utility"),
+                    )
+                    .expect("utility"),
+                },
+            )))
             .expect("append return device");
         state = receive_service_event(&service).state;
     }
@@ -653,23 +655,25 @@ fn workspace_adb3_returns_gain_point_drag_keeps_tab_until_release_or_escape(
     for cancel in [false, true] {
         let (service, _, track, _, _, _) = actor_utility_fixture();
         service
-            .submit(Request::Edit(Command::ReplaceTrackGainEnvelope {
-                track,
-                points: vec![
-                    hex_project::GainPoint {
-                        incoming_gain: None,
-                        beat: hex_project::BeatTime::ZERO,
-                        gain: 1.0,
-                        outgoing: hex_project::GainInterpolation::Linear,
-                    },
-                    hex_project::GainPoint {
-                        incoming_gain: None,
-                        beat: hex_project::BeatTime::ONE,
-                        gain: 0.5,
-                        outgoing: hex_project::GainInterpolation::Linear,
-                    },
-                ],
-            }))
+            .submit(Request::Edit(Command::from(
+                hex_project::AutomationCommand::ReplaceTrackGainEnvelope {
+                    track,
+                    points: vec![
+                        hex_project::GainPoint {
+                            incoming_gain: None,
+                            beat: hex_project::BeatTime::ZERO,
+                            gain: 1.0,
+                            outgoing: hex_project::GainInterpolation::Linear,
+                        },
+                        hex_project::GainPoint {
+                            incoming_gain: None,
+                            beat: hex_project::BeatTime::ONE,
+                            gain: 0.5,
+                            outgoing: hex_project::GainInterpolation::Linear,
+                        },
+                    ],
+                },
+            )))
             .unwrap();
         let state = receive_service_event(&service).state;
         let (handle, editor) = actor_editor_window(cx, service, state, track);

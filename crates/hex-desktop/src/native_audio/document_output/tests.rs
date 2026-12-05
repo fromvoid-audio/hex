@@ -258,46 +258,48 @@ fn saved_fixture(files: &Files, rate: u32) -> (PathBuf, PathBuf, Project) {
     let wav = files.wav(rate, rate / 20);
     let mut editor = Editor::new(Project::new(rate).unwrap(), 8).unwrap();
     editor
-        .execute(Command::ImportAudioTrack {
+        .execute(Command::from(hex_project::ClipCommand::ImportAudioTrack {
             name: "audio".into(),
             path: wav.clone(),
             sample_rate: rate,
             frames: u64::from(rate / 20),
-        })
+        }))
         .unwrap();
     let Created::Track(track) = editor
-        .execute(Command::AddMidiTrack {
+        .execute(Command::from(hex_project::MidiCommand::AddMidiTrack {
             name: "midi".into(),
-        })
+        }))
         .unwrap()
     else {
         panic!("midi track")
     };
     editor
-        .execute(Command::InsertInstrument {
-            track,
-            state: hex_project::default_instrument_state().unwrap(),
-        })
+        .execute(Command::from(
+            hex_project::DeviceCommand::InsertInstrument {
+                track,
+                state: hex_project::default_instrument_state().unwrap(),
+            },
+        ))
         .unwrap();
     let Created::Clip(clip) = editor
-        .execute(Command::PlaceMidiClip {
+        .execute(Command::from(hex_project::MidiCommand::PlaceMidiClip {
             track,
             start: BeatTime::ZERO,
             length: BeatTime::ONE,
-        })
+        }))
         .unwrap()
     else {
         panic!("midi clip")
     };
     editor
-        .execute(Command::AddMidiNote {
+        .execute(Command::from(hex_project::MidiCommand::AddMidiNote {
             clip,
             start: BeatTime::ZERO,
             duration: BeatTime::ONE,
             pitch: 69,
             channel: 0,
             velocity: 127,
-        })
+        }))
         .unwrap();
     let path = files.0.join("source.hex");
     let project = editor.project().clone();
@@ -387,9 +389,11 @@ fn refused_output_open_or_install_keeps_unsaved_document_and_can_retry() {
     let mut h = Harness::new();
     let initial = h.wait(|h| h.service.try_event().ok());
     h.await_playback(&initial, 48_000);
-    let edited = h.submit(Request::Edit(Command::AddTrack {
-        name: "unsaved".into(),
-    }));
+    let edited = h.submit(Request::Edit(Command::from(
+        hex_project::TrackCommand::AddTrack {
+            name: "unsaved".into(),
+        },
+    )));
     h.await_playback(&edited, 48_000);
     let files = Files::new();
     let (path, _, expected) = saved_fixture(&files, 44_100);
@@ -443,9 +447,11 @@ fn live_follow_interface_preflights_output_and_keeps_the_rate_history() {
     let original = std::fs::read(&media).unwrap();
     let opened = h.submit(Request::Open(path.clone()));
     h.await_playback(&opened, 48_000);
-    let edited = h.submit(Request::Edit(Command::AddTrack {
-        name: "before rate".into(),
-    }));
+    let edited = h.submit(Request::Edit(Command::from(
+        hex_project::TrackCommand::AddTrack {
+            name: "before rate".into(),
+        },
+    )));
     h.await_playback(&edited, 48_000);
     let generation = edited
         .state

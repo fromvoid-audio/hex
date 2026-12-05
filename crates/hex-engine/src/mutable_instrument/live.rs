@@ -667,9 +667,11 @@ mod tests {
         let mut editor =
             hex_project::Editor::new(hex_project::Project::new(8000).unwrap(), 4).unwrap();
         let hex_project::Created::Track(track) = editor
-            .execute(hex_project::Command::AddMidiTrack {
-                name: "live".into(),
-            })
+            .execute(hex_project::Command::from(
+                hex_project::MidiCommand::AddMidiTrack {
+                    name: "live".into(),
+                },
+            ))
             .unwrap()
         else {
             panic!("track");

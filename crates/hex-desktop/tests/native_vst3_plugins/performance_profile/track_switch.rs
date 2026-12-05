@@ -65,12 +65,12 @@ pub(super) fn measure(
         let solo = i % 4 < 2;
         let expected = i % 2 == 0;
         let command = if solo {
-            Command::ToggleSolo {
+            Command::from(hex_project::TrackCommand::ToggleSolo {
                 track,
                 exclusive: true,
-            }
+            })
         } else {
-            Command::ToggleMute(track)
+            Command::from(hex_project::TrackCommand::ToggleMute(track))
         };
         let old = harness
             .audio
@@ -220,17 +220,17 @@ fn verify_solo_history(harness: &mut ResidentHarness, state: &ViewState, budget:
     let (original, mut completed) = live_worker(harness);
     for (request, second_soloed) in [
         (
-            Request::Edit(Command::ToggleSolo {
+            Request::Edit(Command::from(hex_project::TrackCommand::ToggleSolo {
                 track: first,
                 exclusive: true,
-            }),
+            })),
             false,
         ),
         (
-            Request::Edit(Command::ToggleSolo {
+            Request::Edit(Command::from(hex_project::TrackCommand::ToggleSolo {
                 track: second,
                 exclusive: false,
-            }),
+            })),
             true,
         ),
         (Request::Undo, false),

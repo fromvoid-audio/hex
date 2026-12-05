@@ -50,9 +50,11 @@ fn source_picker_preserves_sampler_numeric_draft(cx: &mut TestAppContext) {
         )
     });
     editor.update(&mut visual, |view, _| {
-        assert!(view.enqueue(Request::Edit(Command::AddMidiTrack {
-            name: "linked".into()
-        })));
+        assert!(view.enqueue(Request::Edit(Command::from(
+            hex_project::MidiCommand::AddMidiTrack {
+                name: "linked".into()
+            }
+        ))));
     });
     settle(&editor, &mut visual, |view| {
         !view.edit_pending() && view.state.as_ref().unwrap().revision > revision
@@ -69,10 +71,12 @@ fn source_picker_preserves_sampler_numeric_draft(cx: &mut TestAppContext) {
         (linked, state.revision)
     });
     editor.update(&mut visual, |view, _| {
-        assert!(view.enqueue(Request::Edit(Command::BindTrackSource {
-            track: linked,
-            source: Some(source)
-        })));
+        assert!(view.enqueue(Request::Edit(Command::from(
+            hex_project::DeviceCommand::BindTrackSource {
+                track: linked,
+                source: Some(source)
+            }
+        ))));
     });
     settle(&editor, &mut visual, |view| {
         !view.edit_pending() && view.state.as_ref().unwrap().revision > revision
@@ -225,27 +229,33 @@ fn source_picker_assigns_only_after_explicit_choice_and_undoes(cx: &mut TestAppC
     let (service, state, receiver, _, _, _) = actor_utility_fixture();
     let source = state.project.track(receiver).unwrap().source_id().unwrap();
     service
-        .submit(Request::Edit(Command::RenameNativeSource {
-            source,
-            name: "Bright Source".into(),
-        }))
+        .submit(Request::Edit(Command::from(
+            hex_project::DeviceCommand::RenameNativeSource {
+                source,
+                name: "Bright Source".into(),
+            },
+        )))
         .unwrap();
     receive_service_event(&service);
     service
-        .submit(Request::Edit(Command::CreateNativeSource {
-            name: "Unused Source".into(),
-            devices: vec![hex_project::default_instrument_state().unwrap()],
-            instrument_index: 0,
-        }))
+        .submit(Request::Edit(Command::from(
+            hex_project::DeviceCommand::CreateNativeSource {
+                name: "Unused Source".into(),
+                devices: vec![hex_project::default_instrument_state().unwrap()],
+                instrument_index: 0,
+            },
+        )))
         .unwrap();
     let unused_event = receive_service_event(&service);
     let Created::NativeSource(unused) = unused_event.created.unwrap() else {
         panic!("source")
     };
     service
-        .submit(Request::Edit(Command::AddMidiTrack {
-            name: "Target".into(),
-        }))
+        .submit(Request::Edit(Command::from(
+            hex_project::MidiCommand::AddMidiTrack {
+                name: "Target".into(),
+            },
+        )))
         .unwrap();
     let event = receive_service_event(&service);
     let Created::Track(target) = event.created.unwrap() else {
@@ -348,9 +358,11 @@ fn source_picker_refuses_pending_gesture_and_stale_choice(cx: &mut TestAppContex
     cx.update(crate::editor::bind_editor_keys);
     let (service, _, receiver, _, _, _) = actor_utility_fixture();
     service
-        .submit(Request::Edit(Command::AddMidiTrack {
-            name: "target".into(),
-        }))
+        .submit(Request::Edit(Command::from(
+            hex_project::MidiCommand::AddMidiTrack {
+                name: "target".into(),
+            },
+        )))
         .unwrap();
     let event = receive_service_event(&service);
     let Created::Track(target) = event.created.unwrap() else {
@@ -415,10 +427,12 @@ fn source_picker_refuses_pending_gesture_and_stale_choice(cx: &mut TestAppContex
     });
     let before = editor.read_with(&visual, |view, _| view.state.as_ref().unwrap().revision);
     editor.update(&mut visual, |view, _| {
-        assert!(view.enqueue(Request::Edit(Command::RenameTrack {
-            track: target,
-            name: "changed".into()
-        })))
+        assert!(view.enqueue(Request::Edit(Command::from(
+            hex_project::TrackCommand::RenameTrack {
+                track: target,
+                name: "changed".into()
+            }
+        ))))
     });
     settle(&editor, &mut visual, |view| {
         !view.edit_pending() && view.state.as_ref().unwrap().revision > before
@@ -458,7 +472,9 @@ fn source_picker_refuses_pending_gesture_and_stale_choice(cx: &mut TestAppContex
         jump.clone()
     });
     editor.update(&mut visual, |view, _| {
-        assert!(view.enqueue(Request::Edit(Command::RemoveTrack(receiver))))
+        assert!(view.enqueue(Request::Edit(Command::from(
+            hex_project::TrackCommand::RemoveTrack(receiver)
+        ))))
     });
     settle(&editor, &mut visual, |view| {
         !view.edit_pending()
@@ -478,7 +494,9 @@ fn source_picker_refuses_pending_gesture_and_stale_choice(cx: &mut TestAppContex
         })
     });
     editor.update(&mut visual, |view, _| {
-        assert!(view.enqueue(Request::Edit(Command::RemoveNativeSource(source))))
+        assert!(view.enqueue(Request::Edit(Command::from(
+            hex_project::DeviceCommand::RemoveNativeSource(source)
+        ))))
     });
     settle(&editor, &mut visual, |view| {
         !view.edit_pending()
@@ -505,24 +523,30 @@ fn source_picker_navigates_to_receiver_and_contributor_without_assigning(cx: &mu
     let (service, state, receiver, _, _, _) = actor_utility_fixture();
     let source = state.project.track(receiver).unwrap().source_id().unwrap();
     service
-        .submit(Request::Edit(Command::AddMidiTrack {
-            name: "Contributor".into(),
-        }))
+        .submit(Request::Edit(Command::from(
+            hex_project::MidiCommand::AddMidiTrack {
+                name: "Contributor".into(),
+            },
+        )))
         .unwrap();
     let Created::Track(contributor) = receive_service_event(&service).created.unwrap() else {
         panic!("contributor")
     };
     service
-        .submit(Request::Edit(Command::BindTrackSource {
-            track: contributor,
-            source: Some(source),
-        }))
+        .submit(Request::Edit(Command::from(
+            hex_project::DeviceCommand::BindTrackSource {
+                track: contributor,
+                source: Some(source),
+            },
+        )))
         .unwrap();
     receive_service_event(&service);
     service
-        .submit(Request::Edit(Command::AddMidiTrack {
-            name: "Target".into(),
-        }))
+        .submit(Request::Edit(Command::from(
+            hex_project::MidiCommand::AddMidiTrack {
+                name: "Target".into(),
+            },
+        )))
         .unwrap();
     let event = receive_service_event(&service);
     let Created::Track(target) = event.created.unwrap() else {
@@ -599,26 +623,32 @@ fn bound_source_picker_reassigns_unlinks_and_preserves_history(cx: &mut TestAppC
     let (service, state, receiver, _, _, _) = actor_utility_fixture();
     let old = state.project.track(receiver).unwrap().source_id().unwrap();
     service
-        .submit(Request::Edit(Command::AddMidiTrack {
-            name: "contributor".into(),
-        }))
+        .submit(Request::Edit(Command::from(
+            hex_project::MidiCommand::AddMidiTrack {
+                name: "contributor".into(),
+            },
+        )))
         .unwrap();
     let Created::Track(track) = receive_service_event(&service).created.unwrap() else {
         panic!("track")
     };
     service
-        .submit(Request::Edit(Command::BindTrackSource {
-            track,
-            source: Some(old),
-        }))
+        .submit(Request::Edit(Command::from(
+            hex_project::DeviceCommand::BindTrackSource {
+                track,
+                source: Some(old),
+            },
+        )))
         .unwrap();
     receive_service_event(&service);
     service
-        .submit(Request::Edit(Command::CreateNativeSource {
-            name: "other source".into(),
-            devices: vec![hex_project::default_instrument_state().unwrap()],
-            instrument_index: 0,
-        }))
+        .submit(Request::Edit(Command::from(
+            hex_project::DeviceCommand::CreateNativeSource {
+                name: "other source".into(),
+                devices: vec![hex_project::default_instrument_state().unwrap()],
+                instrument_index: 0,
+            },
+        )))
         .unwrap();
     let event = receive_service_event(&service);
     let Created::NativeSource(other) = event.created.unwrap() else {
@@ -809,18 +839,22 @@ fn bound_source_picker_explicitly_changes_receiver_and_undoes(cx: &mut TestAppCo
     let (service, state, receiver, _, _, _) = actor_utility_fixture();
     let source = state.project.track(receiver).unwrap().source_id().unwrap();
     service
-        .submit(Request::Edit(Command::AddMidiTrack {
-            name: "contributor".into(),
-        }))
+        .submit(Request::Edit(Command::from(
+            hex_project::MidiCommand::AddMidiTrack {
+                name: "contributor".into(),
+            },
+        )))
         .unwrap();
     let Created::Track(contributor) = receive_service_event(&service).created.unwrap() else {
         panic!("track")
     };
     service
-        .submit(Request::Edit(Command::BindTrackSource {
-            track: contributor,
-            source: Some(source),
-        }))
+        .submit(Request::Edit(Command::from(
+            hex_project::DeviceCommand::BindTrackSource {
+                track: contributor,
+                source: Some(source),
+            },
+        )))
         .unwrap();
     let event = receive_service_event(&service);
     let original = event.state.project.clone();
@@ -925,7 +959,9 @@ fn bound_source_picker_explicitly_changes_receiver_and_undoes(cx: &mut TestAppCo
             })
     });
     editor.update(&mut visual, |view, _| {
-        assert!(view.enqueue(Request::Edit(Command::RemoveTrack(contributor))))
+        assert!(view.enqueue(Request::Edit(Command::from(
+            hex_project::TrackCommand::RemoveTrack(contributor)
+        ))))
     });
     settle(&editor, &mut visual, |view| {
         !view.edit_pending()
@@ -994,26 +1030,32 @@ fn source_edit_cancels_a_published_seek(cx: &mut TestAppContext, kind: SourceEdi
         .source_id()
         .unwrap();
     service
-        .submit(Request::Edit(Command::AddMidiTrack {
-            name: "contributor".into(),
-        }))
+        .submit(Request::Edit(Command::from(
+            hex_project::MidiCommand::AddMidiTrack {
+                name: "contributor".into(),
+            },
+        )))
         .unwrap();
     let Created::Track(track) = receive_service_event(&service).created.unwrap() else {
         panic!("track")
     };
     service
-        .submit(Request::Edit(Command::BindTrackSource {
-            track,
-            source: Some(source),
-        }))
+        .submit(Request::Edit(Command::from(
+            hex_project::DeviceCommand::BindTrackSource {
+                track,
+                source: Some(source),
+            },
+        )))
         .unwrap();
     receive_service_event(&service);
     service
-        .submit(Request::Edit(Command::CreateNativeSource {
-            name: "unused".into(),
-            devices: vec![hex_project::default_instrument_state().unwrap()],
-            instrument_index: 0,
-        }))
+        .submit(Request::Edit(Command::from(
+            hex_project::DeviceCommand::CreateNativeSource {
+                name: "unused".into(),
+                devices: vec![hex_project::default_instrument_state().unwrap()],
+                instrument_index: 0,
+            },
+        )))
         .unwrap();
     let event = receive_service_event(&service);
     let Created::NativeSource(unused) = event.created.unwrap() else {
@@ -1153,11 +1195,13 @@ fn source_manager_lists_and_deletes_without_assigning(cx: &mut TestAppContext) {
     let (service, state, receiver, _, _, _) = actor_utility_fixture();
     let bound = state.project.track(receiver).unwrap().source_id().unwrap();
     service
-        .submit(Request::Edit(Command::CreateNativeSource {
-            name: "unused source".into(),
-            devices: vec![hex_project::default_instrument_state().unwrap()],
-            instrument_index: 0,
-        }))
+        .submit(Request::Edit(Command::from(
+            hex_project::DeviceCommand::CreateNativeSource {
+                name: "unused source".into(),
+                devices: vec![hex_project::default_instrument_state().unwrap()],
+                instrument_index: 0,
+            },
+        )))
         .unwrap();
     let event = receive_service_event(&service);
     let Created::NativeSource(unused) = event.created.unwrap() else {
@@ -1357,9 +1401,11 @@ fn source_manager_creates_an_unassigned_instrument_from_empty_project(cx: &mut T
     let service = Service::new(48_000, 8, 8_000_000).unwrap();
     receive_service_event(&service);
     service
-        .submit(Request::Edit(Command::AddMidiTrack {
-            name: "target".into(),
-        }))
+        .submit(Request::Edit(Command::from(
+            hex_project::MidiCommand::AddMidiTrack {
+                name: "target".into(),
+            },
+        )))
         .unwrap();
     let event = receive_service_event(&service);
     let Created::Track(track) = event.created.unwrap() else {
@@ -1613,11 +1659,13 @@ fn unassigned_source_name_refuses_invalid_and_stale_drafts(cx: &mut TestAppConte
     cx.update(crate::editor::bind_editor_keys);
     let (service, _, track, _, _, _) = actor_utility_fixture();
     service
-        .submit(Request::Edit(Command::CreateNativeSource {
-            name: "unused".into(),
-            devices: vec![hex_project::default_instrument_state().unwrap()],
-            instrument_index: 0,
-        }))
+        .submit(Request::Edit(Command::from(
+            hex_project::DeviceCommand::CreateNativeSource {
+                name: "unused".into(),
+                devices: vec![hex_project::default_instrument_state().unwrap()],
+                instrument_index: 0,
+            },
+        )))
         .unwrap();
     let event = receive_service_event(&service);
     let Created::NativeSource(source) = event.created.unwrap() else {
@@ -1755,9 +1803,11 @@ fn source_picker_shows_multi_selection_and_keeps_manager_independent(cx: &mut Te
     cx.update(crate::editor::bind_editor_keys);
     let (service, _, receiver, _, _, _) = actor_utility_fixture();
     service
-        .submit(Request::Edit(Command::AddMidiTrack {
-            name: "unbound".into(),
-        }))
+        .submit(Request::Edit(Command::from(
+            hex_project::MidiCommand::AddMidiTrack {
+                name: "unbound".into(),
+            },
+        )))
         .unwrap();
     let event = receive_service_event(&service);
     let Created::Track(unbound) = event.created.unwrap() else {
@@ -1856,9 +1906,11 @@ fn source_picker_without_sources_is_an_inert_empty_state(cx: &mut TestAppContext
     let service = Service::new(48_000, 8, 8_000_000).unwrap();
     receive_service_event(&service);
     service
-        .submit(Request::Edit(Command::AddMidiTrack {
-            name: "target".into(),
-        }))
+        .submit(Request::Edit(Command::from(
+            hex_project::MidiCommand::AddMidiTrack {
+                name: "target".into(),
+            },
+        )))
         .unwrap();
     let event = receive_service_event(&service);
     let Created::Track(track) = event.created.unwrap() else {
@@ -1887,11 +1939,13 @@ fn source_picker_keeps_released_device_preview_until_terminal_ack(cx: &mut TestA
     );
     let original_source = state.project.track(track).unwrap().source_id().unwrap();
     service
-        .submit(Request::Edit(Command::CreateNativeSource {
-            name: "other source".into(),
-            devices: vec![hex_project::default_instrument_state().unwrap()],
-            instrument_index: 0,
-        }))
+        .submit(Request::Edit(Command::from(
+            hex_project::DeviceCommand::CreateNativeSource {
+                name: "other source".into(),
+                devices: vec![hex_project::default_instrument_state().unwrap()],
+                instrument_index: 0,
+            },
+        )))
         .unwrap();
     let event = receive_service_event(&service);
     let Created::NativeSource(other) = event.created.unwrap() else {
@@ -2009,10 +2063,12 @@ fn group_track_keeps_project_source_manager_reachable(cx: &mut TestAppContext) {
     cx.update(crate::editor::bind_editor_keys);
     let (service, _, receiver, _, _, _) = actor_utility_fixture();
     service
-        .submit(Request::Edit(Command::GroupTracks {
-            tracks: hex_project::TrackSelectionIds::new(&[receiver]).unwrap(),
-            name: "group".into(),
-        }))
+        .submit(Request::Edit(Command::from(
+            hex_project::TrackCommand::GroupTracks {
+                tracks: hex_project::TrackSelectionIds::new(&[receiver]).unwrap(),
+                name: "group".into(),
+            },
+        )))
         .unwrap();
     let event = receive_service_event(&service);
     let Created::Track(group) = event.created.unwrap() else {
@@ -2086,9 +2142,11 @@ fn bus_panels_keep_project_source_manager_reachable(cx: &mut TestAppContext) {
     cx.update(crate::editor::bind_editor_keys);
     let (service, _, track, _, _, _) = actor_utility_fixture();
     service
-        .submit(Request::Edit(Command::AddReturnTrack {
-            name: "return".into(),
-        }))
+        .submit(Request::Edit(Command::from(
+            hex_project::TrackCommand::AddReturnTrack {
+                name: "return".into(),
+            },
+        )))
         .unwrap();
     let event = receive_service_event(&service);
     let return_id = event.state.project.return_tracks()[0].id();
@@ -2186,18 +2244,22 @@ fn source_manager_navigates_linked_tracks_without_assignment(cx: &mut TestAppCon
     let (service, state, receiver, _, _, _) = actor_utility_fixture();
     let source = state.project.track(receiver).unwrap().source_id().unwrap();
     service
-        .submit(Request::Edit(Command::AddMidiTrack {
-            name: "Contributor".into(),
-        }))
+        .submit(Request::Edit(Command::from(
+            hex_project::MidiCommand::AddMidiTrack {
+                name: "Contributor".into(),
+            },
+        )))
         .unwrap();
     let Created::Track(contributor) = receive_service_event(&service).created.unwrap() else {
         panic!("contributor")
     };
     service
-        .submit(Request::Edit(Command::BindTrackSource {
-            track: contributor,
-            source: Some(source),
-        }))
+        .submit(Request::Edit(Command::from(
+            hex_project::DeviceCommand::BindTrackSource {
+                track: contributor,
+                source: Some(source),
+            },
+        )))
         .unwrap();
     let event = receive_service_event(&service);
     let original = event.state.project.clone();
@@ -2277,10 +2339,12 @@ fn source_manager_navigates_linked_tracks_without_assignment(cx: &mut TestAppCon
         })
     });
     editor.update(&mut visual, |view, _| {
-        assert!(view.enqueue(Request::Edit(Command::RenameNativeSource {
-            source,
-            name: "renamed source".into(),
-        })));
+        assert!(view.enqueue(Request::Edit(Command::from(
+            hex_project::DeviceCommand::RenameNativeSource {
+                source,
+                name: "renamed source".into(),
+            }
+        ))));
     });
     settle(&editor, &mut visual, |view| {
         !view.edit_pending() && view.state.as_ref().unwrap().revision > revision
@@ -2310,19 +2374,23 @@ fn source_picker_adds_first_utility(cx: &mut TestAppContext, from_contributor: b
     let (service, state, receiver, _, _, _) = actor_utility_fixture();
     let source = state.project.track(receiver).unwrap().source_id().unwrap();
     service
-        .submit(Request::Edit(Command::AddMidiTrack {
-            name: "contributor".into(),
-        }))
+        .submit(Request::Edit(Command::from(
+            hex_project::MidiCommand::AddMidiTrack {
+                name: "contributor".into(),
+            },
+        )))
         .unwrap();
     let added = receive_service_event(&service);
     let Created::Track(contributor) = added.created.unwrap() else {
         panic!("contributor")
     };
     service
-        .submit(Request::Edit(Command::BindTrackSource {
-            track: contributor,
-            source: Some(source),
-        }))
+        .submit(Request::Edit(Command::from(
+            hex_project::DeviceCommand::BindTrackSource {
+                track: contributor,
+                source: Some(source),
+            },
+        )))
         .unwrap();
     let bound = receive_service_event(&service);
     let local = bound
@@ -2482,19 +2550,23 @@ fn source_picker_removes_sole_utility(cx: &mut TestAppContext, from_contributor:
         .instrument()
         .id();
     service
-        .submit(Request::Edit(Command::AddMidiTrack {
-            name: "contributor".into(),
-        }))
+        .submit(Request::Edit(Command::from(
+            hex_project::MidiCommand::AddMidiTrack {
+                name: "contributor".into(),
+            },
+        )))
         .unwrap();
     let added = receive_service_event(&service);
     let Created::Track(contributor) = added.created.unwrap() else {
         panic!("contributor")
     };
     service
-        .submit(Request::Edit(Command::BindTrackSource {
-            track: contributor,
-            source: Some(source),
-        }))
+        .submit(Request::Edit(Command::from(
+            hex_project::DeviceCommand::BindTrackSource {
+                track: contributor,
+                source: Some(source),
+            },
+        )))
         .unwrap();
     let bound = receive_service_event(&service);
     service
@@ -2716,19 +2788,23 @@ fn source_picker_appends_utility(cx: &mut TestAppContext, from_contributor: bool
         .instrument()
         .id();
     service
-        .submit(Request::Edit(Command::AddMidiTrack {
-            name: "contributor".into(),
-        }))
+        .submit(Request::Edit(Command::from(
+            hex_project::MidiCommand::AddMidiTrack {
+                name: "contributor".into(),
+            },
+        )))
         .unwrap();
     let added = receive_service_event(&service);
     let Created::Track(contributor) = added.created.unwrap() else {
         panic!("contributor")
     };
     service
-        .submit(Request::Edit(Command::BindTrackSource {
-            track: contributor,
-            source: Some(source),
-        }))
+        .submit(Request::Edit(Command::from(
+            hex_project::DeviceCommand::BindTrackSource {
+                track: contributor,
+                source: Some(source),
+            },
+        )))
         .unwrap();
     receive_service_event(&service);
     let definition = &hex_devices::utility::UTILITY_DEFINITION;
@@ -2740,10 +2816,12 @@ fn source_picker_appends_utility(cx: &mut TestAppContext, from_contributor: bool
         )
         .unwrap();
     service
-        .submit(Request::Edit(Command::InsertNestedDevice {
-            parent: instrument,
-            state,
-        }))
+        .submit(Request::Edit(Command::from(
+            hex_project::DeviceCommand::InsertNestedDevice {
+                parent: instrument,
+                state,
+            },
+        )))
         .unwrap();
     let inserted = receive_service_event(&service);
     assert!(inserted.error.is_none(), "{:?}", inserted.error);
@@ -2915,10 +2993,12 @@ fn source_picker_hides_utility_append_for_other_effect_types(cx: &mut TestAppCon
     )
     .unwrap();
     service
-        .submit(Request::Edit(Command::InsertNestedDevice {
-            parent: instrument,
-            state,
-        }))
+        .submit(Request::Edit(Command::from(
+            hex_project::DeviceCommand::InsertNestedDevice {
+                parent: instrument,
+                state,
+            },
+        )))
         .unwrap();
     let inserted = receive_service_event(&service);
     assert!(inserted.error.is_none(), "{:?}", inserted.error);
@@ -2966,19 +3046,23 @@ fn source_picker_removes_shared_utility(
         .instrument()
         .id();
     service
-        .submit(Request::Edit(Command::AddMidiTrack {
-            name: "contributor".into(),
-        }))
+        .submit(Request::Edit(Command::from(
+            hex_project::MidiCommand::AddMidiTrack {
+                name: "contributor".into(),
+            },
+        )))
         .unwrap();
     let added = receive_service_event(&service);
     let Created::Track(contributor) = added.created.unwrap() else {
         panic!("contributor")
     };
     service
-        .submit(Request::Edit(Command::BindTrackSource {
-            track: contributor,
-            source: Some(source),
-        }))
+        .submit(Request::Edit(Command::from(
+            hex_project::DeviceCommand::BindTrackSource {
+                track: contributor,
+                source: Some(source),
+            },
+        )))
         .unwrap();
     let mut current = receive_service_event(&service);
     let utility = hex_engine::default_native_device_state_for_class(
@@ -2988,10 +3072,12 @@ fn source_picker_removes_shared_utility(
     .unwrap();
     for _ in 0..3 {
         service
-            .submit(Request::Edit(Command::InsertNestedDevice {
-                parent: instrument,
-                state: utility.clone(),
-            }))
+            .submit(Request::Edit(Command::from(
+                hex_project::DeviceCommand::InsertNestedDevice {
+                    parent: instrument,
+                    state: utility.clone(),
+                },
+            )))
             .unwrap();
         current = receive_service_event(&service);
         assert!(current.error.is_none(), "{:?}", current.error);
@@ -3117,20 +3203,24 @@ fn source_picker_does_not_offer_subtree_removal(cx: &mut TestAppContext) {
     )
     .unwrap();
     service
-        .submit(Request::Edit(Command::InsertNestedDevice {
-            parent: instrument,
-            state: utility.clone(),
-        }))
+        .submit(Request::Edit(Command::from(
+            hex_project::DeviceCommand::InsertNestedDevice {
+                parent: instrument,
+                state: utility.clone(),
+            },
+        )))
         .unwrap();
     let parent = receive_service_event(&service);
     let Created::Device(parent) = parent.created.unwrap() else {
         panic!("parent")
     };
     service
-        .submit(Request::Edit(Command::InsertNestedDevice {
-            parent,
-            state: utility,
-        }))
+        .submit(Request::Edit(Command::from(
+            hex_project::DeviceCommand::InsertNestedDevice {
+                parent,
+                state: utility,
+            },
+        )))
         .unwrap();
     let nested = receive_service_event(&service);
     assert!(nested.error.is_none(), "{:?}", nested.error);
@@ -3175,19 +3265,23 @@ fn source_picker_moves_shared_utility(cx: &mut TestAppContext, earlier: bool) {
         .instrument()
         .id();
     service
-        .submit(Request::Edit(Command::AddMidiTrack {
-            name: "contributor".into(),
-        }))
+        .submit(Request::Edit(Command::from(
+            hex_project::MidiCommand::AddMidiTrack {
+                name: "contributor".into(),
+            },
+        )))
         .unwrap();
     let added = receive_service_event(&service);
     let Created::Track(contributor) = added.created.unwrap() else {
         panic!("contributor")
     };
     service
-        .submit(Request::Edit(Command::BindTrackSource {
-            track: contributor,
-            source: Some(source),
-        }))
+        .submit(Request::Edit(Command::from(
+            hex_project::DeviceCommand::BindTrackSource {
+                track: contributor,
+                source: Some(source),
+            },
+        )))
         .unwrap();
     let mut current = receive_service_event(&service);
     let utility = hex_engine::default_native_device_state_for_class(
@@ -3197,10 +3291,12 @@ fn source_picker_moves_shared_utility(cx: &mut TestAppContext, earlier: bool) {
     .unwrap();
     for _ in 0..3 {
         service
-            .submit(Request::Edit(Command::InsertNestedDevice {
-                parent: instrument,
-                state: utility.clone(),
-            }))
+            .submit(Request::Edit(Command::from(
+                hex_project::DeviceCommand::InsertNestedDevice {
+                    parent: instrument,
+                    state: utility.clone(),
+                },
+            )))
             .unwrap();
         current = receive_service_event(&service);
         assert!(current.error.is_none(), "{:?}", current.error);
@@ -3444,11 +3540,13 @@ fn source_manager_edits_unassigned_fm_without_track_authority(cx: &mut TestAppCo
     )
     .unwrap();
     service
-        .submit(Request::Edit(Command::CreateNativeSource {
-            name: "unassigned fm".into(),
-            devices: vec![fm],
-            instrument_index: 0,
-        }))
+        .submit(Request::Edit(Command::from(
+            hex_project::DeviceCommand::CreateNativeSource {
+                name: "unassigned fm".into(),
+                devices: vec![fm],
+                instrument_index: 0,
+            },
+        )))
         .unwrap();
     let event = receive_service_event(&service);
     let Some(Created::NativeSource(source)) = event.created else {
@@ -3462,19 +3560,23 @@ fn source_manager_edits_unassigned_fm_without_track_authority(cx: &mut TestAppCo
         .instrument()
         .id();
     service
-        .submit(Request::Edit(Command::AddMidiTrack {
-            name: "later contributor".into(),
-        }))
+        .submit(Request::Edit(Command::from(
+            hex_project::MidiCommand::AddMidiTrack {
+                name: "later contributor".into(),
+            },
+        )))
         .unwrap();
     let before_bind = receive_service_event(&service);
     let Some(Created::Track(contributor)) = before_bind.created else {
         panic!("contributor")
     };
     service
-        .submit(Request::Edit(Command::BindTrackSource {
-            track: contributor,
-            source: Some(source),
-        }))
+        .submit(Request::Edit(Command::from(
+            hex_project::DeviceCommand::BindTrackSource {
+                track: contributor,
+                source: Some(source),
+            },
+        )))
         .unwrap();
     let bound_event = receive_service_event(&service);
     let (handle, editor) = actor_editor_window(cx, service, before_bind.state, receiver);
@@ -3638,10 +3740,12 @@ fn source_manager_edits_unassigned_fm_without_track_authority(cx: &mut TestAppCo
         value(view) == ParameterValue::Float(2.0)
     });
     editor.update(&mut visual, |view, _| {
-        assert!(view.enqueue(Request::Edit(Command::BindTrackSource {
-            track: contributor,
-            source: None
-        })))
+        assert!(view.enqueue(Request::Edit(Command::from(
+            hex_project::DeviceCommand::BindTrackSource {
+                track: contributor,
+                source: None
+            }
+        ))))
     });
     settle(&editor, &mut visual, |view| {
         view.state
@@ -3654,7 +3758,9 @@ fn source_manager_edits_unassigned_fm_without_track_authority(cx: &mut TestAppCo
             .is_none()
     });
     editor.update(&mut visual, |view, _| {
-        assert!(view.enqueue(Request::Edit(Command::RemoveNativeSource(source))))
+        assert!(view.enqueue(Request::Edit(Command::from(
+            hex_project::DeviceCommand::RemoveNativeSource(source)
+        ))))
     });
     settle(&editor, &mut visual, |view| {
         view.state
@@ -3694,11 +3800,13 @@ fn source_manager_retires_preview_with_replaced_instrument_event(cx: &mut TestAp
     let fm = hex_engine::default_native_device_state_for_class(NativeDeviceClass::Instrument, kind)
         .unwrap();
     service
-        .submit(Request::Edit(Command::CreateNativeSource {
-            name: "pending fm".into(),
-            devices: vec![fm.clone()],
-            instrument_index: 0,
-        }))
+        .submit(Request::Edit(Command::from(
+            hex_project::DeviceCommand::CreateNativeSource {
+                name: "pending fm".into(),
+                devices: vec![fm.clone()],
+                instrument_index: 0,
+            },
+        )))
         .unwrap();
     let created = receive_service_event(&service);
     let Some(Created::NativeSource(source)) = created.created else {
@@ -3712,9 +3820,11 @@ fn source_manager_retires_preview_with_replaced_instrument_event(cx: &mut TestAp
         .instrument()
         .id();
     service
-        .submit(Request::Edit(Command::AddMidiTrack {
-            name: "later contributor".into(),
-        }))
+        .submit(Request::Edit(Command::from(
+            hex_project::MidiCommand::AddMidiTrack {
+                name: "later contributor".into(),
+            },
+        )))
         .unwrap();
     let before_bind = receive_service_event(&service);
     let Some(Created::Track(contributor)) = before_bind.created else {
@@ -3750,19 +3860,23 @@ fn source_manager_retires_preview_with_replaced_instrument_event(cx: &mut TestAp
             .is_some()
     );
     service
-        .submit(Request::Edit(Command::BindTrackSource {
-            track: contributor,
-            source: Some(source),
-        }))
+        .submit(Request::Edit(Command::from(
+            hex_project::DeviceCommand::BindTrackSource {
+                track: contributor,
+                source: Some(source),
+            },
+        )))
         .unwrap();
     let bound = receive_service_event(&service);
     assert!(bound.active_device_gesture.is_some());
     service
-        .submit(Request::Edit(Command::ReplaceTrackInstrument {
-            track: contributor,
-            replacing: device,
-            state: fm,
-        }))
+        .submit(Request::Edit(Command::from(
+            hex_project::DeviceCommand::ReplaceTrackInstrument {
+                track: contributor,
+                replacing: device,
+                state: fm,
+            },
+        )))
         .unwrap();
     let replaced = receive_service_event(&service);
     let new_device = replaced
@@ -3874,11 +3988,13 @@ fn unsupported_unassigned_source_view_can_be_closed(cx: &mut TestAppContext) {
     )
     .unwrap();
     service
-        .submit(Request::Edit(Command::CreateNativeSource {
-            name: "unsupported fm".into(),
-            devices: vec![invalid],
-            instrument_index: 0,
-        }))
+        .submit(Request::Edit(Command::from(
+            hex_project::DeviceCommand::CreateNativeSource {
+                name: "unsupported fm".into(),
+                devices: vec![invalid],
+                instrument_index: 0,
+            },
+        )))
         .unwrap();
     let created = receive_service_event(&service);
     assert!(created.error.is_none(), "{:?}", created.error);
@@ -3915,11 +4031,13 @@ fn source_manager_edits_unassigned_operator_with_its_specialized_panel(cx: &mut 
     )
     .unwrap();
     service
-        .submit(Request::Edit(Command::CreateNativeSource {
-            name: "unassigned operator".into(),
-            devices: vec![operator],
-            instrument_index: 0,
-        }))
+        .submit(Request::Edit(Command::from(
+            hex_project::DeviceCommand::CreateNativeSource {
+                name: "unassigned operator".into(),
+                devices: vec![operator],
+                instrument_index: 0,
+            },
+        )))
         .unwrap();
     let created = receive_service_event(&service);
     let Some(Created::NativeSource(source)) = created.created else {
@@ -4059,10 +4177,12 @@ fn source_manager_edits_unassigned_operator_with_its_specialized_panel(cx: &mut 
         value(view) == ParameterValue::Float(2.0)
     });
     editor.update(&mut visual, |view, _| {
-        assert!(view.enqueue(Request::Edit(Command::BindTrackSource {
-            track: receiver,
-            source: Some(source)
-        })))
+        assert!(view.enqueue(Request::Edit(Command::from(
+            hex_project::DeviceCommand::BindTrackSource {
+                track: receiver,
+                source: Some(source)
+            }
+        ))))
     });
     settle(&editor, &mut visual, |view| {
         view.state
@@ -4094,11 +4214,13 @@ fn unassigned_sampler_parameter_target_refuses_stale_source_context(cx: &mut Tes
     )
     .unwrap();
     service
-        .submit(Request::Edit(Command::CreateNativeSource {
-            name: "unassigned sampler".into(),
-            devices: vec![sampler],
-            instrument_index: 0,
-        }))
+        .submit(Request::Edit(Command::from(
+            hex_project::DeviceCommand::CreateNativeSource {
+                name: "unassigned sampler".into(),
+                devices: vec![sampler],
+                instrument_index: 0,
+            },
+        )))
         .unwrap();
     let created = receive_service_event(&service);
     let Some(Created::NativeSource(source)) = created.created else {
@@ -4112,19 +4234,23 @@ fn unassigned_sampler_parameter_target_refuses_stale_source_context(cx: &mut Tes
         .instrument()
         .id();
     service
-        .submit(Request::Edit(Command::AddMidiTrack {
-            name: "contributor".into(),
-        }))
+        .submit(Request::Edit(Command::from(
+            hex_project::MidiCommand::AddMidiTrack {
+                name: "contributor".into(),
+            },
+        )))
         .unwrap();
     let unbound = receive_service_event(&service);
     let Some(Created::Track(contributor)) = unbound.created else {
         panic!("track")
     };
     service
-        .submit(Request::Edit(Command::BindTrackSource {
-            track: contributor,
-            source: Some(source),
-        }))
+        .submit(Request::Edit(Command::from(
+            hex_project::DeviceCommand::BindTrackSource {
+                track: contributor,
+                source: Some(source),
+            },
+        )))
         .unwrap();
     let bound = receive_service_event(&service);
     let replacement = hex_engine::default_native_device_state_for_class(
@@ -4133,22 +4259,28 @@ fn unassigned_sampler_parameter_target_refuses_stale_source_context(cx: &mut Tes
     )
     .unwrap();
     service
-        .submit(Request::Edit(Command::ReplaceTrackInstrument {
-            track: contributor,
-            replacing: device,
-            state: replacement,
-        }))
+        .submit(Request::Edit(Command::from(
+            hex_project::DeviceCommand::ReplaceTrackInstrument {
+                track: contributor,
+                replacing: device,
+                state: replacement,
+            },
+        )))
         .unwrap();
     receive_service_event(&service);
     service
-        .submit(Request::Edit(Command::BindTrackSource {
-            track: contributor,
-            source: None,
-        }))
+        .submit(Request::Edit(Command::from(
+            hex_project::DeviceCommand::BindTrackSource {
+                track: contributor,
+                source: None,
+            },
+        )))
         .unwrap();
     let replaced = receive_service_event(&service);
     service
-        .submit(Request::Edit(Command::RemoveNativeSource(source)))
+        .submit(Request::Edit(Command::from(
+            hex_project::DeviceCommand::RemoveNativeSource(source),
+        )))
         .unwrap();
     let removed = receive_service_event(&service);
     let (_, editor) = actor_editor_window(cx, service, unbound.state.clone(), selected);
@@ -4201,19 +4333,19 @@ fn unassigned_sampler_numeric_panel_retains_draft_and_receipt_across_repaints(
     let original_track = initial.project.track(selected).unwrap().clone();
     let mut model = Editor::new((*initial.project).clone(), 16).unwrap();
     let Created::Asset(asset) = model
-        .execute(Command::AddAsset {
+        .execute(Command::from(hex_project::ClipCommand::AddAsset {
             path: "source.wav".into(),
             sample_rate: 48_000,
             frames: 4,
-        })
+        }))
         .unwrap()
     else {
         panic!("asset")
     };
     let Created::Track(other_track) = model
-        .execute(Command::AddMidiTrack {
+        .execute(Command::from(hex_project::MidiCommand::AddMidiTrack {
             name: "other track".into(),
-        })
+        }))
         .unwrap()
     else {
         panic!("other track")
@@ -4222,11 +4354,13 @@ fn unassigned_sampler_numeric_panel_retains_draft_and_receipt_across_repaints(
         hex_engine::native_device_resources::current_sampler_fixture::one_shot_state(4, asset)
             .unwrap();
     let Created::NativeSource(source) = model
-        .execute(Command::CreateNativeSource {
-            name: "unassigned sampler".into(),
-            devices: vec![sampler],
-            instrument_index: 0,
-        })
+        .execute(Command::from(
+            hex_project::DeviceCommand::CreateNativeSource {
+                name: "unassigned sampler".into(),
+                devices: vec![sampler],
+                instrument_index: 0,
+            },
+        ))
         .unwrap()
     else {
         panic!("source")
@@ -4363,10 +4497,12 @@ fn unassigned_sampler_numeric_panel_retains_draft_and_receipt_across_repaints(
         .unwrap();
         let mut model = Editor::new((*installed.project).clone(), 16).unwrap();
         model
-            .execute(Command::ReplaceDeviceState {
-                device,
-                state: patched,
-            })
+            .execute(Command::from(
+                hex_project::DeviceCommand::ReplaceDeviceState {
+                    device,
+                    state: patched,
+                },
+            ))
             .unwrap();
         installed.project = Arc::new(model.project().clone());
         event.sampler_edit_complete = Some(request.request_id);
@@ -4414,11 +4550,13 @@ fn unassigned_empty_sampler_load_cancellation_keeps_source_custody(cx: &mut Test
     )
     .unwrap();
     service
-        .submit(Request::Edit(Command::CreateNativeSource {
-            name: "empty sampler".into(),
-            devices: vec![sampler],
-            instrument_index: 0,
-        }))
+        .submit(Request::Edit(Command::from(
+            hex_project::DeviceCommand::CreateNativeSource {
+                name: "empty sampler".into(),
+                devices: vec![sampler],
+                instrument_index: 0,
+            },
+        )))
         .unwrap();
     let created = receive_service_event(&service);
     assert!(created.error.is_none(), "{:?}", created.error);
@@ -4483,11 +4621,11 @@ fn unassigned_sampler_waveform_drag_retains_source_preview_until_terminal(cx: &m
     let original_track = initial.project.track(selected).unwrap().clone();
     let mut model = Editor::new((*initial.project).clone(), 16).unwrap();
     let Created::Asset(asset) = model
-        .execute(Command::AddAsset {
+        .execute(Command::from(hex_project::ClipCommand::AddAsset {
             path: "waveform.wav".into(),
             sample_rate: 48_000,
             frames: 1024,
-        })
+        }))
         .unwrap()
     else {
         panic!("asset")
@@ -4496,11 +4634,13 @@ fn unassigned_sampler_waveform_drag_retains_source_preview_until_terminal(cx: &m
         hex_engine::native_device_resources::current_sampler_fixture::one_shot_state(1024, asset)
             .unwrap();
     let Created::NativeSource(source) = model
-        .execute(Command::CreateNativeSource {
-            name: "waveform source".into(),
-            devices: vec![sampler],
-            instrument_index: 0,
-        })
+        .execute(Command::from(
+            hex_project::DeviceCommand::CreateNativeSource {
+                name: "waveform source".into(),
+                devices: vec![sampler],
+                instrument_index: 0,
+            },
+        ))
         .unwrap()
     else {
         panic!("source")
@@ -4620,10 +4760,12 @@ fn unassigned_sampler_waveform_drag_retains_source_preview_until_terminal(cx: &m
         .unwrap();
         let mut model = Editor::new((*state.project).clone(), 16).unwrap();
         model
-            .execute(Command::ReplaceDeviceState {
-                device,
-                state: patched,
-            })
+            .execute(Command::from(
+                hex_project::DeviceCommand::ReplaceDeviceState {
+                    device,
+                    state: patched,
+                },
+            ))
             .unwrap();
         state.project = Arc::new(model.project().clone());
         state.revision += 1;

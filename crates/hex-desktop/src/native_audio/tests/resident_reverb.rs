@@ -23,25 +23,31 @@ fn ordinary_native_reverb_track_return_edits_frozen_removal_and_stop_reach_real_
     let device = added.state.project.track(track).unwrap().devices()[0].id();
     let state = added.state.project.device(device).unwrap().state().clone();
     (applied, _) = h.applied(applied);
-    let bus = h.run(Request::Edit(Command::AddReturnTrack {
-        name: "room".into(),
-    }));
+    let bus = h.run(Request::Edit(Command::from(
+        hex_project::TrackCommand::AddReturnTrack {
+            name: "room".into(),
+        },
+    )));
     let Some(Created::ReturnTrack(bus)) = bus.created else {
         panic!("return");
     };
     (applied, _) = h.applied(applied);
-    let returned = h.run(Request::Edit(Command::InsertReturnDevice {
-        return_track: bus,
-        before: None,
-        state,
-    }));
+    let returned = h.run(Request::Edit(Command::from(
+        hex_project::DeviceCommand::InsertReturnDevice {
+            return_track: bus,
+            before: None,
+            state,
+        },
+    )));
     let return_device = returned.state.project.return_tracks()[0].devices()[0].id();
     (applied, _) = h.applied(applied);
-    h.run(Request::Edit(Command::SetReturnSend {
-        track,
-        return_track: bus,
-        gain: 1.0,
-    }));
+    h.run(Request::Edit(Command::from(
+        hex_project::TrackCommand::SetReturnSend {
+            track,
+            return_track: bus,
+            gain: 1.0,
+        },
+    )));
     (applied, _) = h.applied(applied);
     h.audio
         .as_mut()
@@ -71,14 +77,18 @@ fn ordinary_native_reverb_track_return_edits_frozen_removal_and_stop_reach_real_
             hex_session::device_gesture::ParameterValue::Bool(true),
         )
         .unwrap();
-        h.run(Request::Edit(Command::ReplaceDeviceState {
-            device: id,
-            state: frozen,
-        }));
+        h.run(Request::Edit(Command::from(
+            hex_project::DeviceCommand::ReplaceDeviceState {
+                device: id,
+                state: frozen,
+            },
+        )));
         (applied, _) = h.applied(applied);
     }
     for id in [device, return_device] {
-        h.run(Request::Edit(Command::RemoveDevice(id)));
+        h.run(Request::Edit(Command::from(
+            hex_project::DeviceCommand::RemoveDevice(id),
+        )));
         (applied, _) = h.applied(applied);
     }
     assert!(

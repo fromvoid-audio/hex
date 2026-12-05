@@ -9,7 +9,9 @@ fn beat(value: u64) -> BeatTime {
 
 fn add_track(editor: &mut Editor, name: &str) -> TrackId {
     match editor
-        .execute(Command::AddMidiTrack { name: name.into() })
+        .execute(Command::from(hex_project::MidiCommand::AddMidiTrack {
+            name: name.into(),
+        }))
         .expect("add instrument track")
     {
         Created::Track(id) => id,
@@ -19,7 +21,9 @@ fn add_track(editor: &mut Editor, name: &str) -> TrackId {
 
 fn add_scene(editor: &mut Editor, name: &str) -> hex_project::SceneId {
     match editor
-        .execute(Command::AddScene { name: name.into() })
+        .execute(Command::from(hex_project::ClipCommand::AddScene {
+            name: name.into(),
+        }))
         .expect("add scene")
     {
         Created::Scene(id) => id,
@@ -35,12 +39,14 @@ fn add_session_clip(
     source_length: BeatTime,
 ) -> hex_project::ClipId {
     match editor
-        .execute(Command::CreateSessionMidiClip {
-            track,
-            scene,
-            name: name.into(),
-            source_length,
-        })
+        .execute(Command::from(
+            hex_project::ClipCommand::CreateSessionMidiClip {
+                track,
+                scene,
+                name: name.into(),
+                source_length,
+            },
+        ))
         .expect("create Session MIDI clip")
     {
         Created::SessionClip(id) => id,
@@ -58,14 +64,14 @@ fn add_note(
     velocity: u8,
 ) -> hex_project::NoteId {
     match editor
-        .execute(Command::AddMidiNote {
+        .execute(Command::from(hex_project::MidiCommand::AddMidiNote {
             clip,
             start,
             duration,
             pitch,
             channel,
             velocity,
-        })
+        }))
         .expect("add MIDI note")
     {
         Created::Note(id) => id,
@@ -113,29 +119,35 @@ fn duplicate_scene_copies_cells_with_fresh_ids_and_independent_sources() {
         91,
     );
     editor
-        .execute(Command::SetSessionMidiClipSource {
-            clip: source_a,
-            source_length: beat(8),
-            source_start: beat(1),
-            loop_start: beat(2),
-            loop_end: beat(6),
-            looping: true,
-        })
+        .execute(Command::from(
+            hex_project::ClipCommand::SetSessionMidiClipSource {
+                clip: source_a,
+                source_length: beat(8),
+                source_start: beat(1),
+                loop_start: beat(2),
+                loop_end: beat(6),
+                looping: true,
+            },
+        ))
         .unwrap();
     let source_b = add_session_clip(&mut editor, track_b, source_scene, "bass source", beat(4));
     let note_b = add_note(&mut editor, source_b, beat(1), beat(1), 48, 1, 108);
     editor
-        .execute(Command::SetSessionStopCell {
-            track: track_c,
-            scene: source_scene,
-        })
+        .execute(Command::from(
+            hex_project::ClipCommand::SetSessionStopCell {
+                track: track_c,
+                scene: source_scene,
+            },
+        ))
         .unwrap();
     // track_empty deliberately has no cell in source_scene.
 
     let source_project = editor.project().clone();
     let original_identity = midi_cell(&source_project, track_a, source_scene).source_identity();
     let duplicate = match editor
-        .execute(Command::DuplicateScene(source_scene))
+        .execute(Command::from(hex_project::ClipCommand::DuplicateScene(
+            source_scene,
+        )))
         .unwrap()
     {
         Created::Scene(id) => id,
@@ -195,24 +207,26 @@ fn duplicate_scene_copies_cells_with_fresh_ids_and_independent_sources() {
     let duplicated_project = editor.project().clone();
 
     editor
-        .execute(Command::UpdateMidiNote {
+        .execute(Command::from(hex_project::MidiCommand::UpdateMidiNote {
             note: copied_note_a,
             start: beat(3),
             duration: beat(1),
             pitch: 77,
             channel: 5,
             velocity: 99,
-        })
+        }))
         .expect("edit duplicated note independently");
     editor
-        .execute(Command::SetSessionMidiClipSource {
-            clip: duplicate_b_id,
-            source_length: beat(4),
-            source_start: beat(1),
-            loop_start: beat(1),
-            loop_end: beat(3),
-            looping: true,
-        })
+        .execute(Command::from(
+            hex_project::ClipCommand::SetSessionMidiClipSource {
+                clip: duplicate_b_id,
+                source_length: beat(4),
+                source_start: beat(1),
+                loop_start: beat(1),
+                loop_end: beat(3),
+                looping: true,
+            },
+        ))
         .expect("edit duplicated source independently");
     assert_eq!(editor.project().midi_note(note_a).unwrap().pitch(), 73);
     assert_eq!(editor.project().midi_note(note_b).unwrap().pitch(), 48);
@@ -267,35 +281,35 @@ fn move_scene_uses_stable_targets_and_invalid_moves_preserve_redo() {
 
     assert!(matches!(
         editor
-            .execute(Command::MoveScene {
+            .execute(Command::from(hex_project::ClipCommand::MoveScene {
                 scene: first,
                 before: Some(third)
-            })
+            }))
             .unwrap(),
         Created::None
     ));
     assert_eq!(scene_order(&editor), vec![middle, first, third, last]);
     editor
-        .execute(Command::MoveScene {
+        .execute(Command::from(hex_project::ClipCommand::MoveScene {
             scene: last,
             before: Some(middle),
-        })
+        }))
         .unwrap();
     assert_eq!(scene_order(&editor), vec![last, middle, first, third]);
     editor
-        .execute(Command::MoveScene {
+        .execute(Command::from(hex_project::ClipCommand::MoveScene {
             scene: middle,
             before: None,
-        })
+        }))
         .unwrap();
     assert_eq!(scene_order(&editor), vec![last, first, third, middle]);
     let before_self = editor.project().clone();
     let can_undo_before_self = editor.can_undo();
     editor
-        .execute(Command::MoveScene {
+        .execute(Command::from(hex_project::ClipCommand::MoveScene {
             scene: third,
             before: Some(third),
-        })
+        }))
         .unwrap();
     assert_eq!(editor.project(), &before_self);
     assert_eq!(editor.can_undo(), can_undo_before_self);
@@ -317,32 +331,38 @@ fn move_scene_uses_stable_targets_and_invalid_moves_preserve_redo() {
     let current = editor.project().clone();
     assert!(editor.can_redo());
     editor
-        .execute(Command::MoveScene {
+        .execute(Command::from(hex_project::ClipCommand::MoveScene {
             scene: first,
             before: Some(first),
-        })
+        }))
         .expect("self move is a no-op");
-    assert_eq!(editor.project(), &current);
-    assert!(editor.can_redo());
-    assert!(editor.execute(Command::DuplicateScene(stale)).is_err());
     assert_eq!(editor.project(), &current);
     assert!(editor.can_redo());
     assert!(
         editor
-            .execute(Command::MoveScene {
-                scene: stale,
-                before: Some(first),
-            })
+            .execute(Command::from(hex_project::ClipCommand::DuplicateScene(
+                stale
+            )))
             .is_err()
     );
     assert_eq!(editor.project(), &current);
     assert!(editor.can_redo());
     assert!(
         editor
-            .execute(Command::MoveScene {
+            .execute(Command::from(hex_project::ClipCommand::MoveScene {
+                scene: stale,
+                before: Some(first),
+            }))
+            .is_err()
+    );
+    assert_eq!(editor.project(), &current);
+    assert!(editor.can_redo());
+    assert!(
+        editor
+            .execute(Command::from(hex_project::ClipCommand::MoveScene {
                 scene: first,
                 before: Some(stale),
-            })
+            }))
             .is_err()
     );
     assert_eq!(editor.project(), &current);

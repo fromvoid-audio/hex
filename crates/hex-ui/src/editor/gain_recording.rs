@@ -879,9 +879,9 @@ mod tests {
     fn header_volume_begin_obeys_recording_fence_even_before_next_render(cx: &mut TestAppContext) {
         let mut model = Editor::new(Project::new(48000).unwrap(), 8).unwrap();
         let Created::Track(track) = model
-            .execute(Command::AddTrack {
+            .execute(Command::from(hex_project::TrackCommand::AddTrack {
                 name: "record guard".into(),
-            })
+            }))
             .unwrap()
         else {
             panic!("track")
@@ -972,9 +972,9 @@ mod tests {
     fn unavailable_output_retains_captured_take_until_explicit_discard(cx: &mut TestAppContext) {
         let mut editor = Editor::new(Project::new(48000).unwrap(), 8).unwrap();
         let Created::Track(track) = editor
-            .execute(Command::AddTrack {
+            .execute(Command::from(hex_project::TrackCommand::AddTrack {
                 name: "touch".into(),
-            })
+            }))
             .unwrap()
         else {
             panic!("track")

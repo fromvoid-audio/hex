@@ -12,11 +12,11 @@ pub(super) struct Intent {
 
 impl Intent {
     pub(super) fn from_command(command: &Command) -> Option<Self> {
-        let Command::MoveTrackDevices {
+        let Some(hex_project::DeviceCommand::MoveTrackDevices {
             source,
             selected,
             destination,
-        } = command
+        }) = command.as_device()
         else {
             return None;
         };
@@ -199,7 +199,9 @@ mod tests {
         let mut editor = Editor::new(Project::new(48_000).unwrap(), 8).unwrap();
         let mut add = |name: &str| {
             let Created::Track(track) = editor
-                .execute(Command::AddMidiTrack { name: name.into() })
+                .execute(Command::from(hex_project::MidiCommand::AddMidiTrack {
+                    name: name.into(),
+                }))
                 .unwrap()
             else {
                 panic!("MIDI track");
@@ -210,18 +212,22 @@ mod tests {
         let receiver = add("receiver");
         let other = add("other");
         let Created::Device(device) = editor
-            .execute(Command::InsertInstrument {
-                track: donor,
-                state: hosted_state(),
-            })
+            .execute(Command::from(
+                hex_project::DeviceCommand::InsertInstrument {
+                    track: donor,
+                    state: hosted_state(),
+                },
+            ))
             .unwrap()
         else {
             panic!("hosted instrument");
         };
-        let move_to = |destination| Command::MoveTrackDevices {
-            source: donor,
-            selected: DeviceSelectionIds::new(&[device]).unwrap(),
-            destination,
+        let move_to = |destination| {
+            Command::from(hex_project::DeviceCommand::MoveTrackDevices {
+                source: donor,
+                selected: DeviceSelectionIds::new(&[device]).unwrap(),
+                destination,
+            })
         };
         let command = move_to(receiver);
         let intent = Intent::from_command(&command).unwrap();
@@ -244,12 +250,17 @@ mod tests {
                 .preparation(editor.project(), wrong.project(), predecessor)
                 .is_none()
         );
-        assert!(Intent::from_command(&Command::RemoveDevice(device)).is_none());
+        assert!(
+            Intent::from_command(&Command::from(hex_project::DeviceCommand::RemoveDevice(
+                device
+            )))
+            .is_none()
+        );
         editor
-            .execute(Command::SetDeviceBypass {
+            .execute(Command::from(hex_project::DeviceCommand::SetDeviceBypass {
                 device,
                 bypassed: true,
-            })
+            }))
             .unwrap();
         let bypassed = editor.stage_edit(move_to(receiver)).unwrap();
         assert!(
@@ -264,12 +275,12 @@ mod tests {
         let mut editor = Editor::new(Project::new(48_000).unwrap(), 8).unwrap();
         let mut add = |name: &str| {
             let Created::Imported { track, .. } = editor
-                .execute(Command::ImportAudioTrack {
+                .execute(Command::from(hex_project::ClipCommand::ImportAudioTrack {
                     name: name.into(),
                     path: format!("{name}.wav").into(),
                     sample_rate: 48_000,
                     frames: 1024,
-                })
+                }))
                 .unwrap()
             else {
                 panic!("audio track");
@@ -279,19 +290,21 @@ mod tests {
         let donor = add("donor");
         let receiver = add("receiver");
         let Created::Device(device) = editor
-            .execute(Command::InsertDevice {
+            .execute(Command::from(hex_project::DeviceCommand::InsertDevice {
                 track: donor,
                 before: None,
                 state: hosted_state(),
-            })
+            }))
             .unwrap()
         else {
             panic!("hosted effect");
         };
-        let movement = || Command::MoveTrackDevices {
-            source: donor,
-            selected: DeviceSelectionIds::new(&[device]).unwrap(),
-            destination: receiver,
+        let movement = || {
+            Command::from(hex_project::DeviceCommand::MoveTrackDevices {
+                source: donor,
+                selected: DeviceSelectionIds::new(&[device]).unwrap(),
+                destination: receiver,
+            })
         };
         let intent = Intent::from_command(&movement()).unwrap();
         let staged = editor.stage_edit(movement()).unwrap();
@@ -310,9 +323,9 @@ mod tests {
                 .is_none()
         );
         editor
-            .execute(Command::AddTrack {
+            .execute(Command::from(hex_project::TrackCommand::AddTrack {
                 name: "third".into(),
-            })
+            }))
             .unwrap();
         let staged = editor.stage_edit(movement()).unwrap();
         assert_eq!(
@@ -326,11 +339,13 @@ mod tests {
             "an unchanged empty direct third track must still admit the live VST3 effect move"
         );
         // Undo and Redo with the empty third track present must also preserve admission.
-        let reverse_intent = Intent::from_command(&Command::MoveTrackDevices {
-            source: receiver,
-            selected: DeviceSelectionIds::new(&[device]).unwrap(),
-            destination: donor,
-        })
+        let reverse_intent = Intent::from_command(&Command::from(
+            hex_project::DeviceCommand::MoveTrackDevices {
+                source: receiver,
+                selected: DeviceSelectionIds::new(&[device]).unwrap(),
+                destination: donor,
+            },
+        ))
         .unwrap();
         assert_eq!(
             reverse_intent.track_effect_preparation(
@@ -347,12 +362,12 @@ mod tests {
         );
         // A third track with its own audio clip remains outside this narrow expansion.
         editor
-            .execute(Command::ImportAudioTrack {
+            .execute(Command::from(hex_project::ClipCommand::ImportAudioTrack {
                 name: "third-with-audio".into(),
                 path: "third-with-audio.wav".into(),
                 sample_rate: 48_000,
                 frames: 1024,
-            })
+            }))
             .unwrap();
         let staged_with_audio = editor.stage_edit(movement()).unwrap();
         assert!(

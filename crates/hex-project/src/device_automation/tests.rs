@@ -20,19 +20,19 @@ pub(super) fn points() -> Vec<AutomationPoint> {
 pub(super) fn fixture() -> (Editor, crate::TrackId, DeviceId) {
     let mut e = Editor::new(Project::new(48_000).unwrap(), 16).unwrap();
     let Created::Track(track) = e
-        .execute(Command::AddTrack {
+        .execute(Command::from(crate::TrackCommand::AddTrack {
             name: "automation".into(),
-        })
+        }))
         .unwrap()
     else {
         panic!("track")
     };
     let Created::Device(device) = e
-        .execute(Command::InsertDevice {
+        .execute(Command::from(crate::DeviceCommand::InsertDevice {
             track,
             before: None,
             state: state(),
-        })
+        }))
         .unwrap()
     else {
         panic!("device")
@@ -87,11 +87,13 @@ fn edits_are_atomic_target_stable_and_clear_restores_no_override() {
     let parameter = ParameterId::from_static(7);
     assert!(!e.project().has_device_automation());
     let original = e.project().device(device).unwrap().state().clone();
-    e.execute(Command::ReplaceDeviceAutomation {
-        device,
-        parameter,
-        points: points(),
-    })
+    e.execute(Command::from(
+        crate::AutomationCommand::ReplaceDeviceAutomation {
+            device,
+            parameter,
+            points: points(),
+        },
+    ))
     .unwrap();
     let authored = e.project().clone();
     assert_eq!(authored.device(device).unwrap().state(), &original);
@@ -99,51 +101,58 @@ fn edits_are_atomic_target_stable_and_clear_restores_no_override() {
     duplicate[1].beat = duplicate[0].beat;
     duplicate.push(duplicate[1]);
     assert!(
-        e.execute(Command::ReplaceDeviceAutomation {
-            device,
-            parameter,
-            points: duplicate
-        })
+        e.execute(Command::from(
+            crate::AutomationCommand::ReplaceDeviceAutomation {
+                device,
+                parameter,
+                points: duplicate
+            }
+        ))
         .is_err()
     );
     assert_eq!(e.project(), &authored);
     let Created::Track(other) = e
-        .execute(Command::AddTrack {
+        .execute(Command::from(crate::TrackCommand::AddTrack {
             name: "other".into(),
-        })
+        }))
         .unwrap()
     else {
         panic!("track")
     };
-    e.execute(Command::MoveDevice {
+    e.execute(Command::from(crate::DeviceCommand::MoveDevice {
         device,
         track: other,
         before: None,
-    })
+    }))
     .unwrap();
     assert!(e.project().track(track).unwrap().devices().is_empty());
     assert_eq!(
         e.project().track(other).unwrap().devices()[0].automation()[0].points,
         points()
     );
-    e.execute(Command::ReplaceDeviceAutomation {
-        device,
-        parameter,
-        points: vec![],
-    })
+    e.execute(Command::from(
+        crate::AutomationCommand::ReplaceDeviceAutomation {
+            device,
+            parameter,
+            points: vec![],
+        },
+    ))
     .unwrap();
     assert!(!e.project().has_device_automation());
     assert!(e.undo());
     assert!(e.project().has_device_automation());
     assert!(e.redo());
     assert!(!e.project().has_device_automation());
-    e.execute(Command::RemoveDevice(device)).unwrap();
+    e.execute(Command::from(crate::DeviceCommand::RemoveDevice(device)))
+        .unwrap();
     assert!(
-        e.execute(Command::ReplaceDeviceAutomation {
-            device,
-            parameter,
-            points: points()
-        })
+        e.execute(Command::from(
+            crate::AutomationCommand::ReplaceDeviceAutomation {
+                device,
+                parameter,
+                points: points()
+            }
+        ))
         .is_err()
     );
 }
@@ -151,21 +160,23 @@ fn edits_are_atomic_target_stable_and_clear_restores_no_override() {
 fn snapshots_and_track_duplication_preserve_envelopes_with_independent_device_identity() {
     let (mut e, track, device) = fixture();
     let parameter = ParameterId::from_static(1);
-    e.execute(Command::ReplaceDeviceAutomation {
-        device,
-        parameter,
-        points: points(),
-    })
+    e.execute(Command::from(
+        crate::AutomationCommand::ReplaceDeviceAutomation {
+            device,
+            parameter,
+            points: points(),
+        },
+    ))
     .unwrap();
     let source = e.project().snapshot();
     assert_eq!(
         Project::from_snapshot(source.clone()).unwrap().snapshot(),
         source
     );
-    e.execute(Command::DuplicateTracks {
+    e.execute(Command::from(crate::TrackCommand::DuplicateTracks {
         tracks: TrackSelectionIds::new(&[track]).unwrap(),
         without_clips: true,
-    })
+    }))
     .unwrap();
     let copied = &e.project().tracks()[1].devices()[0];
     assert_ne!(copied.id(), device);
@@ -180,47 +191,49 @@ fn snapshots_and_track_duplication_preserve_envelopes_with_independent_device_id
 fn source_main_and_return_envelopes_are_canonical_and_survive_history() {
     let (mut e, track, _) = fixture();
     let Created::Device(instrument) = e
-        .execute(Command::InsertInstrument {
+        .execute(Command::from(crate::DeviceCommand::InsertInstrument {
             track,
             state: state(),
-        })
+        }))
         .unwrap()
     else {
         panic!("instrument")
     };
     let Created::Device(main) = e
-        .execute(Command::InsertMainDevice {
+        .execute(Command::from(crate::DeviceCommand::InsertMainDevice {
             before: None,
             state: state(),
-        })
+        }))
         .unwrap()
     else {
         panic!("main")
     };
     let Created::ReturnTrack(return_track) = e
-        .execute(Command::AddReturnTrack {
+        .execute(Command::from(crate::TrackCommand::AddReturnTrack {
             name: "return".into(),
-        })
+        }))
         .unwrap()
     else {
         panic!("return")
     };
     let Created::Device(ret) = e
-        .execute(Command::InsertReturnDevice {
+        .execute(Command::from(crate::DeviceCommand::InsertReturnDevice {
             return_track,
             before: None,
             state: state(),
-        })
+        }))
         .unwrap()
     else {
         panic!("return device")
     };
     for device in [instrument, main, ret] {
-        e.execute(Command::ReplaceDeviceAutomation {
-            device,
-            parameter: ParameterId::from_static(1),
-            points: points(),
-        })
+        e.execute(Command::from(
+            crate::AutomationCommand::ReplaceDeviceAutomation {
+                device,
+                parameter: ParameterId::from_static(1),
+                points: points(),
+            },
+        ))
         .unwrap();
     }
     assert_eq!(
@@ -253,7 +266,8 @@ fn source_main_and_return_envelopes_are_canonical_and_survive_history() {
         .to_vec();
     snapshot.tracks[0].instrument.as_mut().unwrap().automation = injected;
     assert!(Project::from_snapshot(snapshot).is_err());
-    e.execute(Command::RemoveTrack(track)).unwrap();
+    e.execute(Command::from(crate::TrackCommand::RemoveTrack(track)))
+        .unwrap();
     assert!(
         e.project()
             .device(instrument)
@@ -267,48 +281,54 @@ fn source_main_and_return_envelopes_are_canonical_and_survive_history() {
 fn provider_replacement_refuses_to_reinterpret_existing_parameter_ids() {
     let (mut e, _, device) = fixture();
     let parameter = ParameterId::from_static(7);
-    e.execute(Command::ReplaceDeviceAutomation {
-        device,
-        parameter,
-        points: points(),
-    })
+    e.execute(Command::from(
+        crate::AutomationCommand::ReplaceDeviceAutomation {
+            device,
+            parameter,
+            points: points(),
+        },
+    ))
     .unwrap();
     let original = e.project().clone();
     let replacement =
         NativeDeviceState::new(DeviceTypeId::new("test.other").unwrap(), 1, vec![]).unwrap();
     for command in [
-        Command::ReplaceDeviceState {
+        Command::from(crate::DeviceCommand::ReplaceDeviceState {
             device,
             state: replacement.clone(),
-        },
-        Command::ReplaceDeviceComparison {
+        }),
+        Command::from(crate::DeviceCommand::ReplaceDeviceComparison {
             device,
             state: replacement.clone(),
             comparison: None,
-        },
-        Command::ReplaceDeviceStateWithIdentityReservation {
-            automation: None,
-            device,
-            expected_state: state(),
-            expected_variant: crate::DeviceVariant::A,
-            state: replacement.clone(),
-            expected_next_id: original.snapshot().next_id,
-            reserved_ids: 1,
-        },
+        }),
+        Command::from(
+            crate::DeviceCommand::ReplaceDeviceStateWithIdentityReservation {
+                automation: None,
+                device,
+                expected_state: state(),
+                expected_variant: crate::DeviceVariant::A,
+                state: replacement.clone(),
+                expected_next_id: original.snapshot().next_id,
+                reserved_ids: 1,
+            },
+        ),
     ] {
         assert!(e.execute(command).is_err());
         assert_eq!(e.project(), &original);
     }
-    e.execute(Command::ReplaceDeviceAutomation {
-        device,
-        parameter,
-        points: vec![],
-    })
+    e.execute(Command::from(
+        crate::AutomationCommand::ReplaceDeviceAutomation {
+            device,
+            parameter,
+            points: vec![],
+        },
+    ))
     .unwrap();
-    e.execute(Command::ReplaceDeviceState {
+    e.execute(Command::from(crate::DeviceCommand::ReplaceDeviceState {
         device,
         state: replacement,
-    })
+    }))
     .unwrap();
     assert!(e.project().device(device).unwrap().automation().is_empty());
 }
@@ -316,32 +336,38 @@ fn provider_replacement_refuses_to_reinterpret_existing_parameter_ids() {
 fn unsupported_time_transforms_refuse_without_separating_envelopes_from_music() {
     let (mut e, track, device) = fixture();
     let Created::ArrangementSection(section) = e
-        .execute(Command::AddArrangementSection {
-            name: "section".into(),
-            color: crate::ElementColor::Cyan,
-            start: BeatTime::ZERO,
-            end: BeatTime::from_quarters(4).unwrap(),
-        })
+        .execute(Command::from(
+            crate::SectionCommand::AddArrangementSection {
+                name: "section".into(),
+                color: crate::ElementColor::Cyan,
+                start: BeatTime::ZERO,
+                end: BeatTime::from_quarters(4).unwrap(),
+            },
+        ))
         .unwrap()
     else {
         panic!("section")
     };
     let Created::ArrangementSection(next) = e
-        .execute(Command::AddArrangementSection {
-            name: "next".into(),
-            color: crate::ElementColor::Cyan,
-            start: BeatTime::from_quarters(4).unwrap(),
-            end: BeatTime::from_quarters(8).unwrap(),
-        })
+        .execute(Command::from(
+            crate::SectionCommand::AddArrangementSection {
+                name: "next".into(),
+                color: crate::ElementColor::Cyan,
+                start: BeatTime::from_quarters(4).unwrap(),
+                end: BeatTime::from_quarters(8).unwrap(),
+            },
+        ))
         .unwrap()
     else {
         panic!("section")
     };
-    e.execute(Command::ReplaceDeviceAutomation {
-        device,
-        parameter: ParameterId::from_static(1),
-        points: points(),
-    })
+    e.execute(Command::from(
+        crate::AutomationCommand::ReplaceDeviceAutomation {
+            device,
+            parameter: ParameterId::from_static(1),
+            points: points(),
+        },
+    ))
     .unwrap();
     let original = e.project().clone();
     let range = crate::TimeRange::new(vec![track], 0, 48_000).unwrap();
@@ -350,16 +376,16 @@ fn unsupported_time_transforms_refuse_without_separating_envelopes_from_music() 
         48_000
     );
     for command in [
-        Command::ReplaceArrangementSection {
+        Command::from(crate::SectionCommand::ReplaceArrangementSection {
             source: section,
             target: next,
             copy: false,
-        },
-        Command::ResizeArrangementSection {
+        }),
+        Command::from(crate::SectionCommand::ResizeArrangementSection {
             section,
             edge: crate::TrimEdge::Right,
             length: BeatTime::from_quarters(8).unwrap(),
-        },
+        }),
     ] {
         assert_eq!(
             e.execute(command).unwrap_err().0,
@@ -376,58 +402,68 @@ fn section_delete_ripples_base_and_touch_automation_with_two_sided_join() {
     let (mut editor, _, device) = fixture();
     let beat = |n| BeatTime::from_quarters(n).unwrap();
     let Created::ArrangementSection(section) = editor
-        .execute(Command::AddArrangementSection {
-            name: "cut".into(),
-            color: crate::ElementColor::Cyan,
-            start: beat(2),
-            end: beat(6),
-        })
+        .execute(Command::from(
+            crate::SectionCommand::AddArrangementSection {
+                name: "cut".into(),
+                color: crate::ElementColor::Cyan,
+                start: beat(2),
+                end: beat(6),
+            },
+        ))
         .unwrap()
     else {
         panic!("section")
     };
     let target = DeviceAutomationTarget::Parameter(ParameterId::from_static(1));
     editor
-        .execute(Command::ReplaceDeviceAutomationTarget {
-            device,
-            target,
-            points: vec![
-                point(1, 0.25, Linear),
-                point(3, 0.75, Step),
-                point(4, 0.125, Step),
-                point(6, 0.875, Linear),
-                point(8, 0.625, Step),
-                point(10, 0.5, Step),
-            ],
-        })
+        .execute(Command::from(
+            crate::AutomationCommand::ReplaceDeviceAutomationTarget {
+                device,
+                target,
+                points: vec![
+                    point(1, 0.25, Linear),
+                    point(3, 0.75, Step),
+                    point(4, 0.125, Step),
+                    point(6, 0.875, Linear),
+                    point(8, 0.625, Step),
+                    point(10, 0.5, Step),
+                ],
+            },
+        ))
         .unwrap();
     let step = |at, value| DeviceAutomationTouchStep {
         beat: beat(at),
         value: AutomationValue::new(value).unwrap(),
     };
     editor
-        .execute(Command::SpliceDeviceAutomationTouch {
-            device,
-            target,
-            vst3_class: None,
-            spans: vec![DeviceAutomationTouchSpan {
-                start: beat(1),
-                end: beat(9),
-                steps: vec![step(1, 0.75), step(3, 0.9), step(5, 0.4), step(7, 0.2)],
-            }],
-        })
+        .execute(Command::from(
+            crate::AutomationCommand::SpliceDeviceAutomationTouch {
+                device,
+                target,
+                vst3_class: None,
+                spans: vec![DeviceAutomationTouchSpan {
+                    start: beat(1),
+                    end: beat(9),
+                    steps: vec![step(1, 0.75), step(3, 0.9), step(5, 0.4), step(7, 0.2)],
+                }],
+            },
+        ))
         .unwrap();
     editor
-        .execute(Command::SetDeviceAutomationReadSelection {
-            device,
-            target,
-            selection: AutomationReadSelection::Base,
-        })
+        .execute(Command::from(
+            crate::AutomationCommand::SetDeviceAutomationReadSelection {
+                device,
+                target,
+                selection: AutomationReadSelection::Base,
+            },
+        ))
         .unwrap();
 
     let before = editor.project().snapshot();
     editor
-        .execute(Command::DeleteArrangementSection(section))
+        .execute(Command::from(
+            crate::SectionCommand::DeleteArrangementSection(section),
+        ))
         .unwrap();
     let project = editor.project();
     assert!(project.arrangement_section(section).is_none());
@@ -481,12 +517,14 @@ fn section_copies_carry_base_and_touch_automation_at_the_final_insertion() {
     let beat = |n| BeatTime::from_quarters(n).unwrap();
     let mut add = |name: &str, start, end| {
         let Created::ArrangementSection(id) = editor
-            .execute(Command::AddArrangementSection {
-                name: name.into(),
-                color: crate::ElementColor::Cyan,
-                start: beat(start),
-                end: beat(end),
-            })
+            .execute(Command::from(
+                crate::SectionCommand::AddArrangementSection {
+                    name: name.into(),
+                    color: crate::ElementColor::Cyan,
+                    start: beat(start),
+                    end: beat(end),
+                },
+            ))
             .unwrap()
         else {
             panic!("section")
@@ -498,45 +536,51 @@ fn section_copies_carry_base_and_touch_automation_at_the_final_insertion() {
     let later = add("later", 6, 10);
     let target = DeviceAutomationTarget::Parameter(ParameterId::from_static(1));
     editor
-        .execute(Command::ReplaceDeviceAutomationTarget {
-            device,
-            target,
-            points: vec![
-                point(1, 0.25, Linear),
-                point(6, 0.875, Step),
-                point(6, 0.25, Linear),
-                point(9, 0.625, Step),
-                point(13, 0.5, Step),
-            ],
-        })
-        .unwrap();
-    editor
-        .execute(Command::SpliceDeviceAutomationTouch {
-            device,
-            target,
-            vst3_class: None,
-            spans: vec![DeviceAutomationTouchSpan {
-                start: beat(4),
-                end: beat(8),
-                steps: vec![
-                    DeviceAutomationTouchStep {
-                        beat: beat(4),
-                        value: AutomationValue::new(1.0).unwrap(),
-                    },
-                    DeviceAutomationTouchStep {
-                        beat: beat(7),
-                        value: AutomationValue::new(0.0).unwrap(),
-                    },
+        .execute(Command::from(
+            crate::AutomationCommand::ReplaceDeviceAutomationTarget {
+                device,
+                target,
+                points: vec![
+                    point(1, 0.25, Linear),
+                    point(6, 0.875, Step),
+                    point(6, 0.25, Linear),
+                    point(9, 0.625, Step),
+                    point(13, 0.5, Step),
                 ],
-            }],
-        })
+            },
+        ))
         .unwrap();
     editor
-        .execute(Command::SetDeviceAutomationReadSelection {
-            device,
-            target,
-            selection: AutomationReadSelection::Base,
-        })
+        .execute(Command::from(
+            crate::AutomationCommand::SpliceDeviceAutomationTouch {
+                device,
+                target,
+                vst3_class: None,
+                spans: vec![DeviceAutomationTouchSpan {
+                    start: beat(4),
+                    end: beat(8),
+                    steps: vec![
+                        DeviceAutomationTouchStep {
+                            beat: beat(4),
+                            value: AutomationValue::new(1.0).unwrap(),
+                        },
+                        DeviceAutomationTouchStep {
+                            beat: beat(7),
+                            value: AutomationValue::new(0.0).unwrap(),
+                        },
+                    ],
+                }],
+            },
+        ))
+        .unwrap();
+    editor
+        .execute(Command::from(
+            crate::AutomationCommand::SetDeviceAutomationReadSelection {
+                device,
+                target,
+                selection: AutomationReadSelection::Base,
+            },
+        ))
         .unwrap();
 
     let snapshot = editor.project().snapshot();
@@ -552,31 +596,34 @@ fn section_copies_carry_base_and_touch_automation_at_the_final_insertion() {
     let mut original_base = original.clone();
     original_base.touch.clear();
     for (insertion, command) in [
-        (6, Command::DuplicateArrangementSection(section)),
+        (
+            6,
+            Command::from(crate::SectionCommand::DuplicateArrangementSection(section)),
+        ),
         (
             0,
-            Command::DuplicateArrangementSectionAt {
+            Command::from(crate::SectionCommand::DuplicateArrangementSectionAt {
                 section,
                 target: early,
                 after: false,
-            },
+            }),
         ),
         (
             10,
-            Command::DuplicateArrangementSectionAt {
+            Command::from(crate::SectionCommand::DuplicateArrangementSectionAt {
                 section,
                 target: later,
                 after: true,
-            },
+            }),
         ),
         (
             12,
-            Command::AppendArrangementSectionCopy {
+            Command::from(crate::SectionCommand::AppendArrangementSectionCopy {
                 section,
                 start: beat(12),
                 gap_name: "gap".into(),
                 gap_color: crate::ElementColor::Cyan,
-            },
+            }),
         ),
     ] {
         let mut editor = Editor::new(Project::from_snapshot(snapshot.clone()).unwrap(), 4).unwrap();
@@ -628,12 +675,14 @@ fn section_copies_carry_base_and_touch_automation_at_the_final_insertion() {
 fn section_copy_refuses_real_point_overflow_without_spending_capacity_on_holds() {
     let (mut editor, _, device) = fixture();
     let Created::ArrangementSection(section) = editor
-        .execute(Command::AddArrangementSection {
-            name: "dense".into(),
-            color: crate::ElementColor::Cyan,
-            start: BeatTime::ZERO,
-            end: BeatTime::from_quarters(4).unwrap(),
-        })
+        .execute(Command::from(
+            crate::SectionCommand::AddArrangementSection {
+                name: "dense".into(),
+                color: crate::ElementColor::Cyan,
+                start: BeatTime::ZERO,
+                end: BeatTime::from_quarters(4).unwrap(),
+            },
+        ))
         .unwrap()
     else {
         panic!("section")
@@ -648,14 +697,18 @@ fn section_copy_refuses_real_point_overflow_without_spending_capacity_on_holds()
             })
             .collect();
         editor
-            .execute(Command::ReplaceDeviceAutomation {
-                device,
-                parameter,
-                points,
-            })
+            .execute(Command::from(
+                crate::AutomationCommand::ReplaceDeviceAutomation {
+                    device,
+                    parameter,
+                    points,
+                },
+            ))
             .unwrap();
         let before = editor.project().snapshot();
-        let result = editor.execute(Command::DuplicateArrangementSection(section));
+        let result = editor.execute(Command::from(
+            crate::SectionCommand::DuplicateArrangementSection(section),
+        ));
         if offset == 0 {
             assert_eq!(
                 result.unwrap_err().0,
@@ -731,19 +784,21 @@ fn malformed_snapshot_limits_are_checked_at_the_canonical_boundary() {
 #[test]
 fn clearing_an_unassigned_parameter_preserves_redo_and_does_not_assign_a_lane() {
     let (mut e, _, device) = fixture();
-    e.execute(Command::RenameTrack {
+    e.execute(Command::from(crate::TrackCommand::RenameTrack {
         track: e.project().tracks()[0].id(),
         name: "renamed".into(),
-    })
+    }))
     .unwrap();
     assert!(e.undo());
     assert!(e.can_redo());
     let original = e.project().clone();
-    e.execute(Command::ReplaceDeviceAutomation {
-        device,
-        parameter: ParameterId::from_static(7),
-        points: vec![],
-    })
+    e.execute(Command::from(
+        crate::AutomationCommand::ReplaceDeviceAutomation {
+            device,
+            parameter: ParameterId::from_static(7),
+            points: vec![],
+        },
+    ))
     .unwrap();
     assert_eq!(e.project(), &original);
     assert!(e.can_redo());
@@ -754,31 +809,37 @@ fn clearing_an_unassigned_parameter_preserves_redo_and_does_not_assign_a_lane() 
 fn shared_source_snapshots_keep_only_one_canonical_envelope_copy() {
     let (mut e, track, _) = fixture();
     let Created::Device(instrument) = e
-        .execute(Command::InsertInstrument {
+        .execute(Command::from(crate::DeviceCommand::InsertInstrument {
             track,
             state: state(),
-        })
+        }))
         .unwrap()
     else {
         panic!("instrument")
     };
     let source = e.project().track(track).unwrap().source_id().unwrap();
     for name in ["shared one", "shared two"] {
-        let Created::Track(shared) = e.execute(Command::AddTrack { name: name.into() }).unwrap()
+        let Created::Track(shared) = e
+            .execute(Command::from(crate::TrackCommand::AddTrack {
+                name: name.into(),
+            }))
+            .unwrap()
         else {
             panic!("track")
         };
-        e.execute(Command::BindTrackSource {
+        e.execute(Command::from(crate::DeviceCommand::BindTrackSource {
             track: shared,
             source: Some(source),
-        })
+        }))
         .unwrap();
     }
-    e.execute(Command::ReplaceDeviceAutomation {
-        device: instrument,
-        parameter: ParameterId::from_static(7),
-        points: points(),
-    })
+    e.execute(Command::from(
+        crate::AutomationCommand::ReplaceDeviceAutomation {
+            device: instrument,
+            parameter: ParameterId::from_static(7),
+            points: points(),
+        },
+    ))
     .unwrap();
     let snapshot = e.project().snapshot();
     assert_eq!(
@@ -821,11 +882,13 @@ fn typed_host_targets_share_history_bounds_and_keep_identity_across_provider_rep
         DeviceAutomationTarget::HostInputGain,
         DeviceAutomationTarget::HostOutputGain,
     ] {
-        e.execute(Command::ReplaceDeviceAutomationTarget {
-            device,
-            target,
-            points: points(),
-        })
+        e.execute(Command::from(
+            crate::AutomationCommand::ReplaceDeviceAutomationTarget {
+                device,
+                target,
+                points: points(),
+            },
+        ))
         .unwrap();
     }
     let authored = e.project().clone();
@@ -844,10 +907,10 @@ fn typed_host_targets_share_history_bounds_and_keep_identity_across_provider_rep
     let replacement =
         NativeDeviceState::new(DeviceTypeId::from_static("test.other-provider"), 1, vec![3])
             .unwrap();
-    e.execute(Command::ReplaceDeviceState {
+    e.execute(Command::from(crate::DeviceCommand::ReplaceDeviceState {
         device,
         state: replacement,
-    })
+    }))
     .unwrap();
     assert_eq!(
         e.project().device(device).unwrap().automation(),
@@ -861,11 +924,13 @@ fn typed_host_targets_share_history_bounds_and_keep_identity_across_provider_rep
     assert!(e.redo());
     assert!(e.redo());
     assert_eq!(*e.project(), authored);
-    e.execute(Command::ReplaceDeviceAutomationTarget {
-        device,
-        target: DeviceAutomationTarget::HostInputGain,
-        points: Vec::new(),
-    })
+    e.execute(Command::from(
+        crate::AutomationCommand::ReplaceDeviceAutomationTarget {
+            device,
+            target: DeviceAutomationTarget::HostInputGain,
+            points: Vec::new(),
+        },
+    ))
     .unwrap();
     assert!(
         e.project()
@@ -888,18 +953,20 @@ fn explicit_manual_targets_override_only_touched_lanes_and_reenable_is_one_histo
         DeviceAutomationTarget::HostOutputGain,
     ];
     for target in targets {
-        e.execute(Command::ReplaceDeviceAutomationTarget {
-            device,
-            target,
-            points: points(),
-        })
+        e.execute(Command::from(
+            crate::AutomationCommand::ReplaceDeviceAutomationTarget {
+                device,
+                target,
+                points: points(),
+            },
+        ))
         .unwrap();
     }
     let changed = NativeDeviceState::new(state().type_id(), 1, vec![3, 4]).unwrap();
-    e.execute(Command::ReplaceDeviceState {
+    e.execute(Command::from(crate::DeviceCommand::ReplaceDeviceState {
         device,
         state: changed.clone(),
-    })
+    }))
     .unwrap();
     assert!(
         !e.project().has_overridden_device_automation(),
@@ -907,11 +974,11 @@ fn explicit_manual_targets_override_only_touched_lanes_and_reenable_is_one_histo
     );
     let reading = e.project().clone();
     // Explicit touch of an unchanged base must still select Base for its lanes.
-    e.execute(Command::ManualDeviceEdit {
+    e.execute(Command::from(crate::DeviceCommand::ManualDeviceEdit {
         device,
         state: changed.clone(),
         targets: vec![first, DeviceAutomationTarget::HostInputGain],
-    })
+    }))
     .unwrap();
     let overridden = e.project().clone();
     assert_eq!(overridden.device(device).unwrap().state(), &changed);
@@ -946,11 +1013,13 @@ fn explicit_manual_targets_override_only_touched_lanes_and_reenable_is_one_histo
     assert_eq!(e.project(), &reading);
     assert!(e.redo());
     assert_eq!(e.project(), &overridden);
-    e.execute(Command::SetDeviceAutomationReadSelection {
-        device,
-        target: first,
-        selection: AutomationReadSelection::Authored,
-    })
+    e.execute(Command::from(
+        crate::AutomationCommand::SetDeviceAutomationReadSelection {
+            device,
+            target: first,
+            selection: AutomationReadSelection::Authored,
+        },
+    ))
     .unwrap();
     let partial = e.project().clone();
     assert_eq!(
@@ -976,29 +1045,34 @@ fn explicit_manual_targets_override_only_touched_lanes_and_reenable_is_one_histo
     assert!(e.redo());
     assert_eq!(e.project(), &partial);
     let Created::Device(other) = e
-        .execute(Command::InsertDevice {
+        .execute(Command::from(crate::DeviceCommand::InsertDevice {
             track,
             before: None,
             state: state(),
-        })
+        }))
         .unwrap()
     else {
         panic!("other device")
     };
-    e.execute(Command::ReplaceDeviceAutomationTarget {
-        device: other,
-        target: first,
-        points: points(),
-    })
+    e.execute(Command::from(
+        crate::AutomationCommand::ReplaceDeviceAutomationTarget {
+            device: other,
+            target: first,
+            points: points(),
+        },
+    ))
     .unwrap();
-    e.execute(Command::ManualDeviceEdit {
+    e.execute(Command::from(crate::DeviceCommand::ManualDeviceEdit {
         device: other,
         state: state(),
         targets: vec![first],
-    })
+    }))
     .unwrap();
     let before_global = e.project().clone();
-    e.execute(Command::ReenableDeviceAutomation).unwrap();
+    e.execute(Command::from(
+        crate::AutomationCommand::ReenableDeviceAutomation,
+    ))
+    .unwrap();
     let resumed = e.project().clone();
     assert!(!resumed.has_overridden_device_automation());
     assert!(
@@ -1012,14 +1086,17 @@ fn explicit_manual_targets_override_only_touched_lanes_and_reenable_is_one_histo
     assert!(e.redo());
     assert_eq!(e.project(), &resumed);
     // Re-enabling an already reading project is a no-op and preserves redo.
-    e.execute(Command::RenameTrack {
+    e.execute(Command::from(crate::TrackCommand::RenameTrack {
         track,
         name: "temporary".into(),
-    })
+    }))
     .unwrap();
     assert!(e.undo());
     assert!(e.can_redo());
-    e.execute(Command::ReenableDeviceAutomation).unwrap();
+    e.execute(Command::from(
+        crate::AutomationCommand::ReenableDeviceAutomation,
+    ))
+    .unwrap();
     assert!(e.can_redo());
     assert_eq!(e.project(), &resumed);
 }
@@ -1028,16 +1105,18 @@ fn explicit_manual_targets_override_only_touched_lanes_and_reenable_is_one_histo
 fn invalid_manual_target_sets_and_missing_lane_preserve_state_selection_and_redo_atomically() {
     let (mut e, track, device) = fixture();
     let target = DeviceAutomationTarget::Parameter(ParameterId::from_static(1));
-    e.execute(Command::ReplaceDeviceAutomationTarget {
-        device,
-        target,
-        points: points(),
-    })
+    e.execute(Command::from(
+        crate::AutomationCommand::ReplaceDeviceAutomationTarget {
+            device,
+            target,
+            points: points(),
+        },
+    ))
     .unwrap();
-    e.execute(Command::RenameTrack {
+    e.execute(Command::from(crate::TrackCommand::RenameTrack {
         track,
         name: "temporary".into(),
-    })
+    }))
     .unwrap();
     assert!(e.undo());
     let before = e.project().clone();
@@ -1051,22 +1130,24 @@ fn invalid_manual_target_sets_and_missing_lane_preserve_state_selection_and_redo
         ))],
     ] {
         assert!(
-            e.execute(Command::ManualDeviceEdit {
+            e.execute(Command::from(crate::DeviceCommand::ManualDeviceEdit {
                 device,
                 state: changed.clone(),
                 targets
-            })
+            }))
             .is_err()
         );
         assert_eq!(e.project(), &before);
         assert!(e.can_redo());
     }
     assert!(
-        e.execute(Command::SetDeviceAutomationReadSelection {
-            device,
-            target: DeviceAutomationTarget::HostInputGain,
-            selection: AutomationReadSelection::Base
-        })
+        e.execute(Command::from(
+            crate::AutomationCommand::SetDeviceAutomationReadSelection {
+                device,
+                target: DeviceAutomationTarget::HostInputGain,
+                selection: AutomationReadSelection::Base
+            }
+        ))
         .is_err()
     );
     assert_eq!(e.project(), &before);
@@ -1075,11 +1156,11 @@ fn invalid_manual_target_sets_and_missing_lane_preserve_state_selection_and_redo
         NativeDeviceState::new(DeviceTypeId::from_static("test.other-provider"), 1, vec![1])
             .unwrap();
     assert!(
-        e.execute(Command::ManualDeviceEdit {
+        e.execute(Command::from(crate::DeviceCommand::ManualDeviceEdit {
             device,
             state: foreign,
             targets: vec![target]
-        })
+        }))
         .is_err()
     );
     assert_eq!(e.project(), &before);
@@ -1097,17 +1178,19 @@ fn base_selection_retains_authored_evaluation_and_still_enforces_point_bounds() 
             outgoing: AutomationInterpolation::Step,
         })
         .collect();
-    e.execute(Command::ReplaceDeviceAutomationTarget {
-        device,
-        target,
-        points: retained.clone(),
-    })
+    e.execute(Command::from(
+        crate::AutomationCommand::ReplaceDeviceAutomationTarget {
+            device,
+            target,
+            points: retained.clone(),
+        },
+    ))
     .unwrap();
-    e.execute(Command::ManualDeviceEdit {
+    e.execute(Command::from(crate::DeviceCommand::ManualDeviceEdit {
         device,
         state: state(),
         targets: vec![target],
-    })
+    }))
     .unwrap();
     let before = e.project().clone();
     let lane = before
@@ -1133,11 +1216,13 @@ fn base_selection_retains_authored_evaluation_and_still_enforces_point_bounds() 
         outgoing: AutomationInterpolation::Step,
     });
     assert!(
-        e.execute(Command::ReplaceDeviceAutomationTarget {
-            device,
-            target,
-            points: oversized
-        })
+        e.execute(Command::from(
+            crate::AutomationCommand::ReplaceDeviceAutomationTarget {
+                device,
+                target,
+                points: oversized
+            }
+        ))
         .is_err()
     );
     assert_eq!(e.project(), &before);
@@ -1162,10 +1247,10 @@ fn vst3_automation_uses_raw_ids_and_refuses_replacement_by_a_different_class() {
     let class = [1; 16];
     let mut editor = Editor::new(Project::new(48_000).unwrap(), 16).unwrap();
     let Created::Device(device) = editor
-        .execute(Command::InsertMainDevice {
+        .execute(Command::from(crate::DeviceCommand::InsertMainDevice {
             before: None,
             state: plugin(class, &[1]),
-        })
+        }))
         .unwrap()
     else {
         panic!("expected a vst3 device");
@@ -1173,13 +1258,15 @@ fn vst3_automation_uses_raw_ids_and_refuses_replacement_by_a_different_class() {
     let before = editor.project().clone();
     assert!(
         editor
-            .execute(Command::ReplaceDeviceAutomationTarget {
-                device,
-                target: DeviceAutomationTarget::Vst3 {
-                    parameter: u32::MAX
-                },
-                points: points(),
-            })
+            .execute(Command::from(
+                crate::AutomationCommand::ReplaceDeviceAutomationTarget {
+                    device,
+                    target: DeviceAutomationTarget::Vst3 {
+                        parameter: u32::MAX
+                    },
+                    points: points(),
+                }
+            ))
             .is_err()
     );
     assert_eq!(editor.project(), &before);
@@ -1200,11 +1287,13 @@ fn vst3_automation_uses_raw_ids_and_refuses_replacement_by_a_different_class() {
             .is_err()
     );
     editor
-        .execute(Command::ReplaceDeviceAutomationTarget {
-            device,
-            target: zero,
-            points: points(),
-        })
+        .execute(Command::from(
+            crate::AutomationCommand::ReplaceDeviceAutomationTarget {
+                device,
+                target: zero,
+                points: points(),
+            },
+        ))
         .unwrap();
     let authored = editor.project().clone();
     assert_eq!(
@@ -1231,18 +1320,18 @@ fn vst3_automation_uses_raw_ids_and_refuses_replacement_by_a_different_class() {
     assert_eq!(editor.project(), &authored);
     assert!(
         editor
-            .execute(Command::ReplaceDeviceState {
+            .execute(Command::from(crate::DeviceCommand::ReplaceDeviceState {
                 device,
                 state: plugin([2; 16], &[2]),
-            })
+            }))
             .is_err()
     );
     assert_eq!(editor.project(), &authored);
     editor
-        .execute(Command::ReplaceDeviceState {
+        .execute(Command::from(crate::DeviceCommand::ReplaceDeviceState {
             device,
             state: plugin(class, &[2]),
-        })
+        }))
         .unwrap();
     assert!(
         editor
@@ -1260,11 +1349,13 @@ fn native_touch_splice_keeps_original_linear_base_and_untouched_recorded_fragmen
     let target = DeviceAutomationTarget::Parameter(ParameterId::from_static(1));
     let beat = |n| BeatTime::from_quarters(n).unwrap();
     editor
-        .execute(Command::ReplaceDeviceAutomationTarget {
-            device,
-            target,
-            points: points(),
-        })
+        .execute(Command::from(
+            crate::AutomationCommand::ReplaceDeviceAutomationTarget {
+                device,
+                target,
+                points: points(),
+            },
+        ))
         .unwrap();
     let value = |n| AutomationValue::new(n).unwrap();
     let span = |start, end, v| DeviceAutomationTouchSpan {
@@ -1276,21 +1367,25 @@ fn native_touch_splice_keeps_original_linear_base_and_untouched_recorded_fragmen
         }],
     };
     editor
-        .execute(Command::SpliceDeviceAutomationTouch {
-            vst3_class: None,
-            device,
-            target,
-            spans: vec![span(2, 6, 0.125)],
-        })
+        .execute(Command::from(
+            crate::AutomationCommand::SpliceDeviceAutomationTouch {
+                vst3_class: None,
+                device,
+                target,
+                spans: vec![span(2, 6, 0.125)],
+            },
+        ))
         .unwrap();
     let original = editor.project().clone();
     editor
-        .execute(Command::SpliceDeviceAutomationTouch {
-            vst3_class: None,
-            device,
-            target,
-            spans: vec![span(3, 4, 1.0), span(5, 7, 0.0)],
-        })
+        .execute(Command::from(
+            crate::AutomationCommand::SpliceDeviceAutomationTouch {
+                vst3_class: None,
+                device,
+                target,
+                spans: vec![span(3, 4, 1.0), span(5, 7, 0.0)],
+            },
+        ))
         .unwrap();
     let lane = editor
         .project()
@@ -1317,12 +1412,14 @@ fn native_touch_splice_keeps_original_linear_base_and_untouched_recorded_fragmen
     assert_eq!(editor.project(), &result);
     assert!(
         editor
-            .execute(Command::SpliceDeviceAutomationTouch {
-                vst3_class: None,
-                device,
-                target,
-                spans: vec![span(3, 6, 1.0), span(5, 7, 0.0)]
-            })
+            .execute(Command::from(
+                crate::AutomationCommand::SpliceDeviceAutomationTouch {
+                    vst3_class: None,
+                    device,
+                    target,
+                    spans: vec![span(3, 6, 1.0), span(5, 7, 0.0)]
+                }
+            ))
             .is_err()
     );
     assert_eq!(editor.project(), &result);
@@ -1345,10 +1442,10 @@ fn vst3_touch_splices_require_the_captured_class_and_preserve_history_and_base()
     .unwrap();
     let mut editor = Editor::new(Project::new(48_000).unwrap(), 16).unwrap();
     let Created::Device(device) = editor
-        .execute(Command::InsertMainDevice {
+        .execute(Command::from(crate::DeviceCommand::InsertMainDevice {
             before: None,
             state,
-        })
+        }))
         .unwrap()
     else {
         panic!("device")
@@ -1356,11 +1453,13 @@ fn vst3_touch_splices_require_the_captured_class_and_preserve_history_and_base()
     let target = DeviceAutomationTarget::Vst3 { parameter: 0 };
     let base = points();
     editor
-        .execute(Command::ReplaceDeviceAutomationTarget {
-            device,
-            target,
-            points: base.clone(),
-        })
+        .execute(Command::from(
+            crate::AutomationCommand::ReplaceDeviceAutomationTarget {
+                device,
+                target,
+                points: base.clone(),
+            },
+        ))
         .unwrap();
     let original = editor.project().clone();
     let spans = vec![DeviceAutomationTouchSpan {
@@ -1374,23 +1473,27 @@ fn vst3_touch_splices_require_the_captured_class_and_preserve_history_and_base()
     for stamp in [None, Some([2; 16])] {
         assert!(
             editor
-                .execute(Command::SpliceDeviceAutomationTouch {
-                    device,
-                    target,
-                    vst3_class: stamp,
-                    spans: spans.clone()
-                })
+                .execute(Command::from(
+                    crate::AutomationCommand::SpliceDeviceAutomationTouch {
+                        device,
+                        target,
+                        vst3_class: stamp,
+                        spans: spans.clone()
+                    }
+                ))
                 .is_err()
         );
         assert_eq!(editor.project(), &original);
     }
     editor
-        .execute(Command::SpliceDeviceAutomationTouch {
-            device,
-            target,
-            vst3_class: Some(class),
-            spans,
-        })
+        .execute(Command::from(
+            crate::AutomationCommand::SpliceDeviceAutomationTouch {
+                device,
+                target,
+                vst3_class: Some(class),
+                spans,
+            },
+        ))
         .unwrap();
     let recorded = editor.project().clone();
     let lane = recorded
@@ -1423,12 +1526,12 @@ fn vst3_touch_splices_require_the_captured_class_and_preserve_history_and_base()
 fn recorded_native_source_effect_lanes_remain_dormant_without_a_receiver() {
     let mut editor = Editor::new(Project::new(48_000).unwrap(), 16).unwrap();
     let Created::Track(track) = editor
-        .execute(Command::InsertTrackWithDevice {
+        .execute(Command::from(crate::TrackCommand::InsertTrackWithDevice {
             name: "source".into(),
             before_track: None,
             slot: crate::TrackDeviceSlot::Instrument,
             state: crate::default_instrument_state().unwrap(),
-        })
+        }))
         .unwrap()
     else {
         panic!("receiver");
@@ -1437,42 +1540,44 @@ fn recorded_native_source_effect_lanes_remain_dormant_without_a_receiver() {
     let source = receiver.source_id().unwrap();
     let instrument = receiver.instrument().unwrap().id();
     editor
-        .execute(Command::BindTrackSource {
+        .execute(Command::from(crate::DeviceCommand::BindTrackSource {
             track,
             source: None,
-        })
+        }))
         .unwrap();
     let Created::Device(effect) = editor
-        .execute(Command::InsertNestedDevice {
+        .execute(Command::from(crate::DeviceCommand::InsertNestedDevice {
             parent: instrument,
             state: state(),
-        })
+        }))
         .unwrap()
     else {
         panic!("source effect");
     };
     let target = DeviceAutomationTarget::HostOutputGain;
-    let splice = |device| Command::SpliceDeviceAutomationTouch {
-        device,
-        target,
-        vst3_class: None,
-        spans: vec![DeviceAutomationTouchSpan {
-            start: BeatTime::ZERO,
-            end: BeatTime::ONE,
-            steps: vec![DeviceAutomationTouchStep {
-                beat: BeatTime::ZERO,
-                value: AutomationValue::new(0.5).unwrap(),
+    let splice = |device| {
+        Command::from(crate::AutomationCommand::SpliceDeviceAutomationTouch {
+            device,
+            target,
+            vst3_class: None,
+            spans: vec![DeviceAutomationTouchSpan {
+                start: BeatTime::ZERO,
+                end: BeatTime::ONE,
+                steps: vec![DeviceAutomationTouchStep {
+                    beat: BeatTime::ZERO,
+                    value: AutomationValue::new(0.5).unwrap(),
+                }],
             }],
-        }],
+        })
     };
     let unbound = editor.project().clone();
     assert!(editor.execute(splice(effect)).is_err());
     assert_eq!(editor.project(), &unbound);
     editor
-        .execute(Command::BindTrackSource {
+        .execute(Command::from(crate::DeviceCommand::BindTrackSource {
             track,
             source: Some(source),
-        })
+        }))
         .unwrap();
     assert!(
         editor.execute(splice(instrument)).is_err(),
@@ -1496,10 +1601,12 @@ fn recorded_native_source_effect_lanes_remain_dormant_without_a_receiver() {
     assert!(editor.redo());
     assert_eq!(editor.project(), &recorded);
     editor
-        .execute(Command::SetNativeSourceReceiver {
-            source,
-            track: None,
-        })
+        .execute(Command::from(
+            crate::DeviceCommand::SetNativeSourceReceiver {
+                source,
+                track: None,
+            },
+        ))
         .unwrap();
     let reopened = Project::from_snapshot(editor.project().snapshot()).unwrap();
     assert_eq!(
@@ -1520,11 +1627,13 @@ fn shared_beat_ends_the_incoming_ramp_and_owns_the_outgoing_value() {
         point(4, 0.75, Linear),
     ];
     editor
-        .execute(Command::ReplaceDeviceAutomation {
-            device,
-            parameter,
-            points: points.clone(),
-        })
+        .execute(Command::from(
+            crate::AutomationCommand::ReplaceDeviceAutomation {
+                device,
+                parameter,
+                points: points.clone(),
+            },
+        ))
         .unwrap();
     let lane = editor
         .project()

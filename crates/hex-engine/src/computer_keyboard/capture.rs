@@ -789,29 +789,35 @@ mod tests {
         let mut editor =
             hex_project::Editor::new(hex_project::Project::new(8_000).unwrap(), 16).unwrap();
         let hex_project::Created::Track(track) = editor
-            .execute(hex_project::Command::InsertTrackWithDevice {
-                name: "console".into(),
-                before_track: None,
-                slot: hex_project::TrackDeviceSlot::Instrument,
-                state: hex_project::default_instrument_state().unwrap(),
-            })
+            .execute(hex_project::Command::from(
+                hex_project::TrackCommand::InsertTrackWithDevice {
+                    name: "console".into(),
+                    before_track: None,
+                    slot: hex_project::TrackDeviceSlot::Instrument,
+                    state: hex_project::default_instrument_state().unwrap(),
+                },
+            ))
             .unwrap()
         else {
             panic!("track")
         };
         let hex_project::Created::Scene(scene) = editor
-            .execute(hex_project::Command::AddScene { name: "s1".into() })
+            .execute(hex_project::Command::from(
+                hex_project::ClipCommand::AddScene { name: "s1".into() },
+            ))
             .unwrap()
         else {
             panic!("scene")
         };
         let hex_project::Created::SessionClip(clip) = editor
-            .execute(hex_project::Command::CreateSessionMidiClip {
-                track,
-                scene,
-                name: "lead".into(),
-                source_length: hex_project::BeatTime::from_quarters(4).unwrap(),
-            })
+            .execute(hex_project::Command::from(
+                hex_project::ClipCommand::CreateSessionMidiClip {
+                    track,
+                    scene,
+                    name: "lead".into(),
+                    source_length: hex_project::BeatTime::from_quarters(4).unwrap(),
+                },
+            ))
             .unwrap()
         else {
             panic!("session clip")

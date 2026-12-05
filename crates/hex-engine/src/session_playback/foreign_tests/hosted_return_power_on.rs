@@ -137,46 +137,50 @@ fn fitting_return_power_on_fades_drains_and_keeps_the_native_bed_sample_exact() 
     for _ in 0..2 {
         project
             .editor
-            .execute(Command::InsertDevice {
+            .execute(Command::from(hex_project::DeviceCommand::InsertDevice {
                 track: bed_track,
                 before: None,
                 state: limiter_state.clone(),
-            })
+            }))
             .unwrap();
     }
 
     let Created::ReturnTrack(bus) = project
         .editor
-        .execute(Command::AddReturnTrack { name: "fx".into() })
+        .execute(Command::from(hex_project::TrackCommand::AddReturnTrack {
+            name: "fx".into(),
+        }))
         .unwrap()
     else {
         panic!("return bus");
     };
     project
         .editor
-        .execute(Command::SetReturnSend {
+        .execute(Command::from(hex_project::TrackCommand::SetReturnSend {
             track: send_track,
             return_track: bus,
             gain: 0.5,
-        })
+        }))
         .unwrap();
     let Created::Device(device) = project
         .editor
-        .execute(Command::InsertReturnDevice {
-            return_track: bus,
-            before: None,
-            state: vst3_state(),
-        })
+        .execute(Command::from(
+            hex_project::DeviceCommand::InsertReturnDevice {
+                return_track: bus,
+                before: None,
+                state: vst3_state(),
+            },
+        ))
         .unwrap()
     else {
         panic!("hosted return effect");
     };
     project
         .editor
-        .execute(Command::SetDeviceBypass {
+        .execute(Command::from(hex_project::DeviceCommand::SetDeviceBypass {
             device,
             bypassed: true,
-        })
+        }))
         .unwrap();
 
     let owner = ProcessorChainOwner::Return(bus.value());
@@ -201,10 +205,10 @@ fn fitting_return_power_on_fades_drains_and_keeps_the_native_bed_sample_exact() 
 
     project
         .editor
-        .execute(Command::SetDeviceBypass {
+        .execute(Command::from(hex_project::DeviceCommand::SetDeviceBypass {
             device,
             bypassed: false,
-        })
+        }))
         .unwrap();
     let on_effect = instruments::paired_effect(identity, 7);
     let on_defs: [&dyn NativeDeviceDefinition; 2] = [&on_effect, &LIMITER];
@@ -373,36 +377,40 @@ fn incompatible_zero_latency_return_power_on_still_requires_consent() {
     let send_track = project.tracks[0];
     let Created::ReturnTrack(bus) = project
         .editor
-        .execute(Command::AddReturnTrack { name: "fx".into() })
+        .execute(Command::from(hex_project::TrackCommand::AddReturnTrack {
+            name: "fx".into(),
+        }))
         .unwrap()
     else {
         panic!("return bus");
     };
     project
         .editor
-        .execute(Command::SetReturnSend {
+        .execute(Command::from(hex_project::TrackCommand::SetReturnSend {
             track: send_track,
             return_track: bus,
             gain: 0.5,
-        })
+        }))
         .unwrap();
     let Created::Device(device) = project
         .editor
-        .execute(Command::InsertReturnDevice {
-            return_track: bus,
-            before: None,
-            state: vst3_state(),
-        })
+        .execute(Command::from(
+            hex_project::DeviceCommand::InsertReturnDevice {
+                return_track: bus,
+                before: None,
+                state: vst3_state(),
+            },
+        ))
         .unwrap()
     else {
         panic!("hosted return effect");
     };
     project
         .editor
-        .execute(Command::SetDeviceBypass {
+        .execute(Command::from(hex_project::DeviceCommand::SetDeviceBypass {
             device,
             bypassed: true,
-        })
+        }))
         .unwrap();
     let owner = ProcessorChainOwner::Return(bus.value());
     let identity = ProcessorInstanceIdentity::new(owner, device.value()).unwrap();
@@ -420,10 +428,10 @@ fn incompatible_zero_latency_return_power_on_still_requires_consent() {
     );
     project
         .editor
-        .execute(Command::SetDeviceBypass {
+        .execute(Command::from(hex_project::DeviceCommand::SetDeviceBypass {
             device,
             bypassed: false,
-        })
+        }))
         .unwrap();
     let on_effect = instruments::paired_effect(identity, 9);
     let on_defs: [&dyn NativeDeviceDefinition; 1] = [&on_effect];

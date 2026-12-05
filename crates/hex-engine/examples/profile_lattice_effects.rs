@@ -90,23 +90,28 @@ fn fixture(
         })
         .collect();
     let mut editor = Editor::new(Project::new(config.rate)?, 1)?;
-    let Created::Asset(asset) = editor.execute(Command::AddAsset {
-        path: "memory/lattice-profile.wav".into(),
-        sample_rate: config.rate,
-        frames: SOURCE as u64,
-    })?
+    let Created::Asset(asset) =
+        editor.execute(Command::from(hex_project::ClipCommand::AddAsset {
+            path: "memory/lattice-profile.wav".into(),
+            sample_rate: config.rate,
+            frames: SOURCE as u64,
+        }))?
     else {
         return Err("expected profile asset".into());
     };
     for i in 0..config.tracks {
-        let Created::Track(track) = editor.execute(Command::AddTrack {
-            name: format!("profile {i}"),
-        })?
+        let Created::Track(track) =
+            editor.execute(Command::from(hex_project::TrackCommand::AddTrack {
+                name: format!("profile {i}"),
+            }))?
         else {
             return Err("expected profile track".into());
         };
-        editor.execute(Command::Gain { track, gain: GAIN })?;
-        editor.execute(Command::PlaceClip {
+        editor.execute(Command::from(hex_project::TrackCommand::Gain {
+            track,
+            gain: GAIN,
+        }))?;
+        editor.execute(Command::from(hex_project::ClipCommand::PlaceClip {
             track,
             asset,
             start: 0,
@@ -114,13 +119,13 @@ fn fixture(
             source_offset: 0,
             source_length: SOURCE as u64,
             looping: true,
-        })?;
+        }))?;
         for state in states {
-            editor.execute(Command::InsertDevice {
+            editor.execute(Command::from(hex_project::DeviceCommand::InsertDevice {
                 track,
                 before: None,
                 state: state.clone(),
-            })?;
+            }))?;
         }
     }
     let media = BTreeMap::from([(asset, Audio::new(config.rate, samples.clone())?)]);

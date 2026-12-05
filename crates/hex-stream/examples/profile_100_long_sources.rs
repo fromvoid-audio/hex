@@ -189,12 +189,12 @@ fn main() -> Result<(), Box<dyn Error>> {
     for index in 0..SOURCE_COUNT {
         let path = fixture.0.join(format!("source-{index:03}.wav"));
         write_sparse_source(&path, &active)?;
-        let result = editor.execute(Command::ImportAudioTrack {
+        let result = editor.execute(Command::from(hex_project::ClipCommand::ImportAudioTrack {
             name: format!("source {index:03}"),
             path: path.clone(),
             sample_rate: RATE,
             frames: SOURCE_FRAMES,
-        })?;
+        }))?;
         let asset = match result {
             Created::Imported { asset, .. } => asset,
             other => return Err(format!("unexpected import result: {other:?}").into()),

@@ -198,18 +198,22 @@ fn installed_replacement(
         }
         ReplacementOwner::Return => {
             let track = imported.state.project.tracks()[0].id();
-            let added = h.run(Request::Edit(Command::AddReturnTrack {
-                name: "replacement return".into(),
-            }));
+            let added = h.run(Request::Edit(Command::from(
+                hex_project::TrackCommand::AddReturnTrack {
+                    name: "replacement return".into(),
+                },
+            )));
             let Some(Created::ReturnTrack(return_track)) = added.created else {
                 panic!("return bus");
             };
             (applied, _) = h.applied(applied);
-            let routed = h.run(Request::Edit(Command::SetReturnSend {
-                track,
-                return_track,
-                gain: 0.5,
-            }));
+            let routed = h.run(Request::Edit(Command::from(
+                hex_project::TrackCommand::SetReturnSend {
+                    track,
+                    return_track,
+                    gain: 0.5,
+                },
+            )));
             assert!(routed.error.is_none(), "{:?}", routed.error);
             let [send] = routed.state.project.track(track).unwrap().sends() else {
                 panic!("exact return send");

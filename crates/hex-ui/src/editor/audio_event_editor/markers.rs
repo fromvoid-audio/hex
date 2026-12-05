@@ -439,10 +439,10 @@ impl EditorView {
             Ok(Some(settings)) => controls::queue(
                 self,
                 generation,
-                Command::SetAudioClipWarp {
+                Command::from(hex_project::ClipCommand::SetAudioClipWarp {
                     clip,
                     settings: Some(settings),
-                },
+                }),
             ),
             Ok(None) => {}
             Err(error) => self.error = Some(error.0.into()),

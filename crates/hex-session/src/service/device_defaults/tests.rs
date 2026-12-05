@@ -41,16 +41,20 @@ fn all_fresh_catalog_routes_use_saved_banks_with_one_undo_and_redo() {
         let mut service = Service::new(48_000, 16, 0).unwrap();
         next_event(&service);
         service
-            .submit(Request::Edit(Command::AddTrack {
-                name: "fixture".into(),
-            }))
+            .submit(Request::Edit(Command::from(
+                hex_project::TrackCommand::AddTrack {
+                    name: "fixture".into(),
+                },
+            )))
             .unwrap();
         let event = next_event(&service);
         let track = event.state.project.tracks()[0].id();
         service
-            .submit(Request::Edit(Command::AddReturnTrack {
-                name: "return".into(),
-            }))
+            .submit(Request::Edit(Command::from(
+                hex_project::TrackCommand::AddReturnTrack {
+                    name: "return".into(),
+                },
+            )))
             .unwrap();
         let event = next_event(&service);
         let bus = event.state.project.return_tracks()[0].id();
@@ -64,21 +68,25 @@ fn all_fresh_catalog_routes_use_saved_banks_with_one_undo_and_redo() {
                 .is_some()
         {
             service
-                .submit(Request::Edit(Command::RemoveInstrument { track }))
+                .submit(Request::Edit(Command::from(
+                    hex_project::DeviceCommand::RemoveInstrument { track },
+                )))
                 .unwrap();
             next_event(&service);
         }
         if route == 8 {
             service
-                .submit(Request::Edit(Command::InsertDevice {
-                    track,
-                    before: None,
-                    state: hex_engine::default_native_device_state_for_class(
-                        NativeDeviceClass::Effect,
-                        effect_type,
-                    )
-                    .unwrap(),
-                }))
+                .submit(Request::Edit(Command::from(
+                    hex_project::DeviceCommand::InsertDevice {
+                        track,
+                        before: None,
+                        state: hex_engine::default_native_device_state_for_class(
+                            NativeDeviceClass::Effect,
+                            effect_type,
+                        )
+                        .unwrap(),
+                    },
+                )))
                 .unwrap();
             next_event(&service);
         }
@@ -92,14 +100,16 @@ fn all_fresh_catalog_routes_use_saved_banks_with_one_undo_and_redo() {
                 .is_none()
         {
             service
-                .submit(Request::Edit(Command::InsertInstrument {
-                    track,
-                    state: hex_engine::default_native_device_state_for_class(
-                        NativeDeviceClass::Instrument,
-                        instrument_type,
-                    )
-                    .unwrap(),
-                }))
+                .submit(Request::Edit(Command::from(
+                    hex_project::DeviceCommand::InsertInstrument {
+                        track,
+                        state: hex_engine::default_native_device_state_for_class(
+                            NativeDeviceClass::Instrument,
+                            instrument_type,
+                        )
+                        .unwrap(),
+                    },
+                )))
                 .unwrap();
             next_event(&service);
         }
@@ -118,7 +128,9 @@ fn all_fresh_catalog_routes_use_saved_banks_with_one_undo_and_redo() {
         };
         let event = {
             service
-                .submit(Request::Edit(Command::Gain { track, gain: 0.7 }))
+                .submit(Request::Edit(Command::from(
+                    hex_project::TrackCommand::Gain { track, gain: 0.7 },
+                )))
                 .unwrap();
             next_event(&service)
         };
@@ -350,10 +362,12 @@ fn missing_defaults_use_factory_errors_preserve_project_and_supplied_state_ignor
     // Supplied state is a different contract: even an unreadable default cannot
     // replace bytes restored by clipboard, preset, project or direct commands.
     service
-        .submit(Request::Edit(Command::InsertMainDevice {
-            before: None,
-            state: factory.clone(),
-        }))
+        .submit(Request::Edit(Command::from(
+            hex_project::DeviceCommand::InsertMainDevice {
+                before: None,
+                state: factory.clone(),
+            },
+        )))
         .unwrap();
     let supplied = next_event(&service);
     assert!(supplied.error.is_none(), "{:?}", supplied.error);
@@ -395,15 +409,19 @@ fn cross_type_replacement_uses_saved_unit_default_and_prunes_compressor_sidechai
 
     // Create two tracks: `source` (for sidechain) and `track` (for device replacements).
     service
-        .submit(Request::Edit(Command::AddTrack {
-            name: "source".into(),
-        }))
+        .submit(Request::Edit(Command::from(
+            hex_project::TrackCommand::AddTrack {
+                name: "source".into(),
+            },
+        )))
         .unwrap();
     let source_track = next_event(&service).state.project.tracks()[0].id();
     service
-        .submit(Request::Edit(Command::AddTrack {
-            name: "work".into(),
-        }))
+        .submit(Request::Edit(Command::from(
+            hex_project::TrackCommand::AddTrack {
+                name: "work".into(),
+            },
+        )))
         .unwrap();
     let track = next_event(&service).state.project.tracks()[1].id();
 
@@ -422,10 +440,12 @@ fn cross_type_replacement_uses_saved_unit_default_and_prunes_compressor_sidechai
     )
     .unwrap();
     service
-        .submit(Request::Edit(Command::InsertInstrument {
-            track,
-            state: op_authored.clone(),
-        }))
+        .submit(Request::Edit(Command::from(
+            hex_project::DeviceCommand::InsertInstrument {
+                track,
+                state: op_authored.clone(),
+            },
+        )))
         .unwrap();
     let op_ev = next_event(&service);
     assert!(op_ev.error.is_none(), "{:?}", op_ev.error);
@@ -439,10 +459,12 @@ fn cross_type_replacement_uses_saved_unit_default_and_prunes_compressor_sidechai
         .id();
     let child_state = hex_engine::default_native_device_state(utility_type).unwrap();
     service
-        .submit(Request::Edit(Command::InsertNestedDevice {
-            parent: op_id,
-            state: child_state.clone(),
-        }))
+        .submit(Request::Edit(Command::from(
+            hex_project::DeviceCommand::InsertNestedDevice {
+                parent: op_id,
+                state: child_state.clone(),
+            },
+        )))
         .unwrap();
     let op_child_ev = next_event(&service);
     assert!(op_child_ev.error.is_none(), "{:?}", op_child_ev.error);
@@ -463,11 +485,13 @@ fn cross_type_replacement_uses_saved_unit_default_and_prunes_compressor_sidechai
 
     let delay_factory = hex_engine::default_native_device_state(delay_type).unwrap();
     service
-        .submit(Request::Edit(Command::InsertDevice {
-            track,
-            before: None,
-            state: delay_factory,
-        }))
+        .submit(Request::Edit(Command::from(
+            hex_project::DeviceCommand::InsertDevice {
+                track,
+                before: None,
+                state: delay_factory,
+            },
+        )))
         .unwrap();
     let delay_ev = next_event(&service);
     assert!(delay_ev.error.is_none(), "{:?}", delay_ev.error);
@@ -475,10 +499,12 @@ fn cross_type_replacement_uses_saved_unit_default_and_prunes_compressor_sidechai
         panic!("delay id");
     };
     service
-        .submit(Request::Edit(Command::InsertNestedDevice {
-            parent: delay_id,
-            state: child_state,
-        }))
+        .submit(Request::Edit(Command::from(
+            hex_project::DeviceCommand::InsertNestedDevice {
+                parent: delay_id,
+                state: child_state,
+            },
+        )))
         .unwrap();
     let delay_child_ev = next_event(&service);
     assert!(delay_child_ev.error.is_none(), "{:?}", delay_child_ev.error);
@@ -505,14 +531,18 @@ fn cross_type_replacement_uses_saved_unit_default_and_prunes_compressor_sidechai
         )
         .unwrap();
         service
-            .submit(Request::Edit(Command::RemoveInstrument { track }))
+            .submit(Request::Edit(Command::from(
+                hex_project::DeviceCommand::RemoveInstrument { track },
+            )))
             .unwrap();
         next_event(&service);
         service
-            .submit(Request::Edit(Command::InsertInstrument {
-                track,
-                state: sine_state,
-            }))
+            .submit(Request::Edit(Command::from(
+                hex_project::DeviceCommand::InsertInstrument {
+                    track,
+                    state: sine_state,
+                },
+            )))
             .unwrap();
         let before = next_event(&service);
         assert!(before.error.is_none(), "{:?}", before.error);
@@ -582,11 +612,13 @@ fn cross_type_replacement_uses_saved_unit_default_and_prunes_compressor_sidechai
 
     // 2. Replace `hex.utility` with `hex.delay` via `ReplaceNativeDevice`.
     service
-        .submit(Request::Edit(Command::InsertDevice {
-            track,
-            before: None,
-            state: hex_engine::default_native_device_state(utility_type).unwrap(),
-        }))
+        .submit(Request::Edit(Command::from(
+            hex_project::DeviceCommand::InsertDevice {
+                track,
+                before: None,
+                state: hex_engine::default_native_device_state(utility_type).unwrap(),
+            },
+        )))
         .unwrap();
     let util_ev = next_event(&service);
     let Created::Device(util_id) = util_ev.created.unwrap() else {
@@ -638,11 +670,13 @@ fn cross_type_replacement_uses_saved_unit_default_and_prunes_compressor_sidechai
     assert!(next_event(&service).error.is_none());
 
     service
-        .submit(Request::Edit(Command::InsertDevice {
-            track,
-            before: None,
-            state: hex_engine::default_native_device_state(utility_type).unwrap(),
-        }))
+        .submit(Request::Edit(Command::from(
+            hex_project::DeviceCommand::InsertDevice {
+                track,
+                before: None,
+                state: hex_engine::default_native_device_state(utility_type).unwrap(),
+            },
+        )))
         .unwrap();
     let other_util_ev = next_event(&service);
     let Created::Device(other_util_id) = other_util_ev.created.unwrap() else {
@@ -668,21 +702,25 @@ fn cross_type_replacement_uses_saved_unit_default_and_prunes_compressor_sidechai
 
     // 4. Replacing a sidechained `hex.compressor` with `hex.utility` prunes the sidechain and Undo restores it.
     service
-        .submit(Request::Edit(Command::InsertDevice {
-            track,
-            before: None,
-            state: hex_engine::default_native_device_state(compressor_type).unwrap(),
-        }))
+        .submit(Request::Edit(Command::from(
+            hex_project::DeviceCommand::InsertDevice {
+                track,
+                before: None,
+                state: hex_engine::default_native_device_state(compressor_type).unwrap(),
+            },
+        )))
         .unwrap();
     let comp_ev = next_event(&service);
     let Created::Device(comp_id) = comp_ev.created.unwrap() else {
         panic!("compressor id");
     };
     service
-        .submit(Request::Edit(Command::SetSidechain {
-            device: comp_id,
-            source: Some(source_track),
-        }))
+        .submit(Request::Edit(Command::from(
+            hex_project::RoutingCommand::SetSidechain {
+                device: comp_id,
+                source: Some(source_track),
+            },
+        )))
         .unwrap();
     let sc_ev = next_event(&service);
     assert!(sc_ev.error.is_none(), "{:?}", sc_ev.error);
@@ -731,9 +769,11 @@ fn midi_processor_catalog_insert_parameter_patch_bypass_replace_and_undo_redo() 
     let service = Service::new(48_000, 16, 1_000_000).unwrap();
     let _initial = next_event(&service);
     service
-        .submit(Request::Edit(Command::AddMidiTrack {
-            name: "midi-pitch".into(),
-        }))
+        .submit(Request::Edit(Command::from(
+            hex_project::MidiCommand::AddMidiTrack {
+                name: "midi-pitch".into(),
+            },
+        )))
         .unwrap();
     let added = next_event(&service);
     assert!(added.error.is_none(), "{:?}", added.error);
@@ -772,10 +812,12 @@ fn midi_processor_catalog_insert_parameter_patch_bypass_replace_and_undo_redo() 
     )
     .unwrap();
     service
-        .submit(Request::Edit(Command::ReplaceDeviceState {
-            device: proc_id,
-            state: shifted.clone(),
-        }))
+        .submit(Request::Edit(Command::from(
+            hex_project::DeviceCommand::ReplaceDeviceState {
+                device: proc_id,
+                state: shifted.clone(),
+            },
+        )))
         .unwrap();
     let patched = next_event(&service);
     assert!(patched.error.is_none(), "{:?}", patched.error);
@@ -791,9 +833,9 @@ fn midi_processor_catalog_insert_parameter_patch_bypass_replace_and_undo_redo() 
 
     // Bypass toggle + Undo/Redo.
     service
-        .submit(Request::Edit(Command::ToggleDeviceBypass {
-            device: proc_id,
-        }))
+        .submit(Request::Edit(Command::from(
+            hex_project::DeviceCommand::ToggleDeviceBypass { device: proc_id },
+        )))
         .unwrap();
     let bypassed = next_event(&service);
     assert!(bypassed.error.is_none(), "{:?}", bypassed.error);
@@ -829,7 +871,9 @@ fn midi_processor_catalog_insert_parameter_patch_bypass_replace_and_undo_redo() 
 
     // RemoveDevice + Undo restores cleanly.
     service
-        .submit(Request::Edit(Command::RemoveDevice(new_id)))
+        .submit(Request::Edit(Command::from(
+            hex_project::DeviceCommand::RemoveDevice(new_id),
+        )))
         .unwrap();
     let removed = next_event(&service);
     assert!(removed.error.is_none(), "{:?}", removed.error);
@@ -871,9 +915,11 @@ fn insert_nested_catalog_device_applies_unit_default_and_refuses_stale_depth_and
     let limiter_type = DeviceTypeId::from_static("hex.limiter");
 
     service
-        .submit(Request::Edit(Command::AddMidiTrack {
-            name: "vector".into(),
-        }))
+        .submit(Request::Edit(Command::from(
+            hex_project::MidiCommand::AddMidiTrack {
+                name: "vector".into(),
+            },
+        )))
         .unwrap();
     let track_ev = next_event(&service);
     let Created::Track(track) = track_ev.created.unwrap() else {
@@ -885,10 +931,12 @@ fn insert_nested_catalog_device_applies_unit_default_and_refuses_stale_depth_and
     )
     .unwrap();
     service
-        .submit(Request::Edit(Command::InsertInstrument {
-            track,
-            state: vector_state,
-        }))
+        .submit(Request::Edit(Command::from(
+            hex_project::DeviceCommand::InsertInstrument {
+                track,
+                state: vector_state,
+            },
+        )))
         .unwrap();
     let inst_ev = next_event(&service);
     assert!(inst_ev.error.is_none(), "{:?}", inst_ev.error);
@@ -904,21 +952,25 @@ fn insert_nested_catalog_device_applies_unit_default_and_refuses_stale_depth_and
         hex_engine::default_native_device_state_for_class(NativeDeviceClass::Effect, utility_type)
             .unwrap();
     service
-        .submit(Request::Edit(Command::InsertDevice {
-            track,
-            before: None,
-            state: delay_state,
-        }))
+        .submit(Request::Edit(Command::from(
+            hex_project::DeviceCommand::InsertDevice {
+                track,
+                before: None,
+                state: delay_state,
+            },
+        )))
         .unwrap();
     let donor_ev = next_event(&service);
     let Created::Device(donor_delay) = donor_ev.created.unwrap() else {
         panic!("donor delay")
     };
     service
-        .submit(Request::Edit(Command::InsertNestedDevice {
-            parent: donor_delay,
-            state: utility_state.clone(),
-        }))
+        .submit(Request::Edit(Command::from(
+            hex_project::DeviceCommand::InsertNestedDevice {
+                parent: donor_delay,
+                state: utility_state.clone(),
+            },
+        )))
         .unwrap();
     let donor_child_ev = next_event(&service);
     assert!(donor_child_ev.error.is_none(), "{:?}", donor_child_ev.error);
@@ -1038,10 +1090,12 @@ fn insert_nested_catalog_device_applies_unit_default_and_refuses_stale_depth_and
     for _ in 0..hex_project::MAX_SERIAL_DEVICE_DEPTH {
         let state = utility_state.clone();
         service
-            .submit(Request::Edit(Command::InsertNestedDevice {
-                parent: deepest,
-                state,
-            }))
+            .submit(Request::Edit(Command::from(
+                hex_project::DeviceCommand::InsertNestedDevice {
+                    parent: deepest,
+                    state,
+                },
+            )))
             .unwrap();
         let ev = next_event(&service);
         if let Some(Created::Device(next)) = ev.created {
@@ -1052,10 +1106,12 @@ fn insert_nested_catalog_device_applies_unit_default_and_refuses_stale_depth_and
     }
     let capped_rev = {
         service
-            .submit(Request::Edit(Command::InsertNestedDevice {
-                parent: deepest,
-                state: utility_state,
-            }))
+            .submit(Request::Edit(Command::from(
+                hex_project::DeviceCommand::InsertNestedDevice {
+                    parent: deepest,
+                    state: utility_state,
+                },
+            )))
             .unwrap();
         let ev = next_event(&service);
         assert!(ev.error.is_some());

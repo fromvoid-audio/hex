@@ -35,7 +35,9 @@ impl EditorView {
                 return;
             };
             self.cancel_duplicate_chain();
-            self.enqueue(Request::Edit(Command::SplitTimeRange { range }));
+            self.enqueue(Request::Edit(Command::from(
+                hex_project::ClipCommand::SplitTimeRange { range },
+            )));
             return;
         }
         let Some(cursor) = self
@@ -80,10 +82,12 @@ impl EditorView {
                 return;
             }
             self.cancel_duplicate_chain();
-            if self.enqueue(Request::Edit(Command::SplitTracksAtFrame {
-                tracks,
-                frame: cursor.frame,
-            })) {
+            if self.enqueue(Request::Edit(Command::from(
+                hex_project::ClipCommand::SplitTracksAtFrame {
+                    tracks,
+                    frame: cursor.frame,
+                },
+            ))) {
                 self.selected_clip = None;
             }
             return;
@@ -118,20 +122,20 @@ impl EditorView {
             .map(|clip| {
                 (
                     clip.id(),
-                    Command::SplitClip {
+                    Command::from(hex_project::ClipCommand::SplitClip {
                         clip: clip.id(),
                         frame: cursor.frame,
-                    },
+                    }),
                 )
             })
             .chain(midi.filter_map(|clip| {
                 beat.map(|beat| {
                     (
                         clip.id(),
-                        Command::SplitMidiClip {
+                        Command::from(hex_project::MidiCommand::SplitMidiClip {
                             clip: clip.id(),
                             beat,
-                        },
+                        }),
                     )
                 })
             }))

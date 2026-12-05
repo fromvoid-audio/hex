@@ -21,11 +21,13 @@ fn live_zero_tail_devices_bypass_without_a_step_in_the_actual_callback() {
         .unwrap()
         .with_output_gain_db(6.0)
         .unwrap();
-        let inserted = h.run(Request::Edit(Command::InsertDevice {
-            track,
-            before: None,
-            state,
-        }));
+        let inserted = h.run(Request::Edit(Command::from(
+            hex_project::DeviceCommand::InsertDevice {
+                track,
+                before: None,
+                state,
+            },
+        )));
         let Some(Created::Device(device)) = inserted.created else {
             panic!("device")
         };
@@ -45,7 +47,9 @@ fn live_zero_tail_devices_bypass_without_a_step_in_the_actual_callback() {
             .windows(2)
             .map(|w| (w[1][0] - w[0][0]).abs())
             .fold(0.0_f32, f32::max);
-        h.run(Request::Edit(Command::ToggleDeviceBypass { device }));
+        h.run(Request::Edit(Command::from(
+            hex_project::DeviceCommand::ToggleDeviceBypass { device },
+        )));
         let after = h.render();
         let first_revision = h
             .audio
@@ -67,7 +71,9 @@ fn live_zero_tail_devices_bypass_without_a_step_in_the_actual_callback() {
         }
         let dry = h.render()[63][0];
         assert!((dry - 0.25).abs() < 1e-3, "{kind}: {dry}");
-        h.run(Request::Edit(Command::ToggleDeviceBypass { device }));
+        h.run(Request::Edit(Command::from(
+            hex_project::DeviceCommand::ToggleDeviceBypass { device },
+        )));
         let resumed = h.render();
         assert!(
             h.audio
@@ -150,35 +156,39 @@ fn live_short_latency_bypass(kind: &'static str) {
             state
         };
         let command = match owner {
-            "track" => Command::InsertDevice {
+            "track" => Command::from(hex_project::DeviceCommand::InsertDevice {
                 track,
                 before: None,
                 state,
-            },
+            }),
             "return" => {
-                let added = h.run(Request::Edit(Command::AddReturnTrack {
-                    name: "return".into(),
-                }));
+                let added = h.run(Request::Edit(Command::from(
+                    hex_project::TrackCommand::AddReturnTrack {
+                        name: "return".into(),
+                    },
+                )));
                 (applied, _) = h.applied(applied);
                 let Some(Created::ReturnTrack(return_track)) = added.created else {
                     panic!("return")
                 };
-                h.run(Request::Edit(Command::SetReturnSend {
-                    track,
-                    return_track,
-                    gain: 1.0,
-                }));
+                h.run(Request::Edit(Command::from(
+                    hex_project::TrackCommand::SetReturnSend {
+                        track,
+                        return_track,
+                        gain: 1.0,
+                    },
+                )));
                 (applied, _) = h.applied(applied);
-                Command::InsertReturnDevice {
+                Command::from(hex_project::DeviceCommand::InsertReturnDevice {
                     return_track,
                     before: None,
                     state,
-                }
+                })
             }
-            _ => Command::InsertMainDevice {
+            _ => Command::from(hex_project::DeviceCommand::InsertMainDevice {
                 before: None,
                 state,
-            },
+            }),
         };
         let inserted = h.run(Request::Edit(command));
         let Some(Created::Device(device)) = inserted.created else {
@@ -213,7 +223,9 @@ fn live_short_latency_bypass(kind: &'static str) {
         ] {
             let status = h.audio.as_ref().unwrap().status().unwrap();
             let cut = status.performance_frame.load(Acquire);
-            h.run(Request::Edit(Command::SetDeviceBypass { device, bypassed }));
+            h.run(Request::Edit(Command::from(
+                hex_project::DeviceCommand::SetDeviceBypass { device, bypassed },
+            )));
             assert_eq!(
                 h.audio
                     .as_ref()
@@ -293,35 +305,39 @@ fn live_eq_bypass_transition_keeps_output_continuous() {
         .unwrap();
         let state = eq.encode().unwrap();
         let command = match owner {
-            0 => Command::InsertDevice {
+            0 => Command::from(hex_project::DeviceCommand::InsertDevice {
                 track,
                 before: None,
                 state,
-            },
+            }),
             1 => {
-                let added = h.run(Request::Edit(Command::AddReturnTrack {
-                    name: "return".into(),
-                }));
+                let added = h.run(Request::Edit(Command::from(
+                    hex_project::TrackCommand::AddReturnTrack {
+                        name: "return".into(),
+                    },
+                )));
                 (applied, _) = h.applied(applied);
                 let Some(Created::ReturnTrack(return_track)) = added.created else {
                     panic!("return")
                 };
-                h.run(Request::Edit(Command::SetReturnSend {
-                    track,
-                    return_track,
-                    gain: 1.0,
-                }));
+                h.run(Request::Edit(Command::from(
+                    hex_project::TrackCommand::SetReturnSend {
+                        track,
+                        return_track,
+                        gain: 1.0,
+                    },
+                )));
                 (applied, _) = h.applied(applied);
-                Command::InsertReturnDevice {
+                Command::from(hex_project::DeviceCommand::InsertReturnDevice {
                     return_track,
                     before: None,
                     state,
-                }
+                })
             }
-            _ => Command::InsertMainDevice {
+            _ => Command::from(hex_project::DeviceCommand::InsertMainDevice {
                 before: None,
                 state,
-            },
+            }),
         };
         let inserted = h.run(Request::Edit(command));
         let Some(Created::Device(device)) = inserted.created else {
@@ -338,7 +354,9 @@ fn live_eq_bypass_transition_keeps_output_continuous() {
             h.render();
         }
         let before = h.render()[63][0];
-        h.run(Request::Edit(Command::ToggleDeviceBypass { device }));
+        h.run(Request::Edit(Command::from(
+            hex_project::DeviceCommand::ToggleDeviceBypass { device },
+        )));
         let after = h.render();
         let revision = h
             .audio
@@ -359,7 +377,9 @@ fn live_eq_bypass_transition_keeps_output_continuous() {
         }
         let dry = h.render()[63][0];
         assert!((dry - if owner == 1 { 0.5 } else { 0.25 }).abs() < 1e-3);
-        h.run(Request::Edit(Command::ToggleDeviceBypass { device }));
+        h.run(Request::Edit(Command::from(
+            hex_project::DeviceCommand::ToggleDeviceBypass { device },
+        )));
         let resumed = h.render();
         assert!(
             (resumed[0][0] - dry).abs() < 0.02,
@@ -415,35 +435,39 @@ fn check_filter_bypass(owner: usize, dc: bool, bass: bool, muted: bool, automate
         .unwrap();
     }
     let command = match owner {
-        0 => Command::InsertDevice {
+        0 => Command::from(hex_project::DeviceCommand::InsertDevice {
             track,
             before: None,
             state,
-        },
+        }),
         1 => {
-            let added = h.run(Request::Edit(Command::AddReturnTrack {
-                name: "return".into(),
-            }));
+            let added = h.run(Request::Edit(Command::from(
+                hex_project::TrackCommand::AddReturnTrack {
+                    name: "return".into(),
+                },
+            )));
             (applied, _) = h.applied(applied);
             let Some(Created::ReturnTrack(return_track)) = added.created else {
                 panic!("return")
             };
-            h.run(Request::Edit(Command::SetReturnSend {
-                track,
-                return_track,
-                gain: 1.0,
-            }));
+            h.run(Request::Edit(Command::from(
+                hex_project::TrackCommand::SetReturnSend {
+                    track,
+                    return_track,
+                    gain: 1.0,
+                },
+            )));
             (applied, _) = h.applied(applied);
-            Command::InsertReturnDevice {
+            Command::from(hex_project::DeviceCommand::InsertReturnDevice {
                 return_track,
                 before: None,
                 state,
-            }
+            })
         }
-        _ => Command::InsertMainDevice {
+        _ => Command::from(hex_project::DeviceCommand::InsertMainDevice {
             before: None,
             state,
-        },
+        }),
     };
     let inserted = h.run(Request::Edit(command));
     let Some(Created::Device(device)) = inserted.created else {
@@ -456,15 +480,17 @@ fn check_filter_bypass(owner: usize, dc: bool, bass: bool, muted: bool, automate
             .find(|d| d.label == "balance")
             .unwrap()
             .id;
-        h.run(Request::Edit(Command::ReplaceDeviceAutomation {
-            device,
-            parameter: balance,
-            points: vec![hex_project::AutomationPoint {
-                beat: hex_project::BeatTime::ZERO,
-                value: hex_project::AutomationValue::new(0.5).unwrap(),
-                outgoing: hex_project::AutomationInterpolation::Linear,
-            }],
-        }));
+        h.run(Request::Edit(Command::from(
+            hex_project::AutomationCommand::ReplaceDeviceAutomation {
+                device,
+                parameter: balance,
+                points: vec![hex_project::AutomationPoint {
+                    beat: hex_project::BeatTime::ZERO,
+                    value: hex_project::AutomationValue::new(0.5).unwrap(),
+                    outgoing: hex_project::AutomationInterpolation::Linear,
+                }],
+            },
+        )));
         (applied, _) = h.applied(applied);
     }
     h.audio
@@ -491,7 +517,12 @@ fn check_filter_bypass(owner: usize, dc: bool, bass: bool, muted: bool, automate
     };
     let mut previous = h.render()[63];
     for (request, bypassed) in [
-        (Request::Edit(Command::ToggleDeviceBypass { device }), true),
+        (
+            Request::Edit(Command::from(
+                hex_project::DeviceCommand::ToggleDeviceBypass { device },
+            )),
+            true,
+        ),
         (Request::Undo, false),
         (Request::Redo, true),
     ] {
@@ -514,7 +545,9 @@ fn check_filter_bypass(owner: usize, dc: bool, bass: bool, muted: bool, automate
     let resumed = publish_filter_bypass(
         &mut h,
         &mut applied,
-        Request::Edit(Command::ToggleDeviceBypass { device }),
+        Request::Edit(Command::from(
+            hex_project::DeviceCommand::ToggleDeviceBypass { device },
+        )),
         device,
         false,
     );
@@ -592,19 +625,23 @@ fn recovery_enabled_bypass_reaches_pumped_callback_and_reports_terminal_timing()
     .unwrap()
     .with_output_gain_db(6.0)
     .unwrap();
-    let inserted = h.run(Request::Edit(Command::InsertDevice {
-        track,
-        before: None,
-        state,
-    }));
+    let inserted = h.run(Request::Edit(Command::from(
+        hex_project::DeviceCommand::InsertDevice {
+            track,
+            before: None,
+            state,
+        },
+    )));
     let Some(Created::Device(device)) = inserted.created else {
         panic!("utility device")
     };
     (applied, _) = h.applied(applied);
     for index in 0..19 {
-        h.run(Request::Edit(Command::AddTrack {
-            name: format!("empty {index}"),
-        }));
+        h.run(Request::Edit(Command::from(
+            hex_project::TrackCommand::AddTrack {
+                name: format!("empty {index}"),
+            },
+        )));
         (applied, _) = h.applied(applied);
     }
     h.audio
@@ -621,7 +658,9 @@ fn recovery_enabled_bypass_reaches_pumped_callback_and_reports_terminal_timing()
         let bypassed = iteration % 2 == 0;
         let started = Instant::now();
         h.service
-            .submit(Request::Edit(Command::ToggleDeviceBypass { device }))
+            .submit(Request::Edit(Command::from(
+                hex_project::DeviceCommand::ToggleDeviceBypass { device },
+            )))
             .unwrap();
         let deadline = started + Duration::from_secs(2);
         let mut audio_time = None;
@@ -706,19 +745,23 @@ fn utility_bypass_publication_reaches_next_pumped_callback() {
     .unwrap()
     .with_output_gain_db(6.0)
     .unwrap();
-    let inserted = h.run(Request::Edit(Command::InsertDevice {
-        track,
-        before: None,
-        state,
-    }));
+    let inserted = h.run(Request::Edit(Command::from(
+        hex_project::DeviceCommand::InsertDevice {
+            track,
+            before: None,
+            state,
+        },
+    )));
     let Some(Created::Device(device)) = inserted.created else {
         panic!("utility device")
     };
     (applied, _) = h.applied(applied);
     for index in 0..19 {
-        h.run(Request::Edit(Command::AddTrack {
-            name: format!("empty {index}"),
-        }));
+        h.run(Request::Edit(Command::from(
+            hex_project::TrackCommand::AddTrack {
+                name: format!("empty {index}"),
+            },
+        )));
         (applied, _) = h.applied(applied);
     }
     h.audio
@@ -733,7 +776,9 @@ fn utility_bypass_publication_reaches_next_pumped_callback() {
     for iteration in 0..22 {
         let bypassed = iteration % 2 == 0;
         let started = Instant::now();
-        let event = h.run(Request::Edit(Command::SetDeviceBypass { device, bypassed }));
+        let event = h.run(Request::Edit(Command::from(
+            hex_project::DeviceCommand::SetDeviceBypass { device, bypassed },
+        )));
         let deadline = Instant::now() + Duration::from_millis(500);
         let (next, metadata) = loop {
             h.pump();
@@ -806,11 +851,13 @@ fn eq_edit_then_bypass_reaches_the_actual_callback_smoothly() {
             .unwrap(),
     )
     .unwrap();
-    let inserted = h.run(Request::Edit(Command::InsertDevice {
-        track,
-        before: None,
-        state: eq.encode().unwrap(),
-    }));
+    let inserted = h.run(Request::Edit(Command::from(
+        hex_project::DeviceCommand::InsertDevice {
+            track,
+            before: None,
+            state: eq.encode().unwrap(),
+        },
+    )));
     let Some(Created::Device(device)) = inserted.created else {
         panic!("eq device")
     };
@@ -826,16 +873,20 @@ fn eq_edit_then_bypass_reaches_the_actual_callback_smoothly() {
     }
     h.render();
     eq.output_gain = 3.0;
-    h.run(Request::Edit(Command::ReplaceDeviceState {
-        device,
-        state: eq.encode().unwrap(),
-    }));
+    h.run(Request::Edit(Command::from(
+        hex_project::DeviceCommand::ReplaceDeviceState {
+            device,
+            state: eq.encode().unwrap(),
+        },
+    )));
     (applied, _) = h.applied(applied);
     for _ in 0..4 {
         h.render();
     }
     let before = h.render()[63][0];
-    let final_event = h.run(Request::Edit(Command::ToggleDeviceBypass { device }));
+    let final_event = h.run(Request::Edit(Command::from(
+        hex_project::DeviceCommand::ToggleDeviceBypass { device },
+    )));
     let deadline = Instant::now() + Duration::from_secs(2);
     let (next, metadata) = loop {
         h.pump();
@@ -891,11 +942,13 @@ fn publication_observation_tracks_worker_callback_admission_and_application() {
         hex_engine::DeviceTypeId::from_static("hex.utility"),
     )
     .unwrap();
-    h.run(Request::Edit(Command::InsertDevice {
-        track,
-        before: None,
-        state,
-    }));
+    h.run(Request::Edit(Command::from(
+        hex_project::DeviceCommand::InsertDevice {
+            track,
+            before: None,
+            state,
+        },
+    )));
     let end = std::time::Instant::now() + std::time::Duration::from_secs(10);
     while h.submitted.is_none_or(|(revision, _)| revision <= applied) {
         h.pump();
@@ -953,20 +1006,24 @@ fn eq_bypass_waits_for_inflight_parameter_publication() {
         output_gain: 2.0,
         ..Default::default()
     };
-    let inserted = h.run(Request::Edit(Command::InsertDevice {
-        track,
-        before: None,
-        state: eq.encode().unwrap(),
-    }));
+    let inserted = h.run(Request::Edit(Command::from(
+        hex_project::DeviceCommand::InsertDevice {
+            track,
+            before: None,
+            state: eq.encode().unwrap(),
+        },
+    )));
     let Some(Created::Device(device)) = inserted.created else {
         panic!("eq device")
     };
     (applied, _) = h.applied(applied);
     eq.output_gain = 3.0;
-    h.run(Request::Edit(Command::ReplaceDeviceState {
-        device,
-        state: eq.encode().unwrap(),
-    }));
+    h.run(Request::Edit(Command::from(
+        hex_project::DeviceCommand::ReplaceDeviceState {
+            device,
+            state: eq.encode().unwrap(),
+        },
+    )));
     let deadline = Instant::now() + Duration::from_secs(2);
     while h.submitted.is_none_or(|(revision, _)| revision <= applied) {
         h.pump();
@@ -978,7 +1035,9 @@ fn eq_bypass_waits_for_inflight_parameter_publication() {
     }
     let parameter_revision = h.submitted.unwrap().0;
     h.service
-        .submit(Request::Edit(Command::ToggleDeviceBypass { device }))
+        .submit(Request::Edit(Command::from(
+            hex_project::DeviceCommand::ToggleDeviceBypass { device },
+        )))
         .unwrap();
     let assert_waiting = |h: &mut ResidentHarness| {
         let deadline = Instant::now() + Duration::from_millis(50);
@@ -1014,7 +1073,9 @@ fn eq_bypass_waits_for_inflight_parameter_publication() {
         })
         .unwrap();
     h.service
-        .submit(Request::Edit(Command::ToggleDeviceBypass { device }))
+        .submit(Request::Edit(Command::from(
+            hex_project::DeviceCommand::ToggleDeviceBypass { device },
+        )))
         .unwrap();
     assert_waiting(&mut h);
 
@@ -1067,11 +1128,13 @@ fn stop_remains_effective_while_a_device_edit_waits() {
         output_gain: 2.0,
         ..Default::default()
     };
-    let inserted = h.run(Request::Edit(Command::InsertDevice {
-        track,
-        before: None,
-        state: eq.encode().unwrap(),
-    }));
+    let inserted = h.run(Request::Edit(Command::from(
+        hex_project::DeviceCommand::InsertDevice {
+            track,
+            before: None,
+            state: eq.encode().unwrap(),
+        },
+    )));
     let Some(Created::Device(device)) = inserted.created else {
         panic!("eq device")
     };
@@ -1095,10 +1158,12 @@ fn stop_remains_effective_while_a_device_edit_waits() {
             .load(Acquire)
     );
     eq.output_gain = 3.0;
-    h.run(Request::Edit(Command::ReplaceDeviceState {
-        device,
-        state: eq.encode().unwrap(),
-    }));
+    h.run(Request::Edit(Command::from(
+        hex_project::DeviceCommand::ReplaceDeviceState {
+            device,
+            state: eq.encode().unwrap(),
+        },
+    )));
     let deadline = Instant::now() + Duration::from_secs(2);
     while h.submitted.is_none_or(|(revision, _)| revision <= applied) {
         h.pump();
@@ -1106,7 +1171,9 @@ fn stop_remains_effective_while_a_device_edit_waits() {
         std::thread::yield_now();
     }
     h.service
-        .submit(Request::Edit(Command::ToggleDeviceBypass { device }))
+        .submit(Request::Edit(Command::from(
+            hex_project::DeviceCommand::ToggleDeviceBypass { device },
+        )))
         .unwrap();
     let wait = Instant::now() + Duration::from_millis(50);
     while Instant::now() < wait {
@@ -1119,12 +1186,15 @@ fn stop_remains_effective_while_a_device_edit_waits() {
     }
     for _ in 0..32 {
         h.service
-            .submit(Request::Edit(Command::ToggleDeviceBypass { device }))
+            .submit(Request::Edit(Command::from(
+                hex_project::DeviceCommand::ToggleDeviceBypass { device },
+            )))
             .unwrap();
     }
     assert!(matches!(
-        h.service
-            .submit(Request::Edit(Command::ToggleDeviceBypass { device })),
+        h.service.submit(Request::Edit(Command::from(
+            hex_project::DeviceCommand::ToggleDeviceBypass { device }
+        ))),
         Err(hex_session::service::SubmitError::Full(_))
     ));
     h.audio
@@ -1161,20 +1231,24 @@ fn parked_device_edit_cancels_if_document_changes_before_admission() {
         output_gain: 2.0,
         ..Default::default()
     };
-    let inserted = h.run(Request::Edit(Command::InsertDevice {
-        track,
-        before: None,
-        state: eq.encode().unwrap(),
-    }));
+    let inserted = h.run(Request::Edit(Command::from(
+        hex_project::DeviceCommand::InsertDevice {
+            track,
+            before: None,
+            state: eq.encode().unwrap(),
+        },
+    )));
     let Some(Created::Device(device)) = inserted.created else {
         panic!("eq device")
     };
     (applied, _) = h.applied(applied);
     eq.output_gain = 3.0;
-    h.run(Request::Edit(Command::ReplaceDeviceState {
-        device,
-        state: eq.encode().unwrap(),
-    }));
+    h.run(Request::Edit(Command::from(
+        hex_project::DeviceCommand::ReplaceDeviceState {
+            device,
+            state: eq.encode().unwrap(),
+        },
+    )));
     let deadline = Instant::now() + Duration::from_secs(2);
     while h.submitted.is_none_or(|(revision, _)| revision <= applied) {
         h.pump();
@@ -1182,7 +1256,9 @@ fn parked_device_edit_cancels_if_document_changes_before_admission() {
         std::thread::yield_now();
     }
     h.service
-        .submit(Request::Edit(Command::ToggleDeviceBypass { device }))
+        .submit(Request::Edit(Command::from(
+            hex_project::DeviceCommand::ToggleDeviceBypass { device },
+        )))
         .unwrap();
     // Ensure the worker has time to park before the callback applies the predecessor.
     let wait = Instant::now() + Duration::from_millis(50);
@@ -1247,11 +1323,13 @@ fn gesture_publication_case(commit: bool) {
         hex_engine::DeviceTypeId::from_static("hex.utility"),
     )
     .unwrap();
-    let inserted = h.run(Request::Edit(Command::InsertDevice {
-        track,
-        before: None,
-        state,
-    }));
+    let inserted = h.run(Request::Edit(Command::from(
+        hex_project::DeviceCommand::InsertDevice {
+            track,
+            before: None,
+            state,
+        },
+    )));
     let Some(Created::Device(device)) = inserted.created else {
         panic!("utility device")
     };

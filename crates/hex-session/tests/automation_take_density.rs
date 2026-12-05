@@ -51,32 +51,36 @@ fn over_budget_recorded_density_retains_exact_source_and_draft_without_truncatio
     .unwrap();
     let mut editor = Editor::new(Project::new(48_000).unwrap(), 16).unwrap();
     let Created::Device(device) = editor
-        .execute(Command::InsertMainDevice {
-            before: None,
-            state,
-        })
+        .execute(Command::from(
+            hex_project::DeviceCommand::InsertMainDevice {
+                before: None,
+                state,
+            },
+        ))
         .unwrap()
     else {
         panic!("device")
     };
     let target = DeviceAutomationTarget::Vst3 { parameter: 0 };
     editor
-        .execute(Command::ReplaceDeviceAutomationTarget {
-            device,
-            target,
-            points: vec![
-                AutomationPoint {
-                    beat: BeatTime::ZERO,
-                    value: AutomationValue::new(0.1).unwrap(),
-                    outgoing: AutomationInterpolation::Step,
-                },
-                AutomationPoint {
-                    beat: BeatTime::ONE,
-                    value: AutomationValue::new(0.9).unwrap(),
-                    outgoing: AutomationInterpolation::Step,
-                },
-            ],
-        })
+        .execute(Command::from(
+            hex_project::AutomationCommand::ReplaceDeviceAutomationTarget {
+                device,
+                target,
+                points: vec![
+                    AutomationPoint {
+                        beat: BeatTime::ZERO,
+                        value: AutomationValue::new(0.1).unwrap(),
+                        outgoing: AutomationInterpolation::Step,
+                    },
+                    AutomationPoint {
+                        beat: BeatTime::ONE,
+                        value: AutomationValue::new(0.9).unwrap(),
+                        outgoing: AutomationInterpolation::Step,
+                    },
+                ],
+            },
+        ))
         .unwrap();
     let session = Session::from_loaded(editor.project().clone(), 16, 4096, vec![]).unwrap();
     let before = session.project().clone();

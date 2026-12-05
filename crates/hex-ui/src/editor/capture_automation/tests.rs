@@ -45,9 +45,11 @@ fn live_utility_window(
     let service = Service::new(48_000, 32, 8_000_000).unwrap();
     let _ = next_service_event(&service);
     service
-        .submit(Request::Edit(Command::AddTrack {
-            name: "synth".into(),
-        }))
+        .submit(Request::Edit(Command::from(
+            hex_project::TrackCommand::AddTrack {
+                name: "synth".into(),
+            },
+        )))
         .unwrap();
     let ev = next_service_event(&service);
     let track = ev.state.project.tracks()[0].id();
@@ -57,11 +59,13 @@ fn live_utility_window(
     )
     .unwrap();
     service
-        .submit(Request::Edit(Command::InsertDevice {
-            track,
-            before: None,
-            state: utility,
-        }))
+        .submit(Request::Edit(Command::from(
+            hex_project::DeviceCommand::InsertDevice {
+                track,
+                before: None,
+                state: utility,
+            },
+        )))
         .unwrap();
     let ev = next_service_event(&service);
     let device = ev.state.project.tracks()[0].devices()[0].id();
@@ -111,7 +115,9 @@ fn cancel_retires_only_its_own_movements(cx: &mut TestAppContext) {
             value: ParameterValue::Float(0.5),
         });
         assert!(view.has_capturable_automation());
-        view.record_capture_automation_request(&Request::Edit(Command::ToggleMute(track)));
+        view.record_capture_automation_request(&Request::Edit(Command::from(
+            hex_project::TrackCommand::ToggleMute(track),
+        )));
         view.record_capture_automation_gesture(&GestureRequest::Cancel { key });
         let phrase = view
             .capture_automation
@@ -158,7 +164,8 @@ fn rejected_capture_can_retry_a_dense_phrase(cx: &mut TestAppContext) {
             .unwrap();
         let mut plan = build_capture_automation(&state.project, &phrase, 0).unwrap();
         // A forbidden second edit must roll back the preceding valid lane.
-        plan.commands.push(Command::ToggleMute(track));
+        plan.commands
+            .push(Command::from(hex_project::TrackCommand::ToggleMute(track)));
         view.submit_automation_capture(Ok(plan), phrase.latest_event_ns, cx);
         assert!(view.has_capturable_automation());
     });
@@ -354,7 +361,9 @@ fn live_device_gesture_and_mute_toggle_feed_capture_automation_while_recording_o
             "finished device gesture should populate capture automation buffer"
         );
         // Direct mute toggle also feeds buffer.
-        assert!(view.enqueue(Request::Edit(Command::ToggleMute(track))));
+        assert!(view.enqueue(Request::Edit(Command::from(
+            hex_project::TrackCommand::ToggleMute(track)
+        ))));
         let _ = cx;
     });
     for _ in 0..4 {
@@ -402,9 +411,9 @@ fn grouped_gain_samples_share_one_clock_per_step(cx: &mut TestAppContext) {
         let mut project =
             hex_project::Editor::new((*view.state.as_ref().unwrap().project).clone(), 4).unwrap();
         let hex_project::Created::Track(second) = project
-            .execute(Command::AddTrack {
+            .execute(Command::from(hex_project::TrackCommand::AddTrack {
                 name: "second".into(),
-            })
+            }))
             .unwrap()
         else {
             panic!("track")
@@ -427,9 +436,9 @@ fn grouped_gain_samples_share_one_clock_per_step(cx: &mut TestAppContext) {
             manual_edit: true,
             value: ParameterValue::Float(0.5),
         });
-        let command = Command::SetTrackGains {
+        let command = Command::from(hex_project::TrackCommand::SetTrackGains {
             gains: vec![(track, 0.9), (second, 0.8)],
-        };
+        });
         let capture = view
             .prepare_direct_capture(&Request::Edit(command.clone()))
             .unwrap();
@@ -458,26 +467,32 @@ fn mixed_group_mute_capture_matches_applied_state_on_both_tracks(cx: &mut TestAp
     let (mut visual, editor, _env, first, _device) = live_utility_window(cx);
     editor.update(&mut visual, |view, _| {
         view.service
-            .submit(Request::Edit(Command::AddTrack {
-                name: "second".into(),
-            }))
+            .submit(Request::Edit(Command::from(
+                hex_project::TrackCommand::AddTrack {
+                    name: "second".into(),
+                },
+            )))
             .unwrap();
         let added = next_service_event(&view.service);
         let second = added.state.project.tracks()[1].id();
         let tracks = hex_project::TrackSelectionIds::new(&[first, second]).unwrap();
         // Before receiving the new track, a stale selection cannot be partially captured.
-        view.record_capture_automation_request(&Request::Edit(Command::ToggleTracksMute(
-            tracks.clone(),
+        view.record_capture_automation_request(&Request::Edit(Command::from(
+            hex_project::TrackCommand::ToggleTracksMute(tracks.clone()),
         )));
         assert!(!view.has_capturable_automation());
         view.receive(added);
         view.service
-            .submit(Request::Edit(Command::ToggleMute(first)))
+            .submit(Request::Edit(Command::from(
+                hex_project::TrackCommand::ToggleMute(first),
+            )))
             .unwrap();
         let muted = next_service_event(&view.service);
         view.receive(muted);
         for expected in [true, false] {
-            let request = Request::Edit(Command::ToggleTracksMute(tracks.clone()));
+            let request = Request::Edit(Command::from(
+                hex_project::TrackCommand::ToggleTracksMute(tracks.clone()),
+            ));
             assert!(view.enqueue(request));
             let event = next_service_event(&view.service);
             assert!(event.error.is_none());
@@ -655,7 +670,9 @@ fn refused_updates_keep_only_accepted_movements_at_the_submission_clock(cx: &mut
         view.capture_automation.reset();
         view.record_capture_automation_gesture(&begin);
         view.record_capture_automation_gesture(&change);
-        view.record_capture_automation_request(&Request::Edit(Command::ToggleMute(track)));
+        view.record_capture_automation_request(&Request::Edit(Command::from(
+            hex_project::TrackCommand::ToggleMute(track),
+        )));
         view.stage_capture_gesture(&commit);
         view.settle_capture_gesture(&GestureAck {
             accepted: false,
@@ -681,7 +698,9 @@ fn scalar_and_plugin_staging_preserves_targets_and_suppresses_recording(cx: &mut
         let mut project =
             hex_project::Editor::new((*view.state.as_ref().unwrap().project).clone(), 4).unwrap();
         let hex_project::Created::ReturnTrack(bus) = project
-            .execute(Command::AddReturnTrack { name: "bus".into() })
+            .execute(Command::from(hex_project::TrackCommand::AddReturnTrack {
+                name: "bus".into(),
+            }))
             .unwrap()
         else {
             panic!("return")
@@ -775,23 +794,23 @@ fn queued_toggles_capture_worker_values_and_refused_batches_leave_no_samples(
     let (mut visual, editor, _env, track, _) = live_utility_window(cx);
     editor.update(&mut visual, |view, _| {
         for command in [
-            Command::ToggleMute(track),
-            Command::RenameTrack {
+            Command::from(hex_project::TrackCommand::ToggleMute(track)),
+            Command::from(hex_project::TrackCommand::RenameTrack {
                 track,
                 name: "renamed".into(),
-            },
-            Command::SetTrackGains {
+            }),
+            Command::from(hex_project::TrackCommand::SetTrackGains {
                 gains: vec![(track, 0.25), (track, 1.5)],
-            },
-            Command::ToggleMute(track),
-            Command::BalanceBy {
+            }),
+            Command::from(hex_project::TrackCommand::ToggleMute(track)),
+            Command::from(hex_project::TrackCommand::BalanceBy {
                 track,
                 amount: 0.25,
-            },
-            Command::BalanceBy {
+            }),
+            Command::from(hex_project::TrackCommand::BalanceBy {
                 track,
                 amount: 0.25,
-            },
+            }),
         ] {
             assert!(view.enqueue(Request::Edit(command)));
         }

@@ -15,12 +15,12 @@ fn sealed_eq8_matches_ordinary_pcm_during_a_mode_fade_and_automated_gain() {
     const FRAMES: usize = 557;
     let mut editor = Editor::new(Project::new(RATE).unwrap(), 8).unwrap();
     let Created::Imported { track, asset, .. } = editor
-        .execute(Command::ImportAudioTrack {
+        .execute(Command::from(hex_project::ClipCommand::ImportAudioTrack {
             name: "eq eight".into(),
             path: "eq-eight.wav".into(),
             sample_rate: RATE,
             frames: FRAMES as u64,
-        })
+        }))
         .unwrap()
     else {
         panic!("audio fixture");
@@ -35,11 +35,11 @@ fn sealed_eq8_matches_ordinary_pcm_during_a_mode_fade_and_automated_gain() {
         state = EQ8_DEFINITION.patch_parameter(&state, id, value).unwrap();
     }
     let Created::Device(device) = editor
-        .execute(Command::InsertDevice {
+        .execute(Command::from(hex_project::DeviceCommand::InsertDevice {
             track,
             before: None,
             state,
-        })
+        }))
         .unwrap()
     else {
         panic!("eq8 fixture");
@@ -50,17 +50,19 @@ fn sealed_eq8_matches_ordinary_pcm_during_a_mode_fade_and_automated_gain() {
         (parameter::OUTPUT_GAIN, 0.25, 0.75),
     ] {
         editor
-            .execute(Command::ReplaceDeviceAutomationTarget {
-                device,
-                target: DeviceAutomationTarget::Parameter(parameter),
-                points: [(BeatTime::ZERO, start), (change, end)]
-                    .map(|(beat, value)| AutomationPoint {
-                        beat,
-                        value: AutomationValue::new(value).unwrap(),
-                        outgoing: AutomationInterpolation::Step,
-                    })
-                    .to_vec(),
-            })
+            .execute(Command::from(
+                hex_project::AutomationCommand::ReplaceDeviceAutomationTarget {
+                    device,
+                    target: DeviceAutomationTarget::Parameter(parameter),
+                    points: [(BeatTime::ZERO, start), (change, end)]
+                        .map(|(beat, value)| AutomationPoint {
+                            beat,
+                            value: AutomationValue::new(value).unwrap(),
+                            outgoing: AutomationInterpolation::Step,
+                        })
+                        .to_vec(),
+                },
+            ))
             .unwrap();
     }
 
@@ -93,23 +95,23 @@ fn eq8_gain_modulation_matches_the_sample_targets_and_provider_smoother() {
     const FRAMES: usize = 293;
     let mut editor = Editor::new(Project::new(RATE).unwrap(), 4).unwrap();
     let Created::Imported { track, asset, .. } = editor
-        .execute(Command::ImportAudioTrack {
+        .execute(Command::from(hex_project::ClipCommand::ImportAudioTrack {
             name: "eq eight".into(),
             path: "eq-eight.wav".into(),
             sample_rate: RATE,
             frames: FRAMES as u64,
-        })
+        }))
         .unwrap()
     else {
         panic!("audio fixture")
     };
     let state = EQ8_DEFINITION.default_state().unwrap();
     let Created::Device(device) = editor
-        .execute(Command::InsertDevice {
+        .execute(Command::from(hex_project::DeviceCommand::InsertDevice {
             track,
             before: None,
             state: state.clone(),
-        })
+        }))
         .unwrap()
     else {
         panic!("eq8 fixture")
@@ -155,7 +157,9 @@ fn eq8_gain_modulation_matches_the_sample_targets_and_provider_smoother() {
     )
     .unwrap();
     editor
-        .execute(Command::ReplaceDeviceModulation { device, modulation })
+        .execute(Command::from(
+            hex_project::DeviceCommand::ReplaceDeviceModulation { device, modulation },
+        ))
         .unwrap();
 
     let dry = [0.25, -0.125];
@@ -213,12 +217,12 @@ fn eq8_band_modulation_matches_independent_per_frame_filter_targets() {
 
     let mut editor = Editor::new(Project::new(RATE).unwrap(), 8).unwrap();
     let Created::Imported { track, asset, .. } = editor
-        .execute(Command::ImportAudioTrack {
+        .execute(Command::from(hex_project::ClipCommand::ImportAudioTrack {
             name: "eq eight".into(),
             path: "eq-eight-band.wav".into(),
             sample_rate: RATE,
             frames: FRAMES as u64,
-        })
+        }))
         .unwrap()
     else {
         panic!("audio fixture")
@@ -238,11 +242,11 @@ fn eq8_band_modulation_matches_independent_per_frame_filter_targets() {
         .patch_parameter(&state, parameter::kind(0, 0), ParameterValue::Choice(3))
         .unwrap();
     let Created::Device(device) = editor
-        .execute(Command::InsertDevice {
+        .execute(Command::from(hex_project::DeviceCommand::InsertDevice {
             track,
             before: None,
             state: cut,
-        })
+        }))
         .unwrap()
     else {
         panic!("eq8 fixture")
@@ -253,10 +257,12 @@ fn eq8_band_modulation_matches_independent_per_frame_filter_targets() {
         IDS[1]
     ));
     editor
-        .execute(Command::ReplaceDeviceState {
-            device,
-            state: state.clone(),
-        })
+        .execute(Command::from(
+            hex_project::DeviceCommand::ReplaceDeviceState {
+                device,
+                state: state.clone(),
+            },
+        ))
         .unwrap();
     for bank in 0..5 {
         for id in [
@@ -305,7 +311,9 @@ fn eq8_band_modulation_matches_independent_per_frame_filter_targets() {
     )
     .unwrap();
     editor
-        .execute(Command::ReplaceDeviceModulation { device, modulation })
+        .execute(Command::from(
+            hex_project::DeviceCommand::ReplaceDeviceModulation { device, modulation },
+        ))
         .unwrap();
 
     let dry: [[f32; 2]; FRAMES] = std::array::from_fn(|frame| {
@@ -373,12 +381,12 @@ fn eq8_discrete_modulation_matches_enable_kind_and_mode_frames_in_both_graphs() 
 
     let mut editor = Editor::new(Project::new(RATE).unwrap(), 8).unwrap();
     let Created::Imported { track, asset, .. } = editor
-        .execute(Command::ImportAudioTrack {
+        .execute(Command::from(hex_project::ClipCommand::ImportAudioTrack {
             name: "eq eight".into(),
             path: "eq-eight-discrete.wav".into(),
             sample_rate: RATE,
             frames: FRAMES as u64,
-        })
+        }))
         .unwrap()
     else {
         panic!("audio fixture")
@@ -395,11 +403,11 @@ fn eq8_discrete_modulation_matches_enable_kind_and_mode_frames_in_both_graphs() 
         state = EQ8_DEFINITION.patch_parameter(&state, id, value).unwrap();
     }
     let Created::Device(device) = editor
-        .execute(Command::InsertDevice {
+        .execute(Command::from(hex_project::DeviceCommand::InsertDevice {
             track,
             before: None,
             state: state.clone(),
-        })
+        }))
         .unwrap()
     else {
         panic!("eq8 fixture")
@@ -446,7 +454,9 @@ fn eq8_discrete_modulation_matches_enable_kind_and_mode_frames_in_both_graphs() 
     )
     .unwrap();
     editor
-        .execute(Command::ReplaceDeviceModulation { device, modulation })
+        .execute(Command::from(
+            hex_project::DeviceCommand::ReplaceDeviceModulation { device, modulation },
+        ))
         .unwrap();
 
     let dry: [[f32; 2]; FRAMES] = std::array::from_fn(|frame| {

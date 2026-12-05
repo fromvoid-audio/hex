@@ -109,10 +109,12 @@ fn recorded_take_uses_captured_project_and_survives_undo_redo_and_reopen() {
     let first = files.recorded_wav("first.wav", &[[0.125, 0.25]; 8]);
     let take = files.recorded_wav("take.wav", &[[0.5, 0.25]; 8]);
     let (s, _) = service();
-    s.submit(Request::Edit(Command::InsertTrack {
-        name: "record".into(),
-        before_track: None,
-    }))
+    s.submit(Request::Edit(Command::from(
+        hex_project::TrackCommand::InsertTrack {
+            name: "record".into(),
+            before_track: None,
+        },
+    )))
     .unwrap();
     let added = event(&s);
     let track = added.state.project.tracks()[0].id();
@@ -344,9 +346,11 @@ fn queued_cancel_and_stale_context_refuse_before_import_and_complete_correlated(
     assert!(canceled.state.waveforms.is_empty());
     let (request, control) =
         Request::audio_batch(vec![good], new_tracks(), context(&initial.state)).unwrap();
-    s.submit(Request::Edit(Command::AddTrack {
-        name: "changed".into(),
-    }))
+    s.submit(Request::Edit(Command::from(
+        hex_project::TrackCommand::AddTrack {
+            name: "changed".into(),
+        },
+    )))
     .unwrap();
     s.submit(request).unwrap();
     let changed = event(&s);
@@ -363,9 +367,11 @@ fn worker_gesture_refusal_keeps_active_gesture_and_current_project() {
     let files = Files::new();
     let good = files.wav("good.wav", 48_000, &[1; 8]);
     let (s, _) = service();
-    s.submit(Request::Edit(Command::AddTrack {
-        name: "target".into(),
-    }))
+    s.submit(Request::Edit(Command::from(
+        hex_project::TrackCommand::AddTrack {
+            name: "target".into(),
+        },
+    )))
     .unwrap();
     let added = event(&s);
     let track = added.state.project.tracks()[0].id();
@@ -407,12 +413,14 @@ fn additive_batch_preserves_target_identity_and_cancels_the_old_keyboard_lease_o
     let files = Files::new();
     let audio = files.wav("audio.wav", 48_000, &[1; 8]);
     let (s, _) = service();
-    s.submit(Request::Edit(Command::InsertTrackWithDevice {
-        name: "typing".into(),
-        before_track: None,
-        slot: hex_project::TrackDeviceSlot::Instrument,
-        state: hex_project::default_instrument_state().expect("fixture instrument state"),
-    }))
+    s.submit(Request::Edit(Command::from(
+        hex_project::TrackCommand::InsertTrackWithDevice {
+            name: "typing".into(),
+            before_track: None,
+            slot: hex_project::TrackDeviceSlot::Instrument,
+            state: hex_project::default_instrument_state().expect("fixture instrument state"),
+        },
+    )))
     .unwrap();
     let added = event(&s);
     let track = added.state.project.tracks()[0].id();
@@ -584,9 +592,11 @@ fn captured_beats_import_is_one_revision_with_source_local_markers_history_and_r
         s.submit(Request::SaveNew(document.clone())).unwrap();
         let saved = event(&s);
         assert!(saved.error.is_none(), "{:?}", saved.error);
-        s.submit(Request::Edit(Command::SetProjectTempo {
-            tempo: hex_project::Tempo::new(60_000_000).unwrap(),
-        }))
+        s.submit(Request::Edit(Command::from(
+            hex_project::TrackCommand::SetProjectTempo {
+                tempo: hex_project::Tempo::new(60_000_000).unwrap(),
+            },
+        )))
         .unwrap();
         let mut changed = event(&s);
         assert!(changed.error.is_none(), "{:?}", changed.error);
@@ -677,10 +687,12 @@ fn queued_legacy_off_import_keeps_overwrite_intent_after_an_unrelated_edit() {
                 start: 4,
             }
         };
-        s.submit(Request::Edit(Command::RenameTrack {
-            track,
-            name: "queued rename".into(),
-        }))
+        s.submit(Request::Edit(Command::from(
+            hex_project::TrackCommand::RenameTrack {
+                track,
+                name: "queued rename".into(),
+            },
+        )))
         .unwrap();
         s.submit(queued).unwrap();
         let renamed = event(&s);
@@ -743,15 +755,19 @@ fn editor_commands_complete_before_a_background_file_is_read_and_survive_install
     assert!(plan_receipt.audio_batch_complete.is_none());
     let file_read = receive.try_recv().unwrap();
     service
-        .submit(Request::Edit(Command::AddTrack {
-            name: "work in progress".into(),
-        }))
+        .submit(Request::Edit(Command::from(
+            hex_project::TrackCommand::AddTrack {
+                name: "work in progress".into(),
+            },
+        )))
         .unwrap();
     let edited = event(&service);
     assert!(edited.error.is_none());
     let track = edited.state.project.tracks()[0].id();
     service
-        .submit(Request::Edit(Command::ToggleMute(track)))
+        .submit(Request::Edit(Command::from(
+            hex_project::TrackCommand::ToggleMute(track),
+        )))
         .unwrap();
     assert!(event(&service).state.project.track(track).unwrap().muted());
     // Complete the file after the unrelated edits. Its captured revision is now stale.
@@ -792,9 +808,11 @@ fn an_edit_inside_the_pending_finder_destination_is_never_overwritten() {
     for midi_start in [None, Some(20), Some(48)] {
         let (service, _) = service();
         service
-            .submit(Request::Edit(Command::AddTrack {
-                name: "destination".into(),
-            }))
+            .submit(Request::Edit(Command::from(
+                hex_project::TrackCommand::AddTrack {
+                    name: "destination".into(),
+                },
+            )))
             .unwrap();
         let target = event(&service);
         let track = target.state.project.tracks()[0].id();
@@ -819,7 +837,7 @@ fn an_edit_inside_the_pending_finder_destination_is_never_overwritten() {
                 track,
                 start: 16,
             },
-            Some(frame) => Request::Edit(Command::PlaceMidiClip {
+            Some(frame) => Request::Edit(Command::from(hex_project::MidiCommand::PlaceMidiClip {
                 track,
                 start: target
                     .state
@@ -828,7 +846,7 @@ fn an_edit_inside_the_pending_finder_destination_is_never_overwritten() {
                     .frame_to_beat(frame)
                     .unwrap(),
                 length: target.state.project.tempo_map().frame_to_beat(8).unwrap(),
-            }),
+            })),
         };
         service.submit(request).unwrap();
         let edited = event(&service);

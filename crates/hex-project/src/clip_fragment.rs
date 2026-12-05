@@ -103,23 +103,25 @@ mod tests {
     fn preview_fragment_and_prefix_crop_validate_bounds_and_preserve_mapping() {
         let mut editor = Editor::new(Project::new(48_000).unwrap(), 8).unwrap();
         let Created::Track(track) = editor
-            .execute(Command::AddTrack { name: "a".into() })
+            .execute(Command::from(crate::TrackCommand::AddTrack {
+                name: "a".into(),
+            }))
             .unwrap()
         else {
             panic!("track")
         };
         let Created::Asset(asset) = editor
-            .execute(Command::AddAsset {
+            .execute(Command::from(crate::ClipCommand::AddAsset {
                 path: PathBuf::from("a.wav"),
                 sample_rate: 48_000,
                 frames: 48_000,
-            })
+            }))
             .unwrap()
         else {
             panic!("asset")
         };
         let Created::Clip(clip_id) = editor
-            .execute(Command::PlaceClip {
+            .execute(Command::from(crate::ClipCommand::PlaceClip {
                 track,
                 asset,
                 start: 10_000,
@@ -127,7 +129,7 @@ mod tests {
                 source_offset: 2_000,
                 source_length: 20_000,
                 looping: false,
-            })
+            }))
             .unwrap()
         else {
             panic!("clip")

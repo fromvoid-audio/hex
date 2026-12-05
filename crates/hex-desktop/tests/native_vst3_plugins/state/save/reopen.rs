@@ -197,7 +197,7 @@ fn gesture_fixture() -> SavedEffectFixture {
     let asset = fixture.project.assets().next().unwrap().id();
     let mut editor = hex_project::Editor::new(fixture.project.clone(), 8).unwrap();
     editor
-        .execute(Command::PlaceClip {
+        .execute(Command::from(hex_project::ClipCommand::PlaceClip {
             track,
             asset,
             start: 8192,
@@ -205,7 +205,7 @@ fn gesture_fixture() -> SavedEffectFixture {
             source_offset: 0,
             source_length: 8192,
             looping: true,
-        })
+        }))
         .unwrap();
     fixture.project = editor.project().clone();
     fixture.path = fixture.files.0.join("gesture.hex");
@@ -667,15 +667,17 @@ fn authored_drag(reading: bool, editor_changed: bool, transport: GestureTranspor
             continue;
         }
         editor
-            .execute(Command::ReplaceDeviceAutomationTarget {
-                device,
-                target,
-                points: vec![AutomationPoint {
-                    beat: BeatTime::ZERO,
-                    value: AutomationValue::new(value).unwrap(),
-                    outgoing: AutomationInterpolation::Step,
-                }],
-            })
+            .execute(Command::from(
+                hex_project::AutomationCommand::ReplaceDeviceAutomationTarget {
+                    device,
+                    target,
+                    points: vec![AutomationPoint {
+                        beat: BeatTime::ZERO,
+                        value: AutomationValue::new(value).unwrap(),
+                        outgoing: AutomationInterpolation::Step,
+                    }],
+                },
+            ))
             .unwrap();
     }
     fixture.project = editor.project().clone();
@@ -1044,11 +1046,13 @@ fn authored_drag(reading: bool, editor_changed: bool, transport: GestureTranspor
     assert_eq!(render_steady(&reopened, "reopened authored save"), 1.0);
     let base = history(
         &mut reopened,
-        Request::Edit(Command::SetDeviceAutomationReadSelection {
-            device,
-            target: other_target,
-            selection: hex_project::AutomationReadSelection::Base,
-        }),
+        Request::Edit(Command::from(
+            hex_project::AutomationCommand::SetDeviceAutomationReadSelection {
+                device,
+                target: other_target,
+                selection: hex_project::AutomationReadSelection::Base,
+            },
+        )),
     );
     reopened.applied(revision);
     assert!(

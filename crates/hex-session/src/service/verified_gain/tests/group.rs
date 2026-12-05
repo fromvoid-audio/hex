@@ -28,14 +28,23 @@ fn group_fixture(verified: bool) -> (Service, Vec<TrackId>, GestureKey, Event) {
     for gain in [0.5, 1.5] {
         let added = send(
             &service,
-            Request::Edit(Command::AddTrack {
+            Request::Edit(Command::from(hex_project::TrackCommand::AddTrack {
                 name: "gain".into(),
-            }),
+            })),
         );
         let Some(Created::Track(track)) = added.created else {
             panic!("track")
         };
-        state = Some(send(&service, Request::Edit(Command::Gain { track, gain })).state);
+        state = Some(
+            send(
+                &service,
+                Request::Edit(Command::from(hex_project::TrackCommand::Gain {
+                    track,
+                    gain,
+                })),
+            )
+            .state,
+        );
         ids.push(track);
     }
     let state = state.unwrap();
@@ -79,10 +88,10 @@ fn grouped_verified_projection_checks_non_anchor_values_and_frozen_origins() {
     let original = Arc::clone(&changed.device_preview.as_ref().unwrap().state.project);
     let mut altered = Editor::new((*original).clone(), 1).unwrap();
     altered
-        .execute(Command::Gain {
+        .execute(Command::from(hex_project::TrackCommand::Gain {
             track: ids[1],
             gain: 0.125,
-        })
+        }))
         .unwrap();
     Arc::get_mut(&mut changed.device_preview.as_mut().unwrap().state)
         .unwrap()
@@ -96,10 +105,10 @@ fn grouped_verified_projection_checks_non_anchor_values_and_frozen_origins() {
         .project = original;
     let mut false_base = Editor::new((*changed.state.project).clone(), 1).unwrap();
     false_base
-        .execute(Command::Gain {
+        .execute(Command::from(hex_project::TrackCommand::Gain {
             track: ids[1],
             gain: 1.75,
-        })
+        }))
         .unwrap();
     // Both versions clamp to the same 2.0 preview. Correlation must still refuse
     // a different frozen origin rather than trusting the final displayed value.

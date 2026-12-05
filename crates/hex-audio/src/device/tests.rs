@@ -172,14 +172,16 @@ fn recording_callback_with_main_limiter(
     use hex_project::{Command, Created, Editor, Project};
     let mut editor = Editor::new(Project::new(48_000).unwrap(), 8).unwrap();
     let Created::Imported { track, asset, .. } = editor
-        .execute(Command::ImportPreparedAudioTrack {
-            name: "host conversion".into(),
-            path: "memory.wav".into(),
-            source_sample_rate: 48_000,
-            source_frames: 4096,
-            playback_frames: 4096,
-            conversion_version: hex_project::IDENTITY_CONVERSION,
-        })
+        .execute(Command::from(
+            hex_project::ClipCommand::ImportPreparedAudioTrack {
+                name: "host conversion".into(),
+                path: "memory.wav".into(),
+                source_sample_rate: 48_000,
+                source_frames: 4096,
+                playback_frames: 4096,
+                conversion_version: hex_project::IDENTITY_CONVERSION,
+            },
+        ))
         .unwrap()
     else {
         panic!("expected imported track");
@@ -195,10 +197,12 @@ fn recording_callback_with_main_limiter(
             )
             .unwrap();
         editor
-            .execute(Command::InsertMainDevice {
-                before: None,
-                state,
-            })
+            .execute(Command::from(
+                hex_project::DeviceCommand::InsertMainDevice {
+                    before: None,
+                    state,
+                },
+            ))
             .unwrap();
     }
     let revision = Arc::new(

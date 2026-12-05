@@ -111,29 +111,35 @@ fn cpu_ns(clock: ClockId) -> u128 {
 fn prepare(tracks: usize) -> (SessionPlayback, Vec<u64>) {
     let mut editor = Editor::new(Project::new(RATE).unwrap(), 1).unwrap();
     let Created::Imported { asset, track, .. } = editor
-        .execute(Command::ImportPreparedAudioTrack {
-            name: "profile".into(),
-            path: "memory.wav".into(),
-            source_sample_rate: RATE,
-            source_frames: 8192,
-            playback_frames: 8192,
-            conversion_version: hex_project::IDENTITY_CONVERSION,
-        })
+        .execute(Command::from(
+            hex_project::ClipCommand::ImportPreparedAudioTrack {
+                name: "profile".into(),
+                path: "memory.wav".into(),
+                source_sample_rate: RATE,
+                source_frames: 8192,
+                playback_frames: 8192,
+                conversion_version: hex_project::IDENTITY_CONVERSION,
+            },
+        ))
         .unwrap()
     else {
         panic!("profile asset");
     };
     let imported = editor.project().track(track).unwrap().clips()[0].id();
-    editor.execute(Command::RemoveClip(imported)).unwrap();
+    editor
+        .execute(Command::from(hex_project::ClipCommand::RemoveClip(
+            imported,
+        )))
+        .unwrap();
     let mut ids = Vec::with_capacity(tracks);
     for index in 0..tracks {
         let track = if index == 0 {
             track
         } else {
             let Created::Track(track) = editor
-                .execute(Command::AddTrack {
+                .execute(Command::from(hex_project::TrackCommand::AddTrack {
                     name: format!("profile {index}"),
-                })
+                }))
                 .unwrap()
             else {
                 panic!("profile track");
@@ -142,7 +148,7 @@ fn prepare(tracks: usize) -> (SessionPlayback, Vec<u64>) {
         };
         ids.push(track.value());
         editor
-            .execute(Command::PlaceClip {
+            .execute(Command::from(hex_project::ClipCommand::PlaceClip {
                 track,
                 asset,
                 start: 0,
@@ -150,28 +156,30 @@ fn prepare(tracks: usize) -> (SessionPlayback, Vec<u64>) {
                 source_offset: 0,
                 source_length: 8192,
                 looping: true,
-            })
+            }))
             .unwrap();
         editor
-            .execute(Command::Gain {
+            .execute(Command::from(hex_project::TrackCommand::Gain {
                 track,
                 gain: 0.025 + (index % TRACKS_PER_SHARD) as f32 * 0.0005,
-            })
+            }))
             .unwrap();
         if index % TRACKS_PER_SHARD == 7 {
             let beat = editor.project().tempo_map().frame_to_beat(773).unwrap();
             editor
-                .execute(Command::ReplaceTrackGainEnvelope {
-                    track,
-                    points: [(BeatTime::ZERO, 0.01), (beat, 0.037)]
-                        .map(|(beat, gain)| GainPoint {
-                            incoming_gain: None,
-                            beat,
-                            gain,
-                            outgoing: GainInterpolation::Linear,
-                        })
-                        .to_vec(),
-                })
+                .execute(Command::from(
+                    hex_project::AutomationCommand::ReplaceTrackGainEnvelope {
+                        track,
+                        points: [(BeatTime::ZERO, 0.01), (beat, 0.037)]
+                            .map(|(beat, gain)| GainPoint {
+                                incoming_gain: None,
+                                beat,
+                                gain,
+                                outgoing: GainInterpolation::Linear,
+                            })
+                            .to_vec(),
+                    },
+                ))
                 .unwrap();
         }
         let second = if index % 4 == 0 {
@@ -181,22 +189,22 @@ fn prepare(tracks: usize) -> (SessionPlayback, Vec<u64>) {
         };
         for kind in ["hex.utility", second] {
             editor
-                .execute(Command::InsertDevice {
+                .execute(Command::from(hex_project::DeviceCommand::InsertDevice {
                     track,
                     before: None,
                     state: default_native_device_state(DeviceTypeId::from_static(kind)).unwrap(),
-                })
+                }))
                 .unwrap();
         }
     }
     // Use a non-block-aligned Arrangement loop and time-varying source to
     // distinguish a correct replay from a repeated or displaced window.
     editor
-        .execute(Command::SetLoopRegion {
+        .execute(Command::from(hex_project::TrackCommand::SetLoopRegion {
             start: 0,
             end: 8197,
             enabled: true,
-        })
+        }))
         .unwrap();
     let frames = (0..8192)
         .map(|frame| {

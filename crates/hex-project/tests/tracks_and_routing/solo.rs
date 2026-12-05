@@ -4,9 +4,9 @@ fn setup() -> (Editor, [TrackId; 3]) {
     let mut editor = Editor::new(Project::new(48_000).unwrap(), 16).unwrap();
     let tracks = std::array::from_fn(|index| {
         match editor
-            .execute(Command::AddTrack {
+            .execute(Command::from(hex_project::TrackCommand::AddTrack {
                 name: format!("track {index}"),
-            })
+            }))
             .unwrap()
         {
             Created::Track(id) => id,
@@ -20,42 +20,42 @@ fn setup() -> (Editor, [TrackId; 3]) {
 fn additive_and_exclusive_solo_resolve_from_canonical_state() {
     let (mut editor, [first, second, third]) = setup();
     editor
-        .execute(Command::ToggleSolo {
+        .execute(Command::from(hex_project::TrackCommand::ToggleSolo {
             track: first,
             exclusive: false,
-        })
+        }))
         .unwrap();
     editor
-        .execute(Command::ToggleSolo {
+        .execute(Command::from(hex_project::TrackCommand::ToggleSolo {
             track: second,
             exclusive: false,
-        })
+        }))
         .unwrap();
     assert!(editor.project().track(first).unwrap().soloed());
     assert!(editor.project().track(second).unwrap().soloed());
     assert!(!editor.project().track(third).unwrap().soloed());
 
     editor
-        .execute(Command::ToggleSolo {
+        .execute(Command::from(hex_project::TrackCommand::ToggleSolo {
             track: third,
             exclusive: true,
-        })
+        }))
         .unwrap();
     assert!(!editor.project().track(first).unwrap().soloed());
     assert!(!editor.project().track(second).unwrap().soloed());
     assert!(editor.project().track(third).unwrap().soloed());
 
     editor
-        .execute(Command::ToggleSolo {
+        .execute(Command::from(hex_project::TrackCommand::ToggleSolo {
             track: first,
             exclusive: false,
-        })
+        }))
         .unwrap();
     editor
-        .execute(Command::ToggleSolo {
+        .execute(Command::from(hex_project::TrackCommand::ToggleSolo {
             track: third,
             exclusive: false,
-        })
+        }))
         .unwrap();
     assert!(editor.project().track(first).unwrap().soloed());
     assert!(!editor.project().track(third).unwrap().soloed());
@@ -65,23 +65,25 @@ fn additive_and_exclusive_solo_resolve_from_canonical_state() {
 #[test]
 fn toggle_off_preserves_other_solos_and_invalid_ids_keep_history_unchanged() {
     let (mut editor, [first, second, stale]) = setup();
-    editor.execute(Command::RemoveTrack(stale)).unwrap();
+    editor
+        .execute(Command::from(hex_project::TrackCommand::RemoveTrack(stale)))
+        .unwrap();
     for track in [first, second] {
         editor
-            .execute(Command::ToggleSolo {
+            .execute(Command::from(hex_project::TrackCommand::ToggleSolo {
                 track,
                 exclusive: false,
-            })
+            }))
             .unwrap();
     }
     editor.undo();
     let before = editor.project().clone();
     assert!(
         editor
-            .execute(Command::ToggleSolo {
+            .execute(Command::from(hex_project::TrackCommand::ToggleSolo {
                 track: stale,
                 exclusive: true,
-            })
+            }))
             .is_err()
     );
     assert_eq!(editor.project(), &before);
@@ -91,10 +93,10 @@ fn toggle_off_preserves_other_solos_and_invalid_ids_keep_history_unchanged() {
     assert!(editor.project().track(second).unwrap().soloed());
 
     editor
-        .execute(Command::ToggleSolo {
+        .execute(Command::from(hex_project::TrackCommand::ToggleSolo {
             track: second,
             exclusive: true,
-        })
+        }))
         .unwrap();
     assert!(editor.project().track(first).unwrap().soloed());
     assert!(!editor.project().track(second).unwrap().soloed());
@@ -104,21 +106,23 @@ fn toggle_off_preserves_other_solos_and_invalid_ids_keep_history_unchanged() {
 fn removing_a_soloed_track_and_undo_restore_the_exact_solo_state() {
     let mut editor = Editor::new(Project::new(48_000).unwrap(), 8).unwrap();
     let Created::Track(track) = editor
-        .execute(Command::AddTrack {
+        .execute(Command::from(hex_project::TrackCommand::AddTrack {
             name: "only track".into(),
-        })
+        }))
         .unwrap()
     else {
         panic!("track result");
     };
     editor
-        .execute(Command::ToggleSolo {
+        .execute(Command::from(hex_project::TrackCommand::ToggleSolo {
             track,
             exclusive: false,
-        })
+        }))
         .unwrap();
     let before = editor.project().clone();
-    editor.execute(Command::RemoveTrack(track)).unwrap();
+    editor
+        .execute(Command::from(hex_project::TrackCommand::RemoveTrack(track)))
+        .unwrap();
     assert!(editor.project().track(track).is_none());
     assert!(editor.undo());
     assert_eq!(editor.project(), &before);
@@ -130,19 +134,19 @@ fn selected_solo_uses_one_group_intent_and_one_history_step() {
     let (mut editor, [first, outside, last]) = setup();
     for track in [first, outside] {
         editor
-            .execute(Command::ToggleSolo {
+            .execute(Command::from(hex_project::TrackCommand::ToggleSolo {
                 track,
                 exclusive: false,
-            })
+            }))
             .unwrap();
     }
     let selection = hex_project::TrackSelectionIds::new(&[last, first]).unwrap();
     let before = editor.project().clone();
     editor
-        .execute(Command::ToggleSoloTracks {
+        .execute(Command::from(hex_project::TrackCommand::ToggleSoloTracks {
             tracks: selection.clone(),
             exclusive: false,
-        })
+        }))
         .unwrap();
     assert!(
         editor.project().tracks().iter().all(|track| track.soloed()),
@@ -154,10 +158,10 @@ fn selected_solo_uses_one_group_intent_and_one_history_step() {
     assert!(editor.redo());
     assert_eq!(editor.project(), &enabled);
     editor
-        .execute(Command::ToggleSoloTracks {
+        .execute(Command::from(hex_project::TrackCommand::ToggleSoloTracks {
             tracks: selection.clone(),
             exclusive: true,
-        })
+        }))
         .unwrap();
     assert!(!editor.project().track(first).unwrap().soloed());
     assert!(!editor.project().track(last).unwrap().soloed());
@@ -166,10 +170,10 @@ fn selected_solo_uses_one_group_intent_and_one_history_step() {
         "disabling leaves outsiders intact"
     );
     editor
-        .execute(Command::ToggleSoloTracks {
+        .execute(Command::from(hex_project::TrackCommand::ToggleSoloTracks {
             tracks: selection,
             exclusive: true,
-        })
+        }))
         .unwrap();
     assert!(editor.project().track(first).unwrap().soloed());
     assert!(editor.project().track(last).unwrap().soloed());
@@ -183,21 +187,23 @@ fn selected_solo_uses_one_group_intent_and_one_history_step() {
 fn stale_selected_solo_preserves_project_and_redo() {
     let (mut editor, [first, second, stale]) = setup();
     let selection = hex_project::TrackSelectionIds::new(&[first, stale]).unwrap();
-    editor.execute(Command::RemoveTrack(stale)).unwrap();
     editor
-        .execute(Command::ToggleSolo {
+        .execute(Command::from(hex_project::TrackCommand::RemoveTrack(stale)))
+        .unwrap();
+    editor
+        .execute(Command::from(hex_project::TrackCommand::ToggleSolo {
             track: second,
             exclusive: false,
-        })
+        }))
         .unwrap();
     editor.undo();
     let before = editor.project().clone();
     assert!(
         editor
-            .execute(Command::ToggleSoloTracks {
+            .execute(Command::from(hex_project::TrackCommand::ToggleSoloTracks {
                 tracks: selection,
                 exclusive: true
-            })
+            }))
             .is_err()
     );
     assert_eq!(editor.project(), &before);

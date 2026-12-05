@@ -7,34 +7,36 @@ fn supported_units_prepare_in_arrangement_and_session_without_mutating_authored_
     let mut editor = Editor::new(Project::new(48_000).unwrap(), 8).unwrap();
     for _ in 0..2 {
         editor
-            .execute(Command::InsertMainDevice {
-                before: None,
-                state: hex_devices::utility::UTILITY_DEFINITION
-                    .default_state()
-                    .unwrap(),
-            })
+            .execute(Command::from(
+                hex_project::DeviceCommand::InsertMainDevice {
+                    before: None,
+                    state: hex_devices::utility::UTILITY_DEFINITION
+                        .default_state()
+                        .unwrap(),
+                },
+            ))
             .unwrap();
     }
     let Created::Asset(asset) = editor
-        .execute(Command::AddAsset {
+        .execute(Command::from(hex_project::ClipCommand::AddAsset {
             path: "memory/serial.wav".into(),
             sample_rate: 48_000,
             frames: 16,
-        })
+        }))
         .unwrap()
     else {
         panic!("asset")
     };
     let Created::Track(track) = editor
-        .execute(Command::AddTrack {
+        .execute(Command::from(hex_project::TrackCommand::AddTrack {
             name: "audio".into(),
-        })
+        }))
         .unwrap()
     else {
         panic!("track")
     };
     editor
-        .execute(Command::PlaceClip {
+        .execute(Command::from(hex_project::ClipCommand::PlaceClip {
             track,
             asset,
             start: 0,
@@ -42,7 +44,7 @@ fn supported_units_prepare_in_arrangement_and_session_without_mutating_authored_
             source_offset: 0,
             source_length: 16,
             looping: false,
-        })
+        }))
         .unwrap();
     let media = BTreeMap::from([(
         asset,
@@ -102,25 +104,25 @@ fn unit_fixture(
     use hex_lattice_contract::ParameterValue;
     let mut editor = Editor::new(Project::new(48_000).unwrap(), 16).unwrap();
     let Created::Asset(asset) = editor
-        .execute(Command::AddAsset {
+        .execute(Command::from(hex_project::ClipCommand::AddAsset {
             path: "memory/unit.wav".into(),
             sample_rate: 48_000,
             frames,
-        })
+        }))
         .unwrap()
     else {
         panic!("asset")
     };
     let Created::Track(track) = editor
-        .execute(Command::AddTrack {
+        .execute(Command::from(hex_project::TrackCommand::AddTrack {
             name: "audio".into(),
-        })
+        }))
         .unwrap()
     else {
         panic!("track")
     };
     editor
-        .execute(Command::PlaceClip {
+        .execute(Command::from(hex_project::ClipCommand::PlaceClip {
             track,
             asset,
             start: 0,
@@ -128,12 +130,12 @@ fn unit_fixture(
             source_offset: 0,
             source_length: frames,
             looping: false,
-        })
+        }))
         .unwrap();
     let Created::ReturnTrack(bus) = editor
-        .execute(Command::AddReturnTrack {
+        .execute(Command::from(hex_project::TrackCommand::AddReturnTrack {
             name: "return".into(),
-        })
+        }))
         .unwrap()
     else {
         panic!("return")
@@ -158,20 +160,20 @@ fn unit_fixture(
             .unwrap(),
     ] {
         let command = match location {
-            0 => Command::InsertDevice {
+            0 => Command::from(hex_project::DeviceCommand::InsertDevice {
                 track,
                 before: None,
                 state,
-            },
-            1 => Command::InsertReturnDevice {
+            }),
+            1 => Command::from(hex_project::DeviceCommand::InsertReturnDevice {
                 return_track: bus,
                 before: None,
                 state,
-            },
-            _ => Command::InsertMainDevice {
+            }),
+            _ => Command::from(hex_project::DeviceCommand::InsertMainDevice {
                 before: None,
                 state,
-            },
+            }),
         };
         let Created::Device(id) = editor.execute(command).unwrap() else {
             panic!("effect")
@@ -241,26 +243,26 @@ fn offline_units_preserve_order_power_and_child_targets_across_all_effect_owners
             (false, true, [0.25, 0.5]),
         ] {
             editor
-                .execute(Command::SetDeviceBypass {
+                .execute(Command::from(hex_project::DeviceCommand::SetDeviceBypass {
                     device: root,
                     bypassed: parent_off,
-                })
+                }))
                 .unwrap();
             editor
-                .execute(Command::SetDeviceBypass {
+                .execute(Command::from(hex_project::DeviceCommand::SetDeviceBypass {
                     device: child,
                     bypassed: child_off,
-                })
+                }))
                 .unwrap();
             let authored = editor.project().snapshot();
             assert_eq!(offline_sample(editor.project(), asset), mix(expected));
             assert_eq!(editor.project().snapshot(), authored);
         }
         editor
-            .execute(Command::SetDeviceBypass {
+            .execute(Command::from(hex_project::DeviceCommand::SetDeviceBypass {
                 device: child,
                 bypassed: false,
-            })
+            }))
             .unwrap();
         let before_id = editor.project().snapshot().next_id;
         let definition = &hex_devices::utility::UTILITY_DEFINITION;
@@ -272,10 +274,12 @@ fn offline_units_preserve_order_power_and_child_targets_across_all_effect_owners
             )
             .unwrap();
         editor
-            .execute(Command::ReplaceDeviceState {
-                device: child,
-                state,
-            })
+            .execute(Command::from(
+                hex_project::DeviceCommand::ReplaceDeviceState {
+                    device: child,
+                    state,
+                },
+            ))
             .unwrap();
         assert_eq!(editor.project().device(child).unwrap().parent(), Some(root));
         assert_eq!(editor.project().snapshot().next_id, before_id);
@@ -297,17 +301,19 @@ fn offline_unit_admission_refuses_unknown_and_instrument_children_even_when_pare
     ] {
         let (mut editor, asset, root, child) = offline_unit(0);
         editor
-            .execute(Command::ReplaceDeviceState {
-                device: child,
-                state,
-            })
+            .execute(Command::from(
+                hex_project::DeviceCommand::ReplaceDeviceState {
+                    device: child,
+                    state,
+                },
+            ))
             .unwrap();
         for bypassed in [false, true] {
             editor
-                .execute(Command::SetDeviceBypass {
+                .execute(Command::from(hex_project::DeviceCommand::SetDeviceBypass {
                     device: root,
                     bypassed,
-                })
+                }))
                 .unwrap();
             let before = editor.project().snapshot();
             let media = BTreeMap::from([(
@@ -348,23 +354,25 @@ fn live_units_preserve_arrangement_session_power_targets_and_history_across_hand
             let (mut editor, asset, root, child) = unit_fixture(location, 4096);
             if session {
                 let Created::Scene(scene) = editor
-                    .execute(Command::AddScene {
+                    .execute(Command::from(hex_project::ClipCommand::AddScene {
                         name: "scene".into(),
-                    })
+                    }))
                     .unwrap()
                 else {
                     panic!("scene")
                 };
                 let track = editor.project().tracks()[0].id();
                 editor
-                    .execute(Command::CreateSessionAudioClip {
-                        track,
-                        scene,
-                        name: "session".into(),
-                        asset,
-                        source_start: 0,
-                        source_end: 4096,
-                    })
+                    .execute(Command::from(
+                        hex_project::ClipCommand::CreateSessionAudioClip {
+                            track,
+                            scene,
+                            name: "session".into(),
+                            asset,
+                            source_start: 0,
+                            source_end: 4096,
+                        },
+                    ))
                     .unwrap();
             }
             let media = BTreeMap::from([(
@@ -413,16 +421,16 @@ fn live_units_preserve_arrangement_session_power_targets_and_history_across_hand
                 (false, false, [0.5, 0.25]),
             ] {
                 editor
-                    .execute(Command::SetDeviceBypass {
+                    .execute(Command::from(hex_project::DeviceCommand::SetDeviceBypass {
                         device: root,
                         bypassed: parent_off,
-                    })
+                    }))
                     .unwrap();
                 editor
-                    .execute(Command::SetDeviceBypass {
+                    .execute(Command::from(hex_project::DeviceCommand::SetDeviceBypass {
                         device: child,
                         bypassed: child_off,
-                    })
+                    }))
                     .unwrap();
                 let revision = prepare(
                     editor.project(),
@@ -450,10 +458,12 @@ fn live_units_preserve_arrangement_session_power_targets_and_history_across_hand
                 )
                 .unwrap();
             editor
-                .execute(Command::ReplaceDeviceState {
-                    device: child,
-                    state,
-                })
+                .execute(Command::from(
+                    hex_project::DeviceCommand::ReplaceDeviceState {
+                        device: child,
+                        state,
+                    },
+                ))
                 .unwrap();
             for (step, expected) in [[-0.25, 0.5], [0.5, 0.25], [-0.25, 0.5]]
                 .into_iter()
@@ -492,10 +502,10 @@ fn refused_child_replacement_preserves_the_published_unit_and_history() {
     );
     let before = editor.project().snapshot();
     let refused: Result<_, hex_engine::Invalid> = editor.execute_prepared(
-        Command::ReplaceDeviceState {
+        Command::from(hex_project::DeviceCommand::ReplaceDeviceState {
             device: child,
             state: hex_project::default_instrument_state().unwrap(),
-        },
+        }),
         |candidate| {
             hex_engine::PreparedRevision::prepare(
                 candidate,

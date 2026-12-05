@@ -9,9 +9,10 @@ use std::{collections::BTreeMap, error::Error, hint::black_box, sync::Arc, time:
 
 fn prepare(active: bool, sync: bool, feedback: bool) -> Result<Playback, Box<dyn Error>> {
     let mut editor = Editor::new(Project::new(48_000)?, 128)?;
-    let Created::Track(track) = editor.execute(Command::AddMidiTrack {
-        name: "lfo profile".into(),
-    })?
+    let Created::Track(track) =
+        editor.execute(Command::from(hex_project::MidiCommand::AddMidiTrack {
+            name: "lfo profile".into(),
+        }))?
     else {
         return Err("track".into());
     };
@@ -49,24 +50,27 @@ fn prepare(active: bool, sync: bool, feedback: bool) -> Result<Playback, Box<dyn
             )?;
         }
     }
-    editor.execute(Command::ReplaceDeviceState { device, state })?;
-    let Created::Clip(clip) = editor.execute(Command::PlaceMidiClip {
-        track,
-        start: BeatTime::ZERO,
-        length: BeatTime::from_quarters(64)?,
-    })?
+    editor.execute(Command::from(
+        hex_project::DeviceCommand::ReplaceDeviceState { device, state },
+    ))?;
+    let Created::Clip(clip) =
+        editor.execute(Command::from(hex_project::MidiCommand::PlaceMidiClip {
+            track,
+            start: BeatTime::ZERO,
+            length: BeatTime::from_quarters(64)?,
+        }))?
     else {
         return Err("clip".into());
     };
     for note in 0..16 {
-        editor.execute(Command::AddMidiNote {
+        editor.execute(Command::from(hex_project::MidiCommand::AddMidiNote {
             clip,
             start: BeatTime::ZERO,
             duration: BeatTime::from_quarters(64)?,
             pitch: 60 + note % 12,
             channel: 0,
             velocity: 100,
-        })?;
+        }))?;
     }
     let revision = Arc::new(PreparedRevision::prepare(
         editor.project(),

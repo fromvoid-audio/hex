@@ -47,42 +47,44 @@ mod tests {
     fn rename_updates_clip_name_and_rejects_blank_or_missing_clip() {
         let mut editor = Editor::new(Project::new(48_000).unwrap(), 8).unwrap();
         let Created::Track(track) = editor
-            .execute(Command::AddTrack { name: "m".into() })
+            .execute(Command::from(crate::TrackCommand::AddTrack {
+                name: "m".into(),
+            }))
             .unwrap()
         else {
             panic!("track")
         };
         let Created::Clip(clip) = editor
-            .execute(Command::PlaceMidiClip {
+            .execute(Command::from(crate::MidiCommand::PlaceMidiClip {
                 track,
                 start: BeatTime::ZERO,
                 length: BeatTime::from_quarters(4).unwrap(),
-            })
+            }))
             .unwrap()
         else {
             panic!("clip")
         };
         editor
-            .execute(Command::RenameClip {
+            .execute(Command::from(crate::ClipCommand::RenameClip {
                 clip,
                 name: "lead".into(),
-            })
+            }))
             .unwrap();
         assert_eq!(editor.project().clip_name(clip), Some("lead"));
         assert!(
             editor
-                .execute(Command::RenameClip {
+                .execute(Command::from(crate::ClipCommand::RenameClip {
                     clip,
                     name: "   ".into(),
-                })
+                }))
                 .is_err()
         );
         assert!(
             editor
-                .execute(Command::RenameClip {
+                .execute(Command::from(crate::ClipCommand::RenameClip {
                     clip: ClipId(999),
                     name: "other".into(),
-                })
+                }))
                 .is_err()
         );
     }
@@ -91,37 +93,37 @@ mod tests {
     fn rename_preserves_cow_sharing_on_untouched_tracks() {
         let mut editor = Editor::new(Project::new(48_000).unwrap(), 8).unwrap();
         let Created::Track(first) = editor
-            .execute(Command::AddTrack {
+            .execute(Command::from(crate::TrackCommand::AddTrack {
                 name: "first".into(),
-            })
+            }))
             .unwrap()
         else {
             panic!("track")
         };
         let Created::Track(second) = editor
-            .execute(Command::AddTrack {
+            .execute(Command::from(crate::TrackCommand::AddTrack {
                 name: "second".into(),
-            })
+            }))
             .unwrap()
         else {
             panic!("track")
         };
         let Created::Clip(clip) = editor
-            .execute(Command::PlaceMidiClip {
+            .execute(Command::from(crate::MidiCommand::PlaceMidiClip {
                 track: second,
                 start: BeatTime::ZERO,
                 length: BeatTime::from_quarters(4).unwrap(),
-            })
+            }))
             .unwrap()
         else {
             panic!("clip")
         };
         let before = editor.project_arc();
         editor
-            .execute(Command::RenameClip {
+            .execute(Command::from(crate::ClipCommand::RenameClip {
                 clip,
                 name: "bass".into(),
-            })
+            }))
             .unwrap();
         let after = editor.project_arc();
         assert!(

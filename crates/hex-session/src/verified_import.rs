@@ -78,39 +78,60 @@ impl Session {
     /// introduces an instrument, retained native source, or MIDI clip on a
     /// `VerifiedStreaming` document).
     pub(crate) fn uses_ordinary_worker_publication_for_command(&self, command: &Command) -> bool {
+        use hex_project::{
+            AutomationCommand, ClipCommand, DeviceCommand, MidiCommand, TrackCommand,
+        };
         if self.uses_ordinary_worker_publication() {
             return true;
         }
         match command {
-            Command::RetrospectiveCapture { commands, .. } => commands.iter().any(|cmd| {
-                matches!(
-                    cmd,
-                    Command::PlaceMidiClipWithNotes { .. }
-                        | Command::PlaceMidiClipWithExpressiveNotes { .. }
-                        | Command::CreateSessionMidiClip { .. }
-                )
-            }),
-            Command::WithLockedAutomation(inner) => {
-                self.uses_ordinary_worker_publication_for_command(inner)
-            }
-            Command::InitializeDevice(initialization) => {
-                self.uses_ordinary_worker_publication_for_command(initialization.command())
-            }
-            Command::InsertInstrument { .. }
-            | Command::LoadInstrument { .. }
-            | Command::ReplaceTrackInstrument { .. }
-            | Command::CreateNativeSource { .. }
-            | Command::BindTrackSource { .. }
-            | Command::ImportDeviceAssetIntoNewInstrument { .. }
-            | Command::ImportDeviceAssetReplacingInstrument { .. }
-            | Command::ImportDeviceAssetForDeviceState { .. }
-            | Command::PlaceMidiClip { .. }
-            | Command::PlaceMidiClipWithOverwrite { .. }
-            | Command::PlaceMidiClipWithNotes { .. }
-            | Command::PlaceMidiClipWithExpressiveNotes { .. }
-            | Command::CreateSessionMidiClip { .. }
-            | Command::ConvertAudioClipToMidi(_) => true,
-            _ => false,
+            Command::Track(track) => match track.as_ref() {
+                TrackCommand::RetrospectiveCapture { commands, .. } => commands.iter().any(|cmd| {
+                    matches!(
+                        cmd.as_midi(),
+                        Some(
+                            MidiCommand::PlaceMidiClipWithNotes { .. }
+                                | MidiCommand::PlaceMidiClipWithExpressiveNotes { .. }
+                        )
+                    ) || matches!(
+                        cmd.as_clip(),
+                        Some(ClipCommand::CreateSessionMidiClip { .. })
+                    )
+                }),
+                _ => false,
+            },
+            Command::Automation(automation) => match automation.as_ref() {
+                AutomationCommand::WithLockedAutomation(inner) => {
+                    self.uses_ordinary_worker_publication_for_command(inner)
+                }
+                _ => false,
+            },
+            Command::Device(device) => match device.as_ref() {
+                DeviceCommand::InitializeDevice(initialization) => {
+                    self.uses_ordinary_worker_publication_for_command(initialization.command())
+                }
+                DeviceCommand::InsertInstrument { .. }
+                | DeviceCommand::LoadInstrument { .. }
+                | DeviceCommand::ReplaceTrackInstrument { .. }
+                | DeviceCommand::CreateNativeSource { .. }
+                | DeviceCommand::BindTrackSource { .. }
+                | DeviceCommand::ImportDeviceAssetIntoNewInstrument { .. }
+                | DeviceCommand::ImportDeviceAssetReplacingInstrument { .. }
+                | DeviceCommand::ImportDeviceAssetForDeviceState { .. } => true,
+                _ => false,
+            },
+            Command::Midi(midi) => matches!(
+                midi.as_ref(),
+                MidiCommand::PlaceMidiClip { .. }
+                    | MidiCommand::PlaceMidiClipWithOverwrite { .. }
+                    | MidiCommand::PlaceMidiClipWithNotes { .. }
+                    | MidiCommand::PlaceMidiClipWithExpressiveNotes { .. }
+            ),
+            Command::Clip(clip) => matches!(
+                clip.as_ref(),
+                ClipCommand::CreateSessionMidiClip { .. } | ClipCommand::ConvertAudioClipToMidi(_)
+            ),
+            Command::Section(_) | Command::Routing(_) => false,
         }
     }
     pub fn source_plan_reservation(&self) -> Option<SourcePlanReservation> {
@@ -609,7 +630,7 @@ fn verified_import_command(
     let conversion = source.conversion_version();
     match destination {
         VerifiedImportDestination::NewTrack { before, start } => {
-            Command::ImportPreparedAudioTrackAt {
+            Command::from(hex_project::ClipCommand::ImportPreparedAudioTrackAt {
                 name: "imported audio".into(),
                 before_track: before,
                 start,
@@ -618,26 +639,28 @@ fn verified_import_command(
                 source_frames: frames,
                 playback_frames: playback,
                 conversion_version: conversion,
-            }
+            })
         }
         VerifiedImportDestination::Track {
             track,
             start,
             overwrite: true,
-        } => Command::ImportPreparedAudioClipWithOverwrite {
-            track,
-            start,
-            path,
-            source_sample_rate: rate,
-            source_frames: frames,
-            playback_frames: playback,
-            conversion_version: conversion,
-        },
+        } => Command::from(
+            hex_project::ClipCommand::ImportPreparedAudioClipWithOverwrite {
+                track,
+                start,
+                path,
+                source_sample_rate: rate,
+                source_frames: frames,
+                playback_frames: playback,
+                conversion_version: conversion,
+            },
+        ),
         VerifiedImportDestination::Track {
             track,
             start,
             overwrite: false,
-        } => Command::ImportPreparedAudioClip {
+        } => Command::from(hex_project::ClipCommand::ImportPreparedAudioClip {
             track,
             start,
             path,
@@ -645,9 +668,9 @@ fn verified_import_command(
             source_frames: frames,
             playback_frames: playback,
             conversion_version: conversion,
-        },
+        }),
         VerifiedImportDestination::Session { track, scene } => {
-            Command::ImportPreparedSessionAudioClip {
+            Command::from(hex_project::ClipCommand::ImportPreparedSessionAudioClip {
                 track,
                 scene,
                 name: path
@@ -661,7 +684,7 @@ fn verified_import_command(
                 conversion_version: conversion,
                 source_start: 0,
                 source_end: playback,
-            }
+            })
         }
     }
 }

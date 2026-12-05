@@ -259,24 +259,26 @@ fn clap_foreign_continuation_and_drain_ledger_are_allocation_free() {
 fn clap_prepared_effect_renders_and_retires_off_callback_without_allocating() {
     let mut editor = Editor::new(Project::new(48_000).unwrap(), 16).unwrap();
     let Created::Imported { track, asset, .. } = editor
-        .execute(Command::ImportPreparedAudioTrack {
-            name: "clap-src".into(),
-            path: "memory/clap-src.wav".into(),
-            source_sample_rate: 48_000,
-            source_frames: 256,
-            playback_frames: 256,
-            conversion_version: hex_project::IDENTITY_CONVERSION,
-        })
+        .execute(Command::from(
+            hex_project::ClipCommand::ImportPreparedAudioTrack {
+                name: "clap-src".into(),
+                path: "memory/clap-src.wav".into(),
+                source_sample_rate: 48_000,
+                source_frames: 256,
+                playback_frames: 256,
+                conversion_version: hex_project::IDENTITY_CONVERSION,
+            },
+        ))
         .unwrap()
     else {
         panic!("expected imported audio track");
     };
     let Created::Device(device_id) = editor
-        .execute(Command::InsertDevice {
+        .execute(Command::from(hex_project::DeviceCommand::InsertDevice {
             track,
             before: None,
             state: clap_envelope(&[9, 8, 7, 6]),
-        })
+        }))
         .unwrap()
     else {
         panic!("expected inserted CLAP device");

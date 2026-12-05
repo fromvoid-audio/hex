@@ -540,11 +540,11 @@ mod tests {
     fn move_and_place_preserve_cow_track_sharing_on_untouched_tracks() {
         let mut editor = Editor::new(Project::new(48_000).unwrap(), 8).unwrap();
         let Created::Asset(asset) = editor
-            .execute(Command::AddAsset {
+            .execute(Command::from(crate::ClipCommand::AddAsset {
                 path: "cow.wav".into(),
                 sample_rate: 48_000,
                 frames: 48_000,
-            })
+            }))
             .unwrap()
         else {
             panic!("asset");
@@ -552,7 +552,9 @@ mod tests {
         let mut tracks = Vec::new();
         for name in ["t0", "t1", "t2"] {
             let Created::Track(track) = editor
-                .execute(Command::AddTrack { name: name.into() })
+                .execute(Command::from(crate::TrackCommand::AddTrack {
+                    name: name.into(),
+                }))
                 .unwrap()
             else {
                 panic!("track");
@@ -560,7 +562,7 @@ mod tests {
             tracks.push(track);
         }
         let Created::Clip(clip0) = editor
-            .execute(Command::PlaceClip {
+            .execute(Command::from(crate::ClipCommand::PlaceClip {
                 track: tracks[0],
                 asset,
                 start: 0,
@@ -568,13 +570,13 @@ mod tests {
                 source_offset: 0,
                 source_length: 1000,
                 looping: false,
-            })
+            }))
             .unwrap()
         else {
             panic!("clip0");
         };
         editor
-            .execute(Command::PlaceClip {
+            .execute(Command::from(crate::ClipCommand::PlaceClip {
                 track: tracks[1],
                 asset,
                 start: 0,
@@ -582,10 +584,10 @@ mod tests {
                 source_offset: 0,
                 source_length: 1000,
                 looping: false,
-            })
+            }))
             .unwrap();
         editor
-            .execute(Command::PlaceClip {
+            .execute(Command::from(crate::ClipCommand::PlaceClip {
                 track: tracks[2],
                 asset,
                 start: 0,
@@ -593,17 +595,17 @@ mod tests {
                 source_offset: 0,
                 source_length: 1000,
                 looping: false,
-            })
+            }))
             .unwrap();
 
         let before = editor.project_arc();
         // Same-track move on track 0 must share tracks 1 and 2 via Arc::ptr_eq.
         editor
-            .execute(Command::MoveClip {
+            .execute(Command::from(crate::ClipCommand::MoveClip {
                 clip: clip0,
                 track: tracks[0],
                 start: 2000,
-            })
+            }))
             .unwrap();
         let after_same = editor.project_arc();
         assert!(!before.tracks()[0].ptr_eq(&after_same.tracks()[0]));
@@ -612,11 +614,11 @@ mod tests {
 
         // Cross-track move from track 0 to track 1 must still share track 2.
         editor
-            .execute(Command::MoveClip {
+            .execute(Command::from(crate::ClipCommand::MoveClip {
                 clip: clip0,
                 track: tracks[1],
                 start: 3000,
-            })
+            }))
             .unwrap();
         let after_cross = editor.project_arc();
         assert!(!after_same.tracks()[0].ptr_eq(&after_cross.tracks()[0]));

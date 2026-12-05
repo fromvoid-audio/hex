@@ -75,9 +75,11 @@ fn node(
 fn graph(key: u64, epoch: u64) -> PlaybackProject {
     let mut editor = hex_project::Editor::new(Project::new(48_000).unwrap(), 8).unwrap();
     let hex_project::Created::ReturnTrack(bus) = editor
-        .execute(hex_project::Command::AddReturnTrack {
-            name: "return".into(),
-        })
+        .execute(hex_project::Command::from(
+            hex_project::TrackCommand::AddReturnTrack {
+                name: "return".into(),
+            },
+        ))
         .unwrap()
     else {
         panic!("return fixture");

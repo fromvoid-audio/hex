@@ -96,10 +96,12 @@ fn pending_edit_wakes_a_sleeping_poll_and_is_acknowledged(cx: &mut TestAppContex
     let before = wakeups(&editor, &mut visual);
     // The ordinary enqueue path, with no keyboard or pointer input.
     editor.update(&mut visual, |v, _| {
-        assert!(v.enqueue(Request::Edit(Command::RenameTrack {
-            track: v.selected_track.unwrap(),
-            name: "poll".into(),
-        })));
+        assert!(v.enqueue(Request::Edit(Command::from(
+            hex_project::TrackCommand::RenameTrack {
+                track: v.selected_track.unwrap(),
+                name: "poll".into(),
+            }
+        ))));
     });
     assert_resumed_without_idle_wait(&editor, &mut visual, before, "a pending edit");
     let deadline = crate::test_wait::hang_deadline();
@@ -222,9 +224,11 @@ fn worker_response_wakes_active_poll_before_sixteen_ms_timer(cx: &mut TestAppCon
     let before_wakeups = wakeups(&editor, &mut visual);
 
     editor.update(&mut visual, |v, _| {
-        assert!(v.enqueue(Request::Edit(Command::AddTrack {
-            name: "woken-active".into(),
-        })));
+        assert!(v.enqueue(Request::Edit(Command::from(
+            hex_project::TrackCommand::AddTrack {
+                name: "woken-active".into(),
+            }
+        ))));
     });
     // Do NOT advance the simulated clock at all: the worker wake hook must
     // interrupt the active 16 ms timer and deliver the edit ACK immediately.
@@ -277,10 +281,12 @@ fn rapid_burst_edits_and_inline_device_gesture_settle_without_timer_quantization
     // and without hitting channel backpressure.
     editor.update(&mut visual, |v, _| {
         for index in 0..20 {
-            assert!(v.enqueue(Request::Edit(Command::RenameTrack {
-                track,
-                name: format!("burst-{index}"),
-            })));
+            assert!(v.enqueue(Request::Edit(Command::from(
+                hex_project::TrackCommand::RenameTrack {
+                    track,
+                    name: format!("burst-{index}"),
+                }
+            ))));
         }
     });
     let deadline = crate::test_wait::hang_deadline();

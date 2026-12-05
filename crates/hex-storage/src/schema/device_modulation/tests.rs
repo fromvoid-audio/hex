@@ -5,25 +5,29 @@ fn legacy_fixture() -> Project {
     let mut editor = Editor::new(Project::new(48_000).unwrap(), 8).unwrap();
     for _ in 0..2 {
         editor
-            .execute(Command::InsertMainDevice {
-                before: None,
-                state: hex_project::default_instrument_state().unwrap(),
-            })
+            .execute(Command::from(
+                hex_project::DeviceCommand::InsertMainDevice {
+                    before: None,
+                    state: hex_project::default_instrument_state().unwrap(),
+                },
+            ))
             .unwrap();
     }
     let Created::Track(track) = editor
-        .execute(Command::AddMidiTrack {
+        .execute(Command::from(hex_project::MidiCommand::AddMidiTrack {
             name: "source".into(),
-        })
+        }))
         .unwrap()
     else {
         panic!("track")
     };
     editor
-        .execute(Command::InsertInstrument {
-            track,
-            state: hex_project::default_instrument_state().unwrap(),
-        })
+        .execute(Command::from(
+            hex_project::DeviceCommand::InsertInstrument {
+                track,
+                state: hex_project::default_instrument_state().unwrap(),
+            },
+        ))
         .unwrap();
     let mut snapshot = editor.project().snapshot();
     snapshot.main_devices[1].parent = Some(snapshot.main_devices[0].id);
@@ -89,10 +93,12 @@ fn authored() -> Project {
         .collect::<Vec<_>>();
     for (device, device_type) in devices {
         editor
-            .execute(Command::ReplaceDeviceModulation {
-                device,
-                modulation: bank(device_type, editor.project().snapshot().next_id),
-            })
+            .execute(Command::from(
+                hex_project::DeviceCommand::ReplaceDeviceModulation {
+                    device,
+                    modulation: bank(device_type, editor.project().snapshot().next_id),
+                },
+            ))
             .unwrap();
     }
     editor.project().clone()
@@ -146,10 +152,10 @@ fn schema81_keeps_gray_slots_and_schema82_round_trips_complete_colored_slots() {
     slots[0].color = ElementColor::Cyan;
     slots.reverse();
     let replacement = DeviceModulation::new(slots, bank.routes().to_vec()).unwrap();
-    let edit = Command::ReplaceDeviceModulation {
+    let edit = Command::from(hex_project::DeviceCommand::ReplaceDeviceModulation {
         device: device.id(),
         modulation: replacement,
-    };
+    });
     let mut editor = Editor::new(loaded, 8).unwrap();
     editor.execute(edit).unwrap();
     let colored = editor.project();
@@ -284,18 +290,22 @@ fn bound_source_effect_schema_preserves_colored_slots_and_requires_upgrade_conse
     slots[0].color = ElementColor::Cyan;
     let modulation = DeviceModulation::new(slots, main.modulation().routes().to_vec()).unwrap();
     editor
-        .execute(Command::ReplaceDeviceModulation {
-            device: id,
-            modulation,
-        })
+        .execute(Command::from(
+            hex_project::DeviceCommand::ReplaceDeviceModulation {
+                device: id,
+                modulation,
+            },
+        ))
         .unwrap();
 
     let parent = editor.project().tracks()[0].instrument().unwrap().id();
     editor
-        .execute(Command::InsertNestedDevice {
-            parent,
-            state: hex_project::default_instrument_state().unwrap(),
-        })
+        .execute(Command::from(
+            hex_project::DeviceCommand::InsertNestedDevice {
+                parent,
+                state: hex_project::default_instrument_state().unwrap(),
+            },
+        ))
         .unwrap();
     let project = editor.project();
     assert!(older.requires_save_confirmation(project).unwrap());
@@ -323,10 +333,12 @@ fn shaped_lfo_uses_its_own_schema_and_retains_bound_units_and_slot_metadata() {
     let mut editor = Editor::new(authored(), 8).unwrap();
     let parent = editor.project().tracks()[0].instrument().unwrap().id();
     editor
-        .execute(Command::InsertNestedDevice {
-            parent,
-            state: hex_project::default_instrument_state().unwrap(),
-        })
+        .execute(Command::from(
+            hex_project::DeviceCommand::InsertNestedDevice {
+                parent,
+                state: hex_project::default_instrument_state().unwrap(),
+            },
+        ))
         .unwrap();
     let device = &editor.project().main_devices()[0];
     let id = device.id();
@@ -343,10 +355,12 @@ fn shaped_lfo_uses_its_own_schema_and_retains_bound_units_and_slot_metadata() {
         state: NativeDeviceState::new(lfo, 1, payload.clone()).unwrap(),
     });
     editor
-        .execute(Command::ReplaceDeviceModulation {
-            device: id,
-            modulation: DeviceModulation::new(slots.clone(), routes.clone()).unwrap(),
-        })
+        .execute(Command::from(
+            hex_project::DeviceCommand::ReplaceDeviceModulation {
+                device: id,
+                modulation: DeviceModulation::new(slots.clone(), routes.clone()).unwrap(),
+            },
+        ))
         .unwrap();
 
     let dir = temp_dir();
@@ -364,10 +378,12 @@ fn shaped_lfo_uses_its_own_schema_and_retains_bound_units_and_slot_metadata() {
     payload.push(3);
     slots.last_mut().unwrap().state = NativeDeviceState::new(lfo, 2, payload).unwrap();
     editor
-        .execute(Command::ReplaceDeviceModulation {
-            device: id,
-            modulation: DeviceModulation::new(slots, routes).unwrap(),
-        })
+        .execute(Command::from(
+            hex_project::DeviceCommand::ReplaceDeviceModulation {
+                device: id,
+                modulation: DeviceModulation::new(slots, routes).unwrap(),
+            },
+        ))
         .unwrap();
     let shaped = editor.project();
     assert_eq!(
@@ -407,10 +423,12 @@ fn lfo_rate_route_upgrades_the_exact_previous_format_and_preserves_the_complete_
     let mut editor = Editor::new(authored(), 8).unwrap();
     let parent = editor.project().tracks()[0].instrument().unwrap().id();
     editor
-        .execute(Command::InsertNestedDevice {
-            parent,
-            state: hex_project::default_instrument_state().unwrap(),
-        })
+        .execute(Command::from(
+            hex_project::DeviceCommand::InsertNestedDevice {
+                parent,
+                state: hex_project::default_instrument_state().unwrap(),
+            },
+        ))
         .unwrap();
     let device = &editor.project().main_devices()[0];
     let id = device.id();
@@ -429,10 +447,12 @@ fn lfo_rate_route_upgrades_the_exact_previous_format_and_preserves_the_complete_
     });
     let set = |editor: &mut Editor, routes: Vec<DeviceModulationRoute>| {
         editor
-            .execute(Command::ReplaceDeviceModulation {
-                device: id,
-                modulation: DeviceModulation::new(slots.clone(), routes).unwrap(),
-            })
+            .execute(Command::from(
+                hex_project::DeviceCommand::ReplaceDeviceModulation {
+                    device: id,
+                    modulation: DeviceModulation::new(slots.clone(), routes).unwrap(),
+                },
+            ))
             .unwrap();
     };
     set(&mut editor, routes.clone());
@@ -513,10 +533,13 @@ fn lfo_rate_route_upgrades_the_exact_previous_format_and_preserves_the_complete_
     payload[0] = 1;
     target.state = NativeDeviceState::new(LFO, 2, payload).unwrap();
     editor
-        .execute(Command::ReplaceDeviceModulation {
-            device: id,
-            modulation: DeviceModulation::new(synced_slots, free_bank.routes().to_vec()).unwrap(),
-        })
+        .execute(Command::from(
+            hex_project::DeviceCommand::ReplaceDeviceModulation {
+                device: id,
+                modulation: DeviceModulation::new(synced_slots, free_bank.routes().to_vec())
+                    .unwrap(),
+            },
+        ))
         .unwrap();
     let synced = editor.project();
     assert_eq!(
@@ -569,10 +592,12 @@ fn lfo_rate_route_upgrades_the_exact_previous_format_and_preserves_the_complete_
         enabled: true,
     });
     editor
-        .execute(Command::ReplaceDeviceModulation {
-            device: id,
-            modulation: DeviceModulation::new(slots, routes).unwrap(),
-        })
+        .execute(Command::from(
+            hex_project::DeviceCommand::ReplaceDeviceModulation {
+                device: id,
+                modulation: DeviceModulation::new(slots, routes).unwrap(),
+            },
+        ))
         .unwrap();
     let upgraded = editor.project();
     assert_eq!(
@@ -595,10 +620,12 @@ fn lfo_rate_route_upgrades_the_exact_previous_format_and_preserves_the_complete_
     let instrument_id = instrument.id();
     let instrument_type = DeviceTypeId::from_static("hex.instrument.fm4");
     editor
-        .execute(Command::ReplaceDeviceState {
-            device: instrument_id,
-            state: NativeDeviceState::new(instrument_type, 1, vec![1]).unwrap(),
-        })
+        .execute(Command::from(
+            hex_project::DeviceCommand::ReplaceDeviceState {
+                device: instrument_id,
+                state: NativeDeviceState::new(instrument_type, 1, vec![1]).unwrap(),
+            },
+        ))
         .unwrap();
     let next = editor.project().next_identity();
     let source = ModulationSourceId::new(next).unwrap();
@@ -631,10 +658,12 @@ fn lfo_rate_route_upgrades_the_exact_previous_format_and_preserves_the_complete_
     wrongly_new["version"] = crate::INSTRUMENT_MODULATION_SCHEMA_VERSION.into();
     assert!(crate::decode(&serde_json::to_vec(&wrongly_new).unwrap()).is_err());
     editor
-        .execute(Command::ReplaceDeviceModulation {
-            device: instrument_id,
-            modulation: bank,
-        })
+        .execute(Command::from(
+            hex_project::DeviceCommand::ReplaceDeviceModulation {
+                device: instrument_id,
+                modulation: bank,
+            },
+        ))
         .unwrap();
     let instrument_project = editor.project();
     assert_eq!(
@@ -664,19 +693,21 @@ fn lfo_rate_route_upgrades_the_exact_previous_format_and_preserves_the_complete_
     assert_eq!(std::fs::read(&legacy_instrument).unwrap(), bytes);
     use hex_project::BeatTime;
     editor
-        .execute(Command::SpliceDeviceAutomationTouch {
-            device: instrument_id,
-            target: DeviceAutomationTarget::Parameter(ParameterId::from_static(29)),
-            vst3_class: None,
-            spans: vec![hex_project::DeviceAutomationTouchSpan {
-                start: BeatTime::ZERO,
-                end: BeatTime::ONE,
-                steps: vec![hex_project::DeviceAutomationTouchStep {
-                    beat: BeatTime::ZERO,
-                    value: hex_project::AutomationValue::new(0.75).unwrap(),
+        .execute(Command::from(
+            hex_project::AutomationCommand::SpliceDeviceAutomationTouch {
+                device: instrument_id,
+                target: DeviceAutomationTarget::Parameter(ParameterId::from_static(29)),
+                vst3_class: None,
+                spans: vec![hex_project::DeviceAutomationTouchSpan {
+                    start: BeatTime::ZERO,
+                    end: BeatTime::ONE,
+                    steps: vec![hex_project::DeviceAutomationTouchStep {
+                        beat: BeatTime::ZERO,
+                        value: hex_project::AutomationValue::new(0.75).unwrap(),
+                    }],
                 }],
-            }],
-        })
+            },
+        ))
         .unwrap();
     let combined = editor.project();
     assert_eq!(
@@ -693,21 +724,24 @@ fn lfo_rate_route_upgrades_the_exact_previous_format_and_preserves_the_complete_
     );
     assert_eq!(crate::load(&combined_path).unwrap(), *combined);
     editor
-        .execute(Command::SpliceDeviceAutomationTouch {
-            device: instrument_id,
-            target: DeviceAutomationTarget::Parameter(ParameterId::from_static(29)),
-            vst3_class: None,
-            spans: vec![hex_project::DeviceAutomationTouchSpan {
-                start: BeatTime::ZERO,
-                end: BeatTime::ONE,
-                steps: (0..=hex_project::MAX_DEVICE_AUTOMATION_POINTS_PER_LANE)
-                    .map(|index| hex_project::DeviceAutomationTouchStep {
-                        beat: BeatTime::from_raw(index as u64),
-                        value: hex_project::AutomationValue::new((index % 8) as f32 / 8.0).unwrap(),
-                    })
-                    .collect(),
-            }],
-        })
+        .execute(Command::from(
+            hex_project::AutomationCommand::SpliceDeviceAutomationTouch {
+                device: instrument_id,
+                target: DeviceAutomationTarget::Parameter(ParameterId::from_static(29)),
+                vst3_class: None,
+                spans: vec![hex_project::DeviceAutomationTouchSpan {
+                    start: BeatTime::ZERO,
+                    end: BeatTime::ONE,
+                    steps: (0..=hex_project::MAX_DEVICE_AUTOMATION_POINTS_PER_LANE)
+                        .map(|index| hex_project::DeviceAutomationTouchStep {
+                            beat: BeatTime::from_raw(index as u64),
+                            value: hex_project::AutomationValue::new((index % 8) as f32 / 8.0)
+                                .unwrap(),
+                        })
+                        .collect(),
+                }],
+            },
+        ))
         .unwrap();
     let extended = editor.project();
     let extended_path = dir.join("instrument-modulation-and-long-touch.hex");
@@ -740,10 +774,12 @@ fn lfo_rate_route_upgrades_the_exact_previous_format_and_preserves_the_complete_
     });
     let pressure = DeviceModulation::new(slots, previous_bank.routes().to_vec()).unwrap();
     editor
-        .execute(Command::ReplaceDeviceModulation {
-            device: instrument_id,
-            modulation: pressure,
-        })
+        .execute(Command::from(
+            hex_project::DeviceCommand::ReplaceDeviceModulation {
+                device: instrument_id,
+                modulation: pressure,
+            },
+        ))
         .unwrap();
     let expression = editor.project();
     assert_eq!(
@@ -774,10 +810,12 @@ fn lfo_rate_route_upgrades_the_exact_previous_format_and_preserves_the_complete_
     });
     let combined = DeviceModulation::new(slots, bank.routes().to_vec()).unwrap();
     editor
-        .execute(Command::ReplaceDeviceModulation {
-            device: instrument_id,
-            modulation: combined,
-        })
+        .execute(Command::from(
+            hex_project::DeviceCommand::ReplaceDeviceModulation {
+                device: instrument_id,
+                modulation: combined,
+            },
+        ))
         .unwrap();
     let current = editor.project();
     assert_eq!(
@@ -814,7 +852,9 @@ fn button_schema_preserves_effect_only_banks_and_reader_consent() {
     };
     let modulation = DeviceModulation::new(vec![button], Vec::new()).unwrap();
     editor
-        .execute(Command::ReplaceDeviceModulation { device, modulation })
+        .execute(Command::from(
+            hex_project::DeviceCommand::ReplaceDeviceModulation { device, modulation },
+        ))
         .unwrap();
     let current = editor.project();
     assert_eq!(
@@ -881,7 +921,9 @@ fn macro_four_schema_preserves_values_outputs_and_prior_reader_consent() {
         .collect();
     let modulation = DeviceModulation::new(vec![module], routes).unwrap();
     editor
-        .execute(Command::ReplaceDeviceModulation { device, modulation })
+        .execute(Command::from(
+            hex_project::DeviceCommand::ReplaceDeviceModulation { device, modulation },
+        ))
         .unwrap();
     let current = editor.project();
     assert_eq!(
@@ -947,7 +989,9 @@ fn loaded_sampler_bank_migrates_opaque_inventory_and_saves_with_its_new_reader_f
     )
     .unwrap();
     editor
-        .execute(Command::ReplaceDeviceModulation { device, modulation })
+        .execute(Command::from(
+            hex_project::DeviceCommand::ReplaceDeviceModulation { device, modulation },
+        ))
         .unwrap();
     let project = editor.project();
     assert_eq!(
@@ -982,12 +1026,14 @@ fn operator_bank_reopens_an_opaque_prior_inventory_and_preserves_its_reader_upgr
     let mut editor = Editor::new(Project::new(48_000).unwrap(), 8).unwrap();
     let device_type = DeviceTypeId::from_static("hex.instrument.operator");
     let Created::Track(track) = editor
-        .execute(Command::InsertTrackWithDevice {
-            name: "vector".into(),
-            before_track: None,
-            slot: hex_project::TrackDeviceSlot::Instrument,
-            state: NativeDeviceState::new(device_type, 1, vec![7]).unwrap(),
-        })
+        .execute(Command::from(
+            hex_project::TrackCommand::InsertTrackWithDevice {
+                name: "vector".into(),
+                before_track: None,
+                slot: hex_project::TrackDeviceSlot::Instrument,
+                state: NativeDeviceState::new(device_type, 1, vec![7]).unwrap(),
+            },
+        ))
         .unwrap()
     else {
         panic!("vector");
@@ -1001,10 +1047,12 @@ fn operator_bank_reopens_an_opaque_prior_inventory_and_preserves_its_reader_upgr
         .id();
     let next = editor.project().next_identity();
     editor
-        .execute(Command::ReplaceDeviceModulation {
-            device,
-            modulation: bank(device_type, next),
-        })
+        .execute(Command::from(
+            hex_project::DeviceCommand::ReplaceDeviceModulation {
+                device,
+                modulation: bank(device_type, next),
+            },
+        ))
         .unwrap();
     let project = editor.project();
     assert_eq!(
@@ -1088,7 +1136,9 @@ fn math_schema_preserves_two_named_inputs_and_requires_reader_upgrade() {
         .collect();
     let modulation = DeviceModulation::new(slots, routes).unwrap();
     editor
-        .execute(Command::ReplaceDeviceModulation { device, modulation })
+        .execute(Command::from(
+            hex_project::DeviceCommand::ReplaceDeviceModulation { device, modulation },
+        ))
         .unwrap();
     let project = editor.project();
     assert_eq!(
@@ -1146,7 +1196,9 @@ fn buttons_reader_floor_round_trips_two_switches_and_distinct_outputs() {
         .collect();
     let modulation = DeviceModulation::new(vec![slot], routes).unwrap();
     editor
-        .execute(Command::ReplaceDeviceModulation { device, modulation })
+        .execute(Command::from(
+            hex_project::DeviceCommand::ReplaceDeviceModulation { device, modulation },
+        ))
         .unwrap();
     let project = editor.project();
     assert_eq!(
@@ -1177,10 +1229,12 @@ fn mix_reader_floor_keeps_previous_buttons_and_three_input_assignments() {
     };
     let buttons = slot(0, "hex.modulator.buttons", vec![1, 0]);
     editor
-        .execute(Command::ReplaceDeviceModulation {
-            device,
-            modulation: DeviceModulation::new(vec![buttons.clone()], vec![]).unwrap(),
-        })
+        .execute(Command::from(
+            hex_project::DeviceCommand::ReplaceDeviceModulation {
+                device,
+                modulation: DeviceModulation::new(vec![buttons.clone()], vec![]).unwrap(),
+            },
+        ))
         .unwrap();
     let root = temp_dir();
     let previous = root.join("buttons.hex");
@@ -1217,10 +1271,12 @@ fn mix_reader_floor_keeps_previous_buttons_and_three_input_assignments() {
         })
         .collect();
     editor
-        .execute(Command::ReplaceDeviceModulation {
-            device,
-            modulation: DeviceModulation::new(vec![buttons, mix], routes).unwrap(),
-        })
+        .execute(Command::from(
+            hex_project::DeviceCommand::ReplaceDeviceModulation {
+                device,
+                modulation: DeviceModulation::new(vec![buttons, mix], routes).unwrap(),
+            },
+        ))
         .unwrap();
     let project = editor.project();
     assert_eq!(
@@ -1243,12 +1299,14 @@ fn note_event_reader_floors_preserve_settings_and_instrument_routes() {
     let mut editor = Editor::new(legacy_fixture(), 8).unwrap();
     let instrument_type = DeviceTypeId::from_static("hex.instrument.fm4");
     let Created::Track(track) = editor
-        .execute(Command::InsertTrackWithDevice {
-            name: "counter instrument".into(),
-            before_track: None,
-            slot: hex_project::TrackDeviceSlot::Instrument,
-            state: NativeDeviceState::new(instrument_type, 1, vec![0; 144]).unwrap(),
-        })
+        .execute(Command::from(
+            hex_project::TrackCommand::InsertTrackWithDevice {
+                name: "counter instrument".into(),
+                before_track: None,
+                slot: hex_project::TrackDeviceSlot::Instrument,
+                state: NativeDeviceState::new(instrument_type, 1, vec![0; 144]).unwrap(),
+            },
+        ))
         .unwrap()
     else {
         panic!("instrument track");
@@ -1352,10 +1410,12 @@ fn note_event_reader_floors_preserve_settings_and_instrument_routes() {
             enabled: true,
         });
         editor
-            .execute(Command::ReplaceDeviceModulation {
-                device,
-                modulation: DeviceModulation::new(sources, routes).unwrap(),
-            })
+            .execute(Command::from(
+                hex_project::DeviceCommand::ReplaceDeviceModulation {
+                    device,
+                    modulation: DeviceModulation::new(sources, routes).unwrap(),
+                },
+            ))
             .unwrap();
         let project = editor.project();
         assert_eq!(crate::schema_version_for(project), schema);
@@ -1393,10 +1453,12 @@ fn vst3_raw_zero_modulation_route_survives_save_and_reopen() {
     .unwrap();
     let mut editor = Editor::new(Project::new(48_000).unwrap(), 8).unwrap();
     let Created::Device(device) = editor
-        .execute(Command::InsertMainDevice {
-            before: None,
-            state,
-        })
+        .execute(Command::from(
+            hex_project::DeviceCommand::InsertMainDevice {
+                before: None,
+                state,
+            },
+        ))
         .unwrap()
     else {
         panic!("vst3 effect");
@@ -1410,10 +1472,12 @@ fn vst3_raw_zero_modulation_route_survives_save_and_reopen() {
     };
     let expected = DeviceModulation::new(initial.sources().to_vec(), routes).unwrap();
     editor
-        .execute(Command::ReplaceDeviceModulation {
-            device,
-            modulation: expected.clone(),
-        })
+        .execute(Command::from(
+            hex_project::DeviceCommand::ReplaceDeviceModulation {
+                device,
+                modulation: expected.clone(),
+            },
+        ))
         .unwrap();
     assert_eq!(crate::schema_version_for(editor.project()), 81);
     let dir = temp_dir();

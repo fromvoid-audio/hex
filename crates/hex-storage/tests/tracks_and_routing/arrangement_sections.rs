@@ -8,35 +8,42 @@ fn b(n: u64) -> BeatTime {
 fn fixture() -> Project {
     let mut e = Editor::new(Project::new(8_000).unwrap(), 16).unwrap();
     let Created::Imported { track, clip, .. } = e
-        .execute(Command::ImportAudioTrack {
+        .execute(Command::from(hex_project::ClipCommand::ImportAudioTrack {
             name: "audio".into(),
             path: "Original.wav".into(),
             sample_rate: 8_000,
             frames: 48_000,
-        })
+        }))
         .unwrap()
     else {
         panic!("audio")
     };
-    e.execute(Command::SetAudioClipPitch { clip, cents: 137 })
-        .unwrap();
-    e.execute(Command::SetAudioClipMusical {
+    e.execute(Command::from(hex_project::ClipCommand::SetAudioClipPitch {
         clip,
-        enabled: true,
-    })
+        cents: 137,
+    }))
     .unwrap();
-    e.execute(Command::ReplaceTrackGainEnvelope {
-        track,
-        points: [(0, 0.2), (6, 1.7), (12, 0.4)]
-            .into_iter()
-            .map(|(beat, gain)| hex_project::GainPoint {
-                beat: b(beat),
-                gain,
-                incoming_gain: None,
-                outgoing: hex_project::GainInterpolation::Linear,
-            })
-            .collect(),
-    })
+    e.execute(Command::from(
+        hex_project::ClipCommand::SetAudioClipMusical {
+            clip,
+            enabled: true,
+        },
+    ))
+    .unwrap();
+    e.execute(Command::from(
+        hex_project::AutomationCommand::ReplaceTrackGainEnvelope {
+            track,
+            points: [(0, 0.2), (6, 1.7), (12, 0.4)]
+                .into_iter()
+                .map(|(beat, gain)| hex_project::GainPoint {
+                    beat: b(beat),
+                    gain,
+                    incoming_gain: None,
+                    outgoing: hex_project::GainInterpolation::Linear,
+                })
+                .collect(),
+        },
+    ))
     .unwrap();
     let context = hex_project::GainTouchContext {
         recording_epoch: 1,
@@ -49,35 +56,39 @@ fn fixture() -> Project {
         sample_rate: 8_000,
         loop_pass: 0,
     };
-    e.execute(Command::SpliceGainTouch {
-        track,
-        expected_epoch: 0,
-        span: hex_project::GainTouchSpan {
-            source_start: b(1),
-            start: b(1),
-            end: b(9),
-            context,
-            steps: [(1, 0.8), (3, 0.5), (8, 1.1)]
-                .into_iter()
-                .enumerate()
-                .map(|(i, (beat, gain))| hex_project::GainTouchStep {
-                    beat: b(beat),
-                    gain,
-                    origin_beat: b(beat),
-                    source_sequence: i as u64 + 1,
-                })
-                .collect(),
+    e.execute(Command::from(
+        hex_project::AutomationCommand::SpliceGainTouch {
+            track,
+            expected_epoch: 0,
+            span: hex_project::GainTouchSpan {
+                source_start: b(1),
+                start: b(1),
+                end: b(9),
+                context,
+                steps: [(1, 0.8), (3, 0.5), (8, 1.1)]
+                    .into_iter()
+                    .enumerate()
+                    .map(|(i, (beat, gain))| hex_project::GainTouchStep {
+                        beat: b(beat),
+                        gain,
+                        origin_beat: b(beat),
+                        source_sequence: i as u64 + 1,
+                    })
+                    .collect(),
+            },
         },
-    })
+    ))
     .unwrap();
     let mut add = |name: &str, start, end| {
         let Created::ArrangementSection(id) = e
-            .execute(Command::AddArrangementSection {
-                name: name.into(),
-                color: ElementColor::Rose,
-                start: b(start),
-                end: b(end),
-            })
+            .execute(Command::from(
+                hex_project::SectionCommand::AddArrangementSection {
+                    name: name.into(),
+                    color: ElementColor::Rose,
+                    start: b(start),
+                    end: b(end),
+                },
+            ))
             .unwrap()
         else {
             panic!("section")
@@ -86,10 +97,12 @@ fn fixture() -> Project {
     };
     let a = add("Introduction", 2, 4);
     let c = add("Chorus", 7, 10);
-    e.execute(Command::ReorderSectionBefore {
-        section: c,
-        before: a,
-    })
+    e.execute(Command::from(
+        hex_project::SectionCommand::ReorderSectionBefore {
+            section: c,
+            before: a,
+        },
+    ))
     .unwrap();
     assert_eq!(
         e.project().meter_map(),
@@ -409,10 +422,12 @@ fn marker_move_split_roundtrips_without_changing_music_or_processing() {
     let before = editor.project().snapshot();
     let moving = editor.project().arrangement_sections()[1].id();
     editor
-        .execute(Command::MoveArrangementSectionMarker {
-            section: moving,
-            start: BeatTime::from_ratio(5, 2).unwrap(),
-        })
+        .execute(Command::from(
+            hex_project::SectionCommand::MoveArrangementSectionMarker {
+                section: moving,
+                start: BeatTime::from_ratio(5, 2).unwrap(),
+            },
+        ))
         .unwrap();
     let after = editor.project().snapshot();
     assert_eq!(after.arrangement_sections.len(), 3);
@@ -477,9 +492,9 @@ fn malformed_missing_overlap_duplicate_ids_and_unbounded_residuals_are_refused()
 fn global_tempo_absorbed_sections_roundtrip_and_reject_competing_processing_clocks() {
     let mut editor = Editor::new(fixture(), 16).unwrap();
     editor
-        .execute(Command::SetProjectTempo {
+        .execute(Command::from(hex_project::TrackCommand::SetProjectTempo {
             tempo: hex_project::Tempo::new(60_000_000).unwrap(),
-        })
+        }))
         .unwrap();
     let bytes = hex_storage::encode(editor.project()).unwrap();
     let decoded = hex_storage::decode(&bytes).unwrap();
@@ -554,11 +569,13 @@ fn structural_section_edits_roundtrip_the_complete_project_and_one_history_edge(
                     marker.end().raw() - marker.start().raw() + BeatTime::ONE.raw(),
                 );
                 editor
-                    .execute(Command::ResizeArrangementSection {
-                        section: ids[0],
-                        edge: hex_project::TrimEdge::Left,
-                        length: new_length,
-                    })
+                    .execute(Command::from(
+                        hex_project::SectionCommand::ResizeArrangementSection {
+                            section: ids[0],
+                            edge: hex_project::TrimEdge::Left,
+                            length: new_length,
+                        },
+                    ))
                     .unwrap();
                 let resized = editor.project().arrangement_section(ids[0]).unwrap();
                 assert_eq!(resized.start(), sections[0].start());
@@ -581,27 +598,33 @@ fn structural_section_edits_roundtrip_the_complete_project_and_one_history_edge(
                     )
                 };
                 editor
-                    .execute(Command::ResizeArrangementSectionEdge {
-                        section: ids[0],
-                        edge,
-                        boundary,
-                    })
+                    .execute(Command::from(
+                        hex_project::SectionCommand::ResizeArrangementSectionEdge {
+                            section: ids[0],
+                            edge,
+                            boundary,
+                        },
+                    ))
                     .unwrap();
             }
             "shared" | "shared-marker" => {
                 let old = editor.project().arrangement_section(ids[0]).unwrap().end();
                 editor
-                    .execute(Command::ResizeArrangementSectionBoundary {
-                        left: ids[0],
-                        right: ids[1],
-                        boundary: BeatTime::from_raw(old.raw() + BeatTime::ONE.raw()),
-                        marker_only: operation == "shared-marker",
-                    })
+                    .execute(Command::from(
+                        hex_project::SectionCommand::ResizeArrangementSectionBoundary {
+                            left: ids[0],
+                            right: ids[1],
+                            boundary: BeatTime::from_raw(old.raw() + BeatTime::ONE.raw()),
+                            marker_only: operation == "shared-marker",
+                        },
+                    ))
                     .unwrap();
             }
             "duplicate" => {
                 let Created::ArrangementSection(copy) = editor
-                    .execute(Command::DuplicateArrangementSection(ids[0]))
+                    .execute(Command::from(
+                        hex_project::SectionCommand::DuplicateArrangementSection(ids[0]),
+                    ))
                     .unwrap()
                 else {
                     panic!("duplicate section result")
@@ -615,11 +638,13 @@ fn structural_section_edits_roundtrip_the_complete_project_and_one_history_edge(
             "duplicate-before" | "duplicate-after" => {
                 let after_target = operation == "duplicate-after";
                 let Created::ArrangementSection(copy) = editor
-                    .execute(Command::DuplicateArrangementSectionAt {
-                        section: ids[0],
-                        target: ids[1],
-                        after: after_target,
-                    })
+                    .execute(Command::from(
+                        hex_project::SectionCommand::DuplicateArrangementSectionAt {
+                            section: ids[0],
+                            target: ids[1],
+                            after: after_target,
+                        },
+                    ))
                     .unwrap()
                 else {
                     panic!("destination copy identity");
@@ -637,13 +662,17 @@ fn structural_section_edits_roundtrip_the_complete_project_and_one_history_edge(
             }
             "delete" => {
                 editor
-                    .execute(Command::DeleteArrangementSection(ids[0]))
+                    .execute(Command::from(
+                        hex_project::SectionCommand::DeleteArrangementSection(ids[0]),
+                    ))
                     .unwrap();
                 assert!(editor.project().arrangement_section(ids[0]).is_none());
             }
             "merge" => {
                 editor
-                    .execute(Command::MergeArrangementSections(ids.clone()))
+                    .execute(Command::from(
+                        hex_project::SectionCommand::MergeArrangementSections(ids.clone()),
+                    ))
                     .unwrap();
                 assert_eq!(editor.project().arrangement_sections().len(), 1);
                 assert_eq!(editor.project().arrangement_sections()[0].id(), ids[0]);
@@ -672,10 +701,12 @@ fn split_markers_roundtrip_complete_current_state_and_stable_history() {
     let at =
         BeatTime::from_raw(source.start().raw() + (source.end().raw() - source.start().raw()) / 2);
     let Created::ArrangementSection(right) = editor
-        .execute(Command::SplitArrangementSection {
-            section: source.id(),
-            at,
-        })
+        .execute(Command::from(
+            hex_project::SectionCommand::SplitArrangementSection {
+                section: source.id(),
+                at,
+            },
+        ))
         .unwrap()
     else {
         panic!("split")
@@ -709,11 +740,13 @@ fn marker_resize_overlap_roundtrips_with_unchanged_music() {
     let id = sections[0].id();
     let boundary = sections[1].end();
     editor
-        .execute(Command::ResizeArrangementSectionMarker {
-            section: id,
-            edge: hex_project::TrimEdge::Right,
-            boundary,
-        })
+        .execute(Command::from(
+            hex_project::SectionCommand::ResizeArrangementSectionMarker {
+                section: id,
+                edge: hex_project::TrimEdge::Right,
+                boundary,
+            },
+        ))
         .unwrap();
     let after = editor.project().snapshot();
     assert_eq!(after.arrangement_sections[0].end, boundary);
@@ -766,24 +799,28 @@ fn exhausted_section_palette_keeps_drawn_colors_through_history_and_reopen() {
         .color();
     for (index, color) in ElementColor::ALL.into_iter().enumerate() {
         editor
-            .execute(Command::AddArrangementSection {
-                name: "palette".into(),
-                color,
-                start: b(100 + index as u64 * 2),
-                end: b(101 + index as u64 * 2),
-            })
+            .execute(Command::from(
+                hex_project::SectionCommand::AddArrangementSection {
+                    name: "palette".into(),
+                    color,
+                    start: b(100 + index as u64 * 2),
+                    end: b(101 + index as u64 * 2),
+                },
+            ))
             .unwrap();
     }
     for round in 0..4 {
         let before = editor.project().snapshot();
         let command = if round % 2 == 0 {
-            Command::DuplicateArrangementSection(source)
+            Command::from(hex_project::SectionCommand::DuplicateArrangementSection(
+                source,
+            ))
         } else {
-            Command::DuplicateArrangementSectionAt {
+            Command::from(hex_project::SectionCommand::DuplicateArrangementSectionAt {
                 section: source,
                 target: source,
                 after: false,
-            }
+            })
         };
         let Created::ArrangementSection(copy) = editor.execute(command).unwrap() else {
             panic!("copy identity")

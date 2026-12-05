@@ -10,24 +10,24 @@ fn fixture(looping: bool) -> (Editor, TrackId, ClipId, NoteId) {
 fn fixture_at(looping: bool, sample_rate: u32) -> (Editor, TrackId, ClipId, NoteId) {
     let mut e = Editor::new(Project::new(sample_rate).unwrap(), 16).unwrap();
     let Created::Track(track) = e
-        .execute(Command::AddTrack {
+        .execute(Command::from(hex_project::TrackCommand::AddTrack {
             name: "window".into(),
-        })
+        }))
         .unwrap()
     else {
         panic!("track")
     };
     let Created::Clip(clip) = e
-        .execute(Command::PlaceMidiClip {
+        .execute(Command::from(hex_project::MidiCommand::PlaceMidiClip {
             track,
             start: b(0),
             length: b(12),
-        })
+        }))
         .unwrap()
     else {
         panic!("clip")
     };
-    e.execute(Command::SetMidiClipSource {
+    e.execute(Command::from(hex_project::MidiCommand::SetMidiClipSource {
         clip,
         source_length: b(4),
         source_start: b(0),
@@ -35,17 +35,17 @@ fn fixture_at(looping: bool, sample_rate: u32) -> (Editor, TrackId, ClipId, Note
         loop_end: b(4),
         looping,
         length: b(12),
-    })
+    }))
     .unwrap();
     let Created::Note(note) = e
-        .execute(Command::AddMidiNote {
+        .execute(Command::from(hex_project::MidiCommand::AddMidiNote {
             clip,
             start: b(2),
             duration: b(2),
             pitch: 60,
             channel: 0,
             velocity: 93,
-        })
+        }))
         .unwrap()
     else {
         panic!("note")
@@ -146,20 +146,20 @@ fn looped_edges_cross_tempo_change_and_partition_boundaries_without_loss() {
         let (mut editor, track, clip, first) = fixture_at(true, sample_rate);
         let quarter = u64::from(sample_rate) / 2;
         editor
-            .execute(Command::SetTempoPoint {
+            .execute(Command::from(hex_project::TrackCommand::SetTempoPoint {
                 beat: b(4),
                 tempo: Tempo::new(60_000_000).unwrap(),
-            })
+            }))
             .unwrap();
         let Created::Note(second) = editor
-            .execute(Command::AddMidiNote {
+            .execute(Command::from(hex_project::MidiCommand::AddMidiNote {
                 clip,
                 start: b(1),
                 duration: b(1),
                 pitch: 62,
                 channel: 0,
                 velocity: 100,
-            })
+            }))
             .unwrap()
         else {
             panic!("note")
@@ -233,10 +233,10 @@ fn cued_loop_excludes_pre_cue_gate_and_keeps_future_note_offs_across_tempo_chang
     use hex_project::Tempo;
     let (mut editor, track, clip, note) = fixture(true);
     editor
-        .execute(Command::SetTempoPoint {
+        .execute(Command::from(hex_project::TrackCommand::SetTempoPoint {
             beat: b(8),
             tempo: Tempo::new(60_000_000).unwrap(),
-        })
+        }))
         .unwrap();
     let timing = PreparedTempoMap::prepare(editor.project().tempo_map().clone(), 8_000).unwrap();
     let source = PreparedMidiSourceTemplate::prepare_source_window(
@@ -289,14 +289,14 @@ mod onset_provenance {
     fn source_edges_spans_and_gate_capture_keep_crossing_and_real_onset_distinct() {
         let (mut editor, track, clip, crossing) = fixture(true);
         let Created::Note(boundary) = editor
-            .execute(Command::AddMidiNote {
+            .execute(Command::from(hex_project::MidiCommand::AddMidiNote {
                 clip,
                 start: b(3),
                 duration: b(1),
                 pitch: 67,
                 channel: 0,
                 velocity: 88,
-            })
+            }))
             .unwrap()
         else {
             panic!("boundary note")
@@ -380,14 +380,14 @@ mod note_chase {
     fn source_fixture() -> (PreparedMidiSourceTemplate, PreparedTempoMap, NoteId, NoteId) {
         let (mut editor, track, clip, crossing) = fixture(true);
         let Created::Note(boundary) = editor
-            .execute(Command::AddMidiNote {
+            .execute(Command::from(hex_project::MidiCommand::AddMidiNote {
                 clip,
                 start: b(3),
                 duration: BeatTime::from_ratio(1, 4).unwrap(),
                 pitch: 64,
                 channel: 0,
                 velocity: 100,
-            })
+            }))
             .unwrap()
         else {
             panic!("boundary note");
@@ -747,26 +747,28 @@ fn render_with_origin_and_suppression_match_scalar_oracle_bit_exact() {
     let sample_rate = 48_000;
     let mut editor = Editor::new(Project::new(sample_rate).unwrap(), 16).unwrap();
     let track = match editor
-        .execute(Command::AddMidiTrack {
+        .execute(Command::from(hex_project::MidiCommand::AddMidiTrack {
             name: "chord".into(),
-        })
+        }))
         .unwrap()
     {
         Created::Track(track) => track,
         _ => panic!("expected track"),
     };
     editor
-        .execute(Command::InsertInstrument {
-            track,
-            state: hex_project::default_instrument_state().unwrap(),
-        })
+        .execute(Command::from(
+            hex_project::DeviceCommand::InsertInstrument {
+                track,
+                state: hex_project::default_instrument_state().unwrap(),
+            },
+        ))
         .unwrap();
     let clip = match editor
-        .execute(Command::PlaceMidiClip {
+        .execute(Command::from(hex_project::MidiCommand::PlaceMidiClip {
             track,
             start: b(0),
             length: b(4),
-        })
+        }))
         .unwrap()
     {
         Created::Clip(clip) => clip,
@@ -787,14 +789,14 @@ fn render_with_origin_and_suppression_match_scalar_oracle_bit_exact() {
         (BeatTime::from_raw(b(1).raw()), b(2), 55_u8, 120_u8),
     ] {
         let Created::Note(id) = editor
-            .execute(Command::AddMidiNote {
+            .execute(Command::from(hex_project::MidiCommand::AddMidiNote {
                 clip,
                 start,
                 duration: dur,
                 pitch,
                 channel: 0,
                 velocity,
-            })
+            }))
             .unwrap()
         else {
             panic!("expected note");

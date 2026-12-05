@@ -7,9 +7,11 @@ fn window(
     let service = Service::new(48_000, 16, 8_000_000).unwrap();
     receive_service_event(&service);
     service
-        .submit(Request::Edit(Command::AddTrack {
-            name: "rattle".into(),
-        }))
+        .submit(Request::Edit(Command::from(
+            hex_project::TrackCommand::AddTrack {
+                name: "rattle".into(),
+            },
+        )))
         .unwrap();
     let event = receive_service_event(&service);
     let Created::Track(track) = event.created.unwrap() else {
@@ -62,12 +64,12 @@ fn visible_native_controls_follow_applied_automation_without_writing_the_project
         )
         .unwrap()
     };
-    let rattle = Command::InsertTrackWithDevice {
+    let rattle = Command::from(hex_project::TrackCommand::InsertTrackWithDevice {
         name: "automation".into(),
         before_track: None,
         slot: hex_project::TrackDeviceSlot::Effect,
         state: effect("hex.rattle"),
-    };
+    });
     let mut model =
         hex_project::Editor::new(hex_project::Project::new(48_000).unwrap(), 8).unwrap();
     let Created::Track(track) = model.execute(rattle.clone()).unwrap() else {
@@ -77,11 +79,11 @@ fn visible_native_controls_follow_applied_automation_without_writing_the_project
         device: model.project().track(track).unwrap().devices()[0].id(),
         parameter: ParameterId::from_static(1),
     };
-    let utility = Command::InsertDevice {
+    let utility = Command::from(hex_project::DeviceCommand::InsertDevice {
         track,
         before: None,
         state: effect("hex.utility"),
-    };
+    });
     let Created::Device(device) = model.execute(utility.clone()).unwrap() else {
         panic!("utility device");
     };
@@ -93,17 +95,19 @@ fn visible_native_controls_follow_applied_automation_without_writing_the_project
         device,
         parameter: utility_panel::CHANNEL,
     };
-    let envelope = |key: ParameterKey, start, end, outgoing| Command::ReplaceDeviceAutomation {
-        device: key.device,
-        parameter: key.parameter,
-        points: [(BeatTime::ZERO, start), (BeatTime::ONE, end)]
-            .into_iter()
-            .map(|(beat, value)| AutomationPoint {
-                beat,
-                value: AutomationValue::new(value).unwrap(),
-                outgoing,
-            })
-            .collect(),
+    let envelope = |key: ParameterKey, start, end, outgoing| {
+        Command::from(hex_project::AutomationCommand::ReplaceDeviceAutomation {
+            device: key.device,
+            parameter: key.parameter,
+            points: [(BeatTime::ZERO, start), (BeatTime::ONE, end)]
+                .into_iter()
+                .map(|(beat, value)| AutomationPoint {
+                    beat,
+                    value: AutomationValue::new(value).unwrap(),
+                    outgoing,
+                })
+                .collect(),
+        })
     };
     let mut fixture = worker_ui_fixture::open(
         cx,
@@ -113,11 +117,11 @@ fn visible_native_controls_follow_applied_automation_without_writing_the_project
             envelope(drive, 0.2, 0.8, AutomationInterpolation::Linear),
             envelope(mono, 0.0, 1.0, AutomationInterpolation::Step),
             envelope(channel, 0.0, 1.0, AutomationInterpolation::Step),
-            Command::SetLoopRegion {
+            Command::from(hex_project::TrackCommand::SetLoopRegion {
                 start: 0,
                 end: 96_000,
                 enabled: true,
-            },
+            }),
         ],
     );
     let editor = fixture.editor.clone();
@@ -359,9 +363,11 @@ fn rattle_track_return_panel_fits_and_drive_draft_commits_one_undo(cx: &mut Test
         assert_eq!(rattle_panel::displayed(v, device).unwrap(), initial);
     });
     let return_track = editor.update(cx, |v, cx| {
-        assert!(v.enqueue(Request::Edit(Command::AddReturnTrack {
-            name: "return".into()
-        })));
+        assert!(v.enqueue(Request::Edit(Command::from(
+            hex_project::TrackCommand::AddReturnTrack {
+                name: "return".into()
+            }
+        ))));
         let event = receive_service_event(&v.service);
         let Created::ReturnTrack(id) = event.created.unwrap() else {
             panic!("return")
@@ -371,11 +377,13 @@ fn rattle_track_return_panel_fits_and_drive_draft_commits_one_undo(cx: &mut Test
         id
     });
     editor.update(cx, |v, _| {
-        assert!(v.enqueue(Request::Edit(Command::InsertReturnDevice {
-            return_track,
-            before: None,
-            state: original.clone()
-        })))
+        assert!(v.enqueue(Request::Edit(Command::from(
+            hex_project::DeviceCommand::InsertReturnDevice {
+                return_track,
+                before: None,
+                state: original.clone()
+            }
+        ))))
     });
     idle(&editor, cx);
     let return_device = editor.update(cx, |v, cx| {
@@ -416,15 +424,17 @@ fn rattle_display_reads_authored_automation_and_manual_draft_precedence(cx: &mut
     assert!(visual.debug_bounds("device-automation-indicator").is_none());
     let base = editor.read_with(cx, |v, _| rattle_panel::displayed(v, device).unwrap());
     editor.update(cx, |v, _| {
-        assert!(v.enqueue(Request::Edit(Command::ReplaceDeviceAutomation {
-            device,
-            parameter: ParameterId::from_static(1),
-            points: vec![AutomationPoint {
-                beat: BeatTime::ZERO,
-                value: AutomationValue::new(0.8).unwrap(),
-                outgoing: AutomationInterpolation::Linear
-            }]
-        })))
+        assert!(v.enqueue(Request::Edit(Command::from(
+            hex_project::AutomationCommand::ReplaceDeviceAutomation {
+                device,
+                parameter: ParameterId::from_static(1),
+                points: vec![AutomationPoint {
+                    beat: BeatTime::ZERO,
+                    value: AutomationValue::new(0.8).unwrap(),
+                    outgoing: AutomationInterpolation::Linear
+                }]
+            }
+        ))))
     });
     idle(&editor, cx);
     visual.run_until_parked();
@@ -454,13 +464,13 @@ fn rattle_display_reads_authored_automation_and_manual_draft_precedence(cx: &mut
     idle(&editor, cx);
     visual.run_until_parked();
     editor.update(cx, |v, _| {
-        assert!(
-            v.enqueue(Request::Edit(Command::SetDeviceAutomationReadSelection {
+        assert!(v.enqueue(Request::Edit(Command::from(
+            hex_project::AutomationCommand::SetDeviceAutomationReadSelection {
                 device,
                 target: DeviceAutomationTarget::Parameter(ParameterId::from_static(1)),
                 selection: AutomationReadSelection::Base
-            }))
-        )
+            }
+        ))))
     });
     idle(&editor, cx);
     visual.run_until_parked();
@@ -472,11 +482,13 @@ fn rattle_display_reads_authored_automation_and_manual_draft_precedence(cx: &mut
         Some(red),
     );
     editor.update(cx, |v, _| {
-        assert!(v.enqueue(Request::Edit(Command::ReplaceDeviceAutomation {
-            device,
-            parameter: ParameterId::from_static(1),
-            points: vec![],
-        })));
+        assert!(v.enqueue(Request::Edit(Command::from(
+            hex_project::AutomationCommand::ReplaceDeviceAutomation {
+                device,
+                parameter: ParameterId::from_static(1),
+                points: vec![],
+            }
+        ))));
     });
     idle(&editor, cx);
     visual.run_until_parked();

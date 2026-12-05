@@ -119,18 +119,20 @@ pub(super) fn insert(
             } else {
                 before
             };
-            crate::Command::InsertDevice {
+            crate::Command::from(crate::DeviceCommand::InsertDevice {
                 track: track.id,
                 before,
                 state,
-            }
+            })
         }
-        Owner::Return(index) => crate::Command::InsertReturnDevice {
+        Owner::Return(index) => crate::Command::from(crate::DeviceCommand::InsertReturnDevice {
             return_track: project.returns[index].id,
             before,
             state,
-        },
-        Owner::Main => crate::Command::InsertMainDevice { before, state },
+        }),
+        Owner::Main => {
+            crate::Command::from(crate::DeviceCommand::InsertMainDevice { before, state })
+        }
     };
     let crate::Created::Device(id) = project.apply(command)? else {
         return Err(Invalid(

@@ -14,22 +14,22 @@ fn frame_fixture() -> (
 ) {
     let mut editor = Editor::new(Project::new(16_000).unwrap(), 16).unwrap();
     let Created::Imported { clip, asset, .. } = editor
-        .execute(Command::ImportAudioTrack {
+        .execute(Command::from(hex_project::ClipCommand::ImportAudioTrack {
             name: "source".into(),
             path: "source.wav".into(),
             sample_rate: 16_000,
             frames: 128,
-        })
+        }))
         .unwrap()
     else {
         panic!("import")
     };
     editor
-        .execute(Command::SetClipFades {
+        .execute(Command::from(hex_project::ClipCommand::SetClipFades {
             clip,
             fade_in: 0,
             fade_out: 0,
-        })
+        }))
         .unwrap();
     let fade = AudioEventFade::new(0, ClipFade::new(128, 0, 9, 17).unwrap()).unwrap();
     for operation in [
@@ -43,7 +43,10 @@ fn frame_fixture() -> (
         },
     ] {
         editor
-            .execute(Command::EditAudioEvents { clip, operation })
+            .execute(Command::from(hex_project::ClipCommand::EditAudioEvents {
+                clip,
+                operation,
+            }))
             .unwrap();
     }
     (
@@ -62,16 +65,16 @@ fn warped_event_source_peaks_survive_a_signed_move_across_a_tempo_seam() {
     let track = editor.project().tracks()[0].id();
     let half = BeatTime::ONE.raw() / 2;
     for command in [
-        Command::SetClipFades {
+        Command::from(hex_project::ClipCommand::SetClipFades {
             clip,
             fade_in: 0,
             fade_out: 0,
-        },
-        Command::MoveClip {
+        }),
+        Command::from(hex_project::ClipCommand::MoveClip {
             clip,
             track,
             start: 16_000,
-        },
+        }),
     ] {
         editor.execute(command).unwrap();
     }
@@ -83,14 +86,14 @@ fn warped_event_source_peaks_survive_a_signed_move_across_a_tempo_seam() {
     )
     .unwrap();
     for command in [
-        Command::SetAudioClipWarp {
+        Command::from(hex_project::ClipCommand::SetAudioClipWarp {
             clip,
             settings: Some(settings),
-        },
-        Command::SetTempoPoint {
+        }),
+        Command::from(hex_project::TrackCommand::SetTempoPoint {
             beat: BeatTime::from_raw(5 * half),
             tempo: Tempo::new(240_000_000).unwrap(),
-        },
+        }),
     ] {
         editor.execute(command).unwrap();
     }
@@ -128,7 +131,10 @@ fn warped_event_source_peaks_survive_a_signed_move_across_a_tempo_seam() {
         },
     ] {
         editor
-            .execute(Command::EditAudioEvents { clip, operation })
+            .execute(Command::from(hex_project::ClipCommand::EditAudioEvents {
+                clip,
+                operation,
+            }))
             .unwrap();
     }
     let moved = prepare(&editor, &media, &context);
@@ -157,10 +163,12 @@ fn warped_event_source_peaks_survive_a_signed_move_across_a_tempo_seam() {
     ));
     let span = editor.project().clip(clip).unwrap().duration();
     editor
-        .execute(Command::SetClipFadeEnvelope {
-            clip,
-            fade: ClipFade::new(span, 0, 257, 1_601).unwrap(),
-        })
+        .execute(Command::from(
+            hex_project::ClipCommand::SetClipFadeEnvelope {
+                clip,
+                fade: ClipFade::new(span, 0, 257, 1_601).unwrap(),
+            },
+        ))
         .unwrap();
     let outer = prepare(&editor, &media, &context);
     let outer_view = &outer.arrangement().audio_clip_views()[0];
@@ -224,19 +232,19 @@ fn assert_event_source_bins(peaks: &PreparedEventSourcePeaks, pcm: &[crate::Fram
 fn processed_frame_event_source_peaks_survive_fades_and_cache_hits() {
     let (mut editor, clip, media) = fixture(false);
     for command in [
-        Command::SetClipFades {
+        Command::from(hex_project::ClipCommand::SetClipFades {
             clip,
             fade_in: 0,
             fade_out: 0,
-        },
-        Command::SetAudioClipPitch { clip, cents: 137 },
-        Command::SetAudioClipSourceGain {
+        }),
+        Command::from(hex_project::ClipCommand::SetAudioClipPitch { clip, cents: 137 }),
+        Command::from(hex_project::ClipCommand::SetAudioClipSourceGain {
             clip,
             points: vec![hex_project::SourceGainPoint {
                 frame: 0,
                 gain_q16: hex_project::SOURCE_GAIN_UNITY / 2,
             }],
-        },
+        }),
     ] {
         editor.execute(command).unwrap();
     }
@@ -253,7 +261,7 @@ fn processed_frame_event_source_peaks_survive_fades_and_cache_hits() {
     assert!(neutral.musical_clock().is_none());
     let bins = neutral.bins();
     editor
-        .execute(Command::EditAudioEvents {
+        .execute(Command::from(hex_project::ClipCommand::EditAudioEvents {
             clip,
             operation: AudioEventEdit::SetFade {
                 event: 1,
@@ -261,7 +269,7 @@ fn processed_frame_event_source_peaks_survive_fades_and_cache_hits() {
                     AudioEventFade::new(0, ClipFade::new(8_000, 0, 997, 1_601).unwrap()).unwrap(),
                 ),
             },
-        })
+        }))
         .unwrap();
     let faded = prepare(&editor, &media, &context);
     let faded_view = &faded.arrangement().audio_clip_views()[0];
@@ -293,12 +301,14 @@ fn processed_frame_event_source_peaks_survive_fades_and_cache_hits() {
     assert_eq!(uncached.retained_pcm_bytes(), bytes);
 
     editor
-        .execute(Command::ResizeAudioClipView {
-            clip,
-            operation: hex_project::AudioViewResizeOperation::RepeatOuterEnd {
-                project_frame: 24_000,
+        .execute(Command::from(
+            hex_project::ClipCommand::ResizeAudioClipView {
+                clip,
+                operation: hex_project::AudioViewResizeOperation::RepeatOuterEnd {
+                    project_frame: 24_000,
+                },
             },
-        })
+        ))
         .unwrap();
     let source = &media[&editor.project().clip(clip).unwrap().asset()];
     let repeated = context
@@ -373,18 +383,18 @@ fn musical_outer_authoring_metadata_does_not_change_processing_identity() {
     let (mut editor, id, media) = fixture(false);
     let track = editor.project().tracks()[0].id();
     editor
-        .execute(Command::MoveClip {
+        .execute(Command::from(hex_project::ClipCommand::MoveClip {
             clip: id,
             track,
             start: 160_001,
-        })
+        }))
         .unwrap();
     editor
-        .execute(Command::SetClipFades {
+        .execute(Command::from(hex_project::ClipCommand::SetClipFades {
             clip: id,
             fade_in: 0,
             fade_out: 0,
-        })
+        }))
         .unwrap();
     let settings = default_audio_warp(
         editor.project().clip(id).unwrap(),
@@ -393,10 +403,10 @@ fn musical_outer_authoring_metadata_does_not_change_processing_identity() {
     )
     .unwrap();
     editor
-        .execute(Command::SetAudioClipWarp {
+        .execute(Command::from(hex_project::ClipCommand::SetAudioClipWarp {
             clip: id,
             settings: Some(settings),
-        })
+        }))
         .unwrap();
     let clip = editor.project().clip(id).unwrap();
     let asset = editor.project().asset(clip.asset()).unwrap();
@@ -509,11 +519,11 @@ fn root_normalization_does_not_admit_previously_unsupported_stream_fades() {
     for mode in [WarpMode::RePitch, WarpMode::Tones { grain_ms: 40 }] {
         let (mut editor, id, _) = fixture(false);
         editor
-            .execute(Command::SetClipFades {
+            .execute(Command::from(hex_project::ClipCommand::SetClipFades {
                 clip: id,
                 fade_in: 0,
                 fade_out: 0,
-            })
+            }))
             .unwrap();
         let settings = default_audio_warp(
             editor.project().clip(id).unwrap(),
@@ -522,10 +532,10 @@ fn root_normalization_does_not_admit_previously_unsupported_stream_fades() {
         )
         .unwrap();
         editor
-            .execute(Command::SetAudioClipWarp {
+            .execute(Command::from(hex_project::ClipCommand::SetAudioClipWarp {
                 clip: id,
                 settings: Some(settings),
-            })
+            }))
             .unwrap();
         let clip = editor.project().clip(id).unwrap();
         let asset = editor.project().asset(clip.asset()).unwrap();
@@ -659,11 +669,11 @@ fn prepared_frame_placement_applies_one_outer_fade_over_event_pcm() {
 fn forward_frame_crop_applies_the_destination_fade_after_processing() {
     let (mut editor, id, media) = frame_fixture();
     editor
-        .execute(Command::TrimClipEdge {
+        .execute(Command::from(hex_project::ClipCommand::TrimClipEdge {
             clip: id,
             edge: hex_project::TrimEdge::Left,
             frame: 16,
-        })
+        }))
         .unwrap();
     let mut snapshot = editor.project().snapshot();
     let row = &mut snapshot.tracks[0].audio_clips_mut().unwrap()[0];
@@ -732,20 +742,20 @@ fn verified_frame_pitch_and_reverse_share_stream_identity_with_outer_fades() {
     for reversed in [false, true] {
         let (mut editor, id, _) = fixture(false);
         editor
-            .execute(Command::SetClipFades {
+            .execute(Command::from(hex_project::ClipCommand::SetClipFades {
                 clip: id,
                 fade_in: 0,
                 fade_out: 0,
-            })
+            }))
             .unwrap();
         editor
             .execute(if reversed {
-                Command::ReverseClips(vec![id])
+                Command::from(hex_project::ClipCommand::ReverseClips(vec![id]))
             } else {
-                Command::SetAudioClipPitch {
+                Command::from(hex_project::ClipCommand::SetAudioClipPitch {
                     clip: id,
                     cents: 100,
-                }
+                })
             })
             .unwrap();
         let project = editor.project();

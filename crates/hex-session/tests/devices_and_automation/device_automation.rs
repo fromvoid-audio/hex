@@ -10,37 +10,39 @@ use hex_session::Session;
 fn unsupported_envelope_refuses_before_canonical_commit_and_preserves_history() {
     let mut session = Session::new(48_000, 16, 0).unwrap();
     let Created::Track(track) = session
-        .command(Command::AddTrack {
+        .command(Command::from(hex_project::TrackCommand::AddTrack {
             name: "track".into(),
-        })
+        }))
         .unwrap()
     else {
         panic!("track");
     };
     let Created::Device(device) = session
-        .command(Command::InsertDevice {
+        .command(Command::from(hex_project::DeviceCommand::InsertDevice {
             track,
             before: None,
             state: hex_engine::default_native_device_state(DeviceTypeId::from_static(
                 "hex.limiter",
             ))
             .unwrap(),
-        })
+        }))
         .unwrap()
     else {
         panic!("device");
     };
     let before = session.project().snapshot();
     let error = session
-        .command(Command::ReplaceDeviceAutomation {
-            device,
-            parameter: ParameterId::new(13).unwrap(),
-            points: vec![AutomationPoint {
-                beat: BeatTime::ZERO,
-                value: AutomationValue::new(0.25).unwrap(),
-                outgoing: AutomationInterpolation::Linear,
-            }],
-        })
+        .command(Command::from(
+            hex_project::AutomationCommand::ReplaceDeviceAutomation {
+                device,
+                parameter: ParameterId::new(13).unwrap(),
+                points: vec![AutomationPoint {
+                    beat: BeatTime::ZERO,
+                    value: AutomationValue::new(0.25).unwrap(),
+                    outgoing: AutomationInterpolation::Linear,
+                }],
+            },
+        ))
         .unwrap_err();
     assert!(
         error

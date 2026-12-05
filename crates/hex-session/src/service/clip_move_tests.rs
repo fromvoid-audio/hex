@@ -16,81 +16,81 @@ fn clip_move_worker_refuses_stale_or_unrelated_commands_without_history_changes(
     next_event(&service);
     let added = run(
         &service,
-        Request::Edit(Command::AddTrack {
+        Request::Edit(Command::from(hex_project::TrackCommand::AddTrack {
             name: "track".into(),
-        }),
+        })),
     );
     let track = added.state.project.tracks()[0].id();
     let placed = run(
         &service,
-        Request::Edit(Command::PlaceMidiClip {
+        Request::Edit(Command::from(hex_project::MidiCommand::PlaceMidiClip {
             track,
             start: BeatTime::ZERO,
             length: BeatTime::ONE,
-        }),
+        })),
     );
     let Some(Created::Clip(clip)) = placed.created else {
         panic!("clip")
     };
-    let move_command = Command::MoveMidiClipWithOverwrite {
+    let move_command = Command::from(hex_project::MidiCommand::MoveMidiClipWithOverwrite {
         clip,
         track,
         start: BeatTime::ONE,
-    };
+    });
     for (generation, revision, command) in [
         (1, placed.state.revision, move_command.clone()),
         (0, placed.state.revision + 1, move_command.clone()),
         (
             1,
             placed.state.revision,
-            Command::MoveMidiClipToNewTrack {
+            Command::from(hex_project::MidiCommand::MoveMidiClipToNewTrack {
                 clip,
                 name: "new".into(),
                 before_track: Some(track),
                 start: BeatTime::ONE,
                 initial_gain: Some(0.5),
-            },
+            }),
         ),
         (
             0,
             placed.state.revision + 1,
-            Command::CopyMidiClipToNewTrack {
+            Command::from(hex_project::MidiCommand::CopyMidiClipToNewTrack {
                 clip,
                 name: "new".into(),
                 before_track: Some(track),
                 start: BeatTime::ONE,
                 initial_gain: Some(0.5),
-            },
+            }),
         ),
         (
             0,
             placed.state.revision,
-            Command::RenameTrack {
+            Command::from(hex_project::TrackCommand::RenameTrack {
                 track,
                 name: "wrong".into(),
-            },
+            }),
         ),
         (
             0,
             placed.state.revision,
-            Command::MoveClipsWithOverwrite {
+            Command::from(hex_project::ClipCommand::MoveClipsWithOverwrite {
                 clips: vec![],
                 anchor: clip,
                 track,
                 position: hex_project::ClipGroupPosition::Midi(BeatTime::ONE),
                 copy: false,
-            },
+            }),
         ),
         (
             0,
             placed.state.revision,
-            Command::MoveClipsWithOverwrite {
+            Command::from(hex_project::ClipCommand::MoveClipsWithOverwrite {
                 clips: vec![clip; hex_project::MAX_CLIPS + 1],
                 anchor: clip,
                 track,
                 position: hex_project::ClipGroupPosition::Midi(BeatTime::ONE),
                 copy: false,
-            },
+            }),
         ),
     ] {
         service
@@ -171,28 +171,28 @@ fn alias_destination_uses_source_bound_worker_and_one_undo_step() {
     next_event(&service);
     let added = run(
         &service,
-        Request::Edit(Command::AddTrack {
+        Request::Edit(Command::from(hex_project::TrackCommand::AddTrack {
             name: "track".into(),
-        }),
+        })),
     );
     let track = added.state.project.tracks()[0].id();
     let placed = run(
         &service,
-        Request::Edit(Command::PlaceMidiClip {
+        Request::Edit(Command::from(hex_project::MidiCommand::PlaceMidiClip {
             track,
             start: BeatTime::ZERO,
             length: BeatTime::ONE,
-        }),
+        })),
     );
     let Some(Created::Clip(clip)) = placed.created else {
         panic!("clip")
     };
-    let command = Command::DuplicateAliasClipsAt {
+    let command = Command::from(hex_project::ClipCommand::DuplicateAliasClipsAt {
         clips: vec![clip],
         anchor: clip,
         track,
         position: hex_project::ClipGroupPosition::Midi(BeatTime::from_quarters(2).unwrap()),
-    };
+    });
     service
         .submit(Request::MoveExistingClips {
             project_generation: 1,
@@ -234,29 +234,29 @@ fn new_track_alias_is_revision_checked_and_undoable_in_one_step() {
     next_event(&service);
     let added = run(
         &service,
-        Request::Edit(Command::AddTrack {
+        Request::Edit(Command::from(hex_project::TrackCommand::AddTrack {
             name: "track".into(),
-        }),
+        })),
     );
     let track = added.state.project.tracks()[0].id();
     let placed = run(
         &service,
-        Request::Edit(Command::PlaceMidiClip {
+        Request::Edit(Command::from(hex_project::MidiCommand::PlaceMidiClip {
             track,
             start: BeatTime::ZERO,
             length: BeatTime::ONE,
-        }),
+        })),
     );
     let Some(Created::Clip(clip)) = placed.created else {
         panic!("clip")
     };
-    let command = Command::DuplicateAliasClipToNewTrack {
+    let command = Command::from(hex_project::ClipCommand::DuplicateAliasClipToNewTrack {
         initial_gain: Some(0.25),
         clip,
         name: "new".into(),
         before_track: None,
         position: hex_project::ClipGroupPosition::Midi(BeatTime::from_quarters(2).unwrap()),
-    };
+    });
     service
         .submit(Request::MoveExistingClips {
             project_generation: 1,

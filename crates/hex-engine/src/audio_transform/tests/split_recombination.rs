@@ -4,26 +4,31 @@ fn split_recombines_with_root_pitch_phase_envelope_fades_and_tempo(mode: Option<
     let (mut editor, clip, media) = fixture(true);
     let context = isolated(8 * 1024 * 1024, 4 * 1024 * 1024, 8);
     editor
-        .execute(Command::SetAudioClipPitch { clip, cents: 137 })
+        .execute(Command::from(hex_project::ClipCommand::SetAudioClipPitch {
+            clip,
+            cents: 137,
+        }))
         .unwrap();
     editor
-        .execute(Command::SetAudioClipSourceGain {
-            clip,
-            points: vec![
-                SourceGainPoint {
-                    frame: 0,
-                    gain_q16: 65_536,
-                },
-                SourceGainPoint {
-                    frame: 4_000,
-                    gain_q16: 16_384,
-                },
-                SourceGainPoint {
-                    frame: 8_000,
-                    gain_q16: 65_536,
-                },
-            ],
-        })
+        .execute(Command::from(
+            hex_project::ClipCommand::SetAudioClipSourceGain {
+                clip,
+                points: vec![
+                    SourceGainPoint {
+                        frame: 0,
+                        gain_q16: 65_536,
+                    },
+                    SourceGainPoint {
+                        frame: 4_000,
+                        gain_q16: 16_384,
+                    },
+                    SourceGainPoint {
+                        frame: 8_000,
+                        gain_q16: 65_536,
+                    },
+                ],
+            },
+        ))
         .unwrap();
     if let Some(mode) = mode {
         let settings = default_audio_warp(
@@ -33,16 +38,16 @@ fn split_recombines_with_root_pitch_phase_envelope_fades_and_tempo(mode: Option<
         )
         .unwrap();
         editor
-            .execute(Command::SetAudioClipWarp {
+            .execute(Command::from(hex_project::ClipCommand::SetAudioClipWarp {
                 clip,
                 settings: Some(settings),
-            })
+            }))
             .unwrap();
         editor
-            .execute(Command::SetTempoPoint {
+            .execute(Command::from(hex_project::TrackCommand::SetTempoPoint {
                 beat: BeatTime::from_raw(BeatTime::ONE.raw() / 2),
                 tempo: Tempo::new(90_000_000).unwrap(),
-            })
+            }))
             .unwrap();
     }
     let cut = 3_137;
@@ -51,11 +56,11 @@ fn split_recombines_with_root_pitch_phase_envelope_fades_and_tempo(mode: Option<
     // root. The split creates two destination-clock fades above that signal.
     let mut neutral = Editor::new(editor.project().clone(), 1).unwrap();
     neutral
-        .execute(Command::SetClipFades {
+        .execute(Command::from(hex_project::ClipCommand::SetClipFades {
             clip,
             fade_in: 0,
             fade_out: 0,
-        })
+        }))
         .unwrap();
     let prepared_root = prepare(&neutral, &media, &context);
     let mut expected = render(&prepared_root, 0, length as usize, 127);
@@ -71,7 +76,10 @@ fn split_recombines_with_root_pitch_phase_envelope_fades_and_tempo(mode: Option<
         *frame = frame.map(|sample| sample * gain);
     }
     let Created::Clip(tail) = editor
-        .execute(Command::SplitClip { clip, frame: cut })
+        .execute(Command::from(hex_project::ClipCommand::SplitClip {
+            clip,
+            frame: cut,
+        }))
         .unwrap()
     else {
         panic!("split must create a right clip")

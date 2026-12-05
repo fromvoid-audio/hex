@@ -124,19 +124,21 @@ fn render(callback: &mut Callback) {
 fn section_jump_releases_original_note_and_stages_destination_at_physical_offset() {
     let mut editor = Editor::new(Project::new(48_000).unwrap(), 8).unwrap();
     let Created::Track(track) = editor
-        .execute(Command::AddMidiTrack {
+        .execute(Command::from(hex_project::MidiCommand::AddMidiTrack {
             name: "synth".into(),
-        })
+        }))
         .unwrap()
     else {
         panic!("midi track");
     };
     let state = NativeDeviceState::new(VST3, 1, vec![]).unwrap();
     editor
-        .execute(Command::InsertInstrument {
-            track,
-            state: state.clone(),
-        })
+        .execute(Command::from(
+            hex_project::DeviceCommand::InsertInstrument {
+                track,
+                state: state.clone(),
+            },
+        ))
         .unwrap();
     let target_beat = BeatTime::from_quarters(4).unwrap();
     for (start, duration) in [
@@ -144,24 +146,24 @@ fn section_jump_releases_original_note_and_stages_destination_at_physical_offset
         (target_beat, BeatTime::from_ratio(1, 6_000).unwrap()),
     ] {
         let Created::Clip(clip) = editor
-            .execute(Command::PlaceMidiClip {
+            .execute(Command::from(hex_project::MidiCommand::PlaceMidiClip {
                 track,
                 start,
                 length: duration,
-            })
+            }))
             .unwrap()
         else {
             panic!("midi clip");
         };
         editor
-            .execute(Command::AddMidiNote {
+            .execute(Command::from(hex_project::MidiCommand::AddMidiNote {
                 clip,
                 start: BeatTime::ZERO,
                 duration,
                 pitch: 60,
                 channel: 2,
                 velocity: 100,
-            })
+            }))
             .unwrap();
     }
     let device = editor

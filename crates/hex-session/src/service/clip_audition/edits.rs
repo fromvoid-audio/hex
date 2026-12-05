@@ -45,20 +45,24 @@ pub enum GainEdit {
 impl GainEdit {
     pub(super) fn command(&self) -> Command {
         match self {
-            Self::Clip { clip, gain } => Command::SetAudioClipGain {
-                clip: *clip,
-                millidb: gain.millidb(),
-            },
-            Self::Selection { clips, millidb } => Command::EditClips {
-                clips: clips.to_vec(),
-                edit: hex_project::ClipEdit::GainBy { millidb: *millidb },
-            },
+            Self::Clip { clip, gain } => {
+                Command::from(hex_project::ClipCommand::SetAudioClipGain {
+                    clip: *clip,
+                    millidb: gain.millidb(),
+                })
+            }
+            Self::Selection { clips, millidb } => {
+                Command::from(hex_project::ClipCommand::EditClips {
+                    clips: clips.to_vec(),
+                    edit: hex_project::ClipEdit::GainBy { millidb: *millidb },
+                })
+            }
             Self::Event {
                 clip,
                 sources,
                 event,
                 gain,
-            } => Command::EditAudioEvents {
+            } => Command::from(hex_project::ClipCommand::EditAudioEvents {
                 clip: *clip,
                 operation: if sources.is_empty() {
                     hex_project::AudioEventEdit::SetGain {
@@ -72,7 +76,7 @@ impl GainEdit {
                         gain: *gain,
                     }
                 },
-            },
+            }),
         }
     }
 
@@ -109,12 +113,15 @@ impl GainEdit {
     }
 
     pub(super) fn matches_release(&self, command: &Command) -> bool {
-        use hex_project::AudioEventEdit;
+        use hex_project::{AudioEventEdit, ClipCommand};
+        let Some(command) = command.as_clip() else {
+            return false;
+        };
         match (self, command) {
-            (Self::Clip { clip: a, .. }, Command::SetAudioClipGain { clip: b, .. }) => a == b,
+            (Self::Clip { clip: a, .. }, ClipCommand::SetAudioClipGain { clip: b, .. }) => a == b,
             (
                 Self::Selection { clips: a, .. },
-                Command::EditClips {
+                ClipCommand::EditClips {
                     clips: b,
                     edit: hex_project::ClipEdit::GainBy { .. },
                 },
@@ -126,7 +133,7 @@ impl GainEdit {
                     event: ea,
                     ..
                 },
-                Command::EditAudioEvents {
+                ClipCommand::EditAudioEvents {
                     clip: b,
                     operation: AudioEventEdit::SetGain { event: eb, .. },
                 },
@@ -138,7 +145,7 @@ impl GainEdit {
                     event: ea,
                     ..
                 },
-                Command::EditAudioEvents {
+                ClipCommand::EditAudioEvents {
                     clip: b,
                     operation:
                         AudioEventEdit::SetRetainedGain {
@@ -338,26 +345,31 @@ pub enum PlayStartEdit {
 impl PlayStartEdit {
     /// Reuse the audio inspector's choice of canonical play-start edit for its preview.
     pub fn from_audio_command(command: &Command) -> Option<Self> {
-        match *command {
-            Command::ResizeAudioClipView {
+        use hex_project::ClipCommand;
+        match command.as_clip()? {
+            ClipCommand::ResizeAudioClipView {
                 clip,
                 operation: hex_project::AudioViewResizeOperation::PlayStart { position },
-            } => Some(Self::Audio { clip, position }),
-            Command::SetClipSourcePhase { clip, phase } => {
-                Some(Self::AudioSourcePhase { clip, phase })
-            }
-            Command::TrimClip {
+            } => Some(Self::Audio {
+                clip: *clip,
+                position: *position,
+            }),
+            ClipCommand::SetClipSourcePhase { clip, phase } => Some(Self::AudioSourcePhase {
+                clip: *clip,
+                phase: *phase,
+            }),
+            ClipCommand::TrimClip {
                 clip,
                 start,
                 duration,
                 source_offset,
                 source_length,
             } => Some(Self::AudioTrimStart {
-                clip,
-                start,
-                duration,
-                source_offset,
-                source_length,
+                clip: *clip,
+                start: *start,
+                duration: *duration,
+                source_offset: *source_offset,
+                source_length: *source_length,
             }),
             _ => None,
         }
@@ -365,12 +377,16 @@ impl PlayStartEdit {
 
     /// Reuse the MIDI ruler's choice of canonical edit for its preview.
     pub fn from_midi_command(command: &Command) -> Option<Self> {
-        match *command {
-            Command::ResizeMidiClipView {
+        use hex_project::MidiCommand;
+        match command.as_midi()? {
+            MidiCommand::ResizeMidiClipView {
                 clip,
                 operation: hex_project::MidiViewResizeOperation::PlayStart { source_start },
-            } => Some(Self::MidiRegion { clip, source_start }),
-            Command::SetMidiClipSource {
+            } => Some(Self::MidiRegion {
+                clip: *clip,
+                source_start: *source_start,
+            }),
+            MidiCommand::SetMidiClipSource {
                 clip,
                 source_length,
                 source_start,
@@ -379,13 +395,13 @@ impl PlayStartEdit {
                 looping,
                 length,
             } => Some(Self::MidiSource {
-                clip,
-                source_length,
-                source_start,
-                loop_start,
-                loop_end,
-                looping,
-                length,
+                clip: *clip,
+                source_length: *source_length,
+                source_start: *source_start,
+                loop_start: *loop_start,
+                loop_end: *loop_end,
+                looping: *looping,
+                length: *length,
             }),
             _ => None,
         }
@@ -407,28 +423,34 @@ impl PlayStartEdit {
 
     pub(super) fn command(self) -> Command {
         match self {
-            Self::Audio { clip, position } => Command::ResizeAudioClipView {
-                clip,
-                operation: hex_project::AudioViewResizeOperation::PlayStart { position },
-            },
-            Self::AudioSourcePhase { clip, phase } => Command::SetClipSourcePhase { clip, phase },
+            Self::Audio { clip, position } => {
+                Command::from(hex_project::ClipCommand::ResizeAudioClipView {
+                    clip,
+                    operation: hex_project::AudioViewResizeOperation::PlayStart { position },
+                })
+            }
+            Self::AudioSourcePhase { clip, phase } => {
+                Command::from(hex_project::ClipCommand::SetClipSourcePhase { clip, phase })
+            }
             Self::AudioTrimStart {
                 clip,
                 start,
                 duration,
                 source_offset,
                 source_length,
-            } => Command::TrimClip {
+            } => Command::from(hex_project::ClipCommand::TrimClip {
                 clip,
                 start,
                 duration,
                 source_offset,
                 source_length,
-            },
-            Self::MidiRegion { clip, source_start } => Command::ResizeMidiClipView {
-                clip,
-                operation: hex_project::MidiViewResizeOperation::PlayStart { source_start },
-            },
+            }),
+            Self::MidiRegion { clip, source_start } => {
+                Command::from(hex_project::MidiCommand::ResizeMidiClipView {
+                    clip,
+                    operation: hex_project::MidiViewResizeOperation::PlayStart { source_start },
+                })
+            }
             Self::MidiSource {
                 clip,
                 source_length,
@@ -437,7 +459,7 @@ impl PlayStartEdit {
                 loop_end,
                 looping,
                 length,
-            } => Command::SetMidiClipSource {
+            } => Command::from(hex_project::MidiCommand::SetMidiClipSource {
                 clip,
                 source_length,
                 source_start,
@@ -445,7 +467,7 @@ impl PlayStartEdit {
                 loop_end,
                 looping,
                 length,
-            },
+            }),
         }
     }
 }

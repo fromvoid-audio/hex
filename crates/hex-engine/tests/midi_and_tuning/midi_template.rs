@@ -32,23 +32,25 @@ fn fixture(
 ) -> Fixture {
     let mut editor = Editor::new(Project::new(sample_rate).unwrap(), 32).unwrap();
     let track = match editor
-        .execute(Command::InsertTrackWithDevice {
-            name: "keys".into(),
-            before_track: None,
-            slot: hex_project::TrackDeviceSlot::Instrument,
-            state: hex_project::default_instrument_state().expect("fixture instrument state"),
-        })
+        .execute(Command::from(
+            hex_project::TrackCommand::InsertTrackWithDevice {
+                name: "keys".into(),
+                before_track: None,
+                slot: hex_project::TrackDeviceSlot::Instrument,
+                state: hex_project::default_instrument_state().expect("fixture instrument state"),
+            },
+        ))
         .unwrap()
     {
         Created::Track(track) => track,
         _ => panic!("expected instrument track"),
     };
     let clip = match editor
-        .execute(Command::PlaceMidiClip {
+        .execute(Command::from(hex_project::MidiCommand::PlaceMidiClip {
             track,
             start: arrangement_start,
             length: arrangement_length,
-        })
+        }))
         .unwrap()
     {
         Created::Clip(clip) => clip,
@@ -56,7 +58,7 @@ fn fixture(
     };
     let (loop_start, loop_end) = loop_range.unwrap_or((BeatTime::ZERO, source_length));
     editor
-        .execute(Command::SetMidiClipSource {
+        .execute(Command::from(hex_project::MidiCommand::SetMidiClipSource {
             clip,
             length: arrangement_length,
             source_length,
@@ -64,7 +66,7 @@ fn fixture(
             loop_start,
             loop_end,
             looping: loop_range.is_some(),
-        })
+        }))
         .unwrap();
     Fixture {
         editor,
@@ -76,14 +78,14 @@ fn fixture(
 fn add_note(fixture: &mut Fixture, start: BeatTime, duration: BeatTime, pitch: u8) {
     fixture
         .editor
-        .execute(Command::AddMidiNote {
+        .execute(Command::from(hex_project::MidiCommand::AddMidiNote {
             clip: fixture.clip,
             start,
             duration,
             pitch,
             channel: 0,
             velocity: 100,
-        })
+        }))
         .unwrap();
 }
 
@@ -150,10 +152,10 @@ fn ongoing_source_query_matches_finite_projection_across_partitions_and_seeks() 
     );
     fixture
         .editor
-        .execute(Command::SetTempoPoint {
+        .execute(Command::from(hex_project::TrackCommand::SetTempoPoint {
             beat: beat(5),
             tempo: tempo(60_000_000),
-        })
+        }))
         .unwrap();
     add_note(&mut fixture, beat(0), beat(1), 48); // hidden before source and loop
     add_note(&mut fixture, beat(1), beat(1), 52); // repeat only; off meets next onset
@@ -364,10 +366,10 @@ fn ongoing_instrument_spans_and_render_match_finite_compiler_with_loop_release_t
     );
     fixture
         .editor
-        .execute(Command::SetTempoPoint {
+        .execute(Command::from(hex_project::TrackCommand::SetTempoPoint {
             beat: beat(5),
             tempo: tempo(60_000_000),
-        })
+        }))
         .unwrap();
     add_note(&mut fixture, beat(2), beat(1), 48); // intro only
     add_note(&mut fixture, beat(3), beat(2), 55); // gate clipped at seam
@@ -525,10 +527,10 @@ fn additive_instrument_mixing_matches_finite_track_with_coefficients_and_master_
     );
     fixture
         .editor
-        .execute(Command::SetTempoPoint {
+        .execute(Command::from(hex_project::TrackCommand::SetTempoPoint {
             beat: beat(2),
             tempo: tempo(90_000_000),
-        })
+        }))
         .unwrap();
     for (start, duration, pitch) in [
         (beat(0), beat(2), 48),
@@ -539,21 +541,23 @@ fn additive_instrument_mixing_matches_finite_track_with_coefficients_and_master_
     }
     fixture
         .editor
-        .execute(Command::Gain {
+        .execute(Command::from(hex_project::TrackCommand::Gain {
             track: fixture.track,
             gain: 0.758_499_15,
-        })
+        }))
         .unwrap();
     fixture
         .editor
-        .execute(Command::Balance {
+        .execute(Command::from(hex_project::TrackCommand::Balance {
             track: fixture.track,
             balance: -0.17,
-        })
+        }))
         .unwrap();
     fixture
         .editor
-        .execute(Command::MasterGain { gain: 0.62 })
+        .execute(Command::from(hex_project::TrackCommand::MasterGain {
+            gain: 0.62,
+        }))
         .unwrap();
 
     let project = fixture.editor.project();
@@ -849,10 +853,10 @@ fn ongoing_instrument_keeps_distinct_onsets_that_share_a_rounded_frame() {
     );
     quantized_fixture
         .editor
-        .execute(Command::SetTempoPoint {
+        .execute(Command::from(hex_project::TrackCommand::SetTempoPoint {
             beat: BeatTime::ZERO,
             tempo: tempo(937_500_000),
-        })
+        }))
         .unwrap();
     let first_raw = 1_u64 << 22;
     add_note(
@@ -925,10 +929,10 @@ fn ongoing_instrument_keeps_distinct_onsets_that_share_a_rounded_frame() {
     );
     faster
         .editor
-        .execute(Command::SetTempoPoint {
+        .execute(Command::from(hex_project::TrackCommand::SetTempoPoint {
             beat: BeatTime::ZERO,
             tempo: tempo(1_000_000_000),
-        })
+        }))
         .unwrap();
     let faster_project = faster.editor.project();
     let faster_timing = PreparedTempoMap::prepare(
@@ -1152,10 +1156,10 @@ fn quantized_distinct_onsets_survive_and_each_buffer_keeps_off_before_on() {
     );
     fixture
         .editor
-        .execute(Command::SetTempoPoint {
+        .execute(Command::from(hex_project::TrackCommand::SetTempoPoint {
             beat: BeatTime::ZERO,
             tempo: tempo(937_500_000),
-        })
+        }))
         .unwrap();
     let first = 1_u64 << 22;
     add_note(&mut fixture, BeatTime::from_raw(first), beat(1), 60);
@@ -1212,44 +1216,46 @@ fn ongoing_template_ignores_arrangement_duration_but_one_shot_stops_at_source_en
 fn session_owned_source_prepares_without_arrangement_placement() {
     let mut editor = Editor::new(Project::new(48_000).unwrap(), 16).unwrap();
     let track = match editor
-        .execute(Command::AddMidiTrack {
+        .execute(Command::from(hex_project::MidiCommand::AddMidiTrack {
             name: "keys".into(),
-        })
+        }))
         .unwrap()
     {
         Created::Track(id) => id,
         _ => panic!("track"),
     };
     let scene = match editor
-        .execute(Command::AddScene {
+        .execute(Command::from(hex_project::ClipCommand::AddScene {
             name: "scene".into(),
-        })
+        }))
         .unwrap()
     {
         Created::Scene(id) => id,
         _ => panic!("scene"),
     };
     let clip = match editor
-        .execute(Command::CreateSessionMidiClip {
-            track,
-            scene,
-            name: "session keys".into(),
-            source_length: beat(4),
-        })
+        .execute(Command::from(
+            hex_project::ClipCommand::CreateSessionMidiClip {
+                track,
+                scene,
+                name: "session keys".into(),
+                source_length: beat(4),
+            },
+        ))
         .unwrap()
     {
         Created::SessionClip(id) => id,
         _ => panic!("session clip"),
     };
     editor
-        .execute(Command::AddMidiNote {
+        .execute(Command::from(hex_project::MidiCommand::AddMidiNote {
             clip,
             start: beat(1),
             duration: beat(1),
             pitch: 64,
             channel: 0,
             velocity: 100,
-        })
+        }))
         .unwrap();
     let project = editor.project();
     assert!(project.midi_clip(clip).is_none());
@@ -1604,10 +1610,10 @@ fn origin_filters_chased_tails_and_orphan_offs_before_global_tempo_conversion_an
             (BeatTime::from_ratio(9, 4).unwrap(), 150_000_000),
         ] {
             f.editor
-                .execute(Command::SetTempoPoint {
+                .execute(Command::from(hex_project::TrackCommand::SetTempoPoint {
                     beat: at,
                     tempo: tempo(micro_bpm),
-                })
+                }))
                 .unwrap();
         }
     }

@@ -10,25 +10,25 @@ fn beat(quarters: u64) -> BeatTime {
 fn fixture(looping: bool) -> (Project, ClipId, TrackId) {
     let mut project = Project::new(48_000).unwrap();
     let Created::Track(track) = project
-        .apply(Command::AddTrack {
+        .apply(Command::from(crate::TrackCommand::AddTrack {
             name: "source".into(),
-        })
+        }))
         .unwrap()
     else {
         panic!("track")
     };
     let Created::Clip(clip) = project
-        .apply(Command::PlaceMidiClip {
+        .apply(Command::from(crate::MidiCommand::PlaceMidiClip {
             track,
             start: beat(4),
             length: beat(4),
-        })
+        }))
         .unwrap()
     else {
         panic!("clip")
     };
     project
-        .apply(Command::SetMidiClipSource {
+        .apply(Command::from(crate::MidiCommand::SetMidiClipSource {
             clip,
             source_length: beat(8),
             source_start: beat(1),
@@ -36,18 +36,18 @@ fn fixture(looping: bool) -> (Project, ClipId, TrackId) {
             loop_end: beat(6),
             looping,
             length: beat(4),
-        })
+        }))
         .unwrap();
     for (start, pitch) in [(2, 60), (6, 64)] {
         project
-            .apply(Command::AddMidiNote {
+            .apply(Command::from(crate::MidiCommand::AddMidiNote {
                 clip,
                 start: beat(start),
                 duration: beat(1),
                 pitch,
                 channel: 2,
                 velocity: 73,
-            })
+            }))
             .unwrap();
     }
     let points = vec![
@@ -60,10 +60,10 @@ fn fixture(looping: bool) -> (Project, ClipId, TrackId) {
         MidiClipVolumePoint::linear(beat(8), MidiClipGain::new(0.75).unwrap()),
     ];
     project
-        .apply(Command::ReplaceMidiClipVolume {
+        .apply(Command::from(crate::MidiCommand::ReplaceMidiClipVolume {
             clip,
             volume: MidiClipVolume::new(points, beat(8)).unwrap(),
-        })
+        }))
         .unwrap();
     // Nonrepeating LoopEnd retains the authored note at6 beyond its audible end.
     if !looping {
@@ -76,9 +76,9 @@ fn fixture(looping: bool) -> (Project, ClipId, TrackId) {
         Arc::make_mut(&mut target.source).one_shot_boundary = MidiOneShotBoundary::LoopEnd;
     }
     let Created::Track(other) = project
-        .apply(Command::AddTrack {
+        .apply(Command::from(crate::TrackCommand::AddTrack {
             name: "shared copy".into(),
-        })
+        }))
         .unwrap()
     else {
         panic!("track")
@@ -102,11 +102,11 @@ fn both_edges_expand_and_compress_all_retained_source_coordinates() {
                 .unwrap();
             let mut editor = Editor::new(project, 8).unwrap();
             editor
-                .execute(Command::StretchMidiClipEdge {
+                .execute(Command::from(crate::MidiCommand::StretchMidiClipEdge {
                     clip,
                     edge,
                     beat: beat(destination),
-                })
+                }))
                 .unwrap();
             let after = editor.project().midi_clip(clip).unwrap();
             assert_eq!(after.start(), preview.start());
@@ -168,11 +168,11 @@ fn both_edges_expand_and_compress_all_retained_source_coordinates() {
 fn stretching_detaches_only_edited_copy_and_one_history_step_round_trips_complete_state() {
     let (mut project, clip, other) = fixture(true);
     let Created::Clip(copy) = project
-        .apply(Command::CopyMidiClipTo {
+        .apply(Command::from(crate::MidiCommand::CopyMidiClipTo {
             clip,
             track: other,
             start: BeatTime::ZERO,
-        })
+        }))
         .unwrap()
     else {
         panic!("copy")
@@ -185,11 +185,11 @@ fn stretching_detaches_only_edited_copy_and_one_history_step_round_trips_complet
     let before = project.clone();
     let mut editor = Editor::new(project, 8).unwrap();
     editor
-        .execute(Command::StretchMidiClipEdge {
+        .execute(Command::from(crate::MidiCommand::StretchMidiClipEdge {
             clip,
             edge: TrimEdge::Left,
             beat: beat(0),
-        })
+        }))
         .unwrap();
     let after = editor.project().clone();
     assert_eq!(after.midi_clip(copy), before.midi_clip(copy));
@@ -222,25 +222,25 @@ fn stretching_detaches_only_edited_copy_and_one_history_step_round_trips_complet
 fn endpoint_rounding_preserves_ids_and_derives_duration_from_both_scaled_ends() {
     let (mut project, clip, _) = fixture(false);
     let Created::Note(note) = project
-        .apply(Command::AddMidiNote {
+        .apply(Command::from(crate::MidiCommand::AddMidiNote {
             clip,
             start: BeatTime::from_raw(3),
             duration: BeatTime::from_raw(3),
             pitch: 90,
             channel: 4,
             velocity: 101,
-        })
+        }))
         .unwrap()
     else {
         panic!("note")
     };
     let mut editor = Editor::new(project, 8).unwrap();
     editor
-        .execute(Command::StretchMidiClipEdge {
+        .execute(Command::from(crate::MidiCommand::StretchMidiClipEdge {
             clip,
             edge: TrimEdge::Right,
             beat: beat(10),
-        })
+        }))
         .unwrap();
     let note = editor
         .project()
@@ -275,11 +275,11 @@ fn collapsed_unsampled_notes_and_curve_boundaries_refuse_atomically_with_redo_in
     let (project, clip, _) = fixture(true);
     let mut editor = Editor::new(project, 8).unwrap();
     editor
-        .execute(Command::StretchMidiClipEdge {
+        .execute(Command::from(crate::MidiCommand::StretchMidiClipEdge {
             clip,
             edge: TrimEdge::Right,
             beat: beat(12),
-        })
+        }))
         .unwrap();
     assert!(editor.undo());
     let endpoint = BeatTime::from_raw(beat(4).raw() + 1);
@@ -296,11 +296,11 @@ fn collapsed_unsampled_notes_and_curve_boundaries_refuse_atomically_with_redo_in
     );
     assert_refused(
         &mut editor,
-        Command::StretchMidiClipEdge {
+        Command::from(crate::MidiCommand::StretchMidiClipEdge {
             clip,
             edge: TrimEdge::Right,
             beat: endpoint,
-        },
+        }),
         "collapses a note",
     );
     assert!(
@@ -318,16 +318,19 @@ fn collapsed_unsampled_notes_and_curve_boundaries_refuse_atomically_with_redo_in
     )
     .unwrap();
     project
-        .apply(Command::ReplaceMidiClipVolume { clip, volume })
+        .apply(Command::from(crate::MidiCommand::ReplaceMidiClipVolume {
+            clip,
+            volume,
+        }))
         .unwrap();
     let mut editor = Editor::new(project, 8).unwrap();
     assert_refused(
         &mut editor,
-        Command::StretchMidiClipEdge {
+        Command::from(crate::MidiCommand::StretchMidiClipEdge {
             clip,
             edge: TrimEdge::Right,
             beat: beat(6),
-        },
+        }),
         "collapses volume boundaries",
     );
 }
@@ -361,7 +364,7 @@ fn crossing_edges_source_overflow_and_collapsed_loops_refuse_without_history_or_
         .unwrap();
     assert!(candidate.scale(BeatTime::from_raw(u64::MAX)).is_err());
     project
-        .apply(Command::SetMidiClipSource {
+        .apply(Command::from(crate::MidiCommand::SetMidiClipSource {
             clip,
             source_length: BeatTime::from_raw(u64::MAX),
             source_start: beat(1),
@@ -369,21 +372,21 @@ fn crossing_edges_source_overflow_and_collapsed_loops_refuse_without_history_or_
             loop_end: beat(6),
             looping: true,
             length: beat(4),
-        })
+        }))
         .unwrap();
     let mut editor = Editor::new(project, 8).unwrap();
     assert_refused(
         &mut editor,
-        Command::StretchMidiClipEdge {
+        Command::from(crate::MidiCommand::StretchMidiClipEdge {
             clip,
             edge: TrimEdge::Right,
             beat: beat(12),
-        },
+        }),
         "source overflow",
     );
     let (mut project, clip, _) = fixture(true);
     project
-        .apply(Command::SetMidiClipSource {
+        .apply(Command::from(crate::MidiCommand::SetMidiClipSource {
             clip,
             source_length: beat(8),
             source_start: BeatTime::ZERO,
@@ -391,16 +394,16 @@ fn crossing_edges_source_overflow_and_collapsed_loops_refuse_without_history_or_
             loop_end: BeatTime::from_raw(2),
             looping: true,
             length: beat(4),
-        })
+        }))
         .unwrap();
     let mut editor = Editor::new(project, 8).unwrap();
     assert_refused(
         &mut editor,
-        Command::StretchMidiClipEdge {
+        Command::from(crate::MidiCommand::StretchMidiClipEdge {
             clip,
             edge: TrimEdge::Right,
             beat: beat(5),
-        },
+        }),
         "loop must be inside",
     );
 }
@@ -412,11 +415,11 @@ fn unchanged_edge_keeps_source_and_curve_identity_without_a_history_entry() {
     let mut editor = Editor::new(project, 8).unwrap();
     for (edge, endpoint) in [(TrimEdge::Left, 4), (TrimEdge::Right, 8)] {
         editor
-            .execute(Command::StretchMidiClipEdge {
+            .execute(Command::from(crate::MidiCommand::StretchMidiClipEdge {
                 clip,
                 edge,
                 beat: beat(endpoint),
-            })
+            }))
             .unwrap();
         let after = editor.project().midi_clip(clip).unwrap();
         assert_eq!(before.source_identity(), after.source_identity());
@@ -453,19 +456,19 @@ fn compression_preserves_independent_channels_but_refuses_a_same_channel_collisi
         channel,
         value: 42 + i16::from(channel),
     };
-    let compress = Command::StretchMidiClipEdge {
+    let compress = Command::from(crate::MidiCommand::StretchMidiClipEdge {
         clip,
         edge: TrimEdge::Right,
         beat: beat(5),
-    };
+    });
     for channels in [[1, 8], [8, 1]] {
         let points = vec![point(0, channels[0]), point(1, channels[1])];
         editor
-            .execute(Command::SetMidiExpressionLane {
+            .execute(Command::from(crate::MidiCommand::SetMidiExpressionLane {
                 clip,
                 kind,
                 points: points.clone(),
-            })
+            }))
             .unwrap();
         editor.execute(compress.clone()).unwrap();
         let lane = editor
@@ -488,11 +491,11 @@ fn compression_preserves_independent_channels_but_refuses_a_same_channel_collisi
         );
     }
     editor
-        .execute(Command::SetMidiExpressionLane {
+        .execute(Command::from(crate::MidiCommand::SetMidiExpressionLane {
             clip,
             kind,
             points: vec![point(0, 8), point(1, 1), point(2, 8)],
-        })
+        }))
         .unwrap();
     assert_refused(&mut editor, compress, "collapses expression lane points");
 }

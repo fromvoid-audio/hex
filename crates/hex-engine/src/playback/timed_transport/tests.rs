@@ -6,12 +6,12 @@ use std::{collections::BTreeMap, sync::Arc};
 fn fixture(prepared: bool) -> (Playback, Vec<Frame>) {
     let mut editor = Editor::new(Project::new(48_000).unwrap(), 8).unwrap();
     let Created::Imported { asset, .. } = editor
-        .execute(Command::ImportAudioTrack {
+        .execute(Command::from(hex_project::ClipCommand::ImportAudioTrack {
             name: "source".into(),
             path: "source.wav".into(),
             sample_rate: 48_000,
             frames: 4_096,
-        })
+        }))
         .unwrap()
     else {
         panic!("import")
@@ -205,26 +205,26 @@ fn timed_node_observation_preserves_offsets_and_pcm_across_partitions() {
     use crate::NodeSignalPhase;
     let mut editor = Editor::new(Project::new(48_000).unwrap(), 8).unwrap();
     let Created::Imported { asset, .. } = editor
-        .execute(Command::ImportAudioTrack {
+        .execute(Command::from(hex_project::ClipCommand::ImportAudioTrack {
             name: "source".into(),
             path: "source.wav".into(),
             sample_rate: 48_000,
             frames: 4096,
-        })
+        }))
         .unwrap()
     else {
         panic!("import")
     };
     let track = editor.project().tracks()[0].id();
     editor
-        .execute(Command::InsertDevice {
+        .execute(Command::from(hex_project::DeviceCommand::InsertDevice {
             track,
             before: None,
             state: crate::default_native_device_state(
                 hex_lattice_contract::DeviceTypeId::from_static("hex.utility"),
             )
             .unwrap(),
-        })
+        }))
         .unwrap();
     let samples: Vec<_> = (0..4096).map(|frame| [frame as f32 / 8192.0; 2]).collect();
     let media = BTreeMap::from([(asset, Audio::new(48_000, samples.clone()).unwrap())]);

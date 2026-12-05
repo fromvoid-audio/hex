@@ -199,10 +199,10 @@ impl EditorView {
                     .on_click(cx.listener(move |view, _, _, cx| {
                         super::device_panel::enqueue_return_edit(
                             view,
-                            Command::ReturnMute {
+                            Command::from(hex_project::TrackCommand::ReturnMute {
                                 return_track: id,
                                 muted: !muted,
-                            },
+                            }),
                             cx,
                         );
                         cx.notify();
@@ -217,7 +217,7 @@ impl EditorView {
                     .on_click(cx.listener(move |view, _, _, cx| {
                         super::device_panel::enqueue_return_edit(
                             view,
-                            Command::RemoveReturnTrack(id),
+                            Command::from(hex_project::TrackCommand::RemoveReturnTrack(id)),
                             cx,
                         );
                         cx.notify();
@@ -443,7 +443,9 @@ mod tests {
         let (project, _, _, _) = audio_project();
         let mut model = hex_project::Editor::new(project, 8).unwrap();
         model
-            .execute(Command::AddReturnTrack { name: "bus".into() })
+            .execute(Command::from(hex_project::TrackCommand::AddReturnTrack {
+                name: "bus".into(),
+            }))
             .unwrap();
         let id = model.project().return_tracks()[0].id();
         let (handle, editor) = editor_window(cx, model.project().clone(), Default::default());

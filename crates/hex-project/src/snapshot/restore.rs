@@ -334,7 +334,7 @@ impl Project {
                 name: return_track.name,
                 gain: return_track.gain,
                 muted: return_track.muted,
-                devices,
+                devices: devices.into(),
             });
         }
 
@@ -374,8 +374,8 @@ impl Project {
         project.next_id = snapshot.next_id;
         project.assets = assets.into();
         project.tracks = tracks;
-        project.returns = returns;
-        project.main_devices = main_devices;
+        project.returns = returns.into();
+        project.main_devices = main_devices.into();
         project.session = session.into();
         project.loop_region = snapshot.loop_region;
         project.master_gain = snapshot.master_gain;

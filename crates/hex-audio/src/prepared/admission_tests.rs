@@ -320,44 +320,49 @@ fn derived_pcm_render_replace_and_retire_never_allocate_or_drop_on_callback() {
         use hex_project::{Command, Created, Editor, Project};
         let mut editor = Editor::new(Project::new(48_000).unwrap(), 8).unwrap();
         let Created::Imported { clip, asset, track } = editor
-            .execute(Command::ImportAudioTrack {
+            .execute(Command::from(hex_project::ClipCommand::ImportAudioTrack {
                 name: "audio".into(),
                 path: "derived.wav".into(),
                 sample_rate: 48_000,
                 frames: 2_048,
-            })
+            }))
             .unwrap()
         else {
             panic!("import")
         };
         editor
-            .execute(Command::SetAudioClipPitch { clip, cents })
+            .execute(Command::from(hex_project::ClipCommand::SetAudioClipPitch {
+                clip,
+                cents,
+            }))
             .unwrap();
         let Created::Track(target) = editor
-            .execute(Command::AddTrack {
+            .execute(Command::from(hex_project::TrackCommand::AddTrack {
                 name: "routed".into(),
-            })
+            }))
             .unwrap()
         else {
             panic!("track")
         };
         editor
-            .execute(Command::SetAudioFeed {
+            .execute(Command::from(hex_project::RoutingCommand::SetAudioFeed {
                 source: hex_project::RoutingOwner::Track(track),
                 destination: target,
                 gain: 0.5,
-            })
+            }))
             .unwrap();
         editor
-            .execute(Command::ReplaceTrackGainEnvelope {
-                track,
-                points: vec![hex_project::GainPoint {
-                    incoming_gain: None,
-                    beat: hex_project::BeatTime::ZERO,
-                    gain: 0.5,
-                    outgoing: hex_project::GainInterpolation::Step,
-                }],
-            })
+            .execute(Command::from(
+                hex_project::AutomationCommand::ReplaceTrackGainEnvelope {
+                    track,
+                    points: vec![hex_project::GainPoint {
+                        incoming_gain: None,
+                        beat: hex_project::BeatTime::ZERO,
+                        gain: 0.5,
+                        outgoing: hex_project::GainInterpolation::Step,
+                    }],
+                },
+            ))
             .unwrap();
         let audio = hex_engine::Audio::new(
             48_000,

@@ -49,9 +49,11 @@ fn resident_vst3_removal_and_stopped_history_wait_for_callback_receipts() {
     h.run(Request::Import(files.wav(48_000, 8_192)));
     (applied, _) = h.applied(applied);
     let Created::Track(track) = h
-        .run(Request::Edit(Command::AddMidiTrack {
-            name: "held instrument".into(),
-        }))
+        .run(Request::Edit(Command::from(
+            hex_project::MidiCommand::AddMidiTrack {
+                name: "held instrument".into(),
+            },
+        )))
         .created
         .unwrap()
     else {
@@ -60,25 +62,29 @@ fn resident_vst3_removal_and_stopped_history_wait_for_callback_receipts() {
     (applied, _) = h.applied(applied);
     let length = BeatTime::from_quarters(8).unwrap();
     let Created::Clip(clip) = h
-        .run(Request::Edit(Command::PlaceMidiClip {
-            track,
-            start: BeatTime::ZERO,
-            length,
-        }))
+        .run(Request::Edit(Command::from(
+            hex_project::MidiCommand::PlaceMidiClip {
+                track,
+                start: BeatTime::ZERO,
+                length,
+            },
+        )))
         .created
         .unwrap()
     else {
         panic!("instrument clip");
     };
     (applied, _) = h.applied(applied);
-    let authored = h.run(Request::Edit(Command::AddMidiNote {
-        clip,
-        start: BeatTime::ZERO,
-        duration: length,
-        pitch: 60,
-        channel: 0,
-        velocity: 63,
-    }));
+    let authored = h.run(Request::Edit(Command::from(
+        hex_project::MidiCommand::AddMidiNote {
+            clip,
+            start: BeatTime::ZERO,
+            duration: length,
+            pitch: 60,
+            channel: 0,
+            velocity: 63,
+        },
+    )));
     (applied, _) = h.applied(applied);
     let mut insertion = request(&authored.state, PluginEffectDestination::Instrument(track));
     insertion.selection = selected;
@@ -152,7 +158,9 @@ fn resident_vst3_removal_and_stopped_history_wait_for_callback_receipts() {
     };
     let start = |h: &mut ResidentHarness| {
         h.service
-            .submit(Request::Edit(Command::RemoveInstrument { track }))
+            .submit(Request::Edit(Command::from(
+                hex_project::DeviceCommand::RemoveInstrument { track },
+            )))
             .unwrap();
         loop {
             let event = event(h);

@@ -33,11 +33,11 @@ pub(super) fn command(
     // Recheck after the existing gesture barrier. An intervening accepted edit
     // invalidates the original owner instead of replaying on another revision.
     preflight(session, generation, revision, owner, expected)?;
-    Ok(Command::CompareDevice {
+    Ok(Command::from(hex_project::DeviceCommand::CompareDevice {
         device: owner.device,
         expected,
         action,
-    })
+    }))
 }
 
 #[cfg(test)]

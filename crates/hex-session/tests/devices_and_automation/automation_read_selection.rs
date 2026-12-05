@@ -37,21 +37,21 @@ fn stamped(event: &Event, edit: Edit) -> Request {
 fn effect(service: &Service, kind: &'static str) -> (DeviceId, Event) {
     let event = send(
         service,
-        Request::Edit(Command::AddTrack {
+        Request::Edit(Command::from(hex_project::TrackCommand::AddTrack {
             name: "read selection".into(),
-        }),
+        })),
     );
     let Created::Track(track) = event.created.unwrap() else {
         panic!("track")
     };
     let event = send(
         service,
-        Request::Edit(Command::InsertDevice {
+        Request::Edit(Command::from(hex_project::DeviceCommand::InsertDevice {
             track,
             before: None,
             state: hex_engine::default_native_device_state(DeviceTypeId::from_static(kind))
                 .unwrap(),
-        }),
+        })),
     );
     let Created::Device(device) = event.created.unwrap() else {
         panic!("device")
@@ -175,16 +175,18 @@ fn stamped_base_edits_keep_nonautomatable_effects_and_retained_instruments_edita
     );
     let event = send(
         &service,
-        Request::Edit(Command::InsertTrackWithDevice {
-            name: "instrument".into(),
-            before_track: None,
-            slot: hex_project::TrackDeviceSlot::Instrument,
-            state: hex_engine::default_native_device_state_for_class(
-                hex_engine::NativeDeviceClass::Instrument,
-                DeviceTypeId::from_static("hex.instrument.operator"),
-            )
-            .unwrap(),
-        }),
+        Request::Edit(Command::from(
+            hex_project::TrackCommand::InsertTrackWithDevice {
+                name: "instrument".into(),
+                before_track: None,
+                slot: hex_project::TrackDeviceSlot::Instrument,
+                state: hex_engine::default_native_device_state_for_class(
+                    hex_engine::NativeDeviceClass::Instrument,
+                    DeviceTypeId::from_static("hex.instrument.operator"),
+                )
+                .unwrap(),
+            },
+        )),
     );
     let device = event
         .state

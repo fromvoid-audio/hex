@@ -51,9 +51,9 @@ fn session() -> Session {
 fn track(s: &mut Session) -> TrackId {
     match s
         .editor
-        .execute(Command::AddTrack {
+        .execute(Command::from(hex_project::TrackCommand::AddTrack {
             name: "target".into(),
-        })
+        }))
         .unwrap()
     {
         Created::Track(id) => id,
@@ -372,15 +372,19 @@ fn single_file_equivalent_to_existing_methods_for_both_destinations() {
             .filter(|color| *color != hex_project::ElementColor::Cyan)
         {
             let Created::Track(track) = fixture
-                .execute(hex_project::Command::AddTrack {
-                    name: "authored color fixture".into(),
-                })
+                .execute(hex_project::Command::from(
+                    hex_project::TrackCommand::AddTrack {
+                        name: "authored color fixture".into(),
+                    },
+                ))
                 .unwrap()
             else {
                 panic!("expected track")
             };
             fixture
-                .execute(hex_project::Command::SetTrackColor { track, color })
+                .execute(hex_project::Command::from(
+                    hex_project::TrackCommand::SetTrackColor { track, color },
+                ))
                 .unwrap();
         }
         let baseline = fixture.project().clone();
@@ -551,11 +555,11 @@ fn actual_unregistered_device_compile_failure_commits_no_batch() {
     )
     .unwrap();
     s.editor
-        .execute(Command::InsertDevice {
+        .execute(Command::from(hex_project::DeviceCommand::InsertDevice {
             track: id,
             before: None,
             state,
-        })
+        }))
         .unwrap();
     let before = s.project().clone();
     assert!(matches!(
@@ -730,8 +734,11 @@ fn final_admission_refusal_preserves_exact_current_waveform_owners() {
         // Raw clips use their asset summary rather than a derived clip view.
         // Seed a real processed view so refusal must preserve an existing owner.
         let clip = s.project().tracks()[0].clips()[0].id();
-        s.command_prepared_revision(Command::SetAudioClipPitch { clip, cents: 100 }, None)
-            .unwrap();
+        s.command_prepared_revision(
+            Command::from(hex_project::ClipCommand::SetAudioClipPitch { clip, cents: 100 }),
+            None,
+        )
+        .unwrap();
         let before = s.project().clone();
         let waveforms = s.audio_clip_waveforms().unwrap();
         assert_eq!(waveforms.len(), 1);

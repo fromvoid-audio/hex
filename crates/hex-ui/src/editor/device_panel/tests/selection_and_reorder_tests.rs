@@ -219,11 +219,13 @@ fn main_and_return_device_chains_support_multi_selection(cx: &mut TestAppContext
     let (service, state, track, return_id, first_return, _) = actor_return_utility_fixture();
     let utility = state.project.device(first_return).unwrap().state().clone();
     service
-        .submit(Request::Edit(Command::InsertReturnDevice {
-            return_track: return_id,
-            before: None,
-            state: utility.clone(),
-        }))
+        .submit(Request::Edit(Command::from(
+            hex_project::DeviceCommand::InsertReturnDevice {
+                return_track: return_id,
+                before: None,
+                state: utility.clone(),
+            },
+        )))
         .unwrap();
     let second_return_state = receive_service_event(&service).state;
     let second_return = second_return_state
@@ -236,10 +238,12 @@ fn main_and_return_device_chains_support_multi_selection(cx: &mut TestAppContext
         .id();
     for _ in 0..2 {
         service
-            .submit(Request::Edit(Command::InsertMainDevice {
-                before: None,
-                state: utility.clone(),
-            }))
+            .submit(Request::Edit(Command::from(
+                hex_project::DeviceCommand::InsertMainDevice {
+                    before: None,
+                    state: utility.clone(),
+                },
+            )))
             .unwrap();
         let state = receive_service_event(&service).state;
         if state.project.main_devices().len() == 2 {
@@ -464,9 +468,11 @@ fn device_copy_pastes_into_an_empty_track_chain(cx: &mut TestAppContext) {
     cx.update(crate::editor::bind_editor_keys);
     let (service, _state, source, device, _, _) = actor_utility_fixture();
     service
-        .submit(Request::Edit(Command::AddTrack {
-            name: "destination".into(),
-        }))
+        .submit(Request::Edit(Command::from(
+            hex_project::TrackCommand::AddTrack {
+                name: "destination".into(),
+            },
+        )))
         .unwrap();
     let state = receive_service_event(&service).state;
     let destination = state
@@ -884,7 +890,9 @@ fn device_drop_then_space_does_not_start_when_worker_refuses_stale_drop(cx: &mut
 fn fm4_browser_drop_admits_builtin_instrument_in_fixed_panel(cx: &mut TestAppContext) {
     let (service, _state, track, effect, _, _) = actor_utility_fixture();
     service
-        .submit(Request::Edit(Command::RemoveInstrument { track }))
+        .submit(Request::Edit(Command::from(
+            hex_project::DeviceCommand::RemoveInstrument { track },
+        )))
         .expect("clear default sine slot");
     let empty = receive_service_event(&service);
     assert!(
@@ -1012,11 +1020,13 @@ fn browser_instrument_dropped_on_instrument_card_replaces_in_place_and_retires_o
 ) {
     let (service, _state, track, effect, _, _) = actor_utility_fixture();
     service
-        .submit(Request::Edit(Command::PlaceMidiClip {
-            track,
-            start: hex_project::BeatTime::ONE,
-            length: hex_project::BeatTime::from_quarters(4).expect("clip length"),
-        }))
+        .submit(Request::Edit(Command::from(
+            hex_project::MidiCommand::PlaceMidiClip {
+                track,
+                start: hex_project::BeatTime::ONE,
+                length: hex_project::BeatTime::from_quarters(4).expect("clip length"),
+            },
+        )))
         .expect("place clip before replacement");
     let initial = receive_service_event(&service).state;
     let initial_revision = initial.revision;
@@ -1284,9 +1294,11 @@ fn eq8_panel_renders_on_regular_and_return_tracks_and_retires_on_owner_switch(
     let service = Service::new(48_000, 8, 8_000_000).expect("service");
     let _initial = receive_service_event(&service);
     service
-        .submit(Request::Edit(Command::AddTrack {
-            name: "eq8 source".into(),
-        }))
+        .submit(Request::Edit(Command::from(
+            hex_project::TrackCommand::AddTrack {
+                name: "eq8 source".into(),
+            },
+        )))
         .expect("add track");
     let track = match receive_service_event(&service)
         .created
@@ -1312,9 +1324,11 @@ fn eq8_panel_renders_on_regular_and_return_tracks_and_retires_on_owner_switch(
         .devices()[0]
         .id();
     service
-        .submit(Request::Edit(Command::AddReturnTrack {
-            name: "eq8 return".into(),
-        }))
+        .submit(Request::Edit(Command::from(
+            hex_project::TrackCommand::AddReturnTrack {
+                name: "eq8 return".into(),
+            },
+        )))
         .expect("add return");
     let return_track = match receive_service_event(&service)
         .created
@@ -1324,14 +1338,16 @@ fn eq8_panel_renders_on_regular_and_return_tracks_and_retires_on_owner_switch(
         _ => panic!("return result"),
     };
     service
-        .submit(Request::Edit(Command::InsertReturnDevice {
-            return_track,
-            before: None,
-            state: hex_engine::default_native_device_state(
-                hex_lattice_contract::DeviceTypeId::from_static("hex.eq8"),
-            )
-            .expect("EQ8 default state"),
-        }))
+        .submit(Request::Edit(Command::from(
+            hex_project::DeviceCommand::InsertReturnDevice {
+                return_track,
+                before: None,
+                state: hex_engine::default_native_device_state(
+                    hex_lattice_contract::DeviceTypeId::from_static("hex.eq8"),
+                )
+                .expect("EQ8 default state"),
+            },
+        )))
         .expect("insert return EQ8");
     let state = receive_service_event(&service).state;
     let return_device = state
@@ -1419,13 +1435,17 @@ fn operator_panel_exposes_shared_controls_across_operator_envelope_and_routing_p
     cx.update(hex_widgets::bind_numeric_control_keys);
     let (service, _state, track, _, _, _) = actor_utility_fixture();
     service
-        .submit(Request::Edit(Command::RemoveInstrument { track }))
+        .submit(Request::Edit(Command::from(
+            hex_project::DeviceCommand::RemoveInstrument { track },
+        )))
         .expect("remove default instrument");
     let _empty = receive_service_event(&service);
     service
-        .submit(Request::Edit(Command::AddTrack {
-            name: "preview owner".into(),
-        }))
+        .submit(Request::Edit(Command::from(
+            hex_project::TrackCommand::AddTrack {
+                name: "preview owner".into(),
+            },
+        )))
         .expect("add a second device-panel owner");
     let second_state = receive_service_event(&service);
     let second_track = match second_state.created.expect("created track") {
@@ -1928,7 +1948,9 @@ fn operator_envelope_graph_keyboard_edit_is_canonical_undoable_and_persistent(
     cx.update(hex_widgets::bind_numeric_control_keys);
     let (service, _state, track, _, _, _) = actor_utility_fixture();
     service
-        .submit(Request::Edit(Command::RemoveInstrument { track }))
+        .submit(Request::Edit(Command::from(
+            hex_project::DeviceCommand::RemoveInstrument { track },
+        )))
         .expect("remove default instrument");
     let _empty = receive_service_event(&service);
     service
@@ -2115,7 +2137,9 @@ fn operator_envelope_release_drag_cancels_and_commits_after_outside_release(
 ) {
     let (service, _state, track, _, _, _) = actor_utility_fixture();
     service
-        .submit(Request::Edit(Command::RemoveInstrument { track }))
+        .submit(Request::Edit(Command::from(
+            hex_project::DeviceCommand::RemoveInstrument { track },
+        )))
         .expect("remove default instrument");
     let _empty = receive_service_event(&service);
     service
@@ -2130,9 +2154,11 @@ fn operator_envelope_release_drag_cancels_and_commits_after_outside_release(
         .expect("add native Operator");
     let _operator_added = receive_service_event(&service);
     service
-        .submit(Request::Edit(Command::AddTrack {
-            name: "second device owner".into(),
-        }))
+        .submit(Request::Edit(Command::from(
+            hex_project::TrackCommand::AddTrack {
+                name: "second device owner".into(),
+            },
+        )))
         .expect("add second owner");
     let second_added = receive_service_event(&service);
     let second_track = match second_added.created.expect("created track") {
@@ -2383,7 +2409,9 @@ fn operator_shell_controls_preserve_edits_across_explicit_context_selection(
     let (service, _state, track, utility, utility_parameter, utility_enabled) =
         actor_utility_fixture();
     service
-        .submit(Request::Edit(Command::RemoveInstrument { track }))
+        .submit(Request::Edit(Command::from(
+            hex_project::DeviceCommand::RemoveInstrument { track },
+        )))
         .expect("remove default instrument");
     let _empty = receive_service_event(&service);
     service
@@ -2707,7 +2735,9 @@ fn operator_shell_fixed_rows_fit_without_shrinking_controls(cx: &mut TestAppCont
     cx.update(hex_widgets::bind_numeric_control_keys);
     let (service, _state, track, _, _, _) = actor_utility_fixture();
     service
-        .submit(Request::Edit(Command::RemoveInstrument { track }))
+        .submit(Request::Edit(Command::from(
+            hex_project::DeviceCommand::RemoveInstrument { track },
+        )))
         .expect("remove default instrument");
     let _empty = receive_service_event(&service);
     service

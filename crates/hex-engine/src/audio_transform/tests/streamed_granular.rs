@@ -5,22 +5,22 @@ fn long_warp_stretch_preview_checks_the_streamed_map_and_ratio() {
     const SOURCE: u64 = 20_000_000;
     let mut editor = Editor::new(Project::new(16_000).unwrap(), 8).unwrap();
     let Created::Imported { clip, .. } = editor
-        .execute(Command::ImportAudioTrack {
+        .execute(Command::from(hex_project::ClipCommand::ImportAudioTrack {
             name: "long".into(),
             path: "long.wav".into(),
             sample_rate: 16_000,
             frames: SOURCE,
-        })
+        }))
         .unwrap()
     else {
         panic!("fixture import");
     };
     editor
-        .execute(Command::SetClipFades {
+        .execute(Command::from(hex_project::ClipCommand::SetClipFades {
             clip,
             fade_in: 0,
             fade_out: 0,
-        })
+        }))
         .unwrap();
     let project = editor.project();
     let settings = default_audio_warp(
@@ -30,10 +30,10 @@ fn long_warp_stretch_preview_checks_the_streamed_map_and_ratio() {
     )
     .unwrap();
     editor
-        .execute(Command::SetAudioClipWarp {
+        .execute(Command::from(hex_project::ClipCommand::SetAudioClipWarp {
             clip,
             settings: Some(settings),
-        })
+        }))
         .unwrap();
     let project = editor.project();
     let tempo = project.tempo_map();
@@ -71,33 +71,37 @@ fn setup(mode: WarpMode, looping: bool, neutral_fade: bool) -> (Editor, hex_proj
     let (mut editor, clip, _) = fixture(looping);
     if neutral_fade {
         editor
-            .execute(Command::SetClipFades {
+            .execute(Command::from(hex_project::ClipCommand::SetClipFades {
                 clip,
                 fade_in: 0,
                 fade_out: 0,
-            })
+            }))
             .unwrap();
     }
     editor
-        .execute(Command::SetAudioClipSourceGain {
-            clip,
-            points: vec![
-                SourceGainPoint {
-                    frame: 0,
-                    gain_q16: 40_000,
-                },
-                SourceGainPoint {
-                    frame: 4_000,
-                    gain_q16: 60_000,
-                },
-            ],
-        })
+        .execute(Command::from(
+            hex_project::ClipCommand::SetAudioClipSourceGain {
+                clip,
+                points: vec![
+                    SourceGainPoint {
+                        frame: 0,
+                        gain_q16: 40_000,
+                    },
+                    SourceGainPoint {
+                        frame: 4_000,
+                        gain_q16: 60_000,
+                    },
+                ],
+            },
+        ))
         .unwrap();
     editor
-        .execute(Command::SetAudioClipMusical {
-            clip,
-            enabled: true,
-        })
+        .execute(Command::from(
+            hex_project::ClipCommand::SetAudioClipMusical {
+                clip,
+                enabled: true,
+            },
+        ))
         .unwrap();
     let settings = default_audio_warp(
         editor.project().clip(clip).unwrap(),
@@ -106,13 +110,16 @@ fn setup(mode: WarpMode, looping: bool, neutral_fade: bool) -> (Editor, hex_proj
     )
     .unwrap();
     editor
-        .execute(Command::SetAudioClipWarp {
+        .execute(Command::from(hex_project::ClipCommand::SetAudioClipWarp {
             clip,
             settings: Some(settings),
-        })
+        }))
         .unwrap();
     editor
-        .execute(Command::SetAudioClipPitch { clip, cents: 300 })
+        .execute(Command::from(hex_project::ClipCommand::SetAudioClipPitch {
+            clip,
+            cents: 300,
+        }))
         .unwrap();
     (editor, clip)
 }

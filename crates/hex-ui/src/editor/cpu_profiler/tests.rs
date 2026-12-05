@@ -122,17 +122,17 @@ fn profiler_ranks_tracks_and_devices_surfaces_degraded_vst3_and_navigates_on_cli
 ) {
     let mut doc = Editor::new(Project::new(48_000).expect("project"), 8).expect("editor");
     let Created::Track(track_one) = doc
-        .execute(Command::AddTrack {
+        .execute(Command::from(hex_project::TrackCommand::AddTrack {
             name: "synth".into(),
-        })
+        }))
         .expect("add synth track")
     else {
         panic!("expected Created::Track");
     };
     let Created::Track(track_two) = doc
-        .execute(Command::AddTrack {
+        .execute(Command::from(hex_project::TrackCommand::AddTrack {
             name: "drums".into(),
-        })
+        }))
         .expect("add drums track")
     else {
         panic!("expected Created::Track");
@@ -140,11 +140,11 @@ fn profiler_ranks_tracks_and_devices_surfaces_degraded_vst3_and_navigates_on_cli
     let state = hex_engine::default_native_device_state(DeviceTypeId::from_static("hex.utility"))
         .expect("utility state");
     let Created::Device(device) = doc
-        .execute(Command::InsertDevice {
+        .execute(Command::from(hex_project::DeviceCommand::InsertDevice {
             track: track_one,
             before: None,
             state,
-        })
+        }))
         .expect("insert utility")
     else {
         panic!("expected Created::Device");
@@ -280,19 +280,19 @@ fn profiler_modal_blocks_arrangement_click_through_and_preserves_reset_and_close
     let mut doc = Editor::new(Project::new(48_000).expect("project"), 8).expect("editor");
     for idx in 0..8 {
         let Created::Track(track) = doc
-            .execute(Command::AddTrack {
+            .execute(Command::from(hex_project::TrackCommand::AddTrack {
                 name: format!("track {idx}"),
-            })
+            }))
             .expect("add track")
         else {
             panic!("expected Created::Track");
         };
         let _ = doc
-            .execute(Command::PlaceMidiClip {
+            .execute(Command::from(hex_project::MidiCommand::PlaceMidiClip {
                 track,
                 start: BeatTime::ZERO,
                 length: BeatTime::from_quarters(8).expect("clip length"),
-            })
+            }))
             .expect("place midi clip");
     }
 

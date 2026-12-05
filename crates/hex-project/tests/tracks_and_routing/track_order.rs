@@ -6,27 +6,32 @@ use hex_project::{
 fn fixture() -> (Project, [TrackId; 3]) {
     let mut editor = Editor::new(Project::new(48_000).unwrap(), 32).unwrap();
     let Created::Imported { track: a, clip, .. } = editor
-        .execute(Command::ImportAudioTrack {
+        .execute(Command::from(hex_project::ClipCommand::ImportAudioTrack {
             name: "audio".into(),
             path: "original.wav".into(),
             sample_rate: 48_000,
             frames: 48_000,
-        })
+        }))
         .unwrap()
     else {
         panic!("audio")
     };
     editor
-        .execute(Command::SetAudioClipPitch { clip, cents: 137 })
+        .execute(Command::from(hex_project::ClipCommand::SetAudioClipPitch {
+            clip,
+            cents: 137,
+        }))
         .unwrap();
     let mut instrument_track = |name: &str| {
         let Created::Track(id) = editor
-            .execute(Command::InsertTrackWithDevice {
-                name: name.into(),
-                before_track: None,
-                slot: TrackDeviceSlot::Instrument,
-                state: hex_project::default_instrument_state().unwrap(),
-            })
+            .execute(Command::from(
+                hex_project::TrackCommand::InsertTrackWithDevice {
+                    name: name.into(),
+                    before_track: None,
+                    slot: TrackDeviceSlot::Instrument,
+                    state: hex_project::default_instrument_state().unwrap(),
+                },
+            ))
             .unwrap()
         else {
             panic!("instrument track")
@@ -36,105 +41,109 @@ fn fixture() -> (Project, [TrackId; 3]) {
     let b = instrument_track("instrument");
     let c = instrument_track("destination");
     let Created::Clip(midi) = editor
-        .execute(Command::PlaceMidiClip {
+        .execute(Command::from(hex_project::MidiCommand::PlaceMidiClip {
             track: b,
             start: BeatTime::from_quarters(4).unwrap(),
             length: BeatTime::ONE,
-        })
+        }))
         .unwrap()
     else {
         panic!("midi")
     };
     editor
-        .execute(Command::AddMidiNote {
+        .execute(Command::from(hex_project::MidiCommand::AddMidiNote {
             clip: midi,
             start: BeatTime::ZERO,
             duration: BeatTime::ONE,
             pitch: 64,
             channel: 0,
             velocity: 101,
-        })
+        }))
         .unwrap();
     editor
-        .execute(Command::ReplaceTrackGainEnvelope {
-            track: a,
-            points: vec![
-                GainPoint {
-                    beat: BeatTime::ZERO,
-                    gain: 0.25,
-                    incoming_gain: None,
-                    outgoing: GainInterpolation::Linear,
-                },
-                GainPoint {
-                    beat: BeatTime::ONE,
-                    gain: 0.75,
-                    incoming_gain: Some(0.5),
-                    outgoing: GainInterpolation::Step,
-                },
-            ],
-        })
+        .execute(Command::from(
+            hex_project::AutomationCommand::ReplaceTrackGainEnvelope {
+                track: a,
+                points: vec![
+                    GainPoint {
+                        beat: BeatTime::ZERO,
+                        gain: 0.25,
+                        incoming_gain: None,
+                        outgoing: GainInterpolation::Linear,
+                    },
+                    GainPoint {
+                        beat: BeatTime::ONE,
+                        gain: 0.75,
+                        incoming_gain: Some(0.5),
+                        outgoing: GainInterpolation::Step,
+                    },
+                ],
+            },
+        ))
         .unwrap();
     let Created::ReturnTrack(bus) = editor
-        .execute(Command::AddReturnTrack {
+        .execute(Command::from(hex_project::TrackCommand::AddReturnTrack {
             name: "return a".into(),
-        })
+        }))
         .unwrap()
     else {
         panic!("return")
     };
     editor
-        .execute(Command::AddReturnTrack {
+        .execute(Command::from(hex_project::TrackCommand::AddReturnTrack {
             name: "return b".into(),
-        })
+        }))
         .unwrap();
     editor
-        .execute(Command::SetAudioFeed {
+        .execute(Command::from(hex_project::RoutingCommand::SetAudioFeed {
             source: RoutingOwner::Track(a),
             destination: b,
             gain: 0.25,
-        })
+        }))
         .unwrap();
     editor
-        .execute(Command::SetReturnSend {
+        .execute(Command::from(hex_project::TrackCommand::SetReturnSend {
             track: b,
             return_track: bus,
             gain: 0.5,
-        })
+        }))
         .unwrap();
     editor
-        .execute(Command::SetAudioFeed {
+        .execute(Command::from(hex_project::RoutingCommand::SetAudioFeed {
             source: RoutingOwner::Return(bus),
             destination: c,
             gain: 0.75,
-        })
+        }))
         .unwrap();
     editor
-        .execute(Command::SetMidiSource {
+        .execute(Command::from(hex_project::RoutingCommand::SetMidiSource {
             destination: b,
             source: Some(a),
-        })
+        }))
         .unwrap();
     editor
-        .execute(Command::SetMidiSource {
+        .execute(Command::from(hex_project::RoutingCommand::SetMidiSource {
             destination: c,
             source: Some(b),
-        })
+        }))
         .unwrap();
     let Created::Scene(scene) = editor
-        .execute(Command::AddScene {
+        .execute(Command::from(hex_project::ClipCommand::AddScene {
             name: "scene".into(),
-        })
+        }))
         .unwrap()
     else {
         panic!("scene")
     };
     editor
-        .execute(Command::CreateSessionMidiClip {
-            track: b,
-            scene,
-            name: "session".into(),
-            source_length: BeatTime::ONE,
-        })
+        .execute(Command::from(
+            hex_project::ClipCommand::CreateSessionMidiClip {
+                track: b,
+                scene,
+                name: "session".into(),
+                source_length: BeatTime::ONE,
+            },
+        ))
         .unwrap();
     (editor.project().clone(), [a, b, c])
 }
@@ -153,10 +162,13 @@ fn moving_earlier_later_and_to_end_preserves_complete_id_owned_state_and_one_his
             .tracks
             .sort_by_key(|row| order.iter().position(|id| id.value() == row.id).unwrap());
         let (_, prepared) = editor
-            .execute_prepared(Command::MoveTrackBefore { track, before }, |candidate| {
-                assert_eq!(candidate.snapshot(), expected);
-                Ok::<_, Invalid>(candidate.snapshot())
-            })
+            .execute_prepared(
+                Command::from(hex_project::TrackCommand::MoveTrackBefore { track, before }),
+                |candidate| {
+                    assert_eq!(candidate.snapshot(), expected);
+                    Ok::<_, Invalid>(candidate.snapshot())
+                },
+            )
             .unwrap();
         assert_eq!(prepared, expected);
         assert_eq!(editor.project().snapshot(), expected);
@@ -189,26 +201,30 @@ fn moving_earlier_later_and_to_end_preserves_complete_id_owned_state_and_one_his
 fn self_adjacent_and_last_drops_keep_redo_and_do_not_add_history() {
     let (original, [a, b, c]) = fixture();
     let mut editor = Editor::new(original, 16).unwrap();
-    editor.execute(Command::MasterGain { gain: 0.5 }).unwrap();
+    editor
+        .execute(Command::from(hex_project::TrackCommand::MasterGain {
+            gain: 0.5,
+        }))
+        .unwrap();
     assert!(editor.undo());
     let before = editor.project().clone();
     for command in [
-        Command::MoveTrackBefore {
+        Command::from(hex_project::TrackCommand::MoveTrackBefore {
             track: a,
             before: Some(a),
-        },
-        Command::MoveTrackBefore {
+        }),
+        Command::from(hex_project::TrackCommand::MoveTrackBefore {
             track: a,
             before: Some(b),
-        },
-        Command::MoveTrackBefore {
+        }),
+        Command::from(hex_project::TrackCommand::MoveTrackBefore {
             track: b,
             before: Some(c),
-        },
-        Command::MoveTrackBefore {
+        }),
+        Command::from(hex_project::TrackCommand::MoveTrackBefore {
             track: c,
             before: None,
-        },
+        }),
     ] {
         editor.execute(command).unwrap();
         assert_eq!(editor.project(), &before);
@@ -224,9 +240,9 @@ fn stale_ids_and_failed_preparation_preserve_source_allocator_and_history() {
     let (original, [a, _, c]) = fixture();
     let mut editor = Editor::new(original, 16).unwrap();
     let Created::Track(stale) = editor
-        .execute(Command::AddTrack {
+        .execute(Command::from(hex_project::TrackCommand::AddTrack {
             name: "undone".into(),
-        })
+        }))
         .unwrap()
     else {
         panic!("track")
@@ -234,18 +250,18 @@ fn stale_ids_and_failed_preparation_preserve_source_allocator_and_history() {
     assert!(editor.undo());
     let before = editor.project().clone();
     for command in [
-        Command::MoveTrackBefore {
+        Command::from(hex_project::TrackCommand::MoveTrackBefore {
             track: stale,
             before: Some(a),
-        },
-        Command::MoveTrackBefore {
+        }),
+        Command::from(hex_project::TrackCommand::MoveTrackBefore {
             track: a,
             before: Some(stale),
-        },
-        Command::MoveTrackBefore {
+        }),
+        Command::from(hex_project::TrackCommand::MoveTrackBefore {
             track: stale,
             before: Some(stale),
-        },
+        }),
     ] {
         let mut prepared = false;
         assert!(
@@ -262,10 +278,10 @@ fn stale_ids_and_failed_preparation_preserve_source_allocator_and_history() {
         assert!(editor.can_redo());
     }
     let refusal = editor.execute_prepared(
-        Command::MoveTrackBefore {
+        Command::from(hex_project::TrackCommand::MoveTrackBefore {
             track: c,
             before: Some(a),
-        },
+        }),
         |candidate| {
             assert_eq!(candidate.tracks()[0].id(), c);
             Err::<(), _>(Invalid("prepared graph refused"))
@@ -284,9 +300,9 @@ fn selected_block_uses_canonical_member_order_and_preserves_complete_state_and_h
     let (original, [a, b, c]) = fixture();
     let mut setup = Editor::new(original, 16).unwrap();
     let Created::Track(d) = setup
-        .execute(Command::AddTrack {
+        .execute(Command::from(hex_project::TrackCommand::AddTrack {
             name: "fourth".into(),
-        })
+        }))
         .unwrap()
     else {
         panic!("track")
@@ -305,10 +321,10 @@ fn selected_block_uses_canonical_member_order_and_preserves_complete_state_and_h
             .sort_by_key(|row| order.iter().position(|id| id.value() == row.id).unwrap());
         editor
             .execute_prepared(
-                Command::MoveTracksBefore {
+                Command::from(hex_project::TrackCommand::MoveTracksBefore {
                     tracks: hex_project::TrackSelectionIds::new(&members).unwrap(),
                     before,
-                },
+                }),
                 |candidate| {
                     assert_eq!(candidate.snapshot(), expected);
                     Ok::<_, Invalid>(())
@@ -341,7 +357,11 @@ fn selected_block_uses_canonical_member_order_and_preserves_complete_state_and_h
 fn selected_targets_contiguous_boundaries_and_refused_preparation_preserve_redo() {
     let (original, [a, b, c]) = fixture();
     let mut editor = Editor::new(original.clone(), 16).unwrap();
-    editor.execute(Command::MasterGain { gain: 0.5 }).unwrap();
+    editor
+        .execute(Command::from(hex_project::TrackCommand::MasterGain {
+            gain: 0.5,
+        }))
+        .unwrap();
     assert!(editor.undo());
     for (members, before) in [
         (vec![a, c], Some(a)),
@@ -350,10 +370,10 @@ fn selected_targets_contiguous_boundaries_and_refused_preparation_preserve_redo(
         (vec![c, a, b], None),
     ] {
         editor
-            .execute(Command::MoveTracksBefore {
+            .execute(Command::from(hex_project::TrackCommand::MoveTracksBefore {
                 tracks: hex_project::TrackSelectionIds::new(&members).unwrap(),
                 before,
-            })
+            }))
             .unwrap();
         assert_eq!(editor.project(), &original);
         assert!(!editor.can_undo());
@@ -362,10 +382,10 @@ fn selected_targets_contiguous_boundaries_and_refused_preparation_preserve_redo(
     let mut prepared = false;
     let error = editor
         .execute_prepared(
-            Command::MoveTracksBefore {
+            Command::from(hex_project::TrackCommand::MoveTracksBefore {
                 tracks: hex_project::TrackSelectionIds::new(&[c, a]).unwrap(),
                 before: Some(b),
-            },
+            }),
             |candidate| {
                 prepared = true;
                 assert_eq!(
@@ -384,8 +404,14 @@ fn selected_targets_contiguous_boundaries_and_refused_preparation_preserve_redo(
     assert!(prepared);
     assert_eq!(editor.project(), &original);
     assert!(editor.can_redo());
-    editor.execute(Command::RemoveTrack(c)).unwrap();
-    editor.execute(Command::MasterGain { gain: 0.5 }).unwrap();
+    editor
+        .execute(Command::from(hex_project::TrackCommand::RemoveTrack(c)))
+        .unwrap();
+    editor
+        .execute(Command::from(hex_project::TrackCommand::MasterGain {
+            gain: 0.5,
+        }))
+        .unwrap();
     assert!(editor.undo());
     let stable = editor.project().clone();
     for (members, before) in [(vec![a, c], None), (vec![a, b], Some(c))] {
@@ -393,10 +419,10 @@ fn selected_targets_contiguous_boundaries_and_refused_preparation_preserve_redo(
         assert!(
             editor
                 .execute_prepared(
-                    Command::MoveTracksBefore {
+                    Command::from(hex_project::TrackCommand::MoveTracksBefore {
                         tracks: hex_project::TrackSelectionIds::new(&members).unwrap(),
                         before,
-                    },
+                    }),
                     |_| {
                         prepared = true;
                         Ok::<_, Invalid>(())
@@ -417,15 +443,17 @@ fn captured_track_membership_is_nonempty_unique_and_bounded_before_queueing() {
     let mut ids = Vec::new();
     for _ in 0..=hex_project::MAX_TRACKS {
         let Created::Track(id) = editor
-            .execute(Command::AddTrack {
+            .execute(Command::from(hex_project::TrackCommand::AddTrack {
                 name: "identity".into(),
-            })
+            }))
             .unwrap()
         else {
             panic!("track")
         };
         ids.push(id);
-        editor.execute(Command::RemoveTrack(id)).unwrap();
+        editor
+            .execute(Command::from(hex_project::TrackCommand::RemoveTrack(id)))
+            .unwrap();
     }
     assert!(hex_project::TrackSelectionIds::new(&[]).is_err());
     assert!(hex_project::TrackSelectionIds::new(&[ids[0], ids[0]]).is_err());

@@ -222,11 +222,13 @@ fn failed_or_stale_step_cannot_advance_and_focus_loss_releases_physical_input(
 fn clip_view_change_only_cancels_held_keys_when_step_mode_owns_them(cx: &mut TestAppContext) {
     let (mut visual, editor, _environment, first) = fixture(cx);
     editor.update(&mut visual, |v, _| {
-        assert!(v.enqueue(Request::Edit(Command::PlaceMidiClip {
-            track: v.selected_track.unwrap(),
-            start: BeatTime::from_quarters(8).unwrap(),
-            length: BeatTime::from_quarters(4).unwrap(),
-        })));
+        assert!(v.enqueue(Request::Edit(Command::from(
+            hex_project::MidiCommand::PlaceMidiClip {
+                track: v.selected_track.unwrap(),
+                start: BeatTime::from_quarters(8).unwrap(),
+                length: BeatTime::from_quarters(4).unwrap(),
+            }
+        ))));
     });
     pump(&editor, &mut visual);
     let second = editor.read_with(&visual, |v, _| {
@@ -323,14 +325,16 @@ fn stepping_into_a_long_chord_truncates_old_notes_without_right_tails_and_undo_r
     let (mut visual, editor, _environment, clip) = fixture(cx);
     for pitch in [60, 64] {
         editor.update(&mut visual, |v, _| {
-            assert!(v.enqueue(Request::Edit(Command::AddMidiNote {
-                clip,
-                start: BeatTime::ZERO,
-                duration: BeatTime::from_quarters(2).unwrap(),
-                pitch,
-                channel: 0,
-                velocity: 93,
-            })))
+            assert!(v.enqueue(Request::Edit(Command::from(
+                hex_project::MidiCommand::AddMidiNote {
+                    clip,
+                    start: BeatTime::ZERO,
+                    duration: BeatTime::from_quarters(2).unwrap(),
+                    pitch,
+                    channel: 0,
+                    velocity: 93,
+                }
+            ))))
         });
         pump(&editor, &mut visual);
     }

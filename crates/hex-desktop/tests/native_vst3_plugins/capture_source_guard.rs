@@ -119,10 +119,12 @@ fn pause_guard_case(after_install: bool, with_lane: bool, late: LateEdit) {
             hex_engine::eq::Node::new(hex_engine::eq::NodeId::new(800).unwrap(), 90.97308, 0.0, 0)
                 .unwrap();
         eq.add(node).unwrap();
-        let event = h.run(Request::Edit(Command::InsertMainDevice {
-            before: None,
-            state: eq.encode().unwrap(),
-        }));
+        let event = h.run(Request::Edit(Command::from(
+            hex_project::DeviceCommand::InsertMainDevice {
+                before: None,
+                state: eq.encode().unwrap(),
+            },
+        )));
         (applied, _) = h.applied(applied);
         event.state
     } else {
@@ -473,9 +475,11 @@ fn pause_guard_case(after_install: bool, with_lane: bool, late: LateEdit) {
         if late == LateEdit::PlayingAndAddTrack {
             let previous_revision = h.submitted.unwrap().0;
             h.service
-                .submit(Request::Edit(Command::AddTrack {
-                    name: "later".into(),
-                }))
+                .submit(Request::Edit(Command::from(
+                    hex_project::TrackCommand::AddTrack {
+                        name: "later".into(),
+                    },
+                )))
                 .unwrap();
             let until = Instant::now() + Duration::from_secs(3);
             let event = loop {

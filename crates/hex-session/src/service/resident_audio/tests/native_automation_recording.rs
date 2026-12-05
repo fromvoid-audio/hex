@@ -69,24 +69,30 @@ fn successive_native_takes_keep_the_arm_and_refusals_keep_the_recovery_file() {
         service.submit(request).unwrap();
         receive()
     };
-    let added = submit(Request::Edit(Command::InsertMainDevice {
-        before: None,
-        state: hex_engine::default_native_device_state(DeviceTypeId::from_static("hex.utility"))
+    let added = submit(Request::Edit(Command::from(
+        hex_project::DeviceCommand::InsertMainDevice {
+            before: None,
+            state: hex_engine::default_native_device_state(DeviceTypeId::from_static(
+                "hex.utility",
+            ))
             .unwrap(),
-    }));
+        },
+    )));
     let Some(Created::Device(device)) = added.created else {
         panic!("main effect: {:?}", added.error);
     };
     let target = DeviceAutomationTarget::HostOutputGain;
-    let authored = submit(Request::Edit(Command::ReplaceDeviceAutomationTarget {
-        device,
-        target,
-        points: vec![AutomationPoint {
-            beat: BeatTime::ZERO,
-            value: AutomationValue::new(0.5).unwrap(),
-            outgoing: AutomationInterpolation::Step,
-        }],
-    }));
+    let authored = submit(Request::Edit(Command::from(
+        hex_project::AutomationCommand::ReplaceDeviceAutomationTarget {
+            device,
+            target,
+            points: vec![AutomationPoint {
+                beat: BeatTime::ZERO,
+                value: AutomationValue::new(0.5).unwrap(),
+                outgoing: AutomationInterpolation::Step,
+            }],
+        },
+    )));
     assert!(authored.error.is_none(), "{:?}", authored.error);
     let revision = authored.state.revision;
     assert!(Request::QueryFailedPluginAutomation { request_id: 912 }.is_read_only_observation());
@@ -572,22 +578,28 @@ fn set_automation_record_tracks_enables_unarmed_native_device_take_commit() {
         receive()
     };
 
-    let added_armed = submit(Request::Edit(Command::AddTrack {
-        name: "armed".into(),
-    }));
+    let added_armed = submit(Request::Edit(Command::from(
+        hex_project::TrackCommand::AddTrack {
+            name: "armed".into(),
+        },
+    )));
     let armed_track = added_armed.state.project.tracks()[0].id();
-    let added_unarmed = submit(Request::Edit(Command::AddTrack {
-        name: "unarmed".into(),
-    }));
+    let added_unarmed = submit(Request::Edit(Command::from(
+        hex_project::TrackCommand::AddTrack {
+            name: "unarmed".into(),
+        },
+    )));
     let unarmed_track = added_unarmed.state.project.tracks()[1].id();
 
     let utility =
         hex_engine::default_native_device_state(DeviceTypeId::from_static("hex.utility")).unwrap();
-    let with_armed_dev = submit(Request::Edit(Command::InsertDevice {
-        track: armed_track,
-        before: None,
-        state: utility.clone(),
-    }));
+    let with_armed_dev = submit(Request::Edit(Command::from(
+        hex_project::DeviceCommand::InsertDevice {
+            track: armed_track,
+            before: None,
+            state: utility.clone(),
+        },
+    )));
     let armed_device = with_armed_dev
         .state
         .project
@@ -595,11 +607,13 @@ fn set_automation_record_tracks_enables_unarmed_native_device_take_commit() {
         .unwrap()
         .devices()[0]
         .id();
-    let with_unarmed_dev = submit(Request::Edit(Command::InsertDevice {
-        track: unarmed_track,
-        before: None,
-        state: utility,
-    }));
+    let with_unarmed_dev = submit(Request::Edit(Command::from(
+        hex_project::DeviceCommand::InsertDevice {
+            track: unarmed_track,
+            before: None,
+            state: utility,
+        },
+    )));
     let unarmed_device = with_unarmed_dev
         .state
         .project

@@ -35,9 +35,9 @@ impl Drop for Files {
 fn fixture() -> (Project, DraftTarget, DraftProvenance) {
     let mut editor = Editor::new(Project::new(48000).unwrap(), 8).unwrap();
     let Created::Track(track) = editor
-        .execute(Command::AddTrack {
+        .execute(Command::from(hex_project::TrackCommand::AddTrack {
             name: "original source".into(),
-        })
+        }))
         .unwrap()
     else {
         panic!("track")
@@ -677,9 +677,11 @@ fn recovery_reuses_source_preparation_without_saved_association_and_save_as_pres
         }
     };
     service
-        .submit(Request::Edit(Command::AddTrack {
-            name: "later journal".into(),
-        }))
+        .submit(Request::Edit(Command::from(
+            hex_project::TrackCommand::AddTrack {
+                name: "later journal".into(),
+            },
+        )))
         .unwrap();
     completion();
     service
@@ -834,10 +836,12 @@ fn native_deliveries_seal_only_the_exact_target_values_and_restoration() {
         panic!("utility gain domain");
     };
     let Created::Device(device) = session
-        .command(Command::InsertMainDevice {
-            before: None,
-            state,
-        })
+        .command(Command::from(
+            hex_project::DeviceCommand::InsertMainDevice {
+                before: None,
+                state,
+            },
+        ))
         .unwrap()
     else {
         panic!("main effect");
@@ -1004,10 +1008,12 @@ fn grouped_source() -> (Session, Vst3GroupTarget, DraftProvenance) {
     .unwrap();
     let Created::Device(device) = session
         .editor
-        .execute(Command::InsertMainDevice {
-            before: None,
-            state,
-        })
+        .execute(Command::from(
+            hex_project::DeviceCommand::InsertMainDevice {
+                before: None,
+                state,
+            },
+        ))
         .unwrap()
     else {
         panic!("expected a vst3 device");

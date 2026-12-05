@@ -12,12 +12,12 @@ fn value(frame: u64) -> f32 {
 fn imported() -> (Editor, ClipId) {
     let mut editor = Editor::new(Project::new(48_000).unwrap(), 16).unwrap();
     let Created::Imported { clip, .. } = editor
-        .execute(Command::ImportAudioTrack {
+        .execute(Command::from(hex_project::ClipCommand::ImportAudioTrack {
             name: "test".into(),
             path: "test.wav".into(),
             sample_rate: 48_000,
             frames: SOURCE,
-        })
+        }))
         .unwrap()
     else {
         panic!("fixture")
@@ -43,19 +43,19 @@ fn placed_events_stay_silent_outside_the_window_and_play_at_song_time_when_widen
     let (mut editor, clip) = imported();
     let original = render(&editor, 200, 200);
     editor
-        .execute(Command::EditAudioEvents {
+        .execute(Command::from(hex_project::ClipCommand::EditAudioEvents {
             clip,
             operation: AudioEventEdit::Split { at: 40 },
-        })
+        }))
         .unwrap();
     editor
-        .execute(Command::EditAudioEvents {
+        .execute(Command::from(hex_project::ClipCommand::EditAudioEvents {
             clip,
             operation: AudioEventEdit::Place {
                 event: 2,
                 start: 130,
             },
-        })
+        }))
         .unwrap();
     for block in [1, 7, 64, 200] {
         let placed = render(&editor, 200, block);
@@ -67,11 +67,11 @@ fn placed_events_stay_silent_outside_the_window_and_play_at_song_time_when_widen
         );
     }
     editor
-        .execute(Command::TrimClipEdge {
+        .execute(Command::from(hex_project::ClipCommand::TrimClipEdge {
             clip,
             edge: TrimEdge::Right,
             frame: 190,
-        })
+        }))
         .unwrap();
     for block in [1, 7, 64, 200] {
         let widened = render(&editor, 200, block);
@@ -92,26 +92,26 @@ fn negative_event_placement_retains_pcm_and_reveals_it_at_the_same_song_time_on_
     let (mut editor, clip) = imported();
     let track = editor.project().tracks()[0].id();
     editor
-        .execute(Command::MoveClip {
+        .execute(Command::from(hex_project::ClipCommand::MoveClip {
             clip,
             track,
             start: 200,
-        })
+        }))
         .unwrap();
     editor
-        .execute(Command::EditAudioEvents {
+        .execute(Command::from(hex_project::ClipCommand::EditAudioEvents {
             clip,
             operation: AudioEventEdit::Split { at: 40 },
-        })
+        }))
         .unwrap();
     editor
-        .execute(Command::EditAudioEvents {
+        .execute(Command::from(hex_project::ClipCommand::EditAudioEvents {
             clip,
             operation: AudioEventEdit::Place {
                 event: 2,
                 start: -90,
             },
-        })
+        }))
         .unwrap();
     for block in [1, 7, 64, 512] {
         for (frame, pcm) in render(&editor, 400, block).iter().enumerate() {
@@ -128,11 +128,11 @@ fn negative_event_placement_retains_pcm_and_reveals_it_at_the_same_song_time_on_
         }
     }
     editor
-        .execute(Command::TrimClipEdge {
+        .execute(Command::from(hex_project::ClipCommand::TrimClipEdge {
             clip,
             edge: TrimEdge::Left,
             frame: 110,
-        })
+        }))
         .unwrap();
     assert_eq!(
         (
@@ -165,38 +165,38 @@ fn placed_events_keep_their_original_source_loop_phase_without_repeating_outside
     let (mut editor, clip) = imported();
     let track = editor.project().tracks()[0].id();
     for command in [
-        Command::MoveClip {
+        Command::from(hex_project::ClipCommand::MoveClip {
             clip,
             track,
             start: 200,
-        },
-        Command::SetClipLooping {
+        }),
+        Command::from(hex_project::ClipCommand::SetClipLooping {
             clip,
             looping: true,
-        },
-        Command::SetClipSourcePhase { clip, phase: 65 },
-        Command::EditAudioEvents {
+        }),
+        Command::from(hex_project::ClipCommand::SetClipSourcePhase { clip, phase: 65 }),
+        Command::from(hex_project::ClipCommand::EditAudioEvents {
             clip,
             operation: AudioEventEdit::Split { at: 40 },
-        },
-        Command::EditAudioEvents {
+        }),
+        Command::from(hex_project::ClipCommand::EditAudioEvents {
             clip,
             operation: AudioEventEdit::Split { at: 70 },
-        },
-        Command::EditAudioEvents {
+        }),
+        Command::from(hex_project::ClipCommand::EditAudioEvents {
             clip,
             operation: AudioEventEdit::Place {
                 event: 3,
                 start: 130,
             },
-        },
-        Command::EditAudioEvents {
+        }),
+        Command::from(hex_project::ClipCommand::EditAudioEvents {
             clip,
             operation: AudioEventEdit::Place {
                 event: 1,
                 start: -40,
             },
-        },
+        }),
     ] {
         editor.execute(command).unwrap();
     }
@@ -225,7 +225,11 @@ fn placed_events_keep_their_original_source_loop_phase_without_repeating_outside
     }
     for (edge, frame) in [(TrimEdge::Left, 160), (TrimEdge::Right, 360)] {
         editor
-            .execute(Command::TrimClipEdge { clip, edge, frame })
+            .execute(Command::from(hex_project::ClipCommand::TrimClipEdge {
+                clip,
+                edge,
+                frame,
+            }))
             .unwrap();
     }
     for block in [1, 7, 64, 512] {
@@ -247,11 +251,11 @@ fn signed_range_placement_gates_moved_pcm_and_preserves_a_hole_when_revealed() {
         let (mut editor, clip) = imported();
         let track = editor.project().tracks()[0].id();
         editor
-            .execute(Command::MoveClip {
+            .execute(Command::from(hex_project::ClipCommand::MoveClip {
                 clip,
                 track,
                 start: 200,
-            })
+            }))
             .unwrap();
         for operation in [
             AudioEventEdit::Delete { start: 20, end: 40 },
@@ -262,7 +266,10 @@ fn signed_range_placement_gates_moved_pcm_and_preserves_a_hole_when_revealed() {
             },
         ] {
             editor
-                .execute(Command::EditAudioEvents { clip, operation })
+                .execute(Command::from(hex_project::ClipCommand::EditAudioEvents {
+                    clip,
+                    operation,
+                }))
                 .unwrap();
         }
         let start = (200 + destination) as usize;
@@ -276,7 +283,11 @@ fn signed_range_placement_gates_moved_pcm_and_preserves_a_hole_when_revealed() {
             (TrimEdge::Right, (start + 50) as u64)
         };
         editor
-            .execute(Command::TrimClipEdge { clip, edge, frame })
+            .execute(Command::from(hex_project::ClipCommand::TrimClipEdge {
+                clip,
+                edge,
+                frame,
+            }))
             .unwrap();
         for block in [1, 7, 64, 512] {
             for (song, sample) in render(&editor, 400, block).into_iter().enumerate() {
@@ -312,59 +323,72 @@ fn finite_frame_placement_keeps_once_repeat_direction_and_processed_source_reads
         let (mut editor, clip) = imported();
         let track = editor.project().tracks()[0].id();
         editor
-            .execute(Command::MoveClip {
+            .execute(Command::from(hex_project::ClipCommand::MoveClip {
                 clip,
                 track,
                 start: 200,
-            })
+            }))
             .unwrap();
         if processed {
             editor
-                .execute(Command::SetAudioClipPitch { clip, cents: 600 })
+                .execute(Command::from(hex_project::ClipCommand::SetAudioClipPitch {
+                    clip,
+                    cents: 600,
+                }))
                 .unwrap();
             editor
-                .execute(Command::SetAudioClipSourceGain {
-                    clip,
-                    points: vec![
-                        SourceGainPoint {
-                            frame: 0,
-                            gain_q16: 32_768,
-                        },
-                        SourceGainPoint {
-                            frame: SOURCE,
-                            gain_q16: 65_536,
-                        },
-                    ],
-                })
+                .execute(Command::from(
+                    hex_project::ClipCommand::SetAudioClipSourceGain {
+                        clip,
+                        points: vec![
+                            SourceGainPoint {
+                                frame: 0,
+                                gain_q16: 32_768,
+                            },
+                            SourceGainPoint {
+                                frame: SOURCE,
+                                gain_q16: 65_536,
+                            },
+                        ],
+                    },
+                ))
                 .unwrap();
         }
         editor
-            .execute(Command::EditAudioEvents {
+            .execute(Command::from(hex_project::ClipCommand::EditAudioEvents {
                 clip,
                 operation: AudioEventEdit::Split { at: 10 },
-            })
+            }))
             .unwrap();
         let source = render(&editor, 400, 64);
         editor
-            .execute(Command::ResizeAudioClipView {
-                clip,
-                operation: AudioViewResizeOperation::CycleRange {
-                    start: 20,
-                    end: 80,
-                    looping,
+            .execute(Command::from(
+                hex_project::ClipCommand::ResizeAudioClipView {
+                    clip,
+                    operation: AudioViewResizeOperation::CycleRange {
+                        start: 20,
+                        end: 80,
+                        looping,
+                    },
                 },
-            })
+            ))
             .unwrap();
         if looping {
             editor
-                .execute(Command::ResizeAudioClipView {
-                    clip,
-                    operation: AudioViewResizeOperation::PlayStart { position: 27 },
-                })
+                .execute(Command::from(
+                    hex_project::ClipCommand::ResizeAudioClipView {
+                        clip,
+                        operation: AudioViewResizeOperation::PlayStart { position: 27 },
+                    },
+                ))
                 .unwrap();
         }
         if reversed {
-            editor.execute(Command::ReverseClips(vec![clip])).unwrap();
+            editor
+                .execute(Command::from(hex_project::ClipCommand::ReverseClips(vec![
+                    clip,
+                ])))
+                .unwrap();
         }
         let before = editor.project().clip(clip).unwrap().clone();
         let original = render(&editor, 400, 64);
@@ -378,7 +402,10 @@ fn finite_frame_placement_keeps_once_repeat_direction_and_processed_source_reads
                 .preview_audio_event_edit(clip, &operation)
                 .unwrap();
             editor
-                .execute(Command::EditAudioEvents { clip, operation })
+                .execute(Command::from(hex_project::ClipCommand::EditAudioEvents {
+                    clip,
+                    operation,
+                }))
                 .unwrap();
             let placed = editor.project().clip(clip).unwrap();
             assert_eq!(placed, preview.clip());
@@ -414,14 +441,16 @@ fn finite_frame_placement_keeps_once_repeat_direction_and_processed_source_reads
                 );
             }
             editor
-                .execute(Command::ResizeAudioClipView {
-                    clip,
-                    operation: AudioViewResizeOperation::CycleRange {
-                        start: event.start,
-                        end: event.end,
-                        looping: true,
+                .execute(Command::from(
+                    hex_project::ClipCommand::ResizeAudioClipView {
+                        clip,
+                        operation: AudioViewResizeOperation::CycleRange {
+                            start: event.start,
+                            end: event.end,
+                            looping: true,
+                        },
                     },
-                })
+                ))
                 .unwrap();
             let revealed = render(&editor, 400, 7);
             let expected: Vec<_> = if reversed {

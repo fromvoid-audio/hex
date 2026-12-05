@@ -14,15 +14,19 @@ fn solo_publication_reaches_callback_at_the_audible_cut() {
     let imported = h.run(Request::Import(path));
     (applied, _) = h.applied(applied);
     let audible = imported.state.project.tracks()[0].id();
-    let added = h.run(Request::Edit(Command::AddTrack {
-        name: "silent".into(),
-    }));
+    let added = h.run(Request::Edit(Command::from(
+        hex_project::TrackCommand::AddTrack {
+            name: "silent".into(),
+        },
+    )));
     (applied, _) = h.applied(applied);
     let solo = added.state.project.tracks().last().unwrap().id();
     for index in 0..18 {
-        h.run(Request::Edit(Command::AddTrack {
-            name: format!("empty {index}"),
-        }));
+        h.run(Request::Edit(Command::from(
+            hex_project::TrackCommand::AddTrack {
+                name: format!("empty {index}"),
+            },
+        )));
         (applied, _) = h.applied(applied);
     }
     h.audio
@@ -36,10 +40,12 @@ fn solo_publication_reaches_callback_at_the_audible_cut() {
     for iteration in 0..22 {
         let expected = iteration % 2 == 0;
         let started = Instant::now();
-        let event = h.run(Request::Edit(Command::ToggleSolo {
-            track: solo,
-            exclusive: true,
-        }));
+        let event = h.run(Request::Edit(Command::from(
+            hex_project::TrackCommand::ToggleSolo {
+                track: solo,
+                exclusive: true,
+            },
+        )));
         let deadline = Instant::now() + Duration::from_millis(500);
         let (next, metadata) = loop {
             h.pump();

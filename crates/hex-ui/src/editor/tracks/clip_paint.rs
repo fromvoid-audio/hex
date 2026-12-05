@@ -249,19 +249,23 @@ mod tests {
         let project = hex_project::Project::new(48_000).unwrap();
         let mut editor = hex_project::Editor::new(project, 4).unwrap();
         let hex_project::Created::Track(track) = editor
-            .execute(hex_project::Command::AddMidiTrack {
-                name: "midi".into(),
-            })
+            .execute(hex_project::Command::from(
+                hex_project::MidiCommand::AddMidiTrack {
+                    name: "midi".into(),
+                },
+            ))
             .unwrap()
         else {
             panic!("track");
         };
         let hex_project::Created::Clip(clip_id) = editor
-            .execute(hex_project::Command::PlaceMidiClip {
-                track,
-                start: BeatTime::from_quarters(0).unwrap(),
-                length: BeatTime::from_quarters(4).unwrap(),
-            })
+            .execute(hex_project::Command::from(
+                hex_project::MidiCommand::PlaceMidiClip {
+                    track,
+                    start: BeatTime::from_quarters(0).unwrap(),
+                    length: BeatTime::from_quarters(4).unwrap(),
+                },
+            ))
             .unwrap()
         else {
             panic!("clip");

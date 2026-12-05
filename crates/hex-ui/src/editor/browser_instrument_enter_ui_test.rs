@@ -34,9 +34,11 @@ fn instrument_enter_worker_window(
     };
     next();
     service
-        .submit(Request::Edit(Command::AddTrack {
-            name: "existing".into(),
-        }))
+        .submit(Request::Edit(Command::from(
+            hex_project::TrackCommand::AddTrack {
+                name: "existing".into(),
+            },
+        )))
         .unwrap();
     let state = next().state;
     let original = Arc::clone(&state.project);
@@ -101,9 +103,11 @@ fn browser_instrument_enter_reveals_the_session_append_on_a_full_page(cx: &mut T
     editor.update(&mut visual, |view, cx| {
         view.set_mode(crate::editor::EditorMode::Session);
         assert!(
-            view.enqueue(hex_session::service::Request::Edit(Command::AddTrack {
-                name: "second".into(),
-            }))
+            view.enqueue(hex_session::service::Request::Edit(Command::from(
+                hex_project::TrackCommand::AddTrack {
+                    name: "second".into(),
+                }
+            )))
         );
         cx.notify();
     });

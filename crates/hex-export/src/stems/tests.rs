@@ -4,13 +4,17 @@ use hex_project::{Command, Created, Editor};
 fn fixture() -> (Arc<PreparedRevision>, [Stem; 2]) {
     let mut editor = Editor::new(hex_project::Project::new(48000).unwrap(), 8).unwrap();
     let Created::Track(track) = editor
-        .execute(Command::AddTrack { name: "dry".into() })
+        .execute(Command::from(hex_project::TrackCommand::AddTrack {
+            name: "dry".into(),
+        }))
         .unwrap()
     else {
         panic!("track")
     };
     let Created::Track(second) = editor
-        .execute(Command::AddTrack { name: "wet".into() })
+        .execute(Command::from(hex_project::TrackCommand::AddTrack {
+            name: "wet".into(),
+        }))
         .unwrap()
     else {
         panic!("second track")
@@ -248,7 +252,9 @@ fn file_size_limit_cleans_all_staged_stems_without_publishing_a_batch() {
         let mut stems = Vec::new();
         for name in ["first", "second"] {
             let Created::Track(track) = editor
-                .execute(Command::AddTrack { name: name.into() })
+                .execute(Command::from(hex_project::TrackCommand::AddTrack {
+                    name: name.into(),
+                }))
                 .unwrap()
             else {
                 panic!("track")
@@ -497,9 +503,9 @@ fn multi_stem_export_above_fd_cap_succeeds_for_wav_and_flac() {
     let mut stems = Vec::with_capacity(stem_count);
     for i in 0..stem_count {
         let Created::Track(track) = editor
-            .execute(Command::AddTrack {
+            .execute(Command::from(hex_project::TrackCommand::AddTrack {
                 name: format!("stem-{i:03}"),
-            })
+            }))
             .unwrap()
         else {
             panic!("track")

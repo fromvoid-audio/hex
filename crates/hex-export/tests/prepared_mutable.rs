@@ -401,12 +401,14 @@ fn prepared_hybrid_with_state_at_rate(
 ) -> (Arc<PreparedRevision>, AssetId) {
     let mut editor = Editor::new(Project::new(rate).expect("project"), 8).expect("editor");
     let track = match editor
-        .execute(Command::InsertTrackWithDevice {
-            name: "hybrid".into(),
-            before_track: None,
-            slot: hex_project::TrackDeviceSlot::Instrument,
-            state: hex_project::default_instrument_state().expect("fixture instrument state"),
-        })
+        .execute(Command::from(
+            hex_project::TrackCommand::InsertTrackWithDevice {
+                name: "hybrid".into(),
+                before_track: None,
+                slot: hex_project::TrackDeviceSlot::Instrument,
+                state: hex_project::default_instrument_state().expect("fixture instrument state"),
+            },
+        ))
         .expect("track")
     {
         Created::Track(track) => track,
@@ -419,77 +421,79 @@ fn prepared_hybrid_with_state_at_rate(
         .expect("default instrument")
         .id();
     editor
-        .execute(Command::ReplaceDeviceState {
-            device: instrument,
-            state,
-        })
+        .execute(Command::from(
+            hex_project::DeviceCommand::ReplaceDeviceState {
+                device: instrument,
+                state,
+            },
+        ))
         .expect("mutable instrument");
     // Keep the authored MIDI on a silent input track. The hybrid owner retains
     // its audio prefix, mutable instrument gap and suffix without stacked clips.
     let Created::Track(source) = editor
-        .execute(Command::AddTrack {
+        .execute(Command::from(hex_project::TrackCommand::AddTrack {
             name: "silent midi source".into(),
-        })
+        }))
         .expect("midi source")
     else {
         panic!("source track")
     };
     editor
-        .execute(Command::SetMidiSource {
+        .execute(Command::from(hex_project::RoutingCommand::SetMidiSource {
             destination: track,
             source: Some(source),
-        })
+        }))
         .expect("route authored midi to hybrid owner");
     let clip = match editor
-        .execute(Command::PlaceMidiClip {
+        .execute(Command::from(hex_project::MidiCommand::PlaceMidiClip {
             track: source,
             start: BeatTime::ZERO,
             length: BeatTime::ONE,
-        })
+        }))
         .expect("midi clip")
     {
         Created::Clip(clip) => clip,
         other => panic!("unexpected clip result: {other:?}"),
     };
     editor
-        .execute(Command::AddMidiNote {
+        .execute(Command::from(hex_project::MidiCommand::AddMidiNote {
             clip,
             start: BeatTime::ZERO,
             duration: BeatTime::from_ratio(17, 1_600).expect("note duration"),
             pitch: 60,
             channel: 0,
             velocity: 100,
-        })
+        }))
         .expect("midi note");
 
     let _prefix = match editor
-        .execute(Command::InsertDevice {
+        .execute(Command::from(hex_project::DeviceCommand::InsertDevice {
             track,
             before: None,
             state: gain_state(2.0),
-        })
+        }))
         .expect("prefix effect")
     {
         Created::Device(device) => device,
         other => panic!("unexpected effect result: {other:?}"),
     };
     let suffix = match editor
-        .execute(Command::InsertDevice {
+        .execute(Command::from(hex_project::DeviceCommand::InsertDevice {
             track,
             before: None,
             state: gain_state(0.5),
-        })
+        }))
         .expect("suffix effect")
     {
         Created::Device(device) => device,
         other => panic!("unexpected effect result: {other:?}"),
     };
     editor
-        .execute(Command::MoveTrackDevice {
+        .execute(Command::from(hex_project::DeviceCommand::MoveTrackDevice {
             device: instrument,
             track,
             before: Some(suffix),
-        })
+        }))
         .expect("position instrument between effects");
     assert_eq!(
         editor.project().track(track).unwrap().instrument_position(),
@@ -500,15 +504,17 @@ fn prepared_hybrid_with_state_at_rate(
         .collect();
     let audio = Audio::new(rate, audio_frames).expect("audio");
     let imported = editor
-        .execute(Command::ImportPreparedAudioClip {
-            track,
-            start: 0,
-            path: PathBuf::from("/fixture/hybrid.wav"),
-            source_sample_rate: rate,
-            source_frames: 512,
-            playback_frames: 512,
-            conversion_version: IDENTITY_CONVERSION,
-        })
+        .execute(Command::from(
+            hex_project::ClipCommand::ImportPreparedAudioClip {
+                track,
+                start: 0,
+                path: PathBuf::from("/fixture/hybrid.wav"),
+                source_sample_rate: rate,
+                source_frames: 512,
+                playback_frames: 512,
+                conversion_version: IDENTITY_CONVERSION,
+            },
+        ))
         .expect("import clip");
     let asset = match imported {
         Created::Imported { asset, .. } => asset,
@@ -519,49 +525,53 @@ fn prepared_hybrid_with_state_at_rate(
 
     if transport_loop {
         editor
-            .execute(Command::SetLoopRegion {
+            .execute(Command::from(hex_project::TrackCommand::SetLoopRegion {
                 start: 0,
                 end: 100,
                 enabled: true,
-            })
+            }))
             .expect("transport loop");
     }
     if session_loop {
         let scene = match editor
-            .execute(Command::AddScene {
+            .execute(Command::from(hex_project::ClipCommand::AddScene {
                 name: "unused".into(),
-            })
+            }))
             .expect("scene")
         {
             Created::Scene(scene) => scene,
             other => panic!("unexpected scene result: {other:?}"),
         };
         let session_clip = match editor
-            .execute(Command::CreateSessionMidiClip {
-                track: source,
-                scene,
-                name: "unused loop".into(),
-                source_length: BeatTime::ONE,
-            })
+            .execute(Command::from(
+                hex_project::ClipCommand::CreateSessionMidiClip {
+                    track: source,
+                    scene,
+                    name: "unused loop".into(),
+                    source_length: BeatTime::ONE,
+                },
+            ))
             .expect("session clip")
         {
             Created::SessionClip(clip) => clip,
             other => panic!("unexpected session clip result: {other:?}"),
         };
         editor
-            .execute(Command::SetSessionMidiClipSource {
-                clip: session_clip,
-                source_length: BeatTime::ONE,
-                source_start: BeatTime::ZERO,
-                loop_start: BeatTime::ZERO,
-                loop_end: BeatTime::ONE,
-                looping: true,
-            })
+            .execute(Command::from(
+                hex_project::ClipCommand::SetSessionMidiClipSource {
+                    clip: session_clip,
+                    source_length: BeatTime::ONE,
+                    source_start: BeatTime::ZERO,
+                    loop_start: BeatTime::ZERO,
+                    loop_end: BeatTime::ONE,
+                    looping: true,
+                },
+            ))
             .expect("session source loop");
     }
     if arrangement_loop {
         editor
-            .execute(Command::SetMidiClipSource {
+            .execute(Command::from(hex_project::MidiCommand::SetMidiClipSource {
                 clip,
                 source_length: BeatTime::ONE,
                 source_start: BeatTime::ZERO,
@@ -569,7 +579,7 @@ fn prepared_hybrid_with_state_at_rate(
                 loop_end: BeatTime::from_ratio(1, 32).expect("source loop period"),
                 looping: true,
                 length: BeatTime::from_ratio(1, 16).expect("two source loop periods"),
-            })
+            }))
             .expect("arrangement source loop");
     }
     let project = editor.project().clone();
@@ -716,37 +726,39 @@ fn nonmutable_prepared_export_keeps_nonzero_range_support() {
     let range_path = dir.0.join("range.wav");
     let mut editor = Editor::new(Project::new(RATE).expect("project"), 8).expect("editor");
     let track = match editor
-        .execute(Command::InsertTrackWithDevice {
-            name: "analytic".into(),
-            before_track: None,
-            slot: hex_project::TrackDeviceSlot::Instrument,
-            state: hex_project::default_instrument_state().expect("fixture instrument state"),
-        })
+        .execute(Command::from(
+            hex_project::TrackCommand::InsertTrackWithDevice {
+                name: "analytic".into(),
+                before_track: None,
+                slot: hex_project::TrackDeviceSlot::Instrument,
+                state: hex_project::default_instrument_state().expect("fixture instrument state"),
+            },
+        ))
         .expect("track")
     {
         Created::Track(track) => track,
         other => panic!("unexpected track result: {other:?}"),
     };
     let clip = match editor
-        .execute(Command::PlaceMidiClip {
+        .execute(Command::from(hex_project::MidiCommand::PlaceMidiClip {
             track,
             start: BeatTime::ZERO,
             length: BeatTime::ONE,
-        })
+        }))
         .expect("midi clip")
     {
         Created::Clip(clip) => clip,
         other => panic!("unexpected clip result: {other:?}"),
     };
     editor
-        .execute(Command::AddMidiNote {
+        .execute(Command::from(hex_project::MidiCommand::AddMidiNote {
             clip,
             start: BeatTime::ZERO,
             duration: BeatTime::from_ratio(1, 10).expect("note duration"),
             pitch: 60,
             channel: 0,
             velocity: 100,
-        })
+        }))
         .expect("midi note");
     let project = editor.project().clone();
     let revision = Arc::new(

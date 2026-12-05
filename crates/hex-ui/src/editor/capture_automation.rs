@@ -363,10 +363,12 @@ impl EditorView {
                 return;
             }
         };
-        if !self.enqueue(Request::Edit(Command::RetrospectiveCapture {
-            commands: plan.commands,
-            session_notes: None,
-        })) {
+        if !self.enqueue(Request::Edit(Command::from(
+            hex_project::TrackCommand::RetrospectiveCapture {
+                commands: plan.commands,
+                session_notes: None,
+            },
+        ))) {
             return;
         }
         self.capture_automation.pending_cutoff = Some(through);

@@ -325,14 +325,16 @@ mod tests {
         let dir = crate::test_temp::TempDir::new("hex-streamed-bounce");
         let mut editor = Editor::new(Project::new(48_000).unwrap(), 4).unwrap();
         let Created::Imported { asset, .. } = editor
-            .execute(Command::ImportPreparedAudioTrack {
-                name: "tone".into(),
-                path: "tone.wav".into(),
-                source_sample_rate: 48_000,
-                source_frames: 512,
-                playback_frames: 512,
-                conversion_version: hex_project::IDENTITY_CONVERSION,
-            })
+            .execute(Command::from(
+                hex_project::ClipCommand::ImportPreparedAudioTrack {
+                    name: "tone".into(),
+                    path: "tone.wav".into(),
+                    source_sample_rate: 48_000,
+                    source_frames: 512,
+                    playback_frames: 512,
+                    conversion_version: hex_project::IDENTITY_CONVERSION,
+                },
+            ))
             .unwrap()
         else {
             panic!("import");

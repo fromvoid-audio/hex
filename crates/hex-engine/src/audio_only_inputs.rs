@@ -1000,11 +1000,13 @@ mod tests {
         (0..3)
             .map(|n| {
                 let hex_project::Created::Asset(id) = editor
-                    .execute(hex_project::Command::AddAsset {
-                        path: format!("source-{n}.wav").into(),
-                        sample_rate: 48_000,
-                        frames: 8,
-                    })
+                    .execute(hex_project::Command::from(
+                        hex_project::ClipCommand::AddAsset {
+                            path: format!("source-{n}.wav").into(),
+                            sample_rate: 48_000,
+                            frames: 8,
+                        },
+                    ))
                     .unwrap()
                 else {
                     panic!("asset");

@@ -37,36 +37,44 @@ fn loop_editor_with_tracks(
     let mut event = next(&service);
     if tracks > 0 {
         service
-            .submit(Request::Edit(Command::AddMidiTrack {
-                name: "loop fixture".into(),
-            }))
+            .submit(Request::Edit(Command::from(
+                hex_project::MidiCommand::AddMidiTrack {
+                    name: "loop fixture".into(),
+                },
+            )))
             .unwrap();
         let first = next(&service);
         let track = first.state.project.tracks()[0].id();
         service
-            .submit(Request::Edit(Command::PlaceMidiClip {
-                track,
-                start: BeatTime::ZERO,
-                length: BeatTime::from_quarters(12).unwrap(),
-            }))
+            .submit(Request::Edit(Command::from(
+                hex_project::MidiCommand::PlaceMidiClip {
+                    track,
+                    start: BeatTime::ZERO,
+                    length: BeatTime::from_quarters(12).unwrap(),
+                },
+            )))
             .unwrap();
         event = next(&service);
         for _ in 1..tracks {
             service
-                .submit(Request::Edit(Command::AddTrack {
-                    name: "other track".into(),
-                }))
+                .submit(Request::Edit(Command::from(
+                    hex_project::TrackCommand::AddTrack {
+                        name: "other track".into(),
+                    },
+                )))
                 .unwrap();
             event = next(&service);
         }
     }
     if let Some(region) = initial {
         service
-            .submit(Request::Edit(Command::SetLoopRegion {
-                start: region.start(),
-                end: region.end(),
-                enabled: region.enabled(),
-            }))
+            .submit(Request::Edit(Command::from(
+                hex_project::TrackCommand::SetLoopRegion {
+                    start: region.start(),
+                    end: region.end(),
+                    enabled: region.enabled(),
+                },
+            )))
             .unwrap();
         event = next(&service);
     }
@@ -421,11 +429,11 @@ fn stale_loop_state_cancels_preview_without_overwriting_the_new_range(cx: &mut T
         let old = view.state.as_ref().unwrap();
         let mut history = Editor::new((*old.project).clone(), 8).expect("project history");
         history
-            .execute(Command::SetLoopRegion {
+            .execute(Command::from(hex_project::TrackCommand::SetLoopRegion {
                 start: 144_000,
                 end: 240_000,
                 enabled: true,
-            })
+            }))
             .expect("external loop edit");
         view.state = Some(Arc::new(hex_session::service::ViewState {
             canonical_audio_source: None,

@@ -107,16 +107,18 @@ fn replacement_history_requires_exact_forward_template_and_shared_catalog_in_bot
     let (state, source_slot) =
         hex_engine::sampler_replacement_template_on_control(&old, 6).unwrap();
     editor
-        .execute(Command::ImportDeviceAssetReplacingInstrument {
-            owner: hex_project::InstrumentAssetOwner::Track(track),
-            device: id,
-            expected_state: old,
-            path: files.output.clone(),
-            sample_rate: 12000,
-            frames: 6,
-            state,
-            source_slot,
-        })
+        .execute(Command::from(
+            hex_project::DeviceCommand::ImportDeviceAssetReplacingInstrument {
+                owner: hex_project::InstrumentAssetOwner::Track(track),
+                device: id,
+                expected_state: old,
+                path: files.output.clone(),
+                sample_rate: 12000,
+                frames: 6,
+                state,
+                source_slot,
+            },
+        ))
         .unwrap();
     editor.inspect_history(false, |current, target| {
         assert!(validate_history_pair(current, target).is_ok());
@@ -134,7 +136,9 @@ fn replacement_history_requires_exact_forward_template_and_shared_catalog_in_bot
             )
             .unwrap();
             altered
-                .execute(Command::ReplaceDeviceState { device: id, state })
+                .execute(Command::from(
+                    hex_project::DeviceCommand::ReplaceDeviceState { device: id, state },
+                ))
                 .unwrap();
             assert!(
                 validate_history_pair(altered.project(), target).is_err(),
@@ -143,11 +147,13 @@ fn replacement_history_requires_exact_forward_template_and_shared_catalog_in_bot
         }
         let mut unrelated = hex_project::Editor::new(current.clone(), 1).unwrap();
         unrelated
-            .execute(Command::ImportDeviceAsset {
-                path: files.source.clone(),
-                sample_rate: 8000,
-                frames: 4,
-            })
+            .execute(Command::from(
+                hex_project::DeviceCommand::ImportDeviceAsset {
+                    path: files.source.clone(),
+                    sample_rate: 8000,
+                    frames: 4,
+                },
+            ))
             .unwrap();
         assert!(validate_history_pair(unrelated.project(), target).is_err());
     });
@@ -183,10 +189,12 @@ fn first_unassigned_source_binding_is_exact_private_history_in_both_directions()
         hex_lattice_contract::DeviceTypeId::from_static("hex.instrument.sampler"),
     )
     .unwrap();
-    let create = |name: &str| Command::CreateNativeSource {
-        name: name.into(),
-        devices: vec![empty.clone()],
-        instrument_index: 0,
+    let create = |name: &str| {
+        Command::from(hex_project::DeviceCommand::CreateNativeSource {
+            name: name.into(),
+            devices: vec![empty.clone()],
+            instrument_index: 0,
+        })
     };
     let hex_project::Created::NativeSource(source) = editor.execute(create("source")).unwrap()
     else {
@@ -210,16 +218,18 @@ fn first_unassigned_source_binding_is_exact_private_history_in_both_directions()
     let (state, source_slot) =
         hex_engine::sampler_replacement_template_on_control(&empty, 6).unwrap();
     editor
-        .execute(Command::ImportDeviceAssetReplacingInstrument {
-            owner: hex_project::InstrumentAssetOwner::Source(source),
-            device,
-            expected_state: empty,
-            path: "first.wav".into(),
-            sample_rate: 48_000,
-            frames: 6,
-            state,
-            source_slot,
-        })
+        .execute(Command::from(
+            hex_project::DeviceCommand::ImportDeviceAssetReplacingInstrument {
+                owner: hex_project::InstrumentAssetOwner::Source(source),
+                device,
+                expected_state: empty,
+                path: "first.wav".into(),
+                sample_rate: 48_000,
+                frames: 6,
+                state,
+                source_slot,
+            },
+        ))
         .unwrap();
     editor.inspect_history(false, |current, target| {
         assert!(validate_history_pair(current, target).is_ok());
@@ -231,25 +241,31 @@ fn first_unassigned_source_binding_is_exact_private_history_in_both_directions()
         )
         .unwrap();
         forged
-            .execute(Command::ReplaceDeviceState { device, state })
+            .execute(Command::from(
+                hex_project::DeviceCommand::ReplaceDeviceState { device, state },
+            ))
             .unwrap();
         assert!(validate_history_pair(forged.project(), target).is_err());
         let mut unrelated = hex_project::Editor::new(current.clone(), 4).unwrap();
         unrelated
-            .execute(Command::ImportDeviceAsset {
-                path: "other.wav".into(),
-                sample_rate: 48_000,
-                frames: 3,
-            })
+            .execute(Command::from(
+                hex_project::DeviceCommand::ImportDeviceAsset {
+                    path: "other.wav".into(),
+                    sample_rate: 48_000,
+                    frames: 3,
+                },
+            ))
             .unwrap();
         assert!(validate_history_pair(unrelated.project(), target).is_err());
         let mut wrong = hex_project::Editor::new(current.clone(), 4).unwrap();
         let state = current.device(device).unwrap().state().clone();
         wrong
-            .execute(Command::ReplaceDeviceState {
-                device: other_device,
-                state,
-            })
+            .execute(Command::from(
+                hex_project::DeviceCommand::ReplaceDeviceState {
+                    device: other_device,
+                    state,
+                },
+            ))
             .unwrap();
         assert!(validate_history_pair(wrong.project(), target).is_err());
     });

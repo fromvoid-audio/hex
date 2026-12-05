@@ -27,7 +27,9 @@ fn run_device(editor: &mut Editor, command: Command) -> DeviceId {
 
 fn add_track(editor: &mut Editor, name: &str) -> crate::TrackId {
     let Created::Track(track) = editor
-        .execute(Command::AddMidiTrack { name: name.into() })
+        .execute(Command::from(crate::MidiCommand::AddMidiTrack {
+            name: name.into(),
+        }))
         .unwrap()
     else {
         panic!("track")
@@ -36,9 +38,9 @@ fn add_track(editor: &mut Editor, name: &str) -> crate::TrackId {
 }
 
 fn init(command: Command, unit: PortableDeviceUnit, assets: &[AssetId]) -> Command {
-    Command::InitializeDevice(Box::new(
+    Command::from(crate::DeviceCommand::InitializeDevice(Box::new(
         super::super::DeviceInitialization::new_unit(command, unit, assets.to_vec()).unwrap(),
-    ))
+    )))
 }
 
 fn asset_facts(tag: u8) -> OriginalSourceFacts {
@@ -108,11 +110,11 @@ fn restore_remaps_active_inactive_and_mapping_ids_in_one_edit() {
     let _unrelated = add_track(&mut editor, "unrelated");
     let assets = ["another-project-active.wav", "another-project-inactive.wav"].map(|path| {
         let Created::Asset(id) = editor
-            .execute(Command::AddAsset {
+            .execute(Command::from(crate::ClipCommand::AddAsset {
                 path: path.into(),
                 sample_rate: 48_000,
                 frames: 16,
-            })
+            }))
             .unwrap()
         else {
             panic!("asset")
@@ -142,9 +144,11 @@ fn restore_remaps_active_inactive_and_mapping_ids_in_one_edit() {
     )
     .unwrap();
     let before = editor.project().snapshot();
-    let insert = || Command::InsertMainDevice {
-        before: None,
-        state: effect(0),
+    let insert = || {
+        Command::from(crate::DeviceCommand::InsertMainDevice {
+            before: None,
+            state: effect(0),
+        })
     };
     assert!(
         editor
@@ -203,32 +207,32 @@ fn replaces_retained_subtree_and_keeps_source_owner_and_unrelated_effect() {
     let instrument = default_instrument_state().unwrap();
     let root = run_device(
         &mut editor,
-        Command::InsertInstrument {
+        Command::from(crate::DeviceCommand::InsertInstrument {
             track,
             state: instrument.clone(),
-        },
+        }),
     );
     let source = editor.project().track(track).unwrap().source_id().unwrap();
     editor
-        .execute(Command::BindTrackSource {
+        .execute(Command::from(crate::DeviceCommand::BindTrackSource {
             track: other,
             source: Some(source),
-        })
+        }))
         .unwrap();
     let previous_child = run_device(
         &mut editor,
-        Command::InsertNestedDevice {
+        Command::from(crate::DeviceCommand::InsertNestedDevice {
             parent: root,
             state: effect(1),
-        },
+        }),
     );
     let sibling = run_device(
         &mut editor,
-        Command::InsertDevice {
+        Command::from(crate::DeviceCommand::InsertDevice {
             track,
             before: None,
             state: effect(2),
-        },
+        }),
     );
     let target = DeviceAutomationTarget::HostOutputGain;
     let points = vec![crate::AutomationPoint {
@@ -237,11 +241,13 @@ fn replaces_retained_subtree_and_keeps_source_owner_and_unrelated_effect() {
         outgoing: crate::AutomationInterpolation::Step,
     }];
     editor
-        .execute(Command::ReplaceDeviceAutomationTarget {
-            device: root,
-            target,
-            points: points.clone(),
-        })
+        .execute(Command::from(
+            crate::AutomationCommand::ReplaceDeviceAutomationTarget {
+                device: root,
+                target,
+                points: points.clone(),
+            },
+        ))
         .unwrap();
     let before = editor.project().snapshot();
     let template = PortableDeviceUnit::new(
@@ -252,10 +258,10 @@ fn replaces_retained_subtree_and_keeps_source_owner_and_unrelated_effect() {
     .unwrap();
     editor
         .execute(init(
-            Command::ReplaceDeviceState {
+            Command::from(crate::DeviceCommand::ReplaceDeviceState {
                 device: root,
                 state: instrument,
-            },
+            }),
             template.clone(),
             &[],
         ))
@@ -301,18 +307,18 @@ fn replacement_unit_allows_cross_type_while_same_provider_unit_still_refuses() {
         NativeDeviceState::new(DeviceTypeId::from_static("test.provider.a"), 1, vec![1]).unwrap();
     let root = run_device(
         &mut editor,
-        Command::InsertDevice {
+        Command::from(crate::DeviceCommand::InsertDevice {
             track,
             before: None,
             state: provider_a,
-        },
+        }),
     );
     let old_child = run_device(
         &mut editor,
-        Command::InsertNestedDevice {
+        Command::from(crate::DeviceCommand::InsertNestedDevice {
             parent: root,
             state: effect(1),
-        },
+        }),
     );
 
     let unit_b = PortableDeviceUnit::new(
@@ -323,17 +329,17 @@ fn replacement_unit_allows_cross_type_while_same_provider_unit_still_refuses() {
     .unwrap();
 
     // Same-provider preset load (`new_unit`) must still refuse replacing type A with unit B.
-    let same_provider_cmd = Command::InitializeDevice(Box::new(
+    let same_provider_cmd = Command::from(crate::DeviceCommand::InitializeDevice(Box::new(
         super::super::DeviceInitialization::new_unit(
-            Command::ReplaceDeviceState {
+            Command::from(crate::DeviceCommand::ReplaceDeviceState {
                 device: root,
                 state: effect(0),
-            },
+            }),
             unit_b.clone(),
             Vec::new(),
         )
         .unwrap(),
-    ));
+    )));
     assert_eq!(
         editor.execute(same_provider_cmd),
         Err(Invalid(
@@ -348,17 +354,17 @@ fn replacement_unit_allows_cross_type_while_same_provider_unit_still_refuses() {
         Vec::new(),
     )
     .unwrap();
-    let wrong_class_cmd = Command::InitializeDevice(Box::new(
+    let wrong_class_cmd = Command::from(crate::DeviceCommand::InitializeDevice(Box::new(
         super::super::DeviceInitialization::new_replacement_unit(
-            Command::ReplaceDeviceState {
+            Command::from(crate::DeviceCommand::ReplaceDeviceState {
                 device: root,
                 state: effect(0),
-            },
+            }),
             inst_unit,
             Vec::new(),
         )
         .unwrap(),
-    ));
+    )));
     assert_eq!(
         editor.execute(wrong_class_cmd),
         Err(Invalid(
@@ -368,17 +374,17 @@ fn replacement_unit_allows_cross_type_while_same_provider_unit_still_refuses() {
 
     // Cross-type replacement default (`new_replacement_unit`) succeeds when class matches.
     let before = editor.project().snapshot();
-    let replacement_cmd = Command::InitializeDevice(Box::new(
+    let replacement_cmd = Command::from(crate::DeviceCommand::InitializeDevice(Box::new(
         super::super::DeviceInitialization::new_replacement_unit(
-            Command::ReplaceDeviceState {
+            Command::from(crate::DeviceCommand::ReplaceDeviceState {
                 device: root,
                 state: effect(0),
-            },
+            }),
             unit_b.clone(),
             Vec::new(),
         )
         .unwrap(),
-    ));
+    )));
     editor.execute(replacement_cmd).unwrap();
     assert_eq!(editor.project().device(root).unwrap().state(), &effect(42));
     assert!(editor.project().device(old_child).is_none());
@@ -407,11 +413,11 @@ fn registers_fresh_and_reuses_existing_originals_in_one_edit_with_reserved_ids_s
     let mut editor = Editor::new(Project::new(48_000).unwrap(), 16).unwrap();
     let _clip_asset = {
         let Created::Asset(id) = editor
-            .execute(Command::AddAsset {
+            .execute(Command::from(crate::ClipCommand::AddAsset {
                 path: PathBuf::from("ordinary-clip.wav"),
                 sample_rate: 48_000,
                 frames: 32,
-            })
+            }))
             .unwrap()
         else {
             panic!("clip asset")
@@ -420,11 +426,11 @@ fn registers_fresh_and_reuses_existing_originals_in_one_edit_with_reserved_ids_s
     };
     let existing_id = {
         let Created::Asset(id) = editor
-            .execute(Command::ImportDeviceAsset {
+            .execute(Command::from(crate::DeviceCommand::ImportDeviceAsset {
                 path: PathBuf::from("existing-original.wav"),
                 sample_rate: 44_100,
                 frames: 24,
-            })
+            }))
             .unwrap()
         else {
             panic!("existing original")
@@ -477,9 +483,11 @@ fn registers_fresh_and_reuses_existing_originals_in_one_edit_with_reserved_ids_s
             facts: fresh_facts,
         }),
     ];
-    let insert = || Command::InsertMainDevice {
-        before: None,
-        state: effect(0),
+    let insert = || {
+        Command::from(crate::DeviceCommand::InsertMainDevice {
+            before: None,
+            state: effect(0),
+        })
     };
     let expected_fresh_id = AssetId(editor.project().next_identity());
     let initialization = super::super::DeviceInitialization::new_unit_with_originals(
@@ -504,7 +512,9 @@ fn registers_fresh_and_reuses_existing_originals_in_one_edit_with_reserved_ids_s
     let before = editor.project().snapshot();
     // Refused audio preparation must leave project, assets, next_id and history untouched.
     let refused = editor.execute_prepared_transition(
-        Command::InitializeDevice(Box::new(initialization.clone())),
+        Command::from(crate::DeviceCommand::InitializeDevice(Box::new(
+            initialization.clone(),
+        ))),
         |old, candidate| {
             assert!(old.asset(expected_fresh_id).is_none());
             let staged = candidate.asset(expected_fresh_id).unwrap();
@@ -521,7 +531,9 @@ fn registers_fresh_and_reuses_existing_originals_in_one_edit_with_reserved_ids_s
     // Accepted audio preparation binds both A/B states and child to the exact destination IDs.
     let (Created::Device(root), prepared_fresh_id) = editor
         .execute_prepared_transition(
-            Command::InitializeDevice(Box::new(initialization)),
+            Command::from(crate::DeviceCommand::InitializeDevice(Box::new(
+                initialization,
+            ))),
             |old, candidate| {
                 assert!(old.asset(expected_fresh_id).is_none());
                 let staged = candidate.asset(expected_fresh_id).unwrap();
@@ -595,11 +607,11 @@ fn refuses_invalid_duplicate_wrong_original_and_stale_reserved_unit_originals() 
     let mut editor = Editor::new(Project::new(48_000).unwrap(), 16).unwrap();
     let clip_id = {
         let Created::Asset(id) = editor
-            .execute(Command::AddAsset {
+            .execute(Command::from(crate::ClipCommand::AddAsset {
                 path: PathBuf::from("ordinary-clip.wav"),
                 sample_rate: 48_000,
                 frames: 16,
-            })
+            }))
             .unwrap()
         else {
             panic!("clip asset")
@@ -608,11 +620,11 @@ fn refuses_invalid_duplicate_wrong_original_and_stale_reserved_unit_originals() 
     };
     let existing_id = {
         let Created::Asset(id) = editor
-            .execute(Command::AddAsset {
+            .execute(Command::from(crate::ClipCommand::AddAsset {
                 path: PathBuf::from("stamped-original.wav"),
                 sample_rate: 48_000,
                 frames: 16,
-            })
+            }))
             .unwrap()
         else {
             panic!("stamped original")
@@ -646,9 +658,11 @@ fn refuses_invalid_duplicate_wrong_original_and_stale_reserved_unit_originals() 
         ],
     )
     .unwrap();
-    let insert = || Command::InsertMainDevice {
-        before: None,
-        state: effect(0),
+    let insert = || {
+        Command::from(crate::DeviceCommand::InsertMainDevice {
+            before: None,
+            state: effect(0),
+        })
     };
     let valid_register = || {
         UnitAssetResolution::Register(RegisterUnitOriginal {
@@ -743,7 +757,9 @@ fn refuses_invalid_duplicate_wrong_original_and_stale_reserved_unit_originals() 
     let _ = add_track(&mut editor, "advances next_id");
     let after_track = editor.project().snapshot();
     assert_eq!(
-        editor.execute(Command::InitializeDevice(Box::new(stale))),
+        editor.execute(Command::from(crate::DeviceCommand::InitializeDevice(
+            Box::new(stale)
+        ))),
         Err(Invalid("reserved original asset identity is stale"))
     );
     assert_eq!(editor.project().snapshot(), after_track);

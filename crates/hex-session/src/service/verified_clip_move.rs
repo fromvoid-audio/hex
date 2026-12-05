@@ -280,25 +280,25 @@ mod tests {
         if include_midi {
             let midi_track = run(
                 &service,
-                Request::Edit(Command::AddTrack {
+                Request::Edit(Command::from(hex_project::TrackCommand::AddTrack {
                     name: "midi".into(),
-                }),
+                })),
             );
             let track = midi_track.state.project.tracks()[1].id();
             run(
                 &service,
-                Request::Edit(Command::PlaceMidiClip {
+                Request::Edit(Command::from(hex_project::MidiCommand::PlaceMidiClip {
                     track,
                     start: BeatTime::ZERO,
                     length: BeatTime::ONE,
-                }),
+                })),
             );
         }
         let event = run(
             &service,
-            Request::Edit(Command::AddTrack {
+            Request::Edit(Command::from(hex_project::TrackCommand::AddTrack {
                 name: "destination".into(),
-            }),
+            })),
         );
         (files, service, event)
     }
@@ -348,85 +348,85 @@ mod tests {
                     };
                     let command = match (new_track, mode, position) {
                         (false, ArrangementMoveMode::Move, ClipGroupPosition::Audio(start)) => {
-                            Command::MoveClipWithOverwrite {
+                            Command::from(hex_project::ClipCommand::MoveClipWithOverwrite {
                                 clip,
                                 track: destination,
                                 start,
-                            }
+                            })
                         }
                         (false, ArrangementMoveMode::Move, ClipGroupPosition::Midi(start)) => {
-                            Command::MoveMidiClipWithOverwrite {
+                            Command::from(hex_project::MidiCommand::MoveMidiClipWithOverwrite {
                                 clip,
                                 track: destination,
                                 start,
-                            }
+                            })
                         }
                         (false, ArrangementMoveMode::Copy, ClipGroupPosition::Audio(start)) => {
-                            Command::CopyClipTo {
+                            Command::from(hex_project::ClipCommand::CopyClipTo {
                                 clip,
                                 track: destination,
                                 start,
-                            }
+                            })
                         }
                         (false, ArrangementMoveMode::Copy, ClipGroupPosition::Midi(start)) => {
-                            Command::CopyMidiClipTo {
+                            Command::from(hex_project::MidiCommand::CopyMidiClipTo {
                                 clip,
                                 track: destination,
                                 start,
-                            }
+                            })
                         }
                         (false, ArrangementMoveMode::AliasCopy, position) => {
-                            Command::DuplicateAliasClipsAt {
+                            Command::from(hex_project::ClipCommand::DuplicateAliasClipsAt {
                                 clips: vec![clip],
                                 anchor: clip,
                                 track: destination,
                                 position,
-                            }
+                            })
                         }
                         (true, ArrangementMoveMode::Move, ClipGroupPosition::Audio(start)) => {
-                            Command::MoveClipToNewTrack {
+                            Command::from(hex_project::ClipCommand::MoveClipToNewTrack {
                                 clip,
                                 name: "new track".into(),
                                 before_track: Some(destination),
                                 start,
                                 initial_gain: Some(0.5),
-                            }
+                            })
                         }
                         (true, ArrangementMoveMode::Move, ClipGroupPosition::Midi(start)) => {
-                            Command::MoveMidiClipToNewTrack {
+                            Command::from(hex_project::MidiCommand::MoveMidiClipToNewTrack {
                                 clip,
                                 name: "new track".into(),
                                 before_track: Some(destination),
                                 start,
                                 initial_gain: Some(0.5),
-                            }
+                            })
                         }
                         (true, ArrangementMoveMode::Copy, ClipGroupPosition::Audio(start)) => {
-                            Command::CopyClipToNewTrack {
+                            Command::from(hex_project::ClipCommand::CopyClipToNewTrack {
                                 clip,
                                 name: "new track".into(),
                                 before_track: Some(destination),
                                 start,
                                 initial_gain: Some(0.5),
-                            }
+                            })
                         }
                         (true, ArrangementMoveMode::Copy, ClipGroupPosition::Midi(start)) => {
-                            Command::CopyMidiClipToNewTrack {
+                            Command::from(hex_project::MidiCommand::CopyMidiClipToNewTrack {
                                 clip,
                                 name: "new track".into(),
                                 before_track: Some(destination),
                                 start,
                                 initial_gain: Some(0.5),
-                            }
+                            })
                         }
                         (true, ArrangementMoveMode::AliasCopy, position) => {
-                            Command::DuplicateAliasClipToNewTrack {
+                            Command::from(hex_project::ClipCommand::DuplicateAliasClipToNewTrack {
                                 clip,
                                 name: "new track".into(),
                                 before_track: Some(destination),
                                 position,
                                 initial_gain: Some(0.5),
-                            }
+                            })
                         }
                     };
                     let mut expected =
@@ -465,18 +465,18 @@ mod tests {
         );
         let added = run(
             &service,
-            Request::Edit(Command::AddTrack {
+            Request::Edit(Command::from(hex_project::TrackCommand::AddTrack {
                 name: "midi".into(),
-            }),
+            })),
         );
         let track = added.state.project.tracks()[0].id();
         let event = run(
             &service,
-            Request::Edit(Command::PlaceMidiClip {
+            Request::Edit(Command::from(hex_project::MidiCommand::PlaceMidiClip {
                 track,
                 start: BeatTime::ZERO,
                 length: BeatTime::ONE,
-            }),
+            })),
         );
         let Created::Clip(clip) = event.created.unwrap() else {
             panic!("clip")
@@ -581,7 +581,9 @@ mod tests {
         .unwrap();
         let mut editor = hex_project::Editor::new(projection.project.as_ref().clone(), 1).unwrap();
         editor
-            .execute(Command::InsertInstrument { track, state })
+            .execute(Command::from(
+                hex_project::DeviceCommand::InsertInstrument { track, state },
+            ))
             .unwrap();
         projection.project = Arc::new(editor.project().clone());
         assert!(
@@ -712,9 +714,11 @@ mod tests {
         let audio_clip = imported.state.project.tracks()[0].clips()[0].id();
         crate::service::sampler_export::tests::assign(&builder, original.source().to_owned());
         builder
-            .submit(Request::Edit(Command::AddTrack {
-                name: "dest".into(),
-            }))
+            .submit(Request::Edit(Command::from(
+                hex_project::TrackCommand::AddTrack {
+                    name: "dest".into(),
+                },
+            )))
             .unwrap();
         let with_dest = crate::service::sampler_export::tests::event(&builder);
         assert!(with_dest.error.is_none());
@@ -727,11 +731,13 @@ mod tests {
             .unwrap()
             .id();
         builder
-            .submit(Request::Edit(Command::PlaceMidiClip {
-                track: midi_track,
-                start: BeatTime::ZERO,
-                length: BeatTime::from_quarters(1).unwrap(),
-            }))
+            .submit(Request::Edit(Command::from(
+                hex_project::MidiCommand::PlaceMidiClip {
+                    track: midi_track,
+                    start: BeatTime::ZERO,
+                    length: BeatTime::from_quarters(1).unwrap(),
+                },
+            )))
             .unwrap();
         let placed = crate::service::sampler_export::tests::event(&builder);
         assert!(placed.error.is_none());
@@ -739,14 +745,16 @@ mod tests {
             panic!("expected midi clip")
         };
         builder
-            .submit(Request::Edit(Command::AddMidiNote {
-                clip: midi_clip,
-                start: BeatTime::ZERO,
-                duration: BeatTime::from_quarters(1).unwrap(),
-                pitch: 60,
-                channel: 0,
-                velocity: 127,
-            }))
+            .submit(Request::Edit(Command::from(
+                hex_project::MidiCommand::AddMidiNote {
+                    clip: midi_clip,
+                    start: BeatTime::ZERO,
+                    duration: BeatTime::from_quarters(1).unwrap(),
+                    pitch: 60,
+                    channel: 0,
+                    velocity: 127,
+                },
+            )))
             .unwrap();
         assert!(
             crate::service::sampler_export::tests::event(&builder)
@@ -1075,9 +1083,9 @@ mod tests {
 
         let Created::Track(midi_track) = session
             .editor
-            .execute(Command::AddMidiTrack {
+            .execute(Command::from(hex_project::MidiCommand::AddMidiTrack {
                 name: "synth".into(),
-            })
+            }))
             .unwrap()
         else {
             panic!("expected midi track")
@@ -1089,32 +1097,34 @@ mod tests {
         .unwrap();
         session
             .editor
-            .execute(Command::InsertInstrument {
-                track: midi_track,
-                state: synth_state,
-            })
+            .execute(Command::from(
+                hex_project::DeviceCommand::InsertInstrument {
+                    track: midi_track,
+                    state: synth_state,
+                },
+            ))
             .unwrap();
         let Created::Clip(midi_clip) = session
             .editor
-            .execute(Command::PlaceMidiClip {
+            .execute(Command::from(hex_project::MidiCommand::PlaceMidiClip {
                 track: midi_track,
                 start: BeatTime::ZERO,
                 length: BeatTime::from_quarters(1).unwrap(),
-            })
+            }))
             .unwrap()
         else {
             panic!("expected midi clip")
         };
         session
             .editor
-            .execute(Command::AddMidiNote {
+            .execute(Command::from(hex_project::MidiCommand::AddMidiNote {
                 clip: midi_clip,
                 start: BeatTime::ZERO,
                 duration: BeatTime::from_quarters(1).unwrap(),
                 pitch: 60,
                 channel: 0,
                 velocity: 120,
-            })
+            }))
             .unwrap();
         assert!(session.uses_ordinary_worker_publication());
         let before_snapshot = session.project().snapshot();

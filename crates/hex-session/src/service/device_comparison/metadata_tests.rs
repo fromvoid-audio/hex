@@ -80,12 +80,15 @@ fn comparison_metadata_both_modes_save_status_history_keep_exact_preparation_sou
         );
         let initial = run(
             &service,
-            Request::Edit(Command::InsertTrackWithDevice {
-                name: "notes".into(),
-                before_track: None,
-                slot: hex_project::TrackDeviceSlot::Instrument,
-                state: hex_project::default_instrument_state().expect("fixture instrument state"),
-            }),
+            Request::Edit(Command::from(
+                hex_project::TrackCommand::InsertTrackWithDevice {
+                    name: "notes".into(),
+                    before_track: None,
+                    slot: hex_project::TrackDeviceSlot::Instrument,
+                    state: hex_project::default_instrument_state()
+                        .expect("fixture instrument state"),
+                },
+            )),
         );
         let device = initial
             .state
@@ -196,10 +199,10 @@ fn comparison_metadata_both_modes_save_status_history_keep_exact_preparation_sou
         // An audible edit must break the equivalence and produce a new source.
         let audio = run(
             &service,
-            Request::Edit(Command::Mute {
+            Request::Edit(Command::from(hex_project::TrackCommand::Mute {
                 track: initial.state.project.tracks().last().unwrap().id(),
                 muted: true,
-            }),
+            })),
         );
         assert!(audio.state.comparison_audio.is_none());
         assert!(!Arc::ptr_eq(
@@ -251,12 +254,14 @@ fn comparison_metadata_event_backpressure_keeps_native_source_and_order_without_
     event(&service);
     let initial = run(
         &service,
-        Request::Edit(Command::InsertTrackWithDevice {
-            name: "held".into(),
-            before_track: None,
-            slot: hex_project::TrackDeviceSlot::Instrument,
-            state: hex_project::default_instrument_state().expect("fixture instrument state"),
-        }),
+        Request::Edit(Command::from(
+            hex_project::TrackCommand::InsertTrackWithDevice {
+                name: "held".into(),
+                before_track: None,
+                slot: hex_project::TrackDeviceSlot::Instrument,
+                state: hex_project::default_instrument_state().expect("fixture instrument state"),
+            },
+        )),
     );
     let device = initial.state.project.tracks()[0].instrument().unwrap().id();
     let count = sources.lock().unwrap().len();

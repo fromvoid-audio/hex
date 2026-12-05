@@ -387,10 +387,12 @@ mod tests {
         let mut editor =
             hex_project::Editor::new(hex_project::Project::new(48_000).unwrap(), 8).unwrap();
         let hex_project::Created::Device(device) = editor
-            .execute(hex_project::Command::InsertMainDevice {
-                before: None,
-                state,
-            })
+            .execute(hex_project::Command::from(
+                hex_project::DeviceCommand::InsertMainDevice {
+                    before: None,
+                    state,
+                },
+            ))
             .unwrap()
         else {
             panic!("device");

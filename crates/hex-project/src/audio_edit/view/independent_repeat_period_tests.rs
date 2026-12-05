@@ -5,12 +5,12 @@ use crate::{Command, Created, Editor, Project};
 fn frame_occurrences_keep_source_separate_from_a_silent_repeat_gap() {
     let mut editor = Editor::new(Project::new(48_000).unwrap(), 8).unwrap();
     let Created::Imported { clip, .. } = editor
-        .execute(Command::ImportAudioTrack {
+        .execute(Command::from(crate::ClipCommand::ImportAudioTrack {
             name: "source".into(),
             path: "source.wav".into(),
             sample_rate: 48_000,
             frames: 10,
-        })
+        }))
         .unwrap()
     else {
         panic!("audio fixture")

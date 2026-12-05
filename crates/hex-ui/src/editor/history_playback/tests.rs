@@ -220,29 +220,31 @@ fn feedback_commands() -> Vec<hex_project::Command> {
         commands.push(command);
         result
     };
-    let Created::Track(track) = edit(Command::InsertTrackWithDevice {
-        name: "feedback".into(),
-        before_track: None,
-        slot: hex_project::TrackDeviceSlot::Instrument,
-        state,
-    }) else {
+    let Created::Track(track) = edit(Command::from(
+        hex_project::TrackCommand::InsertTrackWithDevice {
+            name: "feedback".into(),
+            before_track: None,
+            slot: hex_project::TrackDeviceSlot::Instrument,
+            state,
+        },
+    )) else {
         panic!("instrument track")
     };
-    let Created::Clip(clip) = edit(Command::PlaceMidiClip {
+    let Created::Clip(clip) = edit(Command::from(hex_project::MidiCommand::PlaceMidiClip {
         track,
         start: BeatTime::ZERO,
         length: BeatTime::ONE,
-    }) else {
+    })) else {
         panic!("midi clip")
     };
-    edit(Command::AddMidiNote {
+    edit(Command::from(hex_project::MidiCommand::AddMidiNote {
         clip,
         start: BeatTime::ZERO,
         duration: BeatTime::ONE,
         pitch: 60,
         channel: 0,
         velocity: 100,
-    });
+    }));
     commands
 }
 
@@ -291,9 +293,11 @@ fn latest_history_intent_on_an_ordinary_graph_waits_for_prior_then_exact_ack(
 ) {
     let mut fixture = crate::editor::worker_ui_fixture::open(
         cx,
-        vec![hex_project::Command::AddTrack {
-            name: "arrangement".into(),
-        }],
+        vec![hex_project::Command::from(
+            hex_project::TrackCommand::AddTrack {
+                name: "arrangement".into(),
+            },
+        )],
     );
     let editor = fixture.editor.clone();
     let mut visual = VisualTestContext::from_window(fixture.handle, cx);

@@ -72,9 +72,13 @@ fn session() -> Session {
 }
 
 fn add_track(session: &mut Session) -> TrackId {
-    let Ok(Created::Track(track)) = session.editor.execute(Command::AddTrack {
-        name: "target".into(),
-    }) else {
+    let Ok(Created::Track(track)) =
+        session
+            .editor
+            .execute(Command::from(hex_project::TrackCommand::AddTrack {
+                name: "target".into(),
+            }))
+    else {
         panic!("expected a track");
     };
     track
@@ -242,10 +246,14 @@ fn single_file_clip_and_session_imports_reuse_resident_asset() {
     let (_, _, placed) = imported(&clip);
     assert_eq!(session.project().clip(placed).expect("clip").start(), 5);
 
-    let Ok(Created::Scene(scene)) = session.editor.execute(Command::InsertScene {
-        name: "scene 1".into(),
-        before: None,
-    }) else {
+    let Ok(Created::Scene(scene)) =
+        session
+            .editor
+            .execute(Command::from(hex_project::ClipCommand::InsertScene {
+                name: "scene 1".into(),
+                before: None,
+            }))
+    else {
         panic!("expected a scene");
     };
     session
@@ -275,7 +283,12 @@ fn refused_reuse_placement_leaves_project_history_and_residency_unchanged() {
         .import_prepared_revision(prepared(&path), None)
         .expect("first import");
     let track = add_track(&mut session);
-    assert!(session.editor.execute(Command::RemoveTrack(track)).is_ok());
+    assert!(
+        session
+            .editor
+            .execute(Command::from(hex_project::TrackCommand::RemoveTrack(track)))
+            .is_ok()
+    );
     let before = session.project().clone();
     let residency_before = residency(&session);
     let undo_depth = session.editor.can_undo();

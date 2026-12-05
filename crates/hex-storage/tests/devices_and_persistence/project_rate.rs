@@ -6,18 +6,18 @@ use hex_project::{
 fn converted_warped_aliases_round_trip_in_the_existing_storage_format() {
     let mut editor = Editor::new(Project::new(44_100).unwrap(), 8).unwrap();
     let Created::Imported { asset, clip, .. } = editor
-        .execute(Command::ImportAudioTrack {
+        .execute(Command::from(hex_project::ClipCommand::ImportAudioTrack {
             name: "source".into(),
             path: "Untouched.wav".into(),
             sample_rate: 44_100,
             frames: 88_200,
-        })
+        }))
         .unwrap()
     else {
         panic!("audio import");
     };
     editor
-        .execute(Command::SetAudioClipWarp {
+        .execute(Command::from(hex_project::ClipCommand::SetAudioClipWarp {
             clip,
             settings: Some(WarpSettings {
                 mode: WarpMode::RePitch,
@@ -36,17 +36,19 @@ fn converted_warped_aliases_round_trip_in_the_existing_storage_format() {
                     },
                 ],
             }),
-        })
+        }))
         .unwrap();
     editor
-        .execute(Command::SetClipFades {
+        .execute(Command::from(hex_project::ClipCommand::SetClipFades {
             clip,
             fade_in: 441,
             fade_out: 882,
-        })
+        }))
         .unwrap();
     editor
-        .execute(Command::DuplicateAliasClips(vec![clip]))
+        .execute(Command::from(
+            hex_project::ClipCommand::DuplicateAliasClips(vec![clip]),
+        ))
         .unwrap();
     let original = editor.project();
     let converted = original.at_sample_rate(48_000).unwrap();

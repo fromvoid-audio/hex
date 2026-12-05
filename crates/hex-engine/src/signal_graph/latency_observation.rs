@@ -137,10 +137,10 @@ mod tests {
         for name in ["inner", "outer"] {
             let Created::Track(group) = f
                 .editor
-                .execute(Command::GroupTracks {
+                .execute(Command::from(hex_project::TrackCommand::GroupTracks {
                     tracks: TrackSelectionIds::new(&children).unwrap(),
                     name: name.into(),
-                })
+                }))
                 .unwrap()
             else {
                 panic!("group")
@@ -150,29 +150,29 @@ mod tests {
         }
         let Created::ReturnTrack(bus) = f
             .editor
-            .execute(Command::AddReturnTrack {
+            .execute(Command::from(hex_project::TrackCommand::AddReturnTrack {
                 name: "return".into(),
-            })
+            }))
             .unwrap()
         else {
             panic!("return")
         };
         let mut downstream_devices = Vec::new();
         for command in [
-            Command::SetReturnSend {
+            Command::from(hex_project::TrackCommand::SetReturnSend {
                 track: groups[1],
                 return_track: bus,
                 gain: 1.0,
-            },
-            Command::InsertReturnDevice {
+            }),
+            Command::from(hex_project::DeviceCommand::InsertReturnDevice {
                 return_track: bus,
                 before: None,
                 state: state(4).unwrap(),
-            },
-            Command::InsertMainDevice {
+            }),
+            Command::from(hex_project::DeviceCommand::InsertMainDevice {
                 before: None,
                 state: state(7).unwrap(),
-            },
+            }),
         ] {
             if let Created::Device(device) = f.editor.execute(command).unwrap() {
                 downstream_devices.push(device);
@@ -239,10 +239,10 @@ mod tests {
 
         let device = f.editor.project().track(f.tracks[0]).unwrap().devices()[1].id();
         f.editor
-            .execute(Command::SetDeviceBypass {
+            .execute(Command::from(hex_project::DeviceCommand::SetDeviceBypass {
                 device,
                 bypassed: true,
-            })
+            }))
             .unwrap();
         let next = PreparedPlaybackObservation::prepare_on_control(&prepare(&f).unwrap()).unwrap();
         assert_eq!(next.track_latency(f.tracks[0]), facts(3, 3, 0));
@@ -283,14 +283,14 @@ mod tests {
         assert_eq!(observe(&f).track_latency(track).unwrap().local_frames, 0);
         let Created::Device(device) = f
             .editor
-            .execute(Command::InsertDevice {
+            .execute(Command::from(hex_project::DeviceCommand::InsertDevice {
                 track,
                 before: None,
                 state: crate::default_native_device_state(
                     hex_lattice_contract::DeviceTypeId::from_static("hex.overdrive"),
                 )
                 .unwrap(),
-            })
+            }))
             .unwrap()
         else {
             panic!("effect")
@@ -298,10 +298,10 @@ mod tests {
         let enabled = observe(&f);
         assert!(enabled.track_latency(track).unwrap().local_frames > 0);
         f.editor
-            .execute(Command::SetDeviceBypass {
+            .execute(Command::from(hex_project::DeviceCommand::SetDeviceBypass {
                 device,
                 bypassed: true,
-            })
+            }))
             .unwrap();
         let bypassed = observe(&f);
         assert_eq!(bypassed.track_latency(track), enabled.track_latency(track));

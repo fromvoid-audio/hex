@@ -28,12 +28,14 @@ fn render(project: &crate::Project, partitions: &[usize], frames: usize) -> Vec<
 fn grouping_differently_gained_clips_uses_one_curve_for_release_tails() {
     let mut editor = Editor::new(Project::new(8000).unwrap(), 16).unwrap();
     let Created::Track(track) = editor
-        .execute(Command::InsertTrackWithDevice {
-            name: "keys".into(),
-            before_track: None,
-            slot: hex_project::TrackDeviceSlot::Instrument,
-            state: hex_project::default_instrument_state().unwrap(),
-        })
+        .execute(Command::from(
+            hex_project::TrackCommand::InsertTrackWithDevice {
+                name: "keys".into(),
+                before_track: None,
+                slot: hex_project::TrackDeviceSlot::Instrument,
+                state: hex_project::default_instrument_state().unwrap(),
+            },
+        ))
         .unwrap()
     else {
         panic!("track")
@@ -41,30 +43,30 @@ fn grouping_differently_gained_clips_uses_one_curve_for_release_tails() {
     let mut clips = Vec::new();
     for (start, pitch, db) in [(0, 60, -6_000), (1, 67, 6_000)] {
         let Created::Clip(clip) = editor
-            .execute(Command::PlaceMidiClip {
+            .execute(Command::from(hex_project::MidiCommand::PlaceMidiClip {
                 track,
                 start: beat(start),
                 length: beat(1),
-            })
+            }))
             .unwrap()
         else {
             panic!("clip")
         };
         editor
-            .execute(Command::AddMidiNote {
+            .execute(Command::from(hex_project::MidiCommand::AddMidiNote {
                 clip,
                 start: beat(0),
                 duration: beat(1),
                 pitch,
                 channel: 0,
                 velocity: 100,
-            })
+            }))
             .unwrap();
         editor
-            .execute(Command::SetMidiClipGain {
+            .execute(Command::from(hex_project::MidiCommand::SetMidiClipGain {
                 clip,
                 gain: hex_project::ClipGain::new(db).unwrap(),
-            })
+            }))
             .unwrap();
         clips.push(clip);
     }
@@ -73,7 +75,9 @@ fn grouping_differently_gained_clips_uses_one_curve_for_release_tails() {
         &[17, 256],
         8500,
     );
-    editor.execute(Command::GroupClips(clips)).unwrap();
+    editor
+        .execute(Command::from(hex_project::ClipCommand::GroupClips(clips)))
+        .unwrap();
     let after = render(
         &crate::compile::project(editor.project(), &BTreeMap::new()).unwrap(),
         &[17, 256],
@@ -113,12 +117,14 @@ fn grouping_different_curves_uses_one_curve_for_release_tails() {
     use hex_project::{MidiClipGain, MidiClipVolume, MidiClipVolumePoint};
     let mut editor = Editor::new(Project::new(8000).unwrap(), 16).unwrap();
     let Created::Track(track) = editor
-        .execute(Command::InsertTrackWithDevice {
-            name: "keys".into(),
-            before_track: None,
-            slot: hex_project::TrackDeviceSlot::Instrument,
-            state: hex_project::default_instrument_state().unwrap(),
-        })
+        .execute(Command::from(
+            hex_project::TrackCommand::InsertTrackWithDevice {
+                name: "keys".into(),
+                before_track: None,
+                slot: hex_project::TrackDeviceSlot::Instrument,
+                state: hex_project::default_instrument_state().unwrap(),
+            },
+        ))
         .unwrap()
     else {
         panic!("track")
@@ -126,37 +132,39 @@ fn grouping_different_curves_uses_one_curve_for_release_tails() {
     let mut clips = Vec::new();
     for (start, pitch, gain) in [(0, 60, 0.5), (1, 67, 2.0)] {
         let Created::Clip(clip) = editor
-            .execute(Command::PlaceMidiClip {
+            .execute(Command::from(hex_project::MidiCommand::PlaceMidiClip {
                 track,
                 start: beat(start),
                 length: beat(1),
-            })
+            }))
             .unwrap()
         else {
             panic!("clip")
         };
         editor
-            .execute(Command::AddMidiNote {
+            .execute(Command::from(hex_project::MidiCommand::AddMidiNote {
                 clip,
                 start: beat(0),
                 duration: beat(1),
                 pitch,
                 channel: 0,
                 velocity: 100,
-            })
+            }))
             .unwrap();
         editor
-            .execute(Command::ReplaceMidiClipVolume {
-                clip,
-                volume: MidiClipVolume::new(
-                    vec![MidiClipVolumePoint::linear(
-                        beat(0),
-                        MidiClipGain::new(gain).unwrap(),
-                    )],
-                    beat(1),
-                )
-                .unwrap(),
-            })
+            .execute(Command::from(
+                hex_project::MidiCommand::ReplaceMidiClipVolume {
+                    clip,
+                    volume: MidiClipVolume::new(
+                        vec![MidiClipVolumePoint::linear(
+                            beat(0),
+                            MidiClipGain::new(gain).unwrap(),
+                        )],
+                        beat(1),
+                    )
+                    .unwrap(),
+                },
+            ))
             .unwrap();
         clips.push(clip);
     }
@@ -169,24 +177,28 @@ fn grouping_different_curves_uses_one_curve_for_release_tails() {
     // the expected shared-curve output once the second clip starts.
     let mut uniform = Editor::new(editor.project().clone(), 1).unwrap();
     uniform
-        .execute(Command::ReplaceMidiClipVolume {
-            clip: clips[0],
-            volume: MidiClipVolume::new(
-                vec![MidiClipVolumePoint::linear(
-                    beat(0),
-                    MidiClipGain::new(2.0).unwrap(),
-                )],
-                beat(1),
-            )
-            .unwrap(),
-        })
+        .execute(Command::from(
+            hex_project::MidiCommand::ReplaceMidiClipVolume {
+                clip: clips[0],
+                volume: MidiClipVolume::new(
+                    vec![MidiClipVolumePoint::linear(
+                        beat(0),
+                        MidiClipGain::new(2.0).unwrap(),
+                    )],
+                    beat(1),
+                )
+                .unwrap(),
+            },
+        ))
         .unwrap();
     let expected_tail = render(
         &crate::compile::project(uniform.project(), &BTreeMap::new()).unwrap(),
         &[31, 97],
         8500,
     );
-    editor.execute(Command::GroupClips(clips)).unwrap();
+    editor
+        .execute(Command::from(hex_project::ClipCommand::GroupClips(clips)))
+        .unwrap();
     let after = render(
         &crate::compile::project(editor.project(), &BTreeMap::new()).unwrap(),
         &[17, 256],
@@ -228,12 +240,14 @@ fn grouping_different_curves_uses_one_curve_for_release_tails() {
 fn real_finite_voices_keep_independent_gain_endpoint_tails_and_partition_identity() {
     let mut editor = Editor::new(Project::new(8000).unwrap(), 16).unwrap();
     let Created::Track(track) = editor
-        .execute(Command::InsertTrackWithDevice {
-            name: "keys".into(),
-            before_track: None,
-            slot: hex_project::TrackDeviceSlot::Instrument,
-            state: hex_project::default_instrument_state().unwrap(),
-        })
+        .execute(Command::from(
+            hex_project::TrackCommand::InsertTrackWithDevice {
+                name: "keys".into(),
+                before_track: None,
+                slot: hex_project::TrackDeviceSlot::Instrument,
+                state: hex_project::default_instrument_state().unwrap(),
+            },
+        ))
         .unwrap()
     else {
         panic!("track")
@@ -241,31 +255,34 @@ fn real_finite_voices_keep_independent_gain_endpoint_tails_and_partition_identit
     let mut clips = Vec::new();
     for (start, pitch) in [(0, 60), (1, 67)] {
         let Created::Clip(clip) = editor
-            .execute(Command::PlaceMidiClip {
+            .execute(Command::from(hex_project::MidiCommand::PlaceMidiClip {
                 track,
                 start: beat(start),
                 length: beat(1),
-            })
+            }))
             .unwrap()
         else {
             panic!("clip")
         };
         editor
-            .execute(Command::AddMidiNote {
+            .execute(Command::from(hex_project::MidiCommand::AddMidiNote {
                 clip,
                 start: beat(0),
                 duration: beat(1),
                 pitch,
                 channel: 0,
                 velocity: 100,
-            })
+            }))
             .unwrap();
         clips.push(clip);
     }
     let mut isolated = Vec::new();
     for removed in [clips[1], clips[0]] {
         let mut one = Editor::new(editor.project().clone(), 4).unwrap();
-        one.execute(Command::RemoveMidiClip(removed)).unwrap();
+        one.execute(Command::from(hex_project::MidiCommand::RemoveMidiClip(
+            removed,
+        )))
+        .unwrap();
         isolated.push(render(
             &crate::compile::project(one.project(), &BTreeMap::new()).unwrap(),
             &[256],
@@ -286,10 +303,12 @@ fn real_finite_voices_keep_independent_gain_endpoint_tails_and_partition_identit
     )
     .unwrap();
     editor
-        .execute(Command::ReplaceMidiClipVolume {
-            clip: clips[0],
-            volume: curve,
-        })
+        .execute(Command::from(
+            hex_project::MidiCommand::ReplaceMidiClipVolume {
+                clip: clips[0],
+                volume: curve,
+            },
+        ))
         .unwrap();
     let timing =
         crate::PreparedTempoMap::prepare(editor.project().tempo_map().clone(), 8000).unwrap();
@@ -339,10 +358,10 @@ fn real_finite_voices_keep_independent_gain_endpoint_tails_and_partition_identit
 
     let scalar = hex_project::ClipGain::new(-6_000).unwrap();
     editor
-        .execute(Command::SetMidiClipGain {
+        .execute(Command::from(hex_project::MidiCommand::SetMidiClipGain {
             clip: clips[0],
             gain: scalar,
-        })
+        }))
         .unwrap();
     let compiled = crate::compile::project(editor.project(), &BTreeMap::new()).unwrap();
     let scaled = render(&compiled, &[1, 17, 63, 511, 7], 8500);

@@ -108,23 +108,23 @@ mod tests {
     fn assignments_survive_history_snapshot_and_duplication_without_changing_other_tracks() {
         let mut editor = Editor::new(Project::new(48_000).unwrap(), 16).unwrap();
         let Created::Track(track) = editor
-            .execute(Command::AddTrack {
+            .execute(Command::from(crate::TrackCommand::AddTrack {
                 name: "drums".into(),
-            })
+            }))
             .unwrap()
         else {
             panic!("track")
         };
         let original = editor.project().clone();
         editor
-            .execute(Command::SetTrackTags {
+            .execute(Command::from(crate::TrackCommand::SetTrackTags {
                 track,
                 tags: vec![
                     TrackTag::new("Drums").unwrap(),
                     TrackTag::new("lowend").unwrap(),
                     TrackTag::new("drums").unwrap(),
                 ],
-            })
+            }))
             .unwrap();
         let tagged = editor.project().clone();
         assert_eq!(tagged.track(track).unwrap().tags().len(), 2);
@@ -134,10 +134,10 @@ mod tests {
         assert!(editor.redo());
         assert_eq!(editor.project(), &tagged);
         editor
-            .execute(Command::DuplicateTracks {
+            .execute(Command::from(crate::TrackCommand::DuplicateTracks {
                 tracks: crate::TrackSelectionIds::new(&[track]).unwrap(),
                 without_clips: true,
-            })
+            }))
             .unwrap();
         assert_eq!(
             editor.project().tracks()[1].tags(),
@@ -145,10 +145,10 @@ mod tests {
         );
         let copy = editor.project().tracks()[1].id();
         editor
-            .execute(Command::SetTrackTags {
+            .execute(Command::from(crate::TrackCommand::SetTrackTags {
                 track: copy,
                 tags: Vec::new(),
-            })
+            }))
             .unwrap();
         assert_eq!(
             editor.project().track(track).unwrap().tags(),
@@ -157,10 +157,10 @@ mod tests {
         let before = editor.project().clone();
         assert!(
             editor
-                .execute(Command::SetTrackTags {
+                .execute(Command::from(crate::TrackCommand::SetTrackTags {
                     track: copy,
                     tags: vec![TrackTag::new("x").unwrap(); 17]
-                })
+                }))
                 .is_err()
         );
         assert_eq!(editor.project(), &before);

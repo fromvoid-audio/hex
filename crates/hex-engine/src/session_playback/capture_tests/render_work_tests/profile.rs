@@ -10,39 +10,41 @@ fn workload(compensated: bool) -> Project {
     for index in 0..100 {
         let track = if index % 5 == 0 {
             let Created::Track(track) = editor
-                .execute(Command::InsertTrackWithDevice {
-                    name: format!("midi {index}"),
-                    before_track: None,
-                    slot: hex_project::TrackDeviceSlot::Instrument,
-                    state: crate::default_native_device_state_for_class(
-                        crate::NativeDeviceClass::Instrument,
-                        hex_devices::SINE_INSTRUMENT_TYPE_ID,
-                    )
-                    .unwrap(),
-                })
+                .execute(Command::from(
+                    hex_project::TrackCommand::InsertTrackWithDevice {
+                        name: format!("midi {index}"),
+                        before_track: None,
+                        slot: hex_project::TrackDeviceSlot::Instrument,
+                        state: crate::default_native_device_state_for_class(
+                            crate::NativeDeviceClass::Instrument,
+                            hex_devices::SINE_INSTRUMENT_TYPE_ID,
+                        )
+                        .unwrap(),
+                    },
+                ))
                 .unwrap()
             else {
                 panic!("midi track");
             };
             let Created::Clip(clip) = editor
-                .execute(Command::PlaceMidiClip {
+                .execute(Command::from(hex_project::MidiCommand::PlaceMidiClip {
                     track,
                     start: BeatTime::ZERO,
                     length: BeatTime::from_quarters(64).unwrap(),
-                })
+                }))
                 .unwrap()
             else {
                 panic!("midi clip");
             };
             editor
-                .execute(Command::AddMidiNote {
+                .execute(Command::from(hex_project::MidiCommand::AddMidiNote {
                     clip,
                     start: BeatTime::ZERO,
                     duration: BeatTime::from_quarters(64).unwrap(),
                     pitch: 60,
                     velocity: 96,
                     channel: 0,
-                })
+                }))
                 .unwrap();
             track
         } else {
@@ -52,26 +54,30 @@ fn workload(compensated: bool) -> Project {
                     asset: imported,
                     clip,
                 } = editor
-                    .execute(Command::ImportPreparedAudioTrack {
-                        name: "audio".into(),
-                        path: "original-profile.wav".into(),
-                        source_sample_rate: 48_000,
-                        source_frames: 32,
-                        playback_frames: 32,
-                        conversion_version: hex_project::IDENTITY_CONVERSION,
-                    })
+                    .execute(Command::from(
+                        hex_project::ClipCommand::ImportPreparedAudioTrack {
+                            name: "audio".into(),
+                            path: "original-profile.wav".into(),
+                            source_sample_rate: 48_000,
+                            source_frames: 32,
+                            playback_frames: 32,
+                            conversion_version: hex_project::IDENTITY_CONVERSION,
+                        },
+                    ))
                     .unwrap()
                 else {
                     panic!("audio asset");
                 };
-                editor.execute(Command::RemoveClip(clip)).unwrap();
+                editor
+                    .execute(Command::from(hex_project::ClipCommand::RemoveClip(clip)))
+                    .unwrap();
                 asset = Some(imported);
                 track
             } else {
                 let Created::Track(track) = editor
-                    .execute(Command::AddTrack {
+                    .execute(Command::from(hex_project::TrackCommand::AddTrack {
                         name: format!("audio {index}"),
-                    })
+                    }))
                     .unwrap()
                 else {
                     panic!("audio track");
@@ -79,7 +85,7 @@ fn workload(compensated: bool) -> Project {
                 track
             };
             editor
-                .execute(Command::PlaceClip {
+                .execute(Command::from(hex_project::ClipCommand::PlaceClip {
                     track,
                     asset: asset.unwrap(),
                     start: 0,
@@ -87,13 +93,13 @@ fn workload(compensated: bool) -> Project {
                     source_offset: 0,
                     source_length: 32,
                     looping: true,
-                })
+                }))
                 .unwrap();
             track
         };
         if index % 10 == 0 {
             editor
-                .execute(Command::InsertDevice {
+                .execute(Command::from(hex_project::DeviceCommand::InsertDevice {
                     track,
                     before: None,
                     state: crate::default_native_device_state_for_class(
@@ -105,7 +111,7 @@ fn workload(compensated: bool) -> Project {
                         }),
                     )
                     .unwrap(),
-                })
+                }))
                 .unwrap();
         }
     }

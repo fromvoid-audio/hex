@@ -18,38 +18,43 @@ fn tracks_with_timing(timing: bool) -> (Playback, [OutputCaptureId; 2]) {
     let mut media = BTreeMap::new();
     for (name, value) in [("left", [0.25, 0.0]), ("right", [0.0, -0.5])] {
         let Created::Imported { track, asset, .. } = editor
-            .execute(Command::ImportAudioTrack {
+            .execute(Command::from(hex_project::ClipCommand::ImportAudioTrack {
                 name: name.into(),
                 path: format!("{name}.wav").into(),
                 sample_rate: 48_000,
                 frames: 512,
-            })
+            }))
             .unwrap()
         else {
             panic!("expected imported track");
         };
-        editor.execute(Command::Gain { track, gain: 1.0 }).unwrap();
+        editor
+            .execute(Command::from(hex_project::TrackCommand::Gain {
+                track,
+                gain: 1.0,
+            }))
+            .unwrap();
         tracks.push(Track(track));
         media.insert(asset, Audio::new(48_000, vec![value; 512]).unwrap());
     }
     if timing {
         editor
-            .execute(Command::SetProjectTempo {
+            .execute(Command::from(hex_project::TrackCommand::SetProjectTempo {
                 tempo: hex_project::Tempo::new(120_000_000).unwrap(),
-            })
+            }))
             .unwrap();
         editor
-            .execute(Command::SetTempoPoint {
+            .execute(Command::from(hex_project::TrackCommand::SetTempoPoint {
                 beat: hex_project::BeatTime::from_raw(1 << 24), // frame 94
                 tempo: hex_project::Tempo::new(60_000_000).unwrap(),
-            })
+            }))
             .unwrap();
         editor
-            .execute(Command::SetLoopRegion {
+            .execute(Command::from(hex_project::TrackCommand::SetLoopRegion {
                 start: 32,
                 end: 160,
                 enabled: true,
-            })
+            }))
             .unwrap();
     }
     let prepared =
@@ -650,9 +655,9 @@ fn bound_recording_publishes_timing_without_pcm_only_after_output_acceptance() {
 fn timing_only_recording_keeps_live_input_out_of_capture() {
     let mut editor = Editor::new(Project::new(48_000).unwrap(), 4).unwrap();
     let Created::Track(track) = editor
-        .execute(Command::AddTrack {
+        .execute(Command::from(hex_project::TrackCommand::AddTrack {
             name: "input".into(),
-        })
+        }))
         .unwrap()
     else {
         panic!("track")

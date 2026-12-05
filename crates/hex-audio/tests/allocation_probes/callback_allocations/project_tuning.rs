@@ -10,12 +10,15 @@ fn builtin_fm4_and_operator_custom_tuning_handoff_and_release_allocate_nothing()
     ] {
         let mut editor = Editor::new(Project::new(RATE).unwrap(), 16).unwrap();
         let Created::Track(track) = editor
-            .execute(Command::InsertTrackWithDevice {
-                name: "tuned native".into(),
-                before_track: None,
-                slot: hex_project::TrackDeviceSlot::Instrument,
-                state: hex_project::default_instrument_state().expect("fixture instrument state"),
-            })
+            .execute(Command::from(
+                hex_project::TrackCommand::InsertTrackWithDevice {
+                    name: "tuned native".into(),
+                    before_track: None,
+                    slot: hex_project::TrackDeviceSlot::Instrument,
+                    state: hex_project::default_instrument_state()
+                        .expect("fixture instrument state"),
+                },
+            ))
             .unwrap()
         else {
             panic!("track");
@@ -33,7 +36,9 @@ fn builtin_fm4_and_operator_custom_tuning_handoff_and_release_allocate_nothing()
         )
         .unwrap();
         editor
-            .execute(Command::ReplaceDeviceState { device, state })
+            .execute(Command::from(
+                hex_project::DeviceCommand::ReplaceDeviceState { device, state },
+            ))
             .unwrap();
         let input = Arc::new(hex_engine::computer_keyboard::ComputerKeyboardInput::default());
         input.set_key(0, Some((60, 100, 1))).unwrap();
@@ -44,14 +49,14 @@ fn builtin_fm4_and_operator_custom_tuning_handoff_and_release_allocate_nothing()
             let mut scale = editor.project().tuning().scale();
             scale.set_reference(60, hz, 0).unwrap();
             editor
-                .execute(Command::SetTuning(
+                .execute(Command::from(hex_project::TrackCommand::SetTuning(
                     hex_tuning::ProjectTuning::new(
                         true,
                         scale,
                         editor.project().tuning().audition(),
                     )
                     .unwrap(),
-                ))
+                )))
                 .unwrap();
             let project = editor.project().clone();
             let revision = Arc::new(
@@ -116,12 +121,14 @@ fn builtin_fm4_and_operator_custom_tuning_handoff_and_release_allocate_nothing()
 fn held_keyboard_tuning_publication_and_retirement_allocate_nothing() {
     let mut editor = Editor::new(Project::new(RATE).unwrap(), 16).unwrap();
     let Created::Track(track) = editor
-        .execute(Command::InsertTrackWithDevice {
-            name: "tuning".into(),
-            before_track: None,
-            slot: hex_project::TrackDeviceSlot::Instrument,
-            state: hex_project::default_instrument_state().expect("fixture instrument state"),
-        })
+        .execute(Command::from(
+            hex_project::TrackCommand::InsertTrackWithDevice {
+                name: "tuning".into(),
+                before_track: None,
+                slot: hex_project::TrackDeviceSlot::Instrument,
+                state: hex_project::default_instrument_state().expect("fixture instrument state"),
+            },
+        ))
         .unwrap()
     else {
         panic!("track")
@@ -154,10 +161,10 @@ fn held_keyboard_tuning_publication_and_retirement_allocate_nothing() {
         let mut scale = old_project.tuning().scale();
         scale.set_reference(60, hz, 0).unwrap();
         editor
-            .execute(Command::SetTuning(
+            .execute(Command::from(hex_project::TrackCommand::SetTuning(
                 hex_tuning::ProjectTuning::new(true, scale, old_project.tuning().audition())
                     .unwrap(),
-            ))
+            )))
             .unwrap();
         let project = editor.project().clone();
         let revision = Arc::new(
@@ -211,10 +218,10 @@ fn reference_audition_retargets_with_exact_phase_envelope_and_zero_callback_allo
         let mut scale = editor.project().tuning().scale();
         scale.set_reference(60, hz, 0).unwrap();
         editor
-            .execute(Command::SetTuning(
+            .execute(Command::from(hex_project::TrackCommand::SetTuning(
                 hex_tuning::ProjectTuning::new(true, scale, editor.project().tuning().audition())
                     .unwrap(),
-            ))
+            )))
             .unwrap();
         let revision = Arc::new(
             PreparedRevision::prepare(
@@ -253,10 +260,10 @@ fn reference_audition_retargets_with_exact_phase_envelope_and_zero_callback_allo
         let mut scale = editor.project().tuning().scale();
         scale.set_reference(root_key, hz, 0).unwrap();
         editor
-            .execute(Command::SetTuning(
+            .execute(Command::from(hex_project::TrackCommand::SetTuning(
                 hex_tuning::ProjectTuning::new(true, scale, editor.project().tuning().audition())
                     .unwrap(),
-            ))
+            )))
             .unwrap();
         let revision = Arc::new(
             PreparedRevision::prepare(

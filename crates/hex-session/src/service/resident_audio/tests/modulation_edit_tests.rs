@@ -39,11 +39,15 @@ fn modulation_edit_is_revision_bound_and_commits_only_after_resident_admission()
         service.submit(request).unwrap();
         receive()
     };
-    let added = submit(Request::Edit(Command::InsertMainDevice {
-        before: None,
-        state: hex_engine::default_native_device_state(DeviceTypeId::from_static("hex.utility"))
+    let added = submit(Request::Edit(Command::from(
+        hex_project::DeviceCommand::InsertMainDevice {
+            before: None,
+            state: hex_engine::default_native_device_state(DeviceTypeId::from_static(
+                "hex.utility",
+            ))
             .unwrap(),
-    }));
+        },
+    )));
     let Some(Created::Device(device)) = added.created else {
         panic!("main effect: {:?}", added.error);
     };

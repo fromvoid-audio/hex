@@ -7,7 +7,9 @@ use crate::theme;
 use gpui::{Context, Div, Entity, Subscription, div, prelude::*, px};
 use hex_engine::AudioSourceContext;
 use hex_lattice_contract::ParameterValue;
-use hex_project::{Command, RelativeTrackGains, ReturnId, ReturnTrack, Track, TrackId};
+use hex_project::{
+    Command, RelativeTrackGains, ReturnId, ReturnTrack, Track, TrackCommand, TrackId,
+};
 use hex_session::{
     device_gesture::GestureTarget,
     service::{Event, Request},
@@ -91,13 +93,15 @@ impl RecoveryTarget {
                 if project.track(*track).is_none_or(automated) {
                     return Err("automation owns gain · edit or clear the gain lane");
                 }
-                Ok(Command::Gain {
+                Ok(Command::from(hex_project::TrackCommand::Gain {
                     track: *track,
                     gain: value,
-                })
+                }))
             }
             Self::TrackGains(group) => group.command(project, value).map_err(|error| error.0),
-            Self::MainGain => Ok(Command::MasterGain { gain: value }),
+            Self::MainGain => Ok(Command::from(hex_project::TrackCommand::MasterGain {
+                gain: value,
+            })),
             Self::ReturnGain(return_track) => {
                 if !project
                     .return_tracks()
@@ -106,32 +110,35 @@ impl RecoveryTarget {
                 {
                     return Err("return track no longer exists");
                 }
-                Ok(Command::ReturnGain {
+                Ok(Command::from(hex_project::TrackCommand::ReturnGain {
                     return_track: *return_track,
                     gain: value,
-                })
+                }))
             }
             Self::TrackBalance(track) => {
                 if project.track(*track).is_none() {
                     return Err("track no longer exists");
                 }
-                Ok(Command::Balance {
+                Ok(Command::from(hex_project::TrackCommand::Balance {
                     track: *track,
                     balance: value,
-                })
+                }))
             }
         }
     }
 
     fn matches_request(&self, request: &Request) -> bool {
-        match (self, request) {
-            (Self::TrackGain(id), Request::Edit(Command::Gain { track, .. })) => id == track,
-            (Self::TrackGains(_), Request::Edit(Command::SetTrackGains { .. })) => true,
-            (Self::MainGain, Request::Edit(Command::MasterGain { .. })) => true,
-            (Self::ReturnGain(id), Request::Edit(Command::ReturnGain { return_track, .. })) => {
+        let Request::Edit(Command::Track(cmd)) = request else {
+            return false;
+        };
+        match (self, cmd.as_ref()) {
+            (Self::TrackGain(id), TrackCommand::Gain { track, .. }) => id == track,
+            (Self::TrackGains(_), TrackCommand::SetTrackGains { .. }) => true,
+            (Self::MainGain, TrackCommand::MasterGain { .. }) => true,
+            (Self::ReturnGain(id), TrackCommand::ReturnGain { return_track, .. }) => {
                 id == return_track
             }
-            (Self::TrackBalance(id), Request::Edit(Command::Balance { track, .. })) => id == track,
+            (Self::TrackBalance(id), TrackCommand::Balance { track, .. }) => id == track,
             _ => false,
         }
     }
@@ -276,10 +283,12 @@ impl MixerKey {
     }
     fn atomic_gain_command(self, gain: f32) -> Option<hex_project::Command> {
         match self {
-            Self::MainGain => Some(hex_project::Command::MasterGain { gain }),
-            Self::ReturnGain(return_track) => {
-                Some(hex_project::Command::ReturnGain { return_track, gain })
-            }
+            Self::MainGain => Some(hex_project::Command::from(
+                hex_project::TrackCommand::MasterGain { gain },
+            )),
+            Self::ReturnGain(return_track) => Some(hex_project::Command::from(
+                hex_project::TrackCommand::ReturnGain { return_track, gain },
+            )),
             Self::Balance(_) => None,
         }
     }

@@ -53,10 +53,12 @@ fn midi_recording_captures_input_quantization_before_worker_preparation(
         crate::editor::device_panel::tests::eq_ui_tests::graph_layout_tests::status_fixture_guard();
     let (mut visual, editor, _environment, clip) = fixture(cx);
     editor.update(&mut visual, |view, _| {
-        assert!(view.enqueue(Request::Edit(Command::InsertInstrument {
-            track: view.selected_track.unwrap(),
-            state: hex_project::default_instrument_state().unwrap(),
-        })));
+        assert!(view.enqueue(Request::Edit(Command::from(
+            hex_project::DeviceCommand::InsertInstrument {
+                track: view.selected_track.unwrap(),
+                state: hex_project::default_instrument_state().unwrap(),
+            }
+        ))));
     });
     pump(&editor, &mut visual);
     let (project, generation, revision) = editor.read_with(&visual, |view, _| {
@@ -189,10 +191,12 @@ fn exercise_midi_recording_terminal(cx: &mut gpui::TestAppContext, case: u8) {
         crate::editor::device_panel::tests::eq_ui_tests::graph_layout_tests::status_fixture_guard();
     let (mut visual, editor, _environment, clip) = fixture(cx);
     editor.update(&mut visual, |view, _| {
-        assert!(view.enqueue(Request::Edit(Command::InsertInstrument {
-            track: view.selected_track.unwrap(),
-            state: hex_project::default_instrument_state().unwrap()
-        })));
+        assert!(view.enqueue(Request::Edit(Command::from(
+            hex_project::DeviceCommand::InsertInstrument {
+                track: view.selected_track.unwrap(),
+                state: hex_project::default_instrument_state().unwrap()
+            }
+        ))));
     });
     pump(&editor, &mut visual);
     let (project, revision, generation, track) = editor.read_with(&visual, |view, _| {

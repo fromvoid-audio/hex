@@ -46,31 +46,34 @@ fn pitched_and_raw_file_pages_case() {
     let other = VerifiedAudioFile::inspect(other_path, 48_000, limits, || false).unwrap();
     let mut editor = Editor::new(Project::new(48_000).unwrap(), 8).unwrap();
     let Created::Imported { clip, asset, .. } = editor
-        .execute(Command::ImportAudioTrack {
+        .execute(Command::from(hex_project::ClipCommand::ImportAudioTrack {
             name: "source".into(),
             path: path.clone(),
             sample_rate: 48_000,
             frames: FRAMES as u64,
-        })
+        }))
         .unwrap()
     else {
         panic!("audio fixture")
     };
     editor
-        .execute(Command::SetClipFades {
+        .execute(Command::from(hex_project::ClipCommand::SetClipFades {
             clip,
             fade_in: 0,
             fade_out: 0,
-        })
+        }))
         .unwrap();
-    let Created::Clip(pitched_clip) = editor.execute(Command::DuplicateClip(clip)).unwrap() else {
+    let Created::Clip(pitched_clip) = editor
+        .execute(Command::from(hex_project::ClipCommand::DuplicateClip(clip)))
+        .unwrap()
+    else {
         panic!("duplicate fixture")
     };
     editor
-        .execute(Command::SetAudioClipPitch {
+        .execute(Command::from(hex_project::ClipCommand::SetAudioClipPitch {
             clip: pitched_clip,
             cents: 700,
-        })
+        }))
         .unwrap();
     let raw = file.source_metadata(asset, 7).unwrap();
     let pitched = raw
@@ -154,7 +157,9 @@ fn pitched_and_raw_file_pages_case() {
     let twin = VerifiedAudioFile::inspect(twin_path, 48_000, limits, || false).unwrap();
     let mut repeated = Editor::new(editor.project().clone(), 1).unwrap();
     repeated
-        .execute(Command::DuplicateClip(pitched_clip))
+        .execute(Command::from(hex_project::ClipCommand::DuplicateClip(
+            pitched_clip,
+        )))
         .unwrap();
     let repeated =
         hex_engine::PreparedRevision::prepare_with_prepared_pitch_sources_and_device_resources(
@@ -245,10 +250,10 @@ fn pitched_and_raw_file_pages_case() {
     )
     .unwrap();
     repitch_editor
-        .execute(Command::SetAudioClipWarp {
+        .execute(Command::from(hex_project::ClipCommand::SetAudioClipWarp {
             clip,
             settings: Some(warp),
-        })
+        }))
         .unwrap();
     let requirement = hex_engine::audio_transform::StreamedRepitchRequirement::new(
         &raw,
@@ -306,9 +311,9 @@ fn pitched_and_raw_file_pages_case() {
     );
     let mut changed = Editor::new(repitch_editor.project().clone(), 8).unwrap();
     changed
-        .execute(Command::SetProjectTempo {
+        .execute(Command::from(hex_project::TrackCommand::SetProjectTempo {
             tempo: hex_project::Tempo::new(180_000_000).unwrap(),
-        })
+        }))
         .unwrap();
     let changed_requirement = hex_engine::audio_transform::StreamedRepitchRequirement::new(
         &raw,
@@ -409,22 +414,22 @@ fn pitched_and_raw_file_pages_case() {
 fn scalar_offline_capture_refuses_before_source_resolution() {
     let mut editor = Editor::new(Project::new(48_000).unwrap(), 8).unwrap();
     let Created::Track(track) = editor
-        .execute(Command::AddTrack {
+        .execute(Command::from(hex_project::TrackCommand::AddTrack {
             name: "parameter".into(),
-        })
+        }))
         .unwrap()
     else {
         panic!("track")
     };
     let Created::Device(device) = editor
-        .execute(Command::InsertDevice {
+        .execute(Command::from(hex_project::DeviceCommand::InsertDevice {
             track,
             before: None,
             state: hex_engine::default_native_device_state(hex_engine::DeviceTypeId::from_static(
                 "hex.utility",
             ))
             .unwrap(),
-        })
+        }))
         .unwrap()
     else {
         panic!("device")
@@ -540,12 +545,12 @@ fn history_seek_case(mode: Option<hex_project::WarpMode>) {
     .unwrap();
     let mut editor = Editor::new(Project::new(48_000).unwrap(), 16).unwrap();
     let Created::Imported { track, clip, asset } = editor
-        .execute(Command::ImportAudioTrack {
+        .execute(Command::from(hex_project::ClipCommand::ImportAudioTrack {
             name: "verified".into(),
             path: path.clone(),
             sample_rate: 48_000,
             frames: frames as u64,
-        })
+        }))
         .unwrap()
     else {
         panic!("audio import")
@@ -561,33 +566,35 @@ fn history_seek_case(mode: Option<hex_project::WarpMode>) {
     )
     .unwrap();
     editor
-        .execute(Command::InsertDevice {
+        .execute(Command::from(hex_project::DeviceCommand::InsertDevice {
             track,
             before: None,
             state: filter.clone(),
-        })
+        }))
         .unwrap();
     let Created::ReturnTrack(return_track) = editor
-        .execute(Command::AddReturnTrack {
+        .execute(Command::from(hex_project::TrackCommand::AddReturnTrack {
             name: "tail".into(),
-        })
+        }))
         .unwrap()
     else {
         panic!("return")
     };
     editor
-        .execute(Command::InsertReturnDevice {
-            return_track,
-            before: None,
-            state: filter,
-        })
+        .execute(Command::from(
+            hex_project::DeviceCommand::InsertReturnDevice {
+                return_track,
+                before: None,
+                state: filter,
+            },
+        ))
         .unwrap();
     editor
-        .execute(Command::SetReturnSend {
+        .execute(Command::from(hex_project::TrackCommand::SetReturnSend {
             track,
             return_track,
             gain: 0.5,
-        })
+        }))
         .unwrap();
     let instrument = hex_engine::default_native_device_state_for_class(
         hex_engine::NativeDeviceClass::Instrument,
@@ -602,43 +609,45 @@ fn history_seek_case(mode: Option<hex_project::WarpMode>) {
     )
     .unwrap();
     let Created::Track(midi) = editor
-        .execute(Command::InsertTrackWithDevice {
-            name: "feedback".into(),
-            before_track: None,
-            slot: hex_project::TrackDeviceSlot::Instrument,
-            state: instrument,
-        })
+        .execute(Command::from(
+            hex_project::TrackCommand::InsertTrackWithDevice {
+                name: "feedback".into(),
+                before_track: None,
+                slot: hex_project::TrackDeviceSlot::Instrument,
+                state: instrument,
+            },
+        ))
         .unwrap()
     else {
         panic!("instrument track")
     };
     let Created::Clip(midi_clip) = editor
-        .execute(Command::PlaceMidiClip {
+        .execute(Command::from(hex_project::MidiCommand::PlaceMidiClip {
             track: midi,
             start: hex_project::BeatTime::ZERO,
             length: hex_project::BeatTime::ONE,
-        })
+        }))
         .unwrap()
     else {
         panic!("midi clip")
     };
     editor
-        .execute(Command::AddMidiNote {
+        .execute(Command::from(hex_project::MidiCommand::AddMidiNote {
             clip: midi_clip,
             start: hex_project::BeatTime::ZERO,
             duration: hex_project::BeatTime::ONE,
             pitch: 60,
             channel: 0,
             velocity: 100,
-        })
+        }))
         .unwrap();
     if let Some(mode) = mode {
         editor
-            .execute(Command::SetClipFades {
+            .execute(Command::from(hex_project::ClipCommand::SetClipFades {
                 clip,
                 fade_in: 0,
                 fade_out: 0,
-            })
+            }))
             .unwrap();
         let warp = hex_project::default_audio_warp(
             editor.project().clip(clip).unwrap(),
@@ -647,10 +656,10 @@ fn history_seek_case(mode: Option<hex_project::WarpMode>) {
         )
         .unwrap();
         editor
-            .execute(Command::SetAudioClipWarp {
+            .execute(Command::from(hex_project::ClipCommand::SetAudioClipWarp {
                 clip,
                 settings: Some(warp),
-            })
+            }))
             .unwrap();
     }
     let project = editor.project();

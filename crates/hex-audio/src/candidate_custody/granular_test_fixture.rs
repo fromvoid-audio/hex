@@ -57,28 +57,30 @@ pub(crate) fn bank(
     drop(file);
     let mut editor = Editor::new(Project::new(48_000).unwrap(), 8).unwrap();
     let Created::Imported { clip, asset, .. } = editor
-        .execute(Command::ImportAudioTrack {
+        .execute(Command::from(hex_project::ClipCommand::ImportAudioTrack {
             name: "granular".into(),
             path: wav.0.clone(),
             sample_rate: 48_000,
             frames: 8192,
-        })
+        }))
         .unwrap()
     else {
         panic!("import fixture");
     };
     editor
-        .execute(Command::SetClipFades {
+        .execute(Command::from(hex_project::ClipCommand::SetClipFades {
             clip,
             fade_in: 0,
             fade_out: 0,
-        })
+        }))
         .unwrap();
     editor
-        .execute(Command::SetAudioClipMusical {
-            clip,
-            enabled: true,
-        })
+        .execute(Command::from(
+            hex_project::ClipCommand::SetAudioClipMusical {
+                clip,
+                enabled: true,
+            },
+        ))
         .unwrap();
     let warp = default_audio_warp(
         editor.project().clip(clip).unwrap(),
@@ -87,10 +89,10 @@ pub(crate) fn bank(
     )
     .unwrap();
     editor
-        .execute(Command::SetAudioClipWarp {
+        .execute(Command::from(hex_project::ClipCommand::SetAudioClipWarp {
             clip,
             settings: Some(warp),
-        })
+        }))
         .unwrap();
     let reader = VerifiedWavReader::open(
         &wav.0,

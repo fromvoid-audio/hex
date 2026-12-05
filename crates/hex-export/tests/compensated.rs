@@ -108,25 +108,27 @@ fn arrangement_bounce_aligns_short_and_long_latency_for_ranges_and_tails() {
     for devices in [0, 1, 40] {
         let mut editor = Editor::new(Project::new(48_000).unwrap(), 128).unwrap();
         let Created::Imported { track, asset, .. } = editor
-            .execute(Command::ImportPreparedAudioTrack {
-                name: "source".into(),
-                path: "memory.wav".into(),
-                source_sample_rate: 48_000,
-                source_frames: SOURCE as u64,
-                playback_frames: SOURCE as u64,
-                conversion_version: hex_project::IDENTITY_CONVERSION,
-            })
+            .execute(Command::from(
+                hex_project::ClipCommand::ImportPreparedAudioTrack {
+                    name: "source".into(),
+                    path: "memory.wav".into(),
+                    source_sample_rate: 48_000,
+                    source_frames: SOURCE as u64,
+                    playback_frames: SOURCE as u64,
+                    conversion_version: hex_project::IDENTITY_CONVERSION,
+                },
+            ))
             .unwrap()
         else {
             panic!("import")
         };
         for _ in 0..devices {
             editor
-                .execute(Command::InsertDevice {
+                .execute(Command::from(hex_project::DeviceCommand::InsertDevice {
                     track,
                     before: None,
                     state: Definition.default_state().unwrap(),
-                })
+                }))
                 .unwrap();
         }
         let media = BTreeMap::from([(asset, Audio::new(48_000, samples.clone()).unwrap())]);
@@ -204,33 +206,35 @@ fn latent_bounce_keeps_the_same_musical_tail_as_the_uncompensated_path() {
     for mode in ["reference", "serial", "parallel"] {
         let mut editor = Editor::new(Project::new(48_000).unwrap(), 8).unwrap();
         let Created::Imported { track, asset, .. } = editor
-            .execute(Command::ImportPreparedAudioTrack {
-                name: "source".into(),
-                path: "memory.wav".into(),
-                source_sample_rate: 48_000,
-                source_frames: 32,
-                playback_frames: 32,
-                conversion_version: hex_project::IDENTITY_CONVERSION,
-            })
+            .execute(Command::from(
+                hex_project::ClipCommand::ImportPreparedAudioTrack {
+                    name: "source".into(),
+                    path: "memory.wav".into(),
+                    source_sample_rate: 48_000,
+                    source_frames: 32,
+                    playback_frames: 32,
+                    conversion_version: hex_project::IDENTITY_CONVERSION,
+                },
+            ))
             .unwrap()
         else {
             panic!("import")
         };
         if mode == "serial" {
             editor
-                .execute(Command::InsertDevice {
+                .execute(Command::from(hex_project::DeviceCommand::InsertDevice {
                     track,
                     before: None,
                     state: Definition.default_state().unwrap(),
-                })
+                }))
                 .unwrap();
         }
         editor
-            .execute(Command::InsertDevice {
+            .execute(Command::from(hex_project::DeviceCommand::InsertDevice {
                 track,
                 before: None,
                 state: owned_delay::state(37).unwrap(),
-            })
+            }))
             .unwrap();
         let mut samples = vec![[0.0; 2]; 32];
         samples[31] = [0.5, -0.5];
@@ -241,24 +245,26 @@ fn latent_bounce_keeps_the_same_musical_tail_as_the_uncompensated_path() {
                 asset,
                 ..
             } = editor
-                .execute(Command::ImportPreparedAudioTrack {
-                    name: "silent".into(),
-                    path: "silent.wav".into(),
-                    source_sample_rate: 48_000,
-                    source_frames: 32,
-                    playback_frames: 32,
-                    conversion_version: hex_project::IDENTITY_CONVERSION,
-                })
+                .execute(Command::from(
+                    hex_project::ClipCommand::ImportPreparedAudioTrack {
+                        name: "silent".into(),
+                        path: "silent.wav".into(),
+                        source_sample_rate: 48_000,
+                        source_frames: 32,
+                        playback_frames: 32,
+                        conversion_version: hex_project::IDENTITY_CONVERSION,
+                    },
+                ))
                 .unwrap()
             else {
                 panic!("import")
             };
             editor
-                .execute(Command::InsertDevice {
+                .execute(Command::from(hex_project::DeviceCommand::InsertDevice {
                     track: other,
                     before: None,
                     state: Definition.default_state().unwrap(),
-                })
+                }))
                 .unwrap();
             media.insert(asset, Audio::new(48_000, vec![[0.0; 2]; 32]).unwrap());
         }
@@ -302,40 +308,50 @@ fn latent_bounce_keeps_the_same_musical_tail_as_the_uncompensated_path() {
 fn assert_default_export_final_frame(track_delay: bool, main_delay: bool) {
     let mut editor = Editor::new(Project::new(48000).unwrap(), 8).unwrap();
     let Created::Imported { track, asset, .. } = editor
-        .execute(Command::ImportPreparedAudioTrack {
-            name: "source".into(),
-            path: "memory.wav".into(),
-            source_sample_rate: 48000,
-            source_frames: 17,
-            playback_frames: 17,
-            conversion_version: hex_project::IDENTITY_CONVERSION,
-        })
+        .execute(Command::from(
+            hex_project::ClipCommand::ImportPreparedAudioTrack {
+                name: "source".into(),
+                path: "memory.wav".into(),
+                source_sample_rate: 48000,
+                source_frames: 17,
+                playback_frames: 17,
+                conversion_version: hex_project::IDENTITY_CONVERSION,
+            },
+        ))
         .unwrap()
     else {
         panic!("import")
     };
     editor
-        .execute(Command::InsertInstrument {
-            track,
-            state: hex_project::default_instrument_state().unwrap(),
-        })
+        .execute(Command::from(
+            hex_project::DeviceCommand::InsertInstrument {
+                track,
+                state: hex_project::default_instrument_state().unwrap(),
+            },
+        ))
         .unwrap();
-    editor.execute(Command::RemoveInstrument { track }).unwrap();
+    editor
+        .execute(Command::from(
+            hex_project::DeviceCommand::RemoveInstrument { track },
+        ))
+        .unwrap();
     if track_delay {
         editor
-            .execute(Command::InsertDevice {
+            .execute(Command::from(hex_project::DeviceCommand::InsertDevice {
                 track,
                 before: None,
                 state: Definition.default_state().unwrap(),
-            })
+            }))
             .unwrap();
     }
     if main_delay {
         editor
-            .execute(Command::InsertMainDevice {
-                before: None,
-                state: Definition.default_state().unwrap(),
-            })
+            .execute(Command::from(
+                hex_project::DeviceCommand::InsertMainDevice {
+                    before: None,
+                    state: Definition.default_state().unwrap(),
+                },
+            ))
             .unwrap();
     }
     let mut samples = vec![[0.0; 2]; 17];
@@ -510,43 +526,51 @@ fn automatic_return_and_stems_include_pre_main_latency_but_not_main_latency() {
 
     let mut editor = Editor::new(Project::new(48_000).unwrap(), 8).unwrap();
     let Created::Imported { track, asset, .. } = editor
-        .execute(Command::ImportPreparedAudioTrack {
-            name: "source".into(),
-            path: "memory.wav".into(),
-            source_sample_rate: 48_000,
-            source_frames: 17,
-            playback_frames: 17,
-            conversion_version: hex_project::IDENTITY_CONVERSION,
-        })
+        .execute(Command::from(
+            hex_project::ClipCommand::ImportPreparedAudioTrack {
+                name: "source".into(),
+                path: "memory.wav".into(),
+                source_sample_rate: 48_000,
+                source_frames: 17,
+                playback_frames: 17,
+                conversion_version: hex_project::IDENTITY_CONVERSION,
+            },
+        ))
         .unwrap()
     else {
         panic!("import")
     };
     let Created::ReturnTrack(bus) = editor
-        .execute(Command::AddReturnTrack { name: "bus".into() })
+        .execute(Command::from(hex_project::TrackCommand::AddReturnTrack {
+            name: "bus".into(),
+        }))
         .unwrap()
     else {
         panic!("return")
     };
     editor
-        .execute(Command::SetReturnSend {
+        .execute(Command::from(hex_project::TrackCommand::SetReturnSend {
             track,
             return_track: bus,
             gain: 1.0,
-        })
+        }))
         .unwrap();
     editor
-        .execute(Command::InsertReturnDevice {
-            return_track: bus,
-            before: None,
-            state: Definition.default_state().unwrap(),
-        })
+        .execute(Command::from(
+            hex_project::DeviceCommand::InsertReturnDevice {
+                return_track: bus,
+                before: None,
+                state: Definition.default_state().unwrap(),
+            },
+        ))
         .unwrap();
     editor
-        .execute(Command::InsertMainDevice {
-            before: None,
-            state: Definition.default_state().unwrap(),
-        })
+        .execute(Command::from(
+            hex_project::DeviceCommand::InsertMainDevice {
+                before: None,
+                state: Definition.default_state().unwrap(),
+            },
+        ))
         .unwrap();
     let mut samples = vec![[0.0; 2]; 17];
     samples[0] = [0.25, -0.5];
@@ -639,30 +663,34 @@ fn main_selection_export_is_latency_compensated_to_the_selection_start() {
     const SOURCE: u64 = 700;
     let mut editor = Editor::new(Project::new(48_000).unwrap(), 8).unwrap();
     let Created::Imported { track, asset, .. } = editor
-        .execute(Command::ImportPreparedAudioTrack {
-            name: "ramp".into(),
-            path: "memory.wav".into(),
-            source_sample_rate: 48_000,
-            source_frames: SOURCE,
-            playback_frames: SOURCE,
-            conversion_version: hex_project::IDENTITY_CONVERSION,
-        })
+        .execute(Command::from(
+            hex_project::ClipCommand::ImportPreparedAudioTrack {
+                name: "ramp".into(),
+                path: "memory.wav".into(),
+                source_sample_rate: 48_000,
+                source_frames: SOURCE,
+                playback_frames: SOURCE,
+                conversion_version: hex_project::IDENTITY_CONVERSION,
+            },
+        ))
         .unwrap()
     else {
         panic!("import")
     };
     editor
-        .execute(Command::InsertDevice {
+        .execute(Command::from(hex_project::DeviceCommand::InsertDevice {
             track,
             before: None,
             state: Definition.default_state().unwrap(),
-        })
+        }))
         .unwrap();
     editor
-        .execute(Command::InsertMainDevice {
-            before: None,
-            state: Definition.default_state().unwrap(),
-        })
+        .execute(Command::from(
+            hex_project::DeviceCommand::InsertMainDevice {
+                before: None,
+                state: Definition.default_state().unwrap(),
+            },
+        ))
         .unwrap();
     // Every frame is distinct and audible, so any offset or truncation shows.
     let samples: Vec<[f32; 2]> = (0..SOURCE)
@@ -740,14 +768,16 @@ fn automatic_ranges_include_finite_serial_and_routed_return_tails() {
     let mut media = BTreeMap::new();
     for (name, value) in [("serial", 0.25_f32), ("send", 0.125)] {
         let Created::Imported { track, asset, .. } = editor
-            .execute(Command::ImportPreparedAudioTrack {
-                name: name.into(),
-                path: format!("{name}.wav").into(),
-                source_sample_rate: 48_000,
-                source_frames: 1,
-                playback_frames: 1,
-                conversion_version: hex_project::IDENTITY_CONVERSION,
-            })
+            .execute(Command::from(
+                hex_project::ClipCommand::ImportPreparedAudioTrack {
+                    name: name.into(),
+                    path: format!("{name}.wav").into(),
+                    source_sample_rate: 48_000,
+                    source_frames: 1,
+                    playback_frames: 1,
+                    conversion_version: hex_project::IDENTITY_CONVERSION,
+                },
+            ))
             .unwrap()
         else {
             panic!("fixture track")
@@ -758,57 +788,61 @@ fn automatic_ranges_include_finite_serial_and_routed_return_tails() {
     let delay = || owned_delay::state(4).unwrap();
     for track in [tracks[0], tracks[0], tracks[1]] {
         editor
-            .execute(Command::InsertDevice {
+            .execute(Command::from(hex_project::DeviceCommand::InsertDevice {
                 track,
                 before: None,
                 state: delay(),
-            })
+            }))
             .unwrap();
     }
     let Created::ReturnTrack(first) = editor
-        .execute(Command::AddReturnTrack {
+        .execute(Command::from(hex_project::TrackCommand::AddReturnTrack {
             name: "first".into(),
-        })
+        }))
         .unwrap()
     else {
         panic!("first return")
     };
     let Created::ReturnTrack(second) = editor
-        .execute(Command::AddReturnTrack {
+        .execute(Command::from(hex_project::TrackCommand::AddReturnTrack {
             name: "second".into(),
-        })
+        }))
         .unwrap()
     else {
         panic!("second return")
     };
     editor
-        .execute(Command::SetReturnSend {
+        .execute(Command::from(hex_project::TrackCommand::SetReturnSend {
             track: tracks[1],
             return_track: first,
             gain: 1.0,
-        })
+        }))
         .unwrap();
     editor
-        .execute(Command::SetReturnFeed {
+        .execute(Command::from(hex_project::RoutingCommand::SetReturnFeed {
             source: first,
             destination: second,
             gain: 1.0,
-        })
+        }))
         .unwrap();
     for bus in [first, second] {
         editor
-            .execute(Command::InsertReturnDevice {
-                return_track: bus,
-                before: None,
-                state: delay(),
-            })
+            .execute(Command::from(
+                hex_project::DeviceCommand::InsertReturnDevice {
+                    return_track: bus,
+                    before: None,
+                    state: delay(),
+                },
+            ))
             .unwrap();
     }
     editor
-        .execute(Command::InsertMainDevice {
-            before: None,
-            state: delay(),
-        })
+        .execute(Command::from(
+            hex_project::DeviceCommand::InsertMainDevice {
+                before: None,
+                state: delay(),
+            },
+        ))
         .unwrap();
     let effects: [&dyn NativeDeviceDefinition; 1] = [&owned_delay::DEFINITION];
     let registry = NativeDeviceRegistry::new(&effects).unwrap();

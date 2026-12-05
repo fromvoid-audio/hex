@@ -71,10 +71,10 @@ fn apply_at_frames(
                     .checked_add(clip.duration())
                     .ok_or(Invalid("clip timeline end overflow"))?;
                 if clip.start() < frame && frame < end {
-                    commands.push(Command::SplitClip {
+                    commands.push(Command::from(crate::ClipCommand::SplitClip {
                         clip: clip.id(),
                         frame,
-                    });
+                    }));
                 }
             }
             for clip in track.midi_clips() {
@@ -84,10 +84,10 @@ fn apply_at_frames(
                     .checked_add(clip.length().raw())
                     .ok_or(Invalid("midi clip timeline end overflow"))?;
                 if clip.start() < beat && beat.raw() < end {
-                    commands.push(Command::SplitMidiClip {
+                    commands.push(Command::from(crate::MidiCommand::SplitMidiClip {
                         clip: clip.id(),
                         beat,
-                    });
+                    }));
                 }
             }
         }
@@ -113,33 +113,33 @@ mod tests {
     fn fixture() -> (Editor, TrackId, TrackId) {
         let mut editor = Editor::new(Project::new(48_000).expect("project"), 8).expect("editor");
         let Created::Track(audio_track) = editor
-            .execute(Command::AddTrack {
+            .execute(Command::from(crate::TrackCommand::AddTrack {
                 name: "audio".into(),
-            })
+            }))
             .expect("audio track")
         else {
             panic!("expected audio track")
         };
         let Created::Track(midi_track) = editor
-            .execute(Command::AddTrack {
+            .execute(Command::from(crate::TrackCommand::AddTrack {
                 name: "midi".into(),
-            })
+            }))
             .expect("midi track")
         else {
             panic!("expected midi track")
         };
         let Created::Asset(asset) = editor
-            .execute(Command::AddAsset {
+            .execute(Command::from(crate::ClipCommand::AddAsset {
                 path: PathBuf::from("fixture.wav"),
                 sample_rate: 48_000,
                 frames: 96_000,
-            })
+            }))
             .expect("asset")
         else {
             panic!("expected asset")
         };
         editor
-            .execute(Command::PlaceClip {
+            .execute(Command::from(crate::ClipCommand::PlaceClip {
                 track: audio_track,
                 asset,
                 start: 0,
@@ -147,14 +147,14 @@ mod tests {
                 source_offset: 0,
                 source_length: 96_000,
                 looping: false,
-            })
+            }))
             .expect("audio clip");
         editor
-            .execute(Command::PlaceMidiClip {
+            .execute(Command::from(crate::MidiCommand::PlaceMidiClip {
                 track: midi_track,
                 start: BeatTime::ZERO,
                 length: BeatTime::from_raw(4 * BeatTime::ONE.raw()),
-            })
+            }))
             .expect("midi clip");
         let midi_clip = editor
             .project()
@@ -163,14 +163,14 @@ mod tests {
             .midi_clips()[0]
             .id();
         editor
-            .execute(Command::AddMidiNote {
+            .execute(Command::from(crate::MidiCommand::AddMidiNote {
                 clip: midi_clip,
                 start: BeatTime::ZERO,
                 duration: BeatTime::ONE,
                 pitch: 60,
                 channel: 0,
                 velocity: 100,
-            })
+            }))
             .expect("midi note");
         (editor, audio_track, midi_track)
     }
@@ -207,26 +207,28 @@ mod tests {
     fn selected_edges_preserve_canonical_split_content_and_one_history_step() {
         let (mut fixture, audio, midi) = fixture();
         fixture
-            .execute(Command::ReplaceTrackGainEnvelope {
-                track: audio,
-                points: vec![crate::GainPoint {
-                    incoming_gain: None,
-                    beat: BeatTime::ONE,
-                    gain: 0.5,
-                    outgoing: crate::GainInterpolation::Linear,
-                }],
-            })
+            .execute(Command::from(
+                crate::AutomationCommand::ReplaceTrackGainEnvelope {
+                    track: audio,
+                    points: vec![crate::GainPoint {
+                        incoming_gain: None,
+                        beat: BeatTime::ONE,
+                        gain: 0.5,
+                        outgoing: crate::GainInterpolation::Linear,
+                    }],
+                },
+            ))
             .unwrap();
         let audio_clip = fixture.project().track(audio).unwrap().clips()[0].id();
         fixture
-            .execute(Command::SetClipFades {
+            .execute(Command::from(crate::ClipCommand::SetClipFades {
                 clip: audio_clip,
                 fade_in: 40_000,
                 fade_out: 40_000,
-            })
+            }))
             .unwrap();
         fixture
-            .execute(Command::SpliceGainTouch {
+            .execute(Command::from(crate::AutomationCommand::SpliceGainTouch {
                 track: audio,
                 expected_epoch: 0,
                 span: crate::GainTouchSpan {
@@ -251,11 +253,11 @@ mod tests {
                         source_sequence: 1,
                     }],
                 },
-            })
+            }))
             .unwrap();
         let midi_clip = fixture.project().track(midi).unwrap().midi_clips()[0].id();
         fixture
-            .execute(Command::ReplaceMidiClipVolume {
+            .execute(Command::from(crate::MidiCommand::ReplaceMidiClipVolume {
                 clip: midi_clip,
                 volume: crate::MidiClipVolume::new(
                     vec![
@@ -271,7 +273,7 @@ mod tests {
                     BeatTime::from_raw(4 * BeatTime::ONE.raw()),
                 )
                 .unwrap(),
-            })
+            }))
             .unwrap();
         let before = fixture.project().clone();
         // The batch must retain the complete semantics of the established
@@ -282,9 +284,9 @@ mod tests {
         }
         let mut editor = Editor::new(before.clone(), 8).unwrap();
         editor
-            .execute(Command::SplitTimeRange {
+            .execute(Command::from(crate::ClipCommand::SplitTimeRange {
                 range: TimeRange::new(vec![audio, midi], 24_000, 72_000).unwrap(),
-            })
+            }))
             .unwrap();
         assert_eq!(editor.project(), &expected);
         let edges = vec![(0, 24_000), (24_000, 72_000), (72_000, 96_000)];
@@ -306,15 +308,15 @@ mod tests {
         let (fixture, audio, midi) = fixture();
         let mut editor = Editor::new(fixture.project().clone(), 8).unwrap();
         editor
-            .execute(Command::SplitTracksAtFrame {
+            .execute(Command::from(crate::ClipCommand::SplitTracksAtFrame {
                 tracks: vec![audio, midi],
                 frame: 48_000,
-            })
+            }))
             .unwrap();
         editor
-            .execute(Command::SplitTimeRange {
+            .execute(Command::from(crate::ClipCommand::SplitTimeRange {
                 range: TimeRange::new(vec![audio, midi], 24_000, 72_000).unwrap(),
-            })
+            }))
             .unwrap();
         let edges = vec![
             (0, 24_000),
@@ -332,9 +334,9 @@ mod tests {
         // no cuts. They must not create history or erase the redo branch.
         for (start, end) in [(0, 48_000), (0, 120_000)] {
             editor
-                .execute(Command::SplitTimeRange {
+                .execute(Command::from(crate::ClipCommand::SplitTimeRange {
                     range: TimeRange::new(vec![audio, midi], start, end).unwrap(),
-                })
+                }))
                 .unwrap();
             assert_eq!(editor.project(), &before_noop);
             assert!(editor.can_redo());
@@ -358,19 +360,19 @@ mod tests {
         let mut source = fixture.project().clone();
         let clip = source.track(audio).unwrap().clips()[0].id();
         source
-            .apply(Command::MoveClip {
+            .apply(Command::from(crate::ClipCommand::MoveClip {
                 clip,
                 track: audio,
                 start: 24_000,
-            })
+            }))
             .unwrap();
         let clip = source.track(midi).unwrap().midi_clips()[0].id();
         source
-            .apply(Command::MoveMidiClip {
+            .apply(Command::from(crate::MidiCommand::MoveMidiClip {
                 clip,
                 track: midi,
                 start: BeatTime::ONE,
-            })
+            }))
             .unwrap();
         for (start, end, cuts) in [
             (12_000, 60_000, vec![24_000, 60_000, 120_000]),
@@ -380,9 +382,9 @@ mod tests {
         ] {
             let mut project = source.clone();
             project
-                .apply(Command::SplitTimeRange {
+                .apply(Command::from(crate::ClipCommand::SplitTimeRange {
                     range: TimeRange::new(vec![audio, midi], start, end).unwrap(),
-                })
+                }))
                 .unwrap();
             let expected: Vec<_> = cuts.windows(2).map(|w| (w[0], w[1])).collect();
             assert_eq!(
@@ -400,17 +402,17 @@ mod tests {
         let mut project = before.clone();
         assert!(
             project
-                .apply(Command::SplitTimeRange {
+                .apply(Command::from(crate::ClipCommand::SplitTimeRange {
                     range: TimeRange::new(vec![midi, audio], 24_000, 72_000).unwrap(),
-                })
+                }))
                 .is_err()
         );
         assert_eq!(project, before);
         let mut editor = Editor::new(before, 8).unwrap();
         let result: Result<(_, ()), Invalid> = editor.execute_prepared_transition(
-            Command::SplitTimeRange {
+            Command::from(crate::ClipCommand::SplitTimeRange {
                 range: TimeRange::new(vec![audio, midi], 24_000, 72_000).unwrap(),
-            },
+            }),
             |source, candidate| {
                 assert_eq!(source.track(audio).unwrap().clips().len(), 1);
                 assert_eq!(candidate.track(audio).unwrap().clips().len(), 3);
@@ -426,9 +428,9 @@ mod tests {
         let before = project.clone();
         assert!(
             project
-                .apply(Command::SplitTimeRange {
+                .apply(Command::from(crate::ClipCommand::SplitTimeRange {
                     range: TimeRange::new(vec![audio, midi], 24_000, 72_000).unwrap(),
-                })
+                }))
                 .is_err()
         );
         assert_eq!(project, before);
@@ -441,10 +443,10 @@ mod tests {
         let mut editor = Editor::new(before.clone(), 8).expect("fresh history");
         assert_eq!(
             editor
-                .execute(Command::SplitTracksAtFrame {
+                .execute(Command::from(crate::ClipCommand::SplitTracksAtFrame {
                     tracks: vec![audio_track, midi_track],
                     frame: 24_000,
-                })
+                }))
                 .expect("split all tracks"),
             Created::None
         );
@@ -493,11 +495,11 @@ mod tests {
     fn split_scales_to_one_hundred_mixed_tracks_in_one_history_step() {
         let mut builder = Editor::new(Project::new(48_000).expect("project"), 8).expect("builder");
         let Created::Asset(asset) = builder
-            .execute(Command::AddAsset {
+            .execute(Command::from(crate::ClipCommand::AddAsset {
                 path: PathBuf::from("fixture.wav"),
                 sample_rate: 48_000,
                 frames: 96_000,
-            })
+            }))
             .expect("asset")
         else {
             panic!("expected asset")
@@ -505,9 +507,9 @@ mod tests {
         let mut tracks = Vec::new();
         for index in 0..100 {
             let Created::Track(track) = builder
-                .execute(Command::AddTrack {
+                .execute(Command::from(crate::TrackCommand::AddTrack {
                     name: format!("track {index}"),
-                })
+                }))
                 .expect("track")
             else {
                 panic!("expected track")
@@ -515,7 +517,7 @@ mod tests {
             tracks.push(track);
             if index % 2 == 0 {
                 builder
-                    .execute(Command::PlaceClip {
+                    .execute(Command::from(crate::ClipCommand::PlaceClip {
                         track,
                         asset,
                         start: 0,
@@ -523,25 +525,25 @@ mod tests {
                         source_offset: 0,
                         source_length: 96_000,
                         looping: false,
-                    })
+                    }))
                     .expect("audio clip");
             } else {
                 builder
-                    .execute(Command::PlaceMidiClip {
+                    .execute(Command::from(crate::MidiCommand::PlaceMidiClip {
                         track,
                         start: BeatTime::ZERO,
                         length: BeatTime::from_raw(4 * BeatTime::ONE.raw()),
-                    })
+                    }))
                     .expect("midi clip");
             }
         }
         let before = builder.project().clone();
         let mut editor = Editor::new(before, 8).expect("fresh history");
         editor
-            .execute(Command::SplitTracksAtFrame {
+            .execute(Command::from(crate::ClipCommand::SplitTracksAtFrame {
                 tracks,
                 frame: 24_000,
-            })
+            }))
             .expect("split one hundred tracks");
         for (index, track) in editor.project().tracks().iter().enumerate() {
             if index % 2 == 0 {
@@ -568,15 +570,15 @@ mod tests {
         let (fixture, audio_track, midi_track) = fixture();
         let mut project = fixture.project().clone();
         let Created::Track(missing) = project
-            .apply(Command::AddTrack {
+            .apply(Command::from(crate::TrackCommand::AddTrack {
                 name: "temporary".into(),
-            })
+            }))
             .expect("temporary track")
         else {
             panic!("expected temporary track")
         };
         project
-            .apply(Command::RemoveTrack(missing))
+            .apply(Command::from(crate::TrackCommand::RemoveTrack(missing)))
             .expect("remove temporary track");
         let before = project.clone();
         let mut editor = Editor::new(project, 8).expect("fresh history");
@@ -587,10 +589,10 @@ mod tests {
         ] {
             assert!(
                 editor
-                    .execute(Command::SplitTracksAtFrame {
+                    .execute(Command::from(crate::ClipCommand::SplitTracksAtFrame {
                         tracks,
                         frame: 24_000
-                    })
+                    }))
                     .is_err()
             );
             assert_eq!(editor.project(), &before);
@@ -600,10 +602,10 @@ mod tests {
         // Frame 96,000 is the clips' shared end: touching the edge is not a split.
         assert!(
             editor
-                .execute(Command::SplitTracksAtFrame {
+                .execute(Command::from(crate::ClipCommand::SplitTracksAtFrame {
                     tracks: vec![audio_track, midi_track],
                     frame: 96_000,
-                })
+                }))
                 .is_err()
         );
         assert_eq!(editor.project(), &before);
@@ -611,10 +613,10 @@ mod tests {
 
         assert!(
             editor
-                .execute(Command::SplitTracksAtFrame {
+                .execute(Command::from(crate::ClipCommand::SplitTracksAtFrame {
                     tracks: vec![audio_track, midi_track],
                     frame: u64::MAX,
-                })
+                }))
                 .is_err()
         );
         assert_eq!(editor.project(), &before);
@@ -631,10 +633,10 @@ mod tests {
         let before = project.clone();
         assert!(
             project
-                .apply(Command::SplitTracksAtFrame {
+                .apply(Command::from(crate::ClipCommand::SplitTracksAtFrame {
                     tracks: vec![audio_track, midi_track],
                     frame: 24_000,
-                })
+                }))
                 .is_err()
         );
         assert_eq!(project, before);

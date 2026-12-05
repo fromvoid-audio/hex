@@ -13,7 +13,11 @@ fn shared_source_housing_excludes_local_prefix_and_suffix(cx: &mut TestAppContex
     };
     let mut tracks = Vec::new();
     for name in ["receiver", "contributor"] {
-        let Some(Created::Track(track)) = edit(Command::AddMidiTrack { name: name.into() }).created
+        let Some(Created::Track(track)) =
+            edit(Command::from(hex_project::MidiCommand::AddMidiTrack {
+                name: name.into(),
+            }))
+            .created
         else {
             panic!("track")
         };
@@ -23,14 +27,16 @@ fn shared_source_housing_excludes_local_prefix_and_suffix(cx: &mut TestAppContex
         hex_lattice_contract::DeviceTypeId::from_static("hex.utility"),
     )
     .unwrap();
-    let created = edit(Command::CreateNativeSource {
-        name: "shared".into(),
-        devices: vec![
-            hex_project::default_instrument_state().unwrap(),
-            effect.clone(),
-        ],
-        instrument_index: 0,
-    });
+    let created = edit(Command::from(
+        hex_project::DeviceCommand::CreateNativeSource {
+            name: "shared".into(),
+            devices: vec![
+                hex_project::default_instrument_state().unwrap(),
+                effect.clone(),
+            ],
+            instrument_index: 0,
+        },
+    ));
     let Some(Created::NativeSource(source)) = created.created else {
         panic!("source")
     };
@@ -40,23 +46,23 @@ fn shared_source_housing_excludes_local_prefix_and_suffix(cx: &mut TestAppContex
     let mut locals = Vec::new();
     let mut last = created;
     for track in &tracks {
-        edit(Command::BindTrackSource {
+        edit(Command::from(hex_project::DeviceCommand::BindTrackSource {
             track: *track,
             source: Some(source),
-        });
-        let prefix = edit(Command::InsertDevice {
+        }));
+        let prefix = edit(Command::from(hex_project::DeviceCommand::InsertDevice {
             track: *track,
             before: Some(instrument),
             state: effect.clone(),
-        });
+        }));
         let Some(Created::Device(prefix)) = prefix.created else {
             panic!("prefix")
         };
-        last = edit(Command::InsertDevice {
+        last = edit(Command::from(hex_project::DeviceCommand::InsertDevice {
             track: *track,
             before: None,
             state: effect.clone(),
-        });
+        }));
         let Some(Created::Device(suffix)) = last.created else {
             panic!("suffix")
         };
@@ -200,17 +206,19 @@ fn shared_source_utility_matrix_with_filter(
         assert!(event.error.is_none(), "{:?}", event.error);
         event
     };
-    let Some(Created::Track(receiver)) = edit(Command::AddMidiTrack {
-        name: "receiver".into(),
-    })
-    .created
+    let Some(Created::Track(receiver)) =
+        edit(Command::from(hex_project::MidiCommand::AddMidiTrack {
+            name: "receiver".into(),
+        }))
+        .created
     else {
         panic!("receiver")
     };
-    let Some(Created::Track(contributor)) = edit(Command::AddMidiTrack {
-        name: "contributor".into(),
-    })
-    .created
+    let Some(Created::Track(contributor)) =
+        edit(Command::from(hex_project::MidiCommand::AddMidiTrack {
+            name: "contributor".into(),
+        }))
+        .created
     else {
         panic!("contributor")
     };
@@ -234,14 +242,16 @@ fn shared_source_utility_matrix_with_filter(
             )
             .unwrap();
     }
-    let created = edit(Command::CreateNativeSource {
-        name: "shared".into(),
-        devices: vec![
-            hex_project::default_instrument_state().unwrap(),
-            utility.clone(),
-        ],
-        instrument_index: 0,
-    });
+    let created = edit(Command::from(
+        hex_project::DeviceCommand::CreateNativeSource {
+            name: "shared".into(),
+            devices: vec![
+                hex_project::default_instrument_state().unwrap(),
+                utility.clone(),
+            ],
+            instrument_index: 0,
+        },
+    ));
     let Some(Created::NativeSource(source)) = created.created else {
         panic!("source")
     };
@@ -252,27 +262,29 @@ fn shared_source_utility_matrix_with_filter(
         .unwrap()
         .post_instrument_effects()[0]
         .id();
-    edit(Command::BindTrackSource {
+    edit(Command::from(hex_project::DeviceCommand::BindTrackSource {
         track: receiver,
         source: Some(source),
-    });
-    edit(Command::BindTrackSource {
+    }));
+    edit(Command::from(hex_project::DeviceCommand::BindTrackSource {
         track: contributor,
         source: Some(source),
-    });
-    let other = edit(Command::CreateNativeSource {
-        name: "other source".into(),
-        devices: vec![hex_project::default_instrument_state().unwrap()],
-        instrument_index: 0,
-    });
+    }));
+    let other = edit(Command::from(
+        hex_project::DeviceCommand::CreateNativeSource {
+            name: "other source".into(),
+            devices: vec![hex_project::default_instrument_state().unwrap()],
+            instrument_index: 0,
+        },
+    ));
     let Some(Created::NativeSource(other)) = other.created else {
         panic!("other source")
     };
-    let bound = edit(Command::InsertDevice {
+    let bound = edit(Command::from(hex_project::DeviceCommand::InsertDevice {
         track: contributor,
         before: None,
         state: utility,
-    });
+    }));
     let local = bound
         .state
         .project
@@ -461,24 +473,26 @@ fn source_utility_gain_is_limited_to_unautomated_active_processing() {
     use hex_project::{AutomationInterpolation, AutomationPoint, AutomationValue, BeatTime};
     let mut editor = Editor::new(Project::new(48_000).unwrap(), 8).unwrap();
     let Created::Track(track) = editor
-        .execute(Command::AddMidiTrack {
+        .execute(Command::from(hex_project::MidiCommand::AddMidiTrack {
             name: "receiver".into(),
-        })
+        }))
         .unwrap()
     else {
         panic!("track")
     };
     let Created::NativeSource(source) = editor
-        .execute(Command::CreateNativeSource {
-            name: "source".into(),
-            devices: vec![
-                hex_project::default_instrument_state().unwrap(),
-                hex_devices::utility::UTILITY_DEFINITION
-                    .default_state()
-                    .unwrap(),
-            ],
-            instrument_index: 0,
-        })
+        .execute(Command::from(
+            hex_project::DeviceCommand::CreateNativeSource {
+                name: "source".into(),
+                devices: vec![
+                    hex_project::default_instrument_state().unwrap(),
+                    hex_devices::utility::UTILITY_DEFINITION
+                        .default_state()
+                        .unwrap(),
+                ],
+                instrument_index: 0,
+            },
+        ))
         .unwrap()
     else {
         panic!("source")
@@ -490,10 +504,10 @@ fn source_utility_gain_is_limited_to_unautomated_active_processing() {
         .post_instrument_effects()[0]
         .id();
     editor
-        .execute(Command::BindTrackSource {
+        .execute(Command::from(hex_project::DeviceCommand::BindTrackSource {
             track,
             source: Some(source),
-        })
+        }))
         .unwrap();
     let available = |editor: &Editor| {
         let gain = super::super::modulators::source_utility_gain_available(
@@ -510,10 +524,10 @@ fn source_utility_gain_is_limited_to_unautomated_active_processing() {
     };
     assert!(available(&editor));
     editor
-        .execute(Command::SetDeviceBypass {
+        .execute(Command::from(hex_project::DeviceCommand::SetDeviceBypass {
             device,
             bypassed: true,
-        })
+        }))
         .unwrap();
     assert!(!available(&editor));
     assert!(editor.undo());
@@ -525,20 +539,24 @@ fn source_utility_gain_is_limited_to_unautomated_active_processing() {
         )
         .unwrap();
     editor
-        .execute(Command::ReplaceDeviceState { device, state })
+        .execute(Command::from(
+            hex_project::DeviceCommand::ReplaceDeviceState { device, state },
+        ))
         .unwrap();
     assert!(available(&editor));
     assert!(editor.undo());
     editor
-        .execute(Command::ReplaceDeviceAutomationTarget {
-            device,
-            target: DeviceAutomationTarget::Parameter(hex_devices::utility::parameter::GAIN),
-            points: vec![AutomationPoint {
-                beat: BeatTime::ZERO,
-                value: AutomationValue::new(0.5).unwrap(),
-                outgoing: AutomationInterpolation::Step,
-            }],
-        })
+        .execute(Command::from(
+            hex_project::AutomationCommand::ReplaceDeviceAutomationTarget {
+                device,
+                target: DeviceAutomationTarget::Parameter(hex_devices::utility::parameter::GAIN),
+                points: vec![AutomationPoint {
+                    beat: BeatTime::ZERO,
+                    value: AutomationValue::new(0.5).unwrap(),
+                    outgoing: AutomationInterpolation::Step,
+                }],
+            },
+        ))
         .unwrap();
     assert!(!available(&editor));
     assert!(!hex_engine::project_source_utility_mute_edit_supported(
@@ -750,17 +768,19 @@ fn shared_source_mode_inner(
         assert!(event.error.is_none(), "{:?}", event.error);
         event
     };
-    let Some(Created::Track(receiver)) = edit(Command::AddMidiTrack {
-        name: "receiver".into(),
-    })
-    .created
+    let Some(Created::Track(receiver)) =
+        edit(Command::from(hex_project::MidiCommand::AddMidiTrack {
+            name: "receiver".into(),
+        }))
+        .created
     else {
         panic!("receiver")
     };
-    let Some(Created::Track(contributor)) = edit(Command::AddMidiTrack {
-        name: "contributor".into(),
-    })
-    .created
+    let Some(Created::Track(contributor)) =
+        edit(Command::from(hex_project::MidiCommand::AddMidiTrack {
+            name: "contributor".into(),
+        }))
+        .created
     else {
         panic!("contributor")
     };
@@ -775,14 +795,16 @@ fn shared_source_mode_inner(
     utility = hex_devices::utility::UTILITY_DEFINITION
         .patch_parameter(&utility, parameter, ParameterValue::Bool(initial))
         .unwrap();
-    let created = edit(Command::CreateNativeSource {
-        name: "shared".into(),
-        devices: vec![
-            hex_project::default_instrument_state().unwrap(),
-            utility.clone(),
-        ],
-        instrument_index: 0,
-    });
+    let created = edit(Command::from(
+        hex_project::DeviceCommand::CreateNativeSource {
+            name: "shared".into(),
+            devices: vec![
+                hex_project::default_instrument_state().unwrap(),
+                utility.clone(),
+            ],
+            instrument_index: 0,
+        },
+    ));
     let Some(Created::NativeSource(source)) = created.created else {
         panic!("source")
     };
@@ -793,39 +815,43 @@ fn shared_source_mode_inner(
         .unwrap()
         .post_instrument_effects()[0]
         .id();
-    edit(Command::BindTrackSource {
+    edit(Command::from(hex_project::DeviceCommand::BindTrackSource {
         track: receiver,
         source: Some(source),
-    });
-    edit(Command::BindTrackSource {
+    }));
+    edit(Command::from(hex_project::DeviceCommand::BindTrackSource {
         track: contributor,
         source: Some(source),
-    });
-    let other = edit(Command::CreateNativeSource {
-        name: "other source".into(),
-        devices: vec![hex_project::default_instrument_state().unwrap()],
-        instrument_index: 0,
-    });
+    }));
+    let other = edit(Command::from(
+        hex_project::DeviceCommand::CreateNativeSource {
+            name: "other source".into(),
+            devices: vec![hex_project::default_instrument_state().unwrap()],
+            instrument_index: 0,
+        },
+    ));
     let Some(Created::NativeSource(other)) = other.created else {
         panic!("other source")
     };
-    let bound = edit(Command::InsertDevice {
+    let bound = edit(Command::from(hex_project::DeviceCommand::InsertDevice {
         track: contributor,
         before: None,
         state: utility,
-    });
+    }));
     let bound = if unsupported {
         use hex_lattice_contract::DeviceAutomationTarget;
         use hex_project::{AutomationInterpolation, AutomationPoint, AutomationValue, BeatTime};
-        edit(Command::ReplaceDeviceAutomationTarget {
-            device,
-            target: DeviceAutomationTarget::Parameter(hex_devices::utility::parameter::GAIN),
-            points: vec![AutomationPoint {
-                beat: BeatTime::ZERO,
-                value: AutomationValue::new(0.5).unwrap(),
-                outgoing: AutomationInterpolation::Step,
-            }],
-        })
+        edit(Command::from(
+            hex_project::AutomationCommand::ReplaceDeviceAutomationTarget {
+                device,
+                target: DeviceAutomationTarget::Parameter(hex_devices::utility::parameter::GAIN),
+                points: vec![AutomationPoint {
+                    beat: BeatTime::ZERO,
+                    value: AutomationValue::new(0.5).unwrap(),
+                    outgoing: AutomationInterpolation::Step,
+                }],
+            },
+        ))
     } else {
         bound
     };
@@ -1096,19 +1122,21 @@ fn shared_source_channel_selector_keeps_linked_identity_and_history(cx: &mut Tes
         assert!(event.error.is_none(), "{:?}", event.error);
         event
     };
-    let Some(Created::Track(receiver)) = edit(Command::InsertTrackWithDevice {
-        name: "receiver".into(),
-        before_track: None,
-        slot: hex_project::TrackDeviceSlot::Instrument,
-        state: hex_project::default_instrument_state().unwrap(),
-    })
+    let Some(Created::Track(receiver)) = edit(Command::from(
+        hex_project::TrackCommand::InsertTrackWithDevice {
+            name: "receiver".into(),
+            before_track: None,
+            slot: hex_project::TrackDeviceSlot::Instrument,
+            state: hex_project::default_instrument_state().unwrap(),
+        },
+    ))
     .created
     else {
         panic!("receiver")
     };
-    let added = edit(Command::AddMidiTrack {
+    let added = edit(Command::from(hex_project::MidiCommand::AddMidiTrack {
         name: "contributor".into(),
-    });
+    }));
     let Some(Created::Track(contributor)) = added.created else {
         panic!("contributor")
     };
@@ -1126,26 +1154,28 @@ fn shared_source_channel_selector_keeps_linked_identity_and_history(cx: &mut Tes
         .unwrap()
         .instrument()
         .id();
-    edit(Command::BindTrackSource {
+    edit(Command::from(hex_project::DeviceCommand::BindTrackSource {
         track: contributor,
         source: Some(source),
-    });
+    }));
     let utility = hex_engine::default_native_device_state(
         hex_lattice_contract::DeviceTypeId::from_static("hex.utility"),
     )
     .unwrap();
-    let inserted = edit(Command::InsertNestedDevice {
-        parent: instrument,
-        state: utility.clone(),
-    });
+    let inserted = edit(Command::from(
+        hex_project::DeviceCommand::InsertNestedDevice {
+            parent: instrument,
+            state: utility.clone(),
+        },
+    ));
     let Some(Created::Device(effect)) = inserted.created else {
         panic!("effect")
     };
-    let local = edit(Command::InsertDevice {
+    let local = edit(Command::from(hex_project::DeviceCommand::InsertDevice {
         track: contributor,
         before: None,
         state: utility,
-    });
+    }));
     let local_devices = local
         .state
         .project
@@ -1238,8 +1268,8 @@ fn shared_source_channel_selector_keeps_linked_identity_and_history(cx: &mut Tes
             && view.device_panel.gesture.snapshot().is_none()
     });
     editor.update(cx, |view, _| {
-        assert!(
-            view.enqueue(Request::Edit(Command::ReplaceDeviceAutomationTarget {
+        assert!(view.enqueue(Request::Edit(Command::from(
+            hex_project::AutomationCommand::ReplaceDeviceAutomationTarget {
                 device: effect,
                 target: DeviceAutomationTarget::Parameter(hex_devices::utility::parameter::GAIN),
                 points: vec![AutomationPoint {
@@ -1247,8 +1277,8 @@ fn shared_source_channel_selector_keeps_linked_identity_and_history(cx: &mut Tes
                     value: AutomationValue::new(0.5).unwrap(),
                     outgoing: AutomationInterpolation::Step
                 }],
-            }))
-        )
+            }
+        ))))
     });
     pump_until(&editor, cx, |view| {
         !view.edit_pending()
@@ -1311,11 +1341,13 @@ fn single_instrument_omits_housing_outline_while_multi_card_source_paints_outlin
     )
     .unwrap();
     editor.update(&mut visual, |view, _| {
-        assert!(view.enqueue(Request::Edit(Command::CreateNativeSource {
-            name: "grouped".into(),
-            devices: vec![hex_project::default_instrument_state().unwrap(), effect],
-            instrument_index: 0,
-        })));
+        assert!(view.enqueue(Request::Edit(Command::from(
+            hex_project::DeviceCommand::CreateNativeSource {
+                name: "grouped".into(),
+                devices: vec![hex_project::default_instrument_state().unwrap(), effect],
+                instrument_index: 0,
+            }
+        ))));
     });
     pump_until(&editor, &mut visual, |view| !view.edit_pending());
     let source = editor.read_with(&visual, |view, _| {
@@ -1330,10 +1362,12 @@ fn single_instrument_omits_housing_outline_while_multi_card_source_paints_outlin
             .id()
     });
     editor.update(&mut visual, |view, _| {
-        assert!(view.enqueue(Request::Edit(Command::BindTrackSource {
-            track,
-            source: Some(source),
-        })));
+        assert!(view.enqueue(Request::Edit(Command::from(
+            hex_project::DeviceCommand::BindTrackSource {
+                track,
+                source: Some(source),
+            }
+        ))));
     });
     pump_until(&editor, &mut visual, |view| !view.edit_pending());
     visual.run_until_parked();

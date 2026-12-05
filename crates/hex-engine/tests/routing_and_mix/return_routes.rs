@@ -18,27 +18,27 @@ struct Fixture {
 fn fixture(samples: &[[f32; 2]], gain: f32, send: f32, return_gain: f32) -> Fixture {
     let mut editor = Editor::new(Project::new(48_000).unwrap(), 32).unwrap();
     let asset = match editor
-        .execute(Command::AddAsset {
+        .execute(Command::from(hex_project::ClipCommand::AddAsset {
             path: "memory/return.wav".into(),
             sample_rate: 48_000,
             frames: samples.len() as u64,
-        })
+        }))
         .unwrap()
     {
         Created::Asset(id) => id,
         other => panic!("unexpected result: {other:?}"),
     };
     let track = match editor
-        .execute(Command::AddTrack {
+        .execute(Command::from(hex_project::TrackCommand::AddTrack {
             name: "source".into(),
-        })
+        }))
         .unwrap()
     {
         Created::Track(id) => id,
         other => panic!("unexpected result: {other:?}"),
     };
     editor
-        .execute(Command::PlaceClip {
+        .execute(Command::from(hex_project::ClipCommand::PlaceClip {
             track,
             asset,
             start: 0,
@@ -46,30 +46,35 @@ fn fixture(samples: &[[f32; 2]], gain: f32, send: f32, return_gain: f32) -> Fixt
             source_offset: 0,
             source_length: samples.len() as u64,
             looping: false,
-        })
+        }))
         .unwrap();
-    editor.execute(Command::Gain { track, gain }).unwrap();
+    editor
+        .execute(Command::from(hex_project::TrackCommand::Gain {
+            track,
+            gain,
+        }))
+        .unwrap();
     let return_track = match editor
-        .execute(Command::AddReturnTrack {
+        .execute(Command::from(hex_project::TrackCommand::AddReturnTrack {
             name: "return".into(),
-        })
+        }))
         .unwrap()
     {
         Created::ReturnTrack(id) => id,
         other => panic!("unexpected result: {other:?}"),
     };
     editor
-        .execute(Command::SetReturnSend {
+        .execute(Command::from(hex_project::TrackCommand::SetReturnSend {
             track,
             return_track,
             gain: send,
-        })
+        }))
         .unwrap();
     editor
-        .execute(Command::ReturnGain {
+        .execute(Command::from(hex_project::TrackCommand::ReturnGain {
             return_track,
             gain: return_gain,
-        })
+        }))
         .unwrap();
     Fixture {
         editor,
@@ -85,17 +90,23 @@ fn media(fixture: &Fixture, samples: &[[f32; 2]]) -> BTreeMap<hex_project::Asset
 fn add_return_device(fixture: &mut Fixture, state: hex_lattice_contract::NativeDeviceState) {
     fixture
         .editor
-        .execute(Command::InsertReturnDevice {
-            return_track: fixture.return_track,
-            before: None,
-            state,
-        })
+        .execute(Command::from(
+            hex_project::DeviceCommand::InsertReturnDevice {
+                return_track: fixture.return_track,
+                before: None,
+                state,
+            },
+        ))
         .unwrap();
 }
 
 fn render_arrangement(fixture: &Fixture, samples: &[[f32; 2]]) -> Vec<[f32; 2]> {
     let mut editor = Editor::new(fixture.editor.project().clone(), 8).unwrap();
-    editor.execute(Command::MasterGain { gain: 0.5 }).unwrap();
+    editor
+        .execute(Command::from(hex_project::TrackCommand::MasterGain {
+            gain: 0.5,
+        }))
+        .unwrap();
     let compiled = compile::project(editor.project(), &media(fixture, samples)).unwrap();
     let mut renderer = Renderer::new(&compiled);
     renderer.play();
@@ -117,7 +128,11 @@ fn arrangement_send_is_post_track_fader_and_master_gain_applies_once() {
         .unwrap();
     add_return_device(&mut fixture, matrix);
     let mut editor = Editor::new(fixture.editor.project().clone(), 8).unwrap();
-    editor.execute(Command::MasterGain { gain: 0.5 }).unwrap();
+    editor
+        .execute(Command::from(hex_project::TrackCommand::MasterGain {
+            gain: 0.5,
+        }))
+        .unwrap();
     let compiled = compile::project(editor.project(), &media(&fixture, &source)).unwrap();
     let mut renderer = Renderer::new(&compiled);
     renderer.play();
@@ -134,7 +149,9 @@ fn zero_send_return_preserves_the_existing_arrangement_pcm_exactly() {
     let with_return = fixture(&source, 0.75, 0.0, 0.5);
     let mut without_return = Editor::new(with_return.editor.project().clone(), 8).unwrap();
     without_return
-        .execute(Command::RemoveReturnTrack(with_return.return_track))
+        .execute(Command::from(hex_project::TrackCommand::RemoveReturnTrack(
+            with_return.return_track,
+        )))
         .unwrap();
     let with_returns =
         compile::project(with_return.editor.project(), &media(&with_return, &source)).unwrap();
@@ -169,10 +186,10 @@ fn return_gain_and_mute_only_affect_the_return_contribution() {
     );
     fixture
         .editor
-        .execute(Command::ReturnMute {
+        .execute(Command::from(hex_project::TrackCommand::ReturnMute {
             return_track: fixture.return_track,
             muted: true,
-        })
+        }))
         .unwrap();
     assert_eq!(render_arrangement(&fixture, &source), [[0.0625, -0.125]]);
 }
@@ -248,11 +265,11 @@ fn session_return_filter_history_continues_across_arrangement_loop_wrap() {
     let mut fixture = fixture(&source, 1.0, 1.0, 1.0);
     fixture
         .editor
-        .execute(Command::SetLoopRegion {
+        .execute(Command::from(hex_project::TrackCommand::SetLoopRegion {
             start: 0,
             end: 2,
             enabled: true,
-        })
+        }))
         .unwrap();
     let filter = UTILITY_DEFINITION
         .patch_parameter(
@@ -316,10 +333,12 @@ fn compatible_return_filter_history_survives_prepared_revision_handoff() {
 
     let mut revised = Editor::new(fixture.editor.project().clone(), 32).unwrap();
     revised
-        .execute(Command::RenameReturnTrack {
-            return_track: fixture.return_track,
-            name: "renamed return".into(),
-        })
+        .execute(Command::from(
+            hex_project::TrackCommand::RenameReturnTrack {
+                return_track: fixture.return_track,
+                name: "renamed return".into(),
+            },
+        ))
         .unwrap();
     let next_revision = Arc::new(
         PreparedRevision::prepare(revised.project(), &media(&fixture, &source), table, None)
@@ -381,7 +400,9 @@ fn removed_return_keeps_zero_fed_filter_residual_at_revision_boundary() {
 
     let mut revised = Editor::new(fixture.editor.project().clone(), 32).unwrap();
     revised
-        .execute(Command::RemoveReturnTrack(fixture.return_track))
+        .execute(Command::from(hex_project::TrackCommand::RemoveReturnTrack(
+            fixture.return_track,
+        )))
         .unwrap();
     let mut next = SessionPlayback::new(Arc::new(
         PreparedRevision::prepare(revised.project(), &decoded, table, None).unwrap(),
@@ -409,7 +430,9 @@ fn session_audio_clip_uses_the_same_post_fader_return_path() {
     let arrangement_clip = fixture.editor.project().track(track).unwrap().clips()[0].id();
     fixture
         .editor
-        .execute(Command::RemoveClip(arrangement_clip))
+        .execute(Command::from(hex_project::ClipCommand::RemoveClip(
+            arrangement_clip,
+        )))
         .unwrap();
     assert!(
         fixture
@@ -422,9 +445,9 @@ fn session_audio_clip_uses_the_same_post_fader_return_path() {
     );
     let scene = match fixture
         .editor
-        .execute(Command::AddScene {
+        .execute(Command::from(hex_project::ClipCommand::AddScene {
             name: "scene".into(),
-        })
+        }))
         .unwrap()
     {
         Created::Scene(id) => id,
@@ -432,14 +455,16 @@ fn session_audio_clip_uses_the_same_post_fader_return_path() {
     };
     let clip = match fixture
         .editor
-        .execute(Command::CreateSessionAudioClip {
-            track,
-            scene,
-            name: "session audio".into(),
-            asset: fixture.asset,
-            source_start: 0,
-            source_end: source.len() as u64,
-        })
+        .execute(Command::from(
+            hex_project::ClipCommand::CreateSessionAudioClip {
+                track,
+                scene,
+                name: "session audio".into(),
+                asset: fixture.asset,
+                source_start: 0,
+                source_end: source.len() as u64,
+            },
+        ))
         .unwrap()
     {
         Created::SessionClip(id) => id,
@@ -475,7 +500,9 @@ fn empty_return_projects_still_compile_and_unregistered_effects_refuse() {
     let mut empty = fixture(&source, 0.5, 0.0, 1.0);
     empty
         .editor
-        .execute(Command::RemoveReturnTrack(empty.return_track))
+        .execute(Command::from(hex_project::TrackCommand::RemoveReturnTrack(
+            empty.return_track,
+        )))
         .unwrap();
     assert!(compile::project(empty.editor.project(), &media(&empty, &source)).is_ok());
 
@@ -495,9 +522,9 @@ fn empty_return_projects_still_compile_and_unregistered_effects_refuse() {
 fn extra_return(fixture: &mut Fixture) -> hex_project::ReturnId {
     let Created::ReturnTrack(id) = fixture
         .editor
-        .execute(Command::AddReturnTrack {
+        .execute(Command::from(hex_project::TrackCommand::AddReturnTrack {
             name: "destination".into(),
-        })
+        }))
         .unwrap()
     else {
         panic!("return")
@@ -512,11 +539,11 @@ fn feed(
 ) {
     fixture
         .editor
-        .execute(Command::SetReturnFeed {
+        .execute(Command::from(hex_project::RoutingCommand::SetReturnFeed {
             source,
             destination,
             gain,
-        })
+        }))
         .unwrap();
 }
 fn session(fixture: &Fixture, samples: &[[f32; 2]]) -> SessionPlayback {
@@ -550,17 +577,17 @@ fn authored_backward_feed_is_post_chain_gain_mute_and_pre_destination_chain() {
     let source_return = extra_return(&mut f);
     let track = f.editor.project().tracks()[0].id();
     f.editor
-        .execute(Command::SetReturnSend {
+        .execute(Command::from(hex_project::TrackCommand::SetReturnSend {
             track,
             return_track: source_return,
             gain: 0.5,
-        })
+        }))
         .unwrap();
     f.editor
-        .execute(Command::ReturnGain {
+        .execute(Command::from(hex_project::TrackCommand::ReturnGain {
             return_track: source_return,
             gain: 0.5,
-        })
+        }))
         .unwrap();
     for (return_track, parameter) in [
         (source_return, parameter::INVERT_RIGHT),
@@ -574,15 +601,21 @@ fn authored_backward_feed_is_post_chain_gain_mute_and_pre_destination_chain() {
             )
             .unwrap();
         f.editor
-            .execute(Command::InsertReturnDevice {
-                return_track,
-                before: None,
-                state,
-            })
+            .execute(Command::from(
+                hex_project::DeviceCommand::InsertReturnDevice {
+                    return_track,
+                    before: None,
+                    state,
+                },
+            ))
             .unwrap();
     }
     feed(&mut f, source_return, destination, 0.5);
-    f.editor.execute(Command::MasterGain { gain: 0.5 }).unwrap();
+    f.editor
+        .execute(Command::from(hex_project::TrackCommand::MasterGain {
+            gain: 0.5,
+        }))
+        .unwrap();
     let expected = vec![[0.0625, -0.0625]; source.len()];
     assert_eq!(arrangement_pcm(&f, &source), expected);
     let mut playback = session(&f, &source);
@@ -590,10 +623,10 @@ fn authored_backward_feed_is_post_chain_gain_mute_and_pre_destination_chain() {
     playback.render(&mut actual).unwrap();
     assert_eq!(actual, expected);
     f.editor
-        .execute(Command::ReturnMute {
+        .execute(Command::from(hex_project::TrackCommand::ReturnMute {
             return_track: source_return,
             muted: true,
-        })
+        }))
         .unwrap();
     assert_eq!(
         arrangement_pcm(&f, &source),
@@ -643,11 +676,13 @@ fn feed_filter_history_is_block_partition_invariant_and_pause_seek_stop_are_trut
             )
             .unwrap();
         f.editor
-            .execute(Command::InsertReturnDevice {
-                return_track,
-                before: None,
-                state,
-            })
+            .execute(Command::from(
+                hex_project::DeviceCommand::InsertReturnDevice {
+                    return_track,
+                    before: None,
+                    state,
+                },
+            ))
             .unwrap();
     }
     feed(&mut f, a, b, 0.5);
@@ -772,7 +807,11 @@ fn removed_source_tail_is_main_only_and_never_replays_its_old_feed() {
         frame[0] += 1.0;
         frame[1] += 0.5;
     }
-    f.editor.execute(Command::RemoveReturnTrack(a)).unwrap();
+    f.editor
+        .execute(Command::from(hex_project::TrackCommand::RemoveReturnTrack(
+            a,
+        )))
+        .unwrap();
     assert!(f.editor.project().authored_routing().is_empty());
     let mut next = SessionPlayback::new(Arc::new(
         PreparedRevision::prepare(
@@ -811,11 +850,11 @@ fn return_feed_transport_wrap_keeps_history_and_linear_export_ignores_transport_
     feed(&mut f, a, b, 0.5);
     let expected = arrangement_pcm(&f, &source);
     f.editor
-        .execute(Command::SetLoopRegion {
+        .execute(Command::from(hex_project::TrackCommand::SetLoopRegion {
             start: 0,
             end: 2,
             enabled: true,
-        })
+        }))
         .unwrap();
     let mut playback = session(&f, &source);
     let mut actual = vec![[0.0; 2]; 600];
@@ -861,11 +900,13 @@ fn feed_removal_keeps_destination_history_and_changed_source_tail_cannot_feed_de
             )
             .unwrap();
         f.editor
-            .execute(Command::InsertReturnDevice {
-                return_track: filter_owner,
-                before: None,
-                state,
-            })
+            .execute(Command::from(
+                hex_project::DeviceCommand::InsertReturnDevice {
+                    return_track: filter_owner,
+                    before: None,
+                    state,
+                },
+            ))
             .unwrap();
         feed(&mut f, a, b, 1.0);
         let mut previous = session(&f, &source);
@@ -888,7 +929,11 @@ fn feed_removal_keeps_destination_history_and_changed_source_tail_cannot_feed_de
         oracle.render(&mut expected).unwrap();
         if change_source {
             let device = f.editor.project().return_tracks()[0].devices()[0].id();
-            f.editor.execute(Command::RemoveDevice(device)).unwrap();
+            f.editor
+                .execute(Command::from(hex_project::DeviceCommand::RemoveDevice(
+                    device,
+                )))
+                .unwrap();
             // Dry + current source + current destination; old source chain is Main-only.
             for frame in &mut expected {
                 frame[0] += 3.0 * 0.25;
@@ -923,7 +968,11 @@ fn main_observation_is_post_master_asymmetric_and_pcm_identical() {
     let samples = [[0.8, -0.2]; 384];
     let mut f = fixture(&samples, 0.5, 0.25, 0.5);
     add_return_device(&mut f, UTILITY_DEFINITION.default_state().unwrap());
-    f.editor.execute(Command::MasterGain { gain: 0.5 }).unwrap();
+    f.editor
+        .execute(Command::from(hex_project::TrackCommand::MasterGain {
+            gain: 0.5,
+        }))
+        .unwrap();
     let bank = media(&f, &samples);
     let compiled = compile::project(f.editor.project(), &bank).unwrap();
     for metered in [false, true] {

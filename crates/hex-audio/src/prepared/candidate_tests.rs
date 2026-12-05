@@ -76,30 +76,36 @@ pub(crate) fn candidate_with_context(
     }
     let mut editor = Editor::new(hex_project::Project::new(48_000).unwrap(), 16).unwrap();
     let Created::Track(track) = editor
-        .execute(Command::InsertTrackWithDevice {
-            name: "audio".into(),
-            before_track: None,
-            slot: hex_project::TrackDeviceSlot::Instrument,
-            state: hex_project::default_instrument_state().expect("fixture instrument state"),
-        })
+        .execute(Command::from(
+            hex_project::TrackCommand::InsertTrackWithDevice {
+                name: "audio".into(),
+                before_track: None,
+                slot: hex_project::TrackDeviceSlot::Instrument,
+                state: hex_project::default_instrument_state().expect("fixture instrument state"),
+            },
+        ))
         .unwrap()
     else {
         panic!("track")
     };
-    editor.execute(Command::RemoveInstrument { track }).unwrap();
+    editor
+        .execute(Command::from(
+            hex_project::DeviceCommand::RemoveInstrument { track },
+        ))
+        .unwrap();
     let Created::Asset(asset) = editor
-        .execute(Command::AddAsset {
+        .execute(Command::from(hex_project::ClipCommand::AddAsset {
             path: "audio.wav".into(),
             sample_rate: 48_000,
             frames: 8,
-        })
+        }))
         .unwrap()
     else {
         panic!("asset")
     };
     for start in [0, 8] {
         editor
-            .execute(Command::PlaceClip {
+            .execute(Command::from(hex_project::ClipCommand::PlaceClip {
                 track,
                 asset,
                 start,
@@ -107,27 +113,29 @@ pub(crate) fn candidate_with_context(
                 source_offset: 0,
                 source_length: 8,
                 looping: false,
-            })
+            }))
             .unwrap();
     }
     let session_clip = if with_session {
         let Created::Scene(scene) = editor
-            .execute(Command::AddScene {
+            .execute(Command::from(hex_project::ClipCommand::AddScene {
                 name: "audio scene".into(),
-            })
+            }))
             .unwrap()
         else {
             panic!("scene")
         };
         let Created::SessionClip(clip) = editor
-            .execute(Command::CreateSessionAudioClip {
-                track,
-                scene,
-                name: "audio clip".into(),
-                asset,
-                source_start: 2,
-                source_end: 6,
-            })
+            .execute(Command::from(
+                hex_project::ClipCommand::CreateSessionAudioClip {
+                    track,
+                    scene,
+                    name: "audio clip".into(),
+                    asset,
+                    source_start: 2,
+                    source_end: 6,
+                },
+            ))
             .unwrap()
         else {
             panic!("session clip")

@@ -240,18 +240,22 @@ fn narrow_audio_and_midi_clips_paint_as_joined_color_bars(cx: &mut TestAppContex
     let (project, track, _, imported) = audio_project();
     let asset = project.clip(imported).unwrap().asset();
     let mut canonical = Editor::new(project, 32).unwrap();
-    canonical.execute(Command::RemoveClip(imported)).unwrap();
     canonical
-        .execute(Command::SetTrackColor {
+        .execute(Command::from(hex_project::ClipCommand::RemoveClip(
+            imported,
+        )))
+        .unwrap();
+    canonical
+        .execute(Command::from(hex_project::TrackCommand::SetTrackColor {
             track,
             color: ElementColor::Red,
-        })
+        }))
         .unwrap();
     let mut clips = Vec::new();
     for i in 0..17 {
         let frame = 24_000 + if i == 16 { 10_000 } else { i * 200 };
         let command = if i < 8 {
-            Command::PlaceClip {
+            Command::from(hex_project::ClipCommand::PlaceClip {
                 track,
                 asset,
                 start: frame,
@@ -259,17 +263,17 @@ fn narrow_audio_and_midi_clips_paint_as_joined_color_bars(cx: &mut TestAppContex
                 source_offset: 0,
                 source_length: 200,
                 looping: false,
-            }
+            })
         } else {
             let tempo = canonical.project().tempo_map();
             let start = tempo.frame_to_beat(frame).unwrap();
             let duration = if i == 16 { 32 } else { 200 };
             let end = tempo.frame_to_beat(frame + duration).unwrap();
-            Command::PlaceMidiClip {
+            Command::from(hex_project::MidiCommand::PlaceMidiClip {
                 track,
                 start,
                 length: BeatTime::from_raw(end.raw() - start.raw()),
-            }
+            })
         };
         let Created::Clip(clip) = canonical.execute(command).unwrap() else {
             panic!("clip");
@@ -279,25 +283,25 @@ fn narrow_audio_and_midi_clips_paint_as_joined_color_bars(cx: &mut TestAppContex
             let start = tempo.frame_to_beat(frame).unwrap();
             let end = tempo.frame_to_beat(frame + 190).unwrap();
             canonical
-                .execute(Command::AddMidiNote {
+                .execute(Command::from(hex_project::MidiCommand::AddMidiNote {
                     clip,
                     start: BeatTime::ZERO,
                     duration: BeatTime::from_raw(end.raw() - start.raw()),
                     pitch: 60,
                     channel: 0,
                     velocity: 100,
-                })
+                }))
                 .unwrap();
         }
         canonical
-            .execute(Command::SetClipFlavor {
+            .execute(Command::from(hex_project::ClipCommand::SetClipFlavor {
                 clip,
                 flavor: if i == 16 {
                     ClipFlavor::Accent
                 } else {
                     ClipFlavor::Muted
                 },
-            })
+            }))
             .unwrap();
         clips.push(clip);
     }
@@ -408,11 +412,15 @@ fn selected_audio_midi_borders_cover_visible_bounds_and_restore_each_member(
     let (project, track, _, imported) = audio_project();
     let asset = project.clip(imported).unwrap().asset();
     let mut canonical = Editor::new(project, 16).unwrap();
-    canonical.execute(Command::RemoveClip(imported)).unwrap();
+    canonical
+        .execute(Command::from(hex_project::ClipCommand::RemoveClip(
+            imported,
+        )))
+        .unwrap();
     let mut clips = Vec::new();
     for i in 0..5 {
         let command = if i % 2 == 0 {
-            Command::PlaceClip {
+            Command::from(hex_project::ClipCommand::PlaceClip {
                 track,
                 asset,
                 start: i * 36_000,
@@ -420,9 +428,9 @@ fn selected_audio_midi_borders_cover_visible_bounds_and_restore_each_member(
                 source_offset: 0,
                 source_length: 24_000,
                 looping: false,
-            }
+            })
         } else {
-            Command::PlaceMidiClip {
+            Command::from(hex_project::MidiCommand::PlaceMidiClip {
                 track,
                 start: canonical
                     .project()
@@ -430,7 +438,7 @@ fn selected_audio_midi_borders_cover_visible_bounds_and_restore_each_member(
                     .frame_to_beat(i * 36_000)
                     .unwrap(),
                 length: BeatTime::ONE,
-            }
+            })
         };
         let Created::Clip(id) = canonical.execute(command).unwrap() else {
             panic!("clip")
@@ -699,13 +707,15 @@ fn bottom_border_fixture(cx: &mut TestAppContext) -> BorderFixture {
     let track = source.id();
     let asset = source.clips()[0].asset();
     service
-        .submit(Request::Edit(Command::RemoveClip(source.clips()[0].id())))
+        .submit(Request::Edit(Command::from(
+            hex_project::ClipCommand::RemoveClip(source.clips()[0].id()),
+        )))
         .unwrap();
     let mut event = next(&service);
     let mut clips = Vec::new();
     for i in 0..5 {
         let command = if i % 2 == 0 {
-            Command::PlaceClip {
+            Command::from(hex_project::ClipCommand::PlaceClip {
                 track,
                 asset,
                 start: i * 36_000,
@@ -713,13 +723,13 @@ fn bottom_border_fixture(cx: &mut TestAppContext) -> BorderFixture {
                 source_offset: 0,
                 source_length: 24_000,
                 looping: false,
-            }
+            })
         } else {
-            Command::PlaceMidiClip {
+            Command::from(hex_project::MidiCommand::PlaceMidiClip {
                 track,
                 start: BeatTime::from_raw(i * 3 * (1 << 31)),
                 length: BeatTime::ONE,
-            }
+            })
         };
         service.submit(Request::Edit(command)).unwrap();
         event = next(&service);
@@ -1079,11 +1089,11 @@ fn adjacent_clip_edges_share_one_grid_pixel(cx: &mut TestAppContext) {
     let (project, track, _, first) = audio_project();
     let mut canonical = Editor::new(project, 16).unwrap();
     let Created::Clip(second) = canonical
-        .execute(Command::PlaceMidiClip {
+        .execute(Command::from(hex_project::MidiCommand::PlaceMidiClip {
             track,
             start: BeatTime::from_quarters(4).unwrap(),
             length: BeatTime::ONE,
-        })
+        }))
         .unwrap()
     else {
         panic!("midi clip")

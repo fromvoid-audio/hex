@@ -5,12 +5,14 @@ fn delayed_connection_a_results_cannot_cancel_or_mark_connection_b() {
     let mut editor =
         hex_project::Editor::new(hex_project::Project::new(48_000).unwrap(), 4).unwrap();
     let hex_project::Created::Track(track) = editor
-        .execute(hex_project::Command::InsertTrackWithDevice {
-            name: "controller".into(),
-            before_track: None,
-            slot: hex_project::TrackDeviceSlot::Instrument,
-            state: hex_project::default_instrument_state().expect("fixture instrument state"),
-        })
+        .execute(hex_project::Command::from(
+            hex_project::TrackCommand::InsertTrackWithDevice {
+                name: "controller".into(),
+                before_track: None,
+                slot: hex_project::TrackDeviceSlot::Instrument,
+                state: hex_project::default_instrument_state().expect("fixture instrument state"),
+            },
+        ))
         .unwrap()
     else {
         panic!("track")

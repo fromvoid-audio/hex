@@ -32,23 +32,23 @@ fn limiter_input_gain_modulation_case(structural: bool) {
     const FRAMES: usize = 541;
     let mut editor = Editor::new(Project::new(RATE).unwrap(), 4).unwrap();
     let Created::Imported { track, asset, .. } = editor
-        .execute(Command::ImportAudioTrack {
+        .execute(Command::from(hex_project::ClipCommand::ImportAudioTrack {
             name: "limiter fixture".into(),
             path: "limiter-fixture.wav".into(),
             sample_rate: RATE,
             frames: FRAMES as u64,
-        })
+        }))
         .unwrap()
     else {
         panic!("fixture track");
     };
     let state = DEFINITION.default_state().unwrap();
     let Created::Device(device) = editor
-        .execute(Command::InsertDevice {
+        .execute(Command::from(hex_project::DeviceCommand::InsertDevice {
             track,
             before: None,
             state: state.clone(),
-        })
+        }))
         .unwrap()
     else {
         panic!("fixture limiter");
@@ -65,15 +65,17 @@ fn limiter_input_gain_modulation_case(structural: bool) {
     ));
     if structural {
         editor
-            .execute(Command::ReplaceDeviceAutomation {
-                device,
-                parameter: LOOKAHEAD,
-                points: vec![AutomationPoint {
-                    beat: BeatTime::ZERO,
-                    value: AutomationValue::new(0.0).unwrap(),
-                    outgoing: AutomationInterpolation::Step,
-                }],
-            })
+            .execute(Command::from(
+                hex_project::AutomationCommand::ReplaceDeviceAutomation {
+                    device,
+                    parameter: LOOKAHEAD,
+                    points: vec![AutomationPoint {
+                        beat: BeatTime::ZERO,
+                        value: AutomationValue::new(0.0).unwrap(),
+                        outgoing: AutomationInterpolation::Step,
+                    }],
+                },
+            ))
             .unwrap();
     }
     let next = editor.project().next_identity();
@@ -107,7 +109,9 @@ fn limiter_input_gain_modulation_case(structural: bool) {
     )
     .unwrap();
     editor
-        .execute(Command::ReplaceDeviceModulation { device, modulation })
+        .execute(Command::from(
+            hex_project::DeviceCommand::ReplaceDeviceModulation { device, modulation },
+        ))
         .unwrap();
     let dry = [0.03125, -0.015625];
     let audio = Audio::new(RATE, vec![dry; FRAMES]).unwrap();

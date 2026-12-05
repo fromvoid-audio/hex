@@ -6,7 +6,9 @@ fn beat(n: u64) -> BeatTime {
 }
 fn track(editor: &mut Editor, name: &str) -> TrackId {
     match editor
-        .execute(Command::AddTrack { name: name.into() })
+        .execute(Command::from(hex_project::TrackCommand::AddTrack {
+            name: name.into(),
+        }))
         .expect("track")
     {
         Created::Track(id) => id,
@@ -18,18 +20,18 @@ fn fixture() -> (Editor, TrackId, TrackId) {
     let a = track(&mut editor, "a");
     let b = track(&mut editor, "b");
     let asset = match editor
-        .execute(Command::AddAsset {
+        .execute(Command::from(hex_project::ClipCommand::AddAsset {
             path: "Audio/original.wav".into(),
             sample_rate: 48_000,
             frames: 240_000,
-        })
+        }))
         .expect("asset")
     {
         Created::Asset(id) => id,
         other => panic!("{other:?}"),
     };
     editor
-        .execute(Command::PlaceClip {
+        .execute(Command::from(hex_project::ClipCommand::PlaceClip {
             track: a,
             asset,
             start: 0,
@@ -37,28 +39,28 @@ fn fixture() -> (Editor, TrackId, TrackId) {
             source_offset: 100,
             source_length: 120_000,
             looping: false,
-        })
+        }))
         .expect("audio");
     let clip = match editor
-        .execute(Command::PlaceMidiClip {
+        .execute(Command::from(hex_project::MidiCommand::PlaceMidiClip {
             track: b,
             start: beat(0),
             length: beat(4),
-        })
+        }))
         .expect("midi")
     {
         Created::Clip(id) => id,
         other => panic!("{other:?}"),
     };
     editor
-        .execute(Command::AddMidiNote {
+        .execute(Command::from(hex_project::MidiCommand::AddMidiNote {
             clip,
             start: beat(0),
             duration: beat(4),
             pitch: 60,
             channel: 0,
             velocity: 100,
-        })
+        }))
         .expect("note");
     (editor, a, b)
 }
@@ -68,9 +70,9 @@ fn cut_mixed_range_preserves_tails_and_one_undo_restores_exact_state() {
     let (mut editor, a, b) = fixture();
     let mut before = editor.project().snapshot();
     editor
-        .execute(Command::DeleteTimeRange {
+        .execute(Command::from(hex_project::ClipCommand::DeleteTimeRange {
             range: TimeRange::new(vec![a, b], 24_000, 72_000).expect("range"),
-        })
+        }))
         .expect("cut");
     let audio = editor.project().track(a).expect("track").clips();
     assert_eq!(audio.len(), 2);
@@ -109,11 +111,11 @@ fn paste_uses_fresh_ids_and_replaces_silence_in_the_whole_rectangle() {
     let range = TimeRange::new(vec![a, b], 24_000, 120_000).expect("range");
     let copied = Arc::new(editor.project().capture_time_range(&range).expect("copy"));
     editor
-        .execute(Command::PasteTimeRange {
+        .execute(Command::from(hex_project::ClipCommand::PasteTimeRange {
             clipboard: copied,
             track: a,
             frame: 0,
-        })
+        }))
         .expect("paste");
     let audio = editor.project().track(a).expect("track").clips();
     assert_eq!(audio.len(), 1);
@@ -144,21 +146,23 @@ fn keyboard_multitrack_paste_uses_source_ids_across_inserted_rows() {
             .expect("copy"),
     );
     let inserted = match editor
-        .execute(Command::InsertTrack {
+        .execute(Command::from(hex_project::TrackCommand::InsertTrack {
             name: "intervening".into(),
             before_track: Some(midi_track),
-        })
+        }))
         .expect("insert track")
     {
         Created::Track(track) => track,
         other => panic!("{other:?}"),
     };
     editor
-        .execute(Command::PasteTimeRangeOnSourceTracks {
-            clipboard,
-            track: inserted,
-            frame: 120_000,
-        })
+        .execute(Command::from(
+            hex_project::ClipCommand::PasteTimeRangeOnSourceTracks {
+                clipboard,
+                track: inserted,
+                frame: 120_000,
+            },
+        ))
         .expect("paste to original rows");
 
     assert!(
@@ -225,7 +229,7 @@ fn keyboard_multitrack_ripple_insert_uses_source_ids_across_inserted_rows() {
         .clips()[0]
         .asset();
     editor
-        .execute(Command::PlaceClip {
+        .execute(Command::from(hex_project::ClipCommand::PlaceClip {
             track: audio_track,
             asset: source_asset,
             start: 192_000,
@@ -233,14 +237,14 @@ fn keyboard_multitrack_ripple_insert_uses_source_ids_across_inserted_rows() {
             source_offset: 0,
             source_length: 24_000,
             looping: false,
-        })
+        }))
         .expect("later audio");
     editor
-        .execute(Command::PlaceMidiClip {
+        .execute(Command::from(hex_project::MidiCommand::PlaceMidiClip {
             track: midi_track,
             start: beat(8),
             length: beat(1),
-        })
+        }))
         .expect("later midi");
     let clipboard = Arc::new(
         editor
@@ -251,19 +255,21 @@ fn keyboard_multitrack_ripple_insert_uses_source_ids_across_inserted_rows() {
             .expect("copy"),
     );
     editor
-        .execute(Command::InsertTrack {
+        .execute(Command::from(hex_project::TrackCommand::InsertTrack {
             name: "intervening".into(),
             before_track: Some(midi_track),
-        })
+        }))
         .expect("insert track");
     let inserted = editor.project().tracks()[1].id();
 
     editor
-        .execute(Command::InsertTimeRangeOnSourceTracks {
-            clipboard,
-            track: inserted,
-            frame: 96_000,
-        })
+        .execute(Command::from(
+            hex_project::ClipCommand::InsertTimeRangeOnSourceTracks {
+                clipboard,
+                track: inserted,
+                frame: 96_000,
+            },
+        ))
         .expect("ripple insert to original rows");
 
     let audio = editor
@@ -322,11 +328,13 @@ fn keyboard_one_row_paste_still_uses_the_current_target_track() {
             .expect("copy"),
     );
     editor
-        .execute(Command::PasteTimeRangeOnSourceTracks {
-            clipboard,
-            track: audio_track,
-            frame: 120_000,
-        })
+        .execute(Command::from(
+            hex_project::ClipCommand::PasteTimeRangeOnSourceTracks {
+                clipboard,
+                track: audio_track,
+                frame: 120_000,
+            },
+        ))
         .expect("cross-track paste");
     assert!(
         editor
@@ -356,12 +364,14 @@ fn source_anchored_paste_refuses_missing_tracks_without_changing_history() {
             .expect("copy"),
     );
     editor
-        .execute(Command::RemoveTrack(midi_track))
+        .execute(Command::from(hex_project::TrackCommand::RemoveTrack(
+            midi_track,
+        )))
         .expect("remove source row");
     editor
-        .execute(Command::AddTrack {
+        .execute(Command::from(hex_project::TrackCommand::AddTrack {
             name: "redo branch".into(),
-        })
+        }))
         .expect("create redo branch");
     assert!(editor.undo());
     assert!(editor.project().track(midi_track).is_none());
@@ -369,11 +379,13 @@ fn source_anchored_paste_refuses_missing_tracks_without_changing_history() {
     assert!(editor.can_redo());
     assert!(
         editor
-            .execute(Command::PasteTimeRangeOnSourceTracks {
-                clipboard,
-                track: audio_track,
-                frame: 120_000,
-            })
+            .execute(Command::from(
+                hex_project::ClipCommand::PasteTimeRangeOnSourceTracks {
+                    clipboard,
+                    track: audio_track,
+                    frame: 120_000,
+                }
+            ))
             .is_err()
     );
     assert_eq!(editor.project().snapshot(), before);
@@ -388,11 +400,11 @@ fn copy_time_range_to_copies_fragments_in_one_step_and_replaces_only_the_destina
     let source = editor.project().track(audio_track).unwrap().clips()[0].clone();
     let range = TimeRange::new(vec![audio_track], 24_000, 72_000).expect("range");
     editor
-        .execute(Command::CopyTimeRangeTo {
+        .execute(Command::from(hex_project::ClipCommand::CopyTimeRangeTo {
             range: range.clone(),
             track: audio_track,
             frame: 48_000,
-        })
+        }))
         .expect("copy time range");
     let clips = editor.project().track(audio_track).unwrap().clips();
     assert_eq!(clips.len(), 2);
@@ -424,11 +436,11 @@ fn visual_time_range_copy_keeps_cross_track_destination_mapping() {
     let second_destination = track(&mut editor, "destination midi");
 
     editor
-        .execute(Command::CopyTimeRangeTo {
+        .execute(Command::from(hex_project::ClipCommand::CopyTimeRangeTo {
             range: TimeRange::new(vec![source_audio, source_midi], 24_000, 72_000).expect("range"),
             track: first_destination,
             frame: 120_000,
-        })
+        }))
         .expect("visual cross-track copy");
 
     assert!(
@@ -461,18 +473,18 @@ fn copy_time_range_at_its_origin_is_a_noop_that_keeps_redo() {
     let (mut editor, audio_track, _) = fixture();
     let range = TimeRange::new(vec![audio_track], 24_000, 72_000).expect("range");
     editor
-        .execute(Command::AddTrack {
+        .execute(Command::from(hex_project::TrackCommand::AddTrack {
             name: "temporary".into(),
-        })
+        }))
         .expect("track");
     assert!(editor.undo());
     assert!(editor.can_redo());
     editor
-        .execute(Command::CopyTimeRangeTo {
+        .execute(Command::from(hex_project::ClipCommand::CopyTimeRangeTo {
             range,
             track: audio_track,
             frame: 24_000,
-        })
+        }))
         .expect("no-op copy");
     assert!(editor.can_redo());
 }
@@ -482,11 +494,11 @@ fn overlapping_move_captures_before_erasing_and_is_atomic() {
     let (mut editor, a, b) = fixture();
     let mut before = editor.project().snapshot();
     editor
-        .execute(Command::MoveTimeRange {
+        .execute(Command::from(hex_project::ClipCommand::MoveTimeRange {
             range: TimeRange::new(vec![a, b], 24_000, 72_000).expect("range"),
             track: a,
             frame: 48_000,
-        })
+        }))
         .expect("move");
     let audio = editor.project().track(a).expect("track").clips();
     assert_eq!(audio.len(), 2);
@@ -506,34 +518,34 @@ fn malformed_destination_and_prepare_failure_preserve_project_and_redo() {
     let range = TimeRange::new(vec![a, b], 24_000, 72_000).expect("range");
     let clipboard = Arc::new(editor.project().capture_time_range(&range).expect("copy"));
     editor
-        .execute(Command::DeleteTimeRange {
+        .execute(Command::from(hex_project::ClipCommand::DeleteTimeRange {
             range: range.clone(),
-        })
+        }))
         .expect("delete");
     assert!(editor.undo());
     let before = editor.project().snapshot();
     assert!(
         editor
-            .execute(Command::PasteTimeRange {
+            .execute(Command::from(hex_project::ClipCommand::PasteTimeRange {
                 clipboard: clipboard.clone(),
                 track: b,
                 frame: 0
-            })
+            }))
             .is_err()
     );
     assert!(
         editor
-            .execute(Command::PasteTimeRange {
+            .execute(Command::from(hex_project::ClipCommand::PasteTimeRange {
                 clipboard,
                 track: a,
                 frame: u64::MAX
-            })
+            }))
             .is_err()
     );
-    let rejected: Result<_, Invalid> = editor
-        .execute_prepared(Command::DeleteTimeRange { range }, |_| {
-            Err(Invalid("compile refused")) as Result<(), Invalid>
-        });
+    let rejected: Result<_, Invalid> = editor.execute_prepared(
+        Command::from(hex_project::ClipCommand::DeleteTimeRange { range }),
+        |_| Err(Invalid("compile refused")) as Result<(), Invalid>,
+    );
     assert!(rejected.is_err());
     assert_eq!(editor.project().snapshot(), before);
     assert!(editor.redo());
@@ -552,18 +564,18 @@ fn moving_to_same_origin_is_a_noop_that_keeps_redo() {
     let (mut editor, a, b) = fixture();
     let range = TimeRange::new(vec![a, b], 0, 96_000).expect("range");
     editor
-        .execute(Command::DeleteTimeRange {
+        .execute(Command::from(hex_project::ClipCommand::DeleteTimeRange {
             range: range.clone(),
-        })
+        }))
         .expect("delete");
     assert!(editor.undo());
     let before = editor.project().snapshot();
     editor
-        .execute(Command::MoveTimeRange {
+        .execute(Command::from(hex_project::ClipCommand::MoveTimeRange {
             range,
             track: a,
             frame: 0,
-        })
+        }))
         .expect("noop");
     assert_eq!(editor.project().snapshot(), before);
     assert!(editor.redo());
@@ -573,10 +585,10 @@ fn moving_to_same_origin_is_a_noop_that_keeps_redo() {
 fn midi_paste_keeps_frame_alignment_across_a_tempo_change() {
     let (mut editor, a, b) = fixture();
     editor
-        .execute(Command::SetTempoPoint {
+        .execute(Command::from(hex_project::TrackCommand::SetTempoPoint {
             beat: beat(4),
             tempo: hex_project::Tempo::new(60_000_000).expect("tempo"),
-        })
+        }))
         .expect("tempo point");
     let clipboard = Arc::new(
         editor
@@ -585,11 +597,11 @@ fn midi_paste_keeps_frame_alignment_across_a_tempo_change() {
             .expect("capture"),
     );
     editor
-        .execute(Command::PasteTimeRange {
+        .execute(Command::from(hex_project::ClipCommand::PasteTimeRange {
             clipboard,
             track: a,
             frame: 96_000,
-        })
+        }))
         .expect("paste");
     let clip = &editor.project().track(a).expect("track").midi_clips()[0];
     assert_eq!(clip.start(), beat(4));
@@ -603,7 +615,7 @@ fn repeated_midi_source_is_materialized_as_finite_selected_gates() {
     let clip = editor.project().track(b).expect("track").midi_clips()[0].id();
     // A two-beat source gate loops four times in an eight-beat arrangement clip.
     editor
-        .execute(Command::SetMidiClipSource {
+        .execute(Command::from(hex_project::MidiCommand::SetMidiClipSource {
             clip,
             source_length: beat(4),
             source_start: beat(0),
@@ -611,7 +623,7 @@ fn repeated_midi_source_is_materialized_as_finite_selected_gates() {
             loop_end: beat(2),
             looping: true,
             length: beat(8),
-        })
+        }))
         .expect("loop");
     let clipboard = Arc::new(
         editor
@@ -620,11 +632,11 @@ fn repeated_midi_source_is_materialized_as_finite_selected_gates() {
             .expect("capture"),
     );
     editor
-        .execute(Command::PasteTimeRange {
+        .execute(Command::from(hex_project::ClipCommand::PasteTimeRange {
             clipboard,
             track: a,
             frame: 192_000,
-        })
+        }))
         .expect("paste");
     let copied = &editor.project().track(a).expect("track").midi_clips()[0];
     assert!(!copied.looping());
@@ -644,11 +656,11 @@ fn pasted_audio_inherits_the_selected_fade_domain() {
     let (mut editor, a, _) = fixture();
     let original = editor.project().track(a).expect("track").clips()[0].id();
     editor
-        .execute(Command::SetClipFades {
+        .execute(Command::from(hex_project::ClipCommand::SetClipFades {
             clip: original,
             fade_in: 48_000,
             fade_out: 24_000,
-        })
+        }))
         .expect("fades");
     let clipboard = Arc::new(
         editor
@@ -657,11 +669,11 @@ fn pasted_audio_inherits_the_selected_fade_domain() {
             .expect("copy"),
     );
     editor
-        .execute(Command::PasteTimeRange {
+        .execute(Command::from(hex_project::ClipCommand::PasteTimeRange {
             clipboard,
             track: a,
             frame: 120_000,
-        })
+        }))
         .expect("paste");
     let pasted = editor
         .project()
@@ -684,7 +696,7 @@ fn bounded_loop_capture_refuses_excessive_occurrences_without_editing() {
     let (mut editor, _, b) = fixture();
     let clip = editor.project().track(b).expect("track").midi_clips()[0].id();
     editor
-        .execute(Command::SetMidiClipSource {
+        .execute(Command::from(hex_project::MidiCommand::SetMidiClipSource {
             clip,
             source_length: beat(4),
             source_start: BeatTime::ZERO,
@@ -692,7 +704,7 @@ fn bounded_loop_capture_refuses_excessive_occurrences_without_editing() {
             loop_end: BeatTime::from_raw(1),
             looping: true,
             length: beat(4),
-        })
+        }))
         .expect("canonical metadata permits dense loop");
     let before = editor.project().snapshot();
     assert!(
@@ -720,12 +732,14 @@ fn frame_edits_keep_static_expression_and_crop_curve_offsets() {
         pitch_offset_cents: -17,
     };
     editor
-        .execute(Command::SetMidiNoteExpression {
-            clip: clip.id(),
-            note: clip.notes()[0].id(),
-            expression,
-            points: vec![point(1, 10), point(2, 20), point(3, 30)],
-        })
+        .execute(Command::from(
+            hex_project::MidiCommand::SetMidiNoteExpression {
+                clip: clip.id(),
+                note: clip.notes()[0].id(),
+                expression,
+                points: vec![point(1, 10), point(2, 20), point(3, 30)],
+            },
+        ))
         .unwrap();
     let clip = editor.project().track(track).unwrap().midi_clips()[0].id();
     let kind = hex_project::MidiLaneKind::ControlChange(74);
@@ -735,48 +749,50 @@ fn frame_edits_keep_static_expression_and_crop_curve_offsets() {
         value,
     };
     editor
-        .execute(Command::SetMidiExpressionLane {
-            clip,
-            kind,
-            points: vec![
-                cc(0, 0, 1),
-                cc(1, 0, 2),
-                cc(1, 1, 3),
-                hex_project::MidiLanePoint {
-                    beat: BeatTime::from_raw(beat(1).raw() + 1),
-                    ..cc(1, 0, 4)
-                },
-                cc(2, 0, 5),
-            ],
-        })
+        .execute(Command::from(
+            hex_project::MidiCommand::SetMidiExpressionLane {
+                clip,
+                kind,
+                points: vec![
+                    cc(0, 0, 1),
+                    cc(1, 0, 2),
+                    cc(1, 1, 3),
+                    hex_project::MidiLanePoint {
+                        beat: BeatTime::from_raw(beat(1).raw() + 1),
+                        ..cc(1, 0, 4)
+                    },
+                    cc(2, 0, 5),
+                ],
+            },
+        ))
         .unwrap();
     let range = TimeRange::new(vec![track], 24_000, 96_000).unwrap();
     let clipboard = Arc::new(editor.project().capture_time_range(&range).unwrap());
     let full = vec![point(0, 10), point(1, 20), point(2, 30)];
     for (command, at, expected) in [
         (
-            Command::PasteTimeRange {
+            Command::from(hex_project::ClipCommand::PasteTimeRange {
                 clipboard: clipboard.clone(),
                 track,
                 frame: 120_000,
-            },
+            }),
             5,
             full.clone(),
         ),
         (
-            Command::PasteTimeRangeInto {
+            Command::from(hex_project::ClipCommand::PasteTimeRangeInto {
                 clipboard: clipboard.clone(),
                 target: TimeRange::new(vec![track], 120_000, 144_000).unwrap(),
-            },
+            }),
             5,
             vec![point(0, 10), point(1, 20)],
         ),
         (
-            Command::InsertTimeRange {
+            Command::from(hex_project::ClipCommand::InsertTimeRange {
                 clipboard,
                 track,
                 frame: 24_000,
-            },
+            }),
             4,
             full,
         ),
@@ -814,14 +830,20 @@ fn frame_edits_keep_static_expression_and_crop_curve_offsets() {
 fn ripple_and_section_slices_keep_the_leading_reversed_source_window() {
     let (mut editor, _, track) = fixture();
     let clip = editor.project().track(track).unwrap().midi_clips()[0].id();
-    editor.execute(Command::ReverseClips(vec![clip])).unwrap();
+    editor
+        .execute(Command::from(hex_project::ClipCommand::ReverseClips(vec![
+            clip,
+        ])))
+        .unwrap();
     let Created::ArrangementSection(section) = editor
-        .execute(Command::AddArrangementSection {
-            name: "prefix".into(),
-            color: hex_project::ElementColor::Cyan,
-            start: beat(0),
-            end: beat(2),
-        })
+        .execute(Command::from(
+            hex_project::SectionCommand::AddArrangementSection {
+                name: "prefix".into(),
+                color: hex_project::ElementColor::Cyan,
+                start: beat(0),
+                end: beat(2),
+            },
+        ))
         .unwrap()
     else {
         panic!("section")
@@ -835,12 +857,14 @@ fn ripple_and_section_slices_keep_the_leading_reversed_source_window() {
         .source_playback()
         .unwrap();
     for command in [
-        Command::InsertTimeRange {
+        Command::from(hex_project::ClipCommand::InsertTimeRange {
             clipboard,
             track,
             frame: 48_000,
-        },
-        Command::DuplicateArrangementSection(section),
+        }),
+        Command::from(hex_project::SectionCommand::DuplicateArrangementSection(
+            section,
+        )),
     ] {
         let mut before = editor.project().snapshot();
         editor.execute(command).unwrap();
@@ -870,12 +894,14 @@ fn ripple_detaches_only_a_remapped_linked_source() {
     let (mut editor, peer_track, track) = fixture();
     let clip = editor.project().track(track).unwrap().midi_clips()[0].id();
     let Created::Clips { first: peer, .. } = editor
-        .execute(Command::DuplicateAliasClipsAt {
-            clips: vec![clip],
-            anchor: clip,
-            track: peer_track,
-            position: hex_project::ClipGroupPosition::Midi(beat(8)),
-        })
+        .execute(Command::from(
+            hex_project::ClipCommand::DuplicateAliasClipsAt {
+                clips: vec![clip],
+                anchor: clip,
+                track: peer_track,
+                position: hex_project::ClipGroupPosition::Midi(beat(8)),
+            },
+        ))
         .unwrap()
     else {
         panic!("peer")
@@ -884,10 +910,10 @@ fn ripple_detaches_only_a_remapped_linked_source() {
         let remap = marker == Some(2);
         if let Some(at) = marker {
             editor
-                .execute(Command::SetTempoPoint {
+                .execute(Command::from(hex_project::TrackCommand::SetTempoPoint {
                     beat: beat(at),
                     tempo: hex_project::Tempo::new(60_000_000).unwrap(),
-                })
+                }))
                 .unwrap();
         }
         let gap = TimeRange::new(vec![track], 192_000, 216_000).unwrap();
@@ -895,11 +921,11 @@ fn ripple_detaches_only_a_remapped_linked_source() {
         let mut before = editor.project().snapshot();
         let old_end = editor.project().tempo_map().beat_to_frame(beat(4)).unwrap();
         editor
-            .execute(Command::InsertTimeRange {
+            .execute(Command::from(hex_project::ClipCommand::InsertTimeRange {
                 clipboard,
                 track,
                 frame: 0,
-            })
+            }))
             .unwrap();
         let project = editor.project();
         let moved = project.midi_clip(clip).unwrap();

@@ -4,26 +4,26 @@ use hex_project::{Command, Created, Editor, Project};
 fn insert_hybrid_track_preserves_order_and_is_one_undo_step() {
     let mut editor = Editor::new(Project::new(48_000).expect("project"), 16).expect("editor");
     let Created::Track(first) = editor
-        .execute(Command::AddTrack {
+        .execute(Command::from(hex_project::TrackCommand::AddTrack {
             name: "first".into(),
-        })
+        }))
         .expect("first")
     else {
         panic!("track");
     };
     let Created::Track(second) = editor
-        .execute(Command::AddTrack {
+        .execute(Command::from(hex_project::TrackCommand::AddTrack {
             name: "second".into(),
-        })
+        }))
         .expect("second")
     else {
         panic!("track");
     };
     let Created::Track(inserted) = editor
-        .execute(Command::InsertTrack {
+        .execute(Command::from(hex_project::TrackCommand::InsertTrack {
             name: "middle".into(),
             before_track: Some(second),
-        })
+        }))
         .expect("insert")
     else {
         panic!("track");
@@ -45,23 +45,25 @@ fn insert_hybrid_track_preserves_order_and_is_one_undo_step() {
     assert!(editor.redo());
     assert_eq!(editor.project().tracks()[1].id(), inserted);
     editor
-        .execute(Command::RemoveTrack(second))
+        .execute(Command::from(hex_project::TrackCommand::RemoveTrack(
+            second,
+        )))
         .expect("remove anchor");
     let snapshot = editor.project().clone();
     assert!(
         editor
-            .execute(Command::InsertTrack {
+            .execute(Command::from(hex_project::TrackCommand::InsertTrack {
                 name: "stale".into(),
                 before_track: Some(second)
-            })
+            }))
             .is_err()
     );
     assert_eq!(editor.project(), &snapshot);
     let Created::Track(appended) = editor
-        .execute(Command::InsertTrack {
+        .execute(Command::from(hex_project::TrackCommand::InsertTrack {
             name: "last".into(),
             before_track: None,
-        })
+        }))
         .expect("append")
     else {
         panic!("track");
@@ -76,7 +78,9 @@ fn insert_hybrid_track_preserves_order_and_is_one_undo_step() {
 fn inserted_default_track_accepts_initial_gain_atomically_and_undoes_once() {
     let mut editor = Editor::new(Project::new(48_000).unwrap(), 16).unwrap();
     let Created::Track(anchor) = editor
-        .execute(Command::InsertDefaultTrack { before_track: None })
+        .execute(Command::from(
+            hex_project::TrackCommand::InsertDefaultTrack { before_track: None },
+        ))
         .unwrap()
     else {
         panic!("track")
@@ -85,19 +89,23 @@ fn inserted_default_track_accepts_initial_gain_atomically_and_undoes_once() {
     for gain in [f32::NAN, f32::INFINITY, -0.01, 2.01] {
         assert!(
             editor
-                .execute(Command::InsertDefaultTrackWithGain {
-                    before_track: Some(anchor),
-                    gain
-                })
+                .execute(Command::from(
+                    hex_project::TrackCommand::InsertDefaultTrackWithGain {
+                        before_track: Some(anchor),
+                        gain
+                    }
+                ))
                 .is_err()
         );
         assert_eq!(editor.project(), &original);
     }
     let Created::Track(inserted) = editor
-        .execute(Command::InsertDefaultTrackWithGain {
-            before_track: Some(anchor),
-            gain: 0.251_188_64,
-        })
+        .execute(Command::from(
+            hex_project::TrackCommand::InsertDefaultTrackWithGain {
+                before_track: Some(anchor),
+                gain: 0.251_188_64,
+            },
+        ))
         .unwrap()
     else {
         panic!("track")
@@ -115,19 +123,23 @@ fn inserted_default_track_accepts_initial_gain_atomically_and_undoes_once() {
     assert_eq!(editor.project().snapshot(), expected);
     assert!(
         editor
-            .execute(Command::InsertDefaultTrackWithGain {
-                before_track: Some(inserted),
-                gain: 0.25,
-            })
+            .execute(Command::from(
+                hex_project::TrackCommand::InsertDefaultTrackWithGain {
+                    before_track: Some(inserted),
+                    gain: 0.25,
+                }
+            ))
             .is_err(),
         "stale insertion anchor must refuse"
     );
     assert!(
         editor
-            .execute(Command::InsertDefaultTrackWithGain {
-                before_track: None,
-                gain: f32::NAN,
-            })
+            .execute(Command::from(
+                hex_project::TrackCommand::InsertDefaultTrackWithGain {
+                    before_track: None,
+                    gain: f32::NAN,
+                }
+            ))
             .is_err(),
         "invalid gain must not clear redo"
     );

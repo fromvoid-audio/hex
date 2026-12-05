@@ -22,9 +22,9 @@ pub(super) fn fixture(streamed: bool) -> (hex_project::Project, OwnedAudioInputs
     let mut returns = Vec::new();
     for _ in 0..2 {
         let Created::ReturnTrack(id) = editor
-            .execute(Command::AddReturnTrack {
+            .execute(Command::from(hex_project::TrackCommand::AddReturnTrack {
                 name: "return".into(),
-            })
+            }))
             .unwrap()
         else {
             panic!("return")
@@ -494,12 +494,14 @@ fn narrow_root_refuses_authored_main_before_taking_any_source() {
     let (project, bank) = fixture(false);
     let mut editor = Editor::new(project, 8).unwrap();
     editor
-        .execute(Command::InsertMainDevice {
-            before: None,
-            state: hex_devices::utility::UTILITY_DEFINITION
-                .default_state()
-                .unwrap(),
-        })
+        .execute(Command::from(
+            hex_project::DeviceCommand::InsertMainDevice {
+                before: None,
+                state: hex_devices::utility::UTILITY_DEFINITION
+                    .default_state()
+                    .unwrap(),
+            },
+        ))
         .unwrap();
     let pointer = bank.sources.as_ptr();
     let mut custody = AudioPreparationCustody::try_new_on_control().unwrap();

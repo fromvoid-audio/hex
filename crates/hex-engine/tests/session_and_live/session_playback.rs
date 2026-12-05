@@ -34,110 +34,116 @@ fn fixture_with_session_note_duration(
 ) -> Fixture {
     let mut editor = Editor::new(Project::new(48_000).expect("project"), 32).expect("editor");
     let track = match editor
-        .execute(Command::InsertTrackWithDevice {
-            name: "keys".into(),
-            before_track: None,
-            slot: hex_project::TrackDeviceSlot::Instrument,
-            state: hex_project::default_instrument_state().expect("fixture instrument state"),
-        })
+        .execute(Command::from(
+            hex_project::TrackCommand::InsertTrackWithDevice {
+                name: "keys".into(),
+                before_track: None,
+                slot: hex_project::TrackDeviceSlot::Instrument,
+                state: hex_project::default_instrument_state().expect("fixture instrument state"),
+            },
+        ))
         .expect("instrument track")
     {
         Created::Track(track) => track,
         _ => panic!("expected track"),
     };
     let arrangement_clip = match editor
-        .execute(Command::PlaceMidiClip {
+        .execute(Command::from(hex_project::MidiCommand::PlaceMidiClip {
             track,
             start: BeatTime::ZERO,
             length: beat(8),
-        })
+        }))
         .expect("arrangement clip")
     {
         Created::Clip(clip) => clip,
         _ => panic!("expected arrangement clip"),
     };
     editor
-        .execute(Command::AddMidiNote {
+        .execute(Command::from(hex_project::MidiCommand::AddMidiNote {
             clip: arrangement_clip,
             start: BeatTime::ZERO,
             duration: beat(4),
             pitch: 60,
             channel: 0,
             velocity: 100,
-        })
+        }))
         .expect("arrangement note");
     let scene = match editor
-        .execute(Command::AddScene {
+        .execute(Command::from(hex_project::ClipCommand::AddScene {
             name: "scene".into(),
-        })
+        }))
         .expect("scene")
     {
         Created::Scene(scene) => scene,
         _ => panic!("expected scene"),
     };
     let session_clip = match editor
-        .execute(Command::CreateSessionMidiClip {
-            track,
-            scene,
-            name: "session keys".into(),
-            source_length: beat(4),
-        })
+        .execute(Command::from(
+            hex_project::ClipCommand::CreateSessionMidiClip {
+                track,
+                scene,
+                name: "session keys".into(),
+                source_length: beat(4),
+            },
+        ))
         .expect("session clip")
     {
         Created::SessionClip(clip) => clip,
         _ => panic!("expected Session clip"),
     };
     let empty_scene = match editor
-        .execute(Command::AddScene {
+        .execute(Command::from(hex_project::ClipCommand::AddScene {
             name: "empty".into(),
-        })
+        }))
         .expect("empty scene")
     {
         Created::Scene(scene) => scene,
         _ => panic!("expected empty scene"),
     };
     let stop_scene = match editor
-        .execute(Command::AddScene {
+        .execute(Command::from(hex_project::ClipCommand::AddScene {
             name: "stop".into(),
-        })
+        }))
         .expect("stop scene")
     {
         Created::Scene(scene) => scene,
         _ => panic!("expected stop scene"),
     };
     editor
-        .execute(Command::SetSessionStopCell {
-            track,
-            scene: stop_scene,
-        })
+        .execute(Command::from(
+            hex_project::ClipCommand::SetSessionStopCell {
+                track,
+                scene: stop_scene,
+            },
+        ))
         .expect("stop cell");
     editor
-        .execute(Command::AddMidiNote {
+        .execute(Command::from(hex_project::MidiCommand::AddMidiNote {
             clip: session_clip,
             start: BeatTime::ZERO,
             duration: session_note_duration,
             pitch: 64,
             channel: 0,
             velocity: 96,
-        })
+        }))
         .expect("Session note");
     if let Some(position) = multi_tempo_at {
         editor
-            .execute(Command::SetTempoPoint {
+            .execute(Command::from(hex_project::TrackCommand::SetTempoPoint {
                 beat: beat(position),
                 tempo: Tempo::new(90_000_000).expect("tempo"),
-            })
+            }))
             .expect("tempo marker");
     }
     // The loop is given in frames, so set it after the tempo marker: a tempo
     // edit keeps an existing loop brace on its beats and would move its end.
     if let Some((start, end)) = loop_region {
         editor
-            .execute(Command::SetLoopRegion {
+            .execute(Command::from(hex_project::TrackCommand::SetLoopRegion {
                 start,
                 end,
                 enabled: true,
-            })
+            }))
             .expect("loop region");
     }
     let revision = Arc::new(
@@ -164,81 +170,87 @@ fn fixture_with_session_note_duration(
 fn session_audio_and_midi_routes_use_the_prepared_track_device_matrix() {
     let mut editor = Editor::new(Project::new(48_000).expect("project"), 16).expect("editor");
     let audio_track = match editor
-        .execute(Command::AddTrack {
+        .execute(Command::from(hex_project::TrackCommand::AddTrack {
             name: "audio".into(),
-        })
+        }))
         .expect("audio track")
     {
         Created::Track(id) => id,
         other => panic!("unexpected audio track: {other:?}"),
     };
     let midi_track = match editor
-        .execute(Command::InsertTrackWithDevice {
-            name: "midi".into(),
-            before_track: None,
-            slot: hex_project::TrackDeviceSlot::Instrument,
-            state: hex_project::default_instrument_state().expect("fixture instrument state"),
-        })
+        .execute(Command::from(
+            hex_project::TrackCommand::InsertTrackWithDevice {
+                name: "midi".into(),
+                before_track: None,
+                slot: hex_project::TrackDeviceSlot::Instrument,
+                state: hex_project::default_instrument_state().expect("fixture instrument state"),
+            },
+        ))
         .expect("midi track")
     {
         Created::Track(id) => id,
         other => panic!("unexpected midi track: {other:?}"),
     };
     let scene = match editor
-        .execute(Command::AddScene {
+        .execute(Command::from(hex_project::ClipCommand::AddScene {
             name: "both".into(),
-        })
+        }))
         .expect("scene")
     {
         Created::Scene(id) => id,
         other => panic!("unexpected scene: {other:?}"),
     };
     let asset = match editor
-        .execute(Command::AddAsset {
+        .execute(Command::from(hex_project::ClipCommand::AddAsset {
             path: "memory/session-device.wav".into(),
             sample_rate: 48_000,
             frames: 256,
-        })
+        }))
         .expect("asset")
     {
         Created::Asset(id) => id,
         other => panic!("unexpected asset: {other:?}"),
     };
     let audio_clip = match editor
-        .execute(Command::CreateSessionAudioClip {
-            track: audio_track,
-            scene,
-            name: "audio one shot".into(),
-            asset,
-            source_start: 0,
-            source_end: 256,
-        })
+        .execute(Command::from(
+            hex_project::ClipCommand::CreateSessionAudioClip {
+                track: audio_track,
+                scene,
+                name: "audio one shot".into(),
+                asset,
+                source_start: 0,
+                source_end: 256,
+            },
+        ))
         .expect("session audio")
     {
         Created::SessionClip(id) => id,
         other => panic!("unexpected audio clip: {other:?}"),
     };
     let midi_clip = match editor
-        .execute(Command::CreateSessionMidiClip {
-            track: midi_track,
-            scene,
-            name: "midi one shot".into(),
-            source_length: beat(4),
-        })
+        .execute(Command::from(
+            hex_project::ClipCommand::CreateSessionMidiClip {
+                track: midi_track,
+                scene,
+                name: "midi one shot".into(),
+                source_length: beat(4),
+            },
+        ))
         .expect("session midi")
     {
         Created::SessionClip(id) => id,
         other => panic!("unexpected midi clip: {other:?}"),
     };
     editor
-        .execute(Command::AddMidiNote {
+        .execute(Command::from(hex_project::MidiCommand::AddMidiNote {
             clip: midi_clip,
             start: BeatTime::ZERO,
             duration: beat(4),
             pitch: 64,
             channel: 0,
             velocity: 100,
-        })
+        }))
         .expect("session note");
     let utility = UTILITY_DEFINITION
         .patch_parameter(
@@ -248,18 +260,18 @@ fn session_audio_and_midi_routes_use_the_prepared_track_device_matrix() {
         )
         .expect("utility parameter");
     editor
-        .execute(Command::InsertDevice {
+        .execute(Command::from(hex_project::DeviceCommand::InsertDevice {
             track: audio_track,
             before: None,
             state: utility.clone(),
-        })
+        }))
         .expect("audio utility");
     editor
-        .execute(Command::InsertDevice {
+        .execute(Command::from(hex_project::DeviceCommand::InsertDevice {
             track: midi_track,
             before: None,
             state: utility,
-        })
+        }))
         .expect("midi utility");
     let media = BTreeMap::from([(
         asset,
@@ -301,81 +313,87 @@ fn audible(output: &[[f32; 2]]) -> bool {
 fn one_hybrid_track_switches_audio_midi_audio_and_releases_the_midi_tail() {
     let mut editor = Editor::new(Project::new(48_000).expect("project"), 16).expect("editor");
     let track = match editor
-        .execute(Command::InsertTrackWithDevice {
-            name: "hybrid".into(),
-            before_track: None,
-            slot: hex_project::TrackDeviceSlot::Instrument,
-            state: hex_project::default_instrument_state().expect("fixture instrument state"),
-        })
+        .execute(Command::from(
+            hex_project::TrackCommand::InsertTrackWithDevice {
+                name: "hybrid".into(),
+                before_track: None,
+                slot: hex_project::TrackDeviceSlot::Instrument,
+                state: hex_project::default_instrument_state().expect("fixture instrument state"),
+            },
+        ))
         .expect("hybrid track")
     {
         Created::Track(track) => track,
         other => panic!("unexpected track: {other:?}"),
     };
     let asset = match editor
-        .execute(Command::AddAsset {
+        .execute(Command::from(hex_project::ClipCommand::AddAsset {
             path: "memory/session-audio.wav".into(),
             sample_rate: 48_000,
             frames: 4_096,
-        })
+        }))
         .expect("audio asset")
     {
         Created::Asset(asset) => asset,
         other => panic!("unexpected asset: {other:?}"),
     };
     let audio_scene = match editor
-        .execute(Command::AddScene {
+        .execute(Command::from(hex_project::ClipCommand::AddScene {
             name: "audio".into(),
-        })
+        }))
         .expect("audio scene")
     {
         Created::Scene(scene) => scene,
         other => panic!("unexpected scene: {other:?}"),
     };
     let midi_scene = match editor
-        .execute(Command::AddScene {
+        .execute(Command::from(hex_project::ClipCommand::AddScene {
             name: "midi".into(),
-        })
+        }))
         .expect("midi scene")
     {
         Created::Scene(scene) => scene,
         other => panic!("unexpected scene: {other:?}"),
     };
     let audio_clip = match editor
-        .execute(Command::CreateSessionAudioClip {
-            track,
-            scene: audio_scene,
-            name: "audio one shot".into(),
-            asset,
-            source_start: 0,
-            source_end: 4_096,
-        })
+        .execute(Command::from(
+            hex_project::ClipCommand::CreateSessionAudioClip {
+                track,
+                scene: audio_scene,
+                name: "audio one shot".into(),
+                asset,
+                source_start: 0,
+                source_end: 4_096,
+            },
+        ))
         .expect("audio cell on hybrid track")
     {
         Created::SessionClip(clip) => clip,
         other => panic!("unexpected audio clip: {other:?}"),
     };
     let midi_clip = match editor
-        .execute(Command::CreateSessionMidiClip {
-            track,
-            scene: midi_scene,
-            name: "midi phrase".into(),
-            source_length: beat(4),
-        })
+        .execute(Command::from(
+            hex_project::ClipCommand::CreateSessionMidiClip {
+                track,
+                scene: midi_scene,
+                name: "midi phrase".into(),
+                source_length: beat(4),
+            },
+        ))
         .expect("midi cell on hybrid track")
     {
         Created::SessionClip(clip) => clip,
         other => panic!("unexpected midi clip: {other:?}"),
     };
     editor
-        .execute(Command::AddMidiNote {
+        .execute(Command::from(hex_project::MidiCommand::AddMidiNote {
             clip: midi_clip,
             start: BeatTime::ZERO,
             duration: beat(2),
             pitch: 60,
             channel: 0,
             velocity: 100,
-        })
+        }))
         .expect("midi note");
     let media = BTreeMap::from([(
         asset,
@@ -761,7 +779,9 @@ fn compensated_arrangement_midi_matches_single_frame_through_loop_wraps() {
     )
     .unwrap();
     editor
-        .execute(Command::ReplaceMidiClipVolume { clip, volume })
+        .execute(Command::from(
+            hex_project::MidiCommand::ReplaceMidiClipVolume { clip, volume },
+        ))
         .unwrap();
     let limiter = hex_engine::default_native_device_state_for_class(
         hex_engine::NativeDeviceClass::Effect,
@@ -769,11 +789,11 @@ fn compensated_arrangement_midi_matches_single_frame_through_loop_wraps() {
     )
     .expect("limiter state");
     editor
-        .execute(Command::InsertDevice {
+        .execute(Command::from(hex_project::DeviceCommand::InsertDevice {
             track: fixture.track,
             before: None,
             state: limiter,
-        })
+        }))
         .expect("track limiter");
     let revision = Arc::new(
         PreparedRevision::prepare(
@@ -815,11 +835,11 @@ fn compensated_arrangement_midi_capture_matches_single_frame() {
     )
     .unwrap();
     editor
-        .execute(Command::InsertDevice {
+        .execute(Command::from(hex_project::DeviceCommand::InsertDevice {
             track: fixture.track,
             before: None,
             state: limiter,
-        })
+        }))
         .unwrap();
     let revision = Arc::new(
         PreparedRevision::prepare(
@@ -885,10 +905,12 @@ fn compensated_session_midi_matches_single_frame_across_tempo_and_relaunch() {
     )
     .unwrap();
     editor
-        .execute(Command::ReplaceMidiClipVolume {
-            clip: fixture.session_clip,
-            volume,
-        })
+        .execute(Command::from(
+            hex_project::MidiCommand::ReplaceMidiClipVolume {
+                clip: fixture.session_clip,
+                volume,
+            },
+        ))
         .unwrap();
     let limiter = hex_engine::default_native_device_state_for_class(
         hex_engine::NativeDeviceClass::Effect,
@@ -896,11 +918,11 @@ fn compensated_session_midi_matches_single_frame_across_tempo_and_relaunch() {
     )
     .unwrap();
     editor
-        .execute(Command::InsertDevice {
+        .execute(Command::from(hex_project::DeviceCommand::InsertDevice {
             track: fixture.track,
             before: None,
             state: limiter,
-        })
+        }))
         .unwrap();
     let revision = Arc::new(
         PreparedRevision::prepare(
@@ -952,11 +974,11 @@ fn compensated_pending_launch_crosses_its_boundary_at_the_same_sample_for_each_p
     )
     .expect("limiter state");
     editor
-        .execute(Command::InsertDevice {
+        .execute(Command::from(hex_project::DeviceCommand::InsertDevice {
             track: fixture.track,
             before: None,
             state: limiter,
-        })
+        }))
         .expect("track limiter");
     let revision = Arc::new(
         PreparedRevision::prepare(
@@ -1017,59 +1039,63 @@ fn inherited_tail_occupancy_does_not_block_another_tracks_pending_transition() {
     let fixture = fixture(None, None);
     let mut editor = Editor::new(fixture.project, 32).expect("editor from prepared fixture");
     let other_track = match editor
-        .execute(Command::InsertTrackWithDevice {
-            name: "other keys".into(),
-            before_track: None,
-            slot: hex_project::TrackDeviceSlot::Instrument,
-            state: hex_project::default_instrument_state().expect("fixture instrument state"),
-        })
+        .execute(Command::from(
+            hex_project::TrackCommand::InsertTrackWithDevice {
+                name: "other keys".into(),
+                before_track: None,
+                slot: hex_project::TrackDeviceSlot::Instrument,
+                state: hex_project::default_instrument_state().expect("fixture instrument state"),
+            },
+        ))
         .expect("second instrument track")
     {
         Created::Track(track) => track,
         _ => panic!("expected instrument track"),
     };
     let arrangement_clip = match editor
-        .execute(Command::PlaceMidiClip {
+        .execute(Command::from(hex_project::MidiCommand::PlaceMidiClip {
             track: other_track,
             start: BeatTime::ZERO,
             length: beat(8),
-        })
+        }))
         .expect("second Arrangement clip")
     {
         Created::Clip(clip) => clip,
         _ => panic!("expected Arrangement clip"),
     };
     editor
-        .execute(Command::AddMidiNote {
+        .execute(Command::from(hex_project::MidiCommand::AddMidiNote {
             clip: arrangement_clip,
             start: BeatTime::ZERO,
             duration: beat(4),
             pitch: 58,
             channel: 0,
             velocity: 100,
-        })
+        }))
         .expect("second Arrangement note");
     let other_session = match editor
-        .execute(Command::CreateSessionMidiClip {
-            track: other_track,
-            scene: fixture.scene,
-            name: "other session".into(),
-            source_length: beat(4),
-        })
+        .execute(Command::from(
+            hex_project::ClipCommand::CreateSessionMidiClip {
+                track: other_track,
+                scene: fixture.scene,
+                name: "other session".into(),
+                source_length: beat(4),
+            },
+        ))
         .expect("second Session clip")
     {
         Created::SessionClip(clip) => clip,
         _ => panic!("expected Session clip"),
     };
     editor
-        .execute(Command::AddMidiNote {
+        .execute(Command::from(hex_project::MidiCommand::AddMidiNote {
             clip: other_session,
             start: BeatTime::ZERO,
             duration: beat(4),
             pitch: 67,
             channel: 0,
             velocity: 96,
-        })
+        }))
         .expect("second Session note");
     let revision = Arc::new(
         PreparedRevision::prepare(
@@ -1173,14 +1199,14 @@ fn outgoing_voice_order_remains_partition_exact_after_repeated_same_track_cuts()
     let fixture = fixture(None, None);
     let mut editor = Editor::new(fixture.project, 32).expect("editor");
     editor
-        .execute(Command::AddMidiNote {
+        .execute(Command::from(hex_project::MidiCommand::AddMidiNote {
             clip: fixture.session_clip,
             start: BeatTime::ZERO,
             duration: beat(4),
             pitch: 72,
             channel: 0,
             velocity: 9,
-        })
+        }))
         .expect("second voice");
     let revision = Arc::new(
         PreparedRevision::prepare(
@@ -1370,59 +1396,63 @@ fn a_late_chunk_failure_rolls_back_a_due_pending_route_and_zeros_earlier_audio()
     let fixture = fixture_with_session_note_duration(None, None, duration);
     let mut editor = Editor::new(fixture.project, 32).expect("editor");
     let other_track = match editor
-        .execute(Command::InsertTrackWithDevice {
-            name: "second keys".into(),
-            before_track: None,
-            slot: hex_project::TrackDeviceSlot::Instrument,
-            state: hex_project::default_instrument_state().expect("fixture instrument state"),
-        })
+        .execute(Command::from(
+            hex_project::TrackCommand::InsertTrackWithDevice {
+                name: "second keys".into(),
+                before_track: None,
+                slot: hex_project::TrackDeviceSlot::Instrument,
+                state: hex_project::default_instrument_state().expect("fixture instrument state"),
+            },
+        ))
         .expect("second instrument track")
     {
         Created::Track(track) => track,
         _ => panic!("expected instrument track"),
     };
     let arrangement_clip = match editor
-        .execute(Command::PlaceMidiClip {
+        .execute(Command::from(hex_project::MidiCommand::PlaceMidiClip {
             track: other_track,
             start: BeatTime::ZERO,
             length: beat(8),
-        })
+        }))
         .expect("Arrangement clip")
     {
         Created::Clip(clip) => clip,
         _ => panic!("expected Arrangement clip"),
     };
     editor
-        .execute(Command::AddMidiNote {
+        .execute(Command::from(hex_project::MidiCommand::AddMidiNote {
             clip: arrangement_clip,
             start: BeatTime::ZERO,
             duration: beat(4),
             pitch: 58,
             channel: 0,
             velocity: 100,
-        })
+        }))
         .expect("Arrangement note");
     let other_session = match editor
-        .execute(Command::CreateSessionMidiClip {
-            track: other_track,
-            scene: fixture.scene,
-            name: "second source".into(),
-            source_length: beat(4),
-        })
+        .execute(Command::from(
+            hex_project::ClipCommand::CreateSessionMidiClip {
+                track: other_track,
+                scene: fixture.scene,
+                name: "second source".into(),
+                source_length: beat(4),
+            },
+        ))
         .expect("Session source")
     {
         Created::SessionClip(clip) => clip,
         _ => panic!("expected Session clip"),
     };
     editor
-        .execute(Command::AddMidiNote {
+        .execute(Command::from(hex_project::MidiCommand::AddMidiNote {
             clip: other_session,
             start: BeatTime::ZERO,
             duration,
             pitch: 67,
             channel: 0,
             velocity: 96,
-        })
+        }))
         .expect("short Session note");
     let revision = Arc::new(
         PreparedRevision::prepare(
@@ -1538,48 +1568,52 @@ fn a_late_chunk_failure_rolls_back_a_due_pending_route_and_zeros_earlier_audio()
 fn mixed_audio_session_midi_and_explicit_silence_match_independent_source_composition() {
     let mut editor = Editor::new(Project::new(48_000).expect("project"), 32).expect("editor");
     let (audio_track, asset): (_, AssetId) = match editor
-        .execute(Command::ImportAudioTrack {
+        .execute(Command::from(hex_project::ClipCommand::ImportAudioTrack {
             name: "audio".into(),
             path: "audio.wav".into(),
             sample_rate: 48_000,
             frames: 192_000,
-        })
+        }))
         .expect("audio import")
     {
         Created::Imported { track, asset, .. } => (track, asset),
         _ => panic!("expected imported audio track"),
     };
     editor
-        .execute(Command::Gain {
+        .execute(Command::from(hex_project::TrackCommand::Gain {
             track: audio_track,
             gain: 0.5,
-        })
+        }))
         .expect("audio gain");
     editor
-        .execute(Command::Balance {
+        .execute(Command::from(hex_project::TrackCommand::Balance {
             track: audio_track,
             balance: 0.25,
-        })
+        }))
         .expect("audio balance");
     let session_track = match editor
-        .execute(Command::InsertTrackWithDevice {
-            name: "session midi".into(),
-            before_track: None,
-            slot: hex_project::TrackDeviceSlot::Instrument,
-            state: hex_project::default_instrument_state().expect("fixture instrument state"),
-        })
+        .execute(Command::from(
+            hex_project::TrackCommand::InsertTrackWithDevice {
+                name: "session midi".into(),
+                before_track: None,
+                slot: hex_project::TrackDeviceSlot::Instrument,
+                state: hex_project::default_instrument_state().expect("fixture instrument state"),
+            },
+        ))
         .expect("Session instrument track")
     {
         Created::Track(track) => track,
         _ => panic!("expected instrument track"),
     };
     let stopped_track = match editor
-        .execute(Command::InsertTrackWithDevice {
-            name: "stopped midi".into(),
-            before_track: None,
-            slot: hex_project::TrackDeviceSlot::Instrument,
-            state: hex_project::default_instrument_state().expect("fixture instrument state"),
-        })
+        .execute(Command::from(
+            hex_project::TrackCommand::InsertTrackWithDevice {
+                name: "stopped midi".into(),
+                before_track: None,
+                slot: hex_project::TrackDeviceSlot::Instrument,
+                state: hex_project::default_instrument_state().expect("fixture instrument state"),
+            },
+        ))
         .expect("silenced instrument track")
     {
         Created::Track(track) => track,
@@ -1587,66 +1621,72 @@ fn mixed_audio_session_midi_and_explicit_silence_match_independent_source_compos
     };
     for track in [session_track, stopped_track] {
         let clip = match editor
-            .execute(Command::PlaceMidiClip {
+            .execute(Command::from(hex_project::MidiCommand::PlaceMidiClip {
                 track,
                 start: BeatTime::ZERO,
                 length: beat(4),
-            })
+            }))
             .expect("Arrangement MIDI clip")
         {
             Created::Clip(clip) => clip,
             _ => panic!("expected Arrangement MIDI clip"),
         };
         editor
-            .execute(Command::AddMidiNote {
+            .execute(Command::from(hex_project::MidiCommand::AddMidiNote {
                 clip,
                 start: BeatTime::ZERO,
                 duration: beat(4),
                 pitch: 55,
                 channel: 0,
                 velocity: 100,
-            })
+            }))
             .expect("Arrangement MIDI note");
     }
     let scene = match editor
-        .execute(Command::AddScene {
+        .execute(Command::from(hex_project::ClipCommand::AddScene {
             name: "mixed".into(),
-        })
+        }))
         .expect("scene")
     {
         Created::Scene(scene) => scene,
         _ => panic!("expected scene"),
     };
     let session_clip = match editor
-        .execute(Command::CreateSessionMidiClip {
-            track: session_track,
-            scene,
-            name: "session source".into(),
-            source_length: beat(4),
-        })
+        .execute(Command::from(
+            hex_project::ClipCommand::CreateSessionMidiClip {
+                track: session_track,
+                scene,
+                name: "session source".into(),
+                source_length: beat(4),
+            },
+        ))
         .expect("Session source")
     {
         Created::SessionClip(clip) => clip,
         _ => panic!("expected Session clip"),
     };
     editor
-        .execute(Command::AddMidiNote {
+        .execute(Command::from(hex_project::MidiCommand::AddMidiNote {
             clip: session_clip,
             start: BeatTime::ZERO,
             duration: beat(4),
             pitch: 64,
             channel: 0,
             velocity: 92,
-        })
+        }))
         .expect("Session MIDI note");
     editor
-        .execute(Command::SetSessionStopCell {
-            track: stopped_track,
-            scene,
-        })
+        .execute(Command::from(
+            hex_project::ClipCommand::SetSessionStopCell {
+                track: stopped_track,
+                scene,
+            },
+        ))
         .expect("explicit Stop cell");
     editor
-        .execute(Command::MasterGain { gain: 0.8 })
+        .execute(Command::from(hex_project::TrackCommand::MasterGain {
+            gain: 0.8,
+        }))
         .expect("master gain");
 
     let audio = Audio::new(48_000, vec![[0.25, -0.5]; 192_000]).expect("audio data");
@@ -2099,11 +2139,11 @@ fn unrepresentable_session_loop_does_not_reject_arrangement_revision() {
     let mut editor =
         Editor::new(hex_project::Project::new(48_000).expect("project"), 16).expect("editor");
     editor
-        .execute(Command::SetLoopRegion {
+        .execute(Command::from(hex_project::TrackCommand::SetLoopRegion {
             start: u64::MAX - 1,
             end: u64::MAX,
             enabled: true,
-        })
+        }))
         .expect("stored loop region");
     let revision = Arc::new(
         PreparedRevision::prepare(

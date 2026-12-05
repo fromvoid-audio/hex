@@ -300,7 +300,7 @@ impl Project {
                 eligible.push(owner);
             }
         }
-        for bus in &self.returns {
+        for bus in self.returns.iter() {
             let owner = RoutingOwner::Return(bus.id());
             let mut candidate = self.clone();
             if candidate
@@ -357,7 +357,7 @@ impl Project {
                 candidates.push(TrackOutputDestination::Track(track.id()));
             }
         }
-        for bus in &self.returns {
+        for bus in self.returns.iter() {
             candidates.push(TrackOutputDestination::Return(bus.id()));
         }
         let mut eligible = Vec::new();
@@ -681,13 +681,17 @@ mod tests {
     fn audio_feed_rejects_invalid_gain_and_midi_source_resolves_default_track() {
         let mut editor = Editor::new(Project::new(48_000).unwrap(), 8).unwrap();
         let Created::Track(a) = editor
-            .execute(Command::AddTrack { name: "a".into() })
+            .execute(Command::from(crate::TrackCommand::AddTrack {
+                name: "a".into(),
+            }))
             .unwrap()
         else {
             panic!("track a")
         };
         let Created::Track(b) = editor
-            .execute(Command::AddTrack { name: "b".into() })
+            .execute(Command::from(crate::TrackCommand::AddTrack {
+                name: "b".into(),
+            }))
             .unwrap()
         else {
             panic!("track b")
@@ -695,19 +699,19 @@ mod tests {
         assert_eq!(editor.project().midi_source_track(a), a);
         assert!(
             editor
-                .execute(Command::SetAudioFeed {
+                .execute(Command::from(crate::RoutingCommand::SetAudioFeed {
                     source: RoutingOwner::Track(a),
                     destination: b,
                     gain: f32::NAN,
-                })
+                }))
                 .is_err()
         );
         editor
-            .execute(Command::SetAudioFeed {
+            .execute(Command::from(crate::RoutingCommand::SetAudioFeed {
                 source: RoutingOwner::Track(a),
                 destination: b,
                 gain: 0.75,
-            })
+            }))
             .unwrap();
         assert_eq!(editor.project().audio_feeds().len(), 1);
         assert_eq!(editor.project().audio_feeds()[0].gain(), 0.75);
@@ -717,19 +721,25 @@ mod tests {
     fn track_io_output_monitoring_deduplication_cycles_and_cleanup() {
         let mut editor = Editor::new(Project::new(48_000).unwrap(), 16).unwrap();
         let Created::Track(a) = editor
-            .execute(Command::AddTrack { name: "a".into() })
+            .execute(Command::from(crate::TrackCommand::AddTrack {
+                name: "a".into(),
+            }))
             .unwrap()
         else {
             panic!("track a");
         };
         let Created::Track(b) = editor
-            .execute(Command::AddTrack { name: "b".into() })
+            .execute(Command::from(crate::TrackCommand::AddTrack {
+                name: "b".into(),
+            }))
             .unwrap()
         else {
             panic!("track b");
         };
         let Created::ReturnTrack(ret) = editor
-            .execute(Command::AddReturnTrack { name: "rev".into() })
+            .execute(Command::from(crate::TrackCommand::AddReturnTrack {
+                name: "rev".into(),
+            }))
             .unwrap()
         else {
             panic!("return");
@@ -737,17 +747,19 @@ mod tests {
 
         // Assign audio input A -> B, then set A output -> B: must remove duplicate feed atomically!
         editor
-            .execute(Command::AssignTrackAudioInput {
-                destination: b,
-                source: Some(RoutingOwner::Track(a)),
-            })
+            .execute(Command::from(
+                crate::RoutingCommand::AssignTrackAudioInput {
+                    destination: b,
+                    source: Some(RoutingOwner::Track(a)),
+                },
+            ))
             .unwrap();
         assert_eq!(editor.project().audio_feeds().len(), 1);
         editor
-            .execute(Command::SetTrackOutput {
+            .execute(Command::from(crate::RoutingCommand::SetTrackOutput {
                 track: a,
                 destination: TrackOutputDestination::Track(b),
-            })
+            }))
             .unwrap();
         assert_eq!(
             editor.project().track(a).unwrap().output_destination(),
@@ -760,10 +772,12 @@ mod tests {
 
         // Assigning B's audio input to A again must NOT re-add a duplicate feed!
         editor
-            .execute(Command::AssignTrackAudioInput {
-                destination: b,
-                source: Some(RoutingOwner::Track(a)),
-            })
+            .execute(Command::from(
+                crate::RoutingCommand::AssignTrackAudioInput {
+                    destination: b,
+                    source: Some(RoutingOwner::Track(a)),
+                },
+            ))
             .unwrap();
         assert!(editor.project().audio_feeds().is_empty());
 
@@ -771,10 +785,10 @@ mod tests {
         let before = editor.project().clone();
         assert!(
             editor
-                .execute(Command::SetTrackOutput {
+                .execute(Command::from(crate::RoutingCommand::SetTrackOutput {
                     track: b,
                     destination: TrackOutputDestination::Track(a),
-                })
+                }))
                 .is_err()
         );
         assert_eq!(editor.project(), &before);
@@ -782,35 +796,39 @@ mod tests {
         // Self-output is refused.
         assert!(
             editor
-                .execute(Command::SetTrackOutput {
+                .execute(Command::from(crate::RoutingCommand::SetTrackOutput {
                     track: a,
                     destination: TrackOutputDestination::Track(a),
-                })
+                }))
                 .is_err()
         );
 
         // Combined cycle via Return: B -> Return -> audio feed into A is refused.
         editor
-            .execute(Command::SetTrackOutput {
+            .execute(Command::from(crate::RoutingCommand::SetTrackOutput {
                 track: b,
                 destination: TrackOutputDestination::Return(ret),
-            })
+            }))
             .unwrap();
         assert!(
             editor
-                .execute(Command::AssignTrackAudioInput {
-                    destination: a,
-                    source: Some(RoutingOwner::Return(ret)),
-                })
+                .execute(Command::from(
+                    crate::RoutingCommand::AssignTrackAudioInput {
+                        destination: a,
+                        source: Some(RoutingOwner::Return(ret)),
+                    }
+                ))
                 .is_err()
         );
 
         // Input monitoring modes and Undo/Redo round-trip.
         editor
-            .execute(Command::SetTrackInputMonitoring {
-                track: b,
-                mode: InputMonitoring::In,
-            })
+            .execute(Command::from(
+                crate::RoutingCommand::SetTrackInputMonitoring {
+                    track: b,
+                    mode: InputMonitoring::In,
+                },
+            ))
             .unwrap();
         assert_eq!(
             editor.project().track(b).unwrap().input_monitoring(),
@@ -828,12 +846,16 @@ mod tests {
         );
 
         // Deleting destination return/track resets dependent output destinations to Default.
-        editor.execute(Command::RemoveReturnTrack(ret)).unwrap();
+        editor
+            .execute(Command::from(crate::TrackCommand::RemoveReturnTrack(ret)))
+            .unwrap();
         assert_eq!(
             editor.project().track(b).unwrap().output_destination(),
             TrackOutputDestination::Default
         );
-        editor.execute(Command::RemoveTrack(b)).unwrap();
+        editor
+            .execute(Command::from(crate::TrackCommand::RemoveTrack(b)))
+            .unwrap();
         assert_eq!(
             editor.project().track(a).unwrap().output_destination(),
             TrackOutputDestination::Default

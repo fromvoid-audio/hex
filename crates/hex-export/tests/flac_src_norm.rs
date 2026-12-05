@@ -54,22 +54,22 @@ fn sine_revision(
 ) -> Arc<PreparedRevision> {
     let mut editor = Editor::new(Project::new(sample_rate).unwrap(), 8).unwrap();
     let Created::Imported { asset, clip, .. } = editor
-        .execute(Command::ImportAudioTrack {
+        .execute(Command::from(hex_project::ClipCommand::ImportAudioTrack {
             name: "tone".into(),
             path: PathBuf::from("tone.wav"),
             sample_rate,
             frames: frames as u64,
-        })
+        }))
         .unwrap()
     else {
         panic!("expected imported audio track");
     };
     editor
-        .execute(Command::SetClipFades {
+        .execute(Command::from(hex_project::ClipCommand::SetClipFades {
             clip,
             fade_in: 0,
             fade_out: 0,
-        })
+        }))
         .unwrap();
     let pcm: Vec<[f32; 2]> = (0..frames)
         .map(|i| {
@@ -93,12 +93,12 @@ fn sine_revision(
 fn silent_revision(sample_rate: u32, frames: usize) -> Arc<PreparedRevision> {
     let mut editor = Editor::new(Project::new(sample_rate).unwrap(), 8).unwrap();
     let Created::Imported { asset, .. } = editor
-        .execute(Command::ImportAudioTrack {
+        .execute(Command::from(hex_project::ClipCommand::ImportAudioTrack {
             name: "silence".into(),
             path: PathBuf::from("silence.wav"),
             sample_rate,
             frames: frames as u64,
-        })
+        }))
         .unwrap()
     else {
         panic!("expected imported audio track");
@@ -357,22 +357,22 @@ fn flac_stem_batch_writes_dot_flac_files() {
     let Created::Imported {
         track, asset, clip, ..
     } = editor
-        .execute(Command::ImportAudioTrack {
+        .execute(Command::from(hex_project::ClipCommand::ImportAudioTrack {
             name: "lead".into(),
             path: PathBuf::from("lead.wav"),
             sample_rate: 48_000,
             frames: 256,
-        })
+        }))
         .unwrap()
     else {
         panic!("expected track");
     };
     editor
-        .execute(Command::SetClipFades {
+        .execute(Command::from(hex_project::ClipCommand::SetClipFades {
             clip,
             fade_in: 0,
             fade_out: 0,
-        })
+        }))
         .unwrap();
     let mut media = BTreeMap::new();
     media.insert(asset, Audio::new(48_000, vec![[0.25, -0.25]; 256]).unwrap());

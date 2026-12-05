@@ -10,18 +10,22 @@ fn per_note_expression_take_pairs_distinct_overlapping_notes_commits_replays_and
     let (project, track, arr_clip) = fixture();
     let mut editor = Editor::new(project, 16).unwrap();
     let Created::Scene(scene) = editor
-        .execute(Command::AddScene { name: "mpe".into() })
+        .execute(Command::from(hex_project::ClipCommand::AddScene {
+            name: "mpe".into(),
+        }))
         .unwrap()
     else {
         panic!("scene")
     };
     let Created::SessionClip(sess_clip) = editor
-        .execute(Command::CreateSessionMidiClip {
-            track,
-            scene,
-            name: "console".into(),
-            source_length: beat(4),
-        })
+        .execute(Command::from(
+            hex_project::ClipCommand::CreateSessionMidiClip {
+                track,
+                scene,
+                name: "console".into(),
+                source_length: beat(4),
+            },
+        ))
         .unwrap()
     else {
         panic!("session clip")
@@ -173,7 +177,10 @@ fn per_note_expression_take_pairs_distinct_overlapping_notes_commits_replays_and
     )
     .unwrap()
     .unwrap();
-    assert!(matches!(cmd, Command::AddMidiNotesWithExpression { .. }));
+    assert!(matches!(
+        (cmd).as_midi(),
+        Some(hex_project::MidiCommand::AddMidiNotesWithExpression { .. })
+    ));
     editor.execute(cmd).unwrap();
     let arr_notes = editor.project().midi_clip(arr_clip).unwrap().notes();
     assert_eq!(arr_notes.len(), 2);

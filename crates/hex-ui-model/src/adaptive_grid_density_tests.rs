@@ -54,16 +54,16 @@ fn adaptive_density_survives_toggle_and_temporary_inversion_without_enabling_off
 fn adaptive_density_painted_snap_and_directional_landmarks_match_through_zoom_and_map_seams() {
     let mut editor = Editor::new(Project::new(48_000).unwrap(), 32).unwrap();
     editor
-        .execute(Command::SetTempoPoint {
+        .execute(Command::from(hex_project::TrackCommand::SetTempoPoint {
             beat: BeatTime::from_quarters(2).unwrap(),
             tempo: Tempo::new(60_000_000).unwrap(),
-        })
+        }))
         .unwrap();
     editor
-        .execute(Command::SetMeterPoint {
+        .execute(Command::from(hex_project::TrackCommand::SetMeterPoint {
             beat: BeatTime::from_ratio(5, 2).unwrap(),
             meter: Meter::new(3, 4).unwrap(),
-        })
+        }))
         .unwrap();
     let project = editor.project();
     for density in AdaptiveGridDensity::ALL {
@@ -154,10 +154,10 @@ fn adaptive_density_over_budget_meter_markers_share_bounded_visible_targets() {
     let mut editor = Editor::new(Project::new(48_000).unwrap(), 4).unwrap();
     for index in 1..=260 {
         editor
-            .execute(Command::SetMeterPoint {
+            .execute(Command::from(hex_project::TrackCommand::SetMeterPoint {
                 beat: BeatTime::from_quarters(index).unwrap(),
                 meter: Meter::new(if index % 2 == 0 { 4 } else { 3 }, 4).unwrap(),
-            })
+            }))
             .unwrap();
     }
     let project = editor.project();
@@ -213,10 +213,10 @@ fn review_dense_meter_project() -> Editor {
     let mut editor = Editor::new(Project::new(48_000).unwrap(), 4).unwrap();
     for index in 1..=260 {
         editor
-            .execute(Command::SetMeterPoint {
+            .execute(Command::from(hex_project::TrackCommand::SetMeterPoint {
                 beat: BeatTime::from_quarters(index).unwrap(),
                 meter: Meter::new(if index % 2 == 0 { 4 } else { 3 }, 4).unwrap(),
-            })
+            }))
             .unwrap();
     }
     editor
@@ -282,10 +282,10 @@ fn adaptive_review_meter_origins_do_not_consume_a_second_landmark_quota() {
     let mut editor = Editor::new(Project::new(48_000).unwrap(), 4).unwrap();
     for index in 1..100 {
         editor
-            .execute(Command::SetMeterPoint {
+            .execute(Command::from(hex_project::TrackCommand::SetMeterPoint {
                 beat: BeatTime::from_quarters(index * 64).unwrap(),
                 meter: Meter::new(if index % 2 == 0 { 4 } else { 3 }, 4).unwrap(),
-            })
+            }))
             .unwrap();
     }
     let project = editor.project();
@@ -341,10 +341,10 @@ fn adaptive_review_frame_quantized_edge_markers_remain_painted_snap_targets() {
         (BeatTime::from_raw(last.raw() + 1), 4),
     ] {
         editor
-            .execute(Command::SetMeterPoint {
+            .execute(Command::from(hex_project::TrackCommand::SetMeterPoint {
                 beat,
                 meter: Meter::new(numerator, 4).unwrap(),
-            })
+            }))
             .unwrap();
     }
     let project = editor.project();
@@ -388,10 +388,10 @@ fn adaptive_review_section_remainder_preserves_painted_and_snap_density() {
         let mut editor = Editor::new(Project::new(48_000).unwrap(), 4).unwrap();
         for index in 1..section_count {
             editor
-                .execute(Command::SetMeterPoint {
+                .execute(Command::from(hex_project::TrackCommand::SetMeterPoint {
                     beat: BeatTime::from_quarters(index * 64).unwrap(),
                     meter: Meter::new(if index % 2 == 0 { 4 } else { 3 }, 4).unwrap(),
-                })
+                }))
                 .unwrap();
         }
         let project = editor.project();
@@ -490,10 +490,10 @@ fn adaptive_review_mixed_short_sections_reassign_unused_paint_and_snap_capacity(
         for section in 0..129 {
             if section > 0 {
                 editor
-                    .execute(Command::SetMeterPoint {
+                    .execute(Command::from(hex_project::TrackCommand::SetMeterPoint {
                         beat: BeatTime::from_quarters(quarter).unwrap(),
                         meter: Meter::new(if section % 2 == 0 { 4 } else { 3 }, 4).unwrap(),
-                    })
+                    }))
                     .unwrap();
             }
             quarter += if section == if long_first { 0 } else { 128 } {
@@ -568,10 +568,10 @@ fn adaptive_operation_work_profile() {
         let mut editor = Editor::new(Project::new(48_000).unwrap(), 4).unwrap();
         for index in 1..count {
             editor
-                .execute(Command::SetMeterPoint {
+                .execute(Command::from(hex_project::TrackCommand::SetMeterPoint {
                     beat: BeatTime::from_quarters(index * 64).unwrap(),
                     meter: Meter::new(if index % 2 == 0 { 4 } else { 3 }, 4).unwrap(),
-                })
+                }))
                 .unwrap();
         }
         let project = editor.project();

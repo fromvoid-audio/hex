@@ -139,34 +139,40 @@ fn worker_import_to_existing_hybrid_track_keeps_audio_and_midi_through_save_open
     let service = Service::new(48_000, 16, 32).expect("service");
     let _ = next_event(&service);
     service
-        .submit(Request::Edit(Command::AddTrack {
-            name: "hybrid lane".into(),
-        }))
+        .submit(Request::Edit(Command::from(
+            hex_project::TrackCommand::AddTrack {
+                name: "hybrid lane".into(),
+            },
+        )))
         .expect("add hybrid track");
     let track = match next_event(&service).created.expect("track") {
         Created::Track(track) => track,
         other => panic!("unexpected track result: {other:?}"),
     };
     service
-        .submit(Request::Edit(Command::PlaceMidiClip {
-            track,
-            start: hex_project::BeatTime::ZERO,
-            length: hex_project::BeatTime::ONE,
-        }))
+        .submit(Request::Edit(Command::from(
+            hex_project::MidiCommand::PlaceMidiClip {
+                track,
+                start: hex_project::BeatTime::ZERO,
+                length: hex_project::BeatTime::ONE,
+            },
+        )))
         .expect("add arrangement midi clip");
     let midi_clip = match next_event(&service).created {
         Some(Created::Clip(clip)) => clip,
         other => panic!("missing midi clip result: {other:?}"),
     };
     service
-        .submit(Request::Edit(Command::AddMidiNote {
-            clip: midi_clip,
-            start: hex_project::BeatTime::ZERO,
-            duration: hex_project::BeatTime::ONE,
-            pitch: 60,
-            channel: 0,
-            velocity: 100,
-        }))
+        .submit(Request::Edit(Command::from(
+            hex_project::MidiCommand::AddMidiNote {
+                clip: midi_clip,
+                start: hex_project::BeatTime::ZERO,
+                duration: hex_project::BeatTime::ONE,
+                pitch: 60,
+                channel: 0,
+                velocity: 100,
+            },
+        )))
         .expect("add arrangement midi note");
     let noted = next_event(&service);
     assert!(noted.error.is_none(), "{:?}", noted.error);
@@ -240,9 +246,11 @@ fn worker_imports_audio_to_a_session_cell_as_a_one_shot_and_preserves_source_nam
     let service = Service::new(48_000, 16, 32).expect("service");
     let _ = next_event(&service);
     service
-        .submit(Request::Edit(Command::AddTrack {
-            name: "audio lane".into(),
-        }))
+        .submit(Request::Edit(Command::from(
+            hex_project::TrackCommand::AddTrack {
+                name: "audio lane".into(),
+            },
+        )))
         .expect("add audio track");
     let track_event = next_event(&service);
     let track = match track_event.created.expect("track id") {
@@ -250,9 +258,11 @@ fn worker_imports_audio_to_a_session_cell_as_a_one_shot_and_preserves_source_nam
         result => panic!("unexpected track result: {result:?}"),
     };
     service
-        .submit(Request::Edit(Command::AddScene {
-            name: "verse".into(),
-        }))
+        .submit(Request::Edit(Command::from(
+            hex_project::ClipCommand::AddScene {
+                name: "verse".into(),
+            },
+        )))
         .expect("add scene");
     let scene_event = next_event(&service);
     let scene = match scene_event.created.expect("scene id") {
@@ -260,9 +270,11 @@ fn worker_imports_audio_to_a_session_cell_as_a_one_shot_and_preserves_source_nam
         result => panic!("unexpected scene result: {result:?}"),
     };
     service
-        .submit(Request::Edit(Command::AddScene {
-            name: "empty target".into(),
-        }))
+        .submit(Request::Edit(Command::from(
+            hex_project::ClipCommand::AddScene {
+                name: "empty target".into(),
+            },
+        )))
         .expect("add empty destination scene");
     let empty_scene_event = next_event(&service);
     let empty_scene = match empty_scene_event.created.expect("empty scene id") {
@@ -388,12 +400,14 @@ fn worker_imports_audio_to_a_session_cell_as_a_one_shot_and_preserves_source_nam
     );
 
     service
-        .submit(Request::Edit(Command::SetSessionAudioClipSource {
-            clip: clip_id,
-            asset: asset_id,
-            source_start: 1,
-            source_end: 3,
-        }))
+        .submit(Request::Edit(Command::from(
+            hex_project::ClipCommand::SetSessionAudioClipSource {
+                clip: clip_id,
+                asset: asset_id,
+                source_start: 1,
+                source_end: 3,
+            },
+        )))
         .expect("edit Session source window");
     let edited = next_event(&service);
     assert!(edited.error.is_none(), "{:?}", edited.error);
@@ -477,9 +491,11 @@ fn worker_imports_audio_to_a_session_cell_as_a_one_shot_and_preserves_source_nam
     let constrained = Service::new(48_000, 16, 5).expect("constrained service");
     let _ = next_event(&constrained);
     constrained
-        .submit(Request::Edit(Command::AddTrack {
-            name: "audio lane".into(),
-        }))
+        .submit(Request::Edit(Command::from(
+            hex_project::TrackCommand::AddTrack {
+                name: "audio lane".into(),
+            },
+        )))
         .expect("add constrained audio track");
     let constrained_track = match next_event(&constrained)
         .created
@@ -489,9 +505,11 @@ fn worker_imports_audio_to_a_session_cell_as_a_one_shot_and_preserves_source_nam
         result => panic!("unexpected constrained track result: {result:?}"),
     };
     constrained
-        .submit(Request::Edit(Command::AddScene {
-            name: "constrained target".into(),
-        }))
+        .submit(Request::Edit(Command::from(
+            hex_project::ClipCommand::AddScene {
+                name: "constrained target".into(),
+            },
+        )))
         .expect("add constrained scene");
     let constrained_scene = match next_event(&constrained)
         .created
@@ -501,9 +519,11 @@ fn worker_imports_audio_to_a_session_cell_as_a_one_shot_and_preserves_source_nam
         result => panic!("unexpected constrained scene result: {result:?}"),
     };
     constrained
-        .submit(Request::Edit(Command::AddScene {
-            name: "over-budget target".into(),
-        }))
+        .submit(Request::Edit(Command::from(
+            hex_project::ClipCommand::AddScene {
+                name: "over-budget target".into(),
+            },
+        )))
         .expect("add over-budget destination");
     let over_budget_scene = match next_event(&constrained).created.expect("scene id") {
         Created::Scene(id) => id,
@@ -596,7 +616,9 @@ fn restore_returns_current_paused_graph_without_mutating_project_state() {
     let service = Service::new(48_000, 16, 32).expect("service");
     let initial = next_event(&service);
     service
-        .submit(Request::Edit(Command::AddTrack { name: "one".into() }))
+        .submit(Request::Edit(Command::from(
+            hex_project::TrackCommand::AddTrack { name: "one".into() },
+        )))
         .expect("submit edit");
     let edited = next_event(&service);
     assert_eq!(edited.state.revision, 1);
@@ -618,7 +640,9 @@ fn restore_returns_current_paused_graph_without_mutating_project_state() {
     assert!(!restored.playback.expect("restored graph").playing());
 
     service
-        .submit(Request::Edit(Command::AddTrack { name: "two".into() }))
+        .submit(Request::Edit(Command::from(
+            hex_project::TrackCommand::AddTrack { name: "two".into() },
+        )))
         .expect("submit later edit");
     let later = next_event(&service);
     assert_eq!(later.state.revision, 2);
@@ -646,10 +670,12 @@ fn split_edit_event_returns_the_exact_right_clip_id() {
     let _ = fs::remove_file(&path);
     let original = imported.state.project.tracks()[0].clips()[0].id();
     service
-        .submit(Request::Edit(Command::SplitClip {
-            clip: original,
-            frame: 2,
-        }))
+        .submit(Request::Edit(Command::from(
+            hex_project::ClipCommand::SplitClip {
+                clip: original,
+                frame: 2,
+            },
+        )))
         .expect("submit split");
     let split = next_event(&service);
     assert!(split.error.is_none());
@@ -670,9 +696,11 @@ fn midi_split_edit_compiles_and_undo_redo_keep_the_exact_right_id() {
     let service = Service::new(48_000, 16, 32).expect("service");
     let _ = next_event(&service);
     service
-        .submit(Request::Edit(Command::AddTrack {
-            name: "hybrid".into(),
-        }))
+        .submit(Request::Edit(Command::from(
+            hex_project::TrackCommand::AddTrack {
+                name: "hybrid".into(),
+            },
+        )))
         .expect("add track");
     let track = match next_event(&service).created {
         Some(Created::Track(track)) => track,
@@ -680,33 +708,39 @@ fn midi_split_edit_compiles_and_undo_redo_keep_the_exact_right_id() {
     };
     let length = hex_project::BeatTime::from_quarters(2).expect("two beats");
     service
-        .submit(Request::Edit(Command::PlaceMidiClip {
-            track,
-            start: hex_project::BeatTime::ZERO,
-            length,
-        }))
+        .submit(Request::Edit(Command::from(
+            hex_project::MidiCommand::PlaceMidiClip {
+                track,
+                start: hex_project::BeatTime::ZERO,
+                length,
+            },
+        )))
         .expect("place midi clip");
     let clip = match next_event(&service).created {
         Some(Created::Clip(clip)) => clip,
         other => panic!("missing midi clip result: {other:?}"),
     };
     service
-        .submit(Request::Edit(Command::AddMidiNote {
-            clip,
-            start: hex_project::BeatTime::ZERO,
-            duration: length,
-            pitch: 60,
-            channel: 0,
-            velocity: 100,
-        }))
+        .submit(Request::Edit(Command::from(
+            hex_project::MidiCommand::AddMidiNote {
+                clip,
+                start: hex_project::BeatTime::ZERO,
+                duration: length,
+                pitch: 60,
+                channel: 0,
+                velocity: 100,
+            },
+        )))
         .expect("add midi note");
     let _ = next_event(&service);
     let split_beat = hex_project::BeatTime::ONE;
     service
-        .submit(Request::Edit(Command::SplitMidiClip {
-            clip,
-            beat: split_beat,
-        }))
+        .submit(Request::Edit(Command::from(
+            hex_project::MidiCommand::SplitMidiClip {
+                clip,
+                beat: split_beat,
+            },
+        )))
         .expect("submit midi split");
     let split = next_event(&service);
     assert!(split.error.is_none(), "{:?}", split.error);
@@ -767,7 +801,9 @@ fn dirty_state_tracks_edits_saves_and_undo_conservatively() {
     assert!(!initial.state.unsaved);
 
     service
-        .submit(Request::Edit(Command::AddTrack { name: "one".into() }))
+        .submit(Request::Edit(Command::from(
+            hex_project::TrackCommand::AddTrack { name: "one".into() },
+        )))
         .expect("submit edit");
     let edited = next_event(&service);
     assert!(edited.state.unsaved);
@@ -813,23 +849,23 @@ fn open_restores_ids_and_relative_media_with_fresh_history() {
     let project_path = directory.path().join("Set.hex");
     let mut editor = Editor::new(Project::new(48_000).expect("project"), 16).expect("editor");
     let ids = match editor
-        .execute(Command::ImportAudioTrack {
+        .execute(Command::from(hex_project::ClipCommand::ImportAudioTrack {
             name: "Bass MiXeD".into(),
             path: "Audio-MiXeD.wav".into(),
             sample_rate: 48_000,
             frames: 2,
-        })
+        }))
         .expect("create project content")
     {
         Created::Imported { track, asset, clip } => (track, asset, clip),
         other => panic!("unexpected result: {other:?}"),
     };
     let unreferenced_asset = match editor
-        .execute(Command::AddAsset {
+        .execute(Command::from(hex_project::ClipCommand::AddAsset {
             path: "Unused-MiXeD.wav".into(),
             sample_rate: 48_000,
             frames: 1,
-        })
+        }))
         .expect("add unreferenced asset")
     {
         Created::Asset(asset) => asset,
@@ -969,9 +1005,11 @@ fn failed_open_keeps_active_project_and_graph_revision() {
     let active = Service::new(48_000, 16, 32).expect("service");
     let _ = next_event(&active);
     active
-        .submit(Request::Edit(Command::AddTrack {
-            name: "keep me".into(),
-        }))
+        .submit(Request::Edit(Command::from(
+            hex_project::TrackCommand::AddTrack {
+                name: "keep me".into(),
+            },
+        )))
         .expect("submit active edit");
     let edited = next_event(&active);
     let revision = edited.state.revision;
@@ -986,12 +1024,12 @@ fn failed_open_keeps_active_project_and_graph_revision() {
     let project_path = directory.path().join("mismatch.hex");
     let mut editor = Editor::new(Project::new(48_000).expect("project"), 8).expect("editor");
     editor
-        .execute(Command::ImportAudioTrack {
+        .execute(Command::from(hex_project::ClipCommand::ImportAudioTrack {
             name: "incoming".into(),
             path: "short.wav".into(),
             sample_rate: 48_000,
             frames: 3,
-        })
+        }))
         .expect("create import metadata");
     hex_storage::save_new(&project_path, editor.project()).expect("save fixture project");
     active
@@ -1008,11 +1046,11 @@ fn failed_open_keeps_active_project_and_graph_revision() {
 
     let mut project = Editor::new(Project::new(48_000).expect("project"), 8).expect("editor");
     project
-        .execute(Command::AddAsset {
+        .execute(Command::from(hex_project::ClipCommand::AddAsset {
             path: "Missing-Unused.wav".into(),
             sample_rate: 48_000,
             frames: 1,
-        })
+        }))
         .expect("add unreferenced metadata");
     let path = directory.path().join("missing-unreferenced.hex");
     hex_storage::save_new(&path, project.project()).expect("save project fixture");
@@ -1071,7 +1109,9 @@ fn save_current_refuses_untitled_then_saves_repeatedly_and_keeps_later_edits_dir
     assert!(!refused.state.unsaved);
 
     service
-        .submit(Request::Edit(Command::AddTrack { name: "one".into() }))
+        .submit(Request::Edit(Command::from(
+            hex_project::TrackCommand::AddTrack { name: "one".into() },
+        )))
         .expect("add first track");
     let edited = next_event(&service);
     let path = directory.path().join("Current.hex");
@@ -1102,9 +1142,11 @@ fn save_current_refuses_untitled_then_saves_repeatedly_and_keeps_later_edits_dir
         .submit(Request::SaveCurrent)
         .expect("queue current save");
     service
-        .submit(Request::Edit(Command::AddTrack {
-            name: "later".into(),
-        }))
+        .submit(Request::Edit(Command::from(
+            hex_project::TrackCommand::AddTrack {
+                name: "later".into(),
+            },
+        )))
         .expect("queue later edit");
     let saved_before_edit = next_event(&service);
     let edit_after_save = next_event(&service);
@@ -1175,9 +1217,11 @@ fn request_queue_is_bounded_and_dropping_service_is_nonblocking() {
     let service = Service::new(48_000, 16, 32).expect("service");
     let mut full_request = None;
     for index in 0..128 {
-        match service.submit(Request::Edit(Command::AddTrack {
-            name: format!("queued {index}"),
-        })) {
+        match service.submit(Request::Edit(Command::from(
+            hex_project::TrackCommand::AddTrack {
+                name: format!("queued {index}"),
+            },
+        ))) {
             Ok(()) => {}
             Err(SubmitError::Full(request)) => {
                 full_request = Some(*request);
@@ -1189,7 +1233,7 @@ fn request_queue_is_bounded_and_dropping_service_is_nonblocking() {
     }
     assert!(matches!(
         full_request,
-        Some(Request::Edit(Command::AddTrack { .. }))
+        Some(Request::Edit(cmd)) if matches!(cmd.as_track(), Some(hex_project::TrackCommand::AddTrack { .. }))
     ));
     let started = Instant::now();
     drop(service);
@@ -1217,7 +1261,9 @@ fn duplicate_events_report_worker_ids_and_render_a_sequential_chain() {
     let original = imported.state.project.tracks()[0].clips()[0].id();
 
     service
-        .submit(Request::Edit(Command::DuplicateClip(original)))
+        .submit(Request::Edit(Command::from(
+            hex_project::ClipCommand::DuplicateClip(original),
+        )))
         .expect("submit first duplicate");
     let first = next_event(&service);
     assert!(first.duplicate_complete);
@@ -1226,7 +1272,9 @@ fn duplicate_events_report_worker_ids_and_render_a_sequential_chain() {
         other => panic!("duplicate event missing created clip: {other:?}"),
     };
     service
-        .submit(Request::Edit(Command::DuplicateClip(first_id)))
+        .submit(Request::Edit(Command::from(
+            hex_project::ClipCommand::DuplicateClip(first_id),
+        )))
         .expect("submit second duplicate");
     let second = next_event(&service);
     assert!(second.duplicate_complete);
@@ -1235,7 +1283,9 @@ fn duplicate_events_report_worker_ids_and_render_a_sequential_chain() {
         other => panic!("duplicate event missing created clip: {other:?}"),
     };
     service
-        .submit(Request::Edit(Command::DuplicateClip(second_id)))
+        .submit(Request::Edit(Command::from(
+            hex_project::ClipCommand::DuplicateClip(second_id),
+        )))
         .expect("submit third duplicate");
     let third = next_event(&service);
     assert!(third.duplicate_complete);
@@ -1415,7 +1465,9 @@ fn browser_sample_drop_inserts_track_and_clip_atomically_and_round_trips() {
     let mut original_tracks = Vec::new();
     for name in ["first", "second"] {
         service
-            .submit(Request::Edit(Command::AddTrack { name: name.into() }))
+            .submit(Request::Edit(Command::from(
+                hex_project::TrackCommand::AddTrack { name: name.into() },
+            )))
             .expect("add track");
         let event = next_event(&service);
         assert!(event.error.is_none(), "{:?}", event.error);
@@ -1475,7 +1527,9 @@ fn browser_sample_drop_inserts_track_and_clip_atomically_and_round_trips() {
 
     let stale_anchor = original_tracks[0];
     service
-        .submit(Request::Edit(Command::RemoveTrack(stale_anchor)))
+        .submit(Request::Edit(Command::from(
+            hex_project::TrackCommand::RemoveTrack(stale_anchor),
+        )))
         .expect("remove future insertion anchor");
     let removed = next_event(&service);
     assert!(removed.error.is_none(), "{:?}", removed.error);
@@ -1514,7 +1568,9 @@ fn arrangement_clip_track_insertion_edits_compile_undo_and_round_trip() {
     let mut original_tracks = Vec::new();
     for name in ["audio source", "midi source", "anchor"] {
         service
-            .submit(Request::Edit(Command::AddTrack { name: name.into() }))
+            .submit(Request::Edit(Command::from(
+                hex_project::TrackCommand::AddTrack { name: name.into() },
+            )))
             .expect("add hybrid track");
         let event = next_event(&service);
         assert!(event.error.is_none(), "{:?}", event.error);
@@ -1549,11 +1605,13 @@ fn arrangement_clip_track_insertion_edits_compile_undo_and_round_trip() {
         .asset();
 
     service
-        .submit(Request::Edit(Command::PlaceMidiClip {
-            track: original_tracks[1],
-            start: hex_project::BeatTime::ZERO,
-            length: hex_project::BeatTime::ONE,
-        }))
+        .submit(Request::Edit(Command::from(
+            hex_project::MidiCommand::PlaceMidiClip {
+                track: original_tracks[1],
+                start: hex_project::BeatTime::ZERO,
+                length: hex_project::BeatTime::ONE,
+            },
+        )))
         .expect("place midi clip");
     let placed = next_event(&service);
     assert!(placed.error.is_none(), "{:?}", placed.error);
@@ -1562,14 +1620,16 @@ fn arrangement_clip_track_insertion_edits_compile_undo_and_round_trip() {
         other => panic!("unexpected create result: {other:?}"),
     };
     service
-        .submit(Request::Edit(Command::AddMidiNote {
-            clip: midi_clip,
-            start: hex_project::BeatTime::ZERO,
-            duration: hex_project::BeatTime::ONE,
-            pitch: 60,
-            channel: 0,
-            velocity: 100,
-        }))
+        .submit(Request::Edit(Command::from(
+            hex_project::MidiCommand::AddMidiNote {
+                clip: midi_clip,
+                start: hex_project::BeatTime::ZERO,
+                duration: hex_project::BeatTime::ONE,
+                pitch: 60,
+                channel: 0,
+                velocity: 100,
+            },
+        )))
         .expect("add note");
     let noted = next_event(&service);
     assert!(noted.error.is_none(), "{:?}", noted.error);
@@ -1583,13 +1643,15 @@ fn arrangement_clip_track_insertion_edits_compile_undo_and_round_trip() {
         .id();
 
     service
-        .submit(Request::Edit(Command::MoveClipToNewTrack {
-            initial_gain: Some(0.25),
-            clip: audio_clip,
-            name: "moved audio".into(),
-            before_track: Some(original_tracks[2]),
-            start: 96,
-        }))
+        .submit(Request::Edit(Command::from(
+            hex_project::ClipCommand::MoveClipToNewTrack {
+                initial_gain: Some(0.25),
+                clip: audio_clip,
+                name: "moved audio".into(),
+                before_track: Some(original_tracks[2]),
+                start: 96,
+            },
+        )))
         .expect("move audio into a new track");
     let audio_moved = next_event(&service);
     assert!(audio_moved.error.is_none(), "{:?}", audio_moved.error);
@@ -1620,13 +1682,15 @@ fn arrangement_clip_track_insertion_edits_compile_undo_and_round_trip() {
     );
 
     service
-        .submit(Request::Edit(Command::MoveMidiClipToNewTrack {
-            initial_gain: None,
-            clip: midi_clip,
-            name: "moved midi".into(),
-            before_track: None,
-            start: hex_project::BeatTime::from_quarters(2).expect("two beats"),
-        }))
+        .submit(Request::Edit(Command::from(
+            hex_project::MidiCommand::MoveMidiClipToNewTrack {
+                initial_gain: None,
+                clip: midi_clip,
+                name: "moved midi".into(),
+                before_track: None,
+                start: hex_project::BeatTime::from_quarters(2).expect("two beats"),
+            },
+        )))
         .expect("move midi into a new bottom track");
     let midi_moved = next_event(&service);
     assert!(midi_moved.error.is_none(), "{:?}", midi_moved.error);
@@ -1732,9 +1796,11 @@ fn conversion_output_cap_failure_preserves_revision_and_history() {
     let service = Service::new(48_000, 16, 59).expect("service");
     let _ = next_event(&service);
     service
-        .submit(Request::Edit(Command::AddTrack {
-            name: "keep".into(),
-        }))
+        .submit(Request::Edit(Command::from(
+            hex_project::TrackCommand::AddTrack {
+                name: "keep".into(),
+            },
+        )))
         .expect("edit");
     let before = next_event(&service);
     service
@@ -1764,10 +1830,12 @@ fn solo_worker_edits_publish_renderable_state_and_persist_additive_selection() {
         imported_tracks.push(event.state.project.tracks().last().expect("track").id());
     }
     service
-        .submit(Request::Edit(Command::ToggleSolo {
-            track: imported_tracks[0],
-            exclusive: true,
-        }))
+        .submit(Request::Edit(Command::from(
+            hex_project::TrackCommand::ToggleSolo {
+                track: imported_tracks[0],
+                exclusive: true,
+            },
+        )))
         .expect("exclusive solo");
     let exclusive = next_event(&service);
     assert!(exclusive.state.unsaved);
@@ -1778,10 +1846,12 @@ fn solo_worker_edits_publish_renderable_state_and_persist_additive_selection() {
     assert_eq!(output, [[0.25; 2]; 2]);
 
     service
-        .submit(Request::Edit(Command::ToggleSolo {
-            track: imported_tracks[1],
-            exclusive: false,
-        }))
+        .submit(Request::Edit(Command::from(
+            hex_project::TrackCommand::ToggleSolo {
+                track: imported_tracks[1],
+                exclusive: false,
+            },
+        )))
         .expect("additive solo");
     let additive = next_event(&service);
     assert!(
@@ -1825,11 +1895,13 @@ fn loop_worker_edit_is_dirty_undoable_compiled_and_saved_with_extended_view_hori
     assert!(imported.error.is_none());
 
     service
-        .submit(Request::Edit(Command::SetLoopRegion {
-            start: 1,
-            end: 3,
-            enabled: true,
-        }))
+        .submit(Request::Edit(Command::from(
+            hex_project::TrackCommand::SetLoopRegion {
+                start: 1,
+                end: 3,
+                enabled: true,
+            },
+        )))
         .expect("set loop region");
     let looped = next_event(&service);
     assert!(looped.error.is_none());
@@ -1899,11 +1971,13 @@ fn loop_worker_edit_is_dirty_undoable_compiled_and_saved_with_extended_view_hori
 
     let extended_end = 500_000;
     service
-        .submit(Request::Edit(Command::SetLoopRegion {
-            start: extended_end - 1,
-            end: extended_end,
-            enabled: false,
-        }))
+        .submit(Request::Edit(Command::from(
+            hex_project::TrackCommand::SetLoopRegion {
+                start: extended_end - 1,
+                end: extended_end,
+                enabled: false,
+            },
+        )))
         .expect("set disabled distant region");
     let extended = next_event(&service);
     assert!(extended.error.is_none());
@@ -1942,18 +2016,22 @@ fn arrangement_catalog_drop_routes_all_destinations_and_is_one_undo() {
             if destination_kind != 2 {
                 for name in ["source", "anchor"] {
                     service
-                        .submit(Request::Edit(Command::AddTrack { name: name.into() }))
+                        .submit(Request::Edit(Command::from(
+                            hex_project::TrackCommand::AddTrack { name: name.into() },
+                        )))
                         .unwrap();
                     baseline = next_event(&service);
                 }
                 let first = baseline.state.project.tracks()[0].id();
                 // Retain actual clip content through insertion/replacement and Undo.
                 service
-                    .submit(Request::Edit(Command::PlaceMidiClip {
-                        track: first,
-                        start: hex_project::BeatTime::ZERO,
-                        length: hex_project::BeatTime::ONE,
-                    }))
+                    .submit(Request::Edit(Command::from(
+                        hex_project::MidiCommand::PlaceMidiClip {
+                            track: first,
+                            start: hex_project::BeatTime::ZERO,
+                            length: hex_project::BeatTime::ONE,
+                        },
+                    )))
                     .unwrap();
                 baseline = next_event(&service);
                 assert!(baseline.error.is_none());
@@ -1980,7 +2058,9 @@ fn arrangement_catalog_drop_routes_all_destinations_and_is_one_undo() {
                 baseline = next_event(&service);
                 if destination_kind == 3 {
                     service
-                        .submit(Request::Edit(Command::RemoveInstrument { track: first }))
+                        .submit(Request::Edit(Command::from(
+                            hex_project::DeviceCommand::RemoveInstrument { track: first },
+                        )))
                         .unwrap();
                     baseline = next_event(&service);
                 }
@@ -2091,12 +2171,14 @@ fn arrangement_catalog_drop_refuses_stale_catalog_and_captured_targets_atomicall
     let service = Service::new(48_000, 16, 128).unwrap();
     next_event(&service);
     service
-        .submit(Request::Edit(Command::InsertTrackWithDevice {
-            name: "target".into(),
-            before_track: None,
-            slot: hex_project::TrackDeviceSlot::Instrument,
-            state: hex_project::default_instrument_state().expect("fixture instrument state"),
-        }))
+        .submit(Request::Edit(Command::from(
+            hex_project::TrackCommand::InsertTrackWithDevice {
+                name: "target".into(),
+                before_track: None,
+                slot: hex_project::TrackDeviceSlot::Instrument,
+                state: hex_project::default_instrument_state().expect("fixture instrument state"),
+            },
+        )))
         .unwrap();
     let baseline = next_event(&service);
     let track = baseline.state.project.tracks()[0].id();
@@ -2138,7 +2220,9 @@ fn arrangement_catalog_drop_refuses_stale_catalog_and_captured_targets_atomicall
         assert_eq!(refused.state.can_undo, baseline.state.can_undo);
     }
     service
-        .submit(Request::Edit(Command::RemoveTrack(track)))
+        .submit(Request::Edit(Command::from(
+            hex_project::TrackCommand::RemoveTrack(track),
+        )))
         .unwrap();
     let removed = next_event(&service);
     for destination in [
@@ -2180,12 +2264,12 @@ fn arrangement_catalog_atomic_command_preserves_project_on_compile_and_capacity_
             NativeDeviceState::new(DeviceTypeId::from_static("unknown.device"), 1, Vec::new())
                 .unwrap();
         let result = session.command_prepared_revision(
-            Command::InsertTrackWithDevice {
+            Command::from(hex_project::TrackCommand::InsertTrackWithDevice {
                 name: "new track".into(),
                 before_track: None,
                 slot,
                 state: unsupported,
-            },
+            }),
             None,
         );
         assert!(result.is_err());
@@ -2195,9 +2279,9 @@ fn arrangement_catalog_atomic_command_preserves_project_on_compile_and_capacity_
     let mut editor = Editor::new(Project::new(48_000).unwrap(), 1).unwrap();
     for _ in 0..hex_project::MAX_TRACKS {
         editor
-            .execute(Command::AddTrack {
+            .execute(Command::from(hex_project::TrackCommand::AddTrack {
                 name: "existing".into(),
-            })
+            }))
             .unwrap();
     }
     let mut session =
@@ -2211,12 +2295,12 @@ fn arrangement_catalog_atomic_command_preserves_project_on_compile_and_capacity_
     assert!(
         session
             .command_prepared_revision(
-                Command::InsertTrackWithDevice {
+                Command::from(hex_project::TrackCommand::InsertTrackWithDevice {
                     name: "over capacity".into(),
                     before_track: None,
                     slot: TrackDeviceSlot::Effect,
                     state,
-                },
+                }),
                 None
             )
             .is_err()
@@ -2272,19 +2356,23 @@ fn clip_conversion_worker_refuses_audio_and_stale_selection_without_publication(
     assert_eq!(refused.state.can_redo, imported.state.can_redo);
     assert_eq!(fs::read(&path).unwrap(), bytes);
     service
-        .submit(Request::Edit(Command::AddScene {
-            name: "scene".into(),
-        }))
+        .submit(Request::Edit(Command::from(
+            hex_project::ClipCommand::AddScene {
+                name: "scene".into(),
+            },
+        )))
         .unwrap();
     let scene_event = next_event(&service);
     let Some(Created::Scene(scene)) = scene_event.created else {
         panic!("scene")
     };
     service
-        .submit(Request::Edit(Command::CopyArrangementAudioClipToSession {
-            source: clip,
-            scene,
-        }))
+        .submit(Request::Edit(Command::from(
+            hex_project::ClipCommand::CopyArrangementAudioClipToSession {
+                source: clip,
+                scene,
+            },
+        )))
         .unwrap();
     let copied = next_event(&service);
     let Some(Created::SessionClip(cell)) = copied.created else {
@@ -2293,7 +2381,9 @@ fn clip_conversion_worker_refuses_audio_and_stale_selection_without_publication(
     for id in [clip, cell] {
         for command_request in [false, true] {
             let request = if command_request {
-                Request::Edit(Command::ConvertAudioClipToMidi(id))
+                Request::Edit(Command::from(
+                    hex_project::ClipCommand::ConvertAudioClipToMidi(id),
+                ))
             } else {
                 Request::ConvertClip {
                     project_generation: 0,
@@ -2341,10 +2431,12 @@ fn selected_solo_worker_publishes_the_complete_group_and_undoes_once() {
         tracks.push(event.state.project.tracks().last().unwrap().id());
     }
     service
-        .submit(Request::Edit(Command::ToggleSoloTracks {
-            tracks: hex_project::TrackSelectionIds::new(&tracks).unwrap(),
-            exclusive: true,
-        }))
+        .submit(Request::Edit(Command::from(
+            hex_project::TrackCommand::ToggleSoloTracks {
+                tracks: hex_project::TrackSelectionIds::new(&tracks).unwrap(),
+                exclusive: true,
+            },
+        )))
         .unwrap();
     let event = next_event(&service);
     assert!(event.error.is_none(), "{:?}", event.error);

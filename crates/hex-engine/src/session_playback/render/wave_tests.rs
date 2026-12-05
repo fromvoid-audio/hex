@@ -134,12 +134,12 @@ fn fill_distinct_media(f: &mut crate::signal_graph::tests::Fixture, frames: usiz
 fn insert_utility_on_tracks(f: &mut crate::signal_graph::tests::Fixture, tracks: &[TrackId]) {
     for &track in tracks {
         f.editor
-            .execute(Command::InsertDevice {
+            .execute(Command::from(hex_project::DeviceCommand::InsertDevice {
                 track,
                 before: None,
                 state: crate::default_native_device_state(DeviceTypeId::from_static("hex.utility"))
                     .unwrap(),
-            })
+            }))
             .unwrap();
     }
 }
@@ -234,21 +234,21 @@ fn compensated_wave_reclaims_all_chains_and_finishes_wave_when_inline_track_fail
     // routing activates.
     let Created::Track(group) = f
         .editor
-        .execute(Command::GroupTracks {
+        .execute(Command::from(hex_project::TrackCommand::GroupTracks {
             tracks: TrackSelectionIds::new(&[tracks[2]]).unwrap(),
             name: "bus".into(),
-        })
+        }))
         .unwrap()
     else {
         panic!("group track")
     };
     f.editor
-        .execute(Command::InsertDevice {
+        .execute(Command::from(hex_project::DeviceCommand::InsertDevice {
             track: group,
             before: None,
             state: crate::default_native_device_state(DeviceTypeId::from_static("hex.saturator"))
                 .unwrap(),
-        })
+        }))
         .unwrap();
 
     let revision = Arc::new(
@@ -407,27 +407,31 @@ fn filtered_observer_dispatches_unobserved_flat_tracks_and_returns_in_parallel()
     for i in 0..5 {
         let Created::ReturnTrack(bus) = rf
             .editor
-            .execute(Command::AddReturnTrack {
+            .execute(Command::from(hex_project::TrackCommand::AddReturnTrack {
                 name: format!("ret {i}"),
-            })
+            }))
             .unwrap()
         else {
             panic!("return track")
         };
         rf.editor
-            .execute(Command::InsertReturnDevice {
-                return_track: bus,
-                before: None,
-                state: crate::default_native_device_state(DeviceTypeId::from_static("hex.utility"))
+            .execute(Command::from(
+                hex_project::DeviceCommand::InsertReturnDevice {
+                    return_track: bus,
+                    before: None,
+                    state: crate::default_native_device_state(DeviceTypeId::from_static(
+                        "hex.utility",
+                    ))
                     .unwrap(),
-            })
+                },
+            ))
             .unwrap();
         rf.editor
-            .execute(Command::SetReturnSend {
+            .execute(Command::from(hex_project::TrackCommand::SetReturnSend {
                 track: rf.tracks[0],
                 return_track: bus,
                 gain: 0.25,
-            })
+            }))
             .unwrap();
         returns.push(bus);
     }
@@ -512,9 +516,9 @@ fn filtered_observer_dispatches_unobserved_compensated_tracks_and_returns_in_par
     for i in 0..5 {
         let Created::ReturnTrack(bus) = f
             .editor
-            .execute(Command::AddReturnTrack {
+            .execute(Command::from(hex_project::TrackCommand::AddReturnTrack {
                 name: format!("ret {i}"),
-            })
+            }))
             .unwrap()
         else {
             panic!("return track")
@@ -527,18 +531,21 @@ fn filtered_observer_dispatches_unobserved_compensated_tracks_and_returns_in_par
             "hex.utility"
         };
         f.editor
-            .execute(Command::InsertReturnDevice {
-                return_track: bus,
-                before: None,
-                state: crate::default_native_device_state(DeviceTypeId::from_static(dev)).unwrap(),
-            })
+            .execute(Command::from(
+                hex_project::DeviceCommand::InsertReturnDevice {
+                    return_track: bus,
+                    before: None,
+                    state: crate::default_native_device_state(DeviceTypeId::from_static(dev))
+                        .unwrap(),
+                },
+            ))
             .unwrap();
         f.editor
-            .execute(Command::SetReturnSend {
+            .execute(Command::from(hex_project::TrackCommand::SetReturnSend {
                 track: tracks[0],
                 return_track: bus,
                 gain: 0.2,
-            })
+            }))
             .unwrap();
         returns.push(bus);
     }
@@ -637,14 +644,16 @@ fn capture_with_wave_matches_serial_capture_and_reports_wave_capacity() {
     let mut tracks = Vec::new();
     for i in 0..4 {
         let Created::Imported { track, asset, .. } = editor
-            .execute(Command::ImportPreparedAudioTrack {
-                name: format!("cap-track-{i}"),
-                path: format!("cap-track-{i}.wav").into(),
-                source_sample_rate: 48_000,
-                source_frames: 1024,
-                playback_frames: 1024,
-                conversion_version: hex_project::IDENTITY_CONVERSION,
-            })
+            .execute(Command::from(
+                hex_project::ClipCommand::ImportPreparedAudioTrack {
+                    name: format!("cap-track-{i}"),
+                    path: format!("cap-track-{i}.wav").into(),
+                    source_sample_rate: 48_000,
+                    source_frames: 1024,
+                    playback_frames: 1024,
+                    conversion_version: hex_project::IDENTITY_CONVERSION,
+                },
+            ))
             .unwrap()
         else {
             panic!("expected imported track");
@@ -657,12 +666,12 @@ fn capture_with_wave_matches_serial_capture_and_reports_wave_capacity() {
             .collect();
         media.insert(asset, crate::Audio::new(48_000, samples).unwrap());
         editor
-            .execute(Command::InsertDevice {
+            .execute(Command::from(hex_project::DeviceCommand::InsertDevice {
                 track,
                 before: None,
                 state: crate::default_native_device_state(DeviceTypeId::from_static("hex.eq8"))
                     .unwrap(),
-            })
+            }))
             .unwrap();
         tracks.push(track);
     }
@@ -811,43 +820,50 @@ fn build_pipelined_compensated_revision(
     let mut editor =
         hex_project::Editor::new(hex_project::Project::new(48_000).unwrap(), 32).unwrap();
     let Created::ReturnTrack(ret_a) = editor
-        .execute(Command::AddReturnTrack {
+        .execute(Command::from(hex_project::TrackCommand::AddReturnTrack {
             name: "ret-reverb".into(),
-        })
+        }))
         .unwrap()
     else {
         panic!("expected return track");
     };
     let Created::ReturnTrack(ret_b) = editor
-        .execute(Command::AddReturnTrack {
+        .execute(Command::from(hex_project::TrackCommand::AddReturnTrack {
             name: "ret-delay".into(),
-        })
+        }))
         .unwrap()
     else {
         panic!("expected return track");
     };
     editor
-        .execute(Command::InsertReturnDevice {
-            return_track: ret_a,
-            before: None,
-            state: crate::default_native_device_state(DeviceTypeId::from_static("hex.reverb"))
-                .unwrap(),
-        })
+        .execute(Command::from(
+            hex_project::DeviceCommand::InsertReturnDevice {
+                return_track: ret_a,
+                before: None,
+                state: crate::default_native_device_state(DeviceTypeId::from_static("hex.reverb"))
+                    .unwrap(),
+            },
+        ))
         .unwrap();
     editor
-        .execute(Command::InsertReturnDevice {
-            return_track: ret_b,
-            before: None,
-            state: crate::default_native_device_state(DeviceTypeId::from_static("hex.delay"))
-                .unwrap(),
-        })
+        .execute(Command::from(
+            hex_project::DeviceCommand::InsertReturnDevice {
+                return_track: ret_b,
+                before: None,
+                state: crate::default_native_device_state(DeviceTypeId::from_static("hex.delay"))
+                    .unwrap(),
+            },
+        ))
         .unwrap();
     for dev in ["hex.compressor", "hex.limiter"] {
         editor
-            .execute(Command::InsertMainDevice {
-                before: None,
-                state: crate::default_native_device_state(DeviceTypeId::from_static(dev)).unwrap(),
-            })
+            .execute(Command::from(
+                hex_project::DeviceCommand::InsertMainDevice {
+                    before: None,
+                    state: crate::default_native_device_state(DeviceTypeId::from_static(dev))
+                        .unwrap(),
+                },
+            ))
             .unwrap();
     }
     let mut media = std::collections::BTreeMap::new();
@@ -855,14 +871,16 @@ fn build_pipelined_compensated_revision(
     let chains = ["hex.overdrive", "hex.eq8", "hex.compressor", "hex.filter"];
     for (i, dev) in chains.iter().enumerate() {
         let Created::Imported { track, asset, .. } = editor
-            .execute(Command::ImportPreparedAudioTrack {
-                name: format!("pipe-track-{i}"),
-                path: format!("pipe-track-{i}.wav").into(),
-                source_sample_rate: 48_000,
-                source_frames: frames as u64,
-                playback_frames: frames as u64,
-                conversion_version: hex_project::IDENTITY_CONVERSION,
-            })
+            .execute(Command::from(
+                hex_project::ClipCommand::ImportPreparedAudioTrack {
+                    name: format!("pipe-track-{i}"),
+                    path: format!("pipe-track-{i}.wav").into(),
+                    source_sample_rate: 48_000,
+                    source_frames: frames as u64,
+                    playback_frames: frames as u64,
+                    conversion_version: hex_project::IDENTITY_CONVERSION,
+                },
+            ))
             .unwrap()
         else {
             panic!("expected imported track");
@@ -875,18 +893,18 @@ fn build_pipelined_compensated_revision(
             .collect();
         media.insert(asset, crate::Audio::new(48_000, samples).unwrap());
         editor
-            .execute(Command::InsertDevice {
+            .execute(Command::from(hex_project::DeviceCommand::InsertDevice {
                 track,
                 before: None,
                 state: crate::default_native_device_state(DeviceTypeId::from_static(dev)).unwrap(),
-            })
+            }))
             .unwrap();
         editor
-            .execute(Command::SetReturnSend {
+            .execute(Command::from(hex_project::TrackCommand::SetReturnSend {
                 track,
                 return_track: if i % 2 == 0 { ret_a } else { ret_b },
                 gain: 0.25,
-            })
+            }))
             .unwrap();
         tracks.push(track);
     }
@@ -1128,22 +1146,24 @@ fn scene_beyond_wave_capacity_renders_last_track_and_capture() {
     }
     let Created::Scene(scene) = f
         .editor
-        .execute(Command::AddScene {
+        .execute(Command::from(hex_project::ClipCommand::AddScene {
             name: "last".into(),
-        })
+        }))
         .unwrap()
     else {
         panic!("expected scene")
     };
     f.editor
-        .execute(Command::CreateSessionAudioClip {
-            track,
-            scene,
-            asset,
-            name: "last".into(),
-            source_start: 0,
-            source_end: 32,
-        })
+        .execute(Command::from(
+            hex_project::ClipCommand::CreateSessionAudioClip {
+                track,
+                scene,
+                asset,
+                name: "last".into(),
+                source_start: 0,
+                source_end: 32,
+            },
+        ))
         .unwrap();
     let revision = PreparedRevision::prepare(
         f.editor.project(),
@@ -1206,18 +1226,22 @@ fn subwave_chunking_executes_waves_above_max_wave_tasks_in_parallel_bit_exact() 
     // Add one Return bus so compensated wave routing activates.
     let Created::ReturnTrack(ret) = f
         .editor
-        .execute(Command::AddReturnTrack { name: "ret".into() })
+        .execute(Command::from(hex_project::TrackCommand::AddReturnTrack {
+            name: "ret".into(),
+        }))
         .unwrap()
     else {
         panic!("expected return track");
     };
     f.editor
-        .execute(Command::InsertReturnDevice {
-            return_track: ret,
-            before: None,
-            state: crate::default_native_device_state(DeviceTypeId::from_static("hex.utility"))
-                .unwrap(),
-        })
+        .execute(Command::from(
+            hex_project::DeviceCommand::InsertReturnDevice {
+                return_track: ret,
+                before: None,
+                state: crate::default_native_device_state(DeviceTypeId::from_static("hex.utility"))
+                    .unwrap(),
+            },
+        ))
         .unwrap();
 
     let revision = Arc::new(
@@ -1301,18 +1325,22 @@ fn scalar_automated_tracks_execute_in_parallel_wave_bit_exact() {
     insert_utility_on_tracks(&mut f, &tracks);
     let Created::ReturnTrack(ret) = f
         .editor
-        .execute(Command::AddReturnTrack { name: "ret".into() })
+        .execute(Command::from(hex_project::TrackCommand::AddReturnTrack {
+            name: "ret".into(),
+        }))
         .unwrap()
     else {
         panic!("expected return track");
     };
     f.editor
-        .execute(Command::InsertReturnDevice {
-            return_track: ret,
-            before: None,
-            state: crate::default_native_device_state(DeviceTypeId::from_static("hex.utility"))
-                .unwrap(),
-        })
+        .execute(Command::from(
+            hex_project::DeviceCommand::InsertReturnDevice {
+                return_track: ret,
+                before: None,
+                state: crate::default_native_device_state(DeviceTypeId::from_static("hex.utility"))
+                    .unwrap(),
+            },
+        ))
         .unwrap();
 
     let device = f.editor.project().track(tracks[0]).unwrap().devices()[0].id();
@@ -1418,18 +1446,22 @@ fn active_parameter_drag_disqualifies_only_dragged_owner_and_matches_serial() {
     insert_utility_on_tracks(&mut f, &tracks);
     let Created::ReturnTrack(ret) = f
         .editor
-        .execute(Command::AddReturnTrack { name: "ret".into() })
+        .execute(Command::from(hex_project::TrackCommand::AddReturnTrack {
+            name: "ret".into(),
+        }))
         .unwrap()
     else {
         panic!("expected return track");
     };
     f.editor
-        .execute(Command::InsertReturnDevice {
-            return_track: ret,
-            before: None,
-            state: crate::default_native_device_state(DeviceTypeId::from_static("hex.utility"))
-                .unwrap(),
-        })
+        .execute(Command::from(
+            hex_project::DeviceCommand::InsertReturnDevice {
+                return_track: ret,
+                before: None,
+                state: crate::default_native_device_state(DeviceTypeId::from_static("hex.utility"))
+                    .unwrap(),
+            },
+        ))
         .unwrap();
 
     let device = f.editor.project().track(tracks[0]).unwrap().devices()[0].id();
@@ -1492,10 +1524,10 @@ fn observer_on_single_track_preserves_passthrough_for_unaffected_tracks_during_w
     let tracks = f.tracks.clone();
     let _ = f
         .editor
-        .execute(Command::GroupTracks {
+        .execute(Command::from(hex_project::TrackCommand::GroupTracks {
             tracks: TrackSelectionIds::new(&tracks[..2]).unwrap(),
             name: "g".into(),
-        })
+        }))
         .unwrap();
     let revision = crate::signal_graph::tests::prepare(&f).unwrap();
     let mut playback = SessionPlayback::new(revision).unwrap();

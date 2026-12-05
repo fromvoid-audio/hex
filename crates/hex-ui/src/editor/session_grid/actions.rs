@@ -168,17 +168,17 @@ mod tests {
     fn guarded_session_actions_require_current_stable_ids() {
         let mut editor = Editor::new(Project::new(48_000).unwrap(), 8).unwrap();
         let Created::Track(track) = editor
-            .execute(Command::AddMidiTrack {
+            .execute(Command::from(hex_project::MidiCommand::AddMidiTrack {
                 name: "instrument".into(),
-            })
+            }))
             .unwrap()
         else {
             panic!("track")
         };
         let Created::Scene(scene) = editor
-            .execute(Command::AddScene {
+            .execute(Command::from(hex_project::ClipCommand::AddScene {
                 name: "scene".into(),
-            })
+            }))
             .unwrap()
         else {
             panic!("scene")
@@ -212,7 +212,9 @@ mod tests {
             12,
             Some(13)
         ));
-        editor.execute(Command::RemoveScene(scene)).unwrap();
+        editor
+            .execute(Command::from(hex_project::ClipCommand::RemoveScene(scene)))
+            .unwrap();
         assert!(!action_matches_project(Some(editor.project()), launch));
         let cancel = SessionPlaybackCommand::CancelPending { track: None };
         assert!(action_is_current(
@@ -236,7 +238,9 @@ mod tests {
             quantization: LaunchQuantization::Immediate,
         };
         assert!(action_matches_project(Some(editor.project()), stop));
-        editor.execute(Command::RemoveTrack(track)).unwrap();
+        editor
+            .execute(Command::from(hex_project::TrackCommand::RemoveTrack(track)))
+            .unwrap();
         assert!(!action_matches_project(Some(editor.project()), stop));
     }
 
@@ -244,9 +248,9 @@ mod tests {
     fn launch_and_play_is_one_revision_guarded_action() {
         let mut editor = Editor::new(Project::new(48_000).unwrap(), 3).unwrap();
         let Created::Scene(scene) = editor
-            .execute(Command::AddScene {
+            .execute(Command::from(hex_project::ClipCommand::AddScene {
                 name: "scene".into(),
-            })
+            }))
             .unwrap()
         else {
             panic!("scene")
@@ -272,47 +276,51 @@ mod tests {
     fn delete_target_routes_session_cells_scenes_and_piano_focus_safely() {
         let mut editor = Editor::new(Project::new(48_000).unwrap(), 3).unwrap();
         let Created::Track(track) = editor
-            .execute(Command::AddMidiTrack {
+            .execute(Command::from(hex_project::MidiCommand::AddMidiTrack {
                 name: "instrument".into(),
-            })
+            }))
             .unwrap()
         else {
             panic!("track")
         };
         let Created::Scene(midi_scene) = editor
-            .execute(Command::AddScene {
+            .execute(Command::from(hex_project::ClipCommand::AddScene {
                 name: "midi".into(),
-            })
+            }))
             .unwrap()
         else {
             panic!("midi scene")
         };
         editor
-            .execute(Command::CreateSessionMidiClip {
-                track,
-                scene: midi_scene,
-                name: "pattern".into(),
-                source_length: hex_project::BeatTime::from_quarters(4).unwrap(),
-            })
+            .execute(Command::from(
+                hex_project::ClipCommand::CreateSessionMidiClip {
+                    track,
+                    scene: midi_scene,
+                    name: "pattern".into(),
+                    source_length: hex_project::BeatTime::from_quarters(4).unwrap(),
+                },
+            ))
             .unwrap();
         let Created::Scene(stop_scene) = editor
-            .execute(Command::AddScene {
+            .execute(Command::from(hex_project::ClipCommand::AddScene {
                 name: "stop".into(),
-            })
+            }))
             .unwrap()
         else {
             panic!("stop scene")
         };
         editor
-            .execute(Command::SetSessionStopCell {
-                track,
-                scene: stop_scene,
-            })
+            .execute(Command::from(
+                hex_project::ClipCommand::SetSessionStopCell {
+                    track,
+                    scene: stop_scene,
+                },
+            ))
             .unwrap();
         let Created::Scene(empty_scene) = editor
-            .execute(Command::AddScene {
+            .execute(Command::from(hex_project::ClipCommand::AddScene {
                 name: "empty".into(),
-            })
+            }))
             .unwrap()
         else {
             panic!("empty scene")
@@ -399,7 +407,11 @@ mod tests {
             "empty piano selection cannot fall through to grid deletion"
         );
 
-        editor.execute(Command::RemoveScene(empty_scene)).unwrap();
+        editor
+            .execute(Command::from(hex_project::ClipCommand::RemoveScene(
+                empty_scene,
+            )))
+            .unwrap();
         assert_eq!(
             resolve_delete_target(
                 Some(editor.project()),
@@ -444,32 +456,34 @@ mod tests {
 
         // Hybrid tracks hold audio Session cells; Delete clears them too.
         let Created::Scene(audio_scene) = editor
-            .execute(Command::AddScene {
+            .execute(Command::from(hex_project::ClipCommand::AddScene {
                 name: "audio".into(),
-            })
+            }))
             .unwrap()
         else {
             panic!("audio scene")
         };
         let Created::Asset(asset) = editor
-            .execute(Command::AddAsset {
+            .execute(Command::from(hex_project::ClipCommand::AddAsset {
                 path: "source.wav".into(),
                 sample_rate: 48_000,
                 frames: 1_000,
-            })
+            }))
             .unwrap()
         else {
             panic!("asset")
         };
         editor
-            .execute(Command::CreateSessionAudioClip {
-                track,
-                scene: audio_scene,
-                name: "audio".into(),
-                asset,
-                source_start: 0,
-                source_end: 1_000,
-            })
+            .execute(Command::from(
+                hex_project::ClipCommand::CreateSessionAudioClip {
+                    track,
+                    scene: audio_scene,
+                    name: "audio".into(),
+                    asset,
+                    source_start: 0,
+                    source_end: 1_000,
+                },
+            ))
             .unwrap();
         let with_audio = editor.project().snapshot();
         let target = resolve_delete_target(
@@ -489,10 +503,10 @@ mod tests {
             })
         );
         editor
-            .execute(Command::ClearSessionCell {
+            .execute(Command::from(hex_project::ClipCommand::ClearSessionCell {
                 track,
                 scene: audio_scene,
-            })
+            }))
             .unwrap();
         assert!(editor.project().session_cell(track, audio_scene).is_none());
         assert!(editor.undo());
@@ -507,28 +521,30 @@ mod tests {
     fn quantization_is_captured_by_each_session_command() {
         let mut editor = Editor::new(Project::new(48_000).unwrap(), 3).unwrap();
         let Created::Track(track) = editor
-            .execute(Command::AddMidiTrack {
+            .execute(Command::from(hex_project::MidiCommand::AddMidiTrack {
                 name: "instrument".into(),
-            })
+            }))
             .unwrap()
         else {
             panic!("track")
         };
         let Created::Scene(scene) = editor
-            .execute(Command::AddScene {
+            .execute(Command::from(hex_project::ClipCommand::AddScene {
                 name: "scene".into(),
-            })
+            }))
             .unwrap()
         else {
             panic!("scene")
         };
         let Created::SessionClip(clip) = editor
-            .execute(Command::CreateSessionMidiClip {
-                track,
-                scene,
-                name: "pattern".into(),
-                source_length: hex_project::BeatTime::from_quarters(4).unwrap(),
-            })
+            .execute(Command::from(
+                hex_project::ClipCommand::CreateSessionMidiClip {
+                    track,
+                    scene,
+                    name: "pattern".into(),
+                    source_length: hex_project::BeatTime::from_quarters(4).unwrap(),
+                },
+            ))
             .unwrap()
         else {
             panic!("session clip")

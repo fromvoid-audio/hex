@@ -74,11 +74,13 @@ mod tests {
     fn setup() -> (Editor, DeviceId) {
         let (mut e, _, device) = fixture();
         for raw in [7, 8] {
-            e.execute(Command::ReplaceDeviceAutomation {
-                device,
-                parameter: ParameterId::from_static(raw),
-                points: points(),
-            })
+            e.execute(Command::from(
+                crate::AutomationCommand::ReplaceDeviceAutomation {
+                    device,
+                    parameter: ParameterId::from_static(raw),
+                    points: points(),
+                },
+            ))
             .unwrap();
         }
         (e, device)
@@ -88,46 +90,54 @@ mod tests {
     }
     fn command(e: &Editor, device: DeviceId, rows: Vec<DeviceAutomation>) -> Command {
         let d = e.project().device(device).unwrap();
-        Command::ReplaceDeviceStateWithIdentityReservation {
-            automation: Some(
-                DeviceAutomationReplacement::new(d.automation().to_vec(), rows).unwrap(),
-            ),
-            device,
-            expected_state: d.state().clone(),
-            expected_variant: d.active_variant(),
-            state: changed_state(),
-            expected_next_id: e.project().next_identity(),
-            reserved_ids: 0,
-        }
+        Command::from(
+            crate::DeviceCommand::ReplaceDeviceStateWithIdentityReservation {
+                automation: Some(
+                    DeviceAutomationReplacement::new(d.automation().to_vec(), rows).unwrap(),
+                ),
+                device,
+                expected_state: d.state().clone(),
+                expected_variant: d.active_variant(),
+                state: changed_state(),
+                expected_next_id: e.project().next_identity(),
+                reserved_ids: 0,
+            },
+        )
     }
     #[test]
     fn state_and_inventory_commit_once_and_undo_restores_both() {
         let (mut e, device) = setup();
-        e.execute(Command::SpliceDeviceAutomationTouch {
-            device,
-            target: DeviceAutomationTarget::Parameter(ParameterId::from_static(8)),
-            vst3_class: None,
-            spans: vec![DeviceAutomationTouchSpan {
-                start: BeatTime::ZERO,
-                end: BeatTime::from_raw(17),
-                steps: vec![DeviceAutomationTouchStep {
-                    beat: BeatTime::ZERO,
-                    value: AutomationValue::new(0.4).unwrap(),
+        e.execute(Command::from(
+            crate::AutomationCommand::SpliceDeviceAutomationTouch {
+                device,
+                target: DeviceAutomationTarget::Parameter(ParameterId::from_static(8)),
+                vst3_class: None,
+                spans: vec![DeviceAutomationTouchSpan {
+                    start: BeatTime::ZERO,
+                    end: BeatTime::from_raw(17),
+                    steps: vec![DeviceAutomationTouchStep {
+                        beat: BeatTime::ZERO,
+                        value: AutomationValue::new(0.4).unwrap(),
+                    }],
                 }],
-            }],
-        })
+            },
+        ))
         .unwrap();
-        e.execute(Command::SetDeviceAutomationReadSelection {
-            device,
-            target: DeviceAutomationTarget::Parameter(ParameterId::from_static(8)),
-            selection: AutomationReadSelection::Base,
-        })
+        e.execute(Command::from(
+            crate::AutomationCommand::SetDeviceAutomationReadSelection {
+                device,
+                target: DeviceAutomationTarget::Parameter(ParameterId::from_static(8)),
+                selection: AutomationReadSelection::Base,
+            },
+        ))
         .unwrap();
-        e.execute(Command::ReplaceDeviceAutomationTarget {
-            device,
-            target: DeviceAutomationTarget::HostInputGain,
-            points: points(),
-        })
+        e.execute(Command::from(
+            crate::AutomationCommand::ReplaceDeviceAutomationTarget {
+                device,
+                target: DeviceAutomationTarget::HostInputGain,
+                points: points(),
+            },
+        ))
         .unwrap();
         let before = e.project().snapshot();
         let kept = e.project().device(device).unwrap().automation()[1..].to_vec();
@@ -149,7 +159,10 @@ mod tests {
         let before = e.project().snapshot();
         let current = e.project().device(device).unwrap().state().clone();
         let mut cmd = command(&e, device, vec![]);
-        if let Command::ReplaceDeviceStateWithIdentityReservation { state, .. } = &mut cmd {
+        if let Some(crate::DeviceCommand::ReplaceDeviceStateWithIdentityReservation {
+            state, ..
+        }) = cmd.as_device_mut()
+        {
             *state = current.clone();
         }
         let calls = Cell::new(0);
@@ -168,11 +181,13 @@ mod tests {
     fn stale_inventory_and_existing_state_variant_allocator_guards_refuse_before_preparation() {
         let (mut e, device) = setup();
         let captured = command(&e, device, vec![]);
-        e.execute(Command::SetDeviceAutomationReadSelection {
-            device,
-            target: DeviceAutomationTarget::Parameter(ParameterId::from_static(7)),
-            selection: AutomationReadSelection::Base,
-        })
+        e.execute(Command::from(
+            crate::AutomationCommand::SetDeviceAutomationReadSelection {
+                device,
+                target: DeviceAutomationTarget::Parameter(ParameterId::from_static(7)),
+                selection: AutomationReadSelection::Base,
+            },
+        ))
         .unwrap();
         let before = e.project().snapshot();
         let calls = Cell::new(0);
@@ -187,12 +202,12 @@ mod tests {
         assert_eq!(e.project().snapshot(), before);
         for guard in 0..3 {
             let mut cmd = command(&e, device, vec![]);
-            if let Command::ReplaceDeviceStateWithIdentityReservation {
+            if let Some(crate::DeviceCommand::ReplaceDeviceStateWithIdentityReservation {
                 expected_state,
                 expected_variant,
                 expected_next_id,
                 ..
-            } = &mut cmd
+            }) = cmd.as_device_mut()
             {
                 match guard {
                     0 => *expected_state = changed_state(),
@@ -252,17 +267,20 @@ mod tests {
         )
         .unwrap();
         assert!(
-            e.execute(Command::ReplaceDeviceState {
+            e.execute(Command::from(crate::DeviceCommand::ReplaceDeviceState {
                 device,
                 state: next.clone()
-            })
+            }))
             .is_err()
         );
         let mut rows = e.project().device(device).unwrap().automation().to_vec();
         rows[0].target = DeviceAutomationTarget::Parameter(ParameterId::from_static(9));
         rows[1].target = DeviceAutomationTarget::Parameter(ParameterId::from_static(10));
         let mut cmd = command(&e, device, rows.clone());
-        if let Command::ReplaceDeviceStateWithIdentityReservation { state, .. } = &mut cmd {
+        if let Some(crate::DeviceCommand::ReplaceDeviceStateWithIdentityReservation {
+            state, ..
+        }) = cmd.as_device_mut()
+        {
             *state = next.clone();
         }
         e.execute(cmd).unwrap();

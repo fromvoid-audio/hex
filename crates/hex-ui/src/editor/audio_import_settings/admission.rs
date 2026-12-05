@@ -148,14 +148,18 @@ mod tests {
         let mut editor =
             hex_project::Editor::new(hex_project::Project::new(48_000).unwrap(), 8).unwrap();
         editor
-            .execute(hex_project::Command::AddTrack {
-                name: "target".into(),
-            })
+            .execute(hex_project::Command::from(
+                hex_project::TrackCommand::AddTrack {
+                    name: "target".into(),
+                },
+            ))
             .unwrap();
         editor
-            .execute(hex_project::Command::AddScene {
-                name: "scene".into(),
-            })
+            .execute(hex_project::Command::from(
+                hex_project::ClipCommand::AddScene {
+                    name: "scene".into(),
+                },
+            ))
             .unwrap();
         (
             editor.project().tracks()[0].id(),

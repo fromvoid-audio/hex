@@ -17,12 +17,12 @@ fn fixture() -> Fixture {
         asset,
         clip: original,
     } = editor
-        .execute(Command::ImportAudioTrack {
+        .execute(Command::from(hex_project::ClipCommand::ImportAudioTrack {
             name: "original".into(),
             path: "immutable.wav".into(),
             sample_rate: 48_000,
             frames: 1_000,
-        })
+        }))
         .unwrap()
     else {
         panic!("import")
@@ -35,7 +35,7 @@ fn fixture() -> Fixture {
     }
 }
 fn audio(track: TrackId, asset: AssetId, start: u64, duration: u64) -> Command {
-    Command::PlaceClip {
+    Command::from(hex_project::ClipCommand::PlaceClip {
         track,
         asset,
         start,
@@ -43,23 +43,23 @@ fn audio(track: TrackId, asset: AssetId, start: u64, duration: u64) -> Command {
         source_offset: 0,
         source_length: duration,
         looping: false,
-    }
+    })
 }
 fn time(frame: u64) -> BeatTime {
     BeatTime::from_ratio(frame, 24_000).unwrap()
 }
 fn midi(track: TrackId, start: u64, duration: u64) -> Command {
-    Command::PlaceMidiClip {
+    Command::from(hex_project::MidiCommand::PlaceMidiClip {
         track,
         start: time(start),
         length: time(duration),
-    }
+    })
 }
 fn second_track(editor: &mut Editor) -> TrackId {
     let Created::Track(track) = editor
-        .execute(Command::AddTrack {
+        .execute(Command::from(hex_project::TrackCommand::AddTrack {
             name: "other".into(),
-        })
+        }))
         .unwrap()
     else {
         panic!("track")
@@ -147,17 +147,17 @@ fn raw_audio_and_midi_move_carve_destination_and_keep_the_original_identity() {
         };
         let before = f.editor.project().clone();
         let command = if is_midi {
-            Command::MoveMidiClip {
+            Command::from(hex_project::MidiCommand::MoveMidiClip {
                 clip: incoming,
                 track: f.track,
                 start: time(400),
-            }
+            })
         } else {
-            Command::MoveClip {
+            Command::from(hex_project::ClipCommand::MoveClip {
                 clip: incoming,
                 track: f.track,
                 start: 400,
-            }
+            })
         };
         f.editor.execute(command).unwrap();
         assert_carved(&f, incoming, is_midi);
@@ -222,10 +222,10 @@ fn colliding_tempo_point_crops_the_audio_tail_like_a_global_tempo_edit() {
     // only the colliding audio tail is cropped, as for `SetProjectTempo`.
     f.editor
         .execute_prepared::<_, Invalid>(
-            Command::SetTempoPoint {
+            Command::from(hex_project::TrackCommand::SetTempoPoint {
                 beat: BeatTime::ZERO,
                 tempo: Tempo::new(480_000_000).unwrap(),
-            },
+            }),
             |_| {
                 prepared = true;
                 Ok(())
@@ -252,21 +252,21 @@ fn colliding_tempo_point_crops_the_audio_tail_like_a_global_tempo_edit() {
 fn silent_left_extension_uses_arrangement_overwrite_only_after_preparation() {
     let mut f = fixture();
     f.editor
-        .execute(Command::MoveClip {
+        .execute(Command::from(hex_project::ClipCommand::MoveClip {
             clip: f.original,
             track: f.track,
             start: 1500,
-        })
+        }))
         .unwrap();
     let Created::Clip(peer) = f.editor.execute(audio(f.track, f.asset, 700, 500)).unwrap() else {
         panic!("peer");
     };
     let before = f.editor.project().snapshot();
-    let trim = Command::TrimClipEdge {
+    let trim = Command::from(hex_project::ClipCommand::TrimClipEdge {
         clip: f.original,
         edge: hex_project::TrimEdge::Left,
         frame: 1000,
-    };
+    });
     let refused = f.editor.execute_prepared::<(), Invalid>(trim.clone(), |_| {
         Err(Invalid("fixture refused preparation"))
     });
@@ -296,17 +296,17 @@ fn audio_trim_fade_crop_and_repeat_resize_carve_only_the_newly_occupied_region()
         let mut f = fixture();
         f.editor
             .execute(if mode == 2 {
-                Command::TrimClipFadeEdge {
+                Command::from(hex_project::ClipCommand::TrimClipFadeEdge {
                     clip: f.original,
                     edge: TrimEdge::Right,
                     frame: 400,
-                }
+                })
             } else {
-                Command::TrimClipEdge {
+                Command::from(hex_project::ClipCommand::TrimClipEdge {
                     clip: f.original,
                     edge: TrimEdge::Right,
                     frame: 400,
-                }
+                })
             })
             .unwrap();
         let Created::Clip(peer) = f.editor.execute(audio(f.track, f.asset, 600, 400)).unwrap()
@@ -315,27 +315,27 @@ fn audio_trim_fade_crop_and_repeat_resize_carve_only_the_newly_occupied_region()
         };
         let before = f.editor.project().clone();
         let command = match mode {
-            0 => Command::TrimClip {
+            0 => Command::from(hex_project::ClipCommand::TrimClip {
                 clip: f.original,
                 start: 0,
                 duration: 800,
                 source_offset: 0,
                 source_length: 800,
-            },
-            1 => Command::TrimClipEdge {
+            }),
+            1 => Command::from(hex_project::ClipCommand::TrimClipEdge {
                 clip: f.original,
                 edge: TrimEdge::Right,
                 frame: 800,
-            },
-            2 => Command::TrimClipFadeEdge {
+            }),
+            2 => Command::from(hex_project::ClipCommand::TrimClipFadeEdge {
                 clip: f.original,
                 edge: TrimEdge::Right,
                 frame: 800,
-            },
-            _ => Command::ResizeAudioClipView {
+            }),
+            _ => Command::from(hex_project::ClipCommand::ResizeAudioClipView {
                 clip: f.original,
                 operation: AudioViewResizeOperation::RepeatOuterEnd { project_frame: 800 },
-            },
+            }),
         };
         f.editor.execute(command).unwrap();
         let after = f.editor.project().clone();
@@ -368,7 +368,11 @@ fn midi_extent_changes_and_both_edge_extensions_overwrite_audio_peers() {
     use hex_project::TrimEdge;
     for mode in 0..3 {
         let mut f = fixture();
-        f.editor.execute(Command::RemoveClip(f.original)).unwrap();
+        f.editor
+            .execute(Command::from(hex_project::ClipCommand::RemoveClip(
+                f.original,
+            )))
+            .unwrap();
         let (start, length, peer_start, peer_length) = if mode == 2 {
             (400, 400, 0, 200)
         } else {
@@ -387,12 +391,12 @@ fn midi_extent_changes_and_both_edge_extensions_overwrite_audio_peers() {
         };
         let before = f.editor.project().clone();
         let command = match mode {
-            0 => Command::TrimMidiClipEdge {
+            0 => Command::from(hex_project::MidiCommand::TrimMidiClipEdge {
                 clip: original,
                 edge: TrimEdge::Right,
                 beat: time(800),
-            },
-            1 => Command::SetMidiClipSource {
+            }),
+            1 => Command::from(hex_project::MidiCommand::SetMidiClipSource {
                 clip: original,
                 source_length: time(400),
                 source_start: BeatTime::ZERO,
@@ -400,12 +404,12 @@ fn midi_extent_changes_and_both_edge_extensions_overwrite_audio_peers() {
                 loop_end: time(400),
                 looping: false,
                 length: time(800),
-            },
-            _ => Command::TrimMidiClipEdge {
+            }),
+            _ => Command::from(hex_project::MidiCommand::TrimMidiClipEdge {
                 clip: original,
                 edge: TrimEdge::Left,
                 beat: time(100),
-            },
+            }),
         };
         f.editor.execute(command).unwrap();
         let after = f.editor.project().clone();
@@ -446,7 +450,11 @@ fn audio_and_midi_duplicate_overwrite_the_next_clip_as_one_copy() {
     for is_midi in [false, true] {
         let mut f = fixture();
         let original = if is_midi {
-            f.editor.execute(Command::RemoveClip(f.original)).unwrap();
+            f.editor
+                .execute(Command::from(hex_project::ClipCommand::RemoveClip(
+                    f.original,
+                )))
+                .unwrap();
             let Created::Clip(id) = f.editor.execute(midi(f.track, 0, 1_000)).unwrap() else {
                 panic!("midi")
             };
@@ -465,9 +473,9 @@ fn audio_and_midi_duplicate_overwrite_the_next_clip_as_one_copy() {
         let Created::Clip(copied) = f
             .editor
             .execute(if is_midi {
-                Command::DuplicateMidiClip(original)
+                Command::from(hex_project::MidiCommand::DuplicateMidiClip(original))
             } else {
-                Command::DuplicateClip(original)
+                Command::from(hex_project::ClipCommand::DuplicateClip(original))
             })
             .unwrap()
         else {
@@ -498,7 +506,11 @@ fn audio_and_midi_duplicate_overwrite_the_next_clip_as_one_copy() {
 #[test]
 fn preparation_refusal_after_real_carving_keeps_ids_project_and_redo_exact() {
     let mut f = fixture();
-    f.editor.execute(Command::MasterGain { gain: 0.5 }).unwrap();
+    f.editor
+        .execute(Command::from(hex_project::TrackCommand::MasterGain {
+            gain: 0.5,
+        }))
+        .unwrap();
     assert!(f.editor.undo());
     let before = f.editor.project().clone();
     let mut called = false;
@@ -518,7 +530,7 @@ fn preparation_refusal_after_real_carving_keeps_ids_project_and_redo_exact() {
 }
 
 fn import_at(track: TrackId, start: u64, frames: u64, name: &str) -> Command {
-    Command::ImportPreparedAudioClip {
+    Command::from(hex_project::ClipCommand::ImportPreparedAudioClip {
         track,
         start,
         path: name.into(),
@@ -526,7 +538,7 @@ fn import_at(track: TrackId, start: u64, frames: u64, name: &str) -> Command {
         source_frames: frames,
         playback_frames: frames,
         conversion_version: hex_project::IDENTITY_CONVERSION,
-    }
+    })
 }
 
 #[test]
@@ -579,9 +591,9 @@ fn audio_import_batch_admits_final_capacity_and_keeps_one_atomic_history_edge() 
         hex_project::MAX_CLIPS
     );
     rectangle
-        .execute(Command::DeleteTimeRange {
+        .execute(Command::from(hex_project::ClipCommand::DeleteTimeRange {
             range: hex_project::TimeRange::new(vec![f.track, filler_track], 400, 500).unwrap(),
-        })
+        }))
         .unwrap();
     let cleared = rectangle.project().clone();
     assert_eq!(
@@ -671,13 +683,13 @@ fn audio_import_batch_admits_final_capacity_and_keeps_one_atomic_history_edge() 
 fn replacement_spanning_disjoint_hybrid_victims_preserves_both_outer_sources_and_other_tracks() {
     let mut f = fixture();
     f.editor
-        .execute(Command::TrimClip {
+        .execute(Command::from(hex_project::ClipCommand::TrimClip {
             clip: f.original,
             start: 0,
             duration: 300,
             source_offset: 0,
             source_length: 300,
-        })
+        }))
         .unwrap();
     let Created::Clip(middle) = f.editor.execute(midi(f.track, 400, 100)).unwrap() else {
         panic!("midi")
@@ -686,11 +698,11 @@ fn replacement_spanning_disjoint_hybrid_victims_preserves_both_outer_sources_and
         panic!("audio")
     };
     f.editor
-        .execute(Command::SetClipFades {
+        .execute(Command::from(hex_project::ClipCommand::SetClipFades {
             clip: right,
             fade_in: 100,
             fade_out: 100,
-        })
+        }))
         .unwrap();
     let other = second_track(&mut f.editor);
     f.editor.execute(audio(other, f.asset, 200, 500)).unwrap();

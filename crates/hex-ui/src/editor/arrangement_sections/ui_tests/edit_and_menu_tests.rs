@@ -25,15 +25,15 @@ fn applied_keyboard_section_copy_starts_before_its_terminal(cx: &mut TestAppCont
     use std::sync::atomic::Ordering::Acquire;
 
     let commands = vec![
-        Command::AddTrack {
+        Command::from(hex_project::TrackCommand::AddTrack {
             name: "track".into(),
-        },
-        Command::AddArrangementSection {
+        }),
+        Command::from(hex_project::SectionCommand::AddArrangementSection {
             name: "section".into(),
             color: ElementColor::Blue,
             start: BeatTime::from_quarters(8).unwrap(),
             end: BeatTime::from_quarters(12).unwrap(),
-        },
+        }),
     ];
     let mut fixture = super::super::super::worker_ui_fixture::open_with_section_support(
         cx, commands, false, true,
@@ -47,7 +47,9 @@ fn applied_keyboard_section_copy_starts_before_its_terminal(cx: &mut TestAppCont
         view.interaction.play_start_at_beginning = false;
         let expected = view.playback_start_frame();
         let revision = view.state.as_ref().unwrap().revision;
-        view.section_metadata(Command::DuplicateArrangementSection(section));
+        view.section_metadata(Command::from(
+            hex_project::SectionCommand::DuplicateArrangementSection(section),
+        ));
         view.toggle_play();
         assert!(
             view.test_probes.last_transport_command.is_none(),
@@ -315,10 +317,12 @@ fn section_keys_during_a_pending_edit_queue_one_follow_up_or_refuse_visibly(
     visual.simulate_mouse_up(b, MouseButton::Left, shift);
     visual.run_until_parked();
     editor.update(cx, |v, _| {
-        v.section_metadata(Command::SetArrangementSectionColor {
-            section: ids[1],
-            color: ElementColor::Green,
-        });
+        v.section_metadata(Command::from(
+            hex_project::SectionCommand::SetArrangementSectionColor {
+                section: ids[1],
+                color: ElementColor::Green,
+            },
+        ));
         assert!(v.sections.pending.is_some());
     });
     visual.simulate_keystrokes("g");
@@ -333,10 +337,12 @@ fn section_keys_during_a_pending_edit_queue_one_follow_up_or_refuse_visibly(
 
     // Pointer and split input cannot wait for the edit; they refuse visibly.
     editor.update(cx, |v, _| {
-        v.section_metadata(Command::SetArrangementSectionColor {
-            section: ids[0],
-            color: ElementColor::Blue,
-        });
+        v.section_metadata(Command::from(
+            hex_project::SectionCommand::SetArrangementSectionColor {
+                section: ids[0],
+                color: ElementColor::Blue,
+            },
+        ));
         assert!(v.sections.pending.is_some());
     });
     visual.simulate_mouse_down(a, MouseButton::Left, Modifiers::default());

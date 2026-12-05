@@ -34,19 +34,19 @@ fn context(clip: ClipId, length: u64, grid: MidiGrid, locked: bool) -> StrokeCon
 fn fixture(length: u64) -> (Editor, ClipId) {
     let mut editor = Editor::new(Project::new(48_000).unwrap(), 8).unwrap();
     let Created::Track(track) = editor
-        .execute(Command::AddMidiTrack {
+        .execute(Command::from(hex_project::MidiCommand::AddMidiTrack {
             name: "stroke".into(),
-        })
+        }))
         .unwrap()
     else {
         panic!("track expected")
     };
     let Created::Clip(clip) = editor
-        .execute(Command::PlaceMidiClip {
+        .execute(Command::from(hex_project::MidiCommand::PlaceMidiClip {
             track,
             start: BeatTime::ZERO,
             length: BeatTime::from_raw(length),
-        })
+        }))
         .unwrap()
     else {
         panic!("clip expected")
@@ -91,11 +91,14 @@ fn stroke(
 }
 
 fn command_parts(command: Command) -> (ClipId, Vec<NoteId>, Vec<MidiNoteInsert>) {
-    let Command::EditMidiNotes {
+    let Command::Midi(midi_cmd) = command else {
+        panic!("mixed edit expected")
+    };
+    let hex_project::MidiCommand::EditMidiNotes {
         clip,
         remove,
         insert,
-    } = command
+    } = *midi_cmd
     else {
         panic!("mixed edit expected")
     };
@@ -317,14 +320,14 @@ fn clicked_short_off_grid_note_uses_scene_hit_but_empty_down_inserts() {
     let note_start = BeatTime::ONE.raw() / 5;
     let note_duration = BeatTime::ONE.raw() / 100;
     let Created::Note(note_id) = editor
-        .execute(Command::AddMidiNote {
+        .execute(Command::from(hex_project::MidiCommand::AddMidiNote {
             clip,
             start: BeatTime::from_raw(note_start),
             duration: BeatTime::from_raw(note_duration),
             pitch: 60,
             channel: 3,
             velocity: 77,
-        })
+        }))
         .unwrap()
     else {
         panic!("note expected")
@@ -372,14 +375,14 @@ fn fixed_grid_anchor_clamps_to_last_grid_line_inside_clip() {
 fn erasing_multiple_cells_of_one_note_has_unique_valid_preview_and_command() {
     let (mut editor, clip) = fixture(beat(4));
     let Created::Note(note) = editor
-        .execute(Command::AddMidiNote {
+        .execute(Command::from(hex_project::MidiCommand::AddMidiNote {
             clip,
             start: BeatTime::ZERO,
             duration: BeatTime::from_quarters(2).unwrap(),
             pitch: 60,
             channel: 2,
             velocity: 93,
-        })
+        }))
         .unwrap()
     else {
         panic!("note expected");
@@ -522,14 +525,14 @@ fn locked_backtracking_retracts_and_direction_reversal_rebuilds_path() {
 fn melodic_vertical_traversal_revisit_and_expression_preservation_are_deterministic() {
     let (mut editor, clip) = fixture(beat(4));
     let Created::Note(existing) = editor
-        .execute(Command::AddMidiNote {
+        .execute(Command::from(hex_project::MidiCommand::AddMidiNote {
             clip,
             start: BeatTime::ZERO,
             duration: BeatTime::from_ratio(1, 2).unwrap(),
             pitch: 60,
             channel: 9,
             velocity: 23,
-        })
+        }))
         .unwrap()
     else {
         panic!("note expected")
@@ -579,11 +582,11 @@ fn melodic_vertical_traversal_revisit_and_expression_preservation_are_determinis
 
     let before = editor.project().clone();
     editor
-        .execute(Command::EditMidiNotes {
+        .execute(Command::from(hex_project::MidiCommand::EditMidiNotes {
             clip,
             remove,
             insert,
-        })
+        }))
         .unwrap();
     let after = editor.project().clone();
     assert!(editor.project().midi_note(existing).is_none());
@@ -597,27 +600,27 @@ fn melodic_vertical_traversal_revisit_and_expression_preservation_are_determinis
 fn baseline_cell_overlap_chooses_lowest_id_and_free_gate_clamps_at_clip_end() {
     let (mut editor, clip) = fixture(beat(2));
     let Created::Note(first) = editor
-        .execute(Command::AddMidiNote {
+        .execute(Command::from(hex_project::MidiCommand::AddMidiNote {
             clip,
             start: BeatTime::ZERO,
             duration: BeatTime::from_ratio(3, 8).unwrap(),
             pitch: 60,
             channel: 1,
             velocity: 12,
-        })
+        }))
         .unwrap()
     else {
         panic!("note expected")
     };
     let Created::Note(second) = editor
-        .execute(Command::AddMidiNote {
+        .execute(Command::from(hex_project::MidiCommand::AddMidiNote {
             clip,
             start: BeatTime::from_ratio(3, 8).unwrap(),
             duration: BeatTime::from_ratio(1, 8).unwrap(),
             pitch: 60,
             channel: 2,
             velocity: 99,
-        })
+        }))
         .unwrap()
     else {
         panic!("note expected")
@@ -652,11 +655,11 @@ fn baseline_cell_overlap_chooses_lowest_id_and_free_gate_clamps_at_clip_end() {
     assert_eq!(remove, [first]);
     assert!(insert.is_empty());
     editor
-        .execute(Command::EditMidiNotes {
+        .execute(Command::from(hex_project::MidiCommand::EditMidiNotes {
             clip,
             remove,
             insert,
-        })
+        }))
         .unwrap();
     assert!(editor.project().midi_note(first).is_none());
     let retained = editor.project().midi_note(second).unwrap();
@@ -693,14 +696,14 @@ fn baseline_cell_overlap_chooses_lowest_id_and_free_gate_clamps_at_clip_end() {
 fn stale_pending_invalid_and_over_cap_strokes_cannot_emit_partial_commands() {
     let (mut editor, clip) = fixture(beat(8));
     let Created::Note(baseline_id) = editor
-        .execute(Command::AddMidiNote {
+        .execute(Command::from(hex_project::MidiCommand::AddMidiNote {
             clip,
             start: BeatTime::ZERO,
             duration: BeatTime::from_raw(1),
             pitch: 60,
             channel: 0,
             velocity: 100,
-        })
+        }))
         .unwrap()
     else {
         panic!("note expected")
@@ -949,11 +952,11 @@ fn blank_view_authoring_is_bounded_and_rejects_overflow_or_malformed_geometry() 
 fn every_editing_context_change_cancels_the_stroke() {
     let (mut editor, clip) = fixture(beat(8));
     let Created::Clip(other_clip) = editor
-        .execute(Command::PlaceMidiClip {
+        .execute(Command::from(hex_project::MidiCommand::PlaceMidiClip {
             track: editor.project().tracks()[0].id(),
             start: BeatTime::from_quarters(8).unwrap(),
             length: BeatTime::from_quarters(8).unwrap(),
-        })
+        }))
         .unwrap()
     else {
         panic!("clip expected")

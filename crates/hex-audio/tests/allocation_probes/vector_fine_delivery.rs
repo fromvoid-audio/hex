@@ -35,12 +35,14 @@ fn check_delivery(global_active: bool) -> Result<(), Box<dyn Error>> {
         ParameterId::from_static(608),
         ParameterValue::Choice(u32::from(global_active)),
     )?;
-    let Created::Track(track) = editor.execute(Command::InsertTrackWithDevice {
-        name: "fine Hz delivery".into(),
-        before_track: None,
-        slot: hex_project::TrackDeviceSlot::Instrument,
-        state,
-    })?
+    let Created::Track(track) = editor.execute(Command::from(
+        hex_project::TrackCommand::InsertTrackWithDevice {
+            name: "fine Hz delivery".into(),
+            before_track: None,
+            slot: hex_project::TrackDeviceSlot::Instrument,
+            state,
+        },
+    ))?
     else {
         return Err("track missing".into());
     };
@@ -50,23 +52,24 @@ fn check_delivery(global_active: bool) -> Result<(), Box<dyn Error>> {
         .and_then(|t| t.instrument())
         .ok_or("instrument missing")?
         .id();
-    let Created::Clip(clip) = editor.execute(Command::PlaceMidiClip {
-        track,
-        start: BeatTime::ZERO,
-        length: BeatTime::from_quarters(8)?,
-    })?
+    let Created::Clip(clip) =
+        editor.execute(Command::from(hex_project::MidiCommand::PlaceMidiClip {
+            track,
+            start: BeatTime::ZERO,
+            length: BeatTime::from_quarters(8)?,
+        }))?
     else {
         return Err("clip missing".into());
     };
     for start in [0, 3] {
-        editor.execute(Command::AddMidiNote {
+        editor.execute(Command::from(hex_project::MidiCommand::AddMidiNote {
             clip,
             start: BeatTime::from_quarters(start)?,
             duration: BeatTime::from_quarters(2)?,
             pitch: 69,
             channel: 0,
             velocity: 127,
-        })?;
+        }))?;
     }
     let table = Arc::new(SineTable::new());
     let mut graph = Arc::new(PreparedRevision::prepare(
@@ -114,7 +117,9 @@ fn check_delivery(global_active: bool) -> Result<(), Box<dyn Error>> {
                         ParameterId::from_static(609),
                         ParameterValue::Float(offset),
                     )?;
-                    editor.execute(Command::ReplaceDeviceState { device, state })?;
+                    editor.execute(Command::from(
+                        hex_project::DeviceCommand::ReplaceDeviceState { device, state },
+                    ))?;
                 }
             }
             assert_eq!(

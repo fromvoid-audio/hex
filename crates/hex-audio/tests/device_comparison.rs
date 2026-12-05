@@ -92,58 +92,64 @@ fn return_effect_comparison_keeps_held_pcm_transport_and_callback_allocation_zer
 
 fn callback_comparison(on_return: bool) -> Result<(), Box<dyn Error>> {
     let mut editor = Editor::new(Project::new(48_000)?, 32)?;
-    let Created::Track(track) = editor.execute(Command::InsertTrackWithDevice {
-        name: "held comparison".into(),
-        before_track: None,
-        slot: hex_project::TrackDeviceSlot::Instrument,
-        state: hex_project::default_instrument_state()?,
-    })?
+    let Created::Track(track) = editor.execute(Command::from(
+        hex_project::TrackCommand::InsertTrackWithDevice {
+            name: "held comparison".into(),
+            before_track: None,
+            slot: hex_project::TrackDeviceSlot::Instrument,
+            state: hex_project::default_instrument_state()?,
+        },
+    ))?
     else {
         return Err("track fixture".into());
     };
-    let Created::Clip(clip) = editor.execute(Command::PlaceMidiClip {
-        track,
-        start: BeatTime::ZERO,
-        length: BeatTime::from_quarters(16)?,
-    })?
+    let Created::Clip(clip) =
+        editor.execute(Command::from(hex_project::MidiCommand::PlaceMidiClip {
+            track,
+            start: BeatTime::ZERO,
+            length: BeatTime::from_quarters(16)?,
+        }))?
     else {
         return Err("clip fixture".into());
     };
-    editor.execute(Command::AddMidiNote {
+    editor.execute(Command::from(hex_project::MidiCommand::AddMidiNote {
         clip,
         start: BeatTime::ZERO,
         duration: BeatTime::from_quarters(16)?,
         pitch: 60,
         channel: 0,
         velocity: 100,
-    })?;
+    }))?;
     let a = hex_engine::default_native_device_state_for_class(
         NativeDeviceClass::Effect,
         DeviceTypeId::from_static("hex.utility"),
     )?;
     let inserted = if on_return {
-        let Created::ReturnTrack(bus) = editor.execute(Command::AddReturnTrack {
-            name: "comparison return".into(),
-        })?
+        let Created::ReturnTrack(bus) =
+            editor.execute(Command::from(hex_project::TrackCommand::AddReturnTrack {
+                name: "comparison return".into(),
+            }))?
         else {
             return Err("return fixture".into());
         };
-        editor.execute(Command::SetReturnSend {
+        editor.execute(Command::from(hex_project::TrackCommand::SetReturnSend {
             track,
             return_track: bus,
             gain: 1.0,
-        })?;
-        editor.execute(Command::InsertReturnDevice {
-            return_track: bus,
-            before: None,
-            state: a.clone(),
-        })?
+        }))?;
+        editor.execute(Command::from(
+            hex_project::DeviceCommand::InsertReturnDevice {
+                return_track: bus,
+                before: None,
+                state: a.clone(),
+            },
+        ))?
     } else {
-        editor.execute(Command::InsertDevice {
+        editor.execute(Command::from(hex_project::DeviceCommand::InsertDevice {
             track,
             before: None,
             state: a.clone(),
-        })?
+        }))?
     };
     let Created::Device(device) = inserted else {
         return Err("effect fixture".into());
@@ -154,17 +160,19 @@ fn callback_comparison(on_return: bool) -> Result<(), Box<dyn Error>> {
         ParameterId::from_static(1),
         ParameterValue::Float(0.25),
     )?;
-    editor.execute(Command::CompareDevice {
+    editor.execute(Command::from(hex_project::DeviceCommand::CompareDevice {
         device,
         expected: hex_project::DeviceVariant::A,
         action: Action::Switch,
-    })?;
-    editor.execute(Command::ReplaceDeviceState { device, state: b })?;
-    editor.execute(Command::CompareDevice {
+    }))?;
+    editor.execute(Command::from(
+        hex_project::DeviceCommand::ReplaceDeviceState { device, state: b },
+    ))?;
+    editor.execute(Command::from(hex_project::DeviceCommand::CompareDevice {
         device,
         expected: hex_project::DeviceVariant::B,
         action: Action::Switch,
-    })?;
+    }))?;
     let table = Arc::new(SineTable::new());
     let revision = prepare(&editor, &table)?;
     // This oracle is never replaced and never runs the inheritance algorithm.
@@ -218,13 +226,13 @@ fn callback_comparison(on_return: bool) -> Result<(), Box<dyn Error>> {
             .device(device)
             .ok_or("missing comparison device")?;
         let command = if let Some(action) = action {
-            Command::CompareDevice {
+            Command::from(hex_project::DeviceCommand::CompareDevice {
                 device,
                 expected: device_state.active_variant(),
                 action,
-            }
+            })
         } else {
-            Command::ReplaceDeviceState {
+            Command::from(hex_project::DeviceCommand::ReplaceDeviceState {
                 device,
                 state: hex_engine::patch_native_device_parameter_for_class(
                     NativeDeviceClass::Effect,
@@ -232,7 +240,7 @@ fn callback_comparison(on_return: bool) -> Result<(), Box<dyn Error>> {
                     ParameterId::from_static(1),
                     ParameterValue::Float(gain),
                 )?,
-            }
+            })
         };
         editor.execute(command)?;
         let revision = prepare(&editor, &table)?;

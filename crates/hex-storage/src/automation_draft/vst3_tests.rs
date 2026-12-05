@@ -16,10 +16,12 @@ pub(super) fn vst3_fixture() -> (Project, DraftTarget, DraftProvenance) {
     .unwrap();
     let mut editor = Editor::new(Project::new(48_000).unwrap(), 4).unwrap();
     let Created::Device(device) = editor
-        .execute(Command::InsertMainDevice {
-            before: None,
-            state,
-        })
+        .execute(Command::from(
+            hex_project::DeviceCommand::InsertMainDevice {
+                before: None,
+                state,
+            },
+        ))
         .unwrap()
     else {
         panic!("device")
@@ -140,10 +142,12 @@ fn vst3_requires_known_clock_valid_source_and_raw_identity_before_publication() 
     assert!(!path.exists());
     let mut editor = Editor::new(source, 4).unwrap();
     editor
-        .execute(Command::ReplaceDeviceState {
-            device,
-            state: hex_project::default_instrument_state().unwrap(),
-        })
+        .execute(Command::from(
+            hex_project::DeviceCommand::ReplaceDeviceState {
+                device,
+                state: hex_project::default_instrument_state().unwrap(),
+            },
+        ))
         .unwrap();
     assert!(target.vst3_class_in_source(editor.project()).is_err());
     assert!(

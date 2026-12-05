@@ -4,9 +4,9 @@ use hex_project::{Command, Created, Editor, Project};
 fn owner() -> OutputCaptureId {
     let mut editor = Editor::new(Project::new(48_000).unwrap(), 4).unwrap();
     let Created::Track(id) = editor
-        .execute(Command::AddTrack {
+        .execute(Command::from(hex_project::TrackCommand::AddTrack {
             name: "track".into(),
-        })
+        }))
         .unwrap()
     else {
         panic!("track");
@@ -176,9 +176,9 @@ fn view_actions_fit_independent_indicators_in_arrangement_and_console_headers(
     use std::sync::Arc;
     let mut model = Editor::new(Project::new(48_000).unwrap(), 4).unwrap();
     let Created::Track(track) = model
-        .execute(Command::AddTrack {
+        .execute(Command::from(hex_project::TrackCommand::AddTrack {
             name: "track".into(),
-        })
+        }))
         .unwrap()
     else {
         panic!("track");

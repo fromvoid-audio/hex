@@ -46,67 +46,71 @@ impl Target {
 
     pub(in crate::service) fn command(&self) -> Command {
         match self {
-            Self::Stretch(target) => Command::StretchAudioClipEdge {
-                clip: target.clip,
-                edge: target.edge,
-                frame: target.frame,
-            },
+            Self::Stretch(target) => {
+                Command::from(hex_project::ClipCommand::StretchAudioClipEdge {
+                    clip: target.clip,
+                    edge: target.edge,
+                    frame: target.frame,
+                })
+            }
             Self::PlayStart(target) => target.edit.command(),
             Self::Gain(target) => target.edit.command(),
             Self::Move(target) => match &target.destination {
                 ArrangementMoveDestination::Existing(track) => {
                     match (target.clips.len(), target.mode, target.position) {
                         (_, ArrangementMoveMode::AliasCopy, position) => {
-                            Command::DuplicateAliasClipsAt {
+                            Command::from(hex_project::ClipCommand::DuplicateAliasClipsAt {
                                 clips: target.clips.to_vec(),
                                 anchor: target.anchor,
                                 track: *track,
                                 position,
-                            }
+                            })
                         }
                         (
                             1,
                             ArrangementMoveMode::Move,
                             hex_project::ClipGroupPosition::Audio(start),
-                        ) => Command::MoveClipWithOverwrite {
+                        ) => Command::from(hex_project::ClipCommand::MoveClipWithOverwrite {
                             clip: target.anchor,
                             track: *track,
                             start,
-                        },
+                        }),
                         (
                             1,
                             ArrangementMoveMode::Move,
                             hex_project::ClipGroupPosition::Midi(start),
-                        ) => Command::MoveMidiClipWithOverwrite {
+                        ) => Command::from(hex_project::MidiCommand::MoveMidiClipWithOverwrite {
                             clip: target.anchor,
                             track: *track,
                             start,
-                        },
+                        }),
                         (
                             1,
                             ArrangementMoveMode::Copy,
                             hex_project::ClipGroupPosition::Audio(start),
-                        ) => Command::CopyClipTo {
+                        ) => Command::from(hex_project::ClipCommand::CopyClipTo {
                             clip: target.anchor,
                             track: *track,
                             start,
-                        },
+                        }),
                         (
                             1,
                             ArrangementMoveMode::Copy,
                             hex_project::ClipGroupPosition::Midi(start),
-                        ) => Command::CopyMidiClipTo {
+                        ) => Command::from(hex_project::MidiCommand::CopyMidiClipTo {
                             clip: target.anchor,
                             track: *track,
                             start,
-                        },
-                        (_, mode, position) => Command::MoveClipsWithOverwrite {
-                            clips: target.clips.to_vec(),
-                            anchor: target.anchor,
-                            track: *track,
-                            position,
-                            copy: mode == ArrangementMoveMode::Copy,
-                        },
+                        }),
+                        (_, mode, position) => {
+                            Command::from(hex_project::ClipCommand::MoveClipsWithOverwrite {
+                                clips: target.clips.to_vec(),
+                                anchor: target.anchor,
+                                track: *track,
+                                position,
+                                copy: mode == ArrangementMoveMode::Copy,
+                            })
+                        }
                     }
                 }
                 ArrangementMoveDestination::NewTrack(destination) => {
@@ -116,54 +120,54 @@ impl Target {
                     let clip = target.anchor;
                     match (target.mode, target.position) {
                         (ArrangementMoveMode::AliasCopy, position) => {
-                            Command::DuplicateAliasClipToNewTrack {
+                            Command::from(hex_project::ClipCommand::DuplicateAliasClipToNewTrack {
                                 clip,
                                 name,
                                 before_track,
                                 position,
                                 initial_gain,
-                            }
+                            })
                         }
                         (
                             ArrangementMoveMode::Move,
                             hex_project::ClipGroupPosition::Audio(start),
-                        ) => Command::MoveClipToNewTrack {
+                        ) => Command::from(hex_project::ClipCommand::MoveClipToNewTrack {
                             clip,
                             name,
                             before_track,
                             start,
                             initial_gain,
-                        },
+                        }),
                         (
                             ArrangementMoveMode::Move,
                             hex_project::ClipGroupPosition::Midi(start),
-                        ) => Command::MoveMidiClipToNewTrack {
+                        ) => Command::from(hex_project::MidiCommand::MoveMidiClipToNewTrack {
                             clip,
                             name,
                             before_track,
                             start,
                             initial_gain,
-                        },
+                        }),
                         (
                             ArrangementMoveMode::Copy,
                             hex_project::ClipGroupPosition::Audio(start),
-                        ) => Command::CopyClipToNewTrack {
+                        ) => Command::from(hex_project::ClipCommand::CopyClipToNewTrack {
                             clip,
                             name,
                             before_track,
                             start,
                             initial_gain,
-                        },
+                        }),
                         (
                             ArrangementMoveMode::Copy,
                             hex_project::ClipGroupPosition::Midi(start),
-                        ) => Command::CopyMidiClipToNewTrack {
+                        ) => Command::from(hex_project::MidiCommand::CopyMidiClipToNewTrack {
                             clip,
                             name,
                             before_track,
                             start,
                             initial_gain,
-                        },
+                        }),
                     }
                 }
             },
@@ -195,34 +199,49 @@ impl Target {
             },
         ) = (self, request)
         {
-            let new_track_command = matches!(
-                command,
-                Command::MoveClipToNewTrack { .. }
-                    | Command::MoveMidiClipToNewTrack { .. }
-                    | Command::CopyClipToNewTrack { .. }
-                    | Command::CopyMidiClipToNewTrack { .. }
-                    | Command::DuplicateAliasClipToNewTrack { .. }
-            );
+            use hex_project::{ClipCommand, MidiCommand};
+            let new_track_command = match command {
+                Command::Clip(cmd) => matches!(
+                    cmd.as_ref(),
+                    ClipCommand::MoveClipToNewTrack { .. }
+                        | ClipCommand::CopyClipToNewTrack { .. }
+                        | ClipCommand::DuplicateAliasClipToNewTrack { .. }
+                ),
+                Command::Midi(cmd) => matches!(
+                    cmd.as_ref(),
+                    MidiCommand::MoveMidiClipToNewTrack { .. }
+                        | MidiCommand::CopyMidiClipToNewTrack { .. }
+                ),
+                _ => false,
+            };
             return *project_generation == target.context.project_generation
                 && *revision == target.context.editor_revision
                 && new_track_command
                     == matches!(target.destination, ArrangementMoveDestination::NewTrack(_))
                 && match command {
-                    Command::MoveClipsWithOverwrite { clips, anchor, .. }
-                    | Command::DuplicateAliasClipsAt { clips, anchor, .. } => {
-                        *anchor == target.anchor && clips.as_slice() == target.clips.as_ref()
-                    }
-                    Command::MoveClipWithOverwrite { clip, .. }
-                    | Command::MoveMidiClipWithOverwrite { clip, .. }
-                    | Command::CopyClipTo { clip, .. }
-                    | Command::CopyMidiClipTo { clip, .. }
-                    | Command::MoveClipToNewTrack { clip, .. }
-                    | Command::MoveMidiClipToNewTrack { clip, .. }
-                    | Command::CopyClipToNewTrack { clip, .. }
-                    | Command::CopyMidiClipToNewTrack { clip, .. }
-                    | Command::DuplicateAliasClipToNewTrack { clip, .. } => {
-                        target.clips.len() == 1 && *clip == target.anchor
-                    }
+                    Command::Clip(cmd) => match cmd.as_ref() {
+                        ClipCommand::MoveClipsWithOverwrite { clips, anchor, .. }
+                        | ClipCommand::DuplicateAliasClipsAt { clips, anchor, .. } => {
+                            *anchor == target.anchor && clips.as_slice() == target.clips.as_ref()
+                        }
+                        ClipCommand::MoveClipWithOverwrite { clip, .. }
+                        | ClipCommand::CopyClipTo { clip, .. }
+                        | ClipCommand::MoveClipToNewTrack { clip, .. }
+                        | ClipCommand::CopyClipToNewTrack { clip, .. }
+                        | ClipCommand::DuplicateAliasClipToNewTrack { clip, .. } => {
+                            target.clips.len() == 1 && *clip == target.anchor
+                        }
+                        _ => false,
+                    },
+                    Command::Midi(cmd) => match cmd.as_ref() {
+                        MidiCommand::MoveMidiClipWithOverwrite { clip, .. }
+                        | MidiCommand::CopyMidiClipTo { clip, .. }
+                        | MidiCommand::MoveMidiClipToNewTrack { clip, .. }
+                        | MidiCommand::CopyMidiClipToNewTrack { clip, .. } => {
+                            target.clips.len() == 1 && *clip == target.anchor
+                        }
+                        _ => false,
+                    },
                     _ => false,
                 };
         }
@@ -231,8 +250,11 @@ impl Target {
         };
         match self {
             Self::Stretch(_) => matches!(
-                command,
-                Command::StretchAudioClipEdge { .. } | Command::TrimClipEdge { .. }
+                command.as_clip(),
+                Some(
+                    hex_project::ClipCommand::StretchAudioClipEdge { .. }
+                        | hex_project::ClipCommand::TrimClipEdge { .. }
+                )
             ),
             Self::PlayStart(target) => PlayStartEdit::from_command(command)
                 .is_some_and(|edit| edit.clip() == target.edit.clip()),

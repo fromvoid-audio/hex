@@ -5,20 +5,21 @@ use super::*;
 fn absolute_cursor_before_and_after_loop_is_callback_allocation_free() -> Result<(), Box<dyn Error>>
 {
     let mut editor = Editor::new(Project::new(RATE)?, 8)?;
-    let Created::Imported { asset, .. } = editor.execute(Command::ImportAudioTrack {
-        name: "cursor".into(),
-        path: "cursor.wav".into(),
-        sample_rate: RATE,
-        frames: 16,
-    })?
+    let Created::Imported { asset, .. } =
+        editor.execute(Command::from(hex_project::ClipCommand::ImportAudioTrack {
+            name: "cursor".into(),
+            path: "cursor.wav".into(),
+            sample_rate: RATE,
+            frames: 16,
+        }))?
     else {
         return Err("expected audio import".into());
     };
-    editor.execute(Command::SetLoopRegion {
+    editor.execute(Command::from(hex_project::TrackCommand::SetLoopRegion {
         start: 4,
         end: 8,
         enabled: true,
-    })?;
+    }))?;
     let graph = Arc::new(PreparedRevision::prepare(
         editor.project(),
         &BTreeMap::from([(
@@ -139,22 +140,23 @@ fn event_fade_pcm_publication_seek_stop_and_shutdown_allocate_and_free_nothing_i
 -> Result<(), Box<dyn Error>> {
     use hex_project::{AudioEventEdit, AudioEventFade, ClipFade};
     let mut editor = Editor::new(Project::new(RATE)?, 8)?;
-    let Created::Imported { asset, clip, .. } = editor.execute(Command::ImportAudioTrack {
-        name: "event fade".into(),
-        path: "original.wav".into(),
-        sample_rate: RATE,
-        frames: 16,
-    })?
+    let Created::Imported { asset, clip, .. } =
+        editor.execute(Command::from(hex_project::ClipCommand::ImportAudioTrack {
+            name: "event fade".into(),
+            path: "original.wav".into(),
+            sample_rate: RATE,
+            frames: 16,
+        }))?
     else {
         return Err("expected audio import".into());
     };
-    editor.execute(Command::EditAudioEvents {
+    editor.execute(Command::from(hex_project::ClipCommand::EditAudioEvents {
         clip,
         operation: AudioEventEdit::SetFade {
             event: 1,
             fade: Some(AudioEventFade::new(0, ClipFade::new(16, 0, 4, 4)?)?),
         },
-    })?;
+    }))?;
     let graph = Arc::new(PreparedRevision::prepare(
         editor.project(),
         &BTreeMap::from([(asset, Audio::new(RATE, vec![[1.0; 2]; 16])?)]),
@@ -228,46 +230,51 @@ fn selection_crossfade_publication_seek_stop_and_retirement_are_callback_allocat
         track,
         asset,
         clip: left,
-    } = editor.execute(Command::ImportAudioTrack {
+    } = editor.execute(Command::from(hex_project::ClipCommand::ImportAudioTrack {
         name: "crossfade".into(),
         path: "original-crossfade.wav".into(),
         sample_rate: RATE,
         frames: 16,
-    })?
+    }))?
     else {
         return Err("expected audio import".into());
     };
-    editor.execute(Command::SetClipLooping {
+    editor.execute(Command::from(hex_project::ClipCommand::SetClipLooping {
         clip: left,
         looping: true,
-    })?;
-    editor.execute(Command::TrimClipEdge {
+    }))?;
+    editor.execute(Command::from(hex_project::ClipCommand::TrimClipEdge {
         clip: left,
         edge: hex_project::TrimEdge::Right,
         frame: 8,
-    })?;
-    let Created::Clip(right) = editor.execute(Command::CopyClipTo {
-        clip: left,
-        track,
-        start: 8,
-    })?
+    }))?;
+    let Created::Clip(right) =
+        editor.execute(Command::from(hex_project::ClipCommand::CopyClipTo {
+            clip: left,
+            track,
+            start: 8,
+        }))?
     else {
         return Err("expected audio copy".into());
     };
-    editor.execute(Command::SetClipSourcePhase {
-        clip: right,
-        phase: 5,
-    })?;
+    editor.execute(Command::from(
+        hex_project::ClipCommand::SetClipSourcePhase {
+            clip: right,
+            phase: 5,
+        },
+    ))?;
     for clip in [left, right] {
-        editor.execute(Command::SetClipFades {
+        editor.execute(Command::from(hex_project::ClipCommand::SetClipFades {
             clip,
             fade_in: 0,
             fade_out: 0,
-        })?;
+        }))?;
     }
-    editor.execute(Command::CreateArrangementFades {
-        range: hex_project::TimeRange::new(vec![track], 6, 10)?,
-    })?;
+    editor.execute(Command::from(
+        hex_project::ClipCommand::CreateArrangementFades {
+            range: hex_project::TimeRange::new(vec![track], 6, 10)?,
+        },
+    ))?;
     let graph = Arc::new(PreparedRevision::prepare(
         editor.project(),
         &BTreeMap::from([(
@@ -325,42 +332,51 @@ fn silent_left_prefix_publication_keeps_pcm_and_allocates_or_frees_nothing()
     ] {
         let mut editor = Editor::new(Project::new(RATE)?, 16)?;
         let Created::Imported { track, asset, clip } =
-            editor.execute(Command::ImportAudioTrack {
+            editor.execute(Command::from(hex_project::ClipCommand::ImportAudioTrack {
                 name: "prefix".into(),
                 path: "prefix.wav".into(),
                 sample_rate: RATE,
                 frames: 64,
-            })?
+            }))?
         else {
             return Err("expected import".into());
         };
-        editor.execute(Command::MoveClip {
+        editor.execute(Command::from(hex_project::ClipCommand::MoveClip {
             clip,
             track,
             start: 32,
-        })?;
-        editor.execute(Command::SetClipFadeEnvelope {
-            clip,
-            fade: hex_project::ClipFade::new(64, 0, 4, 4)?,
-        })?;
+        }))?;
+        editor.execute(Command::from(
+            hex_project::ClipCommand::SetClipFadeEnvelope {
+                clip,
+                fade: hex_project::ClipFade::new(64, 0, 4, 4)?,
+            },
+        ))?;
         if cents != 0 {
-            editor.execute(Command::SetAudioClipPitch { clip, cents })?;
+            editor.execute(Command::from(hex_project::ClipCommand::SetAudioClipPitch {
+                clip,
+                cents,
+            }))?;
         }
         if musical {
-            editor.execute(Command::SetAudioClipMusical {
-                clip,
-                enabled: true,
-            })?;
+            editor.execute(Command::from(
+                hex_project::ClipCommand::SetAudioClipMusical {
+                    clip,
+                    enabled: true,
+                },
+            ))?;
         }
         if once {
-            editor.execute(Command::ResizeAudioClipView {
-                clip,
-                operation: hex_project::AudioViewResizeOperation::CycleRange {
-                    start: 0,
-                    end: 48,
-                    looping: false,
+            editor.execute(Command::from(
+                hex_project::ClipCommand::ResizeAudioClipView {
+                    clip,
+                    operation: hex_project::AudioViewResizeOperation::CycleRange {
+                        start: 0,
+                        end: 48,
+                        looping: false,
+                    },
                 },
-            })?;
+            ))?;
         }
         let media = BTreeMap::from([(asset, Audio::new(RATE, vec![[0.5; 2]; 64])?)]);
         let sine = Arc::new(SineTable::new());
@@ -374,11 +390,11 @@ fn silent_left_prefix_publication_keeps_pcm_and_allocates_or_frees_nothing()
         reference.apply(PlaybackCommand::PlayFrom(16));
         let mut graphs = vec![Arc::clone(&original)];
         for frame in [16, 8] {
-            editor.execute(Command::TrimClipEdge {
+            editor.execute(Command::from(hex_project::ClipCommand::TrimClipEdge {
                 clip,
                 edge: hex_project::TrimEdge::Left,
                 frame,
-            })?;
+            }))?;
             graphs.push(Arc::new(PreparedRevision::prepare(
                 editor.project(),
                 &media,
@@ -443,22 +459,24 @@ fn group_output_mute_publication_preserves_clock_and_allocates_nothing_in_callba
     let mut media = BTreeMap::new();
     let mut tracks = Vec::new();
     for (name, frame) in [("group", [0.25, 0.125]), ("unrelated", [0.125, 0.0625])] {
-        let Created::Imported { asset, track, .. } = editor.execute(Command::ImportAudioTrack {
-            name: name.into(),
-            path: format!("{name}.wav").into(),
-            sample_rate: RATE,
-            frames: FRAMES as u64,
-        })?
+        let Created::Imported { asset, track, .. } =
+            editor.execute(Command::from(hex_project::ClipCommand::ImportAudioTrack {
+                name: name.into(),
+                path: format!("{name}.wav").into(),
+                sample_rate: RATE,
+                frames: FRAMES as u64,
+            }))?
         else {
             return Err("expected audio import".into());
         };
         media.insert(asset, Audio::new(RATE, vec![frame; FRAMES])?);
         tracks.push(track);
     }
-    let Created::Track(group) = editor.execute(Command::GroupTracks {
-        tracks: TrackSelectionIds::new(&tracks[..1])?,
-        name: "selected".into(),
-    })?
+    let Created::Track(group) =
+        editor.execute(Command::from(hex_project::TrackCommand::GroupTracks {
+            tracks: TrackSelectionIds::new(&tracks[..1])?,
+            name: "selected".into(),
+        }))?
     else {
         return Err("expected group".into());
     };

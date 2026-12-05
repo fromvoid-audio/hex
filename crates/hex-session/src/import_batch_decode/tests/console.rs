@@ -24,25 +24,29 @@ fn fixture(mode: DocumentAudioMode) -> (Session, TrackId, SceneId) {
         Session::new_with_audio_mode(48_000, 32, 8_000_000, mode, Some(reservation)).unwrap();
     let Created::Track(track) = s
         .editor
-        .execute(Command::InsertTrackWithDevice {
-            name: "target".into(),
-            before_track: None,
-            slot: hex_project::TrackDeviceSlot::Instrument,
-            state: hex_project::default_instrument_state().expect("fixture instrument state"),
-        })
+        .execute(Command::from(
+            hex_project::TrackCommand::InsertTrackWithDevice {
+                name: "target".into(),
+                before_track: None,
+                slot: hex_project::TrackDeviceSlot::Instrument,
+                state: hex_project::default_instrument_state().expect("fixture instrument state"),
+            },
+        ))
         .unwrap()
     else {
         panic!("track")
     };
     // Verified audio-only source preparation does not grant native instruments.
     s.editor
-        .execute(Command::RemoveInstrument { track })
+        .execute(Command::from(
+            hex_project::DeviceCommand::RemoveInstrument { track },
+        ))
         .unwrap();
     let Created::Scene(scene) = s
         .editor
-        .execute(Command::AddScene {
+        .execute(Command::from(hex_project::ClipCommand::AddScene {
             name: "first".into(),
-        })
+        }))
         .unwrap()
     else {
         panic!("scene")
@@ -211,10 +215,14 @@ fn console_failure_cancel_stale_generation_and_deleted_targets_preserve_project_
                 op.control().request_cancel();
             }
             if failure == 3 {
-                s.editor.execute(Command::RemoveScene(scene)).unwrap();
+                s.editor
+                    .execute(Command::from(hex_project::ClipCommand::RemoveScene(scene)))
+                    .unwrap();
             }
             if failure == 4 {
-                s.editor.execute(Command::RemoveTrack(track)).unwrap();
+                s.editor
+                    .execute(Command::from(hex_project::TrackCommand::RemoveTrack(track)))
+                    .unwrap();
             }
             let before = s.project().clone();
             let bank = s.media.len();
@@ -242,19 +250,19 @@ fn console_insert_scene_stale_anchor_refuses_and_add_scene_still_appends() {
     let (mut s, _, first) = fixture(DocumentAudioMode::Resident);
     let Created::Scene(last) = s
         .editor
-        .execute(Command::AddScene {
+        .execute(Command::from(hex_project::ClipCommand::AddScene {
             name: "last".into(),
-        })
+        }))
         .unwrap()
     else {
         panic!("scene")
     };
     let Created::Scene(middle) = s
         .editor
-        .execute(Command::InsertScene {
+        .execute(Command::from(hex_project::ClipCommand::InsertScene {
             name: "middle".into(),
             before: Some(last),
-        })
+        }))
         .unwrap()
     else {
         panic!("scene")
@@ -267,14 +275,16 @@ fn console_insert_scene_stale_anchor_refuses_and_add_scene_still_appends() {
             .collect::<Vec<_>>(),
         [first, middle, last]
     );
-    s.editor.execute(Command::RemoveScene(last)).unwrap();
+    s.editor
+        .execute(Command::from(hex_project::ClipCommand::RemoveScene(last)))
+        .unwrap();
     let before = s.project().clone();
     assert!(
         s.editor
-            .execute(Command::InsertScene {
+            .execute(Command::from(hex_project::ClipCommand::InsertScene {
                 name: "refused".into(),
                 before: Some(last)
-            })
+            }))
             .is_err()
     );
     assert_eq!(s.project(), &before);
@@ -328,10 +338,12 @@ fn new_console_columns_capture_normal_track_and_scene_targets_in_both_audio_mode
                 let path = files.wav("Column.WAV", 48_000, 256, 8192);
                 let (mut s, anchor, row) = fixture(mode);
                 s.editor
-                    .execute(Command::SetSessionStopCell {
-                        track: anchor,
-                        scene: row,
-                    })
+                    .execute(Command::from(
+                        hex_project::ClipCommand::SetSessionStopCell {
+                            track: anchor,
+                            scene: row,
+                        },
+                    ))
                     .unwrap();
                 let before = s.project().clone();
                 let target = ConsoleDestination::NewTrack {
@@ -419,8 +431,12 @@ fn empty_console_import_creates_exactly_one_track_scene_and_clip_in_one_history_
         let files = Files::new();
         let path = files.wav("First.WAV", 48_000, 128, 8192);
         let (mut s, track, row) = fixture(mode);
-        s.editor.execute(Command::RemoveTrack(track)).unwrap();
-        s.editor.execute(Command::RemoveScene(row)).unwrap();
+        s.editor
+            .execute(Command::from(hex_project::TrackCommand::RemoveTrack(track)))
+            .unwrap();
+        s.editor
+            .execute(Command::from(hex_project::ClipCommand::RemoveScene(row)))
+            .unwrap();
         let (Created::Imported { track, clip, .. }, _) = run(
             &mut s,
             path,
@@ -474,10 +490,14 @@ fn failed_new_column_decode_cancel_or_stale_context_creates_no_track_scene_asset
                 op.control().request_cancel();
             }
             if failure == 3 {
-                s.editor.execute(Command::RemoveTrack(track)).unwrap();
+                s.editor
+                    .execute(Command::from(hex_project::TrackCommand::RemoveTrack(track)))
+                    .unwrap();
             }
             if failure == 4 {
-                s.editor.execute(Command::RemoveScene(row)).unwrap();
+                s.editor
+                    .execute(Command::from(hex_project::ClipCommand::RemoveScene(row)))
+                    .unwrap();
             }
             let before = s.project().clone();
             let bank = s.media.len();
@@ -510,7 +530,11 @@ fn captured_new_track_gain_does_not_change_an_existing_console_track() {
     let files = Files::new();
     let path = files.wav("console.wav", 48_000, 128, 8192);
     let (mut s, track, scene) = fixture(DocumentAudioMode::Resident);
-    s.command(Command::Gain { track, gain: 0.8 }).unwrap();
+    s.command(Command::from(hex_project::TrackCommand::Gain {
+        track,
+        gain: 0.8,
+    }))
+    .unwrap();
     let op = AudioBatchImport::capture_with_control(
         vec![path],
         AudioBatchDestination::Console(ConsoleDestination::Cell { track, scene }),

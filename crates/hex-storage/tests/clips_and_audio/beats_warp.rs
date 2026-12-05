@@ -6,18 +6,21 @@ use hex_project::{
 fn beats_clip_state_roundtrips_and_each_warp_toggle_has_one_undo_step() {
     let mut editor = Editor::new(Project::new(48_000).unwrap(), 32).unwrap();
     let Created::Imported { clip, .. } = editor
-        .execute(Command::ImportAudioTrack {
+        .execute(Command::from(hex_project::ClipCommand::ImportAudioTrack {
             name: "drums".into(),
             path: "unchanged-source.wav".into(),
             sample_rate: 48_000,
             frames: 48_000,
-        })
+        }))
         .unwrap()
     else {
         panic!("import")
     };
     editor
-        .execute(Command::SetAudioClipPitch { clip, cents: 700 })
+        .execute(Command::from(hex_project::ClipCommand::SetAudioClipPitch {
+            clip,
+            cents: 700,
+        }))
         .unwrap();
     for (preserve, decay) in [
         (BeatsPreserve::Transients, 75),
@@ -42,10 +45,10 @@ fn beats_clip_state_roundtrips_and_each_warp_toggle_has_one_undo_step() {
             )
             .unwrap();
             editor
-                .execute(Command::SetAudioClipWarp {
+                .execute(Command::from(hex_project::ClipCommand::SetAudioClipWarp {
                     clip,
                     settings: Some(settings),
-                })
+                }))
                 .unwrap();
             let warped = editor.project().clone();
             assert_eq!(
@@ -67,10 +70,10 @@ fn beats_clip_state_roundtrips_and_each_warp_toggle_has_one_undo_step() {
             assert!(editor.redo());
             assert_eq!(*editor.project(), warped);
             editor
-                .execute(Command::SetAudioClipWarp {
+                .execute(Command::from(hex_project::ClipCommand::SetAudioClipWarp {
                     clip,
                     settings: None,
-                })
+                }))
                 .unwrap();
             let disabled = editor.project().clone();
             assert!(

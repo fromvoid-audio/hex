@@ -162,7 +162,7 @@ impl Session {
             .flat_map(|resident| [&resident.source_audio, &resident.audio])
             .collect::<Vec<_>>();
         self.editor.execute_prepared(
-            Command::ImportExistingAudio { asset, placement },
+            Command::from(hex_project::ClipCommand::ImportExistingAudio { asset, placement }),
             |candidate| {
                 prepare(Preparation {
                     project: candidate,

@@ -163,21 +163,21 @@ fn run() -> Result<(), Box<dyn Error>> {
         .collect();
     let audio = Audio::new(rate, source)?;
     let mut editor = Editor::new(Project::new(rate)?, 32)?;
-    let track = match editor.execute(Command::AddTrack {
+    let track = match editor.execute(Command::from(hex_project::TrackCommand::AddTrack {
         name: "first light".into(),
-    })? {
+    }))? {
         Created::Track(id) => id,
         _ => return Err("track creation did not return its id".into()),
     };
-    let asset = match editor.execute(Command::AddAsset {
+    let asset = match editor.execute(Command::from(hex_project::ClipCommand::AddAsset {
         path: "generated/first-light".into(),
         sample_rate: rate,
         frames: beat,
-    })? {
+    }))? {
         Created::Asset(id) => id,
         _ => return Err("asset creation did not return its id".into()),
     };
-    let clip = match editor.execute(Command::PlaceClip {
+    let clip = match editor.execute(Command::from(hex_project::ClipCommand::PlaceClip {
         track,
         asset,
         start: beat,
@@ -185,19 +185,22 @@ fn run() -> Result<(), Box<dyn Error>> {
         source_offset: 0,
         source_length: beat,
         looping: true,
-    })? {
+    }))? {
         Created::Clip(id) => id,
         _ => return Err("clip creation did not return its id".into()),
     };
     if args[0] == "edit-demo" {
-        editor.execute(Command::TrimClip {
+        editor.execute(Command::from(hex_project::ClipCommand::TrimClip {
             clip,
             start: beat * 2,
             duration: beat * 6,
             source_offset: 0,
             source_length: beat / 2,
-        })?;
-        editor.execute(Command::Gain { track, gain: 0.5 })?;
+        }))?;
+        editor.execute(Command::from(hex_project::TrackCommand::Gain {
+            track,
+            gain: 0.5,
+        }))?;
         if !editor.try_undo()? || !editor.try_redo()? {
             return Err("edit history could not restore the gain change".into());
         }

@@ -3,21 +3,21 @@ use hex_project::{AudioEventEdit, BeatTime, ClipId, Command, Created, Editor};
 fn fixture() -> (Project, ClipId) {
     let mut editor = Editor::new(Project::new(8_000).unwrap(), 16).unwrap();
     let Created::Imported { clip, track, .. } = editor
-        .execute(Command::ImportAudioTrack {
+        .execute(Command::from(hex_project::ClipCommand::ImportAudioTrack {
             name: "original".into(),
             path: "Original.wav".into(),
             sample_rate: 8_000,
             frames: 128,
-        })
+        }))
         .unwrap()
     else {
         panic!("fixture");
     };
     editor
-        .execute(Command::EditAudioEvents {
+        .execute(Command::from(hex_project::ClipCommand::EditAudioEvents {
             clip,
             operation: AudioEventEdit::Split { at: 64 },
-        })
+        }))
         .unwrap();
     for (event, start, span) in [(1, 0, 128), (2, 64, 64)] {
         let shape = ClipFade::new(span, 0, 16, 24)
@@ -27,37 +27,39 @@ fn fixture() -> (Project, ClipId) {
             .with_curve_positions(250, 700)
             .unwrap();
         editor
-            .execute(Command::EditAudioEvents {
+            .execute(Command::from(hex_project::ClipCommand::EditAudioEvents {
                 clip,
                 operation: AudioEventEdit::SetFade {
                     event,
                     fade: Some(AudioEventFade::new(start, shape).unwrap()),
                 },
-            })
+            }))
             .unwrap();
     }
     let Created::Clip(midi) = editor
-        .execute(Command::PlaceMidiClip {
+        .execute(Command::from(hex_project::MidiCommand::PlaceMidiClip {
             track,
             start: BeatTime::ONE,
             length: BeatTime::from_quarters(2).unwrap(),
-        })
+        }))
         .unwrap()
     else {
         panic!("fixture");
     };
     editor
-        .execute(Command::AddMidiNote {
+        .execute(Command::from(hex_project::MidiCommand::AddMidiNote {
             clip: midi,
             start: BeatTime::ZERO,
             duration: BeatTime::ONE,
             pitch: 64,
             channel: 2,
             velocity: 91,
-        })
+        }))
         .unwrap();
     editor
-        .execute(Command::ReverseClips(vec![clip, midi]))
+        .execute(Command::from(hex_project::ClipCommand::ReverseClips(vec![
+            clip, midi,
+        ])))
         .unwrap();
     (editor.project().clone(), clip)
 }

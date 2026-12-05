@@ -28,9 +28,11 @@ fn held_node_window(cx: &mut TestAppContext) -> Fixture {
         .unwrap();
     pump_until(&editor, cx, |view| view.state.is_some() && settled(view));
     editor.update(cx, |view, _| {
-        assert!(view.enqueue(Request::Edit(Command::AddTrack {
-            name: "held eq".into()
-        })))
+        assert!(view.enqueue(Request::Edit(Command::from(
+            hex_project::TrackCommand::AddTrack {
+                name: "held eq".into()
+            }
+        ))))
     });
     pump_until(&editor, cx, |view| {
         settled(view) && view.state.as_ref().unwrap().project.tracks().len() == 1
@@ -345,12 +347,14 @@ fn eq_held_node_space_starts_applied_preview_without_seek_worker_or_release(
     cx.update(crate::editor::bind_editor_keys);
     let mut fixture = crate::editor::worker_ui_fixture::open_with_section_support(
         cx,
-        vec![Command::InsertTrackWithDevice {
-            name: "held EQ".into(),
-            before_track: None,
-            slot: hex_project::TrackDeviceSlot::Effect,
-            state: EqState::default().encode().unwrap(),
-        }],
+        vec![Command::from(
+            hex_project::TrackCommand::InsertTrackWithDevice {
+                name: "held EQ".into(),
+                before_track: None,
+                slot: hex_project::TrackDeviceSlot::Effect,
+                state: EqState::default().encode().unwrap(),
+            },
+        )],
         false,
         true,
     );
@@ -707,7 +711,9 @@ fn eq_held_node_seek_sequence_terminal_and_project_races_preserve_actual_callbac
                     }));
                 }),
                 "device" => editor.update(cx, |view, _| {
-                    assert!(view.enqueue(Request::Edit(Command::RemoveDevice(device))));
+                    assert!(view.enqueue(Request::Edit(Command::from(
+                        hex_project::DeviceCommand::RemoveDevice(device)
+                    ))));
                 }),
                 "pause" => visual.simulate_keystrokes("space"),
                 _ => unreachable!(),
@@ -1699,12 +1705,14 @@ fn active_eq_node_drag_promotes_superseded_preview_for_live_meters_and_keeps_sta
     cx.update(crate::editor::bind_editor_keys);
     let mut fixture = crate::editor::worker_ui_fixture::open_with_section_support(
         cx,
-        vec![Command::InsertTrackWithDevice {
-            name: "held EQ".into(),
-            before_track: None,
-            slot: hex_project::TrackDeviceSlot::Effect,
-            state: EqState::default().encode().unwrap(),
-        }],
+        vec![Command::from(
+            hex_project::TrackCommand::InsertTrackWithDevice {
+                name: "held EQ".into(),
+                before_track: None,
+                slot: hex_project::TrackDeviceSlot::Effect,
+                state: EqState::default().encode().unwrap(),
+            },
+        )],
         false,
         true,
     );

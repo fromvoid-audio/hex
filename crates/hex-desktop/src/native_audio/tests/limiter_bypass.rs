@@ -47,35 +47,39 @@ fn check(lookahead: u32, mode: u32, routing: u32, owner: u8) {
         .unwrap();
     }
     let command = match owner {
-        0 => Command::InsertDevice {
+        0 => Command::from(hex_project::DeviceCommand::InsertDevice {
             track,
             before: None,
             state,
-        },
+        }),
         1 => {
-            let added = h.run(Request::Edit(Command::AddReturnTrack {
-                name: "limited".into(),
-            }));
+            let added = h.run(Request::Edit(Command::from(
+                hex_project::TrackCommand::AddReturnTrack {
+                    name: "limited".into(),
+                },
+            )));
             (applied, _) = h.applied(applied);
             let Some(Created::ReturnTrack(return_track)) = added.created else {
                 panic!("return");
             };
-            h.run(Request::Edit(Command::SetReturnSend {
-                track,
-                return_track,
-                gain: 1.0,
-            }));
+            h.run(Request::Edit(Command::from(
+                hex_project::TrackCommand::SetReturnSend {
+                    track,
+                    return_track,
+                    gain: 1.0,
+                },
+            )));
             (applied, _) = h.applied(applied);
-            Command::InsertReturnDevice {
+            Command::from(hex_project::DeviceCommand::InsertReturnDevice {
                 return_track,
                 before: None,
                 state,
-            }
+            })
         }
-        _ => Command::InsertMainDevice {
+        _ => Command::from(hex_project::DeviceCommand::InsertMainDevice {
             before: None,
             state,
-        },
+        }),
     };
     let inserted = h.run(Request::Edit(command));
     let Some(Created::Device(device)) = inserted.created else {
@@ -115,7 +119,9 @@ fn check(lookahead: u32, mode: u32, routing: u32, owner: u8) {
             .unwrap()
             .position
             .load(Acquire);
-        h.run(Request::Edit(Command::SetDeviceBypass { device, bypassed }));
+        h.run(Request::Edit(Command::from(
+            hex_project::DeviceCommand::SetDeviceBypass { device, bypassed },
+        )));
         for block_index in 0..blocks {
             let actual = h.render();
             for (index, frame) in actual.iter().enumerate() {

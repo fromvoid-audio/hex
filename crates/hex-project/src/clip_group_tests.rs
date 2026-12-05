@@ -15,58 +15,60 @@ fn fixture() -> Fixture {
         clip: audio,
         ..
     } = editor
-        .execute(Command::ImportAudioTrack {
+        .execute(Command::from(crate::ClipCommand::ImportAudioTrack {
             name: "source".into(),
             path: "model-only.wav".into(),
             sample_rate: 48_000,
             frames: 96_000,
-        })
+        }))
         .unwrap()
     else {
         panic!("audio")
     };
     editor
-        .execute(Command::MoveClip {
+        .execute(Command::from(crate::ClipCommand::MoveClip {
             clip: audio,
             track: a,
             start: 48_000,
-        })
+        }))
         .unwrap();
     editor
-        .execute(Command::SetClipLooping {
+        .execute(Command::from(crate::ClipCommand::SetClipLooping {
             clip: audio,
             looping: true,
-        })
+        }))
         .unwrap();
     editor
-        .execute(Command::SetClipFades {
+        .execute(Command::from(crate::ClipCommand::SetClipFades {
             clip: audio,
             fade_in: 120,
             fade_out: 240,
-        })
+        }))
         .unwrap();
     editor
-        .execute(Command::SetClipSourcePhase {
+        .execute(Command::from(crate::ClipCommand::SetClipSourcePhase {
             clip: audio,
             phase: 16,
-        })
+        }))
         .unwrap();
     editor
-        .execute(Command::SetClipFlavor {
+        .execute(Command::from(crate::ClipCommand::SetClipFlavor {
             clip: audio,
             flavor: ClipFlavor::Accent,
-        })
+        }))
         .unwrap();
     editor
-        .execute(Command::RenameClip {
+        .execute(Command::from(crate::ClipCommand::RenameClip {
             clip: audio,
             name: "kept audio".into(),
-        })
+        }))
         .unwrap();
     let mut tracks = vec![a];
     for name in ["middle", "last"] {
         let Created::Track(id) = editor
-            .execute(Command::AddMidiTrack { name: name.into() })
+            .execute(Command::from(crate::MidiCommand::AddMidiTrack {
+                name: name.into(),
+            }))
             .unwrap()
         else {
             panic!("track")
@@ -74,30 +76,30 @@ fn fixture() -> Fixture {
         tracks.push(id);
     }
     let Created::Clip(midi) = editor
-        .execute(Command::PlaceMidiClip {
+        .execute(Command::from(crate::MidiCommand::PlaceMidiClip {
             track: tracks[1],
             start: BeatTime::from_quarters(8).unwrap(),
             length: BeatTime::from_quarters(2).unwrap(),
-        })
+        }))
         .unwrap()
     else {
         panic!("midi")
     };
     editor
-        .execute(Command::AddMidiNote {
+        .execute(Command::from(crate::MidiCommand::AddMidiNote {
             clip: midi,
             start: BeatTime::ZERO,
             duration: BeatTime::ONE,
             pitch: 60,
             channel: 0,
             velocity: 100,
-        })
+        }))
         .unwrap();
     editor
-        .execute(Command::RenameClip {
+        .execute(Command::from(crate::ClipCommand::RenameClip {
             clip: midi,
             name: "kept midi".into(),
-        })
+        }))
         .unwrap();
     Fixture {
         editor,
@@ -107,22 +109,24 @@ fn fixture() -> Fixture {
     }
 }
 fn command(f: &Fixture, anchor: ClipId, track: TrackId, position: ClipGroupPosition) -> Command {
-    Command::MoveClipsWithOverwrite {
+    Command::from(crate::ClipCommand::MoveClipsWithOverwrite {
         clips: vec![f.audio, f.midi],
         anchor,
         track,
         position,
         copy: false,
-    }
+    })
 }
 #[test]
 fn audio_name_candidates_preserve_source_history_and_owned_snapshots() {
     let mut f = fixture();
     let original = f.editor.project().clone();
     let original_snapshot = original.snapshot();
-    let rename = |name: &str| Command::RenameClip {
-        clip: f.audio,
-        name: name.into(),
+    let rename = |name: &str| {
+        Command::from(crate::ClipCommand::RenameClip {
+            clip: f.audio,
+            name: name.into(),
+        })
     };
     let changed = "Lead Äudio 01";
     f.editor.execute(rename(changed)).unwrap();
@@ -268,7 +272,7 @@ fn mixed_group_either_anchor_preserves_offsets_payloads_ids_and_one_history_step
     for midi_anchor in [false, true] {
         let mut f = fixture();
         f.editor
-            .execute(Command::SetAudioClipWarp {
+            .execute(Command::from(crate::ClipCommand::SetAudioClipWarp {
                 clip: f.audio,
                 settings: Some(crate::WarpSettings {
                     mode: crate::WarpMode::RePitch,
@@ -287,7 +291,7 @@ fn mixed_group_either_anchor_preserves_offsets_payloads_ids_and_one_history_step
                         },
                     ],
                 }),
-            })
+            }))
             .unwrap();
         let before = f.editor.project().clone();
         let (anchor, target, position) = if midi_anchor {
@@ -383,10 +387,10 @@ fn left_bound_clamps_one_shared_delta_for_audio_and_midi_anchors() {
 fn invalid_group_members_or_vertical_fit_refuse_whole_edit_and_preserve_redo() {
     let mut f = fixture();
     f.editor
-        .execute(Command::RenameClip {
+        .execute(Command::from(crate::ClipCommand::RenameClip {
             clip: f.audio,
             name: "redo name".into(),
-        })
+        }))
         .unwrap();
     assert!(f.editor.undo());
     let before = f.editor.project().clone();
@@ -398,13 +402,13 @@ fn invalid_group_members_or_vertical_fit_refuse_whole_edit_and_preserve_redo() {
     ] {
         assert!(
             f.editor
-                .execute(Command::MoveClipsWithOverwrite {
+                .execute(Command::from(crate::ClipCommand::MoveClipsWithOverwrite {
                     clips: ids,
                     anchor: f.audio,
                     track: f.tracks[1],
                     position: ClipGroupPosition::Audio(144_000),
                     copy: false
-                })
+                }))
                 .is_err()
         );
         assert_eq!(f.editor.project(), &before);
@@ -426,10 +430,10 @@ fn invalid_group_members_or_vertical_fit_refuse_whole_edit_and_preserve_redo() {
 fn prepare_failure_preserves_complete_group_ids_project_and_both_history_stacks() {
     let mut f = fixture();
     f.editor
-        .execute(Command::RenameClip {
+        .execute(Command::from(crate::ClipCommand::RenameClip {
             clip: f.audio,
             name: "redo name".into(),
-        })
+        }))
         .unwrap();
     assert!(f.editor.undo());
     let before = f.editor.project().clone();
@@ -462,10 +466,10 @@ fn prepare_failure_preserves_complete_group_ids_project_and_both_history_stacks(
 fn identical_group_move_preserves_redo_and_canonical_data() {
     let mut f = fixture();
     f.editor
-        .execute(Command::RenameClip {
+        .execute(Command::from(crate::ClipCommand::RenameClip {
             clip: f.audio,
             name: "redo name".into(),
-        })
+        }))
         .unwrap();
     assert!(f.editor.undo());
     let before = f.editor.project().clone();
@@ -485,7 +489,7 @@ fn clip_limit_uses_complete_final_group_and_refuses_atomically_before_preparatio
             // The original group does not overlap this later victim. Its
             // destination is strictly inside, adding one retained fragment.
             project
-                .apply(Command::PlaceClip {
+                .apply(Command::from(crate::ClipCommand::PlaceClip {
                     track: f.tracks[0],
                     asset,
                     start: 168_000,
@@ -493,7 +497,7 @@ fn clip_limit_uses_complete_final_group_and_refuses_atomically_before_preparatio
                     source_offset: 0,
                     source_length: 96_000,
                     looping: true,
-                })
+                }))
                 .unwrap();
         }
         let count = project
@@ -562,11 +566,11 @@ fn canonical_subframe_midi_member_is_retained_in_whole_group_move() {
     let mut f = fixture();
     let start = f.editor.project().midi_clip(f.midi).unwrap().start();
     f.editor
-        .execute(Command::TrimMidiClipEdge {
+        .execute(Command::from(crate::MidiCommand::TrimMidiClipEdge {
             clip: f.midi,
             edge: crate::TrimEdge::Right,
             beat: BeatTime::from_raw(start.raw() + 1),
-        })
+        }))
         .unwrap();
     let before = f.editor.project().clone();
     let destination = BeatTime::from_quarters(9).unwrap();
@@ -574,11 +578,13 @@ fn canonical_subframe_midi_member_is_retained_in_whole_group_move() {
     // extent despite both endpoints projecting to the same integer frame.
     let mut control = Editor::new(before.clone(), 8).unwrap();
     control
-        .execute(Command::MoveMidiClipWithOverwrite {
-            clip: f.midi,
-            track: f.tracks[1],
-            start: destination,
-        })
+        .execute(Command::from(
+            crate::MidiCommand::MoveMidiClipWithOverwrite {
+                clip: f.midi,
+                track: f.tracks[1],
+                start: destination,
+            },
+        ))
         .unwrap();
     assert_eq!(
         control.project().midi_clip(f.midi).unwrap().length().raw(),
@@ -630,22 +636,22 @@ fn copied_group_overwrites_overlapped_old_selected_members(kind: u8) {
         0 => {
             let Created::Clip(b) = f
                 .editor
-                .execute(Command::CopyClipTo {
+                .execute(Command::from(crate::ClipCommand::CopyClipTo {
                     clip: f.audio,
                     track,
                     start: 144_000,
-                })
+                }))
                 .unwrap()
             else {
                 panic!("copy")
             };
             let Created::Clip(victim) = f
                 .editor
-                .execute(Command::CopyClipTo {
+                .execute(Command::from(crate::ClipCommand::CopyClipTo {
                     clip: f.audio,
                     track,
                     start: 240_000,
-                })
+                }))
                 .unwrap()
             else {
                 panic!("victim")
@@ -656,22 +662,22 @@ fn copied_group_overwrites_overlapped_old_selected_members(kind: u8) {
             let track = f.tracks[1];
             let Created::Clip(b) = f
                 .editor
-                .execute(Command::CopyMidiClipTo {
+                .execute(Command::from(crate::MidiCommand::CopyMidiClipTo {
                     clip: f.midi,
                     track,
                     start: BeatTime::from_quarters(10).unwrap(),
-                })
+                }))
                 .unwrap()
             else {
                 panic!("copy")
             };
             let Created::Clip(victim) = f
                 .editor
-                .execute(Command::CopyMidiClipTo {
+                .execute(Command::from(crate::MidiCommand::CopyMidiClipTo {
                     clip: f.midi,
                     track,
                     start: BeatTime::from_quarters(12).unwrap(),
-                })
+                }))
                 .unwrap()
             else {
                 panic!("victim")
@@ -685,16 +691,16 @@ fn copied_group_overwrites_overlapped_old_selected_members(kind: u8) {
         }
         _ => {
             f.editor
-                .execute(Command::MoveMidiClip {
+                .execute(Command::from(crate::MidiCommand::MoveMidiClip {
                     clip: f.midi,
                     track,
                     start: BeatTime::from_quarters(6).unwrap(),
-                })
+                }))
                 .unwrap();
             let asset = f.editor.project().clip(f.audio).unwrap().asset();
             let Created::Clip(victim) = f
                 .editor
-                .execute(Command::PlaceClip {
+                .execute(Command::from(crate::ClipCommand::PlaceClip {
                     track,
                     asset,
                     start: 240_000,
@@ -702,7 +708,7 @@ fn copied_group_overwrites_overlapped_old_selected_members(kind: u8) {
                     source_offset: 0,
                     source_length: 48_000,
                     looping: false,
-                })
+                }))
                 .unwrap()
             else {
                 panic!("victim")
@@ -713,13 +719,13 @@ fn copied_group_overwrites_overlapped_old_selected_members(kind: u8) {
     let track = if kind == 1 { f.tracks[1] } else { track };
     let before = f.editor.project().clone();
     f.editor
-        .execute(Command::MoveClipsWithOverwrite {
+        .execute(Command::from(crate::ClipCommand::MoveClipsWithOverwrite {
             clips: vec![a, b],
             anchor: a,
             track,
             position: destination,
             copy: true,
-        })
+        }))
         .unwrap();
     assert_eq!(f.editor.project().clip(a), before.clip(a));
     assert_eq!(f.editor.project().midi_clip(a), before.midi_clip(a));
@@ -768,16 +774,16 @@ fn capture_project() -> std::sync::Arc<Project> {
     )
     .unwrap();
     f.editor
-        .execute(Command::SetAudioClipWarp {
+        .execute(Command::from(crate::ClipCommand::SetAudioClipWarp {
             clip: f.audio,
             settings: Some(settings),
-        })
+        }))
         .unwrap();
     f.editor
-        .execute(Command::SetTempoPoint {
+        .execute(Command::from(crate::TrackCommand::SetTempoPoint {
             beat: BeatTime::from_quarters(12).unwrap(),
             tempo: crate::Tempo::new(90_000_000).unwrap(),
-        })
+        }))
         .unwrap();
     std::sync::Arc::new(f.editor.project().clone())
 }
@@ -959,7 +965,7 @@ fn review_full_capacity_copy_accounts_later_mixed_victims_before_first_split() {
     let asset = project.clip(f.audio).unwrap().asset();
     // First projected audio copy192k..288k splits this victim (+1).
     project
-        .apply(Command::PlaceClip {
+        .apply(Command::from(crate::ClipCommand::PlaceClip {
             track: f.tracks[0],
             asset,
             start: 168_000,
@@ -967,19 +973,19 @@ fn review_full_capacity_copy_accounts_later_mixed_victims_before_first_split() {
             source_offset: 0,
             source_length: 96_000,
             looping: true,
-        })
+        }))
         .unwrap();
     // The later projected MIDI copy336k..384k removes THREE mixed victims.
     project
-        .apply(Command::PlaceMidiClip {
+        .apply(Command::from(crate::MidiCommand::PlaceMidiClip {
             track: f.tracks[1],
             start: BeatTime::from_quarters(14).unwrap(),
             length: BeatTime::ONE,
-        })
+        }))
         .unwrap();
     for start in [360_000, 372_000] {
         project
-            .apply(Command::PlaceClip {
+            .apply(Command::from(crate::ClipCommand::PlaceClip {
                 track: f.tracks[1],
                 asset,
                 start,
@@ -987,7 +993,7 @@ fn review_full_capacity_copy_accounts_later_mixed_victims_before_first_split() {
                 source_offset: 0,
                 source_length: 6_000,
                 looping: false,
-            })
+            }))
             .unwrap();
     }
     let count = project
@@ -1019,13 +1025,13 @@ fn review_full_capacity_copy_accounts_later_mixed_victims_before_first_split() {
     let before = f.editor.project().clone();
     let mut preparations = 0;
     let result = f.editor.execute_validated(
-        Command::MoveClipsWithOverwrite {
+        Command::from(crate::ClipCommand::MoveClipsWithOverwrite {
             clips: vec![f.audio, f.midi],
             anchor: f.audio,
             track: f.tracks[0],
             position: ClipGroupPosition::Audio(192_000),
             copy: true,
-        },
+        }),
         |candidate| {
             preparations += 1;
             assert_eq!(
@@ -1052,13 +1058,13 @@ fn review_full_capacity_copy_accounts_later_mixed_victims_before_first_split() {
         lower.audio_clips_mut(f.tracks[2]).unwrap().pop().unwrap();
         let mut control = Editor::new(lower, 8).unwrap();
         control
-            .execute(Command::MoveClipsWithOverwrite {
+            .execute(Command::from(crate::ClipCommand::MoveClipsWithOverwrite {
                 clips: vec![f.audio, f.midi],
                 anchor: f.audio,
                 track: f.tracks[0],
                 position: ClipGroupPosition::Audio(192_000),
                 copy: true,
-            })
+            }))
             .unwrap();
         assert_eq!(
             control
@@ -1094,13 +1100,13 @@ fn review_group_copy_response_identifies_created_members() {
     let mut before = f.editor.project().clone();
     let created = f
         .editor
-        .execute(Command::MoveClipsWithOverwrite {
+        .execute(Command::from(crate::ClipCommand::MoveClipsWithOverwrite {
             clips: vec![f.audio, f.midi],
             anchor: f.audio,
             track: f.tracks[0],
             position: ClipGroupPosition::Audio(144_000),
             copy: true,
-        })
+        }))
         .unwrap();
     let copies: Vec<_> = f
         .editor
@@ -1138,32 +1144,32 @@ fn review_group_copy_response_identifies_created_members() {
 fn group_copy_disjoint_cuts_preserve_gaps_carry_and_fragment_ids_before_copies() {
     let mut f = fixture();
     f.editor
-        .execute(Command::MoveMidiClip {
+        .execute(Command::from(crate::MidiCommand::MoveMidiClip {
             clip: f.midi,
             track: f.tracks[1],
             start: BeatTime::from_quarters(8).unwrap(),
-        })
+        }))
         .unwrap();
     // Both valid hybrid rows have disjoint audio/MIDI members. Each destination
     // victim sees two cuts, without constructing overlapping old material.
     let Created::Clip(other_audio) = f
         .editor
-        .execute(Command::CopyClipTo {
+        .execute(Command::from(crate::ClipCommand::CopyClipTo {
             clip: f.audio,
             track: f.tracks[1],
             start: 48_000,
-        })
+        }))
         .unwrap()
     else {
         panic!("other audio")
     };
     let Created::Clip(other_midi) = f
         .editor
-        .execute(Command::CopyMidiClipTo {
+        .execute(Command::from(crate::MidiCommand::CopyMidiClipTo {
             clip: f.midi,
             track: f.tracks[0],
             start: BeatTime::from_quarters(8).unwrap(),
-        })
+        }))
         .unwrap()
     else {
         panic!("other midi")
@@ -1171,7 +1177,7 @@ fn group_copy_disjoint_cuts_preserve_gaps_carry_and_fragment_ids_before_copies()
     let asset = f.editor.project().clip(f.audio).unwrap().asset();
     let Created::Clip(audio_victim) = f
         .editor
-        .execute(Command::PlaceClip {
+        .execute(Command::from(crate::ClipCommand::PlaceClip {
             track: f.tracks[0],
             asset,
             start: 450_000,
@@ -1179,42 +1185,42 @@ fn group_copy_disjoint_cuts_preserve_gaps_carry_and_fragment_ids_before_copies()
             source_offset: 0,
             source_length: 96_000,
             looping: true,
-        })
+        }))
         .unwrap()
     else {
         panic!("audio victim")
     };
     let Created::Clip(midi_victim) = f
         .editor
-        .execute(Command::PlaceMidiClip {
+        .execute(Command::from(crate::MidiCommand::PlaceMidiClip {
             track: f.tracks[1],
             start: BeatTime::from_quarters(18).unwrap(),
             length: BeatTime::from_quarters(14).unwrap(),
-        })
+        }))
         .unwrap()
     else {
         panic!("midi victim")
     };
     f.editor
-        .execute(Command::AddMidiNote {
+        .execute(Command::from(crate::MidiCommand::AddMidiNote {
             clip: midi_victim,
             start: BeatTime::ZERO,
             duration: BeatTime::from_quarters(14).unwrap(),
             pitch: 67,
             channel: 3,
             velocity: 87,
-        })
+        }))
         .unwrap();
     let before = f.editor.project().clone();
     let Created::Clips { first, last } = f
         .editor
-        .execute(Command::MoveClipsWithOverwrite {
+        .execute(Command::from(crate::ClipCommand::MoveClipsWithOverwrite {
             clips: vec![f.audio, f.midi, other_audio, other_midi],
             anchor: f.audio,
             track: f.tracks[0],
             position: ClipGroupPosition::Audio(480_000),
             copy: true,
-        })
+        }))
         .unwrap()
     else {
         panic!("copy endpoints")
@@ -1307,18 +1313,20 @@ fn group_final_clip_capacity_includes_session_and_refusal_is_preparation_atomic(
         let mut f = fixture();
         let Created::Scene(scene) = f
             .editor
-            .execute(Command::AddScene {
+            .execute(Command::from(crate::ClipCommand::AddScene {
                 name: "session".into(),
-            })
+            }))
             .unwrap()
         else {
             panic!("scene")
         };
         f.editor
-            .execute(Command::CopyArrangementMidiToSession {
-                source: f.midi,
-                scene,
-            })
+            .execute(Command::from(
+                crate::ClipCommand::CopyArrangementMidiToSession {
+                    source: f.midi,
+                    scene,
+                },
+            ))
             .unwrap();
         let mut project = f.editor.project().clone();
         let template = project.clip(f.audio).unwrap().clone();
@@ -1344,13 +1352,13 @@ fn group_final_clip_capacity_includes_session_and_refusal_is_preparation_atomic(
         let mut editor = Editor::new(project.clone(), 8).unwrap();
         let mut prepared = 0;
         let result = editor.execute_validated(
-            Command::MoveClipsWithOverwrite {
+            Command::from(crate::ClipCommand::MoveClipsWithOverwrite {
                 clips: vec![f.audio, f.midi],
                 anchor: f.audio,
                 track: f.tracks[0],
                 position: ClipGroupPosition::Audio(480_000),
                 copy: true,
-            },
+            }),
             |p| {
                 prepared += 1;
                 assert_eq!(
@@ -1385,13 +1393,13 @@ fn group_copy_id_exhaustion_preserves_project_history_and_never_prepares() {
     let mut editor = Editor::new(project.clone(), 8).unwrap();
     let mut prepared = 0;
     let result = editor.execute_validated(
-        Command::MoveClipsWithOverwrite {
+        Command::from(crate::ClipCommand::MoveClipsWithOverwrite {
             clips: vec![f.audio, f.midi],
             anchor: f.audio,
             track: f.tracks[0],
             position: ClipGroupPosition::Audio(480_000),
             copy: true,
-        },
+        }),
         |_| {
             prepared += 1;
             Ok::<(), Invalid>(())
@@ -1409,18 +1417,20 @@ fn group_final_note_capacity_includes_session_and_real_preparation_refusal_keeps
         let mut f = fixture();
         let Created::Scene(scene) = f
             .editor
-            .execute(Command::AddScene {
+            .execute(Command::from(crate::ClipCommand::AddScene {
                 name: "notes".into(),
-            })
+            }))
             .unwrap()
         else {
             panic!("scene")
         };
         f.editor
-            .execute(Command::CopyArrangementMidiToSession {
-                source: f.midi,
-                scene,
-            })
+            .execute(Command::from(
+                crate::ClipCommand::CopyArrangementMidiToSession {
+                    source: f.midi,
+                    scene,
+                },
+            ))
             .unwrap();
         let mut p = f.editor.project().clone();
         let template = match &p.session.cells[0].content {
@@ -1442,13 +1452,13 @@ fn group_final_note_capacity_includes_session_and_real_preparation_refusal_keeps
         assert_eq!(Project::from_snapshot(p.snapshot()).unwrap(), p);
         let mut editor = Editor::new(p.clone(), 8).unwrap();
         let mut calls = 0;
-        let command = Command::MoveClipsWithOverwrite {
+        let command = Command::from(crate::ClipCommand::MoveClipsWithOverwrite {
             clips: vec![f.audio, f.midi],
             anchor: f.audio,
             track: f.tracks[0],
             position: ClipGroupPosition::Audio(480_000),
             copy: true,
-        };
+        });
         let result = editor.execute_validated(command, |candidate| {
             calls += 1;
             assert_eq!(crate::midi::note_count(candidate), MAX_NOTES);
@@ -1483,11 +1493,11 @@ fn group_bounds_occurrence_enumeration_separately_from_tiny_retained_tail() {
             .unwrap();
         let Created::Clip(id) = f
             .editor
-            .execute(Command::PlaceMidiClip {
+            .execute(Command::from(crate::MidiCommand::PlaceMidiClip {
                 track: f.tracks[0],
                 start,
                 length: BeatTime::from_raw(end.raw() - start.raw()),
-            })
+            }))
             .unwrap()
         else {
             panic!("victim")
@@ -1522,13 +1532,13 @@ fn group_bounds_occurrence_enumeration_separately_from_tiny_retained_tail() {
         let mut editor = Editor::new(p.clone(), 8).unwrap();
         let mut calls = 0;
         let result = editor.execute_validated(
-            Command::MoveClipsWithOverwrite {
+            Command::from(crate::ClipCommand::MoveClipsWithOverwrite {
                 clips: vec![f.audio, f.midi],
                 anchor: f.audio,
                 track: f.tracks[0],
                 position: ClipGroupPosition::Audio(336_000),
                 copy: true,
-            },
+            }),
             |candidate| {
                 calls += 1;
                 assert!(candidate.midi_clip(id).is_none());
@@ -1556,13 +1566,15 @@ fn group_bounds_occurrence_enumeration_separately_from_tiny_retained_tail() {
 fn all_midi_group_moves_by_exact_beats_at_non_integer_frame_tempo() {
     let mut editor = Editor::new(Project::new(44_100).unwrap(), 8).unwrap();
     editor
-        .execute(Command::SetTempoPoint {
+        .execute(Command::from(crate::TrackCommand::SetTempoPoint {
             beat: BeatTime::ZERO,
             tempo: crate::Tempo::new(123_000_000).unwrap(),
-        })
+        }))
         .unwrap();
     let Created::Track(track) = editor
-        .execute(Command::AddMidiTrack { name: "m".into() })
+        .execute(Command::from(crate::MidiCommand::AddMidiTrack {
+            name: "m".into(),
+        }))
         .unwrap()
     else {
         panic!("track")
@@ -1571,11 +1583,11 @@ fn all_midi_group_moves_by_exact_beats_at_non_integer_frame_tempo() {
     let mut clips = Vec::new();
     for start in [BeatTime::ZERO, four] {
         let Created::Clip(clip) = editor
-            .execute(Command::PlaceMidiClip {
+            .execute(Command::from(crate::MidiCommand::PlaceMidiClip {
                 track,
                 start,
                 length: four,
-            })
+            }))
             .unwrap()
         else {
             panic!("midi")
@@ -1594,13 +1606,13 @@ fn all_midi_group_moves_by_exact_beats_at_non_integer_frame_tempo() {
             .unwrap(),
     );
     editor
-        .execute(Command::MoveClipsWithOverwrite {
+        .execute(Command::from(crate::ClipCommand::MoveClipsWithOverwrite {
             clips: clips.clone(),
             anchor: clips[0],
             track,
             position,
             copy: false,
-        })
+        }))
         .unwrap();
     let project = editor.project();
     let (first, second) = (
@@ -1619,12 +1631,12 @@ fn destination_alias_group_keeps_members_and_relative_placement() {
     let before = f.editor.project().snapshot();
     let Created::Clips { first, last } = f
         .editor
-        .execute(Command::DuplicateAliasClipsAt {
+        .execute(Command::from(crate::ClipCommand::DuplicateAliasClipsAt {
             clips: vec![f.audio, f.midi],
             anchor: f.audio,
             track: f.tracks[0],
             position: ClipGroupPosition::Audio(288_000),
-        })
+        }))
         .unwrap()
     else {
         panic!("alias group")
@@ -1686,12 +1698,12 @@ fn group_move_and_paste_can_replace_linked_audio_and_midi() {
     let position = ClipGroupPosition::Audio(288_000);
     let Created::Clips { first, last } = f
         .editor
-        .execute(Command::DuplicateAliasClipsAt {
+        .execute(Command::from(crate::ClipCommand::DuplicateAliasClipsAt {
             clips: vec![f.audio, f.midi],
             anchor: f.audio,
             track: f.tracks[0],
             position,
-        })
+        }))
         .unwrap()
     else {
         panic!("alias group")
@@ -1703,12 +1715,12 @@ fn group_move_and_paste_can_replace_linked_audio_and_midi() {
         .unwrap();
     for edit in [
         command(&f, f.audio, f.tracks[0], position),
-        Command::PasteClips {
+        Command::from(crate::ClipCommand::PasteClips {
             clipboard: std::sync::Arc::new(clipboard),
             track: f.tracks[0],
             frame: 288_000,
             insert: false,
-        },
+        }),
     ] {
         let mut before = f.editor.project().snapshot();
         f.editor.execute(edit).unwrap();
@@ -1740,12 +1752,12 @@ fn overwrite_detaches_a_materialized_linked_suffix_but_keeps_a_prefix_linked() {
         |halves| ClipGroupPosition::Midi(BeatTime::from_raw(BeatTime::ONE.raw() / 2 * halves));
     let Created::Clips { first: linked, .. } = f
         .editor
-        .execute(Command::DuplicateAliasClipsAt {
+        .execute(Command::from(crate::ClipCommand::DuplicateAliasClipsAt {
             clips: vec![f.midi],
             anchor: f.midi,
             track,
             position: position(32u64),
-        })
+        }))
         .unwrap()
     else {
         panic!("alias placement")
@@ -1753,13 +1765,13 @@ fn overwrite_detaches_a_materialized_linked_suffix_but_keeps_a_prefix_linked() {
     for (start, prefix) in [(29, false), (35, true)] {
         let mut before = f.editor.project().snapshot();
         f.editor
-            .execute(Command::MoveClipsWithOverwrite {
+            .execute(Command::from(crate::ClipCommand::MoveClipsWithOverwrite {
                 clips: vec![f.midi],
                 anchor: f.midi,
                 track,
                 position: position(start),
                 copy: false,
-            })
+            }))
             .unwrap();
         let project = f.editor.project();
         let remaining = project.midi_clip(linked).unwrap();
@@ -1790,13 +1802,13 @@ fn vertical_audio_moves_preserve_the_original_beat_after_frame_rounding() {
         ..
     } = fixture();
     editor
-        .execute(Command::SetAudioClipMusical {
+        .execute(Command::from(crate::ClipCommand::SetAudioClipMusical {
             clip: audio,
             enabled: true,
-        })
+        }))
         .unwrap();
     editor
-        .execute(Command::SetAudioClipWarp {
+        .execute(Command::from(crate::ClipCommand::SetAudioClipWarp {
             clip: audio,
             settings: Some(
                 editor
@@ -1804,12 +1816,12 @@ fn vertical_audio_moves_preserve_the_original_beat_after_frame_rounding() {
                     .audio_warp_settings_for_enable(audio)
                     .unwrap(),
             ),
-        })
+        }))
         .unwrap();
     editor
-        .execute(Command::SetProjectTempo {
+        .execute(Command::from(crate::TrackCommand::SetProjectTempo {
             tempo: crate::Tempo::new(143_000_000).unwrap(),
-        })
+        }))
         .unwrap();
     let source = std::sync::Arc::new(editor.project().clone());
     let original = source.clip(audio).unwrap();
@@ -1828,18 +1840,18 @@ fn vertical_audio_moves_preserve_the_original_beat_after_frame_rounding() {
     };
     assert_eq!(projected, original);
     for command in [
-        Command::MoveClip {
+        Command::from(crate::ClipCommand::MoveClip {
             clip: audio,
             track: tracks[2],
             start: original.start(),
-        },
-        Command::MoveClipsWithOverwrite {
+        }),
+        Command::from(crate::ClipCommand::MoveClipsWithOverwrite {
             clips: vec![audio],
             anchor: audio,
             track: tracks[2],
             position,
             copy: false,
-        },
+        }),
     ] {
         editor.execute(command).unwrap();
         assert_eq!(
@@ -1861,11 +1873,11 @@ fn vertical_audio_moves_preserve_the_original_beat_after_frame_rounding() {
     )
     .unwrap();
     editor
-        .execute(Command::PasteTimeRange {
+        .execute(Command::from(crate::ClipCommand::PasteTimeRange {
             clipboard: std::sync::Arc::new(source.capture_time_range(&range).unwrap()),
             track: tracks[2],
             frame: range.start(),
-        })
+        }))
         .unwrap();
     let pasted = editor
         .project()
@@ -1879,11 +1891,13 @@ fn vertical_audio_moves_preserve_the_original_beat_after_frame_rounding() {
     assert!(editor.undo());
 
     let clipboard = std::sync::Arc::new(source.capture_clips(&[audio]).unwrap());
-    let paste = || Command::PasteClips {
-        clipboard: clipboard.clone(),
-        track: tracks[2],
-        frame: original.start(),
-        insert: false,
+    let paste = || {
+        Command::from(crate::ClipCommand::PasteClips {
+            clipboard: clipboard.clone(),
+            track: tracks[2],
+            frame: original.start(),
+            insert: false,
+        })
     };
     let Created::Clip(pasted) = editor.execute(paste()).unwrap() else {
         panic!("expected pasted audio")
@@ -1895,9 +1909,9 @@ fn vertical_audio_moves_preserve_the_original_beat_after_frame_rounding() {
     assert!(editor.undo());
 
     editor
-        .execute(Command::SetProjectTempo {
+        .execute(Command::from(crate::TrackCommand::SetProjectTempo {
             tempo: crate::Tempo::new(120_000_000).unwrap(),
-        })
+        }))
         .unwrap();
     let Created::Clip(pasted) = editor.execute(paste()).unwrap() else {
         panic!("expected projected audio")
@@ -1909,11 +1923,11 @@ fn vertical_audio_moves_preserve_the_original_beat_after_frame_rounding() {
     assert!(editor.undo());
 
     let Created::Clip(copy) = editor
-        .execute(Command::CopyClipTo {
+        .execute(Command::from(crate::ClipCommand::CopyClipTo {
             clip: audio,
             track: tracks[2],
             start: original.start(),
-        })
+        }))
         .unwrap()
     else {
         panic!("expected copy")

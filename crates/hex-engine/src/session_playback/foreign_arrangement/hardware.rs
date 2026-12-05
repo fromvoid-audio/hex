@@ -396,9 +396,11 @@ mod tests {
         let mut editor =
             hex_project::Editor::new(hex_project::Project::new(48_000).unwrap(), 1).unwrap();
         let hex_project::Created::Track(track) = editor
-            .execute(hex_project::Command::AddMidiTrack {
-                name: "midi".into(),
-            })
+            .execute(hex_project::Command::from(
+                hex_project::MidiCommand::AddMidiTrack {
+                    name: "midi".into(),
+                },
+            ))
             .unwrap()
         else {
             panic!("expected a MIDI track");
@@ -531,9 +533,11 @@ mod tests {
         let mut editor =
             hex_project::Editor::new(hex_project::Project::new(48_000).unwrap(), 1).unwrap();
         let hex_project::Created::Track(track) = editor
-            .execute(hex_project::Command::AddMidiTrack {
-                name: "vst3-sustain".into(),
-            })
+            .execute(hex_project::Command::from(
+                hex_project::MidiCommand::AddMidiTrack {
+                    name: "vst3-sustain".into(),
+                },
+            ))
             .unwrap()
         else {
             panic!("expected a MIDI track");

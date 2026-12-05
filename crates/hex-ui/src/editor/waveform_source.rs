@@ -349,18 +349,18 @@ mod tests {
     fn clip(start: u64, duration: u64, offset: u64, length: u64, looping: bool) -> Clip {
         let mut editor = Editor::new(Project::new(48_000).expect("project"), 2).expect("editor");
         let Created::Imported { track, asset, .. } = editor
-            .execute(Command::ImportAudioTrack {
+            .execute(Command::from(hex_project::ClipCommand::ImportAudioTrack {
                 name: "track".into(),
                 path: "audio.wav".into(),
                 sample_rate: 48_000,
                 frames: 32,
-            })
+            }))
             .expect("media import")
         else {
             panic!("unexpected import result");
         };
         let Created::Clip(id) = editor
-            .execute(Command::PlaceClip {
+            .execute(Command::from(hex_project::ClipCommand::PlaceClip {
                 track,
                 asset,
                 start,
@@ -368,7 +368,7 @@ mod tests {
                 source_offset: offset,
                 source_length: length,
                 looping,
-            })
+            }))
             .expect("place clip")
         else {
             panic!("unexpected clip result");
@@ -379,18 +379,18 @@ mod tests {
     fn trimmed_loop_after_left_trim() -> Clip {
         let mut editor = Editor::new(Project::new(48_000).expect("project"), 4).expect("editor");
         let Created::Imported { track, asset, .. } = editor
-            .execute(Command::ImportAudioTrack {
+            .execute(Command::from(hex_project::ClipCommand::ImportAudioTrack {
                 name: "track".into(),
                 path: "loop.wav".into(),
                 sample_rate: 48_000,
                 frames: 32,
-            })
+            }))
             .expect("media import")
         else {
             panic!("unexpected import result");
         };
         let Created::Clip(id) = editor
-            .execute(Command::PlaceClip {
+            .execute(Command::from(hex_project::ClipCommand::PlaceClip {
                 track,
                 asset,
                 start: 100,
@@ -398,17 +398,17 @@ mod tests {
                 source_offset: 10,
                 source_length: 4,
                 looping: true,
-            })
+            }))
             .expect("place loop")
         else {
             panic!("unexpected clip result");
         };
         editor
-            .execute(Command::TrimClipEdge {
+            .execute(Command::from(hex_project::ClipCommand::TrimClipEdge {
                 clip: id,
                 edge: hex_project::TrimEdge::Left,
                 frame: 101,
-            })
+            }))
             .expect("trim loop");
         editor.project().clip(id).expect("trimmed loop").clone()
     }
@@ -567,17 +567,21 @@ mod tests {
     fn source_runs_refuse_transformed_audio() {
         let mut editor = Editor::new(Project::new(48_000).unwrap(), 4).unwrap();
         let Created::Imported { clip, .. } = editor
-            .execute(Command::ImportAudioTrack {
+            .execute(Command::from(hex_project::ClipCommand::ImportAudioTrack {
                 name: "track".into(),
                 path: "audio.wav".into(),
                 sample_rate: 48_000,
                 frames: 32,
-            })
+            }))
             .unwrap()
         else {
             panic!("unexpected import result")
         };
-        editor.execute(Command::ReverseClips(vec![clip])).unwrap();
+        editor
+            .execute(Command::from(hex_project::ClipCommand::ReverseClips(vec![
+                clip,
+            ])))
+            .unwrap();
         let clip = editor.project().clip(clip).unwrap();
         assert!(clip.audio_edit().is_some());
         assert!(timeline_source_runs_at(clip, clip.start(), 0..8, 32, 8).is_none());
@@ -636,21 +640,21 @@ mod tests {
     fn overrange_applies_the_clip_gain_after_the_fade() {
         let mut editor = Editor::new(Project::new(48_000).unwrap(), 4).unwrap();
         let Created::Imported { clip, .. } = editor
-            .execute(Command::ImportAudioTrack {
+            .execute(Command::from(hex_project::ClipCommand::ImportAudioTrack {
                 name: "gain".into(),
                 path: "gain.wav".into(),
                 sample_rate: 48_000,
                 frames: 2,
-            })
+            }))
             .unwrap()
         else {
             panic!("unexpected import result")
         };
         editor
-            .execute(Command::SetAudioClipGain {
+            .execute(Command::from(hex_project::ClipCommand::SetAudioClipGain {
                 clip,
                 millidb: 6_000,
-            })
+            }))
             .unwrap();
         let clip = editor.project().clip(clip).unwrap();
         let audio = hex_engine::Audio::new(48_000, vec![[0.75, -0.75]; 2]).unwrap();

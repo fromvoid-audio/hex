@@ -4,12 +4,12 @@ use crate::{ClipEdit, Command, Created, Editor, Project, TrimEdge, WarpMode};
 fn long_neutral_warp_can_be_disabled_without_losing_settings_or_history() {
     let mut editor = Editor::new(Project::new(48_000).unwrap(), 8).unwrap();
     let Created::Imported { clip, asset, .. } = editor
-        .execute(Command::ImportAudioTrack {
+        .execute(Command::from(crate::ClipCommand::ImportAudioTrack {
             name: "long".into(),
             path: "long.wav".into(),
             sample_rate: 48_000,
             frames: 20_000_000,
-        })
+        }))
         .unwrap()
     else {
         panic!("fixture import");
@@ -24,22 +24,22 @@ fn long_neutral_warp_can_be_disabled_without_losing_settings_or_history() {
         seed: 42,
     };
     editor
-        .execute(Command::SetAudioClipWarp {
+        .execute(Command::from(crate::ClipCommand::SetAudioClipWarp {
             clip,
             settings: Some(settings.clone()),
-        })
+        }))
         .unwrap();
     editor
-        .execute(Command::SetProjectTempo {
+        .execute(Command::from(crate::TrackCommand::SetProjectTempo {
             tempo: crate::Tempo::new(90_000_000).unwrap(),
-        })
+        }))
         .unwrap();
     let warped = editor.project().snapshot();
     let original_extent = editor.project().clip(clip).unwrap().duration();
-    let off = Command::SetAudioClipWarp {
+    let off = Command::from(crate::ClipCommand::SetAudioClipWarp {
         clip,
         settings: None,
-    };
+    });
     editor.execute(off.clone()).unwrap();
     let inactive = editor.project().clip(clip).unwrap();
     assert_eq!(inactive.asset(), asset);
@@ -58,14 +58,17 @@ fn long_neutral_warp_can_be_disabled_without_losing_settings_or_history() {
     assert!(editor.redo());
     assert_eq!(editor.project().snapshot(), disabled);
     editor
-        .execute(Command::SetAudioClipWarp {
+        .execute(Command::from(crate::ClipCommand::SetAudioClipWarp {
             clip,
             settings: Some(settings),
-        })
+        }))
         .unwrap();
     assert_eq!(editor.project().snapshot(), warped);
     editor
-        .execute(Command::SetAudioClipPitch { clip, cents: 300 })
+        .execute(Command::from(crate::ClipCommand::SetAudioClipPitch {
+            clip,
+            cents: 300,
+        }))
         .unwrap();
     let pitched = editor.project().snapshot();
     assert!(editor.execute(off).is_err());
@@ -77,30 +80,30 @@ fn enabling_warp_chooses_modes_per_source_and_keeps_one_history_step() {
     let mut editor = Editor::new(Project::new(48_000).unwrap(), 8).unwrap();
     let [short, long] = [48_000, 20_000_000].map(|frames| {
         let Created::Imported { clip, .. } = editor
-            .execute(Command::ImportAudioTrack {
+            .execute(Command::from(crate::ClipCommand::ImportAudioTrack {
                 name: "audio".into(),
                 path: format!("{frames}.wav").into(),
                 sample_rate: 48_000,
                 frames,
-            })
+            }))
             .unwrap()
         else {
             panic!("fixture import");
         };
         editor
-            .execute(Command::SetClipFades {
+            .execute(Command::from(crate::ClipCommand::SetClipFades {
                 clip,
                 fade_in: 0,
                 fade_out: 0,
-            })
+            }))
             .unwrap();
         clip
     });
     let before = editor.project().snapshot();
-    let enable = Command::EditClips {
+    let enable = Command::from(crate::ClipCommand::EditClips {
         clips: vec![short, long],
         edit: ClipEdit::WarpEnabled { enabled: true },
-    };
+    });
     editor.execute(enable.clone()).unwrap();
     let mode = |clip| {
         let item = editor.project().clip(clip).unwrap();
@@ -125,10 +128,10 @@ fn enabling_warp_chooses_modes_per_source_and_keeps_one_history_step() {
         seed: 42,
     };
     editor
-        .execute(Command::EditClips {
+        .execute(Command::from(crate::ClipCommand::EditClips {
             clips: vec![long],
             edit: ClipEdit::WarpMode { mode: authored },
-        })
+        }))
         .unwrap();
     assert_eq!(
         editor
@@ -142,11 +145,11 @@ fn enabling_warp_chooses_modes_per_source_and_keeps_one_history_step() {
     assert!(editor.undo());
     assert!(editor.undo());
     editor
-        .execute(Command::SetClipFades {
+        .execute(Command::from(crate::ClipCommand::SetClipFades {
             clip: long,
             fade_in: 64,
             fade_out: 0,
-        })
+        }))
         .unwrap();
     let faded = editor.project().snapshot();
     assert!(editor.execute(enable).is_err());
@@ -169,12 +172,12 @@ fn long_streamable_warp_stretch_keeps_preview_command_and_history_aligned() {
     ] {
         let mut editor = Editor::new(Project::new(48_000).unwrap(), 8).unwrap();
         let Created::Imported { clip, .. } = editor
-            .execute(Command::ImportAudioTrack {
+            .execute(Command::from(crate::ClipCommand::ImportAudioTrack {
                 name: "long".into(),
                 path: "long.wav".into(),
                 sample_rate: 48_000,
                 frames: SOURCE,
-            })
+            }))
             .unwrap()
         else {
             panic!("fixture import");
@@ -185,10 +188,10 @@ fn long_streamable_warp_stretch_keeps_preview_command_and_history_aligned() {
                 crate::default_audio_warp(project.clip(clip).unwrap(), project.tempo_map(), mode)
                     .unwrap();
             editor
-                .execute(Command::SetAudioClipWarp {
+                .execute(Command::from(crate::ClipCommand::SetAudioClipWarp {
                     clip,
                     settings: Some(settings),
-                })
+                }))
                 .unwrap();
         }
         let project = editor.project();
@@ -217,11 +220,11 @@ fn long_streamable_warp_stretch_keeps_preview_command_and_history_aligned() {
             authored_mode.unwrap_or(WarpMode::Tones { grain_ms: 40 })
         );
         editor
-            .execute(Command::StretchAudioClipEdge {
+            .execute(Command::from(crate::ClipCommand::StretchAudioClipEdge {
                 clip,
                 edge: TrimEdge::Right,
                 frame: END,
-            })
+            }))
             .unwrap();
         assert_eq!(editor.project().clip(clip), Some(&preview));
         let after = editor.project().snapshot();
@@ -243,22 +246,22 @@ fn full_long_granular_roots_preserve_history_and_refuse_resident_shapes() {
     ] {
         let mut editor = Editor::new(Project::new(48_000).unwrap(), 16).unwrap();
         let Created::Imported { clip, .. } = editor
-            .execute(Command::ImportAudioTrack {
+            .execute(Command::from(crate::ClipCommand::ImportAudioTrack {
                 name: "long".into(),
                 path: "long.wav".into(),
                 sample_rate: 48_000,
                 frames: 20_000_000,
-            })
+            }))
             .unwrap()
         else {
             panic!("fixture import")
         };
         editor
-            .execute(Command::SetClipFades {
+            .execute(Command::from(crate::ClipCommand::SetClipFades {
                 clip,
                 fade_in: 0,
                 fade_out: 0,
-            })
+            }))
             .unwrap();
         let before = editor.project().snapshot();
         let warp = crate::default_audio_warp(
@@ -268,10 +271,10 @@ fn full_long_granular_roots_preserve_history_and_refuse_resident_shapes() {
         )
         .unwrap();
         editor
-            .execute(Command::SetAudioClipWarp {
+            .execute(Command::from(crate::ClipCommand::SetAudioClipWarp {
                 clip,
                 settings: Some(warp),
-            })
+            }))
             .unwrap();
         let after = editor.project().snapshot();
         assert_eq!(
@@ -284,11 +287,11 @@ fn full_long_granular_roots_preserve_history_and_refuse_resident_shapes() {
         assert_eq!(editor.project().snapshot(), after);
         assert!(
             editor
-                .execute(Command::SetClipFades {
+                .execute(Command::from(crate::ClipCommand::SetClipFades {
                     clip,
                     fade_in: 8,
                     fade_out: 8
-                })
+                }))
                 .is_err()
         );
         assert_eq!(editor.project().snapshot(), after);
@@ -305,21 +308,24 @@ fn full_long_granular_roots_preserve_history_and_refuse_resident_shapes() {
         unsupported.mode = WarpMode::Complex;
         assert!(
             editor
-                .execute(Command::SetAudioClipWarp {
+                .execute(Command::from(crate::ClipCommand::SetAudioClipWarp {
                     clip,
                     settings: Some(unsupported)
-                })
+                }))
                 .is_err()
         );
         assert_eq!(editor.project().snapshot(), after);
         editor
-            .execute(Command::SetAudioClipPitch { clip, cents: 300 })
+            .execute(Command::from(crate::ClipCommand::SetAudioClipPitch {
+                clip,
+                cents: 300,
+            }))
             .unwrap();
-        let cropped = editor.execute(Command::TrimClipEdge {
+        let cropped = editor.execute(Command::from(crate::ClipCommand::TrimClipEdge {
             clip,
             edge: crate::TrimEdge::Left,
             frame: 1000,
-        });
+        }));
         assert!(cropped.is_ok());
         let project = editor.project();
         assert!(

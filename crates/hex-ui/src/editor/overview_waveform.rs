@@ -529,11 +529,11 @@ mod tests {
         use hex_session::source_overview_test_support::Fixture;
         let mut editor = Editor::new(Project::new(8000).unwrap(), 1).unwrap();
         let Created::Asset(asset) = editor
-            .execute(Command::AddAsset {
+            .execute(Command::from(hex_project::ClipCommand::AddAsset {
                 path: "original.wav".into(),
                 sample_rate: 8000,
                 frames: 3,
-            })
+            }))
             .unwrap()
         else {
             panic!("asset");
@@ -612,11 +612,11 @@ mod tests {
             let mut sources = sources;
             let mut editor = Editor::new(Project::new(48000).unwrap(), 1).unwrap();
             let Created::Asset(asset) = editor
-                .execute(Command::AddAsset {
+                .execute(Command::from(hex_project::ClipCommand::AddAsset {
                     path: "original.wav".into(),
                     sample_rate: 48000,
                     frames: 8195,
-                })
+                }))
                 .unwrap()
             else {
                 panic!("asset");

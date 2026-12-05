@@ -15,31 +15,35 @@ fn paused_native_sampler_keeps_its_resident_source_lease() {
 
     let mut editor = Editor::new(Project::new(48_000).unwrap(), 8).unwrap();
     let Created::Asset(asset) = editor
-        .execute(Command::ImportDeviceAsset {
-            path: "monitor-source.wav".into(),
-            sample_rate: 48_000,
-            frames: 512,
-        })
+        .execute(Command::from(
+            hex_project::DeviceCommand::ImportDeviceAsset {
+                path: "monitor-source.wav".into(),
+                sample_rate: 48_000,
+                frames: 512,
+            },
+        ))
         .unwrap()
     else {
         panic!("asset")
     };
     let Created::Track(track) = editor
-        .execute(Command::InsertTrackWithDevice {
-            name: "sampler".into(),
-            before_track: None,
-            slot: hex_project::TrackDeviceSlot::Instrument,
-            state: crate::native_device_resources::current_sampler_fixture::one_shot_state(
-                512, asset,
-            )
-            .unwrap(),
-        })
+        .execute(Command::from(
+            hex_project::TrackCommand::InsertTrackWithDevice {
+                name: "sampler".into(),
+                before_track: None,
+                slot: hex_project::TrackDeviceSlot::Instrument,
+                state: crate::native_device_resources::current_sampler_fixture::one_shot_state(
+                    512, asset,
+                )
+                .unwrap(),
+            },
+        ))
         .unwrap()
     else {
         panic!("sampler track")
     };
     editor
-        .execute(Command::InsertDevice {
+        .execute(Command::from(hex_project::DeviceCommand::InsertDevice {
             track,
             before: None,
             state: crate::default_native_device_state_for_class(
@@ -47,7 +51,7 @@ fn paused_native_sampler_keeps_its_resident_source_lease() {
                 DeviceTypeId::from_static("hex.limiter"),
             )
             .unwrap(),
-        })
+        }))
         .unwrap();
     let cancel = AtomicBool::new(false);
     let mut store = ResidentDeviceAssets::default();
@@ -168,11 +172,13 @@ fn registered_sampler_fixture(streamed: bool, shared: bool) {
     let cancel = AtomicBool::new(false);
     let mut editor = Editor::new(Project::new(16000).unwrap(), 16).unwrap();
     let Created::Asset(asset) = editor
-        .execute(Command::ImportDeviceAsset {
-            path: "source.wav".into(),
-            sample_rate: 8000,
-            frames: 4,
-        })
+        .execute(Command::from(
+            hex_project::DeviceCommand::ImportDeviceAsset {
+                path: "source.wav".into(),
+                sample_rate: 8000,
+                frames: 4,
+            },
+        ))
         .unwrap()
     else {
         panic!("asset")
@@ -202,45 +208,49 @@ fn registered_sampler_fixture(streamed: bool, shared: bool) {
         .unwrap();
     for (name, state) in [("sampler", sampler_state), ("vector", vector_state.clone())] {
         let Created::Track(track) = editor
-            .execute(Command::AddMidiTrack { name: name.into() })
+            .execute(Command::from(hex_project::MidiCommand::AddMidiTrack {
+                name: name.into(),
+            }))
             .unwrap()
         else {
             panic!("midi track")
         };
         editor
-            .execute(Command::InsertInstrument { track, state })
+            .execute(Command::from(
+                hex_project::DeviceCommand::InsertInstrument { track, state },
+            ))
             .unwrap();
         let Created::Clip(clip) = editor
-            .execute(Command::PlaceMidiClip {
+            .execute(Command::from(hex_project::MidiCommand::PlaceMidiClip {
                 track,
                 start: BeatTime::ZERO,
                 length: BeatTime::ONE,
-            })
+            }))
             .unwrap()
         else {
             panic!("midi clip")
         };
         editor
-            .execute(Command::AddMidiNote {
+            .execute(Command::from(hex_project::MidiCommand::AddMidiNote {
                 clip,
                 start: BeatTime::ZERO,
                 duration: BeatTime::ONE,
                 pitch: 60,
                 channel: 0,
                 velocity: 127,
-            })
+            }))
             .unwrap();
     }
     let Created::Track(audio_track) = editor
-        .execute(Command::AddTrack {
+        .execute(Command::from(hex_project::TrackCommand::AddTrack {
             name: "audio".into(),
-        })
+        }))
         .unwrap()
     else {
         panic!("audio track")
     };
     editor
-        .execute(Command::PlaceClip {
+        .execute(Command::from(hex_project::ClipCommand::PlaceClip {
             track: audio_track,
             asset,
             start: 0,
@@ -248,7 +258,7 @@ fn registered_sampler_fixture(streamed: bool, shared: bool) {
             source_offset: 0,
             source_length: 8,
             looping: false,
-        })
+        }))
         .unwrap();
     let shared_contributor = shared.then(|| {
         let receiver = editor.project().tracks()[0].id();
@@ -259,38 +269,38 @@ fn registered_sampler_fixture(streamed: bool, shared: bool) {
             .source_id()
             .unwrap();
         let Created::Track(contributor) = editor
-            .execute(Command::AddMidiTrack {
+            .execute(Command::from(hex_project::MidiCommand::AddMidiTrack {
                 name: "shared contributor".into(),
-            })
+            }))
             .unwrap()
         else {
             panic!("contributor")
         };
         editor
-            .execute(Command::BindTrackSource {
+            .execute(Command::from(hex_project::DeviceCommand::BindTrackSource {
                 track: contributor,
                 source: Some(source),
-            })
+            }))
             .unwrap();
         let Created::Clip(clip) = editor
-            .execute(Command::PlaceMidiClip {
+            .execute(Command::from(hex_project::MidiCommand::PlaceMidiClip {
                 track: contributor,
                 start: BeatTime::ZERO,
                 length: BeatTime::ONE,
-            })
+            }))
             .unwrap()
         else {
             panic!("contributor clip")
         };
         editor
-            .execute(Command::AddMidiNote {
+            .execute(Command::from(hex_project::MidiCommand::AddMidiNote {
                 clip,
                 start: BeatTime::ZERO,
                 duration: BeatTime::ONE,
                 pitch: 64,
                 channel: 0,
                 velocity: 127,
-            })
+            }))
             .unwrap();
         contributor
     });
@@ -363,10 +373,10 @@ fn registered_sampler_fixture(streamed: bool, shared: bool) {
         let mut bypassed = Editor::new(editor.project().clone(), 16).unwrap();
         let device = bypassed.project().tracks()[0].instrument().unwrap().id();
         bypassed
-            .execute(Command::SetDeviceBypass {
+            .execute(Command::from(hex_project::DeviceCommand::SetDeviceBypass {
                 device,
                 bypassed: true,
-            })
+            }))
             .unwrap();
         let bypassed_resources = PreparedDeviceResources::prepare_on_control(
             &store,
@@ -459,22 +469,30 @@ fn registered_sampler_fixture(streamed: bool, shared: bool) {
             .map(|track| track.id())
             .collect::<Vec<_>>();
         for track in unrelated {
-            closed.execute(Command::RemoveTrack(track)).unwrap();
+            closed
+                .execute(Command::from(hex_project::TrackCommand::RemoveTrack(track)))
+                .unwrap();
         }
         assert!(matches!(
             super::super::current_sampler::validate_project(closed.project()),
             Err(AudioStorageError::UnsupportedGraph)
         ));
-        closed.execute(Command::RemoveTrack(contributor)).unwrap();
+        closed
+            .execute(Command::from(hex_project::TrackCommand::RemoveTrack(
+                contributor,
+            )))
+            .unwrap();
         assert_eq!(
             super::super::current_sampler::validate_project(closed.project()),
             Ok(true)
         );
         editor
-            .execute(Command::SetNativeSourceReceiver {
-                source,
-                track: Some(contributor),
-            })
+            .execute(Command::from(
+                hex_project::DeviceCommand::SetNativeSourceReceiver {
+                    source,
+                    track: Some(contributor),
+                },
+            ))
             .unwrap();
         assert!(resources.validate_project(editor.project()).is_err());
         let moved = PreparedDeviceResources::prepare_on_control(
@@ -489,10 +507,12 @@ fn registered_sampler_fixture(streamed: bool, shared: bool) {
         assert!(moved.lease_on_control(receiver).unwrap().is_none());
         assert!(moved.lease_on_control(contributor).unwrap().is_some());
         editor
-            .execute(Command::SetNativeSourceReceiver {
-                source,
-                track: None,
-            })
+            .execute(Command::from(
+                hex_project::DeviceCommand::SetNativeSourceReceiver {
+                    source,
+                    track: None,
+                },
+            ))
             .unwrap();
         let silent = PreparedDeviceResources::prepare_on_control(
             &store,
@@ -1053,22 +1073,26 @@ fn pcm_limits() -> AudioStorageLedgerReservation {
 fn duplicated_sampler_admits_independent_configurations_over_one_pcm_source() {
     let mut editor = Editor::new(Project::new(48_000).unwrap(), 8).unwrap();
     let Created::Asset(asset) = editor
-        .execute(Command::ImportDeviceAsset {
-            path: "duplicate-source.wav".into(),
-            sample_rate: 48_000,
-            frames: 512,
-        })
+        .execute(Command::from(
+            hex_project::DeviceCommand::ImportDeviceAsset {
+                path: "duplicate-source.wav".into(),
+                sample_rate: 48_000,
+                frames: 512,
+            },
+        ))
         .unwrap()
     else {
         panic!("asset");
     };
     let Created::Track(track) = editor
-        .execute(Command::InsertTrackWithDevice {
-            name: "sampler".into(),
-            before_track: None,
-            slot: hex_project::TrackDeviceSlot::Instrument,
-            state: super::super::current_sampler_fixture::one_shot_state(512, asset).unwrap(),
-        })
+        .execute(Command::from(
+            hex_project::TrackCommand::InsertTrackWithDevice {
+                name: "sampler".into(),
+                before_track: None,
+                slot: hex_project::TrackDeviceSlot::Instrument,
+                state: super::super::current_sampler_fixture::one_shot_state(512, asset).unwrap(),
+            },
+        ))
         .unwrap()
     else {
         panic!("sampler track");
@@ -1102,10 +1126,10 @@ fn duplicated_sampler_admits_independent_configurations_over_one_pcm_source() {
     };
     let original = prepare(editor.project());
     let Created::Tracks { first: copy, .. } = editor
-        .execute(Command::DuplicateTracks {
+        .execute(Command::from(hex_project::TrackCommand::DuplicateTracks {
             tracks: hex_project::TrackSelectionIds::new(&[track]).unwrap(),
             without_clips: false,
-        })
+        }))
         .unwrap()
     else {
         panic!("duplicated track");
@@ -1191,12 +1215,12 @@ fn paused_monitor_retains_deduplicated_pcm_and_budget_through_owner_destruction(
 
     let mut editor = Editor::new(Project::new(48_000).unwrap(), 8).unwrap();
     let Created::Imported { track, asset, .. } = editor
-        .execute(Command::ImportAudioTrack {
+        .execute(Command::from(hex_project::ClipCommand::ImportAudioTrack {
             name: "audio".into(),
             path: "monitor.wav".into(),
             sample_rate: 48_000,
             frames: 4,
-        })
+        }))
         .unwrap()
     else {
         panic!("audio track")
@@ -1362,14 +1386,16 @@ fn native_source_program_bytes_remain_charged_through_refusal_and_matching_retir
             let registry = hex_devices::native_instrument_registry().unwrap();
             let mut editor = Editor::new(Project::new(48000).unwrap(), 16).unwrap();
             let Created::Track(track) = editor
-                .execute(Command::InsertTrackWithDevice {
-                    name: "program custody".into(),
-                    before_track: None,
-                    slot: hex_project::TrackDeviceSlot::Instrument,
-                    state: registry
-                        .default_state(hex_devices::fm4::device::FM4_TYPE_ID)
-                        .unwrap(),
-                })
+                .execute(Command::from(
+                    hex_project::TrackCommand::InsertTrackWithDevice {
+                        name: "program custody".into(),
+                        before_track: None,
+                        slot: hex_project::TrackDeviceSlot::Instrument,
+                        state: registry
+                            .default_state(hex_devices::fm4::device::FM4_TYPE_ID)
+                            .unwrap(),
+                    },
+                ))
                 .unwrap()
             else {
                 panic!("track")
@@ -1383,15 +1409,17 @@ fn native_source_program_bytes_remain_charged_through_refusal_and_matching_retir
                 .id();
             let plain = editor.project().clone();
             editor
-                .execute(Command::ReplaceDeviceAutomation {
-                    device,
-                    parameter: hex_devices::fm4::device::parameter::carrier(1),
-                    points: vec![hex_project::AutomationPoint {
-                        beat: BeatTime::ZERO,
-                        value: hex_project::AutomationValue::new(0.75).unwrap(),
-                        outgoing: hex_project::AutomationInterpolation::Linear,
-                    }],
-                })
+                .execute(Command::from(
+                    hex_project::AutomationCommand::ReplaceDeviceAutomation {
+                        device,
+                        parameter: hex_devices::fm4::device::parameter::carrier(1),
+                        points: vec![hex_project::AutomationPoint {
+                            beat: BeatTime::ZERO,
+                            value: hex_project::AutomationValue::new(0.75).unwrap(),
+                            outgoing: hex_project::AutomationInterpolation::Linear,
+                        }],
+                    },
+                ))
                 .unwrap();
             let cancel = AtomicBool::new(false);
             let store = ResidentDeviceAssets::default();
@@ -1515,11 +1543,13 @@ fn ordinary_sampler_gain_on_control(host_output: bool) {
     let cancel = AtomicBool::new(false);
     let mut editor = Editor::new(Project::new(RATE).unwrap(), 16).unwrap();
     let Created::Asset(asset) = editor
-        .execute(Command::ImportDeviceAsset {
-            path: "source.wav".into(),
-            sample_rate: RATE,
-            frames: pcm.len() as u64,
-        })
+        .execute(Command::from(
+            hex_project::DeviceCommand::ImportDeviceAsset {
+                path: "source.wav".into(),
+                sample_rate: RATE,
+                frames: pcm.len() as u64,
+            },
+        ))
         .unwrap()
     else {
         panic!("asset");
@@ -1542,12 +1572,14 @@ fn ordinary_sampler_gain_on_control(host_output: bool) {
         }])
         .unwrap();
     let Created::Track(track) = editor
-        .execute(Command::InsertTrackWithDevice {
-            name: "sampler".into(),
-            before_track: None,
-            slot: hex_project::TrackDeviceSlot::Instrument,
-            state: original.clone(),
-        })
+        .execute(Command::from(
+            hex_project::TrackCommand::InsertTrackWithDevice {
+                name: "sampler".into(),
+                before_track: None,
+                slot: hex_project::TrackDeviceSlot::Instrument,
+                state: original.clone(),
+            },
+        ))
         .unwrap()
     else {
         panic!("track");
@@ -1560,42 +1592,46 @@ fn ordinary_sampler_gain_on_control(host_output: bool) {
         .unwrap()
         .id();
     let Created::Clip(arrangement) = editor
-        .execute(Command::PlaceMidiClip {
+        .execute(Command::from(hex_project::MidiCommand::PlaceMidiClip {
             track,
             start: BeatTime::ZERO,
             length: BeatTime::ONE,
-        })
+        }))
         .unwrap()
     else {
         panic!("arrangement clip");
     };
     let Created::Scene(scene) = editor
-        .execute(Command::AddScene { name: "a".into() })
+        .execute(Command::from(hex_project::ClipCommand::AddScene {
+            name: "a".into(),
+        }))
         .unwrap()
     else {
         panic!("scene");
     };
     let Created::SessionClip(session) = editor
-        .execute(Command::CreateSessionMidiClip {
-            track,
-            scene,
-            name: "session".into(),
-            source_length: BeatTime::ONE,
-        })
+        .execute(Command::from(
+            hex_project::ClipCommand::CreateSessionMidiClip {
+                track,
+                scene,
+                name: "session".into(),
+                source_length: BeatTime::ONE,
+            },
+        ))
         .unwrap()
     else {
         panic!("session clip");
     };
     for clip in [arrangement, session] {
         editor
-            .execute(Command::AddMidiNote {
+            .execute(Command::from(hex_project::MidiCommand::AddMidiNote {
                 clip,
                 start: BeatTime::ZERO,
                 duration: BeatTime::ONE,
                 pitch: 60,
                 channel: 0,
                 velocity: 127,
-            })
+            }))
             .unwrap();
     }
     assert_eq!(
@@ -1656,25 +1692,27 @@ fn ordinary_sampler_gain_on_control(host_output: bool) {
         .encode()
         .unwrap(),
     };
-    let edit = |target, amount| Command::ReplaceDeviceModulation {
-        device,
-        modulation: DeviceModulation::new(
-            vec![slot.clone()],
-            vec![DeviceModulationRoute {
-                id: ModulationRouteId::new(next + 1).unwrap(),
-                source,
-                output: ModulationOutputId::MAIN,
-                destination: ModulationDestination::Device {
-                    device_type: TYPE_ID,
-                    target,
-                    vst3_class: None,
-                },
-                amount: ModulationAmount::new(amount).unwrap(),
-                range: ModulationRange::default(),
-                enabled: true,
-            }],
-        )
-        .unwrap(),
+    let edit = |target, amount| {
+        Command::from(hex_project::DeviceCommand::ReplaceDeviceModulation {
+            device,
+            modulation: DeviceModulation::new(
+                vec![slot.clone()],
+                vec![DeviceModulationRoute {
+                    id: ModulationRouteId::new(next + 1).unwrap(),
+                    source,
+                    output: ModulationOutputId::MAIN,
+                    destination: ModulationDestination::Device {
+                        device_type: TYPE_ID,
+                        target,
+                        vst3_class: None,
+                    },
+                    amount: ModulationAmount::new(amount).unwrap(),
+                    range: ModulationRange::default(),
+                    enabled: true,
+                }],
+            )
+            .unwrap(),
+        })
     };
     let (target, first_depth, second_depth) = if host_output {
         (
@@ -1801,22 +1839,22 @@ fn repitch_requirement_owner_is_counted_in_native_admission() {
 
     let mut editor = Editor::new(Project::new(16_000).unwrap(), 8).unwrap();
     let Created::Imported { clip, asset, .. } = editor
-        .execute(Command::ImportAudioTrack {
+        .execute(Command::from(hex_project::ClipCommand::ImportAudioTrack {
             name: "clip".into(),
             path: "clip.wav".into(),
             sample_rate: 16_000,
             frames: 8_000,
-        })
+        }))
         .unwrap()
     else {
         panic!("fixture")
     };
     editor
-        .execute(Command::SetClipFades {
+        .execute(Command::from(hex_project::ClipCommand::SetClipFades {
             clip,
             fade_in: 0,
             fade_out: 0,
-        })
+        }))
         .unwrap();
     let warp = default_audio_warp(
         editor.project().clip(clip).unwrap(),
@@ -1825,10 +1863,10 @@ fn repitch_requirement_owner_is_counted_in_native_admission() {
     )
     .unwrap();
     editor
-        .execute(Command::SetAudioClipWarp {
+        .execute(Command::from(hex_project::ClipCommand::SetAudioClipWarp {
             clip,
             settings: Some(warp),
-        })
+        }))
         .unwrap();
     let raw = crate::StreamedSourceMetadata::new(
         crate::StreamSourceKey::new(1, asset),

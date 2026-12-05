@@ -5,18 +5,20 @@ use super::*;
 fn retained_source_path_indicator_is_rendered_with_the_existing_chain(cx: &mut TestAppContext) {
     let mut model = Editor::new(Project::new(48_000).unwrap(), 8).unwrap();
     let Created::Track(track) = model
-        .execute(Command::InsertTrackWithDevice {
-            name: "receiver".into(),
-            before_track: None,
-            slot: hex_project::TrackDeviceSlot::Instrument,
-            state: hex_project::default_instrument_state().unwrap(),
-        })
+        .execute(Command::from(
+            hex_project::TrackCommand::InsertTrackWithDevice {
+                name: "receiver".into(),
+                before_track: None,
+                slot: hex_project::TrackDeviceSlot::Instrument,
+                state: hex_project::default_instrument_state().unwrap(),
+            },
+        ))
         .unwrap()
     else {
         panic!("receiver")
     };
     let Created::Device(effect) = model
-        .execute(Command::InsertDevice {
+        .execute(Command::from(hex_project::DeviceCommand::InsertDevice {
             track,
             before: None,
             state: hex_engine::default_native_device_state_for_class(
@@ -24,7 +26,7 @@ fn retained_source_path_indicator_is_rendered_with_the_existing_chain(cx: &mut T
                 hex_lattice_contract::DeviceTypeId::from_static("hex.utility"),
             )
             .unwrap(),
-        })
+        }))
         .unwrap()
     else {
         panic!("effect")

@@ -1,0 +1,252 @@
+//! Track, return-bus, mixer, mark-type, transport, and project-setting commands.
+use super::{CapturedNoteBatch, Command, TrackDeviceSlot};
+use crate::{AssetId, ReturnId, TrackId};
+use std::path::PathBuf;
+
+#[derive(Debug, Clone)]
+pub enum TrackCommand {
+    /// One retrospective performance, prepared and committed in a single history step.
+    RetrospectiveCapture {
+        commands: Vec<Command>,
+        session_notes: Option<CapturedNoteBatch>,
+    },
+    /// Group selected subtrees in display order at the last member's position
+    /// and parent. A selected ancestor owns the position of its descendants.
+    GroupTracks {
+        tracks: crate::TrackSelectionIds,
+        name: String,
+    },
+    /// Remove the group bus, retaining ordered children under its former parent.
+    UngroupTrack(TrackId),
+    /// Move complete subtrees to an explicitly captured parent/child boundary.
+    ReparentTracks {
+        tracks: crate::TrackSelectionIds,
+        destination: crate::TrackDestination,
+    },
+    /// Duplicate the complete selected subtrees after their last source root.
+    DuplicateTracks {
+        tracks: crate::TrackSelectionIds,
+        without_clips: bool,
+    },
+    /// Replace validated project tuning and audition settings in one history step.
+    SetTuning(hex_tuning::ProjectTuning),
+    SetTrackColor {
+        track: TrackId,
+        color: crate::ElementColor,
+    },
+    /// Toggle or paint a visual Arrangement mark range across the selected tracks.
+    ToggleTrackFocalRange {
+        tracks: Vec<TrackId>,
+        start: crate::BeatTime,
+        end: crate::BeatTime,
+        mark_type: crate::FocalMarkTarget,
+    },
+    /// Remove any visual Arrangement mark overlap across `[start, end)` on one track.
+    RemoveTrackFocalRange {
+        track: TrackId,
+        start: crate::BeatTime,
+        end: crate::BeatTime,
+    },
+    /// Seed starter mark types when a project has none.
+    SeedDefaultMarkTypes,
+    /// Add a new project-level mark type.
+    AddMarkType {
+        name: String,
+        color: crate::ElementColor,
+    },
+    /// Rename or recolor an existing project-level mark type.
+    UpdateMarkType {
+        mark_type: crate::MarkTypeId,
+        name: String,
+        color: crate::ElementColor,
+    },
+    /// Remove a project-level mark type and every track mark range using it.
+    RemoveMarkType(crate::MarkTypeId),
+    /// One prepared history operation creates a normal hybrid track with a device.
+    InsertTrackWithDevice {
+        name: String,
+        before_track: Option<TrackId>,
+        slot: TrackDeviceSlot,
+        state: hex_lattice_contract::NativeDeviceState,
+    },
+    /// Like `InsertTrackWithDevice`, with an automatic name: `device_name` for an
+    /// instrument slot, otherwise the model-owned default name.
+    InsertDefaultTrackWithDevice {
+        before_track: Option<TrackId>,
+        slot: TrackDeviceSlot,
+        state: hex_lattice_contract::NativeDeviceState,
+        device_name: String,
+    },
+    /// Create an automatically named device-bearing track with finite linear gain in `0..=2`.
+    InsertDefaultTrackWithDeviceAndGain {
+        before_track: Option<TrackId>,
+        slot: TrackDeviceSlot,
+        state: hex_lattice_contract::NativeDeviceState,
+        device_name: String,
+        gain: f32,
+    },
+    /// Freeze an ordinary track by adopting a newly rendered project-rate WAV asset,
+    /// leaving all original clips, MIDI, instrument, devices, and automation intact.
+    FreezeTrack {
+        track: TrackId,
+        path: PathBuf,
+        start: u64,
+        duration: u64,
+        frames: u64,
+    },
+    /// Freeze an ordinary track using an already registered project-rate asset.
+    FreezeTrackWithAsset {
+        track: TrackId,
+        asset: AssetId,
+        start: u64,
+        duration: u64,
+    },
+    /// Unfreeze a frozen track, restoring live playback of its untouched original content.
+    UnfreezeTrack {
+        track: TrackId,
+    },
+    AddReturnTrack {
+        name: String,
+    },
+    /// Create a return bus with finite linear gain in `0..=2` in one edit.
+    AddReturnTrackWithGain {
+        name: String,
+        gain: f32,
+    },
+    RemoveReturnTrack(ReturnId),
+    RenameReturnTrack {
+        return_track: ReturnId,
+        name: String,
+    },
+    ReturnGain {
+        return_track: ReturnId,
+        gain: f32,
+    },
+    ReturnMute {
+        return_track: ReturnId,
+        muted: bool,
+    },
+    /// Zero removes the sparse send; positive levels use the linear 0..2 domain.
+    SetReturnSend {
+        track: TrackId,
+        return_track: ReturnId,
+        gain: f32,
+    },
+    /// Insert complete captured tracks in canonical order with fresh identities.
+    PasteTracks {
+        clipboard: std::sync::Arc<crate::TrackClipboard>,
+        destination: crate::TrackDestination,
+    },
+    AddTrack {
+        name: String,
+    },
+    /// Insert an empty hybrid track before a stable anchor, or append with None.
+    InsertTrack {
+        name: String,
+        before_track: Option<TrackId>,
+    },
+    /// Insert an ordinary track named by the model (`track N`); the name stays
+    /// automatic until the user renames it.
+    InsertDefaultTrack {
+        before_track: Option<TrackId>,
+    },
+    /// Insert an automatically named track with a validated initial linear gain.
+    InsertDefaultTrackWithGain {
+        before_track: Option<TrackId>,
+        gain: f32,
+    },
+    /// Move a complete ordinary track before a stable anchor, or to the end
+    /// with None. Already adjacent, self, and already-last drops are no-ops.
+    /// Returns use distinct ReturnId owners and remain in their own partition;
+    /// Main is not a Track. Neither can be addressed by this typed command.
+    MoveTrackBefore {
+        track: TrackId,
+        before: Option<TrackId>,
+    },
+    /// Move complete selected ordinary tracks as one block in canonical order.
+    /// A selected anchor or an already-adjacent block is a no-op. Identity-owned
+    /// content, routing and automation remain attached; one history edit owns it.
+    MoveTracksBefore {
+        tracks: crate::TrackSelectionIds,
+        before: Option<TrackId>,
+    },
+    RemoveTrack(TrackId),
+    /// Remove explicit tracks through the existing cleanup as one history edit.
+    RemoveTracks(Vec<TrackId>),
+    SetTrackTags {
+        track: TrackId,
+        tags: Vec<crate::TrackTag>,
+    },
+    RenameTrack {
+        track: TrackId,
+        name: String,
+    },
+    Gain {
+        track: TrackId,
+        gain: f32,
+    },
+    /// Change a bounded set of static track gains atomically in one history step.
+    SetTrackGains {
+        gains: Vec<(TrackId, f32)>,
+    },
+    /// Set original Hex stereo balance.
+    Balance {
+        track: TrackId,
+        balance: f32,
+    },
+    MasterGain {
+        gain: f32,
+    },
+    /// Replace all project tempo points and retain musical clip onsets.
+    /// Audio keeps its source processing; colliding tails are non-destructively
+    /// cropped at the next placed clip's onset, preserving all clip identities.
+    SetProjectTempo {
+        tempo: crate::Tempo,
+    },
+    SetTempoPoint {
+        beat: crate::BeatTime,
+        tempo: crate::Tempo,
+    },
+    SetMeterPoint {
+        beat: crate::BeatTime,
+        meter: crate::Meter,
+    },
+    Mute {
+        track: TrackId,
+        muted: bool,
+    },
+    /// Toggle track solo. Exclusive solo clears other solos only when enabling.
+    ToggleSolo {
+        track: TrackId,
+        exclusive: bool,
+    },
+    /// Toggle one frozen selection atomically. Mixed states enable every member;
+    /// all-soloed members disable together. Exclusive enabling clears outsiders,
+    /// while disabling preserves them. Stale membership refuses before mutation.
+    ToggleSoloTracks {
+        tracks: crate::TrackSelectionIds,
+        exclusive: bool,
+    },
+    SetLoopRegion {
+        start: u64,
+        end: u64,
+        enabled: bool,
+    },
+    ToggleLoopRegion,
+    ClearLoopRegion,
+    GainBy {
+        track: TrackId,
+        amount: f32,
+    },
+    BalanceBy {
+        track: TrackId,
+        amount: f32,
+    },
+    MasterGainBy {
+        amount: f32,
+    },
+    ToggleMute(TrackId),
+    /// Mute every explicit member if any is unmuted; otherwise unmute all.
+    /// Reject stale membership before mutation; one command is one undo step.
+    ToggleTracksMute(crate::TrackSelectionIds),
+}

@@ -29,31 +29,39 @@ mod tests {
 
     fn session_audio_cell(source_start: u64, source_end: u64) -> (Editor, hex_project::ClipId) {
         let mut editor = Editor::new(Project::new(48_000).expect("project"), 8).expect("editor");
-        let Ok(Created::Track(track)) = editor.execute(Command::AddTrack {
-            name: "audio".into(),
-        }) else {
+        let Ok(Created::Track(track)) =
+            editor.execute(Command::from(hex_project::TrackCommand::AddTrack {
+                name: "audio".into(),
+            }))
+        else {
             panic!("track")
         };
-        let Ok(Created::Scene(scene)) = editor.execute(Command::AddScene {
-            name: "scene".into(),
-        }) else {
+        let Ok(Created::Scene(scene)) =
+            editor.execute(Command::from(hex_project::ClipCommand::AddScene {
+                name: "scene".into(),
+            }))
+        else {
             panic!("scene")
         };
-        let Ok(Created::Asset(asset)) = editor.execute(Command::AddAsset {
-            path: "source.wav".into(),
-            sample_rate: 48_000,
-            frames: 1_000,
-        }) else {
+        let Ok(Created::Asset(asset)) =
+            editor.execute(Command::from(hex_project::ClipCommand::AddAsset {
+                path: "source.wav".into(),
+                sample_rate: 48_000,
+                frames: 1_000,
+            }))
+        else {
             panic!("asset")
         };
-        let Ok(Created::SessionClip(clip)) = editor.execute(Command::CreateSessionAudioClip {
-            track,
-            scene,
-            name: "audio".into(),
-            asset,
-            source_start,
-            source_end,
-        }) else {
+        let Ok(Created::SessionClip(clip)) = editor.execute(Command::from(
+            hex_project::ClipCommand::CreateSessionAudioClip {
+                track,
+                scene,
+                name: "audio".into(),
+                asset,
+                source_start,
+                source_end,
+            },
+        )) else {
             panic!("Session clip")
         };
         (editor, clip)
@@ -92,10 +100,12 @@ mod tests {
     fn looped_playhead_wraps_inside_the_cycle_and_hides_outside_the_window() {
         let (mut editor, id) = session_audio_cell(100, 300);
         editor
-            .execute(Command::SetSessionAudioClipLoop {
-                clip: id,
-                loop_range: Some(hex_project::SessionAudioLoop::new(150, 250).expect("loop")),
-            })
+            .execute(Command::from(
+                hex_project::ClipCommand::SetSessionAudioClipLoop {
+                    clip: id,
+                    loop_range: Some(hex_project::SessionAudioLoop::new(150, 250).expect("loop")),
+                },
+            ))
             .expect("loop");
         let clip = cell(&editor, id);
         // Intro 100..250 (150 frames), then the 150..250 cycle repeats.
@@ -108,10 +118,12 @@ mod tests {
         );
         // A cycle that starts before the displayed source start has no line there.
         editor
-            .execute(Command::SetSessionAudioClipLoop {
-                clip: id,
-                loop_range: Some(hex_project::SessionAudioLoop::new(50, 250).expect("loop")),
-            })
+            .execute(Command::from(
+                hex_project::ClipCommand::SetSessionAudioClipLoop {
+                    clip: id,
+                    loop_range: Some(hex_project::SessionAudioLoop::new(50, 250).expect("loop")),
+                },
+            ))
             .expect("loop");
         let clip = cell(&editor, id);
         assert_eq!(playhead_fraction(clip, 0, 150), None);

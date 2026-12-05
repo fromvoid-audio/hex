@@ -200,24 +200,24 @@ mod tests {
         for instrument in [false, true] {
             let mut model = Editor::new(Project::new(48_000).unwrap(), 8).unwrap();
             let Created::Track(track) = model
-                .execute(Command::AddMidiTrack {
+                .execute(Command::from(hex_project::MidiCommand::AddMidiTrack {
                     name: "owner".into(),
-                })
+                }))
                 .unwrap()
             else {
                 panic!("track")
             };
             let command = if instrument {
-                Command::InsertInstrument {
+                Command::from(hex_project::DeviceCommand::InsertInstrument {
                     track,
                     state: state.clone(),
-                }
+                })
             } else {
-                Command::InsertDevice {
+                Command::from(hex_project::DeviceCommand::InsertDevice {
                     track,
                     before: None,
                     state: state.clone(),
-                }
+                })
             };
             let Created::Device(device) = model.execute(command).unwrap() else {
                 panic!("device")

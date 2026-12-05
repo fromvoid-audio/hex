@@ -33,14 +33,16 @@ fn check_position(partition: usize) {
     let metadata = definition.metadata.clone();
     let mut editor = Editor::new(project.clone(), 8).unwrap();
     editor
-        .execute(Command::InsertMainDevice {
-            before: None,
-            state: hex_engine::default_native_device_state_for_class(
-                hex_engine::NativeDeviceClass::Effect,
-                hex_engine::DeviceTypeId::from_static("hex.limiter"),
-            )
-            .unwrap(),
-        })
+        .execute(Command::from(
+            hex_project::DeviceCommand::InsertMainDevice {
+                before: None,
+                state: hex_engine::default_native_device_state_for_class(
+                    hex_engine::NativeDeviceClass::Effect,
+                    hex_engine::DeviceTypeId::from_static("hex.limiter"),
+                )
+                .unwrap(),
+            },
+        ))
         .unwrap();
     let quote = AudioCandidateEffects::with_host_definitions(&[], |effects| {
         Ok(effects.quote(editor.project(), 1).unwrap())

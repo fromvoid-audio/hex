@@ -7,7 +7,9 @@ fn editor() -> Editor {
 }
 fn track(e: &mut Editor, name: &str) -> TrackId {
     let Created::Track(id) = e
-        .execute(Command::AddMidiTrack { name: name.into() })
+        .execute(Command::from(crate::MidiCommand::AddMidiTrack {
+            name: name.into(),
+        }))
         .unwrap()
     else {
         panic!("track")
@@ -16,10 +18,10 @@ fn track(e: &mut Editor, name: &str) -> TrackId {
 }
 fn instrument(e: &mut Editor, track: TrackId) -> DeviceId {
     let Created::Device(id) = e
-        .execute(Command::InsertInstrument {
+        .execute(Command::from(crate::DeviceCommand::InsertInstrument {
             track,
             state: default_instrument_state().unwrap(),
-        })
+        }))
         .unwrap()
     else {
         panic!("instrument")
@@ -28,11 +30,11 @@ fn instrument(e: &mut Editor, track: TrackId) -> DeviceId {
 }
 fn source(e: &mut Editor, name: &str) -> SourceId {
     let Created::NativeSource(id) = e
-        .execute(Command::CreateNativeSource {
+        .execute(Command::from(crate::DeviceCommand::CreateNativeSource {
             name: name.into(),
             devices: vec![default_instrument_state().unwrap()],
             instrument_index: 0,
-        })
+        }))
         .unwrap()
     else {
         panic!("source")
@@ -47,20 +49,20 @@ fn instrument_creation_registers_once_and_unlink_delete_reuse_preserve_source_an
     let retained = e.project().track(a).unwrap().source_id().unwrap();
     assert_eq!(e.project().native_sources().len(), 1);
     let Created::Device(effect) = e
-        .execute(Command::InsertDevice {
+        .execute(Command::from(crate::DeviceCommand::InsertDevice {
             track: a,
             before: None,
             state: default_instrument_state().unwrap(),
-        })
+        }))
         .unwrap()
     else {
         panic!("effect")
     };
     let original = e.project().native_source(retained).unwrap().clone();
-    e.execute(Command::BindTrackSource {
+    e.execute(Command::from(crate::DeviceCommand::BindTrackSource {
         track: a,
         source: None,
-    })
+    }))
     .unwrap();
     assert!(e.project().track(a).unwrap().instrument().is_none());
     assert_eq!(e.project().track(a).unwrap().devices()[0].id(), effect);
@@ -79,23 +81,25 @@ fn instrument_creation_registers_once_and_unlink_delete_reuse_preserve_source_an
     assert!(e.undo());
     assert_eq!(e.project().track(a).unwrap().source_id(), Some(retained));
     assert!(e.redo());
-    e.execute(Command::RemoveTrack(a)).unwrap();
+    e.execute(Command::from(crate::TrackCommand::RemoveTrack(a)))
+        .unwrap();
     assert_eq!(
         e.project().native_source(retained).unwrap().receiver(),
         None
     );
     let b = track(&mut e, "reused");
-    e.execute(Command::BindTrackSource {
+    e.execute(Command::from(crate::DeviceCommand::BindTrackSource {
         track: b,
         source: Some(retained),
-    })
+    }))
     .unwrap();
     assert_eq!(e.project().track(b).unwrap().instrument().unwrap().id(), id);
     assert!(e.project().track(b).unwrap().devices().is_empty());
     let saved = e.project().snapshot();
     assert_eq!(Project::from_snapshot(saved).unwrap(), *e.project());
     let bound = e.project().clone();
-    e.execute(Command::RemoveTrack(b)).unwrap();
+    e.execute(Command::from(crate::TrackCommand::RemoveTrack(b)))
+        .unwrap();
     assert_eq!(
         e.project().native_source(retained).unwrap().receiver(),
         None
@@ -110,14 +114,25 @@ fn instrument_creation_registers_once_and_unlink_delete_reuse_preserve_source_an
     );
     assert!(e.undo());
     let before = e.project().clone();
-    assert!(e.execute(Command::RemoveNativeSource(retained)).is_err());
+    assert!(
+        e.execute(Command::from(crate::DeviceCommand::RemoveNativeSource(
+            retained
+        )))
+        .is_err()
+    );
     assert_eq!(e.project(), &before);
-    e.execute(Command::RemoveInstrument { track: b }).unwrap();
+    e.execute(Command::from(crate::DeviceCommand::RemoveInstrument {
+        track: b,
+    }))
+    .unwrap();
     assert_eq!(
         e.project().native_source(retained).unwrap().receiver(),
         None
     );
-    e.execute(Command::RemoveNativeSource(retained)).unwrap();
+    e.execute(Command::from(crate::DeviceCommand::RemoveNativeSource(
+        retained,
+    )))
+    .unwrap();
     assert!(e.project().native_source(retained).is_none());
     assert!(e.undo());
     assert!(e.undo());
@@ -130,11 +145,11 @@ fn source_edits_replace_bound_view_atomically_without_changing_history_or_local_
     let id = instrument(&mut e, a);
     let source = e.project().track(a).unwrap().source_id().unwrap();
     let Created::Device(effect) = e
-        .execute(Command::InsertDevice {
+        .execute(Command::from(crate::DeviceCommand::InsertDevice {
             track: a,
             before: None,
             state: default_instrument_state().unwrap(),
-        })
+        }))
         .unwrap()
     else {
         panic!("effect")
@@ -144,10 +159,10 @@ fn source_edits_replace_bound_view_atomically_without_changing_history_or_local_
         .unwrap()
         .with_output_gain_millidb(-6000)
         .unwrap();
-    e.execute(Command::ReplaceDeviceState {
+    e.execute(Command::from(crate::DeviceCommand::ReplaceDeviceState {
         device: id,
         state: state.clone(),
-    })
+    }))
     .unwrap();
     assert_eq!(
         e.project().track(a).unwrap().instrument().unwrap().state(),
@@ -177,18 +192,18 @@ fn source_edits_replace_bound_view_atomically_without_changing_history_or_local_
     );
     assert!(e.redo());
     let source_before = e.project().native_source(source).unwrap().clone();
-    e.execute(Command::SetDeviceBypass {
+    e.execute(Command::from(crate::DeviceCommand::SetDeviceBypass {
         device: effect,
         bypassed: true,
-    })
+    }))
     .unwrap();
     assert_eq!(e.project().native_source(source), Some(&source_before));
     assert!(
         e.execute_prepared(
-            Command::RenameNativeSource {
+            Command::from(crate::DeviceCommand::RenameNativeSource {
                 source,
                 name: "refused".into()
-            },
+            }),
             |_| Err::<(), _>(Invalid("preparation refused"))
         )
         .is_err()
@@ -203,15 +218,15 @@ fn reassignment_and_unsupported_bindings_are_explicit_atomic_and_identity_scoped
     instrument(&mut e, a);
     let original = e.project().track(a).unwrap().source_id().unwrap();
     let other = source(&mut e, "other");
-    e.execute(Command::BindTrackSource {
+    e.execute(Command::from(crate::DeviceCommand::BindTrackSource {
         track: b,
         source: Some(other),
-    })
+    }))
     .unwrap();
-    e.execute(Command::BindTrackSource {
+    e.execute(Command::from(crate::DeviceCommand::BindTrackSource {
         track: a,
         source: Some(other),
-    })
+    }))
     .unwrap();
     assert_eq!(e.project().track(a).unwrap().source_id(), Some(other));
     assert_eq!(e.project().track(b).unwrap().source_id(), Some(other));
@@ -224,33 +239,33 @@ fn reassignment_and_unsupported_bindings_are_explicit_atomic_and_identity_scoped
         e.project().track(b).unwrap().instrument().unwrap().id()
     );
     let Created::NativeSource(chain) = e
-        .execute(Command::CreateNativeSource {
+        .execute(Command::from(crate::DeviceCommand::CreateNativeSource {
             name: "chain".into(),
             devices: vec![default_instrument_state().unwrap(); 2],
             instrument_index: 1,
-        })
+        }))
         .unwrap()
     else {
         panic!("chain")
     };
     let before = e.project().clone();
     assert!(
-        e.execute(Command::BindTrackSource {
+        e.execute(Command::from(crate::DeviceCommand::BindTrackSource {
             track: a,
             source: Some(chain)
-        })
+        }))
         .is_err()
     );
     assert_eq!(e.project(), &before);
-    e.execute(Command::BindTrackSource {
+    e.execute(Command::from(crate::DeviceCommand::BindTrackSource {
         track: b,
         source: None,
-    })
+    }))
     .unwrap();
-    e.execute(Command::BindTrackSource {
+    e.execute(Command::from(crate::DeviceCommand::BindTrackSource {
         track: a,
         source: Some(other),
-    })
+    }))
     .unwrap();
     assert!(e.project().native_source(original).is_some());
     assert_eq!(e.project().track(a).unwrap().source_id(), Some(other));
@@ -286,10 +301,10 @@ fn shared_source_uses_one_explicit_receiver_and_never_promotes_contributors() {
         Some(a)
     );
 
-    e.execute(Command::BindTrackSource {
+    e.execute(Command::from(crate::DeviceCommand::BindTrackSource {
         track: b,
         source: Some(source),
-    })
+    }))
     .unwrap();
     assert_eq!(e.project().source_contributors(source).count(), 2);
     assert_eq!(
@@ -303,10 +318,12 @@ fn shared_source_uses_one_explicit_receiver_and_never_promotes_contributors() {
     assert!(e.project().track(a).unwrap().receives_source_audio());
     assert!(!e.project().track(b).unwrap().receives_source_audio());
 
-    e.execute(Command::SetNativeSourceReceiver {
-        source,
-        track: Some(b),
-    })
+    e.execute(Command::from(
+        crate::DeviceCommand::SetNativeSourceReceiver {
+            source,
+            track: Some(b),
+        },
+    ))
     .unwrap();
     assert!(!e.project().track(a).unwrap().receives_source_audio());
     assert!(e.project().track(b).unwrap().receives_source_audio());
@@ -317,32 +334,41 @@ fn shared_source_uses_one_explicit_receiver_and_never_promotes_contributors() {
     assert!(!e.project().track(a).unwrap().receives_source_audio());
     assert!(e.project().track(b).unwrap().receives_source_audio());
 
-    e.execute(Command::SetNativeSourceReceiver {
-        source,
-        track: None,
-    })
+    e.execute(Command::from(
+        crate::DeviceCommand::SetNativeSourceReceiver {
+            source,
+            track: None,
+        },
+    ))
     .unwrap();
     assert!(e.project().track(a).unwrap().source_id().is_some());
     assert!(e.project().track(b).unwrap().source_id().is_some());
     assert!(!e.project().track(a).unwrap().receives_source_audio());
     assert!(!e.project().track(b).unwrap().receives_source_audio());
 
-    e.execute(Command::BindTrackSource {
+    e.execute(Command::from(crate::DeviceCommand::BindTrackSource {
         track: b,
         source: None,
-    })
+    }))
     .unwrap();
     assert!(e.project().track(a).unwrap().source_id().is_some());
     assert!(!e.project().track(a).unwrap().receives_source_audio());
     assert_eq!(e.project().native_source(source).unwrap().receiver(), None);
 
-    e.execute(Command::SetNativeSourceReceiver {
-        source,
-        track: Some(a),
-    })
+    e.execute(Command::from(
+        crate::DeviceCommand::SetNativeSourceReceiver {
+            source,
+            track: Some(a),
+        },
+    ))
     .unwrap();
     assert!(e.project().track(a).unwrap().receives_source_audio());
-    assert!(e.execute(Command::RemoveNativeSource(source)).is_err());
+    assert!(
+        e.execute(Command::from(crate::DeviceCommand::RemoveNativeSource(
+            source
+        )))
+        .is_err()
+    );
     assert_eq!(
         Project::from_snapshot(e.project().snapshot()).unwrap(),
         *e.project()
@@ -354,11 +380,11 @@ fn legacy_inline_instruments_gain_source_identity_without_losing_devices_or_loca
     let a = track(&mut e, "Old Name");
     let id = instrument(&mut e, a);
     let Created::Device(effect) = e
-        .execute(Command::InsertDevice {
+        .execute(Command::from(crate::DeviceCommand::InsertDevice {
             track: a,
             before: Some(id),
             state: default_instrument_state().unwrap(),
-        })
+        }))
         .unwrap()
     else {
         panic!("effect")
@@ -426,19 +452,19 @@ fn explicit_track_duplication_copies_source_but_instrument_move_preserves_its_id
     let b = track(&mut e, "b");
     let id = instrument(&mut e, a);
     let original = e.project().track(a).unwrap().source_id().unwrap();
-    e.execute(Command::MoveTrackDevice {
+    e.execute(Command::from(crate::DeviceCommand::MoveTrackDevice {
         device: id,
         track: b,
         before: None,
-    })
+    }))
     .unwrap();
     assert!(e.project().track(a).unwrap().source_id().is_none());
     assert_eq!(e.project().track(b).unwrap().source_id(), Some(original));
     assert!(e.project().track(b).unwrap().receives_source_audio());
-    e.execute(Command::DuplicateTracks {
+    e.execute(Command::from(crate::TrackCommand::DuplicateTracks {
         tracks: crate::TrackSelectionIds::new(&[b]).unwrap(),
         without_clips: true,
-    })
+    }))
     .unwrap();
     let copy = e.project().tracks().last().unwrap();
     let copied = copy.source_id().unwrap();

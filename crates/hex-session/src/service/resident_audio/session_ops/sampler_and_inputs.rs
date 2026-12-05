@@ -281,10 +281,12 @@ impl Session {
                     edit.value,
                 )?;
                 self.resident_transition(
-                    Transition::Command(Box::new(Command::ReplaceDeviceState {
-                        device: edit.device,
-                        state,
-                    })),
+                    Transition::Command(Box::new(Command::from(
+                        hex_project::DeviceCommand::ReplaceDeviceState {
+                            device: edit.device,
+                            state,
+                        },
+                    ))),
                     context,
                     sink,
                     admission,

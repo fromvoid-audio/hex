@@ -10,12 +10,14 @@ fn direct_sine_move_cuts_the_donor_gate_and_only_plays_new_receiver_onsets() {
     const FRAMES: usize = 8_192;
     let mut editor = Editor::new(Project::new(RATE).unwrap(), 16).unwrap();
     let Created::Track(source) = editor
-        .execute(Command::InsertTrackWithDevice {
-            name: "source".into(),
-            before_track: None,
-            slot: TrackDeviceSlot::Instrument,
-            state: hex_project::default_instrument_state().unwrap(),
-        })
+        .execute(Command::from(
+            hex_project::TrackCommand::InsertTrackWithDevice {
+                name: "source".into(),
+                before_track: None,
+                slot: TrackDeviceSlot::Instrument,
+                state: hex_project::default_instrument_state().unwrap(),
+            },
+        ))
         .unwrap()
     else {
         panic!("source instrument");
@@ -28,20 +30,20 @@ fn direct_sine_move_cuts_the_donor_gate_and_only_plays_new_receiver_onsets() {
         .unwrap()
         .id();
     let Created::Track(destination) = editor
-        .execute(Command::AddMidiTrack {
+        .execute(Command::from(hex_project::MidiCommand::AddMidiTrack {
             name: "destination".into(),
-        })
+        }))
         .unwrap()
     else {
         panic!("destination track");
     };
     let mut place = |track| {
         let Created::Clip(clip) = editor
-            .execute(Command::PlaceMidiClip {
+            .execute(Command::from(hex_project::MidiCommand::PlaceMidiClip {
                 track,
                 start: BeatTime::ZERO,
                 length: BeatTime::ONE,
-            })
+            }))
             .unwrap()
         else {
             panic!("clip");
@@ -52,14 +54,14 @@ fn direct_sine_move_cuts_the_donor_gate_and_only_plays_new_receiver_onsets() {
     let receiver_clip = place(destination);
     let make_note = |project: &Project, clip, frame: usize, frames: usize, pitch| {
         let tempo = project.tempo_map();
-        Command::AddMidiNote {
+        Command::from(hex_project::MidiCommand::AddMidiNote {
             clip,
             start: tempo.frame_to_beat(frame as u64).unwrap(),
             duration: tempo.frame_to_beat(frames as u64).unwrap(),
             pitch,
             channel: 0,
             velocity: 100,
-        }
+        })
     };
     let donor_note = make_note(editor.project(), donor_clip, 0, 1300, 59);
     let exact_onset = make_note(editor.project(), receiver_clip, CUT, 516, 69);
@@ -68,19 +70,25 @@ fn direct_sine_move_cuts_the_donor_gate_and_only_plays_new_receiver_onsets() {
     editor.execute(exact_onset).unwrap();
     editor.execute(future_onset).unwrap();
     editor
-        .execute(Command::SetTrackGains {
+        .execute(Command::from(hex_project::TrackCommand::SetTrackGains {
             gains: vec![(source, 0.25), (destination, 0.75)],
-        })
+        }))
         .unwrap();
     // A fresh reference has only the destination notes whose onsets are at
     // or after the acknowledged cut. The predecessor render covers the fade.
     let mut reference = Editor::new(editor.project().clone(), 4).unwrap();
-    reference.execute(Command::RemoveTrack(source)).unwrap();
     reference
-        .execute(Command::InsertInstrument {
-            track: destination,
-            state: hex_project::default_instrument_state().unwrap(),
-        })
+        .execute(Command::from(hex_project::TrackCommand::RemoveTrack(
+            source,
+        )))
+        .unwrap();
+    reference
+        .execute(Command::from(
+            hex_project::DeviceCommand::InsertInstrument {
+                track: destination,
+                state: hex_project::default_instrument_state().unwrap(),
+            },
+        ))
         .unwrap();
     let predating_note = make_note(editor.project(), receiver_clip, 128, 6800, 84);
     editor.execute(predating_note).unwrap();
@@ -98,11 +106,13 @@ fn direct_sine_move_cuts_the_donor_gate_and_only_plays_new_receiver_onsets() {
     };
     let before = prepare(&editor);
     editor
-        .execute(Command::MoveTrackDevices {
-            source,
-            destination,
-            selected: DeviceSelectionIds::new(&[device]).unwrap(),
-        })
+        .execute(Command::from(
+            hex_project::DeviceCommand::MoveTrackDevices {
+                source,
+                destination,
+                selected: DeviceSelectionIds::new(&[device]).unwrap(),
+            },
+        ))
         .unwrap();
     let after = prepare(&editor);
     let render_reference = |revision| {
@@ -213,12 +223,14 @@ fn reversing_a_sine_move_does_not_revive_the_cut_gate() {
     const FRAMES: usize = 5_120;
     let mut editor = Editor::new(Project::new(RATE).unwrap(), 8).unwrap();
     let Created::Track(source) = editor
-        .execute(Command::InsertTrackWithDevice {
-            name: "original".into(),
-            before_track: None,
-            slot: TrackDeviceSlot::Instrument,
-            state: hex_project::default_instrument_state().unwrap(),
-        })
+        .execute(Command::from(
+            hex_project::TrackCommand::InsertTrackWithDevice {
+                name: "original".into(),
+                before_track: None,
+                slot: TrackDeviceSlot::Instrument,
+                state: hex_project::default_instrument_state().unwrap(),
+            },
+        ))
         .unwrap()
     else {
         panic!("original instrument");
@@ -231,38 +243,38 @@ fn reversing_a_sine_move_does_not_revive_the_cut_gate() {
         .unwrap()
         .id();
     let Created::Track(destination) = editor
-        .execute(Command::AddMidiTrack {
+        .execute(Command::from(hex_project::MidiCommand::AddMidiTrack {
             name: "receiver".into(),
-        })
+        }))
         .unwrap()
     else {
         panic!("receiver");
     };
     let Created::Clip(clip) = editor
-        .execute(Command::PlaceMidiClip {
+        .execute(Command::from(hex_project::MidiCommand::PlaceMidiClip {
             track: source,
             start: BeatTime::ZERO,
             length: BeatTime::ONE,
-        })
+        }))
         .unwrap()
     else {
         panic!("source clip");
     };
     let duration = editor.project().tempo_map().frame_to_beat(1800).unwrap();
     editor
-        .execute(Command::AddMidiNote {
+        .execute(Command::from(hex_project::MidiCommand::AddMidiNote {
             clip,
             start: BeatTime::ZERO,
             duration,
             pitch: 60,
             channel: 0,
             velocity: 100,
-        })
+        }))
         .unwrap();
     editor
-        .execute(Command::SetTrackGains {
+        .execute(Command::from(hex_project::TrackCommand::SetTrackGains {
             gains: vec![(source, 0.25), (destination, 0.75)],
-        })
+        }))
         .unwrap();
     let table = Arc::new(hex_engine::SineTable::new());
     let prepare = |project: &Project| {
@@ -278,11 +290,13 @@ fn reversing_a_sine_move_does_not_revive_the_cut_gate() {
     };
     let original = prepare(editor.project());
     editor
-        .execute(Command::MoveTrackDevices {
-            source,
-            destination,
-            selected: DeviceSelectionIds::new(&[device]).unwrap(),
-        })
+        .execute(Command::from(
+            hex_project::DeviceCommand::MoveTrackDevices {
+                source,
+                destination,
+                selected: DeviceSelectionIds::new(&[device]).unwrap(),
+            },
+        ))
         .unwrap();
     let moved = prepare(editor.project());
     let mut reference = Playback::try_from_prepared_with_session(Arc::clone(&original)).unwrap();

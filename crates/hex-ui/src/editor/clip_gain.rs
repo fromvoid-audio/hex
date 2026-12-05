@@ -16,7 +16,7 @@ use gpui::{
     Context, MouseButton, MouseMoveEvent, MouseUpEvent, Pixels, Point, Window, div, prelude::*, px,
     rgb,
 };
-use hex_project::{Clip, ClipGain, ClipId, Command, TrackId};
+use hex_project::{Clip, ClipCommand, ClipGain, ClipId, Command, TrackId};
 use hex_session::service::{ArrangementGainAudition, Event, GainEdit, Request};
 use std::rc::Rc;
 
@@ -100,10 +100,10 @@ impl Drag {
                 })
     }
     fn command(&self) -> Command {
-        Command::SetAudioClipGain {
+        Command::from(hex_project::ClipCommand::SetAudioClipGain {
             clip: self.clip.id(),
             millidb: self.preview.millidb(),
-        }
+        })
     }
 }
 impl State {
@@ -253,10 +253,10 @@ impl EditorView {
         }
         if let Some(pending) = self.interaction.clip_gain.pending.as_ref()
             && pending.drag.source_current(self)
-            && let Command::EditClips {
+            && let Some(ClipCommand::EditClips {
                 clips,
                 edit: hex_project::ClipEdit::GainBy { millidb },
-            } = &pending.command
+            }) = pending.command.as_clip()
             && clips.contains(&id)
         {
             return ClipGain::new(clip.gain().millidb() + millidb).ok();
@@ -327,13 +327,13 @@ impl EditorView {
         {
             let selected = self.selected_clip_ids();
             let command = if selected.len() > 1 && selected.contains(&drag.clip.id()) {
-                Command::EditClips {
+                Command::from(hex_project::ClipCommand::EditClips {
                     clips: selected,
                     edit: hex_project::ClipEdit::GainBy {
                         // Both validated values are in -60_000..=24_000.
                         millidb: drag.preview.millidb() - drag.clip.gain().millidb(),
                     },
-                }
+                })
             } else {
                 drag.command()
             };
@@ -591,26 +591,29 @@ impl EditorView {
         )
     }
     pub(super) fn clip_gain_matches(&self, request: &Request) -> bool {
+        let Request::Edit(Command::Clip(right)) = request else {
+            return false;
+        };
         self.interaction
             .clip_gain
             .pending
             .as_ref()
             .is_some_and(|p| {
                 p.receipt.is_queued()
-                    && match (&p.command, request) {
+                    && match (p.command.as_clip(), right.as_ref()) {
                         (
-                            Command::SetAudioClipGain {
+                            Some(ClipCommand::SetAudioClipGain {
                                 clip: a,
                                 millidb: av,
-                            },
-                            Request::Edit(Command::SetAudioClipGain {
+                            }),
+                            ClipCommand::SetAudioClipGain {
                                 clip: b,
                                 millidb: bv,
-                            }),
+                            },
                         ) => (a, av) == (b, bv),
                         (
-                            Command::EditClips { clips: a, edit: av },
-                            Request::Edit(Command::EditClips { clips: b, edit: bv }),
+                            Some(ClipCommand::EditClips { clips: a, edit: av }),
+                            ClipCommand::EditClips { clips: b, edit: bv },
                         ) => (a, av) == (b, bv),
                         _ => false,
                     }

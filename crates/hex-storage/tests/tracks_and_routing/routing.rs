@@ -8,9 +8,9 @@ fn fixture() -> Value {
         Some(ImportProvenance::new("external-project", 1, 1, vec![0, 255, 42]).unwrap());
     let mut editor = Editor::new(Project::from_snapshot(snapshot).unwrap(), 16).unwrap();
     let Created::Track(track) = editor
-        .execute(Command::AddTrack {
+        .execute(Command::from(hex_project::TrackCommand::AddTrack {
             name: "source".into(),
-        })
+        }))
         .unwrap()
     else {
         panic!("track")
@@ -18,7 +18,9 @@ fn fixture() -> Value {
     let mut returns = Vec::new();
     for name in ["a", "b"] {
         let Created::ReturnTrack(id) = editor
-            .execute(Command::AddReturnTrack { name: name.into() })
+            .execute(Command::from(hex_project::TrackCommand::AddReturnTrack {
+                name: name.into(),
+            }))
             .unwrap()
         else {
             panic!("return")
@@ -26,11 +28,11 @@ fn fixture() -> Value {
         returns.push(id);
     }
     editor
-        .execute(Command::SetReturnSend {
+        .execute(Command::from(hex_project::TrackCommand::SetReturnSend {
             track,
             return_track: returns[0],
             gain: 0.375,
-        })
+        }))
         .unwrap();
     serde_json::from_slice(&encode(editor.project()).unwrap()).unwrap()
 }

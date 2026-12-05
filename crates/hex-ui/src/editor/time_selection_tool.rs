@@ -229,17 +229,19 @@ mod tests {
         use hex_session::service::Request;
         let (mut visual, editor, _environment, clip) = fixture(cx);
         editor.update(&mut visual, |v, _| {
-            assert!(v.enqueue(Request::Edit(Command::AddMidiNotes {
-                clip,
-                notes: vec![MidiNoteInsert {
-                    active: true,
-                    start: BeatTime::ONE,
-                    duration: BeatTime::ONE,
-                    pitch: 60,
-                    channel: 0,
-                    velocity: 93
-                }]
-            })))
+            assert!(v.enqueue(Request::Edit(Command::from(
+                hex_project::MidiCommand::AddMidiNotes {
+                    clip,
+                    notes: vec![MidiNoteInsert {
+                        active: true,
+                        start: BeatTime::ONE,
+                        duration: BeatTime::ONE,
+                        pitch: 60,
+                        channel: 0,
+                        velocity: 93
+                    }]
+                }
+            ))))
         });
         pump(&editor, &mut visual);
         let lane = visual.debug_bounds("midi-velocity-lane").unwrap();

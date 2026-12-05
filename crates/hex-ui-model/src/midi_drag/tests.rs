@@ -114,32 +114,32 @@ fn gesture_for_span(
 fn ids() -> (hex_project::ClipId, hex_project::NoteId) {
     let mut editor = Editor::new(Project::new(48_000).expect("project"), 4).expect("editor");
     let Created::Track(track) = editor
-        .execute(Command::AddMidiTrack {
+        .execute(Command::from(hex_project::MidiCommand::AddMidiTrack {
             name: "instrument".into(),
-        })
+        }))
         .expect("track")
     else {
         panic!("track result")
     };
     let Created::Clip(clip) = editor
-        .execute(Command::PlaceMidiClip {
+        .execute(Command::from(hex_project::MidiCommand::PlaceMidiClip {
             track,
             start: BeatTime::ZERO,
             length: BeatTime::from_quarters(4).expect("clip length"),
-        })
+        }))
         .expect("clip")
     else {
         panic!("clip result")
     };
     let Created::Note(note) = editor
-        .execute(Command::AddMidiNote {
+        .execute(Command::from(hex_project::MidiCommand::AddMidiNote {
             clip,
             start: BeatTime::ONE,
             duration: BeatTime::from_ratio(1, 2).expect("note length"),
             pitch: 60,
             channel: 2,
             velocity: 91,
-        })
+        }))
         .expect("note")
     else {
         panic!("note result")

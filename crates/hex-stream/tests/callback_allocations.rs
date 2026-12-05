@@ -105,11 +105,11 @@ fn warmed_render_page_lookup_and_pending_request_coalescing_are_allocation_free(
     let verified = VerifiedWavReader::open(&wav.0, limits).expect("verified fixture");
     let mut editor = Editor::new(Project::new(RATE).expect("project"), 4).expect("editor");
     let asset = match editor
-        .execute(Command::AddAsset {
+        .execute(Command::from(hex_project::ClipCommand::AddAsset {
             path: wav.0.clone(),
             sample_rate: RATE,
             frames: SOURCE_FRAMES as u64,
-        })
+        }))
         .expect("asset")
     {
         Created::Asset(asset) => asset,
@@ -212,36 +212,40 @@ fn warmed_render_page_lookup_and_pending_request_coalescing_are_allocation_free(
         Some(hex_project::SessionAudioLoop::new(4095, 4100).unwrap()),
     ] {
         let Created::Track(track) = editor
-            .execute(Command::AddTrack {
+            .execute(Command::from(hex_project::TrackCommand::AddTrack {
                 name: "audio".into(),
-            })
+            }))
             .expect("track")
         else {
             panic!("track result")
         };
         let Created::Scene(scene) = editor
-            .execute(Command::AddScene {
+            .execute(Command::from(hex_project::ClipCommand::AddScene {
                 name: "scene".into(),
-            })
+            }))
             .expect("scene")
         else {
             panic!("scene result")
         };
         let Created::SessionClip(clip) = editor
-            .execute(Command::CreateSessionAudioClip {
-                track,
-                scene,
-                name: "one shot".into(),
-                asset,
-                source_start: 4090,
-                source_end: 4110,
-            })
+            .execute(Command::from(
+                hex_project::ClipCommand::CreateSessionAudioClip {
+                    track,
+                    scene,
+                    name: "one shot".into(),
+                    asset,
+                    source_start: 4090,
+                    source_end: 4110,
+                },
+            ))
             .expect("session clip")
         else {
             panic!("clip result")
         };
         editor
-            .execute(Command::SetSessionAudioClipLoop { clip, loop_range })
+            .execute(Command::from(
+                hex_project::ClipCommand::SetSessionAudioClipLoop { clip, loop_range },
+            ))
             .unwrap();
         let bank = BTreeMap::from([(
             asset,
@@ -314,11 +318,11 @@ fn warmed_beats_complex_and_complex_pro_stream_pages_are_allocation_free() {
     let verified = VerifiedWavReader::open(&wav.0, limits).expect("verified fixture");
     let mut editor = Editor::new(Project::new(RATE).expect("project"), 4).expect("editor");
     let Created::Asset(asset) = editor
-        .execute(Command::AddAsset {
+        .execute(Command::from(hex_project::ClipCommand::AddAsset {
             path: wav.0.clone(),
             sample_rate: RATE,
             frames: SOURCE_FRAMES as u64,
-        })
+        }))
         .expect("asset")
     else {
         panic!("asset");

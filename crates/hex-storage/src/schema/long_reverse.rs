@@ -126,7 +126,9 @@ pub(crate) fn decode(bytes: &[u8]) -> Result<Project, StorageError> {
     }
     let mut editor = Editor::new(project, 1).map_err(|error| StorageError::Invalid(error.0))?;
     editor
-        .execute(Command::ReverseClips(selected))
+        .execute(Command::from(hex_project::ClipCommand::ReverseClips(
+            selected,
+        )))
         .map_err(|error| StorageError::Invalid(error.0))?;
     Ok(editor.project().clone())
 }
@@ -140,28 +142,34 @@ mod tests {
     fn fixture() -> (Project, Project, u64) {
         let mut editor = Editor::new(Project::new(48_000).unwrap(), 8).unwrap();
         let Created::Imported { clip, .. } = editor
-            .execute(Command::ImportAudioTrack {
+            .execute(Command::from(hex_project::ClipCommand::ImportAudioTrack {
                 name: "long".into(),
                 path: "long.wav".into(),
                 sample_rate: 48_000,
                 frames: 20_000_000,
-            })
+            }))
             .unwrap()
         else {
             panic!("audio")
         };
         editor
-            .execute(Command::SetClipFades {
+            .execute(Command::from(hex_project::ClipCommand::SetClipFades {
                 clip,
                 fade_in: 0,
                 fade_out: 0,
-            })
+            }))
             .unwrap();
         editor
-            .execute(Command::AddArrangementLocator { frame: 100 })
+            .execute(Command::from(
+                hex_project::SectionCommand::AddArrangementLocator { frame: 100 },
+            ))
             .unwrap();
         let base = editor.project().clone();
-        editor.execute(Command::ReverseClips(vec![clip])).unwrap();
+        editor
+            .execute(Command::from(hex_project::ClipCommand::ReverseClips(vec![
+                clip,
+            ])))
+            .unwrap();
         (base, editor.project().clone(), clip.value())
     }
 

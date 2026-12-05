@@ -11,7 +11,9 @@ fn beat(value: u64) -> BeatTime {
 fn midi_overwrite_splits_victim_and_retriggers_held_note_in_finite_right_fragment() {
     let mut editor = Editor::new(Project::new(48_000).expect("project"), 12).expect("editor");
     let add_track = |editor: &mut Editor, name: &str| match editor
-        .execute(Command::AddTrack { name: name.into() })
+        .execute(Command::from(hex_project::TrackCommand::AddTrack {
+            name: name.into(),
+        }))
         .expect("track")
     {
         Created::Track(track) => track,
@@ -20,36 +22,36 @@ fn midi_overwrite_splits_victim_and_retriggers_held_note_in_finite_right_fragmen
     let target = add_track(&mut editor, "target");
     let source = add_track(&mut editor, "source");
     let victim = match editor
-        .execute(Command::PlaceMidiClip {
+        .execute(Command::from(hex_project::MidiCommand::PlaceMidiClip {
             track: target,
             start: beat(0),
             length: beat(8),
-        })
+        }))
         .expect("victim")
     {
         Created::Clip(clip) => clip,
         other => panic!("unexpected clip: {other:?}"),
     };
     let original_note = match editor
-        .execute(Command::AddMidiNote {
+        .execute(Command::from(hex_project::MidiCommand::AddMidiNote {
             clip: victim,
             start: BeatTime::ZERO,
             duration: beat(8),
             pitch: 60,
             channel: 0,
             velocity: 100,
-        })
+        }))
         .expect("held note")
     {
         Created::Note(note) => note,
         other => panic!("unexpected note: {other:?}"),
     };
     let incoming = match editor
-        .execute(Command::PlaceMidiClip {
+        .execute(Command::from(hex_project::MidiCommand::PlaceMidiClip {
             track: source,
             start: beat(0),
             length: beat(2),
-        })
+        }))
         .expect("incoming")
     {
         Created::Clip(clip) => clip,
@@ -57,11 +59,13 @@ fn midi_overwrite_splits_victim_and_retriggers_held_note_in_finite_right_fragmen
     };
     let before = editor.project().snapshot();
     editor
-        .execute(Command::MoveMidiClipWithOverwrite {
-            clip: incoming,
-            track: target,
-            start: beat(2),
-        })
+        .execute(Command::from(
+            hex_project::MidiCommand::MoveMidiClipWithOverwrite {
+                clip: incoming,
+                track: target,
+                start: beat(2),
+            },
+        ))
         .expect("overwrite move");
 
     let target_track = editor.project().track(target).expect("target track");
@@ -120,11 +124,13 @@ fn midi_overwrite_splits_victim_and_retriggers_held_note_in_finite_right_fragmen
     let same_position = editor.project().snapshot();
     let can_undo = editor.can_undo();
     editor
-        .execute(Command::MoveMidiClipWithOverwrite {
-            clip: incoming,
-            track: target,
-            start: beat(2),
-        })
+        .execute(Command::from(
+            hex_project::MidiCommand::MoveMidiClipWithOverwrite {
+                clip: incoming,
+                track: target,
+                start: beat(2),
+            },
+        ))
         .expect("same-position drop");
     assert_eq!(editor.project().snapshot(), same_position);
     assert_eq!(editor.can_undo(), can_undo);
@@ -134,36 +140,36 @@ fn midi_overwrite_splits_victim_and_retriggers_held_note_in_finite_right_fragmen
 fn midi_overwrite_rejects_unbounded_loop_expansion_without_mutating_project_or_history() {
     let mut editor = Editor::new(Project::new(48_000).expect("project"), 12).expect("editor");
     let target = match editor
-        .execute(Command::AddTrack {
+        .execute(Command::from(hex_project::TrackCommand::AddTrack {
             name: "target".into(),
-        })
+        }))
         .expect("target")
     {
         Created::Track(track) => track,
         other => panic!("unexpected track: {other:?}"),
     };
     let source = match editor
-        .execute(Command::AddTrack {
+        .execute(Command::from(hex_project::TrackCommand::AddTrack {
             name: "source".into(),
-        })
+        }))
         .expect("source")
     {
         Created::Track(track) => track,
         other => panic!("unexpected track: {other:?}"),
     };
     let victim = match editor
-        .execute(Command::PlaceMidiClip {
+        .execute(Command::from(hex_project::MidiCommand::PlaceMidiClip {
             track: target,
             start: BeatTime::ZERO,
             length: BeatTime::from_quarters((MAX_NOTES as u64) + 4).expect("long clip"),
-        })
+        }))
         .expect("long victim")
     {
         Created::Clip(clip) => clip,
         other => panic!("unexpected clip: {other:?}"),
     };
     editor
-        .execute(Command::SetMidiClipSource {
+        .execute(Command::from(hex_project::MidiCommand::SetMidiClipSource {
             clip: victim,
             source_length: beat(1),
             source_start: BeatTime::ZERO,
@@ -171,24 +177,24 @@ fn midi_overwrite_rejects_unbounded_loop_expansion_without_mutating_project_or_h
             loop_end: beat(1),
             looping: true,
             length: BeatTime::from_quarters((MAX_NOTES as u64) + 4).expect("long clip"),
-        })
+        }))
         .expect("loop source");
     editor
-        .execute(Command::AddMidiNote {
+        .execute(Command::from(hex_project::MidiCommand::AddMidiNote {
             clip: victim,
             start: BeatTime::ZERO,
             duration: beat(1),
             pitch: 60,
             channel: 0,
             velocity: 100,
-        })
+        }))
         .expect("looping note");
     let incoming = match editor
-        .execute(Command::PlaceMidiClip {
+        .execute(Command::from(hex_project::MidiCommand::PlaceMidiClip {
             track: source,
             start: BeatTime::ZERO,
             length: beat(1),
-        })
+        }))
         .expect("incoming")
     {
         Created::Clip(clip) => clip,
@@ -198,11 +204,13 @@ fn midi_overwrite_rejects_unbounded_loop_expansion_without_mutating_project_or_h
     let can_undo = editor.can_undo();
     assert!(
         editor
-            .execute(Command::MoveMidiClipWithOverwrite {
-                clip: incoming,
-                track: target,
-                start: beat(1),
-            })
+            .execute(Command::from(
+                hex_project::MidiCommand::MoveMidiClipWithOverwrite {
+                    clip: incoming,
+                    track: target,
+                    start: beat(1),
+                }
+            ))
             .is_err()
     );
     assert_eq!(editor.project().snapshot(), before);
@@ -212,20 +220,20 @@ fn midi_overwrite_rejects_unbounded_loop_expansion_without_mutating_project_or_h
 fn editor() -> (Editor, hex_project::TrackId, hex_project::ClipId) {
     let mut editor = Editor::new(Project::new(48_000).expect("project"), 12).expect("editor");
     let track = match editor
-        .execute(Command::AddTrack {
+        .execute(Command::from(hex_project::TrackCommand::AddTrack {
             name: "keys".into(),
-        })
+        }))
         .expect("track")
     {
         Created::Track(id) => id,
         _ => panic!("wrong result"),
     };
     let clip = match editor
-        .execute(Command::PlaceMidiClip {
+        .execute(Command::from(hex_project::MidiCommand::PlaceMidiClip {
             track,
             start: beat(2),
             length: beat(4),
-        })
+        }))
         .expect("clip")
     {
         Created::Clip(id) => id,
@@ -238,7 +246,9 @@ fn editor() -> (Editor, hex_project::TrackId, hex_project::ClipId) {
 fn one_hybrid_track_accepts_both_clip_types_and_cross_type_moves_undo() {
     let mut editor = Editor::new(Project::new(48_000).expect("project"), 16).expect("editor");
     let add_track = |editor: &mut Editor, name: &str| match editor
-        .execute(Command::AddTrack { name: name.into() })
+        .execute(Command::from(hex_project::TrackCommand::AddTrack {
+            name: name.into(),
+        }))
         .expect("track")
     {
         Created::Track(track) => track,
@@ -247,18 +257,18 @@ fn one_hybrid_track_accepts_both_clip_types_and_cross_type_moves_undo() {
     let first = add_track(&mut editor, "first");
     let second = add_track(&mut editor, "second");
     let asset = match editor
-        .execute(Command::AddAsset {
+        .execute(Command::from(hex_project::ClipCommand::AddAsset {
             path: "source.wav".into(),
             sample_rate: 48_000,
             frames: 128,
-        })
+        }))
         .expect("asset")
     {
         Created::Asset(asset) => asset,
         other => panic!("unexpected asset result: {other:?}"),
     };
     let audio = match editor
-        .execute(Command::PlaceClip {
+        .execute(Command::from(hex_project::ClipCommand::PlaceClip {
             track: first,
             asset,
             start: 0,
@@ -266,18 +276,18 @@ fn one_hybrid_track_accepts_both_clip_types_and_cross_type_moves_undo() {
             source_offset: 0,
             source_length: 32,
             looping: false,
-        })
+        }))
         .expect("audio clip")
     {
         Created::Clip(clip) => clip,
         other => panic!("unexpected clip result: {other:?}"),
     };
     let midi = match editor
-        .execute(Command::PlaceMidiClip {
+        .execute(Command::from(hex_project::MidiCommand::PlaceMidiClip {
             track: first,
             start: BeatTime::ONE,
             length: BeatTime::ONE,
-        })
+        }))
         .expect("midi clip on same track")
     {
         Created::Clip(clip) => clip,
@@ -304,18 +314,18 @@ fn one_hybrid_track_accepts_both_clip_types_and_cross_type_moves_undo() {
     );
 
     editor
-        .execute(Command::MoveClip {
+        .execute(Command::from(hex_project::ClipCommand::MoveClip {
             clip: audio,
             track: second,
             start: 64,
-        })
+        }))
         .expect("move audio across tracks");
     editor
-        .execute(Command::MoveMidiClip {
+        .execute(Command::from(hex_project::MidiCommand::MoveMidiClip {
             clip: midi,
             track: second,
             start: BeatTime::ONE,
-        })
+        }))
         .expect("move midi across tracks");
     assert!(editor.project().track(first).unwrap().clips().is_empty());
     assert!(
@@ -350,23 +360,23 @@ fn one_hybrid_track_accepts_both_clip_types_and_cross_type_moves_undo() {
 fn moving_midi_clip_to_new_hybrid_track_preserves_clip_and_note_ids_in_one_step() {
     let (mut editor, source, clip) = editor();
     let anchor = match editor
-        .execute(Command::AddTrack {
+        .execute(Command::from(hex_project::TrackCommand::AddTrack {
             name: "anchor".into(),
-        })
+        }))
         .expect("anchor")
     {
         Created::Track(track) => track,
         other => panic!("unexpected anchor: {other:?}"),
     };
     let Created::Note(note) = editor
-        .execute(Command::AddMidiNote {
+        .execute(Command::from(hex_project::MidiCommand::AddMidiNote {
             clip,
             start: beat(1),
             duration: beat(1),
             pitch: 64,
             channel: 2,
             velocity: 91,
-        })
+        }))
         .expect("note")
     else {
         panic!("note expected")
@@ -376,13 +386,15 @@ fn moving_midi_clip_to_new_hybrid_track_preserves_clip_and_note_ids_in_one_step(
     let source_identity = source_clip.source_identity();
 
     let Created::Track(inserted) = editor
-        .execute(Command::MoveMidiClipToNewTrack {
-            initial_gain: None,
-            clip,
-            name: "track 3".into(),
-            before_track: Some(anchor),
-            start: beat(7),
-        })
+        .execute(Command::from(
+            hex_project::MidiCommand::MoveMidiClipToNewTrack {
+                initial_gain: None,
+                clip,
+                name: "track 3".into(),
+                before_track: Some(anchor),
+                start: beat(7),
+            },
+        ))
         .expect("move midi clip to new track")
     else {
         panic!("inserted track expected")
@@ -426,28 +438,28 @@ fn moving_midi_clip_to_new_hybrid_track_preserves_clip_and_note_ids_in_one_step(
 fn midi_notes_validate_clip_local_ranges_allow_overlap_and_roundtrip() {
     let (mut editor, _, clip) = editor();
     let first = match editor
-        .execute(Command::AddMidiNote {
+        .execute(Command::from(hex_project::MidiCommand::AddMidiNote {
             clip,
             start: beat(0),
             duration: beat(2),
             pitch: 60,
             channel: 0,
             velocity: 100,
-        })
+        }))
         .expect("note")
     {
         Created::Note(id) => id,
         _ => panic!("wrong result"),
     };
     let second = match editor
-        .execute(Command::AddMidiNote {
+        .execute(Command::from(hex_project::MidiCommand::AddMidiNote {
             clip,
             start: beat(1),
             duration: beat(2),
             pitch: 60,
             channel: 15,
             velocity: 1,
-        })
+        }))
         .expect("overlap")
     {
         Created::Note(id) => id,
@@ -474,7 +486,7 @@ fn midi_notes_validate_clip_local_ranges_allow_overlap_and_roundtrip() {
 fn source_settings_are_atomic_keep_hidden_notes_and_duplicate_exactly() {
     let (mut editor, track, clip) = editor();
     editor
-        .execute(Command::SetMidiClipSource {
+        .execute(Command::from(hex_project::MidiCommand::SetMidiClipSource {
             clip,
             source_length: beat(8),
             source_start: beat(1),
@@ -482,10 +494,10 @@ fn source_settings_are_atomic_keep_hidden_notes_and_duplicate_exactly() {
             loop_end: beat(6),
             looping: true,
             length: beat(5),
-        })
+        }))
         .unwrap();
     let Created::Notes { first, .. } = editor
-        .execute(Command::AddMidiNotes {
+        .execute(Command::from(hex_project::MidiCommand::AddMidiNotes {
             clip,
             notes: vec![
                 MidiNoteInsert {
@@ -521,7 +533,7 @@ fn source_settings_are_atomic_keep_hidden_notes_and_duplicate_exactly() {
                     velocity: 100,
                 },
             ],
-        })
+        }))
         .unwrap()
     else {
         panic!("note range expected")
@@ -543,13 +555,18 @@ fn source_settings_are_atomic_keep_hidden_notes_and_duplicate_exactly() {
     assert_eq!(Project::from_snapshot(before.snapshot()).unwrap(), before);
 
     editor
-        .execute(Command::MoveMidiClip {
+        .execute(Command::from(hex_project::MidiCommand::MoveMidiClip {
             clip,
             track,
             start: beat(10),
-        })
+        }))
         .unwrap();
-    let Created::Clip(duplicate) = editor.execute(Command::DuplicateMidiClip(clip)).unwrap() else {
+    let Created::Clip(duplicate) = editor
+        .execute(Command::from(hex_project::MidiCommand::DuplicateMidiClip(
+            clip,
+        )))
+        .unwrap()
+    else {
         panic!("clip expected")
     };
     let duplicate_state = editor.project().midi_clip(duplicate).unwrap();
@@ -581,7 +598,7 @@ fn unchanged_sources_share_across_project_clones_and_note_edits_detach() {
     let identity = editor.project().midi_clip(clip).unwrap().source_identity();
 
     editor
-        .execute(Command::ToggleMute(track))
+        .execute(Command::from(hex_project::TrackCommand::ToggleMute(track)))
         .expect("unrelated track edit");
     assert_eq!(
         editor.project().midi_clip(clip).unwrap().source_identity(),
@@ -593,14 +610,14 @@ fn unchanged_sources_share_across_project_clones_and_note_edits_detach() {
     );
 
     editor
-        .execute(Command::AddMidiNote {
+        .execute(Command::from(hex_project::MidiCommand::AddMidiNote {
             clip,
             start: BeatTime::ZERO,
             duration: beat(1),
             pitch: 60,
             channel: 0,
             velocity: 100,
-        })
+        }))
         .expect("note edit");
     assert_ne!(
         editor.project().midi_clip(clip).unwrap().source_identity(),
@@ -613,26 +630,26 @@ fn unchanged_sources_share_across_project_clones_and_note_edits_detach() {
 fn source_changes_reject_invalidated_notes_without_consuming_history_or_ids() {
     let (mut editor, _, clip) = editor();
     editor
-        .execute(Command::AddMidiNote {
+        .execute(Command::from(hex_project::MidiCommand::AddMidiNote {
             clip,
             start: beat(3),
             duration: beat(1),
             pitch: 60,
             channel: 0,
             velocity: 100,
-        })
+        }))
         .unwrap();
     editor
-        .execute(Command::AddMidiTrack {
+        .execute(Command::from(hex_project::MidiCommand::AddMidiTrack {
             name: "redo branch".into(),
-        })
+        }))
         .unwrap();
     editor.undo();
     let before = editor.project().clone();
     let next_id = before.snapshot().next_id;
     assert!(editor.can_redo());
     assert_eq!(
-        editor.execute(Command::SetMidiClipSource {
+        editor.execute(Command::from(hex_project::MidiCommand::SetMidiClipSource {
             clip,
             source_length: beat(3),
             source_start: BeatTime::ZERO,
@@ -640,7 +657,7 @@ fn source_changes_reject_invalidated_notes_without_consuming_history_or_ids() {
             loop_end: beat(4),
             looping: false,
             length: beat(4),
-        }),
+        })),
         Err(hex_project::Invalid(
             "midi source loop must be inside its source"
         ))
@@ -649,7 +666,7 @@ fn source_changes_reject_invalidated_notes_without_consuming_history_or_ids() {
     assert_eq!(editor.project().snapshot().next_id, next_id);
     assert!(editor.can_redo());
 
-    let result = editor.execute(Command::SetMidiClipSource {
+    let result = editor.execute(Command::from(hex_project::MidiCommand::SetMidiClipSource {
         clip,
         source_length: beat(3),
         source_start: BeatTime::ZERO,
@@ -657,7 +674,7 @@ fn source_changes_reject_invalidated_notes_without_consuming_history_or_ids() {
         loop_end: beat(3),
         looping: false,
         length: beat(4),
-    });
+    }));
     assert!(result.is_err());
     assert_eq!(editor.project(), &before);
     assert_eq!(editor.project().snapshot().next_id, next_id);
@@ -668,7 +685,7 @@ fn source_changes_reject_invalidated_notes_without_consuming_history_or_ids() {
 fn disabled_loop_markers_are_retained_and_source_can_differ_from_arrangement() {
     let (mut editor, _, clip) = editor();
     editor
-        .execute(Command::SetMidiClipSource {
+        .execute(Command::from(hex_project::MidiCommand::SetMidiClipSource {
             clip,
             source_length: beat(8),
             source_start: beat(1),
@@ -676,7 +693,7 @@ fn disabled_loop_markers_are_retained_and_source_can_differ_from_arrangement() {
             loop_end: beat(7),
             looping: false,
             length: beat(3),
-        })
+        }))
         .unwrap();
     let value = editor.project().midi_clip(clip).unwrap();
     assert_eq!(value.length(), beat(3));
@@ -722,10 +739,10 @@ fn batch_note_insert_preserves_input_order_expression_and_one_step_history() {
         first,
         last,
     } = editor
-        .execute(Command::AddMidiNotes {
+        .execute(Command::from(hex_project::MidiCommand::AddMidiNotes {
             clip,
             notes: notes.clone(),
-        })
+        }))
         .unwrap()
     else {
         panic!("note range expected")
@@ -751,14 +768,14 @@ fn batch_note_insert_preserves_input_order_expression_and_one_step_history() {
     assert_eq!(editor.project(), &after);
 
     let Created::Note(next) = editor
-        .execute(Command::AddMidiNote {
+        .execute(Command::from(hex_project::MidiCommand::AddMidiNote {
             clip,
             start: beat(3),
             duration: beat(1),
             pitch: 60,
             channel: 0,
             velocity: 100,
-        })
+        }))
         .unwrap()
     else {
         panic!("note expected")
@@ -770,25 +787,25 @@ fn batch_note_insert_preserves_input_order_expression_and_one_step_history() {
 fn mixed_note_edit_compacts_then_appends_in_one_ordered_history_step() {
     let (mut editor, track, clip) = editor();
     let other_clip = match editor
-        .execute(Command::PlaceMidiClip {
+        .execute(Command::from(hex_project::MidiCommand::PlaceMidiClip {
             track,
             start: beat(8),
             length: beat(4),
-        })
+        }))
         .unwrap()
     {
         Created::Clip(id) => id,
         _ => panic!("clip expected"),
     };
     let add = |editor: &mut Editor, clip, start, pitch, channel, velocity| match editor
-        .execute(Command::AddMidiNote {
+        .execute(Command::from(hex_project::MidiCommand::AddMidiNote {
             clip,
             start,
             duration: beat(1),
             pitch,
             channel,
             velocity,
-        })
+        }))
         .unwrap()
     {
         Created::Note(id) => id,
@@ -822,11 +839,11 @@ fn mixed_note_edit_compacts_then_appends_in_one_ordered_history_step() {
         first: first_inserted,
         last: last_inserted,
     } = editor
-        .execute(Command::EditMidiNotes {
+        .execute(Command::from(hex_project::MidiCommand::EditMidiNotes {
             clip,
             remove: vec![removed],
             insert: inserts.clone(),
-        })
+        }))
         .unwrap()
     else {
         panic!("created note range expected")
@@ -855,11 +872,11 @@ fn mixed_note_edit_compacts_then_appends_in_one_ordered_history_step() {
     let next_id = editor.project().snapshot().next_id;
     assert_eq!(
         editor
-            .execute(Command::EditMidiNotes {
+            .execute(Command::from(hex_project::MidiCommand::EditMidiNotes {
                 clip,
                 remove: vec![first],
                 insert: Vec::new(),
-            })
+            }))
             .unwrap(),
         Created::None
     );
@@ -869,7 +886,7 @@ fn mixed_note_edit_compacts_then_appends_in_one_ordered_history_step() {
         first,
         last,
     } = editor
-        .execute(Command::EditMidiNotes {
+        .execute(Command::from(hex_project::MidiCommand::EditMidiNotes {
             clip,
             remove: Vec::new(),
             insert: vec![MidiNoteInsert {
@@ -880,7 +897,7 @@ fn mixed_note_edit_compacts_then_appends_in_one_ordered_history_step() {
                 channel: 0,
                 velocity: 100,
             }],
-        })
+        }))
         .unwrap()
     else {
         panic!("created note range expected")
@@ -894,25 +911,25 @@ fn mixed_note_edit_compacts_then_appends_in_one_ordered_history_step() {
 fn invalid_mixed_note_batches_preserve_project_allocator_and_redo() {
     let (mut editor, track, clip) = editor();
     let other_clip = match editor
-        .execute(Command::PlaceMidiClip {
+        .execute(Command::from(hex_project::MidiCommand::PlaceMidiClip {
             track,
             start: beat(8),
             length: beat(4),
-        })
+        }))
         .unwrap()
     {
         Created::Clip(id) => id,
         _ => panic!("clip expected"),
     };
     let add = |editor: &mut Editor, clip, start| match editor
-        .execute(Command::AddMidiNote {
+        .execute(Command::from(hex_project::MidiCommand::AddMidiNote {
             clip,
             start,
             duration: beat(1),
             pitch: 60,
             channel: 0,
             velocity: 100,
-        })
+        }))
         .unwrap()
     {
         Created::Note(id) => id,
@@ -922,8 +939,16 @@ fn invalid_mixed_note_batches_preserve_project_allocator_and_redo() {
     let second = add(&mut editor, clip, beat(1));
     let foreign = add(&mut editor, other_clip, beat(0));
     let stale = add(&mut editor, clip, beat(2));
-    editor.execute(Command::RemoveMidiNote(stale)).unwrap();
-    editor.execute(Command::MasterGain { gain: 0.5 }).unwrap();
+    editor
+        .execute(Command::from(hex_project::MidiCommand::RemoveMidiNote(
+            stale,
+        )))
+        .unwrap();
+    editor
+        .execute(Command::from(hex_project::TrackCommand::MasterGain {
+            gain: 0.5,
+        }))
+        .unwrap();
     assert!(editor.undo());
     let before = editor.project().clone();
     let next_id = before.snapshot().next_id;
@@ -1016,11 +1041,11 @@ fn invalid_mixed_note_batches_preserve_project_allocator_and_redo() {
     for (remove, insert) in invalid {
         assert!(
             editor
-                .execute(Command::EditMidiNotes {
+                .execute(Command::from(hex_project::MidiCommand::EditMidiNotes {
                     clip,
                     remove,
                     insert,
-                })
+                }))
                 .is_err()
         );
         assert_eq!(editor.project(), &before);
@@ -1037,27 +1062,27 @@ fn invalid_mixed_note_batches_preserve_project_allocator_and_redo() {
 fn mixed_batch_checks_final_global_cap_and_id_range_before_removing() {
     let (mut base, _, clip) = editor();
     let Created::Note(first) = base
-        .execute(Command::AddMidiNote {
+        .execute(Command::from(hex_project::MidiCommand::AddMidiNote {
             clip,
             start: beat(0),
             duration: beat(1),
             pitch: 60,
             channel: 0,
             velocity: 100,
-        })
+        }))
         .unwrap()
     else {
         panic!("note expected")
     };
     let Created::Note(second) = base
-        .execute(Command::AddMidiNote {
+        .execute(Command::from(hex_project::MidiCommand::AddMidiNote {
             clip,
             start: beat(1),
             duration: beat(1),
             pitch: 61,
             channel: 1,
             velocity: 90,
-        })
+        }))
         .unwrap()
     else {
         panic!("note expected")
@@ -1083,11 +1108,11 @@ fn mixed_batch_checks_final_global_cap_and_id_range_before_removing() {
         },
     ];
     let Created::Notes { first: created, .. } = exact
-        .execute(Command::EditMidiNotes {
+        .execute(Command::from(hex_project::MidiCommand::EditMidiNotes {
             clip,
             remove: vec![first, second],
             insert: inserts.clone(),
-        })
+        }))
         .unwrap()
     else {
         panic!("created notes expected")
@@ -1112,7 +1137,7 @@ fn mixed_batch_checks_final_global_cap_and_id_range_before_removing() {
     let next_id = before.snapshot().next_id;
     assert!(
         reject
-            .execute(Command::EditMidiNotes {
+            .execute(Command::from(hex_project::MidiCommand::EditMidiNotes {
                 clip,
                 remove: vec![created],
                 insert: vec![
@@ -1124,7 +1149,7 @@ fn mixed_batch_checks_final_global_cap_and_id_range_before_removing() {
                         ..inserts[0]
                     }
                 ],
-            })
+            }))
             .is_err()
     );
     assert_eq!(reject.project(), &before);
@@ -1138,11 +1163,11 @@ fn mixed_batch_checks_final_global_cap_and_id_range_before_removing() {
     let next_id = before.snapshot().next_id;
     assert!(
         exhausted
-            .execute(Command::EditMidiNotes {
+            .execute(Command::from(hex_project::MidiCommand::EditMidiNotes {
                 clip,
                 remove: vec![first],
                 insert: vec![inserts[0], inserts[1]],
-            })
+            }))
             .is_err()
     );
     assert_eq!(exhausted.project(), &before);
@@ -1154,32 +1179,38 @@ fn mixed_batch_checks_final_global_cap_and_id_range_before_removing() {
 fn invalid_batch_insertions_preserve_project_ids_and_redo() {
     let (mut editor, _, clip) = editor();
     let Created::Clip(missing_clip) = editor
-        .execute(Command::PlaceMidiClip {
+        .execute(Command::from(hex_project::MidiCommand::PlaceMidiClip {
             track: editor.project().tracks()[0].id(),
             start: beat(8),
             length: beat(4),
-        })
+        }))
         .unwrap()
     else {
         panic!("clip expected")
     };
     editor
-        .execute(Command::RemoveMidiClip(missing_clip))
+        .execute(Command::from(hex_project::MidiCommand::RemoveMidiClip(
+            missing_clip,
+        )))
         .unwrap();
     let Created::Imported {
         clip: audio_clip, ..
     } = editor
-        .execute(Command::ImportAudioTrack {
+        .execute(Command::from(hex_project::ClipCommand::ImportAudioTrack {
             name: "audio".into(),
             path: "audio.wav".into(),
             sample_rate: 48_000,
             frames: 8,
-        })
+        }))
         .unwrap()
     else {
         panic!("audio import expected")
     };
-    editor.execute(Command::MasterGain { gain: 0.5 }).unwrap();
+    editor
+        .execute(Command::from(hex_project::TrackCommand::MasterGain {
+            gain: 0.5,
+        }))
+        .unwrap();
     assert!(editor.undo());
     let before = editor.project().clone();
     let next_id = before.snapshot().next_id;
@@ -1247,7 +1278,10 @@ fn invalid_batch_insertions_preserve_project_ids_and_redo() {
     for notes in invalid {
         assert!(
             editor
-                .execute(Command::AddMidiNotes { clip, notes })
+                .execute(Command::from(hex_project::MidiCommand::AddMidiNotes {
+                    clip,
+                    notes
+                }))
                 .is_err()
         );
         assert_eq!(editor.project(), &before);
@@ -1256,7 +1290,7 @@ fn invalid_batch_insertions_preserve_project_ids_and_redo() {
     }
     assert!(
         editor
-            .execute(Command::AddMidiNotes {
+            .execute(Command::from(hex_project::MidiCommand::AddMidiNotes {
                 clip: audio_clip,
                 notes: vec![MidiNoteInsert {
                     active: true,
@@ -1266,7 +1300,7 @@ fn invalid_batch_insertions_preserve_project_ids_and_redo() {
                     channel: 0,
                     velocity: 100,
                 }],
-            })
+            }))
             .is_err()
     );
     assert_eq!(editor.project(), &before);
@@ -1274,10 +1308,10 @@ fn invalid_batch_insertions_preserve_project_ids_and_redo() {
     assert!(editor.can_redo());
     assert!(
         editor
-            .execute(Command::AddMidiNotes {
+            .execute(Command::from(hex_project::MidiCommand::AddMidiNotes {
                 clip: missing_clip,
                 notes: vec![valid],
-            })
+            }))
             .is_err()
     );
     assert_eq!(editor.project(), &before);
@@ -1300,10 +1334,10 @@ fn batch_insert_rejects_size_project_cap_and_allocator_exhaustion_atomically() {
     let before = oversized.project().clone();
     assert!(
         oversized
-            .execute(Command::AddMidiNotes {
+            .execute(Command::from(hex_project::MidiCommand::AddMidiNotes {
                 clip,
                 notes: vec![note; MAX_NOTES + 1],
-            })
+            }))
             .is_err()
     );
     assert_eq!(oversized.project(), &before);
@@ -1311,7 +1345,7 @@ fn batch_insert_rejects_size_project_cap_and_allocator_exhaustion_atomically() {
     let mut exact =
         Editor::new(project_with_notes_in_other_clip(&editor, MAX_NOTES - 2), 4).unwrap();
     let Created::Notes { first, last, .. } = exact
-        .execute(Command::AddMidiNotes {
+        .execute(Command::from(hex_project::MidiCommand::AddMidiNotes {
             clip,
             notes: vec![
                 note,
@@ -1321,7 +1355,7 @@ fn batch_insert_rejects_size_project_cap_and_allocator_exhaustion_atomically() {
                     ..note
                 },
             ],
-        })
+        }))
         .unwrap()
     else {
         panic!("created note range expected")
@@ -1341,10 +1375,10 @@ fn batch_insert_rejects_size_project_cap_and_allocator_exhaustion_atomically() {
     let mut full = Editor::new(project_with_notes_in_other_clip(&editor, MAX_NOTES), 4).unwrap();
     let before = full.project().clone();
     assert!(
-        full.execute(Command::AddMidiNotes {
+        full.execute(Command::from(hex_project::MidiCommand::AddMidiNotes {
             clip,
             notes: vec![note],
-        })
+        }))
         .is_err()
     );
     assert_eq!(full.project(), &before);
@@ -1356,7 +1390,7 @@ fn batch_insert_rejects_size_project_cap_and_allocator_exhaustion_atomically() {
     let before = exhausted.project().clone();
     assert!(
         exhausted
-            .execute(Command::AddMidiNotes {
+            .execute(Command::from(hex_project::MidiCommand::AddMidiNotes {
                 clip,
                 notes: vec![
                     note,
@@ -1366,7 +1400,7 @@ fn batch_insert_rejects_size_project_cap_and_allocator_exhaustion_atomically() {
                         ..note
                     }
                 ],
-            })
+            }))
             .is_err()
     );
     assert_eq!(exhausted.project(), &before);
@@ -1436,64 +1470,64 @@ fn project_with_notes_in_other_clip(editor: &Editor, count: usize) -> Project {
 fn invalid_midi_note_edits_are_atomic_and_keep_redo() {
     let (mut editor, instrument, clip) = editor();
     let note = match editor
-        .execute(Command::AddMidiNote {
+        .execute(Command::from(hex_project::MidiCommand::AddMidiNote {
             clip,
             start: beat(0),
             duration: beat(1),
             pitch: 60,
             channel: 0,
             velocity: 100,
-        })
+        }))
         .expect("note")
     {
         Created::Note(id) => id,
         _ => panic!("wrong result"),
     };
     editor
-        .execute(Command::UpdateMidiNote {
+        .execute(Command::from(hex_project::MidiCommand::UpdateMidiNote {
             note,
             start: beat(0),
             duration: beat(1),
             pitch: 61,
             channel: 0,
             velocity: 100,
-        })
+        }))
         .expect("valid edit before rejected edits");
     let before = editor.project().clone();
     let undo = editor.can_undo();
     for command in [
-        Command::UpdateMidiNote {
+        Command::from(hex_project::MidiCommand::UpdateMidiNote {
             note,
             start: beat(4),
             duration: beat(1),
             pitch: 60,
             channel: 0,
             velocity: 100,
-        },
-        Command::UpdateMidiNote {
+        }),
+        Command::from(hex_project::MidiCommand::UpdateMidiNote {
             note,
             start: beat(0),
             duration: beat(1),
             pitch: 128,
             channel: 0,
             velocity: 100,
-        },
-        Command::UpdateMidiNote {
+        }),
+        Command::from(hex_project::MidiCommand::UpdateMidiNote {
             note,
             start: beat(0),
             duration: beat(1),
             pitch: 60,
             channel: 16,
             velocity: 100,
-        },
-        Command::UpdateMidiNote {
+        }),
+        Command::from(hex_project::MidiCommand::UpdateMidiNote {
             note,
             start: beat(0),
             duration: beat(1),
             pitch: 60,
             channel: 0,
             velocity: 0,
-        },
+        }),
     ] {
         assert!(editor.execute(command).is_err());
         assert_eq!(editor.project(), &before);
@@ -1512,14 +1546,14 @@ fn invalid_midi_note_edits_are_atomic_and_keep_redo() {
     assert!(editor.can_redo());
     assert!(
         editor
-            .execute(Command::UpdateMidiNote {
+            .execute(Command::from(hex_project::MidiCommand::UpdateMidiNote {
                 note,
                 start: beat(0),
                 duration: beat(1),
                 pitch: 62,
                 channel: 0,
                 velocity: 100
-            })
+            }))
             .is_ok()
     );
     assert!(!editor.can_redo());
@@ -1529,20 +1563,25 @@ fn invalid_midi_note_edits_are_atomic_and_keep_redo() {
 fn duplicate_midi_clip_assigns_fresh_clip_and_every_note_id_across_history_branch() {
     let (mut editor, _, clip) = editor();
     let note = match editor
-        .execute(Command::AddMidiNote {
+        .execute(Command::from(hex_project::MidiCommand::AddMidiNote {
             clip,
             start: beat(1),
             duration: beat(1),
             pitch: 64,
             channel: 2,
             velocity: 90,
-        })
+        }))
         .unwrap()
     {
         Created::Note(id) => id,
         _ => panic!("wrong result"),
     };
-    let duplicate = match editor.execute(Command::DuplicateMidiClip(clip)).unwrap() {
+    let duplicate = match editor
+        .execute(Command::from(hex_project::MidiCommand::DuplicateMidiClip(
+            clip,
+        )))
+        .unwrap()
+    {
         Created::Clip(id) => id,
         _ => panic!("wrong result"),
     };
@@ -1560,14 +1599,14 @@ fn duplicate_midi_clip_assigns_fresh_clip_and_every_note_id_across_history_branc
     );
     assert!(editor.undo());
     let next = match editor
-        .execute(Command::AddMidiNote {
+        .execute(Command::from(hex_project::MidiCommand::AddMidiNote {
             clip,
             start: beat(0),
             duration: beat(1),
             pitch: 60,
             channel: 0,
             velocity: 100,
-        })
+        }))
         .unwrap()
     {
         Created::Note(id) => id,
@@ -1585,42 +1624,42 @@ fn duplicate_midi_clip_assigns_fresh_clip_and_every_note_id_across_history_branc
 fn batch_update_and_remove_are_single_order_preserving_history_steps() {
     let (mut editor, _, clip) = editor();
     let first = match editor
-        .execute(Command::AddMidiNote {
+        .execute(Command::from(hex_project::MidiCommand::AddMidiNote {
             clip,
             start: beat(0),
             duration: beat(1),
             pitch: 60,
             channel: 0,
             velocity: 100,
-        })
+        }))
         .unwrap()
     {
         Created::Note(note) => note,
         _ => panic!("note expected"),
     };
     let second = match editor
-        .execute(Command::AddMidiNote {
+        .execute(Command::from(hex_project::MidiCommand::AddMidiNote {
             clip,
             start: beat(1),
             duration: beat(1),
             pitch: 62,
             channel: 1,
             velocity: 90,
-        })
+        }))
         .unwrap()
     {
         Created::Note(note) => note,
         _ => panic!("note expected"),
     };
     let untouched = match editor
-        .execute(Command::AddMidiNote {
+        .execute(Command::from(hex_project::MidiCommand::AddMidiNote {
             clip,
             start: beat(2),
             duration: beat(1),
             pitch: 64,
             channel: 2,
             velocity: 80,
-        })
+        }))
         .unwrap()
     {
         Created::Note(note) => note,
@@ -1628,7 +1667,7 @@ fn batch_update_and_remove_are_single_order_preserving_history_steps() {
     };
     let before = editor.project().clone();
     editor
-        .execute(Command::UpdateMidiNotes {
+        .execute(Command::from(hex_project::MidiCommand::UpdateMidiNotes {
             clip,
             notes: vec![
                 MidiNoteUpdate {
@@ -1648,7 +1687,7 @@ fn batch_update_and_remove_are_single_order_preserving_history_steps() {
                     velocity: 72,
                 },
             ],
-        })
+        }))
         .unwrap();
     let after_update = editor.project().clone();
     let updated = after_update.midi_clip(clip).unwrap().notes();
@@ -1667,10 +1706,10 @@ fn batch_update_and_remove_are_single_order_preserving_history_steps() {
     assert_eq!(editor.project(), &after_update);
 
     editor
-        .execute(Command::RemoveMidiNotes {
+        .execute(Command::from(hex_project::MidiCommand::RemoveMidiNotes {
             clip,
             notes: vec![untouched, first],
-        })
+        }))
         .unwrap();
     let after_remove = editor.project().clone();
     assert_eq!(
@@ -1693,14 +1732,14 @@ fn batch_update_and_remove_are_single_order_preserving_history_steps() {
 fn batch_midi_edits_validate_every_target_before_mutation_and_preserve_redo() {
     let (mut editor, _, clip) = editor();
     let add_note = |editor: &mut Editor, clip, start| match editor
-        .execute(Command::AddMidiNote {
+        .execute(Command::from(hex_project::MidiCommand::AddMidiNote {
             clip,
             start,
             duration: beat(1),
             pitch: 60,
             channel: 0,
             velocity: 100,
-        })
+        }))
         .unwrap()
     {
         Created::Note(note) => note,
@@ -1709,11 +1748,11 @@ fn batch_midi_edits_validate_every_target_before_mutation_and_preserve_redo() {
     let first = add_note(&mut editor, clip, beat(0));
     let second = add_note(&mut editor, clip, beat(1));
     let other_clip = match editor
-        .execute(Command::PlaceMidiClip {
+        .execute(Command::from(hex_project::MidiCommand::PlaceMidiClip {
             track: editor.project().tracks()[0].id(),
             start: beat(8),
             length: beat(4),
-        })
+        }))
         .unwrap()
     {
         Created::Clip(id) => id,
@@ -1721,16 +1760,20 @@ fn batch_midi_edits_validate_every_target_before_mutation_and_preserve_redo() {
     };
     let foreign = add_note(&mut editor, other_clip, beat(0));
 
-    editor.execute(Command::MasterGain { gain: 0.5 }).unwrap();
+    editor
+        .execute(Command::from(hex_project::TrackCommand::MasterGain {
+            gain: 0.5,
+        }))
+        .unwrap();
     assert!(editor.undo());
     assert!(editor.can_redo());
     let before = editor.project().clone();
     let invalid_batches = [
-        Command::UpdateMidiNotes {
+        Command::from(hex_project::MidiCommand::UpdateMidiNotes {
             clip,
             notes: Vec::new(),
-        },
-        Command::UpdateMidiNotes {
+        }),
+        Command::from(hex_project::MidiCommand::UpdateMidiNotes {
             clip,
             notes: vec![
                 MidiNoteUpdate {
@@ -1750,8 +1793,8 @@ fn batch_midi_edits_validate_every_target_before_mutation_and_preserve_redo() {
                     velocity: 90,
                 },
             ],
-        },
-        Command::UpdateMidiNotes {
+        }),
+        Command::from(hex_project::MidiCommand::UpdateMidiNotes {
             clip,
             notes: vec![
                 MidiNoteUpdate {
@@ -1771,8 +1814,8 @@ fn batch_midi_edits_validate_every_target_before_mutation_and_preserve_redo() {
                     velocity: 90,
                 },
             ],
-        },
-        Command::UpdateMidiNotes {
+        }),
+        Command::from(hex_project::MidiCommand::UpdateMidiNotes {
             clip,
             notes: vec![
                 MidiNoteUpdate {
@@ -1792,8 +1835,8 @@ fn batch_midi_edits_validate_every_target_before_mutation_and_preserve_redo() {
                     velocity: 90,
                 },
             ],
-        },
-        Command::UpdateMidiNotes {
+        }),
+        Command::from(hex_project::MidiCommand::UpdateMidiNotes {
             clip,
             notes: vec![
                 MidiNoteUpdate {
@@ -1813,20 +1856,20 @@ fn batch_midi_edits_validate_every_target_before_mutation_and_preserve_redo() {
                     velocity: 90,
                 },
             ],
-        },
-        Command::RemoveMidiNotes {
+        }),
+        Command::from(hex_project::MidiCommand::RemoveMidiNotes {
             clip,
             notes: Vec::new(),
-        },
-        Command::RemoveMidiNotes {
+        }),
+        Command::from(hex_project::MidiCommand::RemoveMidiNotes {
             clip,
             notes: vec![first, first],
-        },
-        Command::RemoveMidiNotes {
+        }),
+        Command::from(hex_project::MidiCommand::RemoveMidiNotes {
             clip,
             notes: vec![first, foreign],
-        },
-        Command::UpdateMidiNotes {
+        }),
+        Command::from(hex_project::MidiCommand::UpdateMidiNotes {
             clip,
             notes: vec![
                 MidiNoteUpdate {
@@ -1839,7 +1882,7 @@ fn batch_midi_edits_validate_every_target_before_mutation_and_preserve_redo() {
                 };
                 MAX_NOTES + 1
             ],
-        },
+        }),
     ];
     for command in invalid_batches {
         assert!(editor.execute(command).is_err());
@@ -1900,20 +1943,20 @@ fn snapshot_rejects_bad_global_ids_and_note_cap() {
 fn duplicate_refuses_overflow_of_the_duplicated_timeline_interval_atomically() {
     let mut editor = Editor::new(Project::new(48_000).unwrap(), 8).unwrap();
     let track = match editor
-        .execute(Command::AddMidiTrack {
+        .execute(Command::from(hex_project::MidiCommand::AddMidiTrack {
             name: "edge".into(),
-        })
+        }))
         .unwrap()
     {
         Created::Track(id) => id,
         _ => panic!("track"),
     };
     let clip = match editor
-        .execute(Command::PlaceMidiClip {
+        .execute(Command::from(hex_project::MidiCommand::PlaceMidiClip {
             track,
             start: BeatTime::from_raw(u64::MAX - 2),
             length: BeatTime::from_raw(2),
-        })
+        }))
         .unwrap()
     {
         Created::Clip(id) => id,
@@ -1921,7 +1964,13 @@ fn duplicate_refuses_overflow_of_the_duplicated_timeline_interval_atomically() {
     };
     let before = editor.project().clone();
     let can_undo = editor.can_undo();
-    assert!(editor.execute(Command::DuplicateMidiClip(clip)).is_err());
+    assert!(
+        editor
+            .execute(Command::from(hex_project::MidiCommand::DuplicateMidiClip(
+                clip
+            )))
+            .is_err()
+    );
     assert_eq!(editor.project(), &before);
     assert_eq!(editor.can_undo(), can_undo);
 }

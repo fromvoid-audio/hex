@@ -102,31 +102,37 @@ fn original_instrument_editor_joins_actual_main_take_and_late_restoration() {
     };
     assert!(h.next().error.is_none());
     let mut applied = h.applied(0).0;
-    let added = h.run(Request::Edit(Command::AddMidiTrack {
-        name: "synth".into(),
-    }));
+    let added = h.run(Request::Edit(Command::from(
+        hex_project::MidiCommand::AddMidiTrack {
+            name: "synth".into(),
+        },
+    )));
     let Some(Created::Track(track)) = added.created else {
         panic!("midi track")
     };
     applied = h.applied(applied).0;
     let length = BeatTime::from_quarters(64).unwrap();
-    let placed = h.run(Request::Edit(Command::PlaceMidiClip {
-        track,
-        start: BeatTime::ZERO,
-        length,
-    }));
+    let placed = h.run(Request::Edit(Command::from(
+        hex_project::MidiCommand::PlaceMidiClip {
+            track,
+            start: BeatTime::ZERO,
+            length,
+        },
+    )));
     let Some(Created::Clip(clip)) = placed.created else {
         panic!("midi clip")
     };
     applied = h.applied(applied).0;
-    let note = h.run(Request::Edit(Command::AddMidiNote {
-        clip,
-        start: BeatTime::ZERO,
-        duration: length,
-        pitch: 60,
-        channel: 2,
-        velocity: 64,
-    }));
+    let note = h.run(Request::Edit(Command::from(
+        hex_project::MidiCommand::AddMidiNote {
+            clip,
+            start: BeatTime::ZERO,
+            duration: length,
+            pitch: 60,
+            channel: 2,
+            velocity: 64,
+        },
+    )));
     applied = h.applied(applied).0;
     h.service
         .submit(Request::InsertPluginEffect(request(
@@ -167,17 +173,20 @@ fn original_instrument_editor_joins_actual_main_take_and_late_restoration() {
             .to_vec();
         let edited = automation::edit_with_running_callback(
             &mut h,
-            Request::Edit(Command::ReplaceDeviceStateWithIdentityReservation {
-                automation: Some(
-                    DeviceAutomationReplacement::new(device.automation().to_vec(), rows).unwrap(),
-                ),
-                device: instrument,
-                expected_state: device.state().clone(),
-                expected_variant: device.active_variant(),
-                state: device.state().clone(),
-                expected_next_id: project.next_identity(),
-                reserved_ids: 0,
-            }),
+            Request::Edit(Command::from(
+                hex_project::DeviceCommand::ReplaceDeviceStateWithIdentityReservation {
+                    automation: Some(
+                        DeviceAutomationReplacement::new(device.automation().to_vec(), rows)
+                            .unwrap(),
+                    ),
+                    device: instrument,
+                    expected_state: device.state().clone(),
+                    expected_variant: device.active_variant(),
+                    state: device.state().clone(),
+                    expected_next_id: project.next_identity(),
+                    reserved_ids: 0,
+                },
+            )),
         );
         assert!(edited.error.is_none(), "{:?}", edited.error);
         applied = h.applied(applied).0;
@@ -535,15 +544,17 @@ fn verify_session_recording(
     };
     let mut reference = hex_project::Editor::new((*before).clone(), 8).unwrap();
     reference
-        .execute(Command::ReplaceDeviceAutomationTarget {
-            device: input.target.device(),
-            target,
-            points: vec![
-                step(0, 0.25),
-                step(point.application.origin.content_frame, 0.75),
-                step(end.application.origin.content_frame, 0.25),
-            ],
-        })
+        .execute(Command::from(
+            hex_project::AutomationCommand::ReplaceDeviceAutomationTarget {
+                device: input.target.device(),
+                target,
+                points: vec![
+                    step(0, 0.25),
+                    step(point.application.origin.content_frame, 0.75),
+                    step(end.application.origin.content_frame, 0.25),
+                ],
+            },
+        ))
         .unwrap();
     let reference_path = directory.join("editor-delivered-steps.hex");
     hex_storage::save_new(&reference_path, reference.project()).unwrap();
@@ -820,15 +831,17 @@ fn verify_group_recording(
         assert_eq!(span.steps.len(), 1);
         assert_eq!(span.steps[0].value.get(), normalized);
         reference
-            .execute(Command::ReplaceDeviceAutomationTarget {
-                device,
-                target,
-                points: vec![
-                    step(0, 0.25),
-                    step(value.clock.content_frame, normalized),
-                    step(restore.clock.content_frame, 0.25),
-                ],
-            })
+            .execute(Command::from(
+                hex_project::AutomationCommand::ReplaceDeviceAutomationTarget {
+                    device,
+                    target,
+                    points: vec![
+                        step(0, 0.25),
+                        step(value.clock.content_frame, normalized),
+                        step(restore.clock.content_frame, 0.25),
+                    ],
+                },
+            ))
             .unwrap();
     }
     applied = h.applied(applied).0;

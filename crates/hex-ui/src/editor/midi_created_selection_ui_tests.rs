@@ -113,14 +113,16 @@ fn committed_draw_selects_actual_authored_ids_with_last_primary_after_later_fram
 fn cancelled_held_creation_and_draw_keep_valid_selection(cx: &mut TestAppContext) {
     let (mut visual, editor, _environment, clip) = fixture(cx);
     editor.update(&mut visual, |v, _| {
-        assert!(v.enqueue(Request::Edit(Command::AddMidiNote {
-            clip,
-            start: BeatTime::ZERO,
-            duration: BeatTime::from_raw(BeatTime::ONE.raw() / 4),
-            pitch: 60,
-            channel: 0,
-            velocity: 37
-        })))
+        assert!(v.enqueue(Request::Edit(Command::from(
+            hex_project::MidiCommand::AddMidiNote {
+                clip,
+                start: BeatTime::ZERO,
+                duration: BeatTime::from_raw(BeatTime::ONE.raw() / 4),
+                pitch: 60,
+                channel: 0,
+                velocity: 37
+            }
+        ))))
     });
     pump(&editor, &mut visual);
     let baseline = editor.read_with(&visual, |v, _| v.midi_editor.selection.primary().unwrap());
@@ -153,14 +155,16 @@ fn changed_selection_before_actual_ack_cannot_be_replaced_by_created_note(cx: &m
     let (mut visual, editor, _environment, clip) = fixture(cx);
     for beat in [0, 1] {
         editor.update(&mut visual, |v, _| {
-            assert!(v.enqueue(Request::Edit(Command::AddMidiNote {
-                clip,
-                start: BeatTime::from_quarters(beat).unwrap(),
-                duration: BeatTime::from_raw(BeatTime::ONE.raw() / 4),
-                pitch: 60,
-                channel: 0,
-                velocity: 37
-            })))
+            assert!(v.enqueue(Request::Edit(Command::from(
+                hex_project::MidiCommand::AddMidiNote {
+                    clip,
+                    start: BeatTime::from_quarters(beat).unwrap(),
+                    duration: BeatTime::from_raw(BeatTime::ONE.raw() / 4),
+                    pitch: 60,
+                    channel: 0,
+                    velocity: 37
+                }
+            ))))
         });
         pump(&editor, &mut visual);
     }
@@ -175,14 +179,16 @@ fn changed_selection_before_actual_ack_cannot_be_replaced_by_created_note(cx: &m
             .id()
     });
     editor.update(&mut visual, |v, _| {
-        assert!(v.enqueue(Request::Edit(Command::AddMidiNote {
-            clip,
-            start: BeatTime::from_quarters(2).unwrap(),
-            duration: BeatTime::from_raw(BeatTime::ONE.raw() / 4),
-            pitch: 60,
-            channel: 0,
-            velocity: 37
-        })))
+        assert!(v.enqueue(Request::Edit(Command::from(
+            hex_project::MidiCommand::AddMidiNote {
+                clip,
+                start: BeatTime::from_quarters(2).unwrap(),
+                duration: BeatTime::from_raw(BeatTime::ONE.raw() / 4),
+                pitch: 60,
+                channel: 0,
+                velocity: 37
+            }
+        ))))
     });
     let event = next(&editor, &visual);
     assert!(matches!(event.created, Some(Created::Note(_))));
@@ -233,14 +239,16 @@ fn tuning_before_creation(cx: &mut TestAppContext, cancel: bool) {
                 .finish(tuning.with_enabled(true))
                 .unwrap();
         }
-        assert!(v.enqueue(Request::Edit(Command::AddMidiNote {
-            clip,
-            start: BeatTime::ONE,
-            duration: BeatTime::ONE,
-            pitch: 60,
-            channel: 0,
-            velocity: 93
-        })));
+        assert!(v.enqueue(Request::Edit(Command::from(
+            hex_project::MidiCommand::AddMidiNote {
+                clip,
+                start: BeatTime::ONE,
+                duration: BeatTime::ONE,
+                pitch: 60,
+                channel: 0,
+                velocity: 93
+            }
+        ))));
         assert_eq!(
             v.pending_requests.len(),
             1,
@@ -271,26 +279,30 @@ fn tuning_before_creation(cx: &mut TestAppContext, cancel: bool) {
 fn focus_loss_and_failed_creation_cannot_replace_valid_baseline(cx: &mut TestAppContext) {
     let (mut visual, editor, _environment, clip) = fixture(cx);
     editor.update(&mut visual, |v, _| {
-        assert!(v.enqueue(Request::Edit(Command::AddMidiNote {
-            clip,
-            start: BeatTime::ZERO,
-            duration: BeatTime::ONE,
-            pitch: 60,
-            channel: 0,
-            velocity: 37
-        })))
+        assert!(v.enqueue(Request::Edit(Command::from(
+            hex_project::MidiCommand::AddMidiNote {
+                clip,
+                start: BeatTime::ZERO,
+                duration: BeatTime::ONE,
+                pitch: 60,
+                channel: 0,
+                velocity: 37
+            }
+        ))))
     });
     pump(&editor, &mut visual);
     let baseline = editor.read_with(&visual, |v, _| v.midi_editor.selection.primary().unwrap());
     editor.update(&mut visual, |v, _| {
-        assert!(v.enqueue(Request::Edit(Command::AddMidiNote {
-            clip,
-            start: BeatTime::from_quarters(2).unwrap(),
-            duration: BeatTime::ONE,
-            pitch: 64,
-            channel: 0,
-            velocity: 93
-        })))
+        assert!(v.enqueue(Request::Edit(Command::from(
+            hex_project::MidiCommand::AddMidiNote {
+                clip,
+                start: BeatTime::from_quarters(2).unwrap(),
+                duration: BeatTime::ONE,
+                pitch: 64,
+                channel: 0,
+                velocity: 93
+            }
+        ))))
     });
     let event = next(&editor, &visual);
     visual.update(|window, cx| editor.read_with(cx, |v, _| v.focus.focus(window)));
@@ -305,14 +317,16 @@ fn focus_loss_and_failed_creation_cannot_replace_valid_baseline(cx: &mut TestApp
     });
     visual.update(|window, cx| editor.read_with(cx, |v, _| v.midi_editor.focus.focus(window)));
     editor.update(&mut visual, |v, _| {
-        assert!(v.enqueue(Request::Edit(Command::AddMidiNote {
-            clip,
-            start: BeatTime::from_quarters(3).unwrap(),
-            duration: BeatTime::ONE,
-            pitch: 65,
-            channel: 0,
-            velocity: 0
-        })))
+        assert!(v.enqueue(Request::Edit(Command::from(
+            hex_project::MidiCommand::AddMidiNote {
+                clip,
+                start: BeatTime::from_quarters(3).unwrap(),
+                duration: BeatTime::ONE,
+                pitch: 65,
+                channel: 0,
+                velocity: 0
+            }
+        ))))
     });
     let failure = next(&editor, &visual);
     assert!(failure.error.is_some());
@@ -396,14 +410,16 @@ fn source_growth_creation_uses_returned_identity_and_preserves_one_history_actio
 fn unrelated_source_reply_cannot_rebase_or_claim_a_tuning_queued_creation(cx: &mut TestAppContext) {
     let (mut visual, editor, _environment, clip) = fixture(cx);
     editor.update(&mut visual, |v, _| {
-        assert!(v.enqueue(Request::Edit(Command::AddMidiNote {
-            clip,
-            start: BeatTime::ZERO,
-            duration: BeatTime::ONE,
-            pitch: 60,
-            channel: 0,
-            velocity: 37
-        })))
+        assert!(v.enqueue(Request::Edit(Command::from(
+            hex_project::MidiCommand::AddMidiNote {
+                clip,
+                start: BeatTime::ZERO,
+                duration: BeatTime::ONE,
+                pitch: 60,
+                channel: 0,
+                velocity: 37
+            }
+        ))))
     });
     pump(&editor, &mut visual);
     let baseline = editor.read_with(&visual, |v, _| v.midi_editor.selection.primary().unwrap());
@@ -424,25 +440,29 @@ fn unrelated_source_reply_cannot_rebase_or_claim_a_tuning_queued_creation(cx: &m
             .client
             .finish(tuning.with_enabled(true))
             .unwrap();
-        assert!(v.enqueue(Request::Edit(Command::AddMidiNote {
-            clip,
-            start: BeatTime::from_quarters(3).unwrap(),
-            duration: BeatTime::ONE,
-            pitch: 64,
-            channel: 0,
-            velocity: 93
-        })));
+        assert!(v.enqueue(Request::Edit(Command::from(
+            hex_project::MidiCommand::AddMidiNote {
+                clip,
+                start: BeatTime::from_quarters(3).unwrap(),
+                duration: BeatTime::ONE,
+                pitch: 64,
+                channel: 0,
+                velocity: 93
+            }
+        ))));
         // Adversarial real worker input: an unrelated source edit arrives before
         // the queued UI tuning protocol. Its created ID must not claim our intent.
         v.service
-            .submit(Request::Edit(Command::AddMidiNote {
-                clip,
-                start: BeatTime::ONE,
-                duration: BeatTime::ONE,
-                pitch: 65,
-                channel: 0,
-                velocity: 80,
-            }))
+            .submit(Request::Edit(Command::from(
+                hex_project::MidiCommand::AddMidiNote {
+                    clip,
+                    start: BeatTime::ONE,
+                    duration: BeatTime::ONE,
+                    pitch: 65,
+                    channel: 0,
+                    velocity: 80,
+                },
+            )))
             .unwrap();
     });
     let event = next(&editor, &visual);
@@ -473,35 +493,41 @@ fn unrelated_source_reply_cannot_rebase_or_claim_a_tuning_queued_creation(cx: &m
 fn clip_switch_before_delayed_ack_preserves_the_new_context_selection(cx: &mut TestAppContext) {
     let (mut visual, editor, _environment, clip) = fixture(cx);
     editor.update(&mut visual, |v, _| {
-        assert!(v.enqueue(Request::Edit(Command::AddMidiNote {
-            clip,
-            start: BeatTime::ZERO,
-            duration: BeatTime::ONE,
-            pitch: 60,
-            channel: 0,
-            velocity: 37
-        })))
+        assert!(v.enqueue(Request::Edit(Command::from(
+            hex_project::MidiCommand::AddMidiNote {
+                clip,
+                start: BeatTime::ZERO,
+                duration: BeatTime::ONE,
+                pitch: 60,
+                channel: 0,
+                velocity: 37
+            }
+        ))))
     });
     pump(&editor, &mut visual);
     let original = editor.read_with(&visual, |v, _| v.midi_editor.selection.primary().unwrap());
     editor.update(&mut visual, |v, _| {
-        assert!(v.enqueue(Request::Edit(Command::PlaceMidiClip {
-            track: v.selected_track.unwrap(),
-            start: BeatTime::from_quarters(4).unwrap(),
-            length: BeatTime::from_quarters(4).unwrap()
-        })))
+        assert!(v.enqueue(Request::Edit(Command::from(
+            hex_project::MidiCommand::PlaceMidiClip {
+                track: v.selected_track.unwrap(),
+                start: BeatTime::from_quarters(4).unwrap(),
+                length: BeatTime::from_quarters(4).unwrap()
+            }
+        ))))
     });
     pump(&editor, &mut visual);
     let other = editor.read_with(&visual, |v, _| v.detail_clip_id().unwrap());
     editor.update(&mut visual, |v, _| {
-        assert!(v.enqueue(Request::Edit(Command::AddMidiNote {
-            clip: other,
-            start: BeatTime::ZERO,
-            duration: BeatTime::ONE,
-            pitch: 64,
-            channel: 0,
-            velocity: 93
-        })))
+        assert!(v.enqueue(Request::Edit(Command::from(
+            hex_project::MidiCommand::AddMidiNote {
+                clip: other,
+                start: BeatTime::ZERO,
+                duration: BeatTime::ONE,
+                pitch: 64,
+                channel: 0,
+                velocity: 93
+            }
+        ))))
     });
     pump(&editor, &mut visual);
     let other_note = editor.read_with(&visual, |v, _| v.midi_editor.selection.primary().unwrap());
@@ -512,14 +538,16 @@ fn clip_switch_before_delayed_ack_preserves_the_new_context_selection(cx: &mut T
     });
     visual.run_until_parked();
     editor.update(&mut visual, |v, _| {
-        assert!(v.enqueue(Request::Edit(Command::AddMidiNote {
-            clip,
-            start: BeatTime::from_quarters(2).unwrap(),
-            duration: BeatTime::ONE,
-            pitch: 65,
-            channel: 0,
-            velocity: 80
-        })))
+        assert!(v.enqueue(Request::Edit(Command::from(
+            hex_project::MidiCommand::AddMidiNote {
+                clip,
+                start: BeatTime::from_quarters(2).unwrap(),
+                duration: BeatTime::ONE,
+                pitch: 65,
+                channel: 0,
+                velocity: 80
+            }
+        ))))
     });
     let event = next(&editor, &visual);
     editor.update(&mut visual, |v, cx| {
@@ -548,20 +576,22 @@ fn rapid_batches_use_each_real_canonical_range_and_malformed_ranges_preserve_bas
     for offset in [0, 2] {
         editor.update(&mut visual, |v, _| {
             assert!(
-                v.enqueue(Request::Edit(Command::AddMidiNotes {
-                    clip,
-                    notes: [1, 0]
-                        .into_iter()
-                        .map(|index| hex_project::MidiNoteInsert {
-                            active: true,
-                            start: BeatTime::from_quarters(offset + index).unwrap(),
-                            duration: BeatTime::ONE,
-                            pitch: 60 + index as u8,
-                            channel: 0,
-                            velocity: 37
-                        })
-                        .collect()
-                }))
+                v.enqueue(Request::Edit(Command::from(
+                    hex_project::MidiCommand::AddMidiNotes {
+                        clip,
+                        notes: [1, 0]
+                            .into_iter()
+                            .map(|index| hex_project::MidiNoteInsert {
+                                active: true,
+                                start: BeatTime::from_quarters(offset + index).unwrap(),
+                                duration: BeatTime::ONE,
+                                pitch: 60 + index as u8,
+                                channel: 0,
+                                velocity: 37
+                            })
+                            .collect()
+                    }
+                )))
             )
         });
         let event = next(&editor, &visual);
@@ -583,18 +613,20 @@ fn rapid_batches_use_each_real_canonical_range_and_malformed_ranges_preserve_bas
         }
     }
     editor.update(&mut visual, |v, _| {
-        assert!(v.enqueue(Request::Edit(Command::EditMidiNotes {
-            clip,
-            remove: vec![first_batch[1]],
-            insert: vec![hex_project::MidiNoteInsert {
-                active: true,
-                start: BeatTime::ZERO,
-                duration: BeatTime::ONE,
-                pitch: 67,
-                channel: 0,
-                velocity: 93
-            }],
-        })))
+        assert!(v.enqueue(Request::Edit(Command::from(
+            hex_project::MidiCommand::EditMidiNotes {
+                clip,
+                remove: vec![first_batch[1]],
+                insert: vec![hex_project::MidiNoteInsert {
+                    active: true,
+                    start: BeatTime::ZERO,
+                    duration: BeatTime::ONE,
+                    pitch: 67,
+                    channel: 0,
+                    velocity: 93
+                }],
+            }
+        ))))
     });
     let mut malformed = next(&editor, &visual);
     let last = match malformed.created {

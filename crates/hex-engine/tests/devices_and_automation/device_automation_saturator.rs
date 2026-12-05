@@ -99,24 +99,26 @@ fn oracle(
 fn saturator_drive_output_mix_and_curve_drive_pcm_with_partition_seek_clear_and_history() {
     let mut editor = Editor::new(Project::new(RATE).unwrap(), 32).unwrap();
     let Created::Imported { track, asset, .. } = editor
-        .execute(Command::ImportPreparedAudioTrack {
-            name: "original signal".into(),
-            path: "original-saturator-signal.wav".into(),
-            source_sample_rate: RATE,
-            source_frames: FRAMES as u64,
-            playback_frames: FRAMES as u64,
-            conversion_version: hex_project::IDENTITY_CONVERSION,
-        })
+        .execute(Command::from(
+            hex_project::ClipCommand::ImportPreparedAudioTrack {
+                name: "original signal".into(),
+                path: "original-saturator-signal.wav".into(),
+                source_sample_rate: RATE,
+                source_frames: FRAMES as u64,
+                playback_frames: FRAMES as u64,
+                conversion_version: hex_project::IDENTITY_CONVERSION,
+            },
+        ))
         .unwrap()
     else {
         panic!("import")
     };
     let Created::Device(device) = editor
-        .execute(Command::InsertDevice {
+        .execute(Command::from(hex_project::DeviceCommand::InsertDevice {
             track,
             before: None,
             state: hex_engine::default_native_device_state(SATURATOR_TYPE_ID).unwrap(),
-        })
+        }))
         .unwrap()
     else {
         panic!("device")
@@ -131,14 +133,16 @@ fn saturator_drive_output_mix_and_curve_drive_pcm_with_partition_seek_clear_and_
     ];
     for &(parameter, a, b) in authored {
         editor
-            .execute(Command::ReplaceDeviceAutomation {
-                device,
-                parameter,
-                points: vec![
-                    point(BeatTime::ZERO, a, Shape::Linear),
-                    point(BeatTime::ONE, b, Shape::Step),
-                ],
-            })
+            .execute(Command::from(
+                hex_project::AutomationCommand::ReplaceDeviceAutomation {
+                    device,
+                    parameter,
+                    points: vec![
+                        point(BeatTime::ZERO, a, Shape::Linear),
+                        point(BeatTime::ONE, b, Shape::Step),
+                    ],
+                },
+            ))
             .unwrap();
     }
     let media = BTreeMap::from([(
@@ -178,11 +182,13 @@ fn saturator_drive_output_mix_and_curve_drive_pcm_with_partition_seek_clear_and_
     assert_eq!(editor.project().device(device).unwrap().state(), &base);
     for &(parameter, _, _) in authored {
         editor
-            .execute(Command::ReplaceDeviceAutomation {
-                device,
-                parameter,
-                points: Vec::new(),
-            })
+            .execute(Command::from(
+                hex_project::AutomationCommand::ReplaceDeviceAutomation {
+                    device,
+                    parameter,
+                    points: Vec::new(),
+                },
+            ))
             .unwrap();
     }
     let graph = compile::project(editor.project(), &media).unwrap();

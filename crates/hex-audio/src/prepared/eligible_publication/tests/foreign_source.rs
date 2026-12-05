@@ -74,19 +74,19 @@ fn empty_native_pool_refuses_actual_foreign_constructor_before_queue_or_ack() {
     use hex_project::{Command, Created, Editor};
     let mut editor = Editor::new(hex_project::Project::new(48000).unwrap(), 16).unwrap();
     let Created::Track(track) = editor
-        .execute(Command::AddTrack {
+        .execute(Command::from(hex_project::TrackCommand::AddTrack {
             name: "audio".into(),
-        })
+        }))
         .unwrap()
     else {
         panic!("track")
     };
     editor
-        .execute(Command::InsertDevice {
+        .execute(Command::from(hex_project::DeviceCommand::InsertDevice {
             track,
             before: None,
             state: Unbacked.default_state().unwrap(),
-        })
+        }))
         .unwrap();
     let definitions: [&dyn NativeDeviceDefinition; 1] = [&Unbacked];
     let registry = NativeDeviceRegistry::new(&definitions).unwrap();

@@ -253,18 +253,22 @@ pub(super) fn place_clip_command(
     batch: CapturedNoteBatch,
 ) -> Command {
     match batch {
-        CapturedNoteBatch::Plain(notes) => Command::PlaceMidiClipWithNotes {
-            track,
-            start,
-            length,
-            notes,
-        },
-        CapturedNoteBatch::Expressive(notes) => Command::PlaceMidiClipWithExpressiveNotes {
-            track,
-            start,
-            length,
-            notes,
-        },
+        CapturedNoteBatch::Plain(notes) => {
+            Command::from(hex_project::MidiCommand::PlaceMidiClipWithNotes {
+                track,
+                start,
+                length,
+                notes,
+            })
+        }
+        CapturedNoteBatch::Expressive(notes) => {
+            Command::from(hex_project::MidiCommand::PlaceMidiClipWithExpressiveNotes {
+                track,
+                start,
+                length,
+                notes,
+            })
+        }
     }
 }
 
@@ -274,16 +278,20 @@ pub(super) fn extend_clip_command(
     batch: CapturedNoteBatch,
 ) -> Command {
     match batch {
-        CapturedNoteBatch::Plain(notes) => Command::ExtendMidiClipWithNotes {
-            clip,
-            length,
-            notes,
-        },
-        CapturedNoteBatch::Expressive(notes) => Command::ExtendMidiClipWithExpressiveNotes {
-            clip,
-            length,
-            notes,
-        },
+        CapturedNoteBatch::Plain(notes) => {
+            Command::from(hex_project::MidiCommand::ExtendMidiClipWithNotes {
+                clip,
+                length,
+                notes,
+            })
+        }
+        CapturedNoteBatch::Expressive(notes) => Command::from(
+            hex_project::MidiCommand::ExtendMidiClipWithExpressiveNotes {
+                clip,
+                length,
+                notes,
+            },
+        ),
     }
 }
 

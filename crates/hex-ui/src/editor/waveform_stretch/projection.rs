@@ -106,12 +106,12 @@ mod tests {
     fn fixture() -> (Editor, hex_project::ClipId) {
         let mut editor = Editor::new(Project::new(44_100).unwrap(), 32).unwrap();
         let Created::Imported { clip, .. } = editor
-            .execute(Command::ImportAudioTrack {
+            .execute(Command::from(hex_project::ClipCommand::ImportAudioTrack {
                 name: "peaks".into(),
                 path: "original.wav".into(),
                 sample_rate: 44_100,
                 frames: 88_200,
-            })
+            }))
             .unwrap()
         else {
             panic!("import")
@@ -139,10 +139,10 @@ mod tests {
     fn raw_peak_location_uses_source_markers_across_tempo_points() {
         let (mut editor, id) = fixture();
         editor
-            .execute(Command::SetTempoPoint {
+            .execute(Command::from(hex_project::TrackCommand::SetTempoPoint {
                 beat: BeatTime::from_raw(2 * BeatTime::ONE.raw()),
                 tempo: Tempo::new(60_000_000).unwrap(),
-            })
+            }))
             .unwrap();
         let p = projection(&editor, id, TrimEdge::Right, 132_300);
         // Independent physical oracle: the prospective 4-beat root maps beat 1 to
@@ -174,16 +174,18 @@ mod tests {
     fn raw_loop_phase_wrap_and_partial_source_ranges_are_real() {
         let (mut editor, id) = fixture();
         editor
-            .execute(Command::SetClipLooping {
+            .execute(Command::from(hex_project::ClipCommand::SetClipLooping {
                 clip: id,
                 looping: true,
-            })
+            }))
             .unwrap();
         editor
-            .execute(Command::SetClipSourcePhase {
-                clip: id,
-                phase: 701,
-            })
+            .execute(Command::from(
+                hex_project::ClipCommand::SetClipSourcePhase {
+                    clip: id,
+                    phase: 701,
+                },
+            ))
             .unwrap();
         let p = projection(&editor, id, TrimEdge::Right, 176_400);
         // Q32 beat phase floors to source700 (within one frame of authored701).
@@ -201,13 +203,13 @@ mod tests {
     fn prepared_root_mapping_keeps_old_tempo_clock_and_crop() {
         let (mut editor, id) = fixture();
         editor
-            .execute(Command::SetTempoPoint {
+            .execute(Command::from(hex_project::TrackCommand::SetTempoPoint {
                 beat: BeatTime::from_raw(2 * BeatTime::ONE.raw()),
                 tempo: Tempo::new(60_000_000).unwrap(),
-            })
+            }))
             .unwrap();
         editor
-            .execute(Command::SetAudioClipWarp {
+            .execute(Command::from(hex_project::ClipCommand::SetAudioClipWarp {
                 clip: id,
                 settings: Some(WarpSettings {
                     mode: WarpMode::Beats {
@@ -230,14 +232,14 @@ mod tests {
                         },
                     ],
                 }),
-            })
+            }))
             .unwrap();
         editor
-            .execute(Command::TrimClipEdge {
+            .execute(Command::from(hex_project::ClipCommand::TrimClipEdge {
                 clip: id,
                 edge: TrimEdge::Left,
                 frame: 22_050,
-            })
+            }))
             .unwrap();
         let p = projection(&editor, id, TrimEdge::Right, 132_300);
         // Original crop is [1,3] beats; prospective [1,4] gives ratio 3/2.

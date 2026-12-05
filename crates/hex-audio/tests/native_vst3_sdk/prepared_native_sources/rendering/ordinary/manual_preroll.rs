@@ -37,10 +37,10 @@ fn first_observed_point_and_hold_wait_through_compensated_preroll() {
             .unwrap();
         let device = f.editor.project().main_devices()[0].id();
         f.editor
-            .execute(Command::InsertMainDevice {
+            .execute(Command::from(hex_project::DeviceCommand::InsertMainDevice {
                 before: Some(device),
                 state,
-            })
+            }))
             .unwrap();
         let playback = compile(&f, true);
         assert_eq!(playback.main_output_latency_frames(), 27);

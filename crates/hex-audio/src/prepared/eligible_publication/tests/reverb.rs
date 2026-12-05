@@ -10,41 +10,43 @@ fn project(grouped: bool) -> (hex_project::Project, hex_project::TrackId) {
         .unwrap();
     let mut edit = Editor::new(hex_project::Project::from_snapshot(snapshot).unwrap(), 16).unwrap();
     let Created::ReturnTrack(bus) = edit
-        .execute(Command::AddReturnTrack {
+        .execute(Command::from(hex_project::TrackCommand::AddReturnTrack {
             name: "room return".into(),
-        })
+        }))
         .unwrap()
     else {
         panic!("return");
     };
-    edit.execute(Command::InsertReturnDevice {
-        return_track: bus,
-        before: None,
-        state: hex_devices::reverb::REVERB_DEFINITION
-            .default_state()
-            .unwrap(),
-    })
+    edit.execute(Command::from(
+        hex_project::DeviceCommand::InsertReturnDevice {
+            return_track: bus,
+            before: None,
+            state: hex_devices::reverb::REVERB_DEFINITION
+                .default_state()
+                .unwrap(),
+        },
+    ))
     .unwrap();
-    edit.execute(Command::SetReturnSend {
+    edit.execute(Command::from(hex_project::TrackCommand::SetReturnSend {
         track,
         return_track: bus,
         gain: 0.4,
-    })
+    }))
     .unwrap();
     if grouped {
         let Created::Track(group) = edit
-            .execute(Command::GroupTracks {
+            .execute(Command::from(hex_project::TrackCommand::GroupTracks {
                 tracks: hex_project::TrackSelectionIds::new(&[track]).unwrap(),
                 name: "group".into(),
-            })
+            }))
             .unwrap()
         else {
             panic!("group")
         };
-        edit.execute(Command::Gain {
+        edit.execute(Command::from(hex_project::TrackCommand::Gain {
             track: group,
             gain: 0.5,
-        })
+        }))
         .unwrap();
     }
     (edit.project().clone(), track)
@@ -115,25 +117,33 @@ fn disconnect_return_send_keeps_real_tail_in_callback_without_allocation() {
     let (base, track) = project(false);
     let mut edit = Editor::new(base, 16).unwrap();
     let track_device = edit.project().track(track).unwrap().devices()[0].id();
-    edit.execute(Command::RemoveDevice(track_device)).unwrap();
-    edit.execute(Command::InsertMainDevice {
-        before: None,
-        state: hex_engine::default_native_device_state(hex_engine::DeviceTypeId::from_static(
-            "hex.limiter",
-        ))
-        .unwrap(),
-    })
+    edit.execute(Command::from(hex_project::DeviceCommand::RemoveDevice(
+        track_device,
+    )))
+    .unwrap();
+    edit.execute(Command::from(
+        hex_project::DeviceCommand::InsertMainDevice {
+            before: None,
+            state: hex_engine::default_native_device_state(hex_engine::DeviceTypeId::from_static(
+                "hex.limiter",
+            ))
+            .unwrap(),
+        },
+    ))
     .unwrap();
     let a_project = edit.project().clone();
     let bus = a_project.return_tracks()[0].id();
     let device = a_project.return_tracks()[0].devices()[0].id();
-    edit.execute(Command::RemoveDevice(device)).unwrap();
+    edit.execute(Command::from(hex_project::DeviceCommand::RemoveDevice(
+        device,
+    )))
+    .unwrap();
     let b_project = edit.project().clone();
-    edit.execute(Command::SetReturnSend {
+    edit.execute(Command::from(hex_project::TrackCommand::SetReturnSend {
         track,
         return_track: bus,
         gain: 0.0,
-    })
+    }))
     .unwrap();
     let c_project = edit.project().clone();
     let asset = a_project.assets().next().unwrap().id();
@@ -223,15 +233,20 @@ fn native_reverb_case(grouped: bool) {
             ParameterValue::Bool(true),
         )
         .unwrap();
-        edit.execute(Command::ReplaceDeviceState {
-            device: *device,
-            state: changed,
-        })
+        edit.execute(Command::from(
+            hex_project::DeviceCommand::ReplaceDeviceState {
+                device: *device,
+                state: changed,
+            },
+        ))
         .unwrap();
     }
     let b_project = edit.project().clone();
     for device in devices {
-        edit.execute(Command::RemoveDevice(device)).unwrap();
+        edit.execute(Command::from(hex_project::DeviceCommand::RemoveDevice(
+            device,
+        )))
+        .unwrap();
     }
     let c_project = edit.project();
     let (mut a, a_bank) = owner(&a_project);

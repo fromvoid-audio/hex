@@ -372,20 +372,20 @@ impl EditorView {
             let grows =
                 note.start.raw().saturating_add(note.duration.raw()) > creation.context.clip_length;
             let command = if grows {
-                Command::EditMidiNotesWithSourceExtent {
+                Command::from(hex_project::MidiCommand::EditMidiNotesWithSourceExtent {
                     clip: creation.context.clip,
                     remove: Vec::new(),
                     insert: vec![note],
-                }
+                })
             } else {
-                Command::AddMidiNote {
+                Command::from(hex_project::MidiCommand::AddMidiNote {
                     clip: creation.context.clip,
                     start: note.start,
                     duration: note.duration,
                     pitch: note.pitch,
                     channel: note.channel,
                     velocity: note.velocity,
-                }
+                })
             };
             self.submit_midi_drag_preview_with_audition(
                 creation.context.clip,

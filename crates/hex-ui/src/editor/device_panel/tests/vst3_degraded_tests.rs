@@ -16,16 +16,16 @@ fn only_the_current_documents_degraded_vst3_devices_show_the_marker(cx: &mut Tes
     let identity = client.output_identity().unwrap();
     let mut editor = Editor::new(Project::new(48_000).unwrap(), 8).unwrap();
     let Created::Track(track) = editor
-        .execute(Command::AddTrack {
+        .execute(Command::from(hex_project::TrackCommand::AddTrack {
             name: "plugins".into(),
-        })
+        }))
         .unwrap()
     else {
         panic!("track");
     };
     for _ in 0..2 {
         editor
-            .execute(Command::InsertDevice {
+            .execute(Command::from(hex_project::DeviceCommand::InsertDevice {
                 track,
                 before: None,
                 state: NativeDeviceState::new(
@@ -34,7 +34,7 @@ fn only_the_current_documents_degraded_vst3_devices_show_the_marker(cx: &mut Tes
                     vec![0],
                 )
                 .unwrap(),
-            })
+            }))
             .unwrap();
     }
     let devices: Vec<DeviceId> = editor

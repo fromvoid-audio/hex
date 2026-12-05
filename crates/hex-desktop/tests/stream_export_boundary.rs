@@ -272,56 +272,58 @@ fn assert_verified_export_matches_resident(rate: u32, grouped: bool, signal_inde
         }
         let state = run(
             service,
-            Request::Edit(Command::Gain {
+            Request::Edit(Command::from(hex_project::TrackCommand::Gain {
                 track: tracks[0],
                 gain: 0.6,
-            }),
+            })),
         );
         let clip = state.state.project.track(tracks[0]).unwrap().clips()[0].id();
         run(
             service,
-            Request::Edit(Command::SetClipLooping {
+            Request::Edit(Command::from(hex_project::ClipCommand::SetClipLooping {
                 clip,
                 looping: true,
-            }),
+            })),
         );
         run(
             service,
-            Request::Edit(Command::TrimClipEdge {
+            Request::Edit(Command::from(hex_project::ClipCommand::TrimClipEdge {
                 clip,
                 edge: TrimEdge::Right,
                 frame: 40000,
-            }),
+            })),
         );
         let returned = run(
             service,
-            Request::Edit(Command::AddReturnTrack { name: "bus".into() }),
+            Request::Edit(Command::from(hex_project::TrackCommand::AddReturnTrack {
+                name: "bus".into(),
+            })),
         );
         let Created::ReturnTrack(bus) = returned.created.unwrap() else {
             panic!("return");
         };
         run(
             service,
-            Request::Edit(Command::SetReturnSend {
+            Request::Edit(Command::from(hex_project::TrackCommand::SetReturnSend {
                 track: tracks[0],
                 return_track: bus,
                 gain: 0.5,
-            }),
+            })),
         );
         run(
             service,
-            Request::Edit(Command::SetReturnSend {
+            Request::Edit(Command::from(hex_project::TrackCommand::SetReturnSend {
                 track: tracks[1],
                 return_track: bus,
                 gain: 0.25,
-            }),
+            })),
         );
         run(
             service,
-            Request::Edit(Command::ReturnGain {
+            Request::Edit(Command::from(hex_project::TrackCommand::ReturnGain {
                 return_track: bus,
                 gain: 0.8,
-            }),
+            })),
         );
         run(
             service,
@@ -335,40 +337,45 @@ fn assert_verified_export_matches_resident(rate: u32, grouped: bool, signal_inde
         if grouped {
             let group = run(
                 service,
-                Request::Edit(Command::GroupTracks {
+                Request::Edit(Command::from(hex_project::TrackCommand::GroupTracks {
                     tracks: hex_project::TrackSelectionIds::new(&tracks).unwrap(),
                     name: "group".into(),
-                }),
+                })),
             );
             let Created::Track(inner) = group.created.unwrap() else {
                 panic!("group")
             };
             run(
                 service,
-                Request::Edit(Command::Gain {
+                Request::Edit(Command::from(hex_project::TrackCommand::Gain {
                     track: inner,
                     gain: 0.5,
-                }),
+                })),
             );
             let group = run(
                 service,
-                Request::Edit(Command::GroupTracks {
+                Request::Edit(Command::from(hex_project::TrackCommand::GroupTracks {
                     tracks: hex_project::TrackSelectionIds::new(&[inner]).unwrap(),
                     name: "outer".into(),
-                }),
+                })),
             );
             let Created::Track(outer) = group.created.unwrap() else {
                 panic!("outer group")
             };
             run(
                 service,
-                Request::Edit(Command::Gain {
+                Request::Edit(Command::from(hex_project::TrackCommand::Gain {
                     track: outer,
                     gain: 0.75,
-                }),
+                })),
             );
         }
-        let state = run(service, Request::Edit(Command::MasterGain { gain: 0.5 }));
+        let state = run(
+            service,
+            Request::Edit(Command::from(hex_project::TrackCommand::MasterGain {
+                gain: 0.5,
+            })),
+        );
         scenes.push((tracks[0], bus, state));
     }
     for (index, signal) in [
@@ -630,11 +637,13 @@ fn granular_export(mode: hex_project::WarpMode) {
         let clip = imported.state.project.tracks()[0].clips()[0].id();
         let neutral = run(
             service,
-            Request::Edit(hex_project::Command::SetClipFades {
-                clip,
-                fade_in: 0,
-                fade_out: 0,
-            }),
+            Request::Edit(hex_project::Command::from(
+                hex_project::ClipCommand::SetClipFades {
+                    clip,
+                    fade_in: 0,
+                    fade_out: 0,
+                },
+            )),
         );
         let warp = hex_project::default_audio_warp(
             neutral.state.project.clip(clip).unwrap(),
@@ -644,16 +653,20 @@ fn granular_export(mode: hex_project::WarpMode) {
         .unwrap();
         run(
             service,
-            Request::Edit(hex_project::Command::SetAudioClipWarp {
-                clip,
-                settings: Some(warp),
-            }),
+            Request::Edit(hex_project::Command::from(
+                hex_project::ClipCommand::SetAudioClipWarp {
+                    clip,
+                    settings: Some(warp),
+                },
+            )),
         );
         run(
             service,
-            Request::Edit(hex_project::Command::SetProjectTempo {
-                tempo: hex_project::Tempo::new(180_000_000).unwrap(),
-            }),
+            Request::Edit(hex_project::Command::from(
+                hex_project::TrackCommand::SetProjectTempo {
+                    tempo: hex_project::Tempo::new(180_000_000).unwrap(),
+                },
+            )),
         );
     }
     let actual = files.0.join("granular-streamed.wav");

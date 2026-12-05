@@ -220,30 +220,32 @@ mod tests {
         let mut editor = Editor::new(Project::new(48_000).unwrap(), 8).unwrap();
         let mut track = |name: &str| {
             let Created::Track(track) = editor
-                .execute(Command::AddMidiTrack { name: name.into() })
+                .execute(Command::from(hex_project::MidiCommand::AddMidiTrack {
+                    name: name.into(),
+                }))
                 .unwrap()
             else {
                 panic!("midi track");
             };
             let Created::Clip(clip) = editor
-                .execute(Command::PlaceMidiClip {
+                .execute(Command::from(hex_project::MidiCommand::PlaceMidiClip {
                     track,
                     start: BeatTime::ZERO,
                     length: BeatTime::ONE,
-                })
+                }))
                 .unwrap()
             else {
                 panic!("midi clip");
             };
             editor
-                .execute(Command::AddMidiNote {
+                .execute(Command::from(hex_project::MidiCommand::AddMidiNote {
                     clip,
                     start: BeatTime::ZERO,
                     duration: BeatTime::ONE,
                     pitch: 60,
                     channel: 0,
                     velocity: 100,
-                })
+                }))
                 .unwrap();
             track
         };
@@ -254,21 +256,23 @@ mod tests {
             asset,
             clip,
         } = editor
-            .execute(Command::ImportAudioTrack {
+            .execute(Command::from(hex_project::ClipCommand::ImportAudioTrack {
                 name: "dry".into(),
                 path: "memory/dry.wav".into(),
                 sample_rate: 48_000,
                 frames: 1_024,
-            })
+            }))
             .unwrap()
         else {
             panic!("audio track");
         };
         editor
-            .execute(Command::InsertInstrument {
-                track: source,
-                state: hex_project::default_instrument_state().unwrap(),
-            })
+            .execute(Command::from(
+                hex_project::DeviceCommand::InsertInstrument {
+                    track: source,
+                    state: hex_project::default_instrument_state().unwrap(),
+                },
+            ))
             .unwrap();
         let device = editor
             .project()
@@ -289,11 +293,13 @@ mod tests {
         before.apply(SessionPlaybackCommand::Play).unwrap();
         before.render(&mut [[0.0; 2]; 512]).unwrap();
         editor
-            .execute(Command::MoveTrackDevices {
-                source,
-                destination,
-                selected: DeviceSelectionIds::new(&[device]).unwrap(),
-            })
+            .execute(Command::from(
+                hex_project::DeviceCommand::MoveTrackDevices {
+                    source,
+                    destination,
+                    selected: DeviceSelectionIds::new(&[device]).unwrap(),
+                },
+            ))
             .unwrap();
         let mut after = SessionPlayback::new(prepare(editor.project())).unwrap();
 
@@ -303,32 +309,36 @@ mod tests {
         assert_eq!((movement.source, movement.destination), (0, 1));
         let mut independent_mix = Editor::new(editor.project().clone(), 8).unwrap();
         independent_mix
-            .execute(Command::Gain {
+            .execute(Command::from(hex_project::TrackCommand::Gain {
                 track: unrelated,
                 gain: 0.5,
-            })
+            }))
             .unwrap();
         let compatible = SessionPlayback::new(prepare(independent_mix.project())).unwrap();
         assert!(compatible.direct_instrument_move_from(&before).is_some());
 
         let mut compound = Editor::new(editor.project().clone(), 8).unwrap();
-        compound.execute(Command::RemoveClip(clip)).unwrap();
+        compound
+            .execute(Command::from(hex_project::ClipCommand::RemoveClip(clip)))
+            .unwrap();
         let changed = SessionPlayback::new(prepare(compound.project())).unwrap();
         assert!(changed.direct_instrument_move_from(&before).is_none());
         let mut grouped = Editor::new(editor.project().clone(), 8).unwrap();
         grouped
-            .execute(Command::GroupTracks {
+            .execute(Command::from(hex_project::TrackCommand::GroupTracks {
                 tracks: hex_project::TrackSelectionIds::new(&[source, destination]).unwrap(),
                 name: "group".into(),
-            })
+            }))
             .unwrap();
         let grouped_after = SessionPlayback::new(prepare(grouped.project())).unwrap();
         grouped
-            .execute(Command::MoveTrackDevices {
-                source: destination,
-                destination: source,
-                selected: DeviceSelectionIds::new(&[device]).unwrap(),
-            })
+            .execute(Command::from(
+                hex_project::DeviceCommand::MoveTrackDevices {
+                    source: destination,
+                    destination: source,
+                    selected: DeviceSelectionIds::new(&[device]).unwrap(),
+                },
+            ))
             .unwrap();
         let grouped_before = SessionPlayback::new(prepare(grouped.project())).unwrap();
         assert!(grouped_before.compensation.is_some());

@@ -5,21 +5,26 @@ use std::collections::BTreeMap;
 fn setup(looping: bool) -> (Editor, AssetId, TrackId) {
     let mut e = Editor::new(Project::new(48_000).unwrap(), 16).unwrap();
     let a = match e
-        .execute(Command::AddAsset {
+        .execute(Command::from(hex_project::ClipCommand::AddAsset {
             path: "source.wav".into(),
             sample_rate: 48_000,
             frames: 4,
-        })
+        }))
         .unwrap()
     {
         Created::Asset(id) => id,
         _ => panic!("asset"),
     };
-    let t = match e.execute(Command::AddTrack { name: "one".into() }).unwrap() {
+    let t = match e
+        .execute(Command::from(hex_project::TrackCommand::AddTrack {
+            name: "one".into(),
+        }))
+        .unwrap()
+    {
         Created::Track(id) => id,
         _ => panic!("track"),
     };
-    e.execute(Command::PlaceClip {
+    e.execute(Command::from(hex_project::ClipCommand::PlaceClip {
         track: t,
         asset: a,
         start: 2,
@@ -27,7 +32,7 @@ fn setup(looping: bool) -> (Editor, AssetId, TrackId) {
         source_offset: 1,
         source_length: 2,
         looping,
-    })
+    }))
     .unwrap();
     (e, a, t)
 }
@@ -80,10 +85,10 @@ fn one_shot_trim_silence_and_muting() {
     let mut out = [[9.0; 2]; 8];
     r.render(&mut out).unwrap();
     assert_eq!(out[4..], [[0.0; 2]; 4]);
-    e.execute(Command::Mute {
+    e.execute(Command::from(hex_project::TrackCommand::Mute {
         track: t,
         muted: true,
-    })
+    }))
     .unwrap();
     let p = compile::project(e.project(), &media).unwrap();
     let mut r = Renderer::new(&p);
@@ -105,14 +110,16 @@ fn unresolved_and_changed_media_refused() {
 fn converted_source_compiles_against_project_rate_playback_metadata() {
     let mut editor = Editor::new(Project::new(48_000).unwrap(), 8).unwrap();
     let Created::Imported { asset, .. } = editor
-        .execute(Command::ImportPreparedAudioTrack {
-            name: "converted".into(),
-            path: "source-44100.wav".into(),
-            source_sample_rate: 44_100,
-            source_frames: 44_100,
-            playback_frames: 48_000,
-            conversion_version: 1,
-        })
+        .execute(Command::from(
+            hex_project::ClipCommand::ImportPreparedAudioTrack {
+                name: "converted".into(),
+                path: "source-44100.wav".into(),
+                source_sample_rate: 44_100,
+                source_frames: 44_100,
+                playback_frames: 48_000,
+                conversion_version: 1,
+            },
+        ))
         .unwrap()
     else {
         panic!("import result");
@@ -142,12 +149,12 @@ fn solo_compilation_keeps_mix_order_solo_precedence_and_block_partition() {
     let mut tracks = Vec::new();
     for (index, value) in [1.0_f32, 2.0, 3.0].into_iter().enumerate() {
         let Created::Imported { asset, track, .. } = editor
-            .execute(Command::ImportAudioTrack {
+            .execute(Command::from(hex_project::ClipCommand::ImportAudioTrack {
                 name: format!("track {index}"),
                 path: format!("source-{index}.wav").into(),
                 sample_rate: 48_000,
                 frames: 8,
-            })
+            }))
             .unwrap()
         else {
             panic!("import result");
@@ -177,53 +184,53 @@ fn solo_compilation_keeps_mix_order_solo_precedence_and_block_partition() {
     assert_eq!(normal, render(editor.project(), &[1, 2, 1, 4]));
 
     editor
-        .execute(Command::ToggleSolo {
+        .execute(Command::from(hex_project::TrackCommand::ToggleSolo {
             track: tracks[0],
             exclusive: false,
-        })
+        }))
         .unwrap();
     editor
-        .execute(Command::ToggleSolo {
+        .execute(Command::from(hex_project::TrackCommand::ToggleSolo {
             track: tracks[1],
             exclusive: false,
-        })
+        }))
         .unwrap();
     let additive = render(editor.project(), &[2, 3, 3]);
     assert_eq!(additive, [[3.0, -3.0]; 8]);
     assert_eq!(additive, render(editor.project(), &[8]));
 
     editor
-        .execute(Command::Mute {
+        .execute(Command::from(hex_project::TrackCommand::Mute {
             track: tracks[0],
             muted: true,
-        })
+        }))
         .unwrap();
     let muted_solo = render(editor.project(), &[8]);
     assert_eq!(muted_solo, [[3.0, -3.0]; 8]);
 
     editor
-        .execute(Command::Mute {
+        .execute(Command::from(hex_project::TrackCommand::Mute {
             track: tracks[1],
             muted: true,
-        })
+        }))
         .unwrap();
     assert_eq!(render(editor.project(), &[8]), [[3.0, -3.0]; 8]);
     for (track, expected) in [(tracks[0], 2.0), (tracks[1], 3.0)] {
         editor
-            .execute(Command::ToggleSolo {
+            .execute(Command::from(hex_project::TrackCommand::ToggleSolo {
                 track,
                 exclusive: false,
-            })
+            }))
             .unwrap();
         assert_eq!(render(editor.project(), &[8]), [[expected, -expected]; 8]);
     }
     // Removing the final solo restores both authored mutes; only track three
     // remains audible, and its ordinary mute must still suppress it.
     editor
-        .execute(Command::Mute {
+        .execute(Command::from(hex_project::TrackCommand::Mute {
             track: tracks[2],
             muted: true,
-        })
+        }))
         .unwrap();
     assert_eq!(render(editor.project(), &[8]), [[0.0; 2]; 8]);
 }
@@ -243,17 +250,17 @@ fn offline_media_compiles_without_media_and_renders_silence() {
     // Online clips beside an offline one still play.
     let mut e = Editor::new(offline, 4).unwrap();
     let b = match e
-        .execute(Command::AddAsset {
+        .execute(Command::from(hex_project::ClipCommand::AddAsset {
             path: "present.wav".into(),
             sample_rate: 48_000,
             frames: 4,
-        })
+        }))
         .unwrap()
     {
         Created::Asset(id) => id,
         _ => panic!("asset"),
     };
-    e.execute(Command::PlaceClip {
+    e.execute(Command::from(hex_project::ClipCommand::PlaceClip {
         track: t,
         asset: b,
         start: 0,
@@ -261,7 +268,7 @@ fn offline_media_compiles_without_media_and_renders_silence() {
         source_offset: 0,
         source_length: 2,
         looping: false,
-    })
+    }))
     .unwrap();
     let p = compile::project(e.project(), &bank(b)).unwrap();
     let mut r = Renderer::new(&p);

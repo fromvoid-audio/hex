@@ -75,9 +75,11 @@ fn fixture(
         Service::with_audio_sink(32, 8_000_000, None, Box::new(Sink(Arc::clone(&gate)))).unwrap();
     let _ = receive_service_event(&service);
     service
-        .submit(Request::Edit(Command::AddTrack {
-            name: "delay".into(),
-        }))
+        .submit(Request::Edit(Command::from(
+            hex_project::TrackCommand::AddTrack {
+                name: "delay".into(),
+            },
+        )))
         .unwrap();
     let Created::Track(track) = receive_service_event(&service).created.unwrap() else {
         panic!("track")
@@ -94,19 +96,23 @@ fn fixture(
     let device = state.project.track(track).unwrap().devices()[0].id();
     let authored = state.project.device(device).unwrap().state().clone();
     service
-        .submit(Request::Edit(Command::AddReturnTrack {
-            name: "delay return".into(),
-        }))
+        .submit(Request::Edit(Command::from(
+            hex_project::TrackCommand::AddReturnTrack {
+                name: "delay return".into(),
+            },
+        )))
         .unwrap();
     let Created::ReturnTrack(bus) = receive_service_event(&service).created.unwrap() else {
         panic!("return")
     };
     service
-        .submit(Request::Edit(Command::InsertReturnDevice {
-            return_track: bus,
-            before: None,
-            state: authored,
-        }))
+        .submit(Request::Edit(Command::from(
+            hex_project::DeviceCommand::InsertReturnDevice {
+                return_track: bus,
+                before: None,
+                state: authored,
+            },
+        )))
         .unwrap();
     let state = receive_service_event(&service).state;
     let ret = state.project.return_tracks()[0].devices()[0].id();

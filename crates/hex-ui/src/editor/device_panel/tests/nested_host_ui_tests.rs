@@ -17,9 +17,9 @@ fn vector_to_delay_renders_full_card_meter_marker_collapse_power_and_descendant_
         event
     };
 
-    let Some(Created::Track(track)) = edit(Command::AddMidiTrack {
+    let Some(Created::Track(track)) = edit(Command::from(hex_project::MidiCommand::AddMidiTrack {
         name: "vector".into(),
-    })
+    }))
     .created
     else {
         panic!("track")
@@ -29,10 +29,12 @@ fn vector_to_delay_renders_full_card_meter_marker_collapse_power_and_descendant_
         hex_lattice_contract::DeviceTypeId::from_static("hex.instrument.operator"),
     )
     .unwrap();
-    let inserted = edit(Command::InsertInstrument {
-        track,
-        state: operator_state,
-    });
+    let inserted = edit(Command::from(
+        hex_project::DeviceCommand::InsertInstrument {
+            track,
+            state: operator_state,
+        },
+    ));
     let Some(Created::Device(vector_id)) = inserted.created else {
         panic!("vector")
     };
@@ -264,7 +266,10 @@ fn effect_host_nested_browser_drop_subtree_copy_and_refusal_preserve_project(
         event
     };
 
-    let Some(Created::Track(track)) = edit(Command::AddMidiTrack { name: "fx".into() }).created
+    let Some(Created::Track(track)) = edit(Command::from(hex_project::MidiCommand::AddMidiTrack {
+        name: "fx".into(),
+    }))
+    .created
     else {
         panic!("track")
     };
@@ -272,20 +277,22 @@ fn effect_host_nested_browser_drop_subtree_copy_and_refusal_preserve_project(
         .unwrap()
         .remove(0)
         .type_id;
-    let midi_ev = edit(Command::InsertMidiProcessor {
-        track,
-        state: hex_engine::default_native_device_state_for_class(
-            NativeDeviceClass::MidiProcessor,
-            midi_type,
-        )
-        .unwrap(),
-    });
+    let midi_ev = edit(Command::from(
+        hex_project::DeviceCommand::InsertMidiProcessor {
+            track,
+            state: hex_engine::default_native_device_state_for_class(
+                NativeDeviceClass::MidiProcessor,
+                midi_type,
+            )
+            .unwrap(),
+        },
+    ));
     let Some(Created::Device(midi_id)) = midi_ev.created else {
         panic!("midi processor")
     };
     let utility_type = hex_lattice_contract::DeviceTypeId::from_static("hex.utility");
     let delay_type = hex_lattice_contract::DeviceTypeId::from_static("hex.delay");
-    let root_ev = edit(Command::InsertDevice {
+    let root_ev = edit(Command::from(hex_project::DeviceCommand::InsertDevice {
         track,
         before: None,
         state: hex_engine::default_native_device_state_for_class(
@@ -293,7 +300,7 @@ fn effect_host_nested_browser_drop_subtree_copy_and_refusal_preserve_project(
             utility_type,
         )
         .unwrap(),
-    });
+    }));
     let Some(Created::Device(root_id)) = root_ev.created else {
         panic!("root utility")
     };

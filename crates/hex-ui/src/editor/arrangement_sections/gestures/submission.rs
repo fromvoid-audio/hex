@@ -119,10 +119,11 @@ impl EditorView {
             if event.error.is_none()
                 && !event.project_replaced
                 && self.device_panel.main_selected == Some(self.project_generation)
-                && let Some(Pending {
-                    command: Command::MergeArrangementSections(selected),
-                    ..
-                }) = self.sections.pending.as_ref()
+                && let Some(hex_project::SectionCommand::MergeArrangementSections(selected)) = self
+                    .sections
+                    .pending
+                    .as_ref()
+                    .and_then(|p| p.command.as_section())
                 && self
                     .sections
                     .selected
@@ -137,8 +138,15 @@ impl EditorView {
                 self.sections.selected = Some(kept.id());
                 self.sections.selection = vec![kept.id()];
             }
-            let cut_time_start = match self.sections.pending.as_ref().map(|p| &p.command) {
-                Some(Command::DeleteArrangementTime { start, .. }) => Some(*start),
+            let cut_time_start = match self
+                .sections
+                .pending
+                .as_ref()
+                .and_then(|p| p.command.as_section())
+            {
+                Some(hex_project::SectionCommand::DeleteArrangementTime { start, .. }) => {
+                    Some(*start)
+                }
                 _ => None,
             };
             if event.error.is_none()
@@ -208,10 +216,12 @@ impl EditorView {
                 if !current_intent {
                     return None;
                 }
-                match &pending.command {
-                    Command::PasteArrangementSection { .. } => Some("paste"),
-                    Command::DuplicateArrangementTime { .. } => Some("duplicate"),
-                    Command::InsertArrangementTime { .. } => Some("insert"),
+                match pending.command.as_section()? {
+                    hex_project::SectionCommand::PasteArrangementSection { .. } => Some("paste"),
+                    hex_project::SectionCommand::DuplicateArrangementTime { .. } => {
+                        Some("duplicate")
+                    }
+                    hex_project::SectionCommand::InsertArrangementTime { .. } => Some("insert"),
                     _ => None,
                 }
             });

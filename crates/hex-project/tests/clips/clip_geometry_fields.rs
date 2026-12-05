@@ -24,9 +24,9 @@ fn expected() -> Fields {
 
 fn track(editor: &mut Editor) -> TrackId {
     match editor
-        .execute(Command::AddTrack {
+        .execute(Command::from(hex_project::TrackCommand::AddTrack {
             name: "hybrid".into(),
-        })
+        }))
         .unwrap()
     {
         Created::Track(id) => id,
@@ -36,18 +36,18 @@ fn track(editor: &mut Editor) -> TrackId {
 
 fn decorate(editor: &mut Editor, clip: ClipId) {
     for command in [
-        Command::RenameClip {
+        Command::from(hex_project::ClipCommand::RenameClip {
             clip,
             name: NAME.into(),
-        },
-        Command::SetClipFlavor {
+        }),
+        Command::from(hex_project::ClipCommand::SetClipFlavor {
             clip,
             flavor: ClipFlavor::Accent,
-        },
-        Command::SetClipActive {
+        }),
+        Command::from(hex_project::ClipCommand::SetClipActive {
             clip,
             active: false,
-        },
+        }),
     ] {
         editor.execute(command).unwrap();
     }
@@ -58,17 +58,17 @@ fn audio_fixture() -> (Editor, TrackId, ClipId) {
     let mut editor = Editor::new(Project::new(48_000).unwrap(), 32).unwrap();
     let track = track(&mut editor);
     let Created::Asset(asset) = editor
-        .execute(Command::AddAsset {
+        .execute(Command::from(hex_project::ClipCommand::AddAsset {
             path: PathBuf::from("audio.wav"),
             sample_rate: 48_000,
             frames: ASSET_FRAMES,
-        })
+        }))
         .unwrap()
     else {
         panic!("asset")
     };
     let Created::Clip(clip) = editor
-        .execute(Command::PlaceClip {
+        .execute(Command::from(hex_project::ClipCommand::PlaceClip {
             track,
             asset,
             start: 100,
@@ -76,16 +76,16 @@ fn audio_fixture() -> (Editor, TrackId, ClipId) {
             source_offset: 50,
             source_length: 100,
             looping: false,
-        })
+        }))
         .unwrap()
     else {
         panic!("clip")
     };
     editor
-        .execute(Command::SetAudioClipGain {
+        .execute(Command::from(hex_project::ClipCommand::SetAudioClipGain {
             clip,
             millidb: GAIN,
-        })
+        }))
         .unwrap();
     decorate(&mut editor, clip);
     (editor, track, clip)
@@ -111,30 +111,30 @@ fn midi_fixture() -> (Editor, TrackId, ClipId) {
     let mut editor = Editor::new(Project::new(48_000).unwrap(), 32).unwrap();
     let track = track(&mut editor);
     let Created::Clip(clip) = editor
-        .execute(Command::PlaceMidiClip {
+        .execute(Command::from(hex_project::MidiCommand::PlaceMidiClip {
             track,
             start: beat(4),
             length: beat(8),
-        })
+        }))
         .unwrap()
     else {
         panic!("clip")
     };
     editor
-        .execute(Command::AddMidiNote {
+        .execute(Command::from(hex_project::MidiCommand::AddMidiNote {
             clip,
             start: beat(1),
             duration: beat(1),
             pitch: 60,
             channel: 0,
             velocity: 100,
-        })
+        }))
         .unwrap();
     editor
-        .execute(Command::SetMidiClipGain {
+        .execute(Command::from(hex_project::MidiCommand::SetMidiClipGain {
             clip,
             gain: ClipGain::new(GAIN).unwrap(),
-        })
+        }))
         .unwrap();
     decorate(&mut editor, clip);
     (editor, track, clip)
@@ -189,7 +189,11 @@ fn audio_edge_trim_preview_and_commit_keep_a_deactivated_clip_inactive() {
             "preview {edge:?} {frame}"
         );
         editor
-            .execute(Command::TrimClipEdge { clip, edge, frame })
+            .execute(Command::from(hex_project::ClipCommand::TrimClipEdge {
+                clip,
+                edge,
+                frame,
+            }))
             .unwrap();
         assert_eq!(
             audio_fields(&editor, track),
@@ -205,72 +209,84 @@ fn audio_geometry_commands_preserve_clip_fields() {
         (
             "trim clip",
             Box::new(|e, _, clip| {
-                e.execute(Command::TrimClip {
+                e.execute(Command::from(hex_project::ClipCommand::TrimClip {
                     clip,
                     start: 110,
                     duration: 50,
                     source_offset: 60,
                     source_length: 50,
-                })
+                }))
                 .unwrap();
             }),
         ),
         (
             "trim end by",
             Box::new(|e, _, clip| {
-                e.execute(Command::TrimClipEndBy { clip, frames: -10 })
-                    .unwrap();
+                e.execute(Command::from(hex_project::ClipCommand::TrimClipEndBy {
+                    clip,
+                    frames: -10,
+                }))
+                .unwrap();
             }),
         ),
         (
             "split",
             Box::new(|e, _, clip| {
-                e.execute(Command::SplitClip { clip, frame: 150 }).unwrap();
+                e.execute(Command::from(hex_project::ClipCommand::SplitClip {
+                    clip,
+                    frame: 150,
+                }))
+                .unwrap();
             }),
         ),
         (
             "move",
             Box::new(|e, track, clip| {
-                e.execute(Command::MoveClip {
+                e.execute(Command::from(hex_project::ClipCommand::MoveClip {
                     clip,
                     track,
                     start: 300,
-                })
+                }))
                 .unwrap();
             }),
         ),
         (
             "nudge",
             Box::new(|e, _, clip| {
-                e.execute(Command::NudgeClip { clip, frames: 7 }).unwrap();
+                e.execute(Command::from(hex_project::ClipCommand::NudgeClip {
+                    clip,
+                    frames: 7,
+                }))
+                .unwrap();
             }),
         ),
         (
             "loop",
             Box::new(|e, _, clip| {
-                e.execute(Command::SetClipLooping {
+                e.execute(Command::from(hex_project::ClipCommand::SetClipLooping {
                     clip,
                     looping: true,
-                })
+                }))
                 .unwrap();
             }),
         ),
         (
             "duplicate",
             Box::new(|e, _, clip| {
-                e.execute(Command::DuplicateClip(clip)).unwrap();
+                e.execute(Command::from(hex_project::ClipCommand::DuplicateClip(clip)))
+                    .unwrap();
             }),
         ),
         (
             "paste",
             Box::new(|e, track, clip| {
                 let clipboard = Arc::new(e.project().capture_clips(&[clip]).unwrap());
-                e.execute(Command::PasteClips {
+                e.execute(Command::from(hex_project::ClipCommand::PasteClips {
                     clipboard,
                     track,
                     frame: 1_000,
                     insert: false,
-                })
+                }))
                 .unwrap();
             }),
         ),
@@ -295,50 +311,50 @@ fn midi_geometry_commands_preserve_clip_fields() {
         (
             "trim left",
             Box::new(|e, _, clip| {
-                e.execute(Command::TrimMidiClipEdge {
+                e.execute(Command::from(hex_project::MidiCommand::TrimMidiClipEdge {
                     clip,
                     edge: TrimEdge::Left,
                     beat: beat(5),
-                })
+                }))
                 .unwrap();
             }),
         ),
         (
             "trim right",
             Box::new(|e, _, clip| {
-                e.execute(Command::TrimMidiClipEdge {
+                e.execute(Command::from(hex_project::MidiCommand::TrimMidiClipEdge {
                     clip,
                     edge: TrimEdge::Right,
                     beat: beat(14),
-                })
+                }))
                 .unwrap();
             }),
         ),
         (
             "split",
             Box::new(|e, _, clip| {
-                e.execute(Command::SplitMidiClip {
+                e.execute(Command::from(hex_project::MidiCommand::SplitMidiClip {
                     clip,
                     beat: beat(8),
-                })
+                }))
                 .unwrap();
             }),
         ),
         (
             "move",
             Box::new(|e, track, clip| {
-                e.execute(Command::MoveMidiClip {
+                e.execute(Command::from(hex_project::MidiCommand::MoveMidiClip {
                     clip,
                     track,
                     start: beat(20),
-                })
+                }))
                 .unwrap();
             }),
         ),
         (
             "loop",
             Box::new(|e, _, clip| {
-                e.execute(Command::SetMidiClipSource {
+                e.execute(Command::from(hex_project::MidiCommand::SetMidiClipSource {
                     clip,
                     source_length: beat(8),
                     source_start: BeatTime::ZERO,
@@ -346,26 +362,29 @@ fn midi_geometry_commands_preserve_clip_fields() {
                     loop_end: beat(4),
                     looping: true,
                     length: beat(8),
-                })
+                }))
                 .unwrap();
             }),
         ),
         (
             "duplicate",
             Box::new(|e, _, clip| {
-                e.execute(Command::DuplicateMidiClip(clip)).unwrap();
+                e.execute(Command::from(hex_project::MidiCommand::DuplicateMidiClip(
+                    clip,
+                )))
+                .unwrap();
             }),
         ),
         (
             "paste",
             Box::new(|e, track, clip| {
                 let clipboard = Arc::new(e.project().capture_clips(&[clip]).unwrap());
-                e.execute(Command::PasteClips {
+                e.execute(Command::from(hex_project::ClipCommand::PasteClips {
                     clipboard,
                     track,
                     frame: 480_000,
                     insert: false,
-                })
+                }))
                 .unwrap();
             }),
         ),
@@ -390,11 +409,18 @@ fn midi_geometry_commands_preserve_clip_fields() {
 #[test]
 fn consolidating_deactivated_midi_clips_keeps_their_material_inactive() {
     let (mut editor, track, first) = midi_fixture();
-    let Created::Clip(second) = editor.execute(Command::DuplicateMidiClip(first)).unwrap() else {
+    let Created::Clip(second) = editor
+        .execute(Command::from(hex_project::MidiCommand::DuplicateMidiClip(
+            first,
+        )))
+        .unwrap()
+    else {
         panic!("duplicate")
     };
     let Created::Clip(grouped) = editor
-        .execute(Command::GroupClips(vec![first, second]))
+        .execute(Command::from(hex_project::ClipCommand::GroupClips(vec![
+            first, second,
+        ])))
         .unwrap()
     else {
         panic!("group")

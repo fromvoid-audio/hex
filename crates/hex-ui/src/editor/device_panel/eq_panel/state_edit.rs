@@ -88,7 +88,11 @@ mod tests {
     };
     fn fixture() -> (Editor, hex_project::DeviceId, EqState) {
         let mut e = Editor::new(Project::new(48000).unwrap(), 16).unwrap();
-        let Created::Track(track) = e.execute(Command::AddTrack { name: "eq".into() }).unwrap()
+        let Created::Track(track) = e
+            .execute(Command::from(hex_project::TrackCommand::AddTrack {
+                name: "eq".into(),
+            }))
+            .unwrap()
         else {
             panic!("track")
         };
@@ -105,11 +109,11 @@ mod tests {
             .with_output_gain_millidb(-3456)
             .unwrap();
         let Created::Device(device) = e
-            .execute(Command::InsertDevice {
+            .execute(Command::from(hex_project::DeviceCommand::InsertDevice {
                 track,
                 before: None,
                 state,
-            })
+            }))
             .unwrap()
         else {
             panic!("device")
@@ -117,15 +121,17 @@ mod tests {
         (e, device, eq)
     }
     fn lane(e: &mut Editor, device: hex_project::DeviceId, target: Target) {
-        e.execute(Command::ReplaceDeviceAutomationTarget {
-            device,
-            target,
-            points: vec![AutomationPoint {
-                beat: BeatTime::ZERO,
-                value: AutomationValue::new(0.4).unwrap(),
-                outgoing: AutomationInterpolation::Step,
-            }],
-        })
+        e.execute(Command::from(
+            hex_project::AutomationCommand::ReplaceDeviceAutomationTarget {
+                device,
+                target,
+                points: vec![AutomationPoint {
+                    beat: BeatTime::ZERO,
+                    value: AutomationValue::new(0.4).unwrap(),
+                    outgoing: AutomationInterpolation::Step,
+                }],
+            },
+        ))
         .unwrap();
     }
     #[test]
@@ -160,11 +166,13 @@ mod tests {
         ] {
             lane(&mut e, device, target);
         }
-        e.execute(Command::SetDeviceAutomationReadSelection {
-            device,
-            target: Target::Parameter(retained),
-            selection: AutomationReadSelection::Base,
-        })
+        e.execute(Command::from(
+            hex_project::AutomationCommand::SetDeviceAutomationReadSelection {
+                device,
+                target: Target::Parameter(retained),
+                selection: AutomationReadSelection::Base,
+            },
+        ))
         .unwrap();
         let before = e.project().snapshot();
         let entry = e.project().device(device).unwrap();
@@ -184,15 +192,17 @@ mod tests {
             })
             .collect();
         assert_eq!(change.replacement(), kept);
-        e.execute(Command::ReplaceDeviceStateWithIdentityReservation {
-            automation: Some(change),
-            device,
-            expected_state: expected,
-            expected_variant: variant,
-            state,
-            expected_next_id: e.project().next_identity(),
-            reserved_ids: 0,
-        })
+        e.execute(Command::from(
+            hex_project::DeviceCommand::ReplaceDeviceStateWithIdentityReservation {
+                automation: Some(change),
+                device,
+                expected_state: expected,
+                expected_variant: variant,
+                state,
+                expected_next_id: e.project().next_identity(),
+                reserved_ids: 0,
+            },
+        ))
         .unwrap();
         assert_eq!(e.project().device(device).unwrap().automation(), kept);
         assert!(e.undo());
@@ -227,9 +237,9 @@ mod tests {
                 .is_none()
         );
         let Created::Track(track) = e
-            .execute(Command::AddTrack {
+            .execute(Command::from(hex_project::TrackCommand::AddTrack {
                 name: "legacy".into(),
-            })
+            }))
             .unwrap()
         else {
             panic!("track")
@@ -242,11 +252,11 @@ mod tests {
             .with_output_gain_millidb(-3456)
             .unwrap();
         let Created::Device(legacy) = e
-            .execute(Command::InsertDevice {
+            .execute(Command::from(hex_project::DeviceCommand::InsertDevice {
                 track,
                 before: None,
                 state: old,
-            })
+            }))
             .unwrap()
         else {
             panic!("device")

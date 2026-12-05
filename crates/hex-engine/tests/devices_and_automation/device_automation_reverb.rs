@@ -16,24 +16,26 @@ fn reverb_dry_wet_lane_uses_sample_aligned_step_and_linear_blends() {
     const FRAMES: usize = 8192;
     let mut editor = Editor::new(Project::new(RATE).unwrap(), 8).unwrap();
     let Created::Imported { track, asset, .. } = editor
-        .execute(Command::ImportPreparedAudioTrack {
-            name: "room automation".into(),
-            path: "room-automation.wav".into(),
-            source_sample_rate: RATE,
-            source_frames: FRAMES as u64,
-            playback_frames: FRAMES as u64,
-            conversion_version: hex_project::IDENTITY_CONVERSION,
-        })
+        .execute(Command::from(
+            hex_project::ClipCommand::ImportPreparedAudioTrack {
+                name: "room automation".into(),
+                path: "room-automation.wav".into(),
+                source_sample_rate: RATE,
+                source_frames: FRAMES as u64,
+                playback_frames: FRAMES as u64,
+                conversion_version: hex_project::IDENTITY_CONVERSION,
+            },
+        ))
         .unwrap()
     else {
         panic!("expected imported audio");
     };
     let Created::Device(device) = editor
-        .execute(Command::InsertDevice {
+        .execute(Command::from(hex_project::DeviceCommand::InsertDevice {
             track,
             before: None,
             state: hex_engine::default_native_device_state(REVERB_TYPE_ID).unwrap(),
-        })
+        }))
         .unwrap()
     else {
         panic!("expected reverb device");
@@ -50,32 +52,36 @@ fn reverb_dry_wet_lane_uses_sample_aligned_step_and_linear_blends() {
         samples
     };
     editor
-        .execute(Command::ReplaceDeviceState {
-            device,
-            state: REVERB_DEFINITION
-                .patch_parameter(&base, p::DRY_WET, ParameterValue::Float(100.0))
-                .unwrap(),
-        })
+        .execute(Command::from(
+            hex_project::DeviceCommand::ReplaceDeviceState {
+                device,
+                state: REVERB_DEFINITION
+                    .patch_parameter(&base, p::DRY_WET, ParameterValue::Float(100.0))
+                    .unwrap(),
+            },
+        ))
         .unwrap();
     let wet = offline(editor.project());
     assert!(wet.iter().any(|sample| sample[0].abs() > 0.01));
     assert!(editor.undo());
     editor
-        .execute(Command::ReplaceDeviceAutomation {
-            device,
-            parameter: p::DRY_WET,
-            points: [
-                (0, 0.0, Shape::Step),
-                (1, 0.5, Shape::Linear),
-                (2, 1.0, Shape::Step),
-            ]
-            .map(|(beat, value, outgoing)| AutomationPoint {
-                beat: BeatTime::from_quarters(beat).unwrap(),
-                value: AutomationValue::new(value).unwrap(),
-                outgoing,
-            })
-            .to_vec(),
-        })
+        .execute(Command::from(
+            hex_project::AutomationCommand::ReplaceDeviceAutomation {
+                device,
+                parameter: p::DRY_WET,
+                points: [
+                    (0, 0.0, Shape::Step),
+                    (1, 0.5, Shape::Linear),
+                    (2, 1.0, Shape::Step),
+                ]
+                .map(|(beat, value, outgoing)| AutomationPoint {
+                    beat: BeatTime::from_quarters(beat).unwrap(),
+                    value: AutomationValue::new(value).unwrap(),
+                    outgoing,
+                })
+                .to_vec(),
+            },
+        ))
         .unwrap();
     let expected = offline(editor.project());
     for (index, (mixed, room)) in expected.iter().zip(&wet).enumerate() {

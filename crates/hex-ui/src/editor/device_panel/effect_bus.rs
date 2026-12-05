@@ -67,8 +67,12 @@ impl EffectBusOwner {
     }
     pub(super) fn reorder(self, device: DeviceId, before: Option<DeviceId>) -> Command {
         match self {
-            Self::Main => Command::MoveMainDevice { device, before },
-            Self::Return(_) => Command::MoveReturnDevice { device, before },
+            Self::Main => {
+                Command::from(hex_project::DeviceCommand::MoveMainDevice { device, before })
+            }
+            Self::Return(_) => {
+                Command::from(hex_project::DeviceCommand::MoveReturnDevice { device, before })
+            }
         }
     }
 }

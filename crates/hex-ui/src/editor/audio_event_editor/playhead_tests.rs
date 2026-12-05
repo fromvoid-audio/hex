@@ -83,26 +83,26 @@ fn audio_playhead_case(cx: &mut TestAppContext, warped: bool) {
         clip
     });
     for command in [
-        Command::TrimClip {
+        Command::from(hex_project::ClipCommand::TrimClip {
             clip,
             start: 96_000,
             duration: 60_000,
             source_offset: 12_000,
             source_length: 60_000,
-        },
-        Command::ResizeAudioClipView {
+        }),
+        Command::from(hex_project::ClipCommand::ResizeAudioClipView {
             clip,
             operation: hex_project::AudioViewResizeOperation::CycleRange {
                 start: 12_000,
                 end: 36_000,
                 looping: true,
             },
-        },
-        Command::TrimClipEdge {
+        }),
+        Command::from(hex_project::ClipCommand::TrimClipEdge {
             clip,
             edge: hex_project::TrimEdge::Left,
             frame: 102_000,
-        },
+        }),
     ] {
         editor.update(&mut visual, |v, _| {
             assert!(v.enqueue(Request::Edit(command)))
@@ -111,26 +111,28 @@ fn audio_playhead_case(cx: &mut TestAppContext, warped: bool) {
     }
     if warped {
         editor.update(&mut visual, |v, _| {
-            assert!(v.enqueue(Request::Edit(Command::SetAudioClipWarp {
-                clip,
-                settings: Some(hex_project::WarpSettings {
-                    mode: hex_project::WarpMode::RePitch,
-                    markers: vec![
-                        hex_project::WarpMarker {
-                            source_frame: 12_000,
-                            beat: hex_project::BeatTime::ZERO
-                        },
-                        hex_project::WarpMarker {
-                            source_frame: 30_000,
-                            beat: hex_project::BeatTime::from_ratio(1, 2).unwrap(),
-                        },
-                        hex_project::WarpMarker {
-                            source_frame: 72_000,
-                            beat: hex_project::BeatTime::from_ratio(5, 2).unwrap()
-                        },
-                    ],
-                }),
-            })))
+            assert!(v.enqueue(Request::Edit(Command::from(
+                hex_project::ClipCommand::SetAudioClipWarp {
+                    clip,
+                    settings: Some(hex_project::WarpSettings {
+                        mode: hex_project::WarpMode::RePitch,
+                        markers: vec![
+                            hex_project::WarpMarker {
+                                source_frame: 12_000,
+                                beat: hex_project::BeatTime::ZERO
+                            },
+                            hex_project::WarpMarker {
+                                source_frame: 30_000,
+                                beat: hex_project::BeatTime::from_ratio(1, 2).unwrap(),
+                            },
+                            hex_project::WarpMarker {
+                                source_frame: 72_000,
+                                beat: hex_project::BeatTime::from_ratio(5, 2).unwrap()
+                            },
+                        ],
+                    }),
+                }
+            ))))
         });
         pump_move(&editor, &mut visual);
     }
@@ -347,10 +349,12 @@ fn audio_playhead_case(cx: &mut TestAppContext, warped: bool) {
         Some(0.3),
     );
     editor.update(cx, |v, _| {
-        assert!(v.enqueue(Request::Edit(Command::SetClipActive {
-            clip,
-            active: false
-        })))
+        assert!(v.enqueue(Request::Edit(Command::from(
+            hex_project::ClipCommand::SetClipActive {
+                clip,
+                active: false
+            }
+        ))))
     });
     pump_move(&editor, &mut visual);
     marker(
@@ -381,9 +385,11 @@ fn audio_playhead_case(cx: &mut TestAppContext, warped: bool) {
         Some(0.3),
     );
     editor.update(cx, |v, _| {
-        assert!(v.enqueue(Request::Edit(Command::AddScene {
-            name: "playhead route".into()
-        })))
+        assert!(v.enqueue(Request::Edit(Command::from(
+            hex_project::ClipCommand::AddScene {
+                name: "playhead route".into()
+            }
+        ))))
     });
     pump_until(&editor, &mut visual, cx, &mut output, &mut backend, |v| {
         v.worker_requests_pending == 0
@@ -395,21 +401,23 @@ fn audio_playhead_case(cx: &mut TestAppContext, warped: bool) {
     });
     editor.update(cx, |v, _| {
         assert!(
-            v.enqueue(Request::Edit(Command::CreateSessionAudioClip {
-                track: track.unwrap(),
-                scene,
-                name: "route source".into(),
-                asset: v
-                    .state
-                    .as_ref()
-                    .unwrap()
-                    .project
-                    .clip(clip)
-                    .unwrap()
-                    .asset(),
-                source_start: 12_000,
-                source_end: 72_000,
-            }))
+            v.enqueue(Request::Edit(Command::from(
+                hex_project::ClipCommand::CreateSessionAudioClip {
+                    track: track.unwrap(),
+                    scene,
+                    name: "route source".into(),
+                    asset: v
+                        .state
+                        .as_ref()
+                        .unwrap()
+                        .project
+                        .clip(clip)
+                        .unwrap()
+                        .asset(),
+                    source_start: 12_000,
+                    source_end: 72_000,
+                }
+            )))
         )
     });
     pump_until(&editor, &mut visual, cx, &mut output, &mut backend, |v| {

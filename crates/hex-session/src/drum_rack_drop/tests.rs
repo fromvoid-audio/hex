@@ -81,29 +81,31 @@ fn build_shared_drum_rack_session() -> (
     .unwrap();
     let Created::NativeSource(source) = session
         .editor
-        .execute(Command::CreateNativeSource {
-            name: "drum-rack".into(),
-            devices: vec![empty_rack],
-            instrument_index: 0,
-        })
+        .execute(Command::from(
+            hex_project::DeviceCommand::CreateNativeSource {
+                name: "drum-rack".into(),
+                devices: vec![empty_rack],
+                instrument_index: 0,
+            },
+        ))
         .unwrap()
     else {
         panic!("expected native source");
     };
     let Created::Track(track_a) = session
         .editor
-        .execute(Command::AddMidiTrack {
+        .execute(Command::from(hex_project::MidiCommand::AddMidiTrack {
             name: "kick-contrib".into(),
-        })
+        }))
         .unwrap()
     else {
         panic!("track a");
     };
     let Created::Track(track_b) = session
         .editor
-        .execute(Command::AddMidiTrack {
+        .execute(Command::from(hex_project::MidiCommand::AddMidiTrack {
             name: "snare-contrib".into(),
-        })
+        }))
         .unwrap()
     else {
         panic!("track b");
@@ -118,15 +120,17 @@ fn build_shared_drum_rack_session() -> (
         {
             session
                 .editor
-                .execute(Command::RemoveInstrument { track })
+                .execute(Command::from(
+                    hex_project::DeviceCommand::RemoveInstrument { track },
+                ))
                 .unwrap();
         }
         session
             .editor
-            .execute(Command::BindTrackSource {
+            .execute(Command::from(hex_project::DeviceCommand::BindTrackSource {
                 track,
                 source: Some(source),
-            })
+            }))
             .unwrap();
     }
     let device = session
@@ -157,47 +161,47 @@ fn drop_sample_and_instrument_onto_drum_rack_pads_renders_distinct_audible_pads_
     // Schedule MIDI note 36 (Pad 1) on Track A at beat 0, and note 37 (Pad 2) on Track B at beat 1/32.
     let Created::Clip(clip_a) = session
         .editor
-        .execute(Command::PlaceMidiClip {
+        .execute(Command::from(hex_project::MidiCommand::PlaceMidiClip {
             track: track_a,
             start: BeatTime::ZERO,
             length: beat(2),
-        })
+        }))
         .unwrap()
     else {
         panic!("clip a");
     };
     session
         .editor
-        .execute(Command::AddMidiNote {
+        .execute(Command::from(hex_project::MidiCommand::AddMidiNote {
             clip: clip_a,
             start: BeatTime::ZERO,
             duration: beat_frac(1, 64),
             pitch: 36,
             channel: 0,
             velocity: 120,
-        })
+        }))
         .unwrap();
     let Created::Clip(clip_b) = session
         .editor
-        .execute(Command::PlaceMidiClip {
+        .execute(Command::from(hex_project::MidiCommand::PlaceMidiClip {
             track: track_b,
             start: BeatTime::ZERO,
             length: beat(2),
-        })
+        }))
         .unwrap()
     else {
         panic!("clip b");
     };
     session
         .editor
-        .execute(Command::AddMidiNote {
+        .execute(Command::from(hex_project::MidiCommand::AddMidiNote {
             clip: clip_b,
             start: beat_frac(1, 32),
             duration: beat_frac(1, 32),
             pitch: 37,
             channel: 0,
             velocity: 110,
-        })
+        }))
         .unwrap();
 
     // 1. Drop real WAV sample onto Pad 1 (note 36 -> Sampler with host-leased asset).

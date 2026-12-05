@@ -27,22 +27,24 @@ pub(super) fn fixture(
     let mut editor = Editor::new(project, 32).unwrap();
     for (index, name) in ["session α", "session β"].iter().enumerate() {
         let Created::Scene(scene) = editor
-            .execute(Command::AddScene {
+            .execute(Command::from(hex_project::ClipCommand::AddScene {
                 name: format!("scene {index}"),
-            })
+            }))
             .unwrap()
         else {
             panic!("scene")
         };
         editor
-            .execute(Command::CreateSessionAudioClip {
-                track,
-                scene,
-                name: (*name).into(),
-                asset,
-                source_start: index as u64,
-                source_end: 8,
-            })
+            .execute(Command::from(
+                hex_project::ClipCommand::CreateSessionAudioClip {
+                    track,
+                    scene,
+                    name: (*name).into(),
+                    asset,
+                    source_start: index as u64,
+                    source_end: 8,
+                },
+            ))
             .unwrap();
     }
     let mut bank = if streamed {

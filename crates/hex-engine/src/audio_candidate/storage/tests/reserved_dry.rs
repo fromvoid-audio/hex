@@ -111,21 +111,23 @@ pub(in crate::audio_candidate) fn limiter_candidate() -> (
     const FRAMES: usize = 1024;
     let mut editor = Editor::new(Project::new(RATE).unwrap(), 8).unwrap();
     let Created::Imported { asset, .. } = editor
-        .execute(Command::ImportAudioTrack {
+        .execute(Command::from(hex_project::ClipCommand::ImportAudioTrack {
             name: "limiter input".into(),
             path: "memory/limiter.wav".into(),
             sample_rate: RATE,
             frames: FRAMES as u64,
-        })
+        }))
         .unwrap()
     else {
         panic!("audio fixture")
     };
     editor
-        .execute(Command::InsertMainDevice {
-            before: None,
-            state: hex_devices::limiter::DEFINITION.default_state().unwrap(),
-        })
+        .execute(Command::from(
+            hex_project::DeviceCommand::InsertMainDevice {
+                before: None,
+                state: hex_devices::limiter::DEFINITION.default_state().unwrap(),
+            },
+        ))
         .unwrap();
     let registry = hex_devices::native_registry().unwrap();
     let effects = AudioCandidateEffects::new(&registry);

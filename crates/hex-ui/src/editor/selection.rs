@@ -353,7 +353,9 @@ mod tests {
         let mut ids = Vec::new();
         for name in ["first", "second", "third"] {
             let Created::Track(id) = editor
-                .execute(Command::AddTrack { name: name.into() })
+                .execute(Command::from(hex_project::TrackCommand::AddTrack {
+                    name: name.into(),
+                }))
                 .unwrap()
             else {
                 panic!("track id");
@@ -374,7 +376,11 @@ mod tests {
             neighbor(editor.project(), Some(ids[0]), true).unwrap().1,
             ids[1]
         );
-        editor.execute(Command::RemoveTrack(ids[1])).unwrap();
+        editor
+            .execute(Command::from(hex_project::TrackCommand::RemoveTrack(
+                ids[1],
+            )))
+            .unwrap();
         assert_eq!(
             neighbor(editor.project(), Some(ids[1]), true).unwrap().1,
             ids[0]
@@ -389,33 +395,33 @@ mod tests {
     fn reconciliation_follows_a_moved_clip_through_undo_and_redo() {
         let mut editor = Editor::new(Project::new(48_000).unwrap(), 16).unwrap();
         let Created::Track(source) = editor
-            .execute(Command::AddTrack {
+            .execute(Command::from(hex_project::TrackCommand::AddTrack {
                 name: "source".into(),
-            })
+            }))
             .unwrap()
         else {
             panic!("source track id");
         };
         let Created::Track(target) = editor
-            .execute(Command::AddTrack {
+            .execute(Command::from(hex_project::TrackCommand::AddTrack {
                 name: "target".into(),
-            })
+            }))
             .unwrap()
         else {
             panic!("target track id");
         };
         let Created::Asset(asset) = editor
-            .execute(Command::AddAsset {
+            .execute(Command::from(hex_project::ClipCommand::AddAsset {
                 path: "Media/Original.WAV".into(),
                 sample_rate: 48_000,
                 frames: 100,
-            })
+            }))
             .unwrap()
         else {
             panic!("asset id");
         };
         let Created::Clip(clip) = editor
-            .execute(Command::PlaceClip {
+            .execute(Command::from(hex_project::ClipCommand::PlaceClip {
                 track: source,
                 asset,
                 start: 10,
@@ -423,7 +429,7 @@ mod tests {
                 source_offset: 3,
                 source_length: 40,
                 looping: false,
-            })
+            }))
             .unwrap()
         else {
             panic!("clip id");
@@ -439,11 +445,11 @@ mod tests {
         );
         assert_eq!(reconcile(editor.project(), None, None), (None, None));
         editor
-            .execute(Command::MoveClip {
+            .execute(Command::from(hex_project::ClipCommand::MoveClip {
                 clip,
                 track: target,
                 start: 70,
-            })
+            }))
             .unwrap();
         assert_eq!(
             reconcile(editor.project(), Some(source), Some(clip)),
@@ -466,40 +472,40 @@ mod tests {
         use hex_project::BeatTime;
         let mut editor = Editor::new(Project::new(48_000).unwrap(), 16).unwrap();
         let Created::Track(source) = editor
-            .execute(Command::AddMidiTrack {
+            .execute(Command::from(hex_project::MidiCommand::AddMidiTrack {
                 name: "instrument a".into(),
-            })
+            }))
             .unwrap()
         else {
             panic!("source track");
         };
         let Created::Track(target) = editor
-            .execute(Command::AddMidiTrack {
+            .execute(Command::from(hex_project::MidiCommand::AddMidiTrack {
                 name: "instrument b".into(),
-            })
+            }))
             .unwrap()
         else {
             panic!("target track");
         };
         let Created::Clip(clip) = editor
-            .execute(Command::PlaceMidiClip {
+            .execute(Command::from(hex_project::MidiCommand::PlaceMidiClip {
                 track: source,
                 start: BeatTime::ZERO,
                 length: BeatTime::from_quarters(4).unwrap(),
-            })
+            }))
             .unwrap()
         else {
             panic!("midi clip");
         };
         let Created::Note(note) = editor
-            .execute(Command::AddMidiNote {
+            .execute(Command::from(hex_project::MidiCommand::AddMidiNote {
                 clip,
                 start: BeatTime::ZERO,
                 duration: BeatTime::from_ratio(1, 4).unwrap(),
                 pitch: 60,
                 channel: 0,
                 velocity: 100,
-            })
+            }))
             .unwrap()
         else {
             panic!("midi note");
@@ -509,11 +515,11 @@ mod tests {
             (Some(source), Some(clip))
         );
         editor
-            .execute(Command::MoveMidiClip {
+            .execute(Command::from(hex_project::MidiCommand::MoveMidiClip {
                 clip,
                 track: target,
                 start: BeatTime::ONE,
-            })
+            }))
             .unwrap();
         assert_eq!(
             reconcile(editor.project(), Some(source), Some(clip)),
@@ -529,7 +535,11 @@ mod tests {
             reconcile(editor.project(), Some(source), Some(clip)),
             (Some(target), Some(clip))
         );
-        editor.execute(Command::RemoveMidiNote(note)).unwrap();
+        editor
+            .execute(Command::from(hex_project::MidiCommand::RemoveMidiNote(
+                note,
+            )))
+            .unwrap();
         assert!(editor.project().midi_note(note).is_none());
     }
 
@@ -537,28 +547,30 @@ mod tests {
     fn session_midi_selection_follows_its_cell_and_clears_after_removal() {
         let mut editor = Editor::new(Project::new(48_000).unwrap(), 4).unwrap();
         let Created::Track(track) = editor
-            .execute(Command::AddMidiTrack {
+            .execute(Command::from(hex_project::MidiCommand::AddMidiTrack {
                 name: "keys".into(),
-            })
+            }))
             .unwrap()
         else {
             panic!("midi track");
         };
         let Created::Scene(scene) = editor
-            .execute(Command::AddScene {
+            .execute(Command::from(hex_project::ClipCommand::AddScene {
                 name: "verse".into(),
-            })
+            }))
             .unwrap()
         else {
             panic!("scene");
         };
         let Created::SessionClip(clip) = editor
-            .execute(Command::CreateSessionMidiClip {
-                track,
-                scene,
-                name: "notes".into(),
-                source_length: hex_project::BeatTime::ONE,
-            })
+            .execute(Command::from(
+                hex_project::ClipCommand::CreateSessionMidiClip {
+                    track,
+                    scene,
+                    name: "notes".into(),
+                    source_length: hex_project::BeatTime::ONE,
+                },
+            ))
             .unwrap()
         else {
             panic!("session clip");
@@ -568,7 +580,10 @@ mod tests {
             (Some(track), Some(clip))
         );
         editor
-            .execute(Command::ClearSessionCell { track, scene })
+            .execute(Command::from(hex_project::ClipCommand::ClearSessionCell {
+                track,
+                scene,
+            }))
             .unwrap();
         assert_eq!(
             reconcile(editor.project(), Some(track), Some(clip)),

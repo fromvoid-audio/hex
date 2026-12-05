@@ -47,24 +47,28 @@ fn explicit_empty_group_destination_is_atomic_and_history_safe() {
     assert!(next(&service).error.is_none());
     let seed = track(&edit(
         &service,
-        Command::AddTrack {
+        Command::from(hex_project::TrackCommand::AddTrack {
             name: "seed".into(),
-        },
+        }),
     ));
     let source = track(&edit(
         &service,
-        Command::AddTrack {
+        Command::from(hex_project::TrackCommand::AddTrack {
             name: "source".into(),
-        },
+        }),
     ));
     let group = track(&edit(
         &service,
-        Command::GroupTracks {
+        Command::from(hex_project::TrackCommand::GroupTracks {
             tracks: TrackSelectionIds::new(&[seed]).unwrap(),
             name: "group".into(),
-        },
+        }),
     ));
-    let before = edit(&service, Command::RemoveTrack(seed)).state;
+    let before = edit(
+        &service,
+        Command::from(hex_project::TrackCommand::RemoveTrack(seed)),
+    )
+    .state;
     assert_eq!(before.project.track(source).unwrap().parent_group(), None);
     let moved = run(
         &service,
@@ -198,10 +202,10 @@ fn explicit_empty_group_destination_is_atomic_and_history_safe() {
     );
     let nested_event = edit(
         &service,
-        Command::GroupTracks {
+        Command::from(hex_project::TrackCommand::GroupTracks {
             tracks: TrackSelectionIds::new(&[source]).unwrap(),
             name: "nested".into(),
-        },
+        }),
     );
     let nested = track(&nested_event);
     let snapshot = nested_event.state;

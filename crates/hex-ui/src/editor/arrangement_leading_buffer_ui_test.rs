@@ -8,22 +8,22 @@ use std::sync::Arc;
 fn fixture_with_clip_at_zero() -> (Project, hex_project::TrackId, hex_project::ClipId) {
     let mut editor = Editor::new(Project::new(48_000).unwrap(), 8).unwrap();
     let Created::Imported { track, clip, .. } = editor
-        .execute(Command::ImportAudioTrack {
+        .execute(Command::from(hex_project::ClipCommand::ImportAudioTrack {
             name: "lead".into(),
             path: "missing.wav".into(),
             sample_rate: 48_000,
             frames: 96_000,
-        })
+        }))
         .unwrap()
     else {
         panic!("audio clip");
     };
     editor
-        .execute(Command::SetLoopRegion {
+        .execute(Command::from(hex_project::TrackCommand::SetLoopRegion {
             start: 0,
             end: 96_000,
             enabled: true,
-        })
+        }))
         .unwrap();
     (editor.project().clone(), track, clip)
 }

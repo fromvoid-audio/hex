@@ -105,43 +105,53 @@ fn prepare_playback(
 fn wavetable_arrangement_session_loop_seek_stop_replacement_refusal_and_history() {
     let mut editor = Editor::new(Project::new(RATE).unwrap(), 32).unwrap();
     let Created::Track(track) = editor
-        .execute(Command::AddMidiTrack { name: "wt".into() })
+        .execute(Command::from(hex_project::MidiCommand::AddMidiTrack {
+            name: "wt".into(),
+        }))
         .unwrap()
     else {
         panic!("track");
     };
     let Created::Scene(scene) = editor
-        .execute(Command::AddScene { name: "s1".into() })
+        .execute(Command::from(hex_project::ClipCommand::AddScene {
+            name: "s1".into(),
+        }))
         .unwrap()
     else {
         panic!("scene");
     };
     let Created::Asset(asset_a) = editor
-        .execute(Command::ImportDeviceAsset {
-            path: "wt-a.wav".into(),
-            sample_rate: RATE,
-            frames: 512,
-        })
+        .execute(Command::from(
+            hex_project::DeviceCommand::ImportDeviceAsset {
+                path: "wt-a.wav".into(),
+                sample_rate: RATE,
+                frames: 512,
+            },
+        ))
         .unwrap()
     else {
         panic!("asset_a");
     };
     let Created::Asset(asset_b) = editor
-        .execute(Command::ImportDeviceAsset {
-            path: "wt-b.wav".into(),
-            sample_rate: RATE,
-            frames: 512,
-        })
+        .execute(Command::from(
+            hex_project::DeviceCommand::ImportDeviceAsset {
+                path: "wt-b.wav".into(),
+                sample_rate: RATE,
+                frames: 512,
+            },
+        ))
         .unwrap()
     else {
         panic!("asset_b");
     };
     let Created::Asset(asset_bad) = editor
-        .execute(Command::ImportDeviceAsset {
-            path: "wt-unaligned.wav".into(),
-            sample_rate: RATE,
-            frames: 300, // not a multiple of 256!
-        })
+        .execute(Command::from(
+            hex_project::DeviceCommand::ImportDeviceAsset {
+                path: "wt-unaligned.wav".into(),
+                sample_rate: RATE,
+                frames: 300, // not a multiple of 256!
+            },
+        ))
         .unwrap()
     else {
         panic!("asset_bad");
@@ -165,10 +175,12 @@ fn wavetable_arrangement_session_loop_seek_stop_replacement_refusal_and_history(
     .to_native_with_asset(ref_a)
     .unwrap();
     let Created::Device(device_id) = editor
-        .execute(Command::InsertInstrument {
-            track,
-            state: state_pos0.clone(),
-        })
+        .execute(Command::from(
+            hex_project::DeviceCommand::InsertInstrument {
+                track,
+                state: state_pos0.clone(),
+            },
+        ))
         .unwrap()
     else {
         panic!("device");
@@ -176,66 +188,68 @@ fn wavetable_arrangement_session_loop_seek_stop_replacement_refusal_and_history(
 
     // Arrangement clip: overlapping A4 (69, 440 Hz) + E5 (76, ~659.25 Hz) with release.
     let Created::Clip(arr_clip) = editor
-        .execute(Command::PlaceMidiClip {
+        .execute(Command::from(hex_project::MidiCommand::PlaceMidiClip {
             track,
             start: BeatTime::ZERO,
             length: beat(1),
-        })
+        }))
         .unwrap()
     else {
         panic!("arr clip");
     };
     editor
-        .execute(Command::AddMidiNote {
+        .execute(Command::from(hex_project::MidiCommand::AddMidiNote {
             clip: arr_clip,
             start: BeatTime::ZERO,
             duration: beat_frac(1, 2),
             pitch: 69,
             channel: 0,
             velocity: 127,
-        })
+        }))
         .unwrap();
     editor
-        .execute(Command::AddMidiNote {
+        .execute(Command::from(hex_project::MidiCommand::AddMidiNote {
             clip: arr_clip,
             start: beat_frac(1, 8),
             duration: beat_frac(1, 4),
             pitch: 76,
             channel: 0,
             velocity: 127,
-        })
+        }))
         .unwrap();
 
     // Session clip: single A4 (69, 440 Hz).
     let Created::SessionClip(sess_clip) = editor
-        .execute(Command::CreateSessionMidiClip {
-            track,
-            scene,
-            name: "wt-session".into(),
-            source_length: beat(1),
-        })
+        .execute(Command::from(
+            hex_project::ClipCommand::CreateSessionMidiClip {
+                track,
+                scene,
+                name: "wt-session".into(),
+                source_length: beat(1),
+            },
+        ))
         .unwrap()
     else {
         panic!("sess clip");
     };
     editor
-        .execute(Command::AddMidiNote {
+        .execute(Command::from(hex_project::MidiCommand::AddMidiNote {
             clip: sess_clip,
             start: BeatTime::ZERO,
             duration: beat_frac(1, 2),
             pitch: 69,
             channel: 0,
             velocity: 127,
-        })
+        }))
         .unwrap();
 
     // Set a 1-beat arrangement loop (24_000 frames at 120 BPM, 48 kHz) to verify loop wrap + seek.
     editor
-        .execute(Command::SetLoopRegion {
+        .execute(Command::from(hex_project::TrackCommand::SetLoopRegion {
             start: 0,
             end: 24_000,
             enabled: true,
-        })
+        }))
         .unwrap();
 
     let mut store = ResidentDeviceAssets::default();
@@ -304,10 +318,12 @@ fn wavetable_arrangement_session_loop_seek_stop_replacement_refusal_and_history(
     )
     .unwrap();
     editor
-        .execute(Command::ReplaceDeviceState {
-            device: device_id,
-            state: state_pos1.clone(),
-        })
+        .execute(Command::from(
+            hex_project::DeviceCommand::ReplaceDeviceState {
+                device: device_id,
+                state: state_pos1.clone(),
+            },
+        ))
         .unwrap();
     let (_res1, mut pb1) = prepare_playback(editor.project(), &store).unwrap();
     pb1.apply(SessionPlaybackCommand::Play).unwrap();
@@ -334,10 +350,12 @@ fn wavetable_arrangement_session_loop_seek_stop_replacement_refusal_and_history(
     })
     .unwrap();
     editor
-        .execute(Command::ReplaceDeviceState {
-            device: device_id,
-            state: bad_state,
-        })
+        .execute(Command::from(
+            hex_project::DeviceCommand::ReplaceDeviceState {
+                device: device_id,
+                state: bad_state,
+            },
+        ))
         .unwrap();
     assert!(prepare_playback(editor.project(), &store).is_err());
     // Previously admitted pb1 still renders cleanly after failed preparation!
@@ -362,10 +380,12 @@ fn wavetable_arrangement_session_loop_seek_stop_replacement_refusal_and_history(
     })
     .unwrap();
     editor
-        .execute(Command::ReplaceDeviceState {
-            device: device_id,
-            state: state_b.clone(),
-        })
+        .execute(Command::from(
+            hex_project::DeviceCommand::ReplaceDeviceState {
+                device: device_id,
+                state: state_b.clone(),
+            },
+        ))
         .unwrap();
     let (_res_b, mut pb_b) = prepare_playback(editor.project(), &store).unwrap();
     pb_b.apply(SessionPlaybackCommand::Play).unwrap();

@@ -27,11 +27,9 @@ impl EditorView {
                 return true;
             };
             self.cancel_duplicate_chain();
-            self.enqueue(Request::Edit(Command::CreateAudioEventFades {
-                clip,
-                start,
-                end,
-            }));
+            self.enqueue(Request::Edit(Command::from(
+                hex_project::ClipCommand::CreateAudioEventFades { clip, start, end },
+            )));
             return true;
         }
         if !arranger_focused
@@ -51,7 +49,9 @@ impl EditorView {
             return true;
         };
         self.cancel_duplicate_chain();
-        self.enqueue(Request::Edit(Command::CreateArrangementFades { range }));
+        self.enqueue(Request::Edit(Command::from(
+            hex_project::ClipCommand::CreateArrangementFades { range },
+        )));
         true
     }
 }

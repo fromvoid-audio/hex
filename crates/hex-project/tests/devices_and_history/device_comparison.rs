@@ -10,19 +10,19 @@ fn state(value: u8) -> NativeDeviceState {
 fn fixture() -> (Editor, DeviceId) {
     let mut editor = Editor::new(Project::new(48_000).unwrap(), 32).unwrap();
     let Created::Track(track) = editor
-        .execute(Command::AddTrack {
+        .execute(Command::from(hex_project::TrackCommand::AddTrack {
             name: "track".into(),
-        })
+        }))
         .unwrap()
     else {
         panic!("track");
     };
     let Created::Device(device) = editor
-        .execute(Command::InsertDevice {
+        .execute(Command::from(hex_project::DeviceCommand::InsertDevice {
             track,
             before: None,
             state: state(1),
-        })
+        }))
         .unwrap()
     else {
         panic!("device");
@@ -32,11 +32,11 @@ fn fixture() -> (Editor, DeviceId) {
 fn compare(editor: &mut Editor, device: DeviceId, action: Action) {
     let expected = editor.project().device(device).unwrap().active_variant();
     editor
-        .execute(Command::CompareDevice {
+        .execute(Command::from(hex_project::DeviceCommand::CompareDevice {
             device,
             expected,
             action,
-        })
+        }))
         .unwrap();
 }
 fn value(editor: &Editor, device: DeviceId) -> u8 {
@@ -63,18 +63,22 @@ fn two_independent_variants_copy_direction_and_exact_history() {
     );
     assert!(editor.redo());
     editor
-        .execute(Command::ReplaceDeviceState {
-            device,
-            state: state(2),
-        })
+        .execute(Command::from(
+            hex_project::DeviceCommand::ReplaceDeviceState {
+                device,
+                state: state(2),
+            },
+        ))
         .unwrap();
     compare(&mut editor, device, Action::Switch);
     assert_eq!(value(&editor, device), 1);
     editor
-        .execute(Command::ReplaceDeviceState {
-            device,
-            state: state(3),
-        })
+        .execute(Command::from(
+            hex_project::DeviceCommand::ReplaceDeviceState {
+                device,
+                state: state(3),
+            },
+        ))
         .unwrap();
     compare(&mut editor, device, Action::Switch);
     assert_eq!(value(&editor, device), 2);
@@ -111,10 +115,12 @@ fn first_named_copy_keeps_a_reference_while_the_active_slot_is_edited() {
         Slot::A
     );
     editor
-        .execute(Command::ReplaceDeviceState {
-            device,
-            state: state(2),
-        })
+        .execute(Command::from(
+            hex_project::DeviceCommand::ReplaceDeviceState {
+                device,
+                state: state(2),
+            },
+        ))
         .unwrap();
     compare(&mut editor, device, Action::Switch);
     assert_eq!(value(&editor, device), 1);
@@ -125,20 +131,22 @@ fn host_trims_and_bypass_stay_global_while_provider_replacement_resets_pair() {
     let (mut editor, device) = fixture();
     compare(&mut editor, device, Action::Switch);
     editor
-        .execute(Command::ReplaceDeviceState {
-            device,
-            state: state(9)
-                .with_input_gain_millidb(-6000)
-                .unwrap()
-                .with_output_gain_millidb(3000)
-                .unwrap(),
-        })
+        .execute(Command::from(
+            hex_project::DeviceCommand::ReplaceDeviceState {
+                device,
+                state: state(9)
+                    .with_input_gain_millidb(-6000)
+                    .unwrap()
+                    .with_output_gain_millidb(3000)
+                    .unwrap(),
+            },
+        ))
         .unwrap();
     editor
-        .execute(Command::SetDeviceBypass {
+        .execute(Command::from(hex_project::DeviceCommand::SetDeviceBypass {
             device,
             bypassed: true,
-        })
+        }))
         .unwrap();
     let current = editor.project().device(device).unwrap();
     assert_eq!(current.authored_states().count(), 2);
@@ -154,11 +162,13 @@ fn host_trims_and_bypass_stay_global_while_provider_replacement_resets_pair() {
     assert_eq!(active.state().output_gain_millidb(), 3000);
     assert!(active.bypassed());
     editor
-        .execute(Command::ReplaceDeviceState {
-            device,
-            state: NativeDeviceState::new(DeviceTypeId::from_static("test.other"), 1, vec![7])
-                .unwrap(),
-        })
+        .execute(Command::from(
+            hex_project::DeviceCommand::ReplaceDeviceState {
+                device,
+                state: NativeDeviceState::new(DeviceTypeId::from_static("test.other"), 1, vec![7])
+                    .unwrap(),
+            },
+        ))
         .unwrap();
     let changed = editor.project().device(device).unwrap();
     assert_eq!(changed.active_variant(), Slot::A);
@@ -173,11 +183,11 @@ fn stale_or_unpreparable_comparison_preserves_project_and_both_history_stacks() 
     let before = editor.project().clone();
     let mut preparations = 0;
     let result: Result<_, hex_project::Invalid> = editor.execute_prepared(
-        Command::CompareDevice {
+        Command::from(hex_project::DeviceCommand::CompareDevice {
             device,
             expected: Slot::A,
             action: Action::Switch,
-        },
+        }),
         |_| {
             preparations += 1;
             Ok(())
@@ -187,11 +197,11 @@ fn stale_or_unpreparable_comparison_preserves_project_and_both_history_stacks() 
     assert_eq!(preparations, 0);
     assert_eq!(editor.project(), &before);
     let result: Result<_, hex_project::Invalid> = editor.execute_prepared(
-        Command::CompareDevice {
+        Command::from(hex_project::DeviceCommand::CompareDevice {
             device,
             expected: Slot::B,
             action: Action::Switch,
-        },
+        }),
         |_| Err::<(), _>(hex_project::Invalid("injected admission refusal")),
     );
     assert!(result.is_err());
@@ -200,14 +210,16 @@ fn stale_or_unpreparable_comparison_preserves_project_and_both_history_stacks() 
     assert!(!editor.can_undo());
     assert!(editor.can_redo());
     let before = editor.project().clone();
-    let result = editor.execute(Command::ReplaceDeviceComparison {
-        device,
-        state: state(1),
-        comparison: Some(DeviceComparison::new(
-            Slot::A,
-            NativeDeviceState::new(DeviceTypeId::from_static("test.other"), 1, vec![]).unwrap(),
-        )),
-    });
+    let result = editor.execute(Command::from(
+        hex_project::DeviceCommand::ReplaceDeviceComparison {
+            device,
+            state: state(1),
+            comparison: Some(DeviceComparison::new(
+                Slot::A,
+                NativeDeviceState::new(DeviceTypeId::from_static("test.other"), 1, vec![]).unwrap(),
+            )),
+        },
+    ));
     assert!(result.is_err());
     assert_eq!(editor.project(), &before);
     assert!(editor.can_redo());
@@ -218,27 +230,29 @@ fn snapshot_duplicate_and_move_preserve_comparison_but_stale_removal_refuses() {
     let (mut editor, device) = fixture();
     compare(&mut editor, device, Action::Switch);
     editor
-        .execute(Command::ReplaceDeviceState {
-            device,
-            state: state(2),
-        })
+        .execute(Command::from(
+            hex_project::DeviceCommand::ReplaceDeviceState {
+                device,
+                state: state(2),
+            },
+        ))
         .unwrap();
     let restored = Project::from_snapshot(editor.project().snapshot()).unwrap();
     assert_eq!(&restored, editor.project());
     let Created::Track(destination) = editor
-        .execute(Command::AddTrack {
+        .execute(Command::from(hex_project::TrackCommand::AddTrack {
             name: "destination".into(),
-        })
+        }))
         .unwrap()
     else {
         panic!("track");
     };
     editor
-        .execute(Command::MoveTrackDevice {
+        .execute(Command::from(hex_project::DeviceCommand::MoveTrackDevice {
             device,
             track: destination,
             before: None,
-        })
+        }))
         .unwrap();
     assert_eq!(
         editor.project().device(device).unwrap().comparison(),
@@ -252,22 +266,28 @@ fn snapshot_duplicate_and_move_preserve_comparison_but_stale_removal_refuses() {
     let mut cloned = Editor::new(Project::from_snapshot(snapshot).unwrap(), 8).unwrap();
     let copy = cloned.project().tracks()[1].devices()[1].id();
     cloned
-        .execute(Command::ReplaceDeviceState {
-            device: copy,
-            state: state(8),
-        })
+        .execute(Command::from(
+            hex_project::DeviceCommand::ReplaceDeviceState {
+                device: copy,
+                state: state(8),
+            },
+        ))
         .unwrap();
     assert_eq!(value(&cloned, device), 2);
     assert_eq!(value(&cloned, copy), 8);
-    editor.execute(Command::RemoveDevice(device)).unwrap();
+    editor
+        .execute(Command::from(hex_project::DeviceCommand::RemoveDevice(
+            device,
+        )))
+        .unwrap();
     let before = editor.project().clone();
     assert!(
         editor
-            .execute(Command::CompareDevice {
+            .execute(Command::from(hex_project::DeviceCommand::CompareDevice {
                 device,
                 expected: Slot::B,
                 action: Action::Switch
-            })
+            }))
             .is_err()
     );
     assert_eq!(editor.project(), &before);
@@ -278,11 +298,11 @@ fn inactive_asset_binding_remains_valid_and_prevents_media_deletion() {
     use hex_lattice_contract::{DeviceAssetKey, DeviceAssetReference, DeviceAssetSlot};
     let (mut editor, device) = fixture();
     let Created::Asset(asset) = editor
-        .execute(Command::AddAsset {
+        .execute(Command::from(hex_project::ClipCommand::AddAsset {
             path: "Samples/source.wav".into(),
             sample_rate: 48_000,
             frames: 16,
-        })
+        }))
         .unwrap()
     else {
         panic!("asset");
@@ -294,17 +314,21 @@ fn inactive_asset_binding_remains_valid_and_prevents_media_deletion() {
         }])
         .unwrap();
     editor
-        .execute(Command::ReplaceDeviceState {
-            device,
-            state: bound,
-        })
+        .execute(Command::from(
+            hex_project::DeviceCommand::ReplaceDeviceState {
+                device,
+                state: bound,
+            },
+        ))
         .unwrap();
     compare(&mut editor, device, Action::Switch);
     editor
-        .execute(Command::ReplaceDeviceState {
-            device,
-            state: state(2),
-        })
+        .execute(Command::from(
+            hex_project::DeviceCommand::ReplaceDeviceState {
+                device,
+                state: state(2),
+            },
+        ))
         .unwrap();
     assert!(
         editor
@@ -329,7 +353,11 @@ fn inactive_asset_binding_remains_valid_and_prevents_media_deletion() {
         asset.value()
     );
     let before = editor.project().clone();
-    assert!(editor.execute(Command::RemoveAsset(asset)).is_err());
+    assert!(
+        editor
+            .execute(Command::from(hex_project::ClipCommand::RemoveAsset(asset)))
+            .is_err()
+    );
     assert_eq!(editor.project(), &before);
     let mut snapshot = before.snapshot();
     snapshot.assets.clear();
@@ -338,6 +366,8 @@ fn inactive_asset_binding_remains_valid_and_prevents_media_deletion() {
         "inactive references are part of current-format integrity"
     );
     compare(&mut editor, device, Action::CopyToInactive);
-    editor.execute(Command::RemoveAsset(asset)).unwrap();
+    editor
+        .execute(Command::from(hex_project::ClipCommand::RemoveAsset(asset)))
+        .unwrap();
     assert!(editor.project().asset(asset).is_none());
 }

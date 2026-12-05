@@ -6,13 +6,15 @@ use hex_session::{Session, service::automation_draft::Vst3CaptureTarget};
 pub(super) fn plugin_scope() -> Scope {
     let mut session = Session::new(48_000, 4, 4096).unwrap();
     let Created::Device(device) = session
-        .command(Command::InsertMainDevice {
-            before: None,
-            state: hex_engine::default_native_device_state(DeviceTypeId::from_static(
-                "hex.utility",
-            ))
-            .unwrap(),
-        })
+        .command(Command::from(
+            hex_project::DeviceCommand::InsertMainDevice {
+                before: None,
+                state: hex_engine::default_native_device_state(DeviceTypeId::from_static(
+                    "hex.utility",
+                ))
+                .unwrap(),
+            },
+        ))
         .unwrap()
     else {
         panic!("fixture did not create a device");

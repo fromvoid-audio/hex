@@ -74,8 +74,8 @@ pub(super) fn submit(
             u64::from(s.next_node_id).saturating_sub(next).max(reserve)
         })
     };
-    view.enqueue_device_barrier(Request::Edit(
-        Command::ReplaceDeviceStateWithIdentityReservation {
+    view.enqueue_device_barrier(Request::Edit(Command::from(
+        hex_project::DeviceCommand::ReplaceDeviceStateWithIdentityReservation {
             automation,
             device,
             expected_state: expected,
@@ -84,7 +84,7 @@ pub(super) fn submit(
             expected_next_id: next,
             reserved_ids,
         },
-    ));
+    )));
     cx.notify();
 }
 pub(super) fn edit(

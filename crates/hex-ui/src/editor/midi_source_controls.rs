@@ -108,45 +108,53 @@ pub(super) fn edit_command(
                     ..current
                 })
         {
-            return Some(hex_project::Command::ResizeMidiClipView {
-                clip,
-                operation: hex_project::MidiViewResizeOperation::PlayStart {
-                    source_start: hex_project::BeatTime::from_raw(values.source_start),
+            return Some(hex_project::Command::from(
+                hex_project::MidiCommand::ResizeMidiClipView {
+                    clip,
+                    operation: hex_project::MidiViewResizeOperation::PlayStart {
+                        source_start: hex_project::BeatTime::from_raw(values.source_start),
+                    },
                 },
-            });
+            ));
         }
         // Scope edits route through ScopeRange so unlooped Arrangement bounds
         // stay aligned with the clip editor scope bar.
         if (values.loop_start, values.loop_end, values.looping)
             != (current.loop_start, current.loop_end, current.looping)
         {
-            return Some(hex_project::Command::ResizeMidiClipView {
-                clip,
-                operation: hex_project::MidiViewResizeOperation::ScopeRange {
-                    start: hex_project::BeatTime::from_raw(values.loop_start),
-                    end: hex_project::BeatTime::from_raw(values.loop_end),
-                    looping: values.looping,
+            return Some(hex_project::Command::from(
+                hex_project::MidiCommand::ResizeMidiClipView {
+                    clip,
+                    operation: hex_project::MidiViewResizeOperation::ScopeRange {
+                        start: hex_project::BeatTime::from_raw(values.loop_start),
+                        end: hex_project::BeatTime::from_raw(values.loop_end),
+                        looping: values.looping,
+                    },
                 },
-            });
+            ));
         }
-        Some(hex_project::Command::SetMidiClipSource {
-            clip,
-            source_length: hex_project::BeatTime::from_raw(values.source_length),
-            source_start: hex_project::BeatTime::from_raw(values.source_start),
-            loop_start: arrangement.loop_start(),
-            loop_end: arrangement.loop_end(),
-            looping: values.looping,
-            length: hex_project::BeatTime::from_raw(values.arrangement_length),
-        })
+        Some(hex_project::Command::from(
+            hex_project::MidiCommand::SetMidiClipSource {
+                clip,
+                source_length: hex_project::BeatTime::from_raw(values.source_length),
+                source_start: hex_project::BeatTime::from_raw(values.source_start),
+                loop_start: arrangement.loop_start(),
+                loop_end: arrangement.loop_end(),
+                looping: values.looping,
+                length: hex_project::BeatTime::from_raw(values.arrangement_length),
+            },
+        ))
     } else if project.session_midi_clip(clip).is_some() {
-        Some(hex_project::Command::SetSessionMidiClipSource {
-            clip,
-            source_length: hex_project::BeatTime::from_raw(values.source_length),
-            source_start: hex_project::BeatTime::from_raw(values.source_start),
-            loop_start: hex_project::BeatTime::from_raw(values.loop_start),
-            loop_end: hex_project::BeatTime::from_raw(values.loop_end),
-            looping: values.looping,
-        })
+        Some(hex_project::Command::from(
+            hex_project::ClipCommand::SetSessionMidiClipSource {
+                clip,
+                source_length: hex_project::BeatTime::from_raw(values.source_length),
+                source_start: hex_project::BeatTime::from_raw(values.source_start),
+                loop_start: hex_project::BeatTime::from_raw(values.loop_start),
+                loop_end: hex_project::BeatTime::from_raw(values.loop_end),
+                looping: values.looping,
+            },
+        ))
     } else {
         None
     }
@@ -477,30 +485,32 @@ mod tests {
 
         let mut editor = Editor::new(Project::new(48_000).expect("project"), 8).expect("editor");
         let track = match editor
-            .execute(Command::AddMidiTrack {
+            .execute(Command::from(hex_project::MidiCommand::AddMidiTrack {
                 name: "instrument".into(),
-            })
+            }))
             .expect("track")
         {
             Created::Track(id) => id,
             other => panic!("unexpected result: {other:?}"),
         };
         let scene = match editor
-            .execute(Command::AddScene {
+            .execute(Command::from(hex_project::ClipCommand::AddScene {
                 name: "scene".into(),
-            })
+            }))
             .expect("scene")
         {
             Created::Scene(id) => id,
             other => panic!("unexpected result: {other:?}"),
         };
         let clip = match editor
-            .execute(Command::CreateSessionMidiClip {
-                track,
-                scene,
-                name: "session phrase".into(),
-                source_length: BeatTime::from_quarters(4).expect("length"),
-            })
+            .execute(Command::from(
+                hex_project::ClipCommand::CreateSessionMidiClip {
+                    track,
+                    scene,
+                    name: "session phrase".into(),
+                    source_length: BeatTime::from_quarters(4).expect("length"),
+                },
+            ))
             .expect("session clip")
         {
             Created::SessionClip(id) => id,
@@ -517,17 +527,20 @@ mod tests {
             looping: false,
         };
         let command = edit_command(editor.project(), clip, values).expect("session source owner");
-        assert!(matches!(command, Command::SetSessionMidiClipSource { .. }));
+        assert!(matches!(
+            (command).as_clip(),
+            Some(hex_project::ClipCommand::SetSessionMidiClipSource { .. })
+        ));
         editor.execute(command).expect("edit session source");
         editor
-            .execute(Command::AddMidiNote {
+            .execute(Command::from(hex_project::MidiCommand::AddMidiNote {
                 clip,
                 start: BeatTime::ZERO,
                 duration: BeatTime::ONE,
                 pitch: 60,
                 channel: 0,
                 velocity: 100,
-            })
+            }))
             .expect("add session note");
 
         let source = editor

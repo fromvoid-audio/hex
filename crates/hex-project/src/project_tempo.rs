@@ -280,17 +280,17 @@ mod tests {
     fn set_project_tempo_updates_map_and_retimes_loop_region_in_beats() {
         let mut editor = Editor::new(Project::new(48_000).unwrap(), 8).unwrap();
         editor
-            .execute(Command::SetLoopRegion {
+            .execute(Command::from(crate::TrackCommand::SetLoopRegion {
                 start: 0,
                 end: 96_000,
                 enabled: true,
-            })
+            }))
             .unwrap();
         // 120 -> 240 BPM halves the frame duration of the same 4-beat loop.
         editor
-            .execute(Command::SetProjectTempo {
+            .execute(Command::from(crate::TrackCommand::SetProjectTempo {
                 tempo: Tempo::new(240_000_000).unwrap(),
-            })
+            }))
             .unwrap();
         let region = editor.project().loop_region().unwrap();
         assert_eq!(region.start(), 0);

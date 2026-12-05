@@ -68,35 +68,43 @@ fn main() -> Result<(), Box<dyn Error>> {
 
     let mut editor = Editor::new(Project::new(RATE)?, 64)?;
     // 2 shared Return buses: Reverb + Delay.
-    let Created::ReturnTrack(ret_reverb) = editor.execute(Command::AddReturnTrack {
-        name: "reverb".into(),
-    })?
+    let Created::ReturnTrack(ret_reverb) =
+        editor.execute(Command::from(hex_project::TrackCommand::AddReturnTrack {
+            name: "reverb".into(),
+        }))?
     else {
         return Err("reverb return failed".into());
     };
-    let Created::ReturnTrack(ret_delay) = editor.execute(Command::AddReturnTrack {
-        name: "delay".into(),
-    })?
+    let Created::ReturnTrack(ret_delay) =
+        editor.execute(Command::from(hex_project::TrackCommand::AddReturnTrack {
+            name: "delay".into(),
+        }))?
     else {
         return Err("delay return failed".into());
     };
-    editor.execute(Command::InsertReturnDevice {
-        return_track: ret_reverb,
-        before: None,
-        state: default_native_device_state(DeviceTypeId::from_static("hex.reverb"))?,
-    })?;
-    editor.execute(Command::InsertReturnDevice {
-        return_track: ret_delay,
-        before: None,
-        state: default_native_device_state(DeviceTypeId::from_static("hex.delay"))?,
-    })?;
+    editor.execute(Command::from(
+        hex_project::DeviceCommand::InsertReturnDevice {
+            return_track: ret_reverb,
+            before: None,
+            state: default_native_device_state(DeviceTypeId::from_static("hex.reverb"))?,
+        },
+    ))?;
+    editor.execute(Command::from(
+        hex_project::DeviceCommand::InsertReturnDevice {
+            return_track: ret_delay,
+            before: None,
+            state: default_native_device_state(DeviceTypeId::from_static("hex.delay"))?,
+        },
+    ))?;
 
     // Main bus: EQ8 + Compressor + Limiter.
     for dev in ["hex.eq8", "hex.compressor", "hex.limiter"] {
-        editor.execute(Command::InsertMainDevice {
-            before: None,
-            state: default_native_device_state(DeviceTypeId::from_static(dev))?,
-        })?;
+        editor.execute(Command::from(
+            hex_project::DeviceCommand::InsertMainDevice {
+                before: None,
+                state: default_native_device_state(DeviceTypeId::from_static(dev))?,
+            },
+        ))?;
     }
 
     // 8 tracks with distinct native effect chains, sends, and deterministic audio buffers.
@@ -117,15 +125,16 @@ fn main() -> Result<(), Box<dyn Error>> {
     let pattern_frames = RATE as usize * 2;
     for (idx, chain) in track_chains.iter().enumerate() {
         let freq = 110.0 * (1.0 + idx as f32 * 0.25);
-        let Created::Imported { track, asset, .. } =
-            editor.execute(Command::ImportPreparedAudioTrack {
+        let Created::Imported { track, asset, .. } = editor.execute(Command::from(
+            hex_project::ClipCommand::ImportPreparedAudioTrack {
                 name: format!("track-{}", idx + 1),
                 path: format!("memory/track-{}.wav", idx + 1).into(),
                 source_sample_rate: RATE,
                 source_frames: FRAMES as u64,
                 playback_frames: FRAMES as u64,
                 conversion_version: hex_project::IDENTITY_CONVERSION,
-            })?
+            },
+        ))?
         else {
             return Err("track import failed".into());
         };
@@ -144,17 +153,17 @@ fn main() -> Result<(), Box<dyn Error>> {
         }
         media.insert(asset, Audio::new(RATE, samples)?);
         for dev in *chain {
-            editor.execute(Command::InsertDevice {
+            editor.execute(Command::from(hex_project::DeviceCommand::InsertDevice {
                 track,
                 before: None,
                 state: default_native_device_state(DeviceTypeId::from_static(dev))?,
-            })?;
+            }))?;
         }
-        editor.execute(Command::SetReturnSend {
+        editor.execute(Command::from(hex_project::TrackCommand::SetReturnSend {
             track,
             return_track: if idx % 2 == 0 { ret_reverb } else { ret_delay },
             gain: 0.25,
-        })?;
+        }))?;
         tracks.push(track);
     }
 

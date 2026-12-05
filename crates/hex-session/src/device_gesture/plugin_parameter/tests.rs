@@ -25,9 +25,9 @@ fn fixture() -> (Session, PluginParameterOrigin, Arc<PreparedRevision>) {
     let mut session = Session::new(48_000, 32, 0).unwrap();
     let (Created::Track(track), prepared) = session
         .command_prepared_revision(
-            Command::AddTrack {
+            Command::from(hex_project::TrackCommand::AddTrack {
                 name: "protocol fixture".into(),
-            },
+            }),
             None,
         )
         .unwrap()
@@ -38,11 +38,11 @@ fn fixture() -> (Session, PluginParameterOrigin, Arc<PreparedRevision>) {
     // the preparation callback's ordering oracle, never native acceptance.
     let Created::Device(device) = session
         .editor
-        .execute(Command::InsertDevice {
+        .execute(Command::from(hex_project::DeviceCommand::InsertDevice {
             track,
             before: None,
             state: state(1),
-        })
+        }))
         .unwrap()
     else {
         panic!("device")
@@ -336,9 +336,9 @@ fn canonical_rebase_revalidates_plugin_without_replaying_input_or_fabricating_a_
     let active = machine.snapshot().unwrap();
     session
         .editor
-        .execute(Command::AddTrack {
+        .execute(Command::from(hex_project::TrackCommand::AddTrack {
             name: "independent edit".into(),
-        })
+        }))
         .unwrap();
     let canonical = session.project().clone();
     let mut validations = 0;
@@ -374,10 +374,12 @@ fn canonical_rebase_revalidates_plugin_without_replaying_input_or_fabricating_a_
 
     session
         .editor
-        .execute(Command::ReplaceDeviceState {
-            device: origin.device,
-            state: state(3),
-        })
+        .execute(Command::from(
+            hex_project::DeviceCommand::ReplaceDeviceState {
+                device: origin.device,
+                state: state(3),
+            },
+        ))
         .unwrap();
     let replaced = session.project().clone();
     let retired = machine
@@ -416,10 +418,12 @@ fn plugin_preview_then_captured_commit_is_one_model_history_edge() {
                 Ok(None)
             }
             PluginGesturePreparation::Commit(_) => {
-                session.editor.execute(Command::ReplaceDeviceState {
-                    device: origin.device,
-                    state: state(2),
-                })?;
+                session.editor.execute(Command::from(
+                    hex_project::DeviceCommand::ReplaceDeviceState {
+                        device: origin.device,
+                        state: state(2),
+                    },
+                ))?;
                 Ok(Some((
                     Arc::new(session.project().clone()),
                     Arc::clone(&prepared),
@@ -605,10 +609,12 @@ fn end_at_initial_restores_without_a_counter_only_history_edit_and_replacement_r
     );
     session
         .editor
-        .execute(Command::ReplaceDeviceState {
-            device: origin.device,
-            state: state(3),
-        })
+        .execute(Command::from(
+            hex_project::DeviceCommand::ReplaceDeviceState {
+                device: origin.device,
+                state: state(3),
+            },
+        ))
         .unwrap();
     let replaced = session.project().clone();
     let refused = machine.handle_prepared(

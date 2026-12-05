@@ -41,11 +41,13 @@ fn shift_selection_follows_the_anchor_across_a_track_move_and_undo() {
     selection.only(source, anchor);
     selection.reconcile(editor.project(), 0, 0);
     editor
-        .execute(hex_project::Command::MoveClip {
-            clip: anchor,
-            track: target,
-            start: 48_000,
-        })
+        .execute(hex_project::Command::from(
+            hex_project::ClipCommand::MoveClip {
+                clip: anchor,
+                track: target,
+                start: 48_000,
+            },
+        ))
         .unwrap();
 
     let shift = Modifiers {

@@ -36,10 +36,12 @@ fn lfo_arrangement_session_partitions_seek_and_loop_share_the_prepared_law() {
         }
         fixture
             .editor
-            .execute(Command::ReplaceDeviceState {
-                device: fixture.instrument,
-                state,
-            })
+            .execute(Command::from(
+                hex_project::DeviceCommand::ReplaceDeviceState {
+                    device: fixture.instrument,
+                    state,
+                },
+            ))
             .unwrap();
         let revision = prepared(&fixture, None);
         let mut arrangement = start_route(Arc::clone(&revision), None);
@@ -79,11 +81,11 @@ fn lfo_arrangement_session_partitions_seek_and_loop_share_the_prepared_law() {
         assert_eq!(&continued[..], &expected[173..301]);
         fixture
             .editor
-            .execute(Command::SetLoopRegion {
+            .execute(Command::from(hex_project::TrackCommand::SetLoopRegion {
                 start: 0,
                 end: LOOP_FRAMES,
                 enabled: true,
-            })
+            }))
             .unwrap();
         let looped_revision = prepared(&fixture, None);
         let mut looped = start_route(looped_revision, None);
@@ -116,10 +118,12 @@ fn fixed_operator_is_rendered_at_effective_frequency_by_the_shared_project_path(
     }
     fixture
         .editor
-        .execute(Command::ReplaceDeviceState {
-            device: fixture.instrument,
-            state,
-        })
+        .execute(Command::from(
+            hex_project::DeviceCommand::ReplaceDeviceState {
+                device: fixture.instrument,
+                state,
+            },
+        ))
         .expect("fixed state");
     let revision = prepared(&fixture, None);
     let mut playback =
@@ -171,12 +175,14 @@ fn operator_state(carrier: f32) -> hex_lattice_contract::NativeDeviceState {
 fn fixture() -> Fixture {
     let mut editor = Editor::new(Project::new(RATE).expect("project"), 16).expect("editor");
     let track = match editor
-        .execute(Command::InsertTrackWithDevice {
-            name: "operator".into(),
-            before_track: None,
-            slot: hex_project::TrackDeviceSlot::Instrument,
-            state: hex_project::default_instrument_state().expect("fixture instrument state"),
-        })
+        .execute(Command::from(
+            hex_project::TrackCommand::InsertTrackWithDevice {
+                name: "operator".into(),
+                before_track: None,
+                slot: hex_project::TrackDeviceSlot::Instrument,
+                state: hex_project::default_instrument_state().expect("fixture instrument state"),
+            },
+        ))
         .expect("midi track")
     {
         Created::Track(track) => track,
@@ -189,17 +195,19 @@ fn fixture() -> Fixture {
         .expect("default instrument slot")
         .id();
     editor
-        .execute(Command::ReplaceDeviceState {
-            device: instrument,
-            state: operator_state(1.0),
-        })
+        .execute(Command::from(
+            hex_project::DeviceCommand::ReplaceDeviceState {
+                device: instrument,
+                state: operator_state(1.0),
+            },
+        ))
         .expect("register Operator state in the occupied slot");
     let arrangement_clip = match editor
-        .execute(Command::PlaceMidiClip {
+        .execute(Command::from(hex_project::MidiCommand::PlaceMidiClip {
             track,
             start: BeatTime::ZERO,
             length: beat(8, 1),
-        })
+        }))
         .expect("Arrangement clip")
     {
         Created::Clip(clip) => clip,
@@ -207,30 +215,32 @@ fn fixture() -> Fixture {
     };
     for (start, duration) in [(BeatTime::ZERO, beat(1, 4)), (beat(1, 1), beat(1, 4))] {
         editor
-            .execute(Command::AddMidiNote {
+            .execute(Command::from(hex_project::MidiCommand::AddMidiNote {
                 clip: arrangement_clip,
                 start,
                 duration,
                 pitch: 69,
                 channel: 0,
                 velocity: 127,
-            })
+            }))
             .expect("Arrangement note");
     }
     let scene = match editor
-        .execute(Command::AddScene {
+        .execute(Command::from(hex_project::ClipCommand::AddScene {
             name: "operator".into(),
-        })
+        }))
         .expect("Session scene")
     {
         Created::Scene(scene) => scene,
         _ => panic!("expected scene"),
     };
     let session_clip = match editor
-        .execute(Command::CopyArrangementMidiToSession {
-            source: arrangement_clip,
-            scene,
-        })
+        .execute(Command::from(
+            hex_project::ClipCommand::CopyArrangementMidiToSession {
+                source: arrangement_clip,
+                scene,
+            },
+        ))
         .expect("copy Arrangement notes into Session")
     {
         Created::SessionClip(clip) => clip,
@@ -277,10 +287,12 @@ fn edit_feedback(fixture: &mut Fixture, amount: f32) {
     .expect("feedback patch");
     fixture
         .editor
-        .execute(Command::ReplaceDeviceState {
-            device: fixture.instrument,
-            state,
-        })
+        .execute(Command::from(
+            hex_project::DeviceCommand::ReplaceDeviceState {
+                device: fixture.instrument,
+                state,
+            },
+        ))
         .expect("edit Operator feedback");
 }
 
@@ -422,11 +434,11 @@ fn registered_operator_matches_independent_arrangement_session_seek_and_loop_pcm
 
     fixture
         .editor
-        .execute(Command::SetLoopRegion {
+        .execute(Command::from(hex_project::TrackCommand::SetLoopRegion {
             start: 0,
             end: LOOP_FRAMES,
             enabled: true,
-        })
+        }))
         .expect("set finite Arrangement loop");
     let looped_revision = prepared(&fixture, None);
     let mut looped = SessionPlayback::new(looped_revision).expect("loop runtime");
@@ -447,7 +459,9 @@ fn registered_operator_matches_independent_arrangement_session_seek_and_loop_pcm
     // oracle rather than a route-transition overlap test.
     fixture
         .editor
-        .execute(Command::RemoveMidiClip(fixture.arrangement_clip))
+        .execute(Command::from(hex_project::MidiCommand::RemoveMidiClip(
+            fixture.arrangement_clip,
+        )))
         .expect("remove Arrangement source after its independent render checks");
     let session_revision = prepared(&fixture, Some(revision.session()));
     let mut session = SessionPlayback::new(Arc::clone(&session_revision)).expect("runtime");
@@ -493,10 +507,12 @@ fn changed_operator_context_keeps_old_gate_and_uses_new_law_for_future_notes() {
     .expect("change Operator carrier");
     fixture
         .editor
-        .execute(Command::ReplaceDeviceState {
-            device: fixture.instrument,
-            state: changed.clone(),
-        })
+        .execute(Command::from(
+            hex_project::DeviceCommand::ReplaceDeviceState {
+                device: fixture.instrument,
+                state: changed.clone(),
+            },
+        ))
         .expect("publish changed Operator state");
     assert!(
         fixture.editor.undo(),
@@ -581,10 +597,12 @@ fn operator_feedback_class_changes_keep_old_audio_while_canonical_state_changes(
     let feedback = feedback_state(&arrangement_fixture, 0.45);
     arrangement_fixture
         .editor
-        .execute(Command::ReplaceDeviceState {
-            device: arrangement_fixture.instrument,
-            state: feedback,
-        })
+        .execute(Command::from(
+            hex_project::DeviceCommand::ReplaceDeviceState {
+                device: arrangement_fixture.instrument,
+                state: feedback,
+            },
+        ))
         .expect("enable native feedback");
     let mutable_revision = prepared(&arrangement_fixture, None);
     let mut active = SessionPlayback::new(Arc::clone(&mutable_revision)).expect("active");
@@ -604,10 +622,12 @@ fn operator_feedback_class_changes_keep_old_audio_while_canonical_state_changes(
     let analytic = feedback_state(&arrangement_fixture, 0.0);
     arrangement_fixture
         .editor
-        .execute(Command::ReplaceDeviceState {
-            device: arrangement_fixture.instrument,
-            state: analytic,
-        })
+        .execute(Command::from(
+            hex_project::DeviceCommand::ReplaceDeviceState {
+                device: arrangement_fixture.instrument,
+                state: analytic,
+            },
+        ))
         .expect("disable feedback on the same device");
     let canonical_state = arrangement_fixture
         .editor
@@ -693,10 +713,12 @@ fn operator_feedback_class_changes_keep_old_audio_while_canonical_state_changes(
     .expect("incompatible oscillator ratio patch");
     session_fixture
         .editor
-        .execute(Command::ReplaceDeviceState {
-            device: session_fixture.instrument,
-            state: incompatible_feedback,
-        })
+        .execute(Command::from(
+            hex_project::DeviceCommand::ReplaceDeviceState {
+                device: session_fixture.instrument,
+                state: incompatible_feedback,
+            },
+        ))
         .expect("enable incompatible feedback on same Session instrument");
     let canonical_state = session_fixture
         .editor
@@ -775,10 +797,12 @@ fn operator_feedback_class_change_refusal_covers_other_route_directions() {
             .expect("incompatible oscillator ratio patch");
             fixture
                 .editor
-                .execute(Command::ReplaceDeviceState {
-                    device: fixture.instrument,
-                    state: incompatible,
-                })
+                .execute(Command::from(
+                    hex_project::DeviceCommand::ReplaceDeviceState {
+                        device: fixture.instrument,
+                        state: incompatible,
+                    },
+                ))
                 .expect("apply incompatible analytic->mutable edit");
         }
         let next_revision = prepared(&fixture, Some(old_revision.session()));
@@ -912,7 +936,9 @@ fn operator_source_removal_carries_old_feedback_release_without_retriggering() {
 
     fixture
         .editor
-        .execute(Command::RemoveMidiClip(fixture.arrangement_clip))
+        .execute(Command::from(hex_project::MidiCommand::RemoveMidiClip(
+            fixture.arrangement_clip,
+        )))
         .expect("remove active source");
     let empty_revision = prepared(&fixture, Some(old_revision.session()));
     let mut candidate = SessionPlayback::new(empty_revision).expect("source-empty candidate");
@@ -978,10 +1004,10 @@ fn operator_session_source_removal_carries_old_feedback_release_without_retrigge
         .collect();
     source_fixture
         .editor
-        .execute(Command::RemoveMidiNotes {
+        .execute(Command::from(hex_project::MidiCommand::RemoveMidiNotes {
             clip: source_fixture.session_clip,
             notes,
-        })
+        }))
         .expect("remove Session source notes");
     let source_empty_revision = prepared(&source_fixture, Some(old_revision.session()));
     let mut candidate =
@@ -1027,11 +1053,11 @@ fn registered_operator_feedback_wraps_with_partition_independent_attack() {
     edit_feedback(&mut fixture, 0.45);
     fixture
         .editor
-        .execute(Command::SetLoopRegion {
+        .execute(Command::from(hex_project::TrackCommand::SetLoopRegion {
             start: 0,
             end: 12_000,
             enabled: true,
-        })
+        }))
         .expect("enable Arrangement transport loop");
     let revision = prepared(&fixture, None);
     assert!(revision.has_arrangement_mutable_instruments());

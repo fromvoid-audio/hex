@@ -250,12 +250,12 @@ mod tests {
         let mut editor = Editor::new(Project::new(48_000).unwrap(), 16).unwrap();
         let mut import = || {
             let Created::Imported { asset, track, clip } = editor
-                .execute(Command::ImportAudioTrack {
+                .execute(Command::from(hex_project::ClipCommand::ImportAudioTrack {
                     name: "audio".into(),
                     path: "source.wav".into(),
                     sample_rate: 48_000,
                     frames: 96_000,
-                })
+                }))
                 .unwrap()
             else {
                 panic!("audio fixture");
@@ -266,25 +266,25 @@ mod tests {
         let (track, asset, split) = import();
         let beat = BeatTime::ONE.raw();
         for command in [
-            Command::SetAudioClipMusical {
+            Command::from(hex_project::ClipCommand::SetAudioClipMusical {
                 clip: scoped,
                 enabled: true,
-            },
-            Command::ResizeAudioClipView {
+            }),
+            Command::from(hex_project::ClipCommand::ResizeAudioClipView {
                 clip: scoped,
                 operation: AudioViewResizeOperation::ScopeRange {
                     start: beat,
                     end: 3 * beat,
                     looping: true,
                 },
-            },
-            Command::EditAudioEvents {
+            }),
+            Command::from(hex_project::ClipCommand::EditAudioEvents {
                 clip: scoped,
                 operation: AudioEventEdit::Place {
                     event: 1,
                     start: -(beat as i64),
                 },
-            },
+            }),
         ] {
             editor.execute(command).unwrap();
         }
@@ -294,16 +294,16 @@ mod tests {
             .unwrap();
         assert!(warp.insert_marker(24_000).unwrap());
         editor
-            .execute(Command::SetAudioClipWarp {
+            .execute(Command::from(hex_project::ClipCommand::SetAudioClipWarp {
                 clip: split,
                 settings: Some(warp.clone()),
-            })
+            }))
             .unwrap();
         editor
-            .execute(Command::EditAudioEvents {
+            .execute(Command::from(hex_project::ClipCommand::EditAudioEvents {
                 clip: split,
                 operation: AudioEventEdit::Split { at: 2 * beat },
-            })
+            }))
             .unwrap();
         let prior = crate::encode_stacked_legacy(editor.project()).unwrap();
         assert_eq!(
@@ -322,13 +322,13 @@ mod tests {
                 .unwrap()
         );
         editor
-            .execute(Command::EditAudioEvents {
+            .execute(Command::from(hex_project::ClipCommand::EditAudioEvents {
                 clip: split,
                 operation: AudioEventEdit::SetRetainedWarp {
                     event: 1,
                     settings: warp,
                 },
-            })
+            }))
             .unwrap();
         let project = editor.project();
         let encoded = crate::encode_stacked_legacy(project).unwrap();
@@ -363,7 +363,7 @@ mod tests {
 
         let split_end = project.clip(split).unwrap().duration();
         let Created::Clip(neighbor) = editor
-            .execute(Command::PlaceClip {
+            .execute(Command::from(hex_project::ClipCommand::PlaceClip {
                 track,
                 asset,
                 start: split_end,
@@ -371,13 +371,15 @@ mod tests {
                 source_offset: 0,
                 source_length: 1_000,
                 looping: false,
-            })
+            }))
             .unwrap()
         else {
             panic!("adjacent audio");
         };
         let Created::Clip(group) = editor
-            .execute(Command::GroupClips(vec![split, neighbor]))
+            .execute(Command::from(hex_project::ClipCommand::GroupClips(vec![
+                split, neighbor,
+            ])))
             .unwrap()
         else {
             panic!("grouped audio");

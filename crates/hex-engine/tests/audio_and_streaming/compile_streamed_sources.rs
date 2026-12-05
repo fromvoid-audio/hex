@@ -11,11 +11,11 @@ const SOURCE_FRAMES: usize = STREAM_PAGE_FRAMES * 2;
 
 fn add_asset(editor: &mut Editor, path: &str, frames: u64) -> AssetId {
     match editor
-        .execute(Command::AddAsset {
+        .execute(Command::from(hex_project::ClipCommand::AddAsset {
             path: path.into(),
             sample_rate: 48_000,
             frames,
-        })
+        }))
         .expect("add asset")
     {
         Created::Asset(id) => id,
@@ -89,16 +89,16 @@ fn fixture() -> (
     let streamed_asset = add_asset(&mut editor, "stream.wav", SOURCE_FRAMES as u64);
     let resident_asset = add_asset(&mut editor, "resident.wav", 64);
     let streamed_track = match editor
-        .execute(Command::AddTrack {
+        .execute(Command::from(hex_project::TrackCommand::AddTrack {
             name: "streamed".into(),
-        })
+        }))
         .expect("streamed track")
     {
         Created::Track(id) => id,
         other => panic!("unexpected track result: {other:?}"),
     };
     let streamed_clip = match editor
-        .execute(Command::PlaceClip {
+        .execute(Command::from(hex_project::ClipCommand::PlaceClip {
             track: streamed_track,
             asset: streamed_asset,
             start: 2,
@@ -106,49 +106,49 @@ fn fixture() -> (
             source_offset: STREAM_PAGE_FRAMES as u64 - 4,
             source_length: 9,
             looping: true,
-        })
+        }))
         .expect("streamed clip")
     {
         Created::Clip(id) => id,
         other => panic!("unexpected clip result: {other:?}"),
     };
     editor
-        .execute(Command::SetClipFades {
+        .execute(Command::from(hex_project::ClipCommand::SetClipFades {
             clip: streamed_clip,
             fade_in: 3,
             fade_out: 5,
-        })
+        }))
         .expect("set clip fades");
     editor
-        .execute(Command::SplitClip {
+        .execute(Command::from(hex_project::ClipCommand::SplitClip {
             clip: streamed_clip,
             frame: 9,
-        })
+        }))
         .expect("split clip to produce a nonzero source phase");
     editor
-        .execute(Command::Gain {
+        .execute(Command::from(hex_project::TrackCommand::Gain {
             track: streamed_track,
             gain: 0.5,
-        })
+        }))
         .expect("track gain");
     editor
-        .execute(Command::Balance {
+        .execute(Command::from(hex_project::TrackCommand::Balance {
             track: streamed_track,
             balance: 0.25,
-        })
+        }))
         .expect("track balance");
 
     let resident_track = match editor
-        .execute(Command::AddTrack {
+        .execute(Command::from(hex_project::TrackCommand::AddTrack {
             name: "resident".into(),
-        })
+        }))
         .expect("resident track")
     {
         Created::Track(id) => id,
         other => panic!("unexpected track result: {other:?}"),
     };
     editor
-        .execute(Command::PlaceClip {
+        .execute(Command::from(hex_project::ClipCommand::PlaceClip {
             track: resident_track,
             asset: resident_asset,
             start: 4,
@@ -156,57 +156,61 @@ fn fixture() -> (
             source_offset: 3,
             source_length: 8,
             looping: true,
-        })
+        }))
         .expect("resident clip");
     editor
-        .execute(Command::Gain {
+        .execute(Command::from(hex_project::TrackCommand::Gain {
             track: resident_track,
             gain: 0.25,
-        })
+        }))
         .expect("resident gain");
     editor
-        .execute(Command::MasterGain { gain: 0.75 })
+        .execute(Command::from(hex_project::TrackCommand::MasterGain {
+            gain: 0.75,
+        }))
         .expect("master gain");
     editor
-        .execute(Command::SetLoopRegion {
+        .execute(Command::from(hex_project::TrackCommand::SetLoopRegion {
             start: 0,
             end: 16,
             enabled: true,
-        })
+        }))
         .expect("project loop");
 
     let midi_track = match editor
-        .execute(Command::InsertTrackWithDevice {
-            name: "keys".into(),
-            before_track: None,
-            slot: hex_project::TrackDeviceSlot::Instrument,
-            state: hex_project::default_instrument_state().expect("fixture instrument state"),
-        })
+        .execute(Command::from(
+            hex_project::TrackCommand::InsertTrackWithDevice {
+                name: "keys".into(),
+                before_track: None,
+                slot: hex_project::TrackDeviceSlot::Instrument,
+                state: hex_project::default_instrument_state().expect("fixture instrument state"),
+            },
+        ))
         .expect("midi track")
     {
         Created::Track(id) => id,
         other => panic!("unexpected midi track result: {other:?}"),
     };
     let midi_clip = match editor
-        .execute(Command::PlaceMidiClip {
+        .execute(Command::from(hex_project::MidiCommand::PlaceMidiClip {
             track: midi_track,
             start: BeatTime::ZERO,
             length: BeatTime::from_ratio(2, 1).expect("beat length"),
-        })
+        }))
         .expect("midi clip")
     {
         Created::Clip(id) => id,
         other => panic!("unexpected midi clip result: {other:?}"),
     };
     editor
-        .execute(Command::AddMidiNote {
+        .execute(Command::from(hex_project::MidiCommand::AddMidiNote {
             clip: midi_clip,
             start: BeatTime::ZERO,
             duration: BeatTime::from_ratio(1, 2).expect("note length"),
             pitch: 60,
             channel: 0,
             velocity: 100,
-        })
+        }))
         .expect("midi note");
 
     (
@@ -256,7 +260,10 @@ fn mixed_compile_with_gain(millidb: i32) {
         .collect();
     for clip in clips {
         editor
-            .execute(Command::SetAudioClipGain { clip, millidb })
+            .execute(Command::from(hex_project::ClipCommand::SetAudioClipGain {
+                clip,
+                millidb,
+            }))
             .unwrap();
     }
     let oracle_sources = resident_sources(streamed_asset, resident_asset, &pcm);
@@ -328,19 +335,21 @@ fn ordered_hybrid_streamed_render_matches_resident_audio_and_midi() {
     let mut editor = Editor::new(Project::new(48_000).unwrap(), 8).unwrap();
     let asset = add_asset(&mut editor, "ordered-stream.wav", SOURCE_FRAMES as u64);
     let track = match editor
-        .execute(Command::InsertTrackWithDevice {
-            name: "ordered hybrid".into(),
-            before_track: None,
-            slot: hex_project::TrackDeviceSlot::Instrument,
-            state: hex_project::default_instrument_state().expect("fixture instrument state"),
-        })
+        .execute(Command::from(
+            hex_project::TrackCommand::InsertTrackWithDevice {
+                name: "ordered hybrid".into(),
+                before_track: None,
+                slot: hex_project::TrackDeviceSlot::Instrument,
+                state: hex_project::default_instrument_state().expect("fixture instrument state"),
+            },
+        ))
         .unwrap()
     {
         Created::Track(track) => track,
         other => panic!("unexpected track: {other:?}"),
     };
     editor
-        .execute(Command::PlaceClip {
+        .execute(Command::from(hex_project::ClipCommand::PlaceClip {
             track,
             asset,
             start: 0,
@@ -348,28 +357,28 @@ fn ordered_hybrid_streamed_render_matches_resident_audio_and_midi() {
             source_offset: 0,
             source_length: 40,
             looping: false,
-        })
+        }))
         .unwrap();
     let midi = match editor
-        .execute(Command::PlaceMidiClip {
+        .execute(Command::from(hex_project::MidiCommand::PlaceMidiClip {
             track,
             start: BeatTime::ZERO,
             length: BeatTime::from_quarters(4).unwrap(),
-        })
+        }))
         .unwrap()
     {
         Created::Clip(clip) => clip,
         other => panic!("unexpected clip: {other:?}"),
     };
     editor
-        .execute(Command::AddMidiNote {
+        .execute(Command::from(hex_project::MidiCommand::AddMidiNote {
             clip: midi,
             start: BeatTime::ZERO,
             duration: BeatTime::from_quarters(1).unwrap(),
             pitch: 60,
             channel: 0,
             velocity: 100,
-        })
+        }))
         .unwrap();
     let prefix_state = UTILITY_DEFINITION
         .patch_parameter(
@@ -379,11 +388,11 @@ fn ordered_hybrid_streamed_render_matches_resident_audio_and_midi() {
         )
         .unwrap();
     editor
-        .execute(Command::InsertDevice {
+        .execute(Command::from(hex_project::DeviceCommand::InsertDevice {
             track,
             before: None,
             state: prefix_state,
-        })
+        }))
         .unwrap();
     let suffix_state = UTILITY_DEFINITION
         .patch_parameter(
@@ -393,11 +402,11 @@ fn ordered_hybrid_streamed_render_matches_resident_audio_and_midi() {
         )
         .unwrap();
     let suffix = match editor
-        .execute(Command::InsertDevice {
+        .execute(Command::from(hex_project::DeviceCommand::InsertDevice {
             track,
             before: None,
             state: suffix_state,
-        })
+        }))
         .unwrap()
     {
         Created::Device(device) => device,
@@ -411,11 +420,11 @@ fn ordered_hybrid_streamed_render_matches_resident_audio_and_midi() {
         .unwrap()
         .id();
     editor
-        .execute(Command::MoveTrackDevice {
+        .execute(Command::from(hex_project::DeviceCommand::MoveTrackDevice {
             device: instrument,
             track,
             before: Some(suffix),
-        })
+        }))
         .unwrap();
 
     let pcm = source_pcm();
@@ -594,10 +603,10 @@ fn cold_stream_miss_keeps_resident_and_midi_tracks_rendering_and_clock_moving() 
     .expect("mixed compile");
 
     editor
-        .execute(Command::Mute {
+        .execute(Command::from(hex_project::TrackCommand::Mute {
             track: streamed_track,
             muted: true,
-        })
+        }))
         .expect("mute only streamed track");
     let (resident_and_midi, _) =
         compile::project_with_prepared_audio_sources_and_midi_preview_and_table(
@@ -649,16 +658,16 @@ fn streamed_one_shot_exhaustion_matches_resident_source_across_irregular_blocks(
     let mut editor = Editor::new(Project::new(48_000).expect("project"), 8).expect("editor");
     let asset = add_asset(&mut editor, "one-shot.wav", 16);
     let track = match editor
-        .execute(Command::AddTrack {
+        .execute(Command::from(hex_project::TrackCommand::AddTrack {
             name: "one shot".into(),
-        })
+        }))
         .expect("track")
     {
         Created::Track(id) => id,
         other => panic!("unexpected track result: {other:?}"),
     };
     editor
-        .execute(Command::PlaceClip {
+        .execute(Command::from(hex_project::ClipCommand::PlaceClip {
             track,
             asset,
             start: 0,
@@ -666,7 +675,7 @@ fn streamed_one_shot_exhaustion_matches_resident_source_across_irregular_blocks(
             source_offset: 5,
             source_length: 4,
             looping: false,
-        })
+        }))
         .expect("one-shot clip");
     let frames = vec![
         [0.0, 0.0],
@@ -749,14 +758,16 @@ fn streamed_one_shot_exhaustion_matches_resident_source_across_irregular_blocks(
 fn canonical_converted_asset_metadata_compiles_for_streamed_playback() {
     let mut editor = Editor::new(Project::new(48_000).expect("project"), 8).expect("editor");
     let asset = match editor
-        .execute(Command::ImportPreparedAudioTrack {
-            name: "converted".into(),
-            path: "converted-source.wav".into(),
-            source_sample_rate: 44_100,
-            source_frames: 44_100,
-            playback_frames: 48_000,
-            conversion_version: SINC_CONVERSION_V1,
-        })
+        .execute(Command::from(
+            hex_project::ClipCommand::ImportPreparedAudioTrack {
+                name: "converted".into(),
+                path: "converted-source.wav".into(),
+                source_sample_rate: 44_100,
+                source_frames: 44_100,
+                playback_frames: 48_000,
+                conversion_version: SINC_CONVERSION_V1,
+            },
+        ))
         .expect("prepared import")
     {
         Created::Imported { asset, .. } => asset,

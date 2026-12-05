@@ -5,7 +5,9 @@ use std::path::PathBuf;
 fn sample_track_id() -> TrackId {
     let mut editor = Editor::new(Project::new(48_000).unwrap(), 4).unwrap();
     let Created::Track(track) = editor
-        .execute(Command::AddTrack { name: "t".into() })
+        .execute(Command::from(hex_project::TrackCommand::AddTrack {
+            name: "t".into(),
+        }))
         .unwrap()
     else {
         panic!("track expected")
@@ -19,28 +21,27 @@ fn graph_republishing_classifier_covers_solo_mute_history_and_excludes_control_o
     let tracks = TrackSelectionIds::new(&[track]).unwrap();
 
     // Solo, mute, history, and general project/mixer/clip edits republish the graph.
-    assert!(is_graph_republishing_edit(&Request::Edit(
-        Command::ToggleSolo {
+    assert!(is_graph_republishing_edit(&Request::Edit(Command::from(
+        hex_project::TrackCommand::ToggleSolo {
             track,
             exclusive: false,
         }
-    )));
-    assert!(is_graph_republishing_edit(&Request::Edit(
-        Command::ToggleSoloTracks {
+    ))));
+    assert!(is_graph_republishing_edit(&Request::Edit(Command::from(
+        hex_project::TrackCommand::ToggleSoloTracks {
             tracks: tracks.clone(),
             exclusive: true,
         }
-    )));
-    assert!(is_graph_republishing_edit(&Request::Edit(
-        Command::ToggleMute(track)
-    )));
-    assert!(is_graph_republishing_edit(&Request::Edit(
-        Command::ToggleTracksMute(tracks.clone())
-    )));
-    assert!(is_graph_republishing_edit(&Request::Edit(Command::Mute {
-        track,
-        muted: true,
-    })));
+    ))));
+    assert!(is_graph_republishing_edit(&Request::Edit(Command::from(
+        hex_project::TrackCommand::ToggleMute(track)
+    ))));
+    assert!(is_graph_republishing_edit(&Request::Edit(Command::from(
+        hex_project::TrackCommand::ToggleTracksMute(tracks.clone())
+    ))));
+    assert!(is_graph_republishing_edit(&Request::Edit(Command::from(
+        hex_project::TrackCommand::Mute { track, muted: true }
+    ))));
     assert!(is_graph_republishing_edit(&Request::Undo));
     assert!(is_graph_republishing_edit(&Request::Redo));
     assert!(is_graph_republishing_edit(&Request::CutClips(Vec::new())));
@@ -91,13 +92,15 @@ fn graph_republishing_classifier_covers_solo_mute_history_and_excludes_control_o
         device: {
             let mut editor = Editor::new(Project::new(48_000).unwrap(), 4).unwrap();
             let Created::Device(device) = editor
-                .execute(Command::InsertMainDevice {
-                    before: None,
-                    state: hex_engine::default_native_device_state(
-                        hex_lattice_contract::DeviceTypeId::from_static("hex.utility"),
-                    )
-                    .unwrap(),
-                })
+                .execute(Command::from(
+                    hex_project::DeviceCommand::InsertMainDevice {
+                        before: None,
+                        state: hex_engine::default_native_device_state(
+                            hex_lattice_contract::DeviceTypeId::from_static("hex.utility"),
+                        )
+                        .unwrap(),
+                    },
+                ))
                 .unwrap()
             else {
                 panic!("device expected")
@@ -112,15 +115,15 @@ fn deferred_graph_edit_messages_are_lowercase_and_actionable() {
     let track = sample_track_id();
     for (request, expected_wait, expected_apply) in [
         (
-            Request::Edit(Command::ToggleSolo {
+            Request::Edit(Command::from(hex_project::TrackCommand::ToggleSolo {
                 track,
                 exclusive: false,
-            }),
+            })),
             "restarting audio · solo will update when ready",
             "updating solo",
         ),
         (
-            Request::Edit(Command::ToggleMute(track)),
+            Request::Edit(Command::from(hex_project::TrackCommand::ToggleMute(track))),
             "restarting audio · mute will update when ready",
             "updating mute",
         ),
@@ -135,9 +138,9 @@ fn deferred_graph_edit_messages_are_lowercase_and_actionable() {
             "redoing",
         ),
         (
-            Request::Edit(Command::AddTrack {
+            Request::Edit(Command::from(hex_project::TrackCommand::AddTrack {
                 name: "audio".into(),
-            }),
+            })),
             "restarting audio · edit will apply when ready",
             "applying edit",
         ),

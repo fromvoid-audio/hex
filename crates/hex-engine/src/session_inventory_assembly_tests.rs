@@ -13,28 +13,28 @@ fn fixture(
     let track = project.tracks()[0].id();
     let mut editor = Editor::new(project, 32).unwrap();
     let Created::Scene(first) = editor
-        .execute(Command::AddScene {
+        .execute(Command::from(hex_project::ClipCommand::AddScene {
             name: "first".into(),
-        })
+        }))
         .unwrap()
     else {
         panic!("scene")
     };
     let Created::Scene(second) = editor
-        .execute(Command::AddScene {
+        .execute(Command::from(hex_project::ClipCommand::AddScene {
             name: "second".into(),
-        })
+        }))
         .unwrap()
     else {
         panic!("scene")
     };
     let second_asset = if distinct {
         let Created::Asset(id) = editor
-            .execute(Command::AddAsset {
+            .execute(Command::from(hex_project::ClipCommand::AddAsset {
                 path: "other.wav".into(),
                 sample_rate: 48_000,
                 frames: 8,
-            })
+            }))
             .unwrap()
         else {
             panic!("asset")
@@ -49,26 +49,30 @@ fn fixture(
         (first, asset, "first audio"),
     ] {
         editor
-            .execute(Command::CreateSessionAudioClip {
-                track,
-                scene,
-                name: name.into(),
-                asset,
-                source_start: 0,
-                source_end: 8,
-            })
+            .execute(Command::from(
+                hex_project::ClipCommand::CreateSessionAudioClip {
+                    track,
+                    scene,
+                    name: name.into(),
+                    asset,
+                    source_start: 0,
+                    source_end: 8,
+                },
+            ))
             .unwrap();
     }
     let Created::Scene(stop) = editor
-        .execute(Command::AddScene {
+        .execute(Command::from(hex_project::ClipCommand::AddScene {
             name: "stop".into(),
-        })
+        }))
         .unwrap()
     else {
         panic!("scene")
     };
     editor
-        .execute(Command::SetSessionStopCell { track, scene: stop })
+        .execute(Command::from(
+            hex_project::ClipCommand::SetSessionStopCell { track, scene: stop },
+        ))
         .unwrap();
     let mut sources = Vec::new();
     for id in if distinct {
@@ -377,22 +381,24 @@ fn final_target_spare_capacity_and_old_new_overlap_are_charged_on_reuse_and_refu
     let track = project.tracks()[0].id();
     for index in 0..2 {
         let Created::Scene(scene) = editor
-            .execute(Command::AddScene {
+            .execute(Command::from(hex_project::ClipCommand::AddScene {
                 name: format!("growth {index}"),
-            })
+            }))
             .unwrap()
         else {
             panic!("scene")
         };
         editor
-            .execute(Command::CreateSessionAudioClip {
-                track,
-                scene,
-                name: format!("growth audio {index}"),
-                asset,
-                source_start: 0,
-                source_end: 8,
-            })
+            .execute(Command::from(
+                hex_project::ClipCommand::CreateSessionAudioClip {
+                    track,
+                    scene,
+                    name: format!("growth audio {index}"),
+                    asset,
+                    source_start: 0,
+                    source_end: 8,
+                },
+            ))
             .unwrap();
     }
     let grown = begin(&mut c, editor.project(), bank).ok().unwrap();

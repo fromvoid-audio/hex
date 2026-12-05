@@ -61,12 +61,14 @@ fn probe_source_gain_handoff(handoff: Handoff) {
     let device_type = state.type_id();
     let mut editor = Editor::new(Project::new(48_000).unwrap(), 8).unwrap();
     let Created::Track(track) = editor
-        .execute(Command::InsertTrackWithDevice {
-            name: "receiver".into(),
-            before_track: None,
-            slot: TrackDeviceSlot::Instrument,
-            state: hex_project::default_instrument_state().unwrap(),
-        })
+        .execute(Command::from(
+            hex_project::TrackCommand::InsertTrackWithDevice {
+                name: "receiver".into(),
+                before_track: None,
+                slot: TrackDeviceSlot::Instrument,
+                state: hex_project::default_instrument_state().unwrap(),
+            },
+        ))
         .unwrap()
     else {
         panic!("receiver");
@@ -79,16 +81,18 @@ fn probe_source_gain_handoff(handoff: Handoff) {
         .instrument()
         .id();
     editor
-        .execute(Command::BindTrackSource {
+        .execute(Command::from(hex_project::DeviceCommand::BindTrackSource {
             track,
             source: None,
-        })
+        }))
         .unwrap();
     let Created::Device(device) = editor
-        .execute(Command::InsertNestedDevice {
-            parent: instrument,
-            state,
-        })
+        .execute(Command::from(
+            hex_project::DeviceCommand::InsertNestedDevice {
+                parent: instrument,
+                state,
+            },
+        ))
         .unwrap()
     else {
         panic!("effect");
@@ -124,33 +128,35 @@ fn probe_source_gain_handoff(handoff: Handoff) {
     )
     .unwrap();
     editor
-        .execute(Command::ReplaceDeviceModulation { device, modulation })
+        .execute(Command::from(
+            hex_project::DeviceCommand::ReplaceDeviceModulation { device, modulation },
+        ))
         .unwrap();
     editor
-        .execute(Command::BindTrackSource {
+        .execute(Command::from(hex_project::DeviceCommand::BindTrackSource {
             track,
             source: Some(source),
-        })
+        }))
         .unwrap();
     let Created::Clip(clip) = editor
-        .execute(Command::PlaceMidiClip {
+        .execute(Command::from(hex_project::MidiCommand::PlaceMidiClip {
             track,
             start: BeatTime::ZERO,
             length: BeatTime::ONE,
-        })
+        }))
         .unwrap()
     else {
         panic!("clip");
     };
     editor
-        .execute(Command::AddMidiNote {
+        .execute(Command::from(hex_project::MidiCommand::AddMidiNote {
             clip,
             start: BeatTime::ZERO,
             duration: BeatTime::ONE,
             pitch: 60,
             channel: 0,
             velocity: 100,
-        })
+        }))
         .unwrap();
     let table = Arc::new(SineTable::new());
     let prepare = |editor: &Editor| {
@@ -168,7 +174,9 @@ fn probe_source_gain_handoff(handoff: Handoff) {
         route.enabled = true;
         let modulation = DeviceModulation::new(old.sources().to_vec(), vec![route]).unwrap();
         editor
-            .execute(Command::ReplaceDeviceModulation { device, modulation })
+            .execute(Command::from(
+                hex_project::DeviceCommand::ReplaceDeviceModulation { device, modulation },
+            ))
             .unwrap();
         prepare(&editor)
     } else {

@@ -369,14 +369,16 @@ pub(super) mod tests {
     ) -> (SessionPlayback, Editor) {
         let mut editor = Editor::new(Project::new(48_000).unwrap(), 16).unwrap();
         let Created::Imported { track, asset, .. } = editor
-            .execute(Command::ImportPreparedAudioTrack {
-                name: "native input".into(),
-                path: "memory/native-input.wav".into(),
-                source_sample_rate: 48_000,
-                source_frames: 4096,
-                playback_frames: 4096,
-                conversion_version: hex_project::IDENTITY_CONVERSION,
-            })
+            .execute(Command::from(
+                hex_project::ClipCommand::ImportPreparedAudioTrack {
+                    name: "native input".into(),
+                    path: "memory/native-input.wav".into(),
+                    source_sample_rate: 48_000,
+                    source_frames: 4096,
+                    playback_frames: 4096,
+                    conversion_version: hex_project::IDENTITY_CONVERSION,
+                },
+            ))
             .unwrap()
         else {
             panic!("import");
@@ -392,43 +394,45 @@ pub(super) mod tests {
         };
         if limiter_before == Some(true) {
             editor
-                .execute(Command::InsertMainDevice {
-                    before: None,
-                    state: limiter(),
-                })
+                .execute(Command::from(
+                    hex_project::DeviceCommand::InsertMainDevice {
+                        before: None,
+                        state: limiter(),
+                    },
+                ))
                 .unwrap();
         }
         let command = match owner {
-            0 => Command::InsertDevice {
+            0 => Command::from(hex_project::DeviceCommand::InsertDevice {
                 track,
                 before: None,
                 state,
-            },
-            1 => Command::InsertMainDevice {
+            }),
+            1 => Command::from(hex_project::DeviceCommand::InsertMainDevice {
                 before: None,
                 state,
-            },
+            }),
             2 => {
                 let Created::ReturnTrack(bus) = editor
-                    .execute(Command::AddReturnTrack {
+                    .execute(Command::from(hex_project::TrackCommand::AddReturnTrack {
                         name: "input return".into(),
-                    })
+                    }))
                     .unwrap()
                 else {
                     panic!("return");
                 };
                 editor
-                    .execute(Command::SetReturnSend {
+                    .execute(Command::from(hex_project::TrackCommand::SetReturnSend {
                         track,
                         return_track: bus,
                         gain: 1.0,
-                    })
+                    }))
                     .unwrap();
-                Command::InsertReturnDevice {
+                Command::from(hex_project::DeviceCommand::InsertReturnDevice {
                     return_track: bus,
                     before: None,
                     state,
-                }
+                })
             }
             _ => panic!("fixture owner"),
         };
@@ -437,10 +441,12 @@ pub(super) mod tests {
         };
         if limiter_before == Some(false) {
             editor
-                .execute(Command::InsertMainDevice {
-                    before: None,
-                    state: limiter(),
-                })
+                .execute(Command::from(
+                    hex_project::DeviceCommand::InsertMainDevice {
+                        before: None,
+                        state: limiter(),
+                    },
+                ))
                 .unwrap();
         }
         let revision = PreparedRevision::prepare_for_native_parameter_input(
@@ -851,43 +857,45 @@ pub(super) mod tests {
             asset,
             ..
         } = editor
-            .execute(Command::ImportPreparedAudioTrack {
-                name: "armed".into(),
-                path: "memory/dc.wav".into(),
-                source_sample_rate: 48_000,
-                source_frames: 1024,
-                playback_frames: 1024,
-                conversion_version: hex_project::IDENTITY_CONVERSION,
-            })
+            .execute(Command::from(
+                hex_project::ClipCommand::ImportPreparedAudioTrack {
+                    name: "armed".into(),
+                    path: "memory/dc.wav".into(),
+                    source_sample_rate: 48_000,
+                    source_frames: 1024,
+                    playback_frames: 1024,
+                    conversion_version: hex_project::IDENTITY_CONVERSION,
+                },
+            ))
             .unwrap()
         else {
             panic!("armed track")
         };
         let Created::Track(unarmed_track) = editor
-            .execute(Command::AddTrack {
+            .execute(Command::from(hex_project::TrackCommand::AddTrack {
                 name: "unarmed".into(),
-            })
+            }))
             .unwrap()
         else {
             panic!("unarmed track")
         };
         let utility = UTILITY_DEFINITION.default_state().unwrap();
         let Created::Device(armed_dev) = editor
-            .execute(Command::InsertDevice {
+            .execute(Command::from(hex_project::DeviceCommand::InsertDevice {
                 track: armed_track,
                 before: None,
                 state: utility.clone(),
-            })
+            }))
             .unwrap()
         else {
             panic!("armed device")
         };
         let Created::Device(unarmed_dev) = editor
-            .execute(Command::InsertDevice {
+            .execute(Command::from(hex_project::DeviceCommand::InsertDevice {
                 track: unarmed_track,
                 before: None,
                 state: utility,
-            })
+            }))
             .unwrap()
         else {
             panic!("unarmed device")

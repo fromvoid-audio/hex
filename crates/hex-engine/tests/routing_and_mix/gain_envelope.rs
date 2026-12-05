@@ -14,19 +14,26 @@ struct Fixture {
 fn fixture(frames: usize) -> Fixture {
     let mut editor = Editor::new(Project::new(48000).unwrap(), 16).unwrap();
     let Created::Imported { track, asset, .. } = editor
-        .execute(Command::ImportPreparedAudioTrack {
-            name: "source".into(),
-            path: "memory.wav".into(),
-            source_sample_rate: 48000,
-            source_frames: frames as u64,
-            playback_frames: frames as u64,
-            conversion_version: hex_project::IDENTITY_CONVERSION,
-        })
+        .execute(Command::from(
+            hex_project::ClipCommand::ImportPreparedAudioTrack {
+                name: "source".into(),
+                path: "memory.wav".into(),
+                source_sample_rate: 48000,
+                source_frames: frames as u64,
+                playback_frames: frames as u64,
+                conversion_version: hex_project::IDENTITY_CONVERSION,
+            },
+        ))
         .unwrap()
     else {
         panic!("import")
     };
-    editor.execute(Command::Gain { track, gain: 0.0 }).unwrap();
+    editor
+        .execute(Command::from(hex_project::TrackCommand::Gain {
+            track,
+            gain: 0.0,
+        }))
+        .unwrap();
     Fixture {
         editor,
         track,
@@ -44,10 +51,12 @@ fn point(beat: BeatTime, gain: f32, outgoing: GainInterpolation) -> GainPoint {
 }
 fn lane(f: &mut Fixture, points: Vec<GainPoint>) {
     f.editor
-        .execute(Command::ReplaceTrackGainEnvelope {
-            track: f.track,
-            points,
-        })
+        .execute(Command::from(
+            hex_project::AutomationCommand::ReplaceTrackGainEnvelope {
+                track: f.track,
+                points,
+            },
+        ))
         .unwrap();
 }
 fn media(f: &Fixture) -> BTreeMap<hex_project::AssetId, Audio> {
@@ -196,7 +205,9 @@ fn endpoints_step_coincident_latest_beat_and_zero_static_gain_are_truthful() {
     );
     assert_eq!(untouched, [[9.0; 2]; 1]);
     f.editor
-        .execute(Command::ClearTrackGainEnvelope { track: f.track })
+        .execute(Command::from(
+            hex_project::AutomationCommand::ClearTrackGainEnvelope { track: f.track },
+        ))
         .unwrap();
     assert_eq!(arrangement(&f), vec![[0.0; 2]; 32]);
 }
@@ -213,23 +224,25 @@ fn transport_clock_survives_session_ownership_pause_seek_wrap_and_linear_export(
     );
     let Created::Scene(scene) = f
         .editor
-        .execute(Command::AddScene {
+        .execute(Command::from(hex_project::ClipCommand::AddScene {
             name: "scene".into(),
-        })
+        }))
         .unwrap()
     else {
         panic!("scene")
     };
     let Created::SessionClip(clip) = f
         .editor
-        .execute(Command::CreateSessionAudioClip {
-            track: f.track,
-            scene,
-            name: "session".into(),
-            asset: f.asset,
-            source_start: 0,
-            source_end: 600,
-        })
+        .execute(Command::from(
+            hex_project::ClipCommand::CreateSessionAudioClip {
+                track: f.track,
+                scene,
+                name: "session".into(),
+                asset: f.asset,
+                source_start: 0,
+                source_end: 600,
+            },
+        ))
         .unwrap()
     else {
         panic!("clip")
@@ -258,11 +271,11 @@ fn transport_clock_survives_session_ownership_pause_seek_wrap_and_linear_export(
     p.render(&mut output).unwrap();
     assert_eq!(output[0], [0.125, -0.25]);
     f.editor
-        .execute(Command::SetLoopRegion {
+        .execute(Command::from(hex_project::TrackCommand::SetLoopRegion {
             start: 0,
             end: 2,
             enabled: true,
-        })
+        }))
         .unwrap();
     let mut p = playback(&f);
     p.render(&mut output).unwrap();
@@ -284,10 +297,10 @@ fn transport_clock_survives_session_ownership_pause_seek_wrap_and_linear_export(
 fn gain_balance_mute_is_once_before_sends_return_feeds_and_master() {
     let mut f = fixture(8);
     f.editor
-        .execute(Command::Balance {
+        .execute(Command::from(hex_project::TrackCommand::Balance {
             track: f.track,
             balance: 0.5,
-        })
+        }))
         .unwrap();
     lane(
         &mut f,
@@ -297,7 +310,9 @@ fn gain_balance_mute_is_once_before_sends_return_feeds_and_master() {
     for _ in 0..2 {
         let Created::ReturnTrack(id) = f
             .editor
-            .execute(Command::AddReturnTrack { name: "bus".into() })
+            .execute(Command::from(hex_project::TrackCommand::AddReturnTrack {
+                name: "bus".into(),
+            }))
             .unwrap()
         else {
             panic!("return")
@@ -305,20 +320,24 @@ fn gain_balance_mute_is_once_before_sends_return_feeds_and_master() {
         buses.push(id);
     }
     f.editor
-        .execute(Command::SetReturnSend {
+        .execute(Command::from(hex_project::TrackCommand::SetReturnSend {
             track: f.track,
             return_track: buses[0],
             gain: 0.5,
-        })
+        }))
         .unwrap();
     f.editor
-        .execute(Command::SetReturnFeed {
+        .execute(Command::from(hex_project::RoutingCommand::SetReturnFeed {
             source: buses[0],
             destination: buses[1],
             gain: 0.5,
-        })
+        }))
         .unwrap();
-    f.editor.execute(Command::MasterGain { gain: 0.5 }).unwrap();
+    f.editor
+        .execute(Command::from(hex_project::TrackCommand::MasterGain {
+            gain: 0.5,
+        }))
+        .unwrap();
     let expected = vec![[0.0546875, -0.21875]; 8];
     assert_eq!(arrangement(&f), expected);
     let mut output = vec![[0.0; 2]; 8];
@@ -334,21 +353,21 @@ fn gain_balance_mute_is_once_before_sends_return_feeds_and_master() {
     )
     .unwrap();
     f.editor
-        .execute(Command::InsertDevice {
+        .execute(Command::from(hex_project::DeviceCommand::InsertDevice {
             track: f.track,
             before: None,
             state,
-        })
+        }))
         .unwrap();
     let inverted = vec![[0.0546875, 0.21875]; 8];
     assert_eq!(arrangement(&f), inverted);
     playback(&f).render(&mut output).unwrap();
     assert_eq!(output, inverted);
     f.editor
-        .execute(Command::Mute {
+        .execute(Command::from(hex_project::TrackCommand::Mute {
             track: f.track,
             muted: true,
-        })
+        }))
         .unwrap();
     assert_eq!(arrangement(&f), vec![[0.0; 2]; 8]);
 }
@@ -357,38 +376,40 @@ fn automated_hybrid_track_matches_static_unity_oracle_and_tempo_edit_reprepares_
     let mut f = fixture(48000);
     let Created::Track(source) = f
         .editor
-        .execute(Command::AddTrack {
+        .execute(Command::from(hex_project::TrackCommand::AddTrack {
             name: "silent midi source".into(),
-        })
+        }))
         .unwrap()
     else {
         panic!("source track")
     };
     f.editor
-        .execute(Command::InsertInstrument {
-            track: f.track,
-            state: hex_project::default_instrument_state().unwrap(),
-        })
+        .execute(Command::from(
+            hex_project::DeviceCommand::InsertInstrument {
+                track: f.track,
+                state: hex_project::default_instrument_state().unwrap(),
+            },
+        ))
         .unwrap();
     f.editor
-        .execute(Command::SetMidiSource {
+        .execute(Command::from(hex_project::RoutingCommand::SetMidiSource {
             destination: f.track,
             source: Some(source),
-        })
+        }))
         .unwrap();
     let Created::Clip(clip) = f
         .editor
-        .execute(Command::PlaceMidiClip {
+        .execute(Command::from(hex_project::MidiCommand::PlaceMidiClip {
             track: source,
             start: BeatTime::ZERO,
             length: BeatTime::ONE,
-        })
+        }))
         .unwrap()
     else {
         panic!("midi")
     };
     f.editor
-        .execute(Command::AddMidiNotes {
+        .execute(Command::from(hex_project::MidiCommand::AddMidiNotes {
             clip,
             notes: vec![hex_project::MidiNoteInsert {
                 active: true,
@@ -398,7 +419,7 @@ fn automated_hybrid_track_matches_static_unity_oracle_and_tempo_edit_reprepares_
                 channel: 0,
                 velocity: 100,
             }],
-        })
+        }))
         .unwrap();
     let mut static_snapshot = f.editor.project().snapshot();
     static_snapshot.tracks[0].gain = 1.0;
@@ -477,11 +498,11 @@ fn detached_effect_tail_freezes_the_effective_transition_gain_and_current_gain_e
     )
     .unwrap();
     f.editor
-        .execute(Command::InsertDevice {
+        .execute(Command::from(hex_project::DeviceCommand::InsertDevice {
             track: f.track,
             before: None,
             state,
-        })
+        }))
         .unwrap();
     lane(
         &mut f,
@@ -517,7 +538,11 @@ fn detached_effect_tail_freezes_the_effective_transition_gain_and_current_gain_e
     let mut expected = [[0.0; 2]; 12];
     oracle.render(&mut expected).unwrap();
     assert!(expected.iter().flatten().any(|value| value.abs() > 1e-6));
-    f.editor.execute(Command::RemoveTrack(f.track)).unwrap();
+    f.editor
+        .execute(Command::from(hex_project::TrackCommand::RemoveTrack(
+            f.track,
+        )))
+        .unwrap();
     let mut next = SessionPlayback::new(revision(&f)).unwrap();
     next.try_inherit_state_from(&mut old).unwrap();
     let mut actual = [[0.0; 2]; 12];
@@ -544,10 +569,10 @@ fn detached_effect_tail_freezes_the_effective_transition_gain_and_current_gain_e
 fn readonly_preview_matches_compiled_pcm_law_at_tempo_cuts_and_coincident_frames() {
     let mut f = fixture(60002);
     f.editor
-        .execute(Command::SetTempoPoint {
+        .execute(Command::from(hex_project::TrackCommand::SetTempoPoint {
             beat: BeatTime::ONE,
             tempo: Tempo::new(60_000_000).unwrap(),
-        })
+        }))
         .unwrap();
     lane(
         &mut f,

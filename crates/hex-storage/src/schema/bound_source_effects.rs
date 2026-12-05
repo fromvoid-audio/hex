@@ -53,12 +53,14 @@ mod tests {
     fn written_bound_source_with_main_touch(foreign: bool, counter: bool) -> Project {
         let mut editor = Editor::new(Project::new(48_000).unwrap(), 8).unwrap();
         let Created::Track(receiver) = editor
-            .execute(Command::InsertTrackWithDevice {
-                name: "source".into(),
-                before_track: None,
-                slot: TrackDeviceSlot::Instrument,
-                state: hex_project::default_instrument_state().unwrap(),
-            })
+            .execute(Command::from(
+                hex_project::TrackCommand::InsertTrackWithDevice {
+                    name: "source".into(),
+                    before_track: None,
+                    slot: TrackDeviceSlot::Instrument,
+                    state: hex_project::default_instrument_state().unwrap(),
+                },
+            ))
             .unwrap()
         else {
             panic!("receiver");
@@ -70,22 +72,24 @@ mod tests {
             NativeDeviceState::new(DeviceTypeId::from_static("test.effect"), 1, vec![8]).unwrap()
         };
         editor
-            .execute(Command::BindTrackSource {
+            .execute(Command::from(hex_project::DeviceCommand::BindTrackSource {
                 track: receiver,
                 source: None,
-            })
+            }))
             .unwrap();
         editor
-            .execute(Command::InsertNestedDevice {
-                parent: instrument,
-                state: native(),
-            })
+            .execute(Command::from(
+                hex_project::DeviceCommand::InsertNestedDevice {
+                    parent: instrument,
+                    state: native(),
+                },
+            ))
             .unwrap();
         editor
-            .execute(Command::BindTrackSource {
+            .execute(Command::from(hex_project::DeviceCommand::BindTrackSource {
                 track: receiver,
                 source: Some(source),
-            })
+            }))
             .unwrap();
         let (state, target, vst3_class) = if foreign {
             let class = [9; 16];
@@ -110,28 +114,32 @@ mod tests {
             (native(), DeviceAutomationTarget::HostOutputGain, None)
         };
         let Created::Device(device) = editor
-            .execute(Command::InsertMainDevice {
-                before: None,
-                state,
-            })
+            .execute(Command::from(
+                hex_project::DeviceCommand::InsertMainDevice {
+                    before: None,
+                    state,
+                },
+            ))
             .unwrap()
         else {
             panic!("main effect");
         };
         editor
-            .execute(Command::SpliceDeviceAutomationTouch {
-                device,
-                target,
-                vst3_class,
-                spans: vec![DeviceAutomationTouchSpan {
-                    start: BeatTime::ZERO,
-                    end: BeatTime::ONE,
-                    steps: vec![DeviceAutomationTouchStep {
-                        beat: BeatTime::ZERO,
-                        value: AutomationValue::new(0.25).unwrap(),
+            .execute(Command::from(
+                hex_project::AutomationCommand::SpliceDeviceAutomationTouch {
+                    device,
+                    target,
+                    vst3_class,
+                    spans: vec![DeviceAutomationTouchSpan {
+                        start: BeatTime::ZERO,
+                        end: BeatTime::ONE,
+                        steps: vec![DeviceAutomationTouchStep {
+                            beat: BeatTime::ZERO,
+                            value: AutomationValue::new(0.25).unwrap(),
+                        }],
                     }],
-                }],
-            })
+                },
+            ))
             .unwrap();
         if counter {
             use hex_project::{DeviceModulation, ElementColor, ModulationSourceId, Modulator};
@@ -147,10 +155,12 @@ mod tests {
                 .unwrap(),
             };
             editor
-                .execute(Command::ReplaceDeviceModulation {
-                    device: instrument,
-                    modulation: DeviceModulation::new(vec![counter], Vec::new()).unwrap(),
-                })
+                .execute(Command::from(
+                    hex_project::DeviceCommand::ReplaceDeviceModulation {
+                        device: instrument,
+                        modulation: DeviceModulation::new(vec![counter], Vec::new()).unwrap(),
+                    },
+                ))
                 .unwrap();
         }
         editor.project().clone()

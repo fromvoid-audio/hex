@@ -102,10 +102,12 @@ fn assert_verified_effect_replacement(cx: &mut TestAppContext, owner: VerifiedEf
     let (prefix, effect, destination) = match owner {
         VerifiedEffectOwner::Main => {
             let Created::Device(effect) = model
-                .execute(Command::InsertMainDevice {
-                    before: None,
-                    state: authored,
-                })
+                .execute(Command::from(
+                    hex_project::DeviceCommand::InsertMainDevice {
+                        before: None,
+                        state: authored,
+                    },
+                ))
                 .unwrap()
             else {
                 panic!("main effect");
@@ -118,17 +120,21 @@ fn assert_verified_effect_replacement(cx: &mut TestAppContext, owner: VerifiedEf
         }
         VerifiedEffectOwner::Return => {
             let Created::ReturnTrack(return_track) = model
-                .execute(Command::AddReturnTrack { name: "wet".into() })
+                .execute(Command::from(hex_project::TrackCommand::AddReturnTrack {
+                    name: "wet".into(),
+                }))
                 .unwrap()
             else {
                 panic!("return track");
             };
             let Created::Device(effect) = model
-                .execute(Command::InsertReturnDevice {
-                    return_track,
-                    before: None,
-                    state: authored,
-                })
+                .execute(Command::from(
+                    hex_project::DeviceCommand::InsertReturnDevice {
+                        return_track,
+                        before: None,
+                        state: authored,
+                    },
+                ))
                 .unwrap()
             else {
                 panic!("return effect");
@@ -144,19 +150,19 @@ fn assert_verified_effect_replacement(cx: &mut TestAppContext, owner: VerifiedEf
         }
         VerifiedEffectOwner::Track => {
             let Created::Track(track) = model
-                .execute(Command::AddTrack {
+                .execute(Command::from(hex_project::TrackCommand::AddTrack {
                     name: "processed audio".into(),
-                })
+                }))
                 .unwrap()
             else {
                 panic!("audio track");
             };
             let Created::Device(effect) = model
-                .execute(Command::InsertDevice {
+                .execute(Command::from(hex_project::DeviceCommand::InsertDevice {
                     track,
                     before: None,
                     state: authored,
-                })
+                }))
                 .unwrap()
             else {
                 panic!("track effect");
@@ -1672,11 +1678,13 @@ fn check_vst_proposal(
                 hex_lattice_contract::DeviceTypeId::from_static("hex.utility"),
             )
             .unwrap();
-            assert!(view.enqueue(Request::Edit(Command::InsertDevice {
-                track,
-                before: None,
-                state,
-            })));
+            assert!(view.enqueue(Request::Edit(Command::from(
+                hex_project::DeviceCommand::InsertDevice {
+                    track,
+                    before: None,
+                    state,
+                }
+            ))));
             let event = crate::editor::track_reorder_ui_test::next(&view.service);
             assert!(event.error.is_none(), "{:?}", event.error);
             let id = event.state.project.track(track).unwrap().devices()[0].id();

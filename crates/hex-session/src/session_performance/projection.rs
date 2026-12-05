@@ -269,7 +269,9 @@ pub(super) fn derive_commands(
                     AppliedSessionRouteTarget::Silence => {
                         let range = TimeRange::new(vec![track], arr_start, arr_end)
                             .map_err(|_| SessionPerformanceError::TimingDiscontinuity)?;
-                        commands.push(Command::DeleteTimeRange { range });
+                        commands.push(Command::from(hex_project::ClipCommand::DeleteTimeRange {
+                            range,
+                        }));
                     }
                     AppliedSessionRouteTarget::SessionMidi { clip, origin } => {
                         let session_clip = project.session_midi_clip(clip).ok_or(
@@ -298,12 +300,14 @@ pub(super) fn derive_commands(
                         let elapsed_start = session_midi_elapsed(origin, perf_beat);
                         let notes =
                             project_session_midi_notes(session_clip, elapsed_start, length)?;
-                        commands.push(Command::PlaceMidiClipWithNotes {
-                            track,
-                            start: start_beat,
-                            length,
-                            notes,
-                        });
+                        commands.push(Command::from(
+                            hex_project::MidiCommand::PlaceMidiClipWithNotes {
+                                track,
+                                start: start_beat,
+                                length,
+                                notes,
+                            },
+                        ));
                     }
                     AppliedSessionRouteTarget::SessionAudio { clip, launch_frame } => {
                         let session_clip = project.session_audio_clip(clip).ok_or(
@@ -314,7 +318,9 @@ pub(super) fn derive_commands(
                         if !session_clip.active() {
                             let range = TimeRange::new(vec![track], arr_start, arr_end)
                                 .map_err(|_| SessionPerformanceError::TimingDiscontinuity)?;
-                            commands.push(Command::DeleteTimeRange { range });
+                            commands.push(Command::from(
+                                hex_project::ClipCommand::DeleteTimeRange { range },
+                            ));
                             continue;
                         }
                         let source_start = session_clip.source_start();
@@ -337,7 +343,7 @@ pub(super) fn derive_commands(
                             if elapsed < first_len && loop_range.start() != source_start {
                                 let intro_rem = first_len - elapsed;
                                 let intro_dur = duration.min(intro_rem);
-                                commands.push(Command::PlaceClip {
+                                commands.push(Command::from(hex_project::ClipCommand::PlaceClip {
                                     track,
                                     asset: session_clip.asset(),
                                     start: arr_start,
@@ -345,17 +351,19 @@ pub(super) fn derive_commands(
                                     source_offset: source_start + elapsed,
                                     source_length,
                                     looping: false,
-                                });
+                                }));
                                 if intro_dur < duration {
-                                    commands.push(Command::PlaceClip {
-                                        track,
-                                        asset: session_clip.asset(),
-                                        start: arr_start + intro_dur,
-                                        duration: duration - intro_dur,
-                                        source_offset: loop_range.start(),
-                                        source_length: loop_len,
-                                        looping: true,
-                                    });
+                                    commands.push(Command::from(
+                                        hex_project::ClipCommand::PlaceClip {
+                                            track,
+                                            asset: session_clip.asset(),
+                                            start: arr_start + intro_dur,
+                                            duration: duration - intro_dur,
+                                            source_offset: loop_range.start(),
+                                            source_length: loop_len,
+                                            looping: true,
+                                        },
+                                    ));
                                 }
                             } else {
                                 let offset = if elapsed < first_len {
@@ -363,7 +371,7 @@ pub(super) fn derive_commands(
                                 } else {
                                     loop_range.start() + ((elapsed - first_len) % loop_len)
                                 };
-                                commands.push(Command::PlaceClip {
+                                commands.push(Command::from(hex_project::ClipCommand::PlaceClip {
                                     track,
                                     asset: session_clip.asset(),
                                     start: arr_start,
@@ -371,7 +379,7 @@ pub(super) fn derive_commands(
                                     source_offset: offset,
                                     source_length: loop_len,
                                     looping: true,
-                                });
+                                }));
                             }
                         } else {
                             let remaining =
@@ -379,10 +387,12 @@ pub(super) fn derive_commands(
                             if remaining == 0 {
                                 let range = TimeRange::new(vec![track], arr_start, arr_end)
                                     .map_err(|_| SessionPerformanceError::TimingDiscontinuity)?;
-                                commands.push(Command::DeleteTimeRange { range });
+                                commands.push(Command::from(
+                                    hex_project::ClipCommand::DeleteTimeRange { range },
+                                ));
                             } else {
                                 let audible = duration.min(remaining);
-                                commands.push(Command::PlaceClip {
+                                commands.push(Command::from(hex_project::ClipCommand::PlaceClip {
                                     track,
                                     asset: session_clip.asset(),
                                     start: arr_start,
@@ -390,14 +400,16 @@ pub(super) fn derive_commands(
                                     source_offset: source_start + elapsed,
                                     source_length,
                                     looping: false,
-                                });
+                                }));
                                 if audible < duration {
                                     let range =
                                         TimeRange::new(vec![track], arr_start + audible, arr_end)
                                             .map_err(|_| {
                                             SessionPerformanceError::TimingDiscontinuity
                                         })?;
-                                    commands.push(Command::DeleteTimeRange { range });
+                                    commands.push(Command::from(
+                                        hex_project::ClipCommand::DeleteTimeRange { range },
+                                    ));
                                 }
                             }
                         }

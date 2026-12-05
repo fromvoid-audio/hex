@@ -193,10 +193,16 @@ fn tempo_and_meter_commands_are_atomic_undoable_and_roundtrip_in_snapshots() {
     let tempo = Tempo::new(90_000_000).unwrap();
     let meter = Meter::new(7, 8).unwrap();
     editor
-        .execute(Command::SetTempoPoint { beat, tempo })
+        .execute(Command::from(hex_project::TrackCommand::SetTempoPoint {
+            beat,
+            tempo,
+        }))
         .unwrap();
     editor
-        .execute(Command::SetMeterPoint { beat, meter })
+        .execute(Command::from(hex_project::TrackCommand::SetMeterPoint {
+            beat,
+            meter,
+        }))
         .unwrap();
     let expected = editor.project().clone();
     assert_eq!(
@@ -209,7 +215,10 @@ fn tempo_and_meter_commands_are_atomic_undoable_and_roundtrip_in_snapshots() {
     assert_eq!(editor.project(), &expected);
     let unchanged = editor.project().clone();
     editor
-        .execute(Command::SetTempoPoint { beat, tempo })
+        .execute(Command::from(hex_project::TrackCommand::SetTempoPoint {
+            beat,
+            tempo,
+        }))
         .unwrap();
     assert_eq!(editor.project(), &unchanged);
     assert!(editor.can_undo());

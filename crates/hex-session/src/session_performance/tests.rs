@@ -78,21 +78,23 @@ fn setup_two_track_session() -> (
     let sine_state = hex_project::default_instrument_state().unwrap();
     let Created::Track(midi_track) = session
         .editor
-        .execute(Command::InsertTrackWithDevice {
-            name: "lead".into(),
-            before_track: None,
-            slot: hex_project::TrackDeviceSlot::Instrument,
-            state: sine_state,
-        })
+        .execute(Command::from(
+            hex_project::TrackCommand::InsertTrackWithDevice {
+                name: "lead".into(),
+                before_track: None,
+                slot: hex_project::TrackDeviceSlot::Instrument,
+                state: sine_state,
+            },
+        ))
         .unwrap()
     else {
         panic!("midi track")
     };
     let Created::Track(audio_track) = session
         .editor
-        .execute(Command::AddTrack {
+        .execute(Command::from(hex_project::TrackCommand::AddTrack {
             name: "drums".into(),
-        })
+        }))
         .unwrap()
     else {
         panic!("audio track")
@@ -101,25 +103,25 @@ fn setup_two_track_session() -> (
     // Pre-existing Arrangement MIDI clip on Track 1 spanning beats 0..4 (note at beat 3..4).
     let Created::Clip(arr_midi) = session
         .editor
-        .execute(Command::PlaceMidiClip {
+        .execute(Command::from(hex_project::MidiCommand::PlaceMidiClip {
             track: midi_track,
             start: BeatTime::ZERO,
             length: BeatTime::from_quarters(4).unwrap(),
-        })
+        }))
         .unwrap()
     else {
         panic!("arr midi")
     };
     session
         .editor
-        .execute(Command::AddMidiNote {
+        .execute(Command::from(hex_project::MidiCommand::AddMidiNote {
             clip: arr_midi,
             start: BeatTime::from_quarters(3).unwrap(),
             duration: BeatTime::ONE,
             pitch: 60,
             channel: 0,
             velocity: 100,
-        })
+        }))
         .unwrap();
 
     // Import resident audio into Track 2 Arrangement at frames 0..16000 (~0.1)
@@ -134,35 +136,37 @@ fn setup_two_track_session() -> (
 
     let Created::Scene(scene_1) = session
         .editor
-        .execute(Command::AddScene {
+        .execute(Command::from(hex_project::ClipCommand::AddScene {
             name: "main".into(),
-        })
+        }))
         .unwrap()
     else {
         panic!("scene 1")
     };
     let Created::SessionClip(sess_midi) = session
         .editor
-        .execute(Command::CreateSessionMidiClip {
-            track: midi_track,
-            scene: scene_1,
-            name: "riff".into(),
-            source_length: BeatTime::ONE,
-        })
+        .execute(Command::from(
+            hex_project::ClipCommand::CreateSessionMidiClip {
+                track: midi_track,
+                scene: scene_1,
+                name: "riff".into(),
+                source_length: BeatTime::ONE,
+            },
+        ))
         .unwrap()
     else {
         panic!("sess midi")
     };
     session
         .editor
-        .execute(Command::AddMidiNote {
+        .execute(Command::from(hex_project::MidiCommand::AddMidiNote {
             clip: sess_midi,
             start: BeatTime::ZERO,
             duration: BeatTime::from_raw(1 << 31),
             pitch: 72,
             channel: 0,
             velocity: 110,
-        })
+        }))
         .unwrap();
 
     let sess_prepared = dir.prepared_wav("sess.wav", 4_000, 13_107);
@@ -479,10 +483,10 @@ fn stale_project_overflow_cancel_and_discontinuity_refuse_without_mutating() {
     // Mutate the canonical project after capture -> history_revision changed -> commit refuses!
     session
         .editor
-        .execute(Command::RenameTrack {
+        .execute(Command::from(hex_project::TrackCommand::RenameTrack {
             track: midi_track,
             name: "renamed".into(),
-        })
+        }))
         .unwrap();
     let after_rename = session.project().clone();
     assert!(

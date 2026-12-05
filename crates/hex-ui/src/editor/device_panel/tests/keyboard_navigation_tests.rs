@@ -51,7 +51,9 @@ fn device_d_duplicates_single_and_group_in_place_selects_copies_and_undoes(
     );
     apply(
         &service,
-        Request::Edit(Command::ToggleDeviceBypass { device: first }),
+        Request::Edit(Command::from(
+            hex_project::DeviceCommand::ToggleDeviceBypass { device: first },
+        )),
     );
     let state = apply(
         &service,
@@ -168,10 +170,10 @@ fn device_d_refuses_stale_cards_and_instruments_and_leaves_nested_text_alone(
         .id;
     let newer = apply(
         &service,
-        Request::Edit(Command::RenameTrack {
+        Request::Edit(Command::from(hex_project::TrackCommand::RenameTrack {
             track,
             name: "newer revision".into(),
-        }),
+        })),
     )
     .state;
     let (handle, editor) = actor_editor_window(cx, service, state, track);
@@ -228,21 +230,23 @@ fn device_d_copies_a_nested_unit_after_its_children_and_preserves_newer_selectio
     let authored = state.project.device(root).unwrap().state().clone();
     let child_event = apply(
         &service,
-        Request::Edit(Command::InsertNestedDevice {
-            parent: root,
-            state: authored.clone(),
-        }),
+        Request::Edit(Command::from(
+            hex_project::DeviceCommand::InsertNestedDevice {
+                parent: root,
+                state: authored.clone(),
+            },
+        )),
     );
     let Some(Created::Device(child)) = child_event.created else {
         panic!("child")
     };
     let next_event = apply(
         &service,
-        Request::Edit(Command::InsertDevice {
+        Request::Edit(Command::from(hex_project::DeviceCommand::InsertDevice {
             track,
             before: None,
             state: authored,
-        }),
+        })),
     );
     let Some(Created::Device(next)) = next_event.created else {
         panic!("next")

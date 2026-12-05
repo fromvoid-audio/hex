@@ -6,9 +6,11 @@ fn limiter_compact_panel_fits_track_and_return_and_keeps_edits_undoable(cx: &mut
     let service = Service::new(48_000, 8, 8_000_000).expect("service");
     let _ = receive_service_event(&service);
     service
-        .submit(Request::Edit(Command::AddTrack {
-            name: "limiter track".into(),
-        }))
+        .submit(Request::Edit(Command::from(
+            hex_project::TrackCommand::AddTrack {
+                name: "limiter track".into(),
+            },
+        )))
         .expect("track");
     let event = receive_service_event(&service);
     let Created::Track(track) = event.created.expect("track result") else {
@@ -30,20 +32,24 @@ fn limiter_compact_panel_fits_track_and_return_and_keeps_edits_undoable(cx: &mut
         .state()
         .clone();
     service
-        .submit(Request::Edit(Command::AddReturnTrack {
-            name: "limiter return".into(),
-        }))
+        .submit(Request::Edit(Command::from(
+            hex_project::TrackCommand::AddReturnTrack {
+                name: "limiter return".into(),
+            },
+        )))
         .expect("return track");
     let event = receive_service_event(&service);
     let Created::ReturnTrack(return_track) = event.created.expect("return result") else {
         panic!("return track")
     };
     service
-        .submit(Request::Edit(Command::InsertReturnDevice {
-            return_track,
-            before: None,
-            state: original.clone(),
-        }))
+        .submit(Request::Edit(Command::from(
+            hex_project::DeviceCommand::InsertReturnDevice {
+                return_track,
+                before: None,
+                state: original.clone(),
+            },
+        )))
         .expect("return limiter");
     let state = receive_service_event(&service).state;
     let return_device = state.project.return_tracks()[0].devices()[0].id();
@@ -329,11 +335,11 @@ fn limiter_ceiling_keeps_released_triangle_and_readout_during_delayed_ack(cx: &m
     )
     .unwrap();
     controller
-        .execute(Command::InsertDevice {
+        .execute(Command::from(hex_project::DeviceCommand::InsertDevice {
             track,
             before: None,
             state,
-        })
+        }))
         .unwrap();
     let device = controller.project().track(track).unwrap().devices()[0].id();
     // The fixture deliberately does not tick the service: terminal responses remain

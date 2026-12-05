@@ -60,16 +60,20 @@ fn held_locator_seek(case: HeldLocatorSeek) {
         "hex.reverb",
     ))
     .unwrap();
-    let prepared = h.run(Request::Edit(Command::InsertDevice {
-        track,
-        before: None,
-        state: reverb,
-    }));
+    let prepared = h.run(Request::Edit(Command::from(
+        hex_project::DeviceCommand::InsertDevice {
+            track,
+            before: None,
+            state: reverb,
+        },
+    )));
     applied = h.applied(applied).0;
     wait_for_recovery_project(&journal, &prepared.state.project);
     let mut gate = hex_session::service::hold_next_checkpoint(journal.clone()).unwrap();
     h.service
-        .submit(Request::Edit(Command::AddArrangementLocator { frame: 129 }))
+        .submit(Request::Edit(Command::from(
+            hex_project::SectionCommand::AddArrangementLocator { frame: 129 },
+        )))
         .unwrap();
     let deadline = Instant::now() + Duration::from_secs(2);
     loop {
@@ -235,20 +239,24 @@ fn streamed_pending_history_case(section: bool) {
     );
     let track = imported.state.project.tracks()[0].id();
     let before = if section {
-        let configured = h.run(Request::Edit(Command::SetLoopRegion {
-            start: 129,
-            end: 513,
-            enabled: true,
-        }));
+        let configured = h.run(Request::Edit(Command::from(
+            hex_project::TrackCommand::SetLoopRegion {
+                start: 129,
+                end: 513,
+                enabled: true,
+            },
+        )));
         applied = h.applied(applied).0;
         configured.state.project.snapshot()
     } else {
         imported.state.project.snapshot()
     };
-    let renamed = h.run(Request::Edit(Command::RenameTrack {
-        track,
-        name: "history target".into(),
-    }));
+    let renamed = h.run(Request::Edit(Command::from(
+        hex_project::TrackCommand::RenameTrack {
+            track,
+            name: "history target".into(),
+        },
+    )));
     applied = h.applied(applied).0;
     let after = renamed.state.project.snapshot();
     assert_ne!(before, after);
@@ -410,18 +418,18 @@ fn history_case() {
     edit(
         &mut h,
         &mut applied,
-        Command::InsertDevice {
+        Command::from(hex_project::DeviceCommand::InsertDevice {
             track,
             before: None,
             state: filter.clone(),
-        },
+        }),
     );
     let returned = edit(
         &mut h,
         &mut applied,
-        Command::AddReturnTrack {
+        Command::from(hex_project::TrackCommand::AddReturnTrack {
             name: "history tail".into(),
-        },
+        }),
     );
     let Some(Created::ReturnTrack(return_track)) = returned.created else {
         panic!("return")
@@ -429,20 +437,20 @@ fn history_case() {
     edit(
         &mut h,
         &mut applied,
-        Command::InsertReturnDevice {
+        Command::from(hex_project::DeviceCommand::InsertReturnDevice {
             return_track,
             before: None,
             state: filter,
-        },
+        }),
     );
     edit(
         &mut h,
         &mut applied,
-        Command::SetReturnSend {
+        Command::from(hex_project::TrackCommand::SetReturnSend {
             track,
             return_track,
             gain: 0.5,
-        },
+        }),
     );
     let state = hex_engine::default_native_device_state_for_class(
         hex_engine::NativeDeviceClass::Instrument,
@@ -459,12 +467,12 @@ fn history_case() {
     let instrument = edit(
         &mut h,
         &mut applied,
-        Command::InsertTrackWithDevice {
+        Command::from(hex_project::TrackCommand::InsertTrackWithDevice {
             name: "feedback".into(),
             before_track: None,
             slot: hex_project::TrackDeviceSlot::Instrument,
             state,
-        },
+        }),
     );
     let Some(Created::Track(midi)) = instrument.created else {
         panic!("instrument")
@@ -472,11 +480,11 @@ fn history_case() {
     let placed = edit(
         &mut h,
         &mut applied,
-        Command::PlaceMidiClip {
+        Command::from(hex_project::MidiCommand::PlaceMidiClip {
             track: midi,
             start: BeatTime::ZERO,
             length: BeatTime::ONE,
-        },
+        }),
     );
     let Some(Created::Clip(clip)) = placed.created else {
         panic!("clip")
@@ -484,14 +492,14 @@ fn history_case() {
     let authored = edit(
         &mut h,
         &mut applied,
-        Command::AddMidiNote {
+        Command::from(hex_project::MidiCommand::AddMidiNote {
             clip,
             start: BeatTime::ZERO,
             duration: BeatTime::ONE,
             pitch: 60,
             channel: 0,
             velocity: 100,
-        },
+        }),
     );
     let cancelled = AtomicBool::new(false);
     let resources = PreparedDeviceResources::prepare_on_control(
@@ -673,11 +681,13 @@ fn streamed_section_launch_tracks_audible_clock_with_main_latency() {
                         hex_session::AudioSourceBinding::VerifiedFile(_)
                     ))
             );
-            let configured = h.run(Request::Edit(Command::SetLoopRegion {
-                start: 16_000,
-                end: 16_384,
-                enabled: true,
-            }));
+            let configured = h.run(Request::Edit(Command::from(
+                hex_project::TrackCommand::SetLoopRegion {
+                    start: 16_000,
+                    end: 16_384,
+                    enabled: true,
+                },
+            )));
             assert!(configured.error.is_none(), "{:?}", configured.error);
             applied = h.applied(applied).0;
             let limiter = hex_engine::default_native_device_state_for_class(
@@ -691,10 +701,12 @@ fn streamed_section_launch_tracks_audible_clock_with_main_latency() {
                 ParameterValue::Choice(2),
             )
             .unwrap();
-            let edited = h.run(Request::Edit(Command::InsertMainDevice {
-                before: None,
-                state: limiter,
-            }));
+            let edited = h.run(Request::Edit(Command::from(
+                hex_project::DeviceCommand::InsertMainDevice {
+                    before: None,
+                    state: limiter,
+                },
+            )));
             assert!(edited.error.is_none(), "{:?}", edited.error);
             applied = h.applied(applied).0;
             h.audio

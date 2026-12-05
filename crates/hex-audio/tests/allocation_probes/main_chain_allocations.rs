@@ -23,14 +23,16 @@ fn zero(info: allocation_counter::AllocationInfo) {
 fn main_history_publication_render_and_shutdown_have_no_callback_allocations_or_drops() {
     let mut editor = Editor::new(Project::new(48_000).unwrap(), 16).unwrap();
     let Created::Imported { asset, .. } = editor
-        .execute(Command::ImportPreparedAudioTrack {
-            name: "source".into(),
-            path: "memory/main-callback.wav".into(),
-            source_sample_rate: 48_000,
-            source_frames: 4096,
-            playback_frames: 4096,
-            conversion_version: hex_project::IDENTITY_CONVERSION,
-        })
+        .execute(Command::from(
+            hex_project::ClipCommand::ImportPreparedAudioTrack {
+                name: "source".into(),
+                path: "memory/main-callback.wav".into(),
+                source_sample_rate: 48_000,
+                source_frames: 4096,
+                playback_frames: 4096,
+                conversion_version: hex_project::IDENTITY_CONVERSION,
+            },
+        ))
         .unwrap()
     else {
         panic!("import")
@@ -44,10 +46,12 @@ fn main_history_publication_render_and_shutdown_have_no_callback_allocations_or_
     )
     .unwrap();
     editor
-        .execute(Command::InsertMainDevice {
-            before: None,
-            state,
-        })
+        .execute(Command::from(
+            hex_project::DeviceCommand::InsertMainDevice {
+                before: None,
+                state,
+            },
+        ))
         .unwrap();
     let audio = Audio::new(
         48_000,
@@ -79,10 +83,12 @@ fn main_history_publication_render_and_shutdown_have_no_callback_allocations_or_
     // A real authored edit creates a new revision; the newly inserted unity device is
     // fresh, while the existing Main DC filter must continue its warm history.
     editor
-        .execute(Command::InsertMainDevice {
-            before: None,
-            state: utility,
-        })
+        .execute(Command::from(
+            hex_project::DeviceCommand::InsertMainDevice {
+                before: None,
+                state: utility,
+            },
+        ))
         .unwrap();
     let next = Arc::new(PreparedRevision::prepare(editor.project(), &media, table, None).unwrap());
     control
@@ -116,14 +122,16 @@ fn latency_delayed_metronome_mix_handoff_and_stop_allocate_and_drop_nothing() {
     use hex_lattice_contract::NativeDeviceMetadata;
     let mut editor = Editor::new(Project::new(48_000).unwrap(), 16).unwrap();
     let Created::Imported { asset, .. } = editor
-        .execute(Command::ImportPreparedAudioTrack {
-            name: "click".into(),
-            path: "memory/main-click.wav".into(),
-            source_sample_rate: 48_000,
-            source_frames: 256,
-            playback_frames: 256,
-            conversion_version: hex_project::IDENTITY_CONVERSION,
-        })
+        .execute(Command::from(
+            hex_project::ClipCommand::ImportPreparedAudioTrack {
+                name: "click".into(),
+                path: "memory/main-click.wav".into(),
+                source_sample_rate: 48_000,
+                source_frames: 256,
+                playback_frames: 256,
+                conversion_version: hex_project::IDENTITY_CONVERSION,
+            },
+        ))
         .unwrap()
     else {
         panic!("import")
@@ -137,10 +145,12 @@ fn latency_delayed_metronome_mix_handoff_and_stop_allocate_and_drop_nothing() {
         )
         .unwrap();
     editor
-        .execute(Command::InsertMainDevice {
-            before: None,
-            state,
-        })
+        .execute(Command::from(
+            hex_project::DeviceCommand::InsertMainDevice {
+                before: None,
+                state,
+            },
+        ))
         .unwrap();
     let media = BTreeMap::from([(asset, Audio::new(48_000, vec![[0.0; 2]; 256]).unwrap())]);
     let table = Arc::new(SineTable::new());
@@ -165,7 +175,11 @@ fn latency_delayed_metronome_mix_handoff_and_stop_allocate_and_drop_nothing() {
     assert!(output[..288].iter().all(|frame| *frame == [0.0; 2]));
     assert!(output[288][0] > 0.1, "delayed accented click");
     // A compatible revision copies the in-flight ring without allocating.
-    editor.execute(Command::MasterGain { gain: 0.5 }).unwrap();
+    editor
+        .execute(Command::from(hex_project::TrackCommand::MasterGain {
+            gain: 0.5,
+        }))
+        .unwrap();
     let next = Arc::new(PreparedRevision::prepare(editor.project(), &media, table, None).unwrap());
     control
         .publish(Playback::try_from_prepared_with_session(Arc::clone(&next)).unwrap())
@@ -204,14 +218,16 @@ fn shrinking_main_clock_and_detached_tail_publication_allocate_and_drop_nothing(
     use hex_lattice_contract::NativeDeviceMetadata;
     let mut editor = Editor::new(Project::new(48_000).unwrap(), 16).unwrap();
     let Created::Imported { asset, .. } = editor
-        .execute(Command::ImportPreparedAudioTrack {
-            name: "causal".into(),
-            path: "memory/main-clock.wav".into(),
-            source_sample_rate: 48_000,
-            source_frames: 256,
-            playback_frames: 256,
-            conversion_version: hex_project::IDENTITY_CONVERSION,
-        })
+        .execute(Command::from(
+            hex_project::ClipCommand::ImportPreparedAudioTrack {
+                name: "causal".into(),
+                path: "memory/main-clock.wav".into(),
+                source_sample_rate: 48_000,
+                source_frames: 256,
+                playback_frames: 256,
+                conversion_version: hex_project::IDENTITY_CONVERSION,
+            },
+        ))
         .unwrap()
     else {
         panic!("import")
@@ -221,10 +237,12 @@ fn shrinking_main_clock_and_detached_tail_publication_allocate_and_drop_nothing(
     let effects = NativeDeviceRegistry::new(&definitions).unwrap();
     let instruments = NativeInstrumentRegistry::new(&[]).unwrap();
     let Created::Device(device) = editor
-        .execute(Command::InsertMainDevice {
-            before: None,
-            state: definition.default_state().unwrap(),
-        })
+        .execute(Command::from(
+            hex_project::DeviceCommand::InsertMainDevice {
+                before: None,
+                state: definition.default_state().unwrap(),
+            },
+        ))
         .unwrap()
     else {
         panic!("main")
@@ -260,7 +278,11 @@ fn shrinking_main_clock_and_detached_tail_publication_allocate_and_drop_nothing(
         callback.begin_block();
         callback.render(&mut warm).unwrap();
     }));
-    editor.execute(Command::RemoveDevice(device)).unwrap();
+    editor
+        .execute(Command::from(hex_project::DeviceCommand::RemoveDevice(
+            device,
+        )))
+        .unwrap();
     let next = prepare(&editor);
     control
         .publish(Playback::try_from_prepared_with_session(Arc::clone(&next)).unwrap())

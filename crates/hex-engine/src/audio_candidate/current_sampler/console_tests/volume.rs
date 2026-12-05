@@ -47,33 +47,35 @@ fn current_sampler_clip_volume_is_audible_in_arrangement_and_console_with_closed
         let mut editor = Editor::new(project, 16).unwrap();
         let clip = if console {
             let Created::Scene(scene) = editor
-                .execute(Command::AddScene {
+                .execute(Command::from(hex_project::ClipCommand::AddScene {
                     name: "volume".into(),
-                })
+                }))
                 .unwrap()
             else {
                 panic!("scene")
             };
             let Created::SessionClip(clip) = editor
-                .execute(Command::CreateSessionMidiClip {
-                    track,
-                    scene,
-                    name: "volume".into(),
-                    source_length: BeatTime::ONE,
-                })
+                .execute(Command::from(
+                    hex_project::ClipCommand::CreateSessionMidiClip {
+                        track,
+                        scene,
+                        name: "volume".into(),
+                        source_length: BeatTime::ONE,
+                    },
+                ))
                 .unwrap()
             else {
                 panic!("clip")
             };
             editor
-                .execute(Command::AddMidiNote {
+                .execute(Command::from(hex_project::MidiCommand::AddMidiNote {
                     clip,
                     start: BeatTime::ZERO,
                     duration: BeatTime::ONE,
                     pitch: 60,
                     channel: 0,
                     velocity: 127,
-                })
+                }))
                 .unwrap();
             clip
         } else {
@@ -91,10 +93,12 @@ fn current_sampler_clip_volume_is_audible_in_arrangement_and_console_with_closed
         )
         .unwrap();
         editor
-            .execute(Command::ReplaceMidiClipVolume {
-                clip,
-                volume: curve,
-            })
+            .execute(Command::from(
+                hex_project::MidiCommand::ReplaceMidiClipVolume {
+                    clip,
+                    volume: curve,
+                },
+            ))
             .unwrap();
         let actual = render_volume_fixture(editor.project(), asset, route, &[12]);
         for (i, (actual, baseline)) in actual.iter().zip(&baseline).enumerate() {

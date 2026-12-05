@@ -8,31 +8,34 @@ fn long_pitch_uses_its_own_pages_without_changing_the_raw_clip() {
     const FRAMES: u64 = 20_000_000;
     let mut editor = Editor::new(CanonicalProject::new(48_000).unwrap(), 8).unwrap();
     let Created::Imported { clip, asset, .. } = editor
-        .execute(Command::ImportAudioTrack {
+        .execute(Command::from(hex_project::ClipCommand::ImportAudioTrack {
             name: "long".into(),
             path: "long.wav".into(),
             sample_rate: 48_000,
             frames: FRAMES,
-        })
+        }))
         .unwrap()
     else {
         panic!("audio fixture")
     };
     editor
-        .execute(Command::SetClipFades {
+        .execute(Command::from(hex_project::ClipCommand::SetClipFades {
             clip,
             fade_in: 0,
             fade_out: 0,
-        })
+        }))
         .unwrap();
-    let Created::Clip(pitched_clip) = editor.execute(Command::DuplicateClip(clip)).unwrap() else {
+    let Created::Clip(pitched_clip) = editor
+        .execute(Command::from(hex_project::ClipCommand::DuplicateClip(clip)))
+        .unwrap()
+    else {
         panic!("duplicate fixture")
     };
     editor
-        .execute(Command::SetAudioClipPitch {
+        .execute(Command::from(hex_project::ClipCommand::SetAudioClipPitch {
             clip: pitched_clip,
             cents: 700,
-        })
+        }))
         .unwrap();
     let raw = Arc::new(
         StreamedSourceMetadata::new(
@@ -118,12 +121,12 @@ fn raw_asset_compilation_refuses_derived_pitch_pages() {
     const FRAMES: u64 = 20_000_000;
     let mut editor = Editor::new(CanonicalProject::new(48_000).unwrap(), 4).unwrap();
     let Created::Imported { asset, clip, .. } = editor
-        .execute(Command::ImportAudioTrack {
+        .execute(Command::from(hex_project::ClipCommand::ImportAudioTrack {
             name: "plain".into(),
             path: "plain.wav".into(),
             sample_rate: 48_000,
             frames: FRAMES,
-        })
+        }))
         .unwrap()
     else {
         panic!("audio fixture")
@@ -156,16 +159,16 @@ fn raw_asset_compilation_refuses_derived_pitch_pages() {
         .audio_warp_settings_for_enable(clip)
         .unwrap();
     editor
-        .execute(Command::SetAudioClipWarp {
+        .execute(Command::from(hex_project::ClipCommand::SetAudioClipWarp {
             clip,
             settings: Some(settings),
-        })
+        }))
         .unwrap();
     editor
-        .execute(Command::SetAudioClipWarp {
+        .execute(Command::from(hex_project::ClipCommand::SetAudioClipWarp {
             clip,
             settings: None,
-        })
+        }))
         .unwrap();
     check_sources(editor.project());
 }

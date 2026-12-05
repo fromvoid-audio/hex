@@ -7,9 +7,11 @@ fn shifter_panel_fits_track_and_return_switches_modes_and_commits_one_undoable_e
     let service = Service::new(48_000, 8, 8_000_000).expect("service");
     let _ = receive_service_event(&service);
     service
-        .submit(Request::Edit(Command::AddTrack {
-            name: "shifter track".into(),
-        }))
+        .submit(Request::Edit(Command::from(
+            hex_project::TrackCommand::AddTrack {
+                name: "shifter track".into(),
+            },
+        )))
         .expect("track");
     let event = receive_service_event(&service);
     let Created::Track(track) = event.created.expect("track result") else {
@@ -32,20 +34,24 @@ fn shifter_panel_fits_track_and_return_switches_modes_and_commits_one_undoable_e
         .clone();
 
     service
-        .submit(Request::Edit(Command::AddReturnTrack {
-            name: "shifter return".into(),
-        }))
+        .submit(Request::Edit(Command::from(
+            hex_project::TrackCommand::AddReturnTrack {
+                name: "shifter return".into(),
+            },
+        )))
         .expect("return track");
     let event = receive_service_event(&service);
     let Created::ReturnTrack(return_track) = event.created.expect("return result") else {
         panic!("return track")
     };
     service
-        .submit(Request::Edit(Command::InsertReturnDevice {
-            return_track,
-            before: None,
-            state: original.clone(),
-        }))
+        .submit(Request::Edit(Command::from(
+            hex_project::DeviceCommand::InsertReturnDevice {
+                return_track,
+                before: None,
+                state: original.clone(),
+            },
+        )))
         .expect("return shifter");
     let state = receive_service_event(&service).state;
     let return_device = state.project.return_tracks()[0].devices()[0].id();
@@ -171,10 +177,12 @@ fn shifter_panel_fits_track_and_return_switches_modes_and_commits_one_undoable_e
     )
     .expect("patch mode to freq");
     editor.update(cx, |view, _| {
-        assert!(view.enqueue(Request::Edit(Command::ReplaceDeviceState {
-            device,
-            state: freq_state,
-        })));
+        assert!(view.enqueue(Request::Edit(Command::from(
+            hex_project::DeviceCommand::ReplaceDeviceState {
+                device,
+                state: freq_state,
+            }
+        ))));
     });
     pump_until(&editor, cx, |view| {
         view.worker_requests_pending == 0 && view.pending_requests.is_empty()

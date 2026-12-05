@@ -48,26 +48,32 @@ fn fixture(
     let service = Service::new(48_000, 32, 8_000_000).unwrap();
     next(&service);
     service
-        .submit(Request::Edit(Command::AddMidiTrack {
-            name: "keep contents".into(),
-        }))
+        .submit(Request::Edit(Command::from(
+            hex_project::MidiCommand::AddMidiTrack {
+                name: "keep contents".into(),
+            },
+        )))
         .unwrap();
     let event = next(&service);
     let track = event.state.project.tracks()[0].id();
     service
-        .submit(Request::Edit(Command::PlaceMidiClip {
-            track,
-            start: BeatTime::ZERO,
-            length: BeatTime::from_raw(16 << 32),
-        }))
+        .submit(Request::Edit(Command::from(
+            hex_project::MidiCommand::PlaceMidiClip {
+                track,
+                start: BeatTime::ZERO,
+                length: BeatTime::from_raw(16 << 32),
+            },
+        )))
         .unwrap();
     next(&service);
     service
-        .submit(Request::Edit(Command::SetLoopRegion {
-            start,
-            end,
-            enabled: false,
-        }))
+        .submit(Request::Edit(Command::from(
+            hex_project::TrackCommand::SetLoopRegion {
+                start,
+                end,
+                enabled: false,
+            },
+        )))
         .unwrap();
     let event = next(&service);
     let handle = *cx.add_window(|_, _| gpui::Empty);
@@ -516,10 +522,12 @@ fn marker_updates_after_actual_edge_resize_and_rounded_tempo_change(cx: &mut Tes
     assert_eq!(region(&editor, &visual).end(), 72_000);
     assert!(visual.debug_bounds("loop-binary-length-marker").is_none());
     editor.update(&mut visual, |v, _| {
-        assert!(v.enqueue(Request::Edit(Command::SetTempoPoint {
-            beat: BeatTime::ZERO,
-            tempo: Tempo::new(137_000_000).unwrap(),
-        })))
+        assert!(v.enqueue(Request::Edit(Command::from(
+            hex_project::TrackCommand::SetTempoPoint {
+                beat: BeatTime::ZERO,
+                tempo: Tempo::new(137_000_000).unwrap(),
+            }
+        ))))
     });
     pump(&editor, &mut visual);
     let (start_frame, end_frame) = editor.read_with(&visual, |v, _| {
@@ -531,11 +539,13 @@ fn marker_updates_after_actual_edge_resize_and_rounded_tempo_change(cx: &mut Tes
         )
     });
     editor.update(&mut visual, |v, _| {
-        assert!(v.enqueue(Request::Edit(Command::SetLoopRegion {
-            start: start_frame,
-            end: end_frame,
-            enabled: false,
-        })))
+        assert!(v.enqueue(Request::Edit(Command::from(
+            hex_project::TrackCommand::SetLoopRegion {
+                start: start_frame,
+                end: end_frame,
+                enabled: false,
+            }
+        ))))
     });
     pump(&editor, &mut visual);
     assert!(visual.debug_bounds("loop-binary-length-marker").is_some());

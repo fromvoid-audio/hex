@@ -212,9 +212,9 @@ pub(super) fn prepare_unit_command(
             DeviceInitialization::new_unit(command, unit, Vec::new())
         }
         .map_err(|error| error.to_string())?;
-        return Ok(PreparedCommand::plain(Command::InitializeDevice(Box::new(
-            init,
-        ))));
+        return Ok(PreparedCommand::plain(Command::from(
+            hex_project::DeviceCommand::InitializeDevice(Box::new(init)),
+        )));
     }
     let store_root =
         store_root.ok_or("complete presets with original audio require an app data folder")?;
@@ -269,7 +269,7 @@ pub(super) fn prepare_unit_command(
         originals.push((entry.asset, decoded));
     }
     Ok(PreparedCommand {
-        command: Command::InitializeDevice(Box::new(init)),
+        command: Command::from(hex_project::DeviceCommand::InitializeDevice(Box::new(init))),
         originals,
     })
 }
@@ -352,10 +352,10 @@ pub(super) fn load_command(
             validate_unit(owner.class, &unit)?;
             return prepare_unit_command(
                 session,
-                Command::ReplaceDeviceState {
+                Command::from(hex_project::DeviceCommand::ReplaceDeviceState {
                     device: owner.device,
                     state: unit.nodes()[0].state.clone(),
-                },
+                }),
                 unit,
                 false,
                 defaults_root,
@@ -386,11 +386,13 @@ pub(super) fn load_command(
         .map(|comparison| comparison.with_global_trims_from(&state))
         .transpose()
         .map_err(|error| format!("device preset refused · {error}"))?;
-    Ok(PreparedCommand::plain(Command::ReplaceDeviceComparison {
-        device: owner.device,
-        state,
-        comparison,
-    }))
+    Ok(PreparedCommand::plain(Command::from(
+        hex_project::DeviceCommand::ReplaceDeviceComparison {
+            device: owner.device,
+            state,
+            comparison,
+        },
+    )))
 }
 
 #[cfg(test)]

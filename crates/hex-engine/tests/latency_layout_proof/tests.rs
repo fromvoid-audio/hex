@@ -44,9 +44,9 @@ fn fixture() -> Project {
     let mut buses = Vec::new();
     for _ in 0..2 {
         let Created::Track(id) = e
-            .execute(Command::AddTrack {
+            .execute(Command::from(hex_project::TrackCommand::AddTrack {
                 name: "track".into(),
-            })
+            }))
             .unwrap()
         else {
             panic!("track")
@@ -55,9 +55,9 @@ fn fixture() -> Project {
     }
     for _ in 0..2 {
         let Created::ReturnTrack(id) = e
-            .execute(Command::AddReturnTrack {
+            .execute(Command::from(hex_project::TrackCommand::AddReturnTrack {
                 name: "return".into(),
-            })
+            }))
             .unwrap()
         else {
             panic!("return")
@@ -65,24 +65,24 @@ fn fixture() -> Project {
         buses.push(id);
     }
     for track in tracks {
-        e.execute(Command::SetReturnSend {
+        e.execute(Command::from(hex_project::TrackCommand::SetReturnSend {
             track,
             return_track: buses[0],
             gain: 0.5,
-        })
+        }))
         .unwrap();
-        e.execute(Command::SetReturnSend {
+        e.execute(Command::from(hex_project::TrackCommand::SetReturnSend {
             track,
             return_track: buses[1],
             gain: 0.25,
-        })
+        }))
         .unwrap();
     }
-    e.execute(Command::SetReturnFeed {
+    e.execute(Command::from(hex_project::RoutingCommand::SetReturnFeed {
         source: buses[0],
         destination: buses[1],
         gain: 0.75,
-    })
+    }))
     .unwrap();
     let mut s = e.project().snapshot();
     s.tracks[0].devices = vec![device(&mut s.next_id), device(&mut s.next_id)];
@@ -389,18 +389,18 @@ fn refused_preparation_preserves_canonical_history_redo_and_ids() {
     let id = p.tracks()[0].id();
     let mut editor = Editor::new(p, 8).unwrap();
     editor
-        .execute(Command::Gain {
+        .execute(Command::from(hex_project::TrackCommand::Gain {
             track: id,
             gain: 0.5,
-        })
+        }))
         .unwrap();
     assert!(editor.undo());
     let before = editor.project().clone();
     let result: Result<_, hex_project::Invalid> = editor.execute_prepared(
-        Command::Gain {
+        Command::from(hex_project::TrackCommand::Gain {
             track: id,
             gain: 0.75,
-        },
+        }),
         |candidate| {
             let g = Graph::from_project(candidate, &BTreeMap::new(), &[])
                 .map_err(hex_project::Invalid)?;
@@ -411,10 +411,10 @@ fn refused_preparation_preserves_canonical_history_redo_and_ids() {
     assert_eq!(editor.project(), &before);
     assert!(editor.can_redo());
     let result: Result<_, hex_project::Invalid> = editor.execute_prepared(
-        Command::Gain {
+        Command::from(hex_project::TrackCommand::Gain {
             track: id,
             gain: 0.75,
-        },
+        }),
         |candidate| {
             let (_, mut declared) = declared_graph(candidate);
             declared.insert(

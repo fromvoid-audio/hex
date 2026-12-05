@@ -101,13 +101,17 @@ pub(super) fn command(
             {
                 return Err("automation edit refused · target no longer available".into());
             }
-            Ok(Command::SetDeviceAutomationReadSelection {
-                device,
-                target,
-                selection,
-            })
+            Ok(Command::from(
+                hex_project::AutomationCommand::SetDeviceAutomationReadSelection {
+                    device,
+                    target,
+                    selection,
+                },
+            ))
         }
-        DeviceAutomationControlEdit::Reenable => Ok(Command::ReenableDeviceAutomation),
+        DeviceAutomationControlEdit::Reenable => Ok(Command::from(
+            hex_project::AutomationCommand::ReenableDeviceAutomation,
+        )),
     }
 }
 
@@ -139,24 +143,24 @@ mod tests {
             let mut session = Session::new(48_000, 16, 0).unwrap();
             let Created::Track(track) = session
                 .editor
-                .execute(Command::AddMidiTrack {
+                .execute(Command::from(hex_project::MidiCommand::AddMidiTrack {
                     name: "owner".into(),
-                })
+                }))
                 .unwrap()
             else {
                 panic!("track")
             };
             let insertion = if instrument {
-                Command::InsertInstrument {
+                Command::from(hex_project::DeviceCommand::InsertInstrument {
                     track,
                     state: state.clone(),
-                }
+                })
             } else {
-                Command::InsertDevice {
+                Command::from(hex_project::DeviceCommand::InsertDevice {
                     track,
                     before: None,
                     state: state.clone(),
-                }
+                })
             };
             let Created::Device(device) = session.editor.execute(insertion).unwrap() else {
                 panic!("device")
@@ -172,15 +176,17 @@ mod tests {
             assert!(!accepts_lane_target(&session, device, target, None));
             session
                 .editor
-                .execute(Command::ReplaceDeviceAutomationTarget {
-                    device,
-                    target,
-                    points: vec![AutomationPoint {
-                        beat: BeatTime::ZERO,
-                        value: AutomationValue::new(0.25).unwrap(),
-                        outgoing: AutomationInterpolation::Step,
-                    }],
-                })
+                .execute(Command::from(
+                    hex_project::AutomationCommand::ReplaceDeviceAutomationTarget {
+                        device,
+                        target,
+                        points: vec![AutomationPoint {
+                            beat: BeatTime::ZERO,
+                            value: AutomationValue::new(0.25).unwrap(),
+                            outgoing: AutomationInterpolation::Step,
+                        }],
+                    },
+                ))
                 .unwrap();
             let edit = DeviceAutomationControlEdit::ReadSelection {
                 device,

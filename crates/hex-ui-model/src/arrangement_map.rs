@@ -286,7 +286,9 @@ pub mod tests {
         let mut tracks = Vec::new();
         for name in ["audio", "midi"] {
             let Created::Track(id) = editor
-                .execute(Command::AddTrack { name: name.into() })
+                .execute(Command::from(hex_project::TrackCommand::AddTrack {
+                    name: name.into(),
+                }))
                 .unwrap()
             else {
                 panic!("track");
@@ -294,34 +296,36 @@ pub mod tests {
             tracks.push(id);
         }
         editor
-            .execute(Command::SetTempoPoint {
+            .execute(Command::from(hex_project::TrackCommand::SetTempoPoint {
                 beat: BeatTime::ZERO,
                 tempo: Tempo::new(120_000_000).unwrap(),
-            })
+            }))
             .unwrap();
         editor
-            .execute(Command::SetTempoPoint {
+            .execute(Command::from(hex_project::TrackCommand::SetTempoPoint {
                 beat: BeatTime::from_quarters(2).unwrap(),
                 tempo: Tempo::new(60_000_000).unwrap(),
-            })
+            }))
             .unwrap();
         editor
-            .execute(Command::ImportPreparedAudioClip {
-                track: tracks[0],
-                start: 48_000,
-                path: "/tmp/main-map.wav".into(),
-                source_sample_rate: 48_000,
-                source_frames: 48_000,
-                playback_frames: 48_000,
-                conversion_version: IDENTITY_CONVERSION,
-            })
+            .execute(Command::from(
+                hex_project::ClipCommand::ImportPreparedAudioClip {
+                    track: tracks[0],
+                    start: 48_000,
+                    path: "/tmp/main-map.wav".into(),
+                    source_sample_rate: 48_000,
+                    source_frames: 48_000,
+                    playback_frames: 48_000,
+                    conversion_version: IDENTITY_CONVERSION,
+                },
+            ))
             .unwrap();
         editor
-            .execute(Command::PlaceMidiClip {
+            .execute(Command::from(hex_project::MidiCommand::PlaceMidiClip {
                 track: tracks[1],
                 start: BeatTime::ONE,
                 length: BeatTime::from_quarters(3).unwrap(),
-            })
+            }))
             .unwrap();
         editor.project().clone()
     }
@@ -353,10 +357,10 @@ pub mod tests {
         let audio = project.tracks()[0].clips()[0].id();
         let mut editor = Editor::new(project, 8).unwrap();
         editor
-            .execute(Command::SetClipActive {
+            .execute(Command::from(hex_project::ClipCommand::SetClipActive {
                 clip: audio,
                 active: false,
-            })
+            }))
             .unwrap();
         let muted = editor.project();
         let all = project_rows(muted, &[], None);
@@ -469,17 +473,19 @@ pub mod tests {
         let clip = model.project().tracks()[0].clips()[0].id();
         let cache = RefCell::new(None);
         let original = cached(&cache, 1, 1, model.project(), &[], None);
-        model.execute(Command::RemoveClip(clip)).unwrap();
+        model
+            .execute(Command::from(hex_project::ClipCommand::RemoveClip(clip)))
+            .unwrap();
         let removed = cached(&cache, 1, 2, model.project(), &[], None);
         assert!(removed.rows[0].is_empty());
         assert!(model.undo());
         let restored = cached(&cache, 1, 3, model.project(), &[], None);
         assert_eq!(restored.rows, original.rows);
         model
-            .execute(Command::SetTrackColor {
+            .execute(Command::from(hex_project::TrackCommand::SetTrackColor {
                 track,
                 color: hex_project::ElementColor::Violet,
-            })
+            }))
             .unwrap();
         let recolored = cached(&cache, 1, 4, model.project(), &[], None);
         assert_eq!(recolored.rows, restored.rows);
@@ -491,19 +497,19 @@ pub mod tests {
         let mut model = Editor::new(Project::new(48_000).unwrap(), 64).unwrap();
         for index in 0..64 {
             let Created::Track(track) = model
-                .execute(Command::AddTrack {
+                .execute(Command::from(hex_project::TrackCommand::AddTrack {
                     name: index.to_string(),
-                })
+                }))
                 .unwrap()
             else {
                 panic!("track")
             };
             model
-                .execute(Command::PlaceMidiClip {
+                .execute(Command::from(hex_project::MidiCommand::PlaceMidiClip {
                     track,
                     start: BeatTime::ZERO,
                     length: BeatTime::ONE,
-                })
+                }))
                 .unwrap();
         }
         let rows = project_rows(model.project(), &[], None);
@@ -520,7 +526,9 @@ pub mod tests {
         let mut tracks = Vec::new();
         for name in ["empty", "a-only", "spanning", "b-only", "muted-a"] {
             let Created::Track(id) = model
-                .execute(Command::AddTrack { name: name.into() })
+                .execute(Command::from(hex_project::TrackCommand::AddTrack {
+                    name: name.into(),
+                }))
                 .unwrap()
             else {
                 panic!("track")
@@ -529,60 +537,64 @@ pub mod tests {
         }
         // Group track owns no clips of its own and must not add an empty row.
         model
-            .execute(Command::GroupTracks {
+            .execute(Command::from(hex_project::TrackCommand::GroupTracks {
                 tracks: hex_project::TrackSelectionIds::new(&[tracks[1], tracks[2]]).unwrap(),
                 name: "group".into(),
-            })
+            }))
             .unwrap();
         // Adjacent clips inside section A [0, 48_000) stay distinct; touching at
         // 48_000 does not leak into section B [48_000, 96_000).
         for (start, duration) in [(0, 24_000), (24_000, 24_000)] {
             model
-                .execute(Command::ImportPreparedAudioClip {
-                    track: tracks[1],
-                    start,
-                    path: "/tmp/section-a.wav".into(),
-                    source_sample_rate: 48_000,
-                    source_frames: duration,
-                    playback_frames: duration,
-                    conversion_version: IDENTITY_CONVERSION,
-                })
+                .execute(Command::from(
+                    hex_project::ClipCommand::ImportPreparedAudioClip {
+                        track: tracks[1],
+                        start,
+                        path: "/tmp/section-a.wav".into(),
+                        source_sample_rate: 48_000,
+                        source_frames: duration,
+                        playback_frames: duration,
+                        conversion_version: IDENTITY_CONVERSION,
+                    },
+                ))
                 .unwrap();
         }
         // Spans both sections [24_000, 72_000) at default 120 BPM (beats 1..3).
         model
-            .execute(Command::PlaceMidiClip {
+            .execute(Command::from(hex_project::MidiCommand::PlaceMidiClip {
                 track: tracks[2],
                 start: BeatTime::ONE,
                 length: BeatTime::from_quarters(2).unwrap(),
-            })
+            }))
             .unwrap();
         // Starts right at section B [48_000, 96_000) — must not enter section A.
         model
-            .execute(Command::PlaceMidiClip {
+            .execute(Command::from(hex_project::MidiCommand::PlaceMidiClip {
                 track: tracks[3],
                 start: BeatTime::from_quarters(2).unwrap(),
                 length: BeatTime::from_quarters(2).unwrap(),
-            })
+            }))
             .unwrap();
         // Muted clip inside section A must still render in section A's preview.
         model
-            .execute(Command::ImportPreparedAudioClip {
-                track: tracks[4],
-                start: 12_000,
-                path: "/tmp/muted-a.wav".into(),
-                source_sample_rate: 48_000,
-                source_frames: 24_000,
-                playback_frames: 24_000,
-                conversion_version: IDENTITY_CONVERSION,
-            })
+            .execute(Command::from(
+                hex_project::ClipCommand::ImportPreparedAudioClip {
+                    track: tracks[4],
+                    start: 12_000,
+                    path: "/tmp/muted-a.wav".into(),
+                    source_sample_rate: 48_000,
+                    source_frames: 24_000,
+                    playback_frames: 24_000,
+                    conversion_version: IDENTITY_CONVERSION,
+                },
+            ))
             .unwrap();
         let muted = model.project().track(tracks[4]).unwrap().clips()[0].id();
         model
-            .execute(Command::SetClipActive {
+            .execute(Command::from(hex_project::ClipCommand::SetClipActive {
                 clip: muted,
                 active: false,
-            })
+            }))
             .unwrap();
 
         let project = model.project();
@@ -633,9 +645,9 @@ pub mod tests {
         let mut model = Editor::new(Project::new(48_000).unwrap(), 128).unwrap();
         for index in 0..64 {
             let Created::Track(track) = model
-                .execute(Command::AddTrack {
+                .execute(Command::from(hex_project::TrackCommand::AddTrack {
                     name: index.to_string(),
-                })
+                }))
                 .unwrap()
             else {
                 panic!("track")
@@ -643,19 +655,19 @@ pub mod tests {
             // First 48 tracks play in section A [0, 24_000); last 2 tracks play in section B [24_000, 48_000).
             if index < 48 {
                 model
-                    .execute(Command::PlaceMidiClip {
+                    .execute(Command::from(hex_project::MidiCommand::PlaceMidiClip {
                         track,
                         start: BeatTime::ZERO,
                         length: BeatTime::ONE,
-                    })
+                    }))
                     .unwrap();
             } else if index >= 62 {
                 model
-                    .execute(Command::PlaceMidiClip {
+                    .execute(Command::from(hex_project::MidiCommand::PlaceMidiClip {
                         track,
                         start: BeatTime::ONE,
                         length: BeatTime::ONE,
-                    })
+                    }))
                     .unwrap();
             }
         }
@@ -679,7 +691,9 @@ pub mod tests {
         let mut preview_model = Editor::new((*canonical).clone(), 4).unwrap();
         let clip = preview_model.project().tracks()[62].midi_clips()[0].id();
         preview_model
-            .execute(Command::RemoveMidiClip(clip))
+            .execute(Command::from(hex_project::MidiCommand::RemoveMidiClip(
+                clip,
+            )))
             .unwrap();
         let preview = Arc::new(preview_model.project().clone());
         let preview_rows = cached_section_rows(&cache, 1, 1, &preview, 24_000, 48_000);

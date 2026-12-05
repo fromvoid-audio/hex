@@ -58,10 +58,12 @@ fn check_native_removal(end: RemovalEnd) {
         )
         .unwrap();
     let Created::Device(device) = editor
-        .execute(Command::InsertMainDevice {
-            before: None,
-            state,
-        })
+        .execute(Command::from(
+            hex_project::DeviceCommand::InsertMainDevice {
+                before: None,
+                state,
+            },
+        ))
         .unwrap()
     else {
         panic!("utility");
@@ -72,7 +74,11 @@ fn check_native_removal(end: RemovalEnd) {
     };
     let mut first =
         stream_fixture::owner_with_effects(editor.project(), metadata.clone(), Some(context));
-    editor.execute(Command::RemoveDevice(device)).unwrap();
+    editor
+        .execute(Command::from(hex_project::DeviceCommand::RemoveDevice(
+            device,
+        )))
+        .unwrap();
     let quote = AudioCandidateEffects::with_host_definitions(&[], |effects| {
         Ok(effects.quote(editor.project(), 1).unwrap())
     })

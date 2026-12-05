@@ -168,37 +168,39 @@ fn project(source_start: u64, source_end: u64) -> Project {
 fn project_with_arrangement_midi(source_start: u64, source_end: u64) -> Project {
     let mut editor = Editor::new(project(source_start, source_end), 8).unwrap();
     let track = match editor
-        .execute(Command::InsertTrackWithDevice {
-            name: "keys".into(),
-            before_track: None,
-            slot: hex_project::TrackDeviceSlot::Instrument,
-            state: hex_project::default_instrument_state().expect("fixture instrument state"),
-        })
+        .execute(Command::from(
+            hex_project::TrackCommand::InsertTrackWithDevice {
+                name: "keys".into(),
+                before_track: None,
+                slot: hex_project::TrackDeviceSlot::Instrument,
+                state: hex_project::default_instrument_state().expect("fixture instrument state"),
+            },
+        ))
         .unwrap()
     {
         Created::Track(track) => track,
         _ => panic!("expected instrument track"),
     };
     let clip = match editor
-        .execute(Command::PlaceMidiClip {
+        .execute(Command::from(hex_project::MidiCommand::PlaceMidiClip {
             track,
             start: BeatTime::ZERO,
             length: BeatTime::from_quarters(4).unwrap(),
-        })
+        }))
         .unwrap()
     {
         Created::Clip(clip) => clip,
         _ => panic!("expected Arrangement MIDI clip"),
     };
     editor
-        .execute(Command::AddMidiNote {
+        .execute(Command::from(hex_project::MidiCommand::AddMidiNote {
             clip,
             start: BeatTime::ZERO,
             duration: BeatTime::from_quarters(1).unwrap(),
             pitch: 60,
             channel: 0,
             velocity: 100,
-        })
+        }))
         .unwrap();
     Project::from_snapshot(editor.project().snapshot()).unwrap()
 }
@@ -435,14 +437,16 @@ fn streamed_arrangement_audio_mixes_with_builtin_fm4_midi() {
         .expect("instrument slot")
         .id();
     editor
-        .execute(Command::ReplaceDeviceState {
-            device: instrument,
-            state: hex_engine::default_native_device_state_for_class(
-                hex_engine::NativeDeviceClass::Instrument,
-                hex_lattice_contract::DeviceTypeId::from_static("hex.instrument.fm4"),
-            )
-            .unwrap(),
-        })
+        .execute(Command::from(
+            hex_project::DeviceCommand::ReplaceDeviceState {
+                device: instrument,
+                state: hex_engine::default_native_device_state_for_class(
+                    hex_engine::NativeDeviceClass::Instrument,
+                    hex_lattice_contract::DeviceTypeId::from_static("hex.instrument.fm4"),
+                )
+                .unwrap(),
+            },
+        ))
         .unwrap();
     let stream_track = editor
         .project()
@@ -452,7 +456,7 @@ fn streamed_arrangement_audio_mixes_with_builtin_fm4_midi() {
         .expect("streamed audio source track")
         .id();
     editor
-        .execute(Command::PlaceClip {
+        .execute(Command::from(hex_project::ClipCommand::PlaceClip {
             track: stream_track,
             asset: stream_asset,
             start: 0,
@@ -460,7 +464,7 @@ fn streamed_arrangement_audio_mixes_with_builtin_fm4_midi() {
             source_offset: 0,
             source_length: 512,
             looping: false,
-        })
+        }))
         .unwrap();
     let project = editor.project().clone();
     let generation = 85;
@@ -531,11 +535,11 @@ fn streamed_session_audio_uses_registered_native_device_matrix() {
         )
         .unwrap();
     editor
-        .execute(Command::InsertDevice {
+        .execute(Command::from(hex_project::DeviceCommand::InsertDevice {
             track,
             before: None,
             state,
-        })
+        }))
         .unwrap();
     let project = editor.project().clone();
     let revision = prepared(&project, 73, [5; 32]);
@@ -1241,10 +1245,10 @@ fn session_gain_resident_streamed_and_replacement_keep_one_shot_anchor() {
             .unwrap();
         let mut editor = Editor::new(project, 8).unwrap();
         editor
-            .execute(Command::SetAudioClipGain {
+            .execute(Command::from(hex_project::ClipCommand::SetAudioClipGain {
                 clip,
                 millidb: -6_000,
-            })
+            }))
             .unwrap();
         let gain = hex_project::ClipGain::new(-6_000).unwrap().linear();
         let mut next = Playback::try_from_prepared_with_session(prepare(editor.project())).unwrap();
@@ -1420,7 +1424,7 @@ fn inactive_audio_retains_inventory_but_never_reads_pages_or_requests_demand() {
         .id();
     // The same muted streamed source is authored in Arrangement and Session.
     let Created::Clip(arrangement) = editor
-        .execute(Command::PlaceClip {
+        .execute(Command::from(hex_project::ClipCommand::PlaceClip {
             track: editor.project().tracks()[0].id(),
             asset: source_asset,
             start: 0,
@@ -1428,22 +1432,22 @@ fn inactive_audio_retains_inventory_but_never_reads_pages_or_requests_demand() {
             source_offset: 0,
             source_length: 8192,
             looping: false,
-        })
+        }))
         .unwrap()
     else {
         panic!("clip")
     };
     editor
-        .execute(Command::SetClipActive {
+        .execute(Command::from(hex_project::ClipCommand::SetClipActive {
             clip,
             active: false,
-        })
+        }))
         .unwrap();
     editor
-        .execute(Command::SetClipActive {
+        .execute(Command::from(hex_project::ClipCommand::SetClipActive {
             clip: arrangement,
             active: false,
-        })
+        }))
         .unwrap();
     let revision = prepared(editor.project(), 71, [0x91; 32]);
     assert_eq!(revision.session().audio_clips().len(), 1);
@@ -1556,64 +1560,70 @@ fn arrangement_crossfade_demands_both_pages_and_matches_resident_audio() {
         clip: left,
         asset,
     } = editor
-        .execute(Command::ImportAudioTrack {
+        .execute(Command::from(hex_project::ClipCommand::ImportAudioTrack {
             name: "crossfade".into(),
             path: "streamed-crossfade.wav".into(),
             sample_rate: RATE,
             frames: 8_192,
-        })
+        }))
         .unwrap()
     else {
         panic!("fixture import")
     };
     editor
-        .execute(Command::SetClipLooping {
+        .execute(Command::from(hex_project::ClipCommand::SetClipLooping {
             clip: left,
             looping: true,
-        })
+        }))
         .unwrap();
     editor
-        .execute(Command::SetClipSourcePhase {
-            clip: left,
-            phase: 2_000,
-        })
+        .execute(Command::from(
+            hex_project::ClipCommand::SetClipSourcePhase {
+                clip: left,
+                phase: 2_000,
+            },
+        ))
         .unwrap();
     editor
-        .execute(Command::TrimClipEdge {
+        .execute(Command::from(hex_project::ClipCommand::TrimClipEdge {
             clip: left,
             edge: hex_project::TrimEdge::Right,
             frame: 4_096,
-        })
+        }))
         .unwrap();
     let Created::Clip(right) = editor
-        .execute(Command::CopyClipTo {
+        .execute(Command::from(hex_project::ClipCommand::CopyClipTo {
             clip: left,
             track,
             start: 4_096,
-        })
+        }))
         .unwrap()
     else {
         panic!("fixture copy")
     };
     editor
-        .execute(Command::SetClipSourcePhase {
-            clip: right,
-            phase: 997,
-        })
+        .execute(Command::from(
+            hex_project::ClipCommand::SetClipSourcePhase {
+                clip: right,
+                phase: 997,
+            },
+        ))
         .unwrap();
     for clip in [left, right] {
         editor
-            .execute(Command::SetClipFades {
+            .execute(Command::from(hex_project::ClipCommand::SetClipFades {
                 clip,
                 fade_in: 0,
                 fade_out: 0,
-            })
+            }))
             .unwrap();
     }
     editor
-        .execute(Command::CreateArrangementFades {
-            range: hex_project::TimeRange::new(vec![track], 3_596, 4_596).unwrap(),
-        })
+        .execute(Command::from(
+            hex_project::ClipCommand::CreateArrangementFades {
+                range: hex_project::TimeRange::new(vec![track], 3_596, 4_596).unwrap(),
+            },
+        ))
         .unwrap();
     let project = editor.project();
     let generation = 891;

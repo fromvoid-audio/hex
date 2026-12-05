@@ -284,33 +284,33 @@ mod tests {
     fn fixture() -> (Editor, ClipId) {
         let mut editor = Editor::new(Project::new(48_000).unwrap(), 16).unwrap();
         let Created::Track(track) = editor
-            .execute(Command::AddMidiTrack {
+            .execute(Command::from(hex_project::MidiCommand::AddMidiTrack {
                 name: "velocity".into(),
-            })
+            }))
             .unwrap()
         else {
             panic!("track")
         };
         let Created::Clip(clip) = editor
-            .execute(Command::PlaceMidiClip {
+            .execute(Command::from(hex_project::MidiCommand::PlaceMidiClip {
                 track,
                 start: BeatTime::ZERO,
                 length: BeatTime::from_quarters(4).unwrap(),
-            })
+            }))
             .unwrap()
         else {
             panic!("clip")
         };
         for (pitch, start, velocity) in [(0, 1, 64), (127, 1, 64), (60, 3, 37)] {
             editor
-                .execute(Command::AddMidiNote {
+                .execute(Command::from(hex_project::MidiCommand::AddMidiNote {
                     clip,
                     start: BeatTime::from_quarters(start).unwrap(),
                     duration: BeatTime::from_raw(BeatTime::ONE.raw() / 4),
                     pitch,
                     channel: 2,
                     velocity,
-                })
+                }))
                 .unwrap();
         }
         (editor, clip)
@@ -441,10 +441,10 @@ mod tests {
             assert_eq!(gesture.preview(original.id), Some(update.velocity));
         }
         editor
-            .execute(Command::UpdateMidiNotes {
+            .execute(Command::from(hex_project::MidiCommand::UpdateMidiNotes {
                 clip,
                 notes: updates,
-            })
+            }))
             .unwrap();
         let after = editor.project().snapshot();
         assert_ne!(before, after);

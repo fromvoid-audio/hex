@@ -3,7 +3,7 @@
 //! next ordinary terminal to its source revision/clip and selection epoch;
 //! only the worker's returned canonical identities may replace the baseline.
 use super::EditorView;
-use hex_project::{ClipId, Command, Created, MidiSourceIdentity, NoteId, Project};
+use hex_project::{ClipId, Command, Created, MidiCommand, MidiSourceIdentity, NoteId, Project};
 use hex_session::{
     service::{Event, Request},
     tuning_gesture::{TuningGestureKey, TuningGesturePhase},
@@ -56,21 +56,26 @@ impl EditorView {
         if self.edit_pending() {
             return None;
         }
-        let clip = match request {
-            Request::Edit(Command::DuplicateMidiSourceRange { clip, .. }) => *clip,
-            Request::Edit(Command::AddMidiNote { clip, .. }) => *clip,
-            Request::Edit(Command::AddMidiNotes { clip, notes }) if !notes.is_empty() => *clip,
-            Request::Edit(
-                Command::EditMidiNotes { clip, insert, .. }
-                | Command::EditMidiNotesWithSourceExtent { clip, insert, .. },
-            ) if !insert.is_empty() => *clip,
+        let Request::Edit(Command::Midi(cmd)) = request else {
+            return None;
+        };
+        let clip = match cmd.as_ref() {
+            MidiCommand::DuplicateMidiSourceRange { clip, .. }
+            | MidiCommand::AddMidiNote { clip, .. } => *clip,
+            MidiCommand::AddMidiNotes { clip, notes } if !notes.is_empty() => *clip,
+            MidiCommand::EditMidiNotes { clip, insert, .. }
+            | MidiCommand::EditMidiNotesWithSourceExtent { clip, insert, .. }
+                if !insert.is_empty() =>
+            {
+                *clip
+            }
             _ => return None,
         };
         if self.detail_midi_clip_data() != Some(clip) {
             return None;
         }
-        let target = match request {
-            Request::Edit(Command::DuplicateMidiSourceRange { clip, start, end }) => {
+        let target = match cmd.as_ref() {
+            MidiCommand::DuplicateMidiSourceRange { clip, start, end } => {
                 let epoch = self.midi_time_copy_epoch(*clip, start.raw(), end.raw())?;
                 end.raw().checked_add(end.raw().checked_sub(start.raw())?)?;
                 Target::TimeRange {
@@ -120,12 +125,18 @@ impl EditorView {
         if pending.remaining.is_some() {
             return false;
         }
+        let (Target::TimeRange { start, end, .. }, Request::Edit(Command::Midi(cmd))) =
+            (pending.target, request)
+        else {
+            return false;
+        };
         matches!(
-            (pending.target, request),
-            (
-                Target::TimeRange { start, end, .. },
-                Request::Edit(Command::DuplicateMidiSourceRange { clip, start: a, end: b })
-            ) if pending.clip == *clip && start == a.raw() && end == b.raw()
+            cmd.as_ref(),
+            MidiCommand::DuplicateMidiSourceRange {
+                clip,
+                start: a,
+                end: b,
+            } if pending.clip == *clip && start == a.raw() && end == b.raw()
         )
     }
     pub(super) fn time_copy_submitted(&mut self) {

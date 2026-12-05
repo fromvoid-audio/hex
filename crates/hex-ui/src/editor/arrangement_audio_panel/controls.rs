@@ -117,8 +117,8 @@ impl Controls {
         self.pending.is_some()
     }
     pub(crate) fn pending_warp_settings(&self, clip: ClipId) -> Option<&hex_project::WarpSettings> {
-        match &self.pending.as_ref()?.command {
-            Command::SetAudioClipWarp {
+        match self.pending.as_ref()?.command.as_clip()? {
+            hex_project::ClipCommand::SetAudioClipWarp {
                 clip: target,
                 settings: Some(settings),
             } if *target == clip => Some(settings),
@@ -210,28 +210,32 @@ impl Controls {
     }
 }
 fn same_command(a: &Command, b: &Command) -> bool {
+    let (Some(a), Some(b)) = (a.as_clip(), b.as_clip()) else {
+        return false;
+    };
+    use hex_project::ClipCommand;
     match (a, b) {
         (
-            Command::MoveClip {
+            ClipCommand::MoveClip {
                 clip: a,
                 track: at,
                 start: as_,
             },
-            Command::MoveClip {
+            ClipCommand::MoveClip {
                 clip: b,
                 track: bt,
                 start: bs,
             },
         ) => (a, at, as_) == (b, bt, bs),
         (
-            Command::TrimClip {
+            ClipCommand::TrimClip {
                 clip: a,
                 start: as_,
                 duration: ad,
                 source_offset: ao,
                 source_length: al,
             },
-            Command::TrimClip {
+            ClipCommand::TrimClip {
                 clip: b,
                 start: bs,
                 duration: bd,
@@ -240,60 +244,61 @@ fn same_command(a: &Command, b: &Command) -> bool {
             },
         ) => (a, as_, ad, ao, al) == (b, bs, bd, bo, bl),
         (
-            Command::ResizeAudioClipView {
+            ClipCommand::ResizeAudioClipView {
                 clip: a,
                 operation: ao,
             },
-            Command::ResizeAudioClipView {
+            ClipCommand::ResizeAudioClipView {
                 clip: b,
                 operation: bo,
             },
         ) => (a, ao) == (b, bo),
         (
-            Command::SetClipSourcePhase { clip: a, phase: ap },
-            Command::SetClipSourcePhase { clip: b, phase: bp },
+            ClipCommand::SetClipSourcePhase { clip: a, phase: ap },
+            ClipCommand::SetClipSourcePhase { clip: b, phase: bp },
         ) => (a, ap) == (b, bp),
         (
-            Command::SetAudioClipPitch { clip: a, cents: av },
-            Command::SetAudioClipPitch { clip: b, cents: bv },
+            ClipCommand::SetAudioClipPitch { clip: a, cents: av },
+            ClipCommand::SetAudioClipPitch { clip: b, cents: bv },
         ) => (a, av) == (b, bv),
         (
-            Command::SetAudioClipGain {
+            ClipCommand::SetAudioClipGain {
                 clip: a,
                 millidb: av,
             },
-            Command::SetAudioClipGain {
+            ClipCommand::SetAudioClipGain {
                 clip: b,
                 millidb: bv,
             },
         ) => (a, av) == (b, bv),
         (
-            Command::SetClipLooping {
+            ClipCommand::SetClipLooping {
                 clip: a,
                 looping: av,
             },
-            Command::SetClipLooping {
+            ClipCommand::SetClipLooping {
                 clip: b,
                 looping: bv,
             },
         ) => (a, av) == (b, bv),
         (
-            Command::SetAudioClipWarp {
+            ClipCommand::SetAudioClipWarp {
                 clip: a,
                 settings: av,
             },
-            Command::SetAudioClipWarp {
+            ClipCommand::SetAudioClipWarp {
                 clip: b,
                 settings: bv,
             },
         ) => (a, av) == (b, bv),
         (
-            Command::SetAudioClipSampleBpm { clip: a, tempo: av },
-            Command::SetAudioClipSampleBpm { clip: b, tempo: bv },
+            ClipCommand::SetAudioClipSampleBpm { clip: a, tempo: av },
+            ClipCommand::SetAudioClipSampleBpm { clip: b, tempo: bv },
         ) => (a, av) == (b, bv),
-        (Command::EditClips { clips: a, edit: av }, Command::EditClips { clips: b, edit: bv }) => {
-            (a, av) == (b, bv)
-        }
+        (
+            ClipCommand::EditClips { clips: a, edit: av },
+            ClipCommand::EditClips { clips: b, edit: bv },
+        ) => (a, av) == (b, bv),
         _ => false,
     }
 }
@@ -383,17 +388,17 @@ fn absolute_command(window: ClipWindow, field: Field, v: f64, multiple: bool) ->
         let millidb = millidb as i32;
         return (millidb != window.gain.millidb()).then(|| {
             if multiple {
-                Command::EditClips {
+                Command::from(hex_project::ClipCommand::EditClips {
                     clips: vec![window.clip],
                     edit: hex_project::ClipEdit::GainBy {
                         millidb: millidb - window.gain.millidb(),
                     },
-                }
+                })
             } else {
-                Command::SetAudioClipGain {
+                Command::from(hex_project::ClipCommand::SetAudioClipGain {
                     clip: window.clip,
                     millidb,
-                }
+                })
             }
         });
     }
@@ -958,20 +963,26 @@ mod tests {
         }
         assert_eq!(frame_value(MAX_EXACT_FRAME as f64), Some(MAX_EXACT_FRAME));
         assert!(matches!(
-            absolute_command(window, Field::Position, 124.0, false),
-            Some(Command::MoveClip { start: 124, .. })
+            absolute_command(window, Field::Position, 124.0, false)
+                .as_ref()
+                .and_then(Command::as_clip),
+            Some(hex_project::ClipCommand::MoveClip { start: 124, .. })
         ));
         assert!(matches!(
-            absolute_command(window, Field::Gain, -6.1, false),
-            Some(Command::SetAudioClipGain { millidb: -6100, .. })
+            absolute_command(window, Field::Gain, -6.1, false)
+                .as_ref()
+                .and_then(Command::as_clip),
+            Some(hex_project::ClipCommand::SetAudioClipGain { millidb: -6100, .. })
         ));
         for (gain_db, delta) in [(-0.1, -100), (1.0, 1_000)] {
             assert!(matches!(
-                absolute_command(window, Field::Gain, gain_db, true),
-                Some(Command::EditClips {
+                absolute_command(window, Field::Gain, gain_db, true)
+                    .as_ref()
+                    .and_then(Command::as_clip),
+                Some(hex_project::ClipCommand::EditClips {
                     clips,
                     edit: hex_project::ClipEdit::GainBy { millidb },
-                }) if clips == vec![window.clip] && millidb == delta
+                }) if clips.as_slice() == [window.clip] && *millidb == delta
             ));
         }
         assert!(absolute_command(window, Field::Gain, 24.001, false).is_none());
@@ -1132,10 +1143,10 @@ mod ui_tests {
                     let mut project_editor =
                         hex_project::Editor::new((*old.project).clone(), 4).unwrap();
                     project_editor
-                        .execute(Command::SetClipLooping {
+                        .execute(Command::from(hex_project::ClipCommand::SetClipLooping {
                             clip,
                             looping: true,
-                        })
+                        }))
                         .unwrap();
                     v.state = Some(Arc::new(hex_session::service::ViewState {
                         canonical_audio_source: old.canonical_audio_source.clone(),
@@ -1271,11 +1282,16 @@ mod ui_tests {
                 );
                 let cmd = v.test_probes.last_enqueued_edit.clone().unwrap();
                 if looping {
-                    assert!(
-                        matches!(cmd, Command::SetClipSourcePhase { clip: c, .. } if c == clip)
-                    );
+                    assert!(matches!(
+                        cmd.as_clip(),
+                        Some(hex_project::ClipCommand::SetClipSourcePhase { clip: c, .. })
+                            if *c == clip
+                    ));
                 } else {
-                    assert!(matches!(cmd, Command::TrimClip { clip: c, .. } if c == clip));
+                    assert!(matches!(
+                        cmd.as_clip(),
+                        Some(hex_project::ClipCommand::TrimClip { clip: c, .. }) if *c == clip
+                    ));
                 }
                 (
                     cmd,

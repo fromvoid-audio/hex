@@ -383,9 +383,11 @@ mod tests {
     fn prepared_tempo_anchor_matches_only_bound_revisions() {
         let project_a = hex_project::Project::new(48_000).unwrap();
         let mut edit = hex_project::Editor::new(project_a.clone(), 4).unwrap();
-        edit.execute(hex_project::Command::SetProjectTempo {
-            tempo: hex_project::Tempo::new(140_000_000).unwrap(),
-        })
+        edit.execute(hex_project::Command::from(
+            hex_project::TrackCommand::SetProjectTempo {
+                tempo: hex_project::Tempo::new(140_000_000).unwrap(),
+            },
+        ))
         .unwrap();
         let project_b = edit.project().clone();
         let media = std::collections::BTreeMap::new();

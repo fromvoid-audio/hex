@@ -2,12 +2,14 @@ use hex_project::{BeatTime, Command, Created, Editor, ElementColor, Project};
 
 fn section(editor: &mut Editor, color: ElementColor, start: u64) -> hex_project::SectionId {
     let Created::ArrangementSection(id) = editor
-        .execute(Command::AddArrangementSection {
-            name: "part".into(),
-            color,
-            start: BeatTime::from_quarters(start).unwrap(),
-            end: BeatTime::from_quarters(start + 1).unwrap(),
-        })
+        .execute(Command::from(
+            hex_project::SectionCommand::AddArrangementSection {
+                name: "part".into(),
+                color,
+                start: BeatTime::from_quarters(start).unwrap(),
+                end: BeatTime::from_quarters(start + 1).unwrap(),
+            },
+        ))
         .unwrap()
     else {
         panic!("section identity")
@@ -21,12 +23,14 @@ fn duplicates_keep_palette_colors_in_preview_history_and_both_entry_points() {
     let source = section(&mut editor, ElementColor::Cyan, 0);
     let target = section(&mut editor, ElementColor::Red, 2);
     for command in [
-        Command::DuplicateArrangementSection(source),
-        Command::DuplicateArrangementSectionAt {
+        Command::from(hex_project::SectionCommand::DuplicateArrangementSection(
+            source,
+        )),
+        Command::from(hex_project::SectionCommand::DuplicateArrangementSectionAt {
             section: source,
             target,
             after: true,
-        },
+        }),
     ] {
         let before = editor.project().clone();
         let preview = before.preview_arrangement_section_edit(&command).unwrap();
@@ -70,13 +74,15 @@ fn exhausted_palette_allows_repeated_creation_and_both_duplicate_entry_points() 
     section(&mut editor, ElementColor::Cyan, 24);
     for round in 0..12 {
         let command = if round % 2 == 0 {
-            Command::DuplicateArrangementSection(ids[0])
+            Command::from(hex_project::SectionCommand::DuplicateArrangementSection(
+                ids[0],
+            ))
         } else {
-            Command::DuplicateArrangementSectionAt {
+            Command::from(hex_project::SectionCommand::DuplicateArrangementSectionAt {
                 section: ids[0],
                 target: ids[1],
                 after: round % 3 == 0,
-            }
+            })
         };
         let before = editor.project().snapshot();
         let preview = editor

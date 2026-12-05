@@ -38,19 +38,20 @@ fn main() -> Result<(), Box<dyn Error>> {
     let tracks: Vec<_> = project.tracks().iter().map(|track| track.id()).collect();
     let stops = [tracks[0], tracks[4]];
     let mut editor = Editor::new(project, 4)?;
-    let Created::Track(group) = editor.execute(Command::GroupTracks {
-        tracks: TrackSelectionIds::new(&tracks[..4])?,
-        name: "ringing group".into(),
-    })?
+    let Created::Track(group) =
+        editor.execute(Command::from(hex_project::TrackCommand::GroupTracks {
+            tracks: TrackSelectionIds::new(&tracks[..4])?,
+            name: "ringing group".into(),
+        }))?
     else {
         return Err("missing group".into());
     };
     for (track, effect) in [(tracks[0], "hex.saturator"), (group, "hex.limiter")] {
-        editor.execute(Command::InsertDevice {
+        editor.execute(Command::from(hex_project::DeviceCommand::InsertDevice {
             track,
             before: None,
             state: default_native_device_state(DeviceTypeId::from_static(effect))?,
-        })?;
+        }))?;
     }
     let revision = Arc::new(PreparedRevision::prepare(
         editor.project(),

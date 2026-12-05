@@ -28,13 +28,15 @@ pub(in crate::service) fn fixture() -> (
     let mut session = Session::new(48_000, 8, 4096).unwrap();
     session
         .editor
-        .execute(Command::InsertMainDevice {
-            before: None,
-            state: hex_engine::default_native_device_state(
-                hex_lattice_contract::DeviceTypeId::from_static("hex.utility"),
-            )
-            .unwrap(),
-        })
+        .execute(Command::from(
+            hex_project::DeviceCommand::InsertMainDevice {
+                before: None,
+                state: hex_engine::default_native_device_state(
+                    hex_lattice_contract::DeviceTypeId::from_static("hex.utility"),
+                )
+                .unwrap(),
+            },
+        ))
         .unwrap();
     let state = hex_plugin_state::encode(hex_plugin_state::State {
         identity: hex_plugin_state::Identity {
@@ -50,10 +52,12 @@ pub(in crate::service) fn fixture() -> (
     .unwrap();
     let Created::Device(device) = session
         .editor
-        .execute(Command::InsertMainDevice {
-            before: None,
-            state,
-        })
+        .execute(Command::from(
+            hex_project::DeviceCommand::InsertMainDevice {
+                before: None,
+                state,
+            },
+        ))
         .unwrap()
     else {
         panic!("device")
@@ -510,7 +514,7 @@ fn foreign_take_uses_one_worker_and_prepares_one_class_bound_history_edit() {
         panic!("target")
     };
     assert!(
-        matches!(command.as_ref(),Command::SpliceDeviceAutomationTouch {device,vst3_class:Some(class),..} if *device==target.device && *class==target.class)
+        matches!((command.as_ref()).as_automation(), Some(hex_project::AutomationCommand::SpliceDeviceAutomationTouch {device,vst3_class:Some(class),..}) if *device==target.device && *class==target.class)
     );
     let before = session.project().clone();
     session.editor.execute(*command).unwrap();
@@ -670,8 +674,7 @@ fn group_delivery_seals_through_the_same_lane_and_never_offers_half_an_edit() {
             };
             assert_eq!(path, committed_path);
             assert!(
-                matches!(command.as_ref(), Command::SpliceVst3AutomationTouchGroup {lanes, ..}
-                if lanes.iter().map(|(id, _)| *id).eq([0, 11]))
+                matches!((command.as_ref()).as_automation(), Some(hex_project::AutomationCommand::SpliceVst3AutomationTouchGroup {lanes, ..}) if lanes.iter().map(|(id, _)| *id).eq([0, 11]))
             );
             session.editor.execute(*command).unwrap();
             assert_ne!(session.project(), &original_state);
@@ -754,10 +757,12 @@ fn deferred_poll_queues_multiple_native_touches_and_commits_in_order() {
         hex_engine::default_native_device_state(DeviceTypeId::from_static("hex.utility")).unwrap();
     let hex_project::Created::Device(device) = session
         .editor
-        .execute(Command::InsertMainDevice {
-            before: None,
-            state,
-        })
+        .execute(Command::from(
+            hex_project::DeviceCommand::InsertMainDevice {
+                before: None,
+                state,
+            },
+        ))
         .unwrap()
     else {
         panic!("utility device");

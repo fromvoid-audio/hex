@@ -202,51 +202,55 @@ mod tests {
     fn fixture() -> Project {
         let mut e = Editor::new(Project::new(48_000).unwrap(), 32).unwrap();
         let Created::Imported { track, clip, .. } = e
-            .execute(Command::ImportAudioTrack {
+            .execute(Command::from(hex_project::ClipCommand::ImportAudioTrack {
                 name: "Original Name".into(),
                 path: "Media/Original.WAV".into(),
                 sample_rate: 48_000,
                 frames: 1_000,
-            })
+            }))
             .unwrap()
         else {
             panic!("audio")
         };
         let Created::Scene(scene) = e
-            .execute(Command::AddScene {
+            .execute(Command::from(hex_project::ClipCommand::AddScene {
                 name: "scene".into(),
-            })
+            }))
             .unwrap()
         else {
             panic!("scene")
         };
-        e.execute(Command::CopyArrangementAudioClipToSession {
-            source: clip,
-            scene,
-        })
+        e.execute(Command::from(
+            hex_project::ClipCommand::CopyArrangementAudioClipToSession {
+                source: clip,
+                scene,
+            },
+        ))
         .unwrap();
         let Created::Track(midi_track) = e
-            .execute(Command::AddTrack {
+            .execute(Command::from(hex_project::TrackCommand::AddTrack {
                 name: "midi".into(),
-            })
+            }))
             .unwrap()
         else {
             panic!("track")
         };
         let Created::Clip(midi) = e
-            .execute(Command::PlaceMidiClip {
+            .execute(Command::from(hex_project::MidiCommand::PlaceMidiClip {
                 track: midi_track,
                 start: b(1),
                 length: b(8),
-            })
+            }))
             .unwrap()
         else {
             panic!("midi")
         };
-        e.execute(Command::CopyArrangementMidiToSession {
-            source: midi,
-            scene,
-        })
+        e.execute(Command::from(
+            hex_project::ClipCommand::CopyArrangementMidiToSession {
+                source: midi,
+                scene,
+            },
+        ))
         .unwrap();
         assert_eq!(e.project().track(track).unwrap().clips().len(), 1);
         let mut snapshot = e.project().snapshot();

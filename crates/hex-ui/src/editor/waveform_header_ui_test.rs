@@ -44,19 +44,23 @@ fn fixture(
     let track = e.state.project.tracks()[0].id();
     let clip = e.state.project.tracks()[0].clips()[0].id();
     service
-        .submit(Request::Edit(Command::MoveClip {
-            clip,
-            track,
-            start: 96_000,
-        }))
+        .submit(Request::Edit(Command::from(
+            hex_project::ClipCommand::MoveClip {
+                clip,
+                track,
+                start: 96_000,
+            },
+        )))
         .unwrap();
     let mut e = next(&service);
     if looping {
         service
-            .submit(Request::Edit(Command::SetClipLooping {
-                clip,
-                looping: true,
-            }))
+            .submit(Request::Edit(Command::from(
+                hex_project::ClipCommand::SetClipLooping {
+                    clip,
+                    looping: true,
+                },
+            )))
             .unwrap();
         e = next(&service);
     }
@@ -237,19 +241,19 @@ fn looped_header_paints_canonical_visible_cycle_edges_at_two_zooms(cx: &mut Test
     let header = Box::leak(format!("clip-name-{}", clip.value()).into_boxed_str());
     assert!(gradient_quads(&mut visual, header).is_empty());
     for command in [
-        Command::SetClipLooping {
+        Command::from(hex_project::ClipCommand::SetClipLooping {
             clip,
             looping: true,
-        },
-        Command::SetClipSourcePhase {
+        }),
+        Command::from(hex_project::ClipCommand::SetClipSourcePhase {
             clip,
             phase: 24_000,
-        },
-        Command::TrimClipEdge {
+        }),
+        Command::from(hex_project::ClipCommand::TrimClipEdge {
             clip,
             edge: hex_project::TrimEdge::Right,
             frame: 312_000,
-        },
+        }),
     ] {
         editor.update(&mut visual, |v, _| {
             assert!(v.enqueue(Request::Edit(command)))
@@ -508,12 +512,12 @@ fn waveform_scale_is_applied_to_canonical_and_preview_paints(cx: &mut TestAppCon
     let waveform = Arc::new(CachedWaveform::from_peaks(100, vec![[peak, peak]; 100]).unwrap());
     let mut editor = Editor::new(Project::new(48_000).unwrap(), 8).unwrap();
     let Created::Imported { clip, .. } = editor
-        .execute(Command::ImportAudioTrack {
+        .execute(Command::from(hex_project::ClipCommand::ImportAudioTrack {
             name: "scale".into(),
             path: "scale.wav".into(),
             sample_rate: 48_000,
             frames: 100,
-        })
+        }))
         .unwrap()
     else {
         panic!("imported clip")
@@ -649,10 +653,12 @@ fn clip_waveform_palette_uses_a_contrasting_hue(cx: &mut TestAppContext) {
                 .waveform_geometry_cache
                 .borrow_mut()
                 .clear_paint_samples();
-            assert!(view.enqueue(Request::Edit(Command::SetTrackColor {
-                track,
-                color: identity
-            })));
+            assert!(view.enqueue(Request::Edit(Command::from(
+                hex_project::TrackCommand::SetTrackColor {
+                    track,
+                    color: identity
+                }
+            ))));
         });
         pump(&editor, &mut visual);
         let body_bounds = visual.debug_bounds("clip-waveform-body");

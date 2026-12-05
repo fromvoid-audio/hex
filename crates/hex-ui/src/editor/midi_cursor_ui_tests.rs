@@ -66,14 +66,16 @@ fn empty_roll_arrows_move_the_snapped_cursor_without_editing(cx: &mut TestAppCon
 fn cursor_navigation_keeps_note_nudging_and_resets_on_a_new_clip(cx: &mut TestAppContext) {
     let (mut visual, editor, _environment, clip) = fixture(cx);
     editor.update(&mut visual, |v, _| {
-        assert!(v.enqueue(Request::Edit(Command::AddMidiNote {
-            clip,
-            start: BeatTime::ONE,
-            duration: BeatTime::ONE,
-            pitch: 60,
-            channel: 0,
-            velocity: 100,
-        })));
+        assert!(v.enqueue(Request::Edit(Command::from(
+            hex_project::MidiCommand::AddMidiNote {
+                clip,
+                start: BeatTime::ONE,
+                duration: BeatTime::ONE,
+                pitch: 60,
+                channel: 0,
+                velocity: 100,
+            }
+        ))));
     });
     pump(&editor, &mut visual);
     let (cursor, note, step) = editor.read_with(&visual, |v, _| {
@@ -129,11 +131,13 @@ fn cursor_navigation_keeps_note_nudging_and_resets_on_a_new_clip(cx: &mut TestAp
         );
     });
     editor.update(&mut visual, |v, _| {
-        assert!(v.enqueue(Request::Edit(Command::PlaceMidiClip {
-            track: v.selected_track.unwrap(),
-            start: BeatTime::from_quarters(8).unwrap(),
-            length: BeatTime::from_quarters(4).unwrap(),
-        })));
+        assert!(v.enqueue(Request::Edit(Command::from(
+            hex_project::MidiCommand::PlaceMidiClip {
+                track: v.selected_track.unwrap(),
+                start: BeatTime::from_quarters(8).unwrap(),
+                length: BeatTime::from_quarters(4).unwrap(),
+            }
+        ))));
     });
     pump(&editor, &mut visual);
     editor.update(&mut visual, |v, cx| {

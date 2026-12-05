@@ -111,11 +111,11 @@ fn move_command(before: &Project, after: &Project, running_hosted_effect: bool) 
     if device != moved || source_id != destination_source_id || device.bypassed() {
         return None;
     }
-    let command = Command::MoveTrackDevices {
+    let command = Command::from(hex_project::DeviceCommand::MoveTrackDevices {
         source,
         destination,
         selected: DeviceSelectionIds::new(&[device.id()]).ok()?,
-    };
+    });
     if source_id.is_none()
         && !matches!(
             device.state().type_id().as_str(),
@@ -178,12 +178,12 @@ mod tests {
         let mut editor = Editor::new(Project::new(48_000).unwrap(), 8).unwrap();
         let mut import = |name: &str| {
             let Created::Imported { track, .. } = editor
-                .execute(Command::ImportAudioTrack {
+                .execute(Command::from(hex_project::ClipCommand::ImportAudioTrack {
                     name: name.into(),
                     path: format!("memory/{name}.wav").into(),
                     sample_rate: 48_000,
                     frames: 4096,
-                })
+                }))
                 .unwrap()
             else {
                 panic!("expected a direct audio row");
@@ -193,19 +193,21 @@ mod tests {
         let donor = import("donor");
         let receiver = import("receiver");
         let Created::Device(device) = editor
-            .execute(Command::InsertDevice {
+            .execute(Command::from(hex_project::DeviceCommand::InsertDevice {
                 track: donor,
                 before: None,
                 state: hosted_state(),
-            })
+            }))
             .unwrap()
         else {
             panic!("expected one hosted effect");
         };
-        let command = || Command::MoveTrackDevices {
-            source: donor,
-            destination: receiver,
-            selected: DeviceSelectionIds::new(&[device]).unwrap(),
+        let command = || {
+            Command::from(hex_project::DeviceCommand::MoveTrackDevices {
+                source: donor,
+                destination: receiver,
+                selected: DeviceSelectionIds::new(&[device]).unwrap(),
+            })
         };
         let original = editor.project().clone();
         editor.execute(command()).unwrap();
@@ -243,9 +245,9 @@ mod tests {
             .execute_many_prepared::<(), Invalid>(
                 vec![
                     command(),
-                    Command::SetTrackGains {
+                    Command::from(hex_project::TrackCommand::SetTrackGains {
                         gains: vec![(donor, 0.5)],
-                    },
+                    }),
                 ],
                 |_, _| Ok(()),
             )
@@ -254,9 +256,9 @@ mod tests {
 
         let mut extra_row = Editor::new(original.clone(), 8).unwrap();
         extra_row
-            .execute(Command::AddTrack {
+            .execute(Command::from(hex_project::TrackCommand::AddTrack {
                 name: "third".into(),
-            })
+            }))
             .unwrap();
         let before_move = extra_row.project().clone();
         extra_row.execute(command()).unwrap();
@@ -269,12 +271,12 @@ mod tests {
 
         let mut populated_row = Editor::new(original, 8).unwrap();
         populated_row
-            .execute(Command::ImportAudioTrack {
+            .execute(Command::from(hex_project::ClipCommand::ImportAudioTrack {
                 name: "third".into(),
                 path: "memory/third.wav".into(),
                 sample_rate: 48_000,
                 frames: 4096,
-            })
+            }))
             .unwrap();
         populated_row.execute(command()).unwrap();
         assert!(stage(&mut populated_row, false, true).unwrap().is_none());
@@ -285,7 +287,9 @@ mod tests {
         let mut editor = Editor::new(Project::new(48_000).unwrap(), 8).unwrap();
         let mut add_track = |name: &str| {
             let Created::Track(track) = editor
-                .execute(Command::AddMidiTrack { name: name.into() })
+                .execute(Command::from(hex_project::MidiCommand::AddMidiTrack {
+                    name: name.into(),
+                }))
                 .unwrap()
             else {
                 panic!("expected a MIDI track");
@@ -296,18 +300,22 @@ mod tests {
         let receiver = add_track("receiver");
         let state = hosted_state();
         let Created::Device(device) = editor
-            .execute(Command::InsertInstrument {
-                track: donor,
-                state,
-            })
+            .execute(Command::from(
+                hex_project::DeviceCommand::InsertInstrument {
+                    track: donor,
+                    state,
+                },
+            ))
             .unwrap()
         else {
             panic!("expected a hosted instrument");
         };
-        let command = || Command::MoveTrackDevices {
-            source: donor,
-            destination: receiver,
-            selected: DeviceSelectionIds::new(&[device]).unwrap(),
+        let command = || {
+            Command::from(hex_project::DeviceCommand::MoveTrackDevices {
+                source: donor,
+                destination: receiver,
+                selected: DeviceSelectionIds::new(&[device]).unwrap(),
+            })
         };
         let before = editor.project().clone();
         editor.execute(command()).unwrap();
@@ -345,9 +353,9 @@ mod tests {
             .execute_many_prepared::<(), Invalid>(
                 vec![
                     command(),
-                    Command::SetTrackGains {
+                    Command::from(hex_project::TrackCommand::SetTrackGains {
                         gains: vec![(donor, 0.5)],
-                    },
+                    }),
                 ],
                 |_, _| Ok(()),
             )

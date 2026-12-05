@@ -511,11 +511,13 @@ impl WorkerLoop {
             ) {
                 Err("automation edit refused · target no longer available".into())
             } else {
-                Ok(Command::ReplaceDeviceAutomationTarget {
-                    device: *device,
-                    target: *target,
-                    points: points.clone(),
-                })
+                Ok(Command::from(
+                    hex_project::AutomationCommand::ReplaceDeviceAutomationTarget {
+                        device: *device,
+                        target: *target,
+                        points: points.clone(),
+                    },
+                ))
             }),
             Request::DeviceAutomationControl { edit, .. } => Some(match automation_source_error {
                 Some(reason) => Err(reason.into()),

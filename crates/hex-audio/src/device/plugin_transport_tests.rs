@@ -499,12 +499,12 @@ fn subsliced_512_frame_44100_callback_stamps_exact_output_clock_offsets_without_
 
     let mut editor = Editor::new(Project::new(RATE).unwrap(), 4).unwrap();
     let Created::Imported { asset, .. } = editor
-        .execute(Command::ImportAudioTrack {
+        .execute(Command::from(hex_project::ClipCommand::ImportAudioTrack {
             name: "bed".into(),
             path: "bed.wav".into(),
             sample_rate: RATE,
             frames: 4096,
-        })
+        }))
         .unwrap()
     else {
         panic!("imported");

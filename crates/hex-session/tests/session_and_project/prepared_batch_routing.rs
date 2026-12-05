@@ -9,12 +9,14 @@ use std::sync::Arc;
 
 fn track(editor: &mut Editor) -> TrackId {
     let Created::Track(id) = editor
-        .execute(Command::InsertTrackWithDevice {
-            name: "track".into(),
-            before_track: None,
-            slot: hex_project::TrackDeviceSlot::Instrument,
-            state: hex_project::default_instrument_state().expect("fixture instrument state"),
-        })
+        .execute(Command::from(
+            hex_project::TrackCommand::InsertTrackWithDevice {
+                name: "track".into(),
+                before_track: None,
+                slot: hex_project::TrackDeviceSlot::Instrument,
+                state: hex_project::default_instrument_state().expect("fixture instrument state"),
+            },
+        ))
         .unwrap()
     else {
         panic!("track")
@@ -37,65 +39,69 @@ fn invalid_public_batches_never_prepare_or_replace_continuing_valid_audio() {
         let source = track(&mut setup);
         let destination = track(&mut setup);
         let Created::Clip(clip) = setup
-            .execute(Command::PlaceMidiClip {
+            .execute(Command::from(hex_project::MidiCommand::PlaceMidiClip {
                 track: source,
                 start: BeatTime::ZERO,
                 length: BeatTime::ONE,
-            })
+            }))
             .unwrap()
         else {
             panic!("clip")
         };
         setup
-            .execute(Command::AddMidiNote {
+            .execute(Command::from(hex_project::MidiCommand::AddMidiNote {
                 clip,
                 start: BeatTime::ZERO,
                 duration: BeatTime::ONE,
                 pitch: 60,
                 channel: 0,
                 velocity: 100,
-            })
+            }))
             .unwrap();
         let invalid = if audio_cycle {
             let Created::ReturnTrack(r1) = setup
-                .execute(Command::AddReturnTrack { name: "r1".into() })
+                .execute(Command::from(hex_project::TrackCommand::AddReturnTrack {
+                    name: "r1".into(),
+                }))
                 .unwrap()
             else {
                 panic!("return")
             };
             let Created::ReturnTrack(r2) = setup
-                .execute(Command::AddReturnTrack { name: "r2".into() })
+                .execute(Command::from(hex_project::TrackCommand::AddReturnTrack {
+                    name: "r2".into(),
+                }))
                 .unwrap()
             else {
                 panic!("return")
             };
             setup
-                .execute(Command::SetReturnFeed {
+                .execute(Command::from(hex_project::RoutingCommand::SetReturnFeed {
                     source: r1,
                     destination: r2,
                     gain: 1.0,
-                })
+                }))
                 .unwrap();
             setup
-                .execute(Command::SetAudioFeed {
+                .execute(Command::from(hex_project::RoutingCommand::SetAudioFeed {
                     source: RoutingOwner::Return(r2),
                     destination: source,
                     gain: 1.0,
-                })
+                }))
                 .unwrap();
-            Command::SetReturnSend {
+            Command::from(hex_project::TrackCommand::SetReturnSend {
                 track: source,
                 return_track: r1,
                 gain: 1.0,
-            }
+            })
         } else {
             setup
-                .execute(Command::SetMidiSource {
+                .execute(Command::from(hex_project::RoutingCommand::SetMidiSource {
                     destination,
                     source: Some(source),
-                })
+                }))
                 .unwrap();
-            Command::RemoveInstrument { track: destination }
+            Command::from(hex_project::DeviceCommand::RemoveInstrument { track: destination })
         };
         let before = setup.project().clone();
         let mut editor = Editor::new(before.clone(), 4).unwrap();

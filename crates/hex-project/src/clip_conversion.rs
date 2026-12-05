@@ -26,11 +26,11 @@ pub(crate) fn midi_to_audio(
     if frames == 0 || frames != expected {
         return Err(Invalid("bounce length differs from midi clip"));
     }
-    let asset = match project.apply(crate::Command::AddAsset {
+    let asset = match project.apply(crate::Command::from(crate::ClipCommand::AddAsset {
         path,
         sample_rate: project.sample_rate(),
         frames,
-    })? {
+    }))? {
         Created::Asset(asset) => asset,
         _ => return Err(Invalid("bounce asset was not created")),
     };
@@ -135,17 +135,19 @@ mod tests {
         let mut editor = Editor::new(Project::new(48_000).unwrap(), 8).unwrap();
         assert!(editor.project().midi_bounce_range(ClipId(999)).is_err());
         let Created::Track(track) = editor
-            .execute(Command::AddTrack { name: "m".into() })
+            .execute(Command::from(crate::TrackCommand::AddTrack {
+                name: "m".into(),
+            }))
             .unwrap()
         else {
             panic!("track")
         };
         let Created::Clip(clip) = editor
-            .execute(Command::PlaceMidiClip {
+            .execute(Command::from(crate::MidiCommand::PlaceMidiClip {
                 track,
                 start: BeatTime::ZERO,
                 length: BeatTime::from_quarters(2).unwrap(),
-            })
+            }))
             .unwrap()
         else {
             panic!("clip")

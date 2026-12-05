@@ -5,18 +5,24 @@ fn reverse_frame_audio_uses_exact_finite_pcm_order_and_keeps_destination_fades()
     for outer in [false, true] {
         let (mut editor, clip, media) = fixture(false);
         editor
-            .execute(Command::SetClipFades {
+            .execute(Command::from(hex_project::ClipCommand::SetClipFades {
                 clip,
                 fade_in: 0,
                 fade_out: 0,
-            })
+            }))
             .unwrap();
         // A real existing crop and Repeat phase exercise outer sequence reversal.
         editor
-            .execute(Command::SetAudioClipPitch { clip, cents: 1 })
+            .execute(Command::from(hex_project::ClipCommand::SetAudioClipPitch {
+                clip,
+                cents: 1,
+            }))
             .unwrap();
         editor
-            .execute(Command::SetAudioClipPitch { clip, cents: 0 })
+            .execute(Command::from(hex_project::ClipCommand::SetAudioClipPitch {
+                clip,
+                cents: 0,
+            }))
             .unwrap();
         let mut snapshot = editor.project().snapshot();
         let c = &mut snapshot.tracks[0].audio_clips_mut().unwrap()[0];
@@ -37,7 +43,11 @@ fn reverse_frame_audio_uses_exact_finite_pcm_order_and_keeps_destination_fades()
         let before = prepare(&editor, &media, &context);
         let length = editor.project().clip(clip).unwrap().duration() as usize;
         let original = render(&before, 0, length, 127);
-        editor.execute(Command::ReverseClips(vec![clip])).unwrap();
+        editor
+            .execute(Command::from(hex_project::ClipCommand::ReverseClips(vec![
+                clip,
+            ])))
+            .unwrap();
         let after = prepare(&editor, &media, &context);
         let expected = original.into_iter().rev().collect::<Vec<_>>();
         for block in [1, 127, 257] {
@@ -55,11 +65,11 @@ fn reverse_frame_audio_uses_exact_finite_pcm_order_and_keeps_destination_fades()
         );
         // New fade settings remain ordinary destination-side controls.
         editor
-            .execute(Command::SetClipFades {
+            .execute(Command::from(hex_project::ClipCommand::SetClipFades {
                 clip,
                 fade_in: 300,
                 fade_out: 500,
-            })
+            }))
             .unwrap();
         let faded = prepare(&editor, &media, &context);
         let actual = render(&faded, 0, length, 127);
@@ -83,11 +93,11 @@ fn reverse_frame_audio_uses_exact_finite_pcm_order_and_keeps_destination_fades()
 fn reverse_musical_audio_reflects_beats_across_tempo_seams_and_keeps_live_warp() {
     let (mut editor, clip, media) = fixture(false);
     editor
-        .execute(Command::SetClipFades {
+        .execute(Command::from(hex_project::ClipCommand::SetClipFades {
             clip,
             fade_in: 0,
             fade_out: 0,
-        })
+        }))
         .unwrap();
     let settings = default_audio_warp(
         editor.project().clip(clip).unwrap(),
@@ -96,10 +106,10 @@ fn reverse_musical_audio_reflects_beats_across_tempo_seams_and_keeps_live_warp()
     )
     .unwrap();
     editor
-        .execute(Command::SetAudioClipWarp {
+        .execute(Command::from(hex_project::ClipCommand::SetAudioClipWarp {
             clip,
             settings: Some(settings),
-        })
+        }))
         .unwrap();
     let mut snapshot = editor.project().snapshot();
     snapshot.tempo_points = vec![
@@ -113,25 +123,31 @@ fn reverse_musical_audio_reflects_beats_across_tempo_seams_and_keeps_live_warp()
     let points = snapshot.tempo_points;
     for point in points {
         editor
-            .execute(Command::SetTempoPoint {
+            .execute(Command::from(hex_project::TrackCommand::SetTempoPoint {
                 beat: point.beat(),
                 tempo: point.tempo(),
-            })
+            }))
             .unwrap();
     }
     let duration = editor.project().clip(clip).unwrap().duration();
     editor
-        .execute(Command::SetClipFadeEnvelope {
-            clip,
-            fade: ClipFade::neutral(duration).unwrap(),
-        })
+        .execute(Command::from(
+            hex_project::ClipCommand::SetClipFadeEnvelope {
+                clip,
+                fade: ClipFade::neutral(duration).unwrap(),
+            },
+        ))
         .unwrap();
     let context = AudioTransformPreparation::default();
     let before = prepare(&editor, &media, &context);
     let c = editor.project().clip(clip).unwrap();
     let length = c.duration() as usize;
     let original = render(&before, c.start(), length, 127);
-    editor.execute(Command::ReverseClips(vec![clip])).unwrap();
+    editor
+        .execute(Command::from(hex_project::ClipCommand::ReverseClips(vec![
+            clip,
+        ])))
+        .unwrap();
     let after = prepare(&editor, &media, &context);
     let table = after.arrangement().audio_clip_views()[0]
         .event_source_occurrences
@@ -196,11 +212,11 @@ fn reverse_musical_audio_reflects_beats_across_tempo_seams_and_keeps_live_warp()
     assert_ne!(oracle, original.iter().rev().copied().collect::<Vec<_>>());
     let mut cropped = Editor::new(editor.project().clone(), 8).unwrap();
     cropped
-        .execute(Command::TrimClipEdge {
+        .execute(Command::from(hex_project::ClipCommand::TrimClipEdge {
             clip,
             edge: hex_project::TrimEdge::Left,
             frame: 1_000,
-        })
+        }))
         .unwrap();
     let cropped_view = prepare(&cropped, &media, &context);
     let cropped_map = cropped_view.arrangement().audio_clip_views()[0]
@@ -240,10 +256,12 @@ fn reverse_musical_audio_reflects_beats_across_tempo_seams_and_keeps_live_warp()
     );
     let mut faded = Editor::new(editor.project().clone(), 8).unwrap();
     faded
-        .execute(Command::SetClipFadeEnvelope {
-            clip,
-            fade: ClipFade::new(duration, 0, 741, 1_283).unwrap(),
-        })
+        .execute(Command::from(
+            hex_project::ClipCommand::SetClipFadeEnvelope {
+                clip,
+                fade: ClipFade::new(duration, 0, 741, 1_283).unwrap(),
+            },
+        ))
         .unwrap();
     let faded_view = prepare(&faded, &media, &context);
     assert!(Arc::ptr_eq(
@@ -273,13 +291,15 @@ fn reverse_musical_audio_reflects_beats_across_tempo_seams_and_keeps_live_warp()
         .warp
         .clone();
     editor
-        .execute(Command::SetAudioClipSourceGain {
-            clip,
-            points: vec![SourceGainPoint {
-                frame: 0,
-                gain_q16: 32_768,
-            }],
-        })
+        .execute(Command::from(
+            hex_project::ClipCommand::SetAudioClipSourceGain {
+                clip,
+                points: vec![SourceGainPoint {
+                    frame: 0,
+                    gain_q16: 32_768,
+                }],
+            },
+        ))
         .unwrap();
     let quieter = render(&prepare(&editor, &media, &context), 0, length, 127);
     for (actual, previous) in quieter.iter().zip(&oracle) {
@@ -302,41 +322,51 @@ fn reverse_musical_audio_reflects_beats_across_tempo_seams_and_keeps_live_warp()
 fn reverse_trim_split_move_and_retained_source_extension_preserve_content() {
     let (mut editor, clip, media) = fixture(false);
     editor
-        .execute(Command::SetClipFades {
+        .execute(Command::from(hex_project::ClipCommand::SetClipFades {
             clip,
             fade_in: 0,
             fade_out: 0,
-        })
+        }))
         .unwrap();
     editor
-        .execute(Command::SetAudioClipPitch { clip, cents: 1 })
+        .execute(Command::from(hex_project::ClipCommand::SetAudioClipPitch {
+            clip,
+            cents: 1,
+        }))
         .unwrap();
     editor
-        .execute(Command::SetAudioClipPitch { clip, cents: 0 })
+        .execute(Command::from(hex_project::ClipCommand::SetAudioClipPitch {
+            clip,
+            cents: 0,
+        }))
         .unwrap();
     editor
-        .execute(Command::TrimClipEdge {
+        .execute(Command::from(hex_project::ClipCommand::TrimClipEdge {
             clip,
             edge: hex_project::TrimEdge::Left,
             frame: 1_000,
-        })
+        }))
         .unwrap();
     editor
-        .execute(Command::TrimClipEdge {
+        .execute(Command::from(hex_project::ClipCommand::TrimClipEdge {
             clip,
             edge: hex_project::TrimEdge::Right,
             frame: 3_000,
-        })
+        }))
         .unwrap();
     let context = AudioTransformPreparation::default();
     let original = render(&prepare(&editor, &media, &context), 1_000, 2_000, 127);
-    editor.execute(Command::ReverseClips(vec![clip])).unwrap();
     editor
-        .execute(Command::TrimClipEdge {
+        .execute(Command::from(hex_project::ClipCommand::ReverseClips(vec![
+            clip,
+        ])))
+        .unwrap();
+    editor
+        .execute(Command::from(hex_project::ClipCommand::TrimClipEdge {
             clip,
             edge: hex_project::TrimEdge::Right,
             frame: 3_500,
-        })
+        }))
         .unwrap();
     let extension = render(&prepare(&editor, &media, &context), 1_000, 2_500, 127);
     assert_eq!(
@@ -353,28 +383,31 @@ fn reverse_trim_split_move_and_retained_source_extension_preserve_content() {
             .collect::<Vec<_>>()
     );
     editor
-        .execute(Command::TrimClipEdge {
+        .execute(Command::from(hex_project::ClipCommand::TrimClipEdge {
             clip,
             edge: hex_project::TrimEdge::Left,
             frame: 1_300,
-        })
+        }))
         .unwrap();
     let cropped = render(&prepare(&editor, &media, &context), 1_300, 2_200, 127);
     assert_eq!(cropped, extension[300..]);
     let track = editor.project().tracks()[0].id();
     editor
-        .execute(Command::MoveClip {
+        .execute(Command::from(hex_project::ClipCommand::MoveClip {
             clip,
             track,
             start: 0,
-        })
+        }))
         .unwrap();
     assert_eq!(
         render(&prepare(&editor, &media, &context), 0, 2_200, 127),
         cropped
     );
     editor
-        .execute(Command::SplitClip { clip, frame: 731 })
+        .execute(Command::from(hex_project::ClipCommand::SplitClip {
+            clip,
+            frame: 731,
+        }))
         .unwrap();
     assert_eq!(
         render(&prepare(&editor, &media, &context), 0, 2_200, 127),
@@ -387,31 +420,33 @@ fn reverse_finite_midi_keeps_occurrence_identity_and_static_resident_gate_agreem
     let b = |n| BeatTime::from_quarters(n).unwrap();
     let mut editor = Editor::new(Project::new(16_000).unwrap(), 32).unwrap();
     let Created::Track(track) = editor
-        .execute(Command::AddMidiTrack {
+        .execute(Command::from(hex_project::MidiCommand::AddMidiTrack {
             name: "midi".into(),
-        })
+        }))
         .unwrap()
     else {
         panic!("track")
     };
     editor
-        .execute(Command::InsertInstrument {
-            track,
-            state: hex_project::default_instrument_state().unwrap(),
-        })
+        .execute(Command::from(
+            hex_project::DeviceCommand::InsertInstrument {
+                track,
+                state: hex_project::default_instrument_state().unwrap(),
+            },
+        ))
         .unwrap();
     let Created::Clip(clip) = editor
-        .execute(Command::PlaceMidiClip {
+        .execute(Command::from(hex_project::MidiCommand::PlaceMidiClip {
             track,
             start: b(1),
             length: b(12),
-        })
+        }))
         .unwrap()
     else {
         panic!("clip")
     };
     editor
-        .execute(Command::SetMidiClipSource {
+        .execute(Command::from(hex_project::MidiCommand::SetMidiClipSource {
             clip,
             source_length: b(8),
             source_start: b(1),
@@ -419,25 +454,25 @@ fn reverse_finite_midi_keeps_occurrence_identity_and_static_resident_gate_agreem
             loop_end: b(5),
             looping: true,
             length: b(12),
-        })
+        }))
         .unwrap();
     for (start, duration, pitch, channel, velocity) in [(1, 2, 60, 3, 91), (4, 1, 65, 7, 73)] {
         editor
-            .execute(Command::AddMidiNote {
+            .execute(Command::from(hex_project::MidiCommand::AddMidiNote {
                 clip,
                 start: b(start),
                 duration: b(duration),
                 pitch,
                 channel,
                 velocity,
-            })
+            }))
             .unwrap();
     }
     editor
-        .execute(Command::SetTempoPoint {
+        .execute(Command::from(hex_project::TrackCommand::SetTempoPoint {
             beat: b(4),
             tempo: Tempo::new(90_000_000).unwrap(),
-        })
+        }))
         .unwrap();
     let original = editor.project().midi_clip(clip).unwrap().clone();
     let mut expected = Vec::new();
@@ -471,7 +506,11 @@ fn reverse_finite_midi_keeps_occurrence_identity_and_static_resident_gate_agreem
             }
         }
     }
-    editor.execute(Command::ReverseClips(vec![clip])).unwrap();
+    editor
+        .execute(Command::from(hex_project::ClipCommand::ReverseClips(vec![
+            clip,
+        ])))
+        .unwrap();
     let changed = editor.project().midi_clip(clip).unwrap();
     assert_eq!(changed.source_identity(), original.source_identity());
     assert_eq!(changed.notes(), original.notes());
@@ -511,34 +550,36 @@ fn reverse_musical_compression_filters_aliases_and_preserves_passband_tone() {
     for tone in [false, true] {
         let mut editor = Editor::new(Project::new(48_000).unwrap(), 16).unwrap();
         let Created::Imported { clip, asset, .. } = editor
-            .execute(Command::ImportAudioTrack {
+            .execute(Command::from(hex_project::ClipCommand::ImportAudioTrack {
                 name: "filter witness".into(),
                 path: "original.wav".into(),
                 sample_rate: 48_000,
                 frames: 36_000,
-            })
+            }))
             .unwrap()
         else {
             panic!("clip")
         };
         editor
-            .execute(Command::SetClipFades {
+            .execute(Command::from(hex_project::ClipCommand::SetClipFades {
                 clip,
                 fade_in: 0,
                 fade_out: 0,
-            })
+            }))
             .unwrap();
         editor
-            .execute(Command::SetTempoPoint {
+            .execute(Command::from(hex_project::TrackCommand::SetTempoPoint {
                 beat: BeatTime::from_ratio(1, 2).unwrap(),
                 tempo: Tempo::new(60_000_000).unwrap(),
-            })
+            }))
             .unwrap();
         editor
-            .execute(Command::SetAudioClipMusical {
-                clip,
-                enabled: true,
-            })
+            .execute(Command::from(
+                hex_project::ClipCommand::SetAudioClipMusical {
+                    clip,
+                    enabled: true,
+                },
+            ))
             .unwrap();
         assert_eq!(editor.project().clip(clip).unwrap().duration(), 36_000);
         let frames = (0..36_000)
@@ -554,7 +595,11 @@ fn reverse_musical_compression_filters_aliases_and_preserves_passband_tone() {
             })
             .collect();
         let media = BTreeMap::from([(asset, Audio::new(48_000, frames).unwrap())]);
-        editor.execute(Command::ReverseClips(vec![clip])).unwrap();
+        editor
+            .execute(Command::from(hex_project::ClipCommand::ReverseClips(vec![
+                clip,
+            ])))
+            .unwrap();
         let actual = render(
             &prepare(&editor, &media, &AudioTransformPreparation::default()),
             0,
@@ -594,27 +639,31 @@ fn reverse_musical_compression_filters_aliases_and_preserves_passband_tone() {
 fn directed_audio_retains_live_warp_bpm_loop_and_anchor_edits() {
     let (mut editor, clip, media) = fixture(false);
     editor
-        .execute(Command::SetClipFades {
+        .execute(Command::from(hex_project::ClipCommand::SetClipFades {
             clip,
             fade_in: 0,
             fade_out: 0,
-        })
+        }))
         .unwrap();
     editor
-        .execute(Command::TrimClipEdge {
+        .execute(Command::from(hex_project::ClipCommand::TrimClipEdge {
             clip,
             edge: hex_project::TrimEdge::Left,
             frame: 1_000,
-        })
+        }))
         .unwrap();
     editor
-        .execute(Command::TrimClipEdge {
+        .execute(Command::from(hex_project::ClipCommand::TrimClipEdge {
             clip,
             edge: hex_project::TrimEdge::Right,
             frame: 6_000,
-        })
+        }))
         .unwrap();
-    editor.execute(Command::ReverseClips(vec![clip])).unwrap();
+    editor
+        .execute(Command::from(hex_project::ClipCommand::ReverseClips(vec![
+            clip,
+        ])))
+        .unwrap();
     let settings = default_audio_warp(
         editor.project().clip(clip).unwrap(),
         editor.project().tempo_map(),
@@ -622,24 +671,30 @@ fn directed_audio_retains_live_warp_bpm_loop_and_anchor_edits() {
     )
     .unwrap();
     editor
-        .execute(Command::SetAudioClipWarp {
+        .execute(Command::from(hex_project::ClipCommand::SetAudioClipWarp {
             clip,
             settings: Some(settings),
-        })
+        }))
         .unwrap();
     editor
-        .execute(Command::SetAudioClipSampleBpm {
-            clip,
-            tempo: Tempo::new(100_000_000).unwrap(),
-        })
+        .execute(Command::from(
+            hex_project::ClipCommand::SetAudioClipSampleBpm {
+                clip,
+                tempo: Tempo::new(100_000_000).unwrap(),
+            },
+        ))
         .unwrap();
     let end = editor.project().clip(clip).unwrap().start()
         + editor.project().clip(clip).unwrap().duration() * 2;
     editor
-        .execute(Command::ResizeAudioClipView {
-            clip,
-            operation: hex_project::AudioViewResizeOperation::RepeatOuterEnd { project_frame: end },
-        })
+        .execute(Command::from(
+            hex_project::ClipCommand::ResizeAudioClipView {
+                clip,
+                operation: hex_project::AudioViewResizeOperation::RepeatOuterEnd {
+                    project_frame: end,
+                },
+            },
+        ))
         .unwrap();
     let context = AudioTransformPreparation::default();
     let c = editor.project().clip(clip).unwrap();
@@ -663,16 +718,18 @@ fn directed_audio_retains_live_warp_bpm_loop_and_anchor_edits() {
         .any(|s| s.abs() > 0.01)
     );
     editor
-        .execute(Command::SetAudioClipWarp {
+        .execute(Command::from(hex_project::ClipCommand::SetAudioClipWarp {
             clip,
             settings: None,
-        })
+        }))
         .unwrap();
     editor
-        .execute(Command::SetAudioClipMusical {
-            clip,
-            enabled: false,
-        })
+        .execute(Command::from(
+            hex_project::ClipCommand::SetAudioClipMusical {
+                clip,
+                enabled: false,
+            },
+        ))
         .unwrap();
     let c = editor.project().clip(clip).unwrap();
     assert!(matches!(
@@ -691,8 +748,16 @@ fn directed_audio_retains_live_warp_bpm_loop_and_anchor_edits() {
         .any(|s| s.abs() > 0.01)
     );
     let before = editor.project().snapshot();
-    editor.execute(Command::ReverseClips(vec![clip])).unwrap();
-    editor.execute(Command::ReverseClips(vec![clip])).unwrap();
+    editor
+        .execute(Command::from(hex_project::ClipCommand::ReverseClips(vec![
+            clip,
+        ])))
+        .unwrap();
+    editor
+        .execute(Command::from(hex_project::ClipCommand::ReverseClips(vec![
+            clip,
+        ])))
+        .unwrap();
     assert_eq!(editor.project().snapshot(), before);
 }
 
@@ -700,31 +765,37 @@ fn directed_audio_retains_live_warp_bpm_loop_and_anchor_edits() {
 fn directed_audio_refuses_unsupported_tempo_ratio_before_warming_pcm() {
     let (mut editor, clip, media) = fixture(false);
     editor
-        .execute(Command::SetClipFades {
+        .execute(Command::from(hex_project::ClipCommand::SetClipFades {
             clip,
             fade_in: 0,
             fade_out: 0,
-        })
+        }))
         .unwrap();
     editor
-        .execute(Command::SetTempoPoint {
+        .execute(Command::from(hex_project::TrackCommand::SetTempoPoint {
             beat: BeatTime::ZERO,
             tempo: Tempo::new(1_000_000_000).unwrap(),
-        })
+        }))
         .unwrap();
     editor
-        .execute(Command::SetTempoPoint {
+        .execute(Command::from(hex_project::TrackCommand::SetTempoPoint {
             beat: BeatTime::from_ratio(1, 2).unwrap(),
             tempo: Tempo::new(1_000_000).unwrap(),
-        })
+        }))
         .unwrap();
     editor
-        .execute(Command::SetAudioClipMusical {
-            clip,
-            enabled: true,
-        })
+        .execute(Command::from(
+            hex_project::ClipCommand::SetAudioClipMusical {
+                clip,
+                enabled: true,
+            },
+        ))
         .unwrap();
-    editor.execute(Command::ReverseClips(vec![clip])).unwrap();
+    editor
+        .execute(Command::from(hex_project::ClipCommand::ReverseClips(vec![
+            clip,
+        ])))
+        .unwrap();
     let context = isolated(64 * 1024 * 1024, 32 * 1024 * 1024, 8);
     let result = crate::PreparedRevision::prepare_with_audio_transforms(
         editor.project(),
@@ -742,11 +813,11 @@ fn directed_audio_refuses_unsupported_tempo_ratio_before_warming_pcm() {
 fn reverse_musical_repeat_filter_uses_neighbor_occurrences_at_internal_joins() {
     let (mut editor, clip, mut media) = fixture(true);
     editor
-        .execute(Command::SetClipFades {
+        .execute(Command::from(hex_project::ClipCommand::SetClipFades {
             clip,
             fade_in: 0,
             fade_out: 0,
-        })
+        }))
         .unwrap();
     let settings = default_audio_warp(
         editor.project().clip(clip).unwrap(),
@@ -755,16 +826,16 @@ fn reverse_musical_repeat_filter_uses_neighbor_occurrences_at_internal_joins() {
     )
     .unwrap();
     editor
-        .execute(Command::SetAudioClipWarp {
+        .execute(Command::from(hex_project::ClipCommand::SetAudioClipWarp {
             clip,
             settings: Some(settings),
-        })
+        }))
         .unwrap();
     editor
-        .execute(Command::SetTempoPoint {
+        .execute(Command::from(hex_project::TrackCommand::SetTempoPoint {
             beat: BeatTime::from_raw(2 * BeatTime::ONE.raw()),
             tempo: Tempo::new(60_000_000).unwrap(),
-        })
+        }))
         .unwrap();
     let mut snapshot = editor.project().snapshot();
     let c = &mut snapshot.tracks[0].audio_clips_mut().unwrap()[0];
@@ -781,7 +852,11 @@ fn reverse_musical_repeat_filter_uses_neighbor_occurrences_at_internal_joins() {
     let asset = *media.keys().next().unwrap();
     media.insert(asset, Audio::new(16_000, vec![[0.25; 2]; 8_000]).unwrap());
     editor = Editor::new(Project::from_snapshot(snapshot).unwrap(), 32).unwrap();
-    editor.execute(Command::ReverseClips(vec![clip])).unwrap();
+    editor
+        .execute(Command::from(hex_project::ClipCommand::ReverseClips(vec![
+            clip,
+        ])))
+        .unwrap();
     let context = AudioTransformPreparation::default();
     let actual = render(&prepare(&editor, &media, &context), 0, 48_000, 127);
     // Two reflected one-beat cycles occupy the faster first two beats. Their
@@ -851,11 +926,11 @@ fn reverse_musical_repeat_filter_uses_neighbor_occurrences_at_internal_joins() {
 fn reversed_edited_repeat_keeps_pcm_when_musical_placement_is_disabled() {
     let (mut editor, clip, media) = fixture(false);
     editor
-        .execute(Command::SetClipFades {
+        .execute(Command::from(hex_project::ClipCommand::SetClipFades {
             clip,
             fade_in: 0,
             fade_out: 0,
-        })
+        }))
         .unwrap();
     let settings = default_audio_warp(
         editor.project().clip(clip).unwrap(),
@@ -864,24 +939,24 @@ fn reversed_edited_repeat_keeps_pcm_when_musical_placement_is_disabled() {
     )
     .unwrap();
     editor
-        .execute(Command::SetAudioClipWarp {
+        .execute(Command::from(hex_project::ClipCommand::SetAudioClipWarp {
             clip,
             settings: Some(settings),
-        })
+        }))
         .unwrap();
     editor
-        .execute(Command::EditAudioEvents {
+        .execute(Command::from(hex_project::ClipCommand::EditAudioEvents {
             clip,
             operation: hex_project::AudioEventEdit::Split {
                 at: BeatTime::ONE.raw() / 2,
             },
-        })
+        }))
         .unwrap();
     editor
-        .execute(Command::SetTempoPoint {
+        .execute(Command::from(hex_project::TrackCommand::SetTempoPoint {
             beat: BeatTime::from_ratio(1, 2).unwrap(),
             tempo: Tempo::new(60_000_000).unwrap(),
-        })
+        }))
         .unwrap();
     let duration = editor
         .project()
@@ -898,19 +973,23 @@ fn reversed_edited_repeat_keeps_pcm_when_musical_placement_is_disabled() {
     c.duration = duration;
     c.fade = ClipFade::neutral(duration).unwrap();
     editor = Editor::new(Project::from_snapshot(snapshot).unwrap(), 32).unwrap();
-    editor.execute(Command::ReverseClips(vec![clip])).unwrap();
     editor
-        .execute(Command::TrimClipEdge {
+        .execute(Command::from(hex_project::ClipCommand::ReverseClips(vec![
+            clip,
+        ])))
+        .unwrap();
+    editor
+        .execute(Command::from(hex_project::ClipCommand::TrimClipEdge {
             clip,
             edge: hex_project::TrimEdge::Left,
             frame: 2_000,
-        })
+        }))
         .unwrap();
     editor
-        .execute(Command::SetAudioClipWarp {
+        .execute(Command::from(hex_project::ClipCommand::SetAudioClipWarp {
             clip,
             settings: None,
-        })
+        }))
         .unwrap();
     let before = editor.project().snapshot();
     let c = editor.project().clip(clip).unwrap();
@@ -927,10 +1006,12 @@ fn reversed_edited_repeat_keeps_pcm_when_musical_placement_is_disabled() {
     );
     assert!(pcm.iter().flatten().any(|sample| sample.abs() > 0.01));
     editor
-        .execute(Command::SetAudioClipMusical {
-            clip,
-            enabled: false,
-        })
+        .execute(Command::from(
+            hex_project::ClipCommand::SetAudioClipMusical {
+                clip,
+                enabled: false,
+            },
+        ))
         .unwrap();
     let frozen = editor.project().snapshot();
     let c = editor.project().clip(clip).unwrap();
@@ -958,9 +1039,9 @@ fn reversed_edited_repeat_keeps_pcm_when_musical_placement_is_disabled() {
         .frame_to_beat(bounds.0)
         .unwrap();
     editor
-        .execute(Command::SetProjectTempo {
+        .execute(Command::from(hex_project::TrackCommand::SetProjectTempo {
             tempo: Tempo::new(143_000_000).unwrap(),
-        })
+        }))
         .unwrap();
     let c = editor.project().clip(clip).unwrap();
     assert_eq!(
@@ -1011,25 +1092,25 @@ fn plain_reverse_streamed_edit_matches_resident_and_refuses_unsupported_processi
     }
     let (mut editor, clip, media) = fixture(false);
     editor
-        .execute(Command::SetClipFades {
+        .execute(Command::from(hex_project::ClipCommand::SetClipFades {
             clip,
             fade_in: 0,
             fade_out: 0,
-        })
+        }))
         .unwrap();
     editor
-        .execute(Command::TrimClipEdge {
+        .execute(Command::from(hex_project::ClipCommand::TrimClipEdge {
             clip,
             edge: hex_project::TrimEdge::Left,
             frame: 1_000,
-        })
+        }))
         .unwrap();
     editor
-        .execute(Command::TrimClipEdge {
+        .execute(Command::from(hex_project::ClipCommand::TrimClipEdge {
             clip,
             edge: hex_project::TrimEdge::Right,
             frame: 7_000,
-        })
+        }))
         .unwrap();
     let asset = editor.project().clip(clip).unwrap().asset();
     let key = crate::StreamSourceKey::new(1, asset);
@@ -1050,9 +1131,10 @@ fn plain_reverse_streamed_edit_matches_resident_and_refuses_unsupported_processi
         crate::compile::PreparedAudioSource::Streamed(metadata),
     )]);
     editor
-        .execute_prepared(Command::ReverseClips(vec![clip]), |candidate| {
-            crate::compile::project_with_prepared_audio_sources(candidate, &sources, 1)
-        })
+        .execute_prepared(
+            Command::from(hex_project::ClipCommand::ReverseClips(vec![clip])),
+            |candidate| crate::compile::project_with_prepared_audio_sources(candidate, &sources, 1),
+        )
         .unwrap();
     assert!(!AudioTransformPreparation::clip_requires_resident_source(
         editor.project().clip(clip).unwrap()
@@ -1081,16 +1163,16 @@ fn plain_reverse_streamed_edit_matches_resident_and_refuses_unsupported_processi
     }
     let before = editor.project().snapshot();
     for command in [
-        Command::SetAudioClipPitch { clip, cents: 100 },
-        Command::SetClipFades {
+        Command::from(hex_project::ClipCommand::SetAudioClipPitch { clip, cents: 100 }),
+        Command::from(hex_project::ClipCommand::SetClipFades {
             clip,
             fade_in: 10,
             fade_out: 10,
-        },
-        Command::SetClipLooping {
+        }),
+        Command::from(hex_project::ClipCommand::SetClipLooping {
             clip,
             looping: true,
-        },
+        }),
     ] {
         assert!(
             editor
@@ -1141,30 +1223,30 @@ fn plain_reverse_crop_of_long_stream_reads_only_bounded_pages() {
     }
     let mut editor = Editor::new(Project::new(48_000).unwrap(), 8).unwrap();
     let Created::Imported { clip, asset, .. } = editor
-        .execute(Command::ImportAudioTrack {
+        .execute(Command::from(hex_project::ClipCommand::ImportAudioTrack {
             name: "long source".into(),
             path: "long.wav".into(),
             sample_rate: 48_000,
             frames: 20_000_000,
-        })
+        }))
         .unwrap()
     else {
         panic!("import")
     };
     editor
-        .execute(Command::SetClipFades {
+        .execute(Command::from(hex_project::ClipCommand::SetClipFades {
             clip,
             fade_in: 0,
             fade_out: 0,
-        })
+        }))
         .unwrap();
     let mut full = Editor::new(editor.project().clone(), 8).unwrap();
     editor
-        .execute(Command::TrimClipEdge {
+        .execute(Command::from(hex_project::ClipCommand::TrimClipEdge {
             clip,
             edge: hex_project::TrimEdge::Left,
             frame: 19_992_000,
-        })
+        }))
         .unwrap();
     let key = crate::StreamSourceKey::new(3, asset);
     let source = Arc::new(
@@ -1181,9 +1263,10 @@ fn plain_reverse_crop_of_long_stream_reads_only_bounded_pages() {
     );
     let sources = BTreeMap::from([(asset, crate::compile::PreparedAudioSource::Streamed(source))]);
     let (_, compiled) = editor
-        .execute_prepared(Command::ReverseClips(vec![clip]), |candidate| {
-            crate::compile::project_with_prepared_audio_sources(candidate, &sources, 3)
-        })
+        .execute_prepared(
+            Command::from(hex_project::ClipCommand::ReverseClips(vec![clip])),
+            |candidate| crate::compile::project_with_prepared_audio_sources(candidate, &sources, 3),
+        )
         .unwrap();
     assert!(compiled.contains_streamed_sources());
     let mut pages = Pages {
@@ -1202,9 +1285,10 @@ fn plain_reverse_crop_of_long_stream_reads_only_bounded_pages() {
         assert_eq!(*frame, [value, -value]);
     }
     let (_, compiled) = full
-        .execute_prepared(Command::ReverseClips(vec![clip]), |candidate| {
-            crate::compile::project_with_prepared_audio_sources(candidate, &sources, 3)
-        })
+        .execute_prepared(
+            Command::from(hex_project::ClipCommand::ReverseClips(vec![clip])),
+            |candidate| crate::compile::project_with_prepared_audio_sources(candidate, &sources, 3),
+        )
         .unwrap();
     assert!(compiled.contains_streamed_sources());
     for start in [0, 8_170, 19_999_000] {
@@ -1235,13 +1319,13 @@ fn directed_frame_crop_reflects_events_with_one_forward_outer_fade() {
     let (mut editor, id, media) = fixture(false);
     let event = AudioEventFade::new(0, ClipFade::new(8_000, 0, 2_900, 1_600).unwrap()).unwrap();
     editor
-        .execute(Command::EditAudioEvents {
+        .execute(Command::from(hex_project::ClipCommand::EditAudioEvents {
             clip: id,
             operation: AudioEventEdit::SetFade {
                 event: 1,
                 fade: Some(event),
             },
-        })
+        }))
         .unwrap();
     let mut snapshot = editor.project().snapshot();
     let row = &mut snapshot.tracks[0].audio_clips_mut().unwrap()[0];
@@ -1262,13 +1346,17 @@ fn directed_frame_crop_reflects_events_with_one_forward_outer_fade() {
         .unwrap();
 
     let mut editor = Editor::new(Project::from_snapshot(snapshot).unwrap(), 32).unwrap();
-    editor.execute(Command::ReverseClips(vec![id])).unwrap();
     editor
-        .execute(Command::TrimClipEdge {
+        .execute(Command::from(hex_project::ClipCommand::ReverseClips(vec![
+            id,
+        ])))
+        .unwrap();
+    editor
+        .execute(Command::from(hex_project::ClipCommand::TrimClipEdge {
             clip: id,
             edge: TrimEdge::Left,
             frame: CROP,
-        })
+        }))
         .unwrap();
     let project = editor.project();
     let clip = project.clip(id).unwrap();

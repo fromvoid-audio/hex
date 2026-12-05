@@ -14,11 +14,11 @@ fn shutdown_queue_fixture(wait_for_publication: bool) -> PagePoolReport {
     let verified = VerifiedWavReader::open(&wav.0, limits).expect("verified source");
     let mut editor = Editor::new(Project::new(48_000).expect("project"), 4).expect("editor");
     let Created::Asset(asset) = editor
-        .execute(Command::AddAsset {
+        .execute(Command::from(hex_project::ClipCommand::AddAsset {
             path: "shutdown-source.wav".into(),
             sample_rate: 48_000,
             frames: 12_001,
-        })
+        }))
         .expect("asset")
     else {
         panic!("expected asset")
@@ -111,11 +111,11 @@ fn full_ready_queue_drains_held_real_worker_page_and_continues() {
     let reader = VerifiedWavReader::open(&wav.0, limits).unwrap();
     let mut editor = Editor::new(Project::new(48_000).unwrap(), 4).unwrap();
     let Created::Asset(asset) = editor
-        .execute(Command::AddAsset {
+        .execute(Command::from(hex_project::ClipCommand::AddAsset {
             path: "ready-queue-source.wav".into(),
             sample_rate: 48_000,
             frames: 12_001,
-        })
+        }))
         .unwrap()
     else {
         panic!("asset")
@@ -275,11 +275,11 @@ fn full_request_queue_retries_with_real_worker_and_preserves_pcm_and_custody() {
     let reader = VerifiedWavReader::open(&wav.0, limits).unwrap();
     let mut editor = Editor::new(Project::new(48_000).unwrap(), 4).unwrap();
     let Created::Asset(asset) = editor
-        .execute(Command::AddAsset {
+        .execute(Command::from(hex_project::ClipCommand::AddAsset {
             path: "queue-source.wav".into(),
             sample_rate: 48_000,
             frames: 12_001,
-        })
+        }))
         .unwrap()
     else {
         panic!("asset")

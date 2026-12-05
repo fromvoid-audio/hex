@@ -198,12 +198,14 @@ fn clip_gain_with_shaped_fades_and_replacement_allocates_and_frees_nothing_in_ca
     let mut editor =
         hex_project::Editor::new(hex_project::Project::new(48_000).unwrap(), 8).unwrap();
     let hex_project::Created::Imported { asset, clip, .. } = editor
-        .execute(hex_project::Command::ImportAudioTrack {
-            name: "clip gain".into(),
-            path: "gain.wav".into(),
-            sample_rate: 48_000,
-            frames: 1_024,
-        })
+        .execute(hex_project::Command::from(
+            hex_project::ClipCommand::ImportAudioTrack {
+                name: "clip gain".into(),
+                path: "gain.wav".into(),
+                sample_rate: 48_000,
+                frames: 1_024,
+            },
+        ))
         .unwrap()
     else {
         panic!("import")
@@ -219,7 +221,9 @@ fn clip_gain_with_shaped_fades_and_replacement_allocates_and_frees_nothing_in_ca
             hex_project::FadeCurveLaw::Linear,
         ]);
     editor
-        .execute(hex_project::Command::SetClipFadeEnvelope { clip, fade })
+        .execute(hex_project::Command::from(
+            hex_project::ClipCommand::SetClipFadeEnvelope { clip, fade },
+        ))
         .unwrap();
     let audio = hex_engine::Audio::new(48_000, vec![[0.5, -0.25]; 1_024]).unwrap();
     let media = std::collections::BTreeMap::from([(asset, audio)]);
@@ -234,10 +238,12 @@ fn clip_gain_with_shaped_fades_and_replacement_allocates_and_frees_nothing_in_ca
         Playback::try_from_prepared_with_session(Arc::new(revision)).unwrap()
     };
     editor
-        .execute(hex_project::Command::SetAudioClipGain {
-            clip,
-            millidb: -6_000,
-        })
+        .execute(hex_project::Command::from(
+            hex_project::ClipCommand::SetAudioClipGain {
+                clip,
+                millidb: -6_000,
+            },
+        ))
         .unwrap();
     let (mut control, mut callback) = channel(48_000).unwrap();
     control.publish(prepare(&editor)).unwrap();
@@ -267,10 +273,12 @@ fn clip_gain_with_shaped_fades_and_replacement_allocates_and_frees_nothing_in_ca
     );
     assert_eq!(prefix[68], [0.5 * gain, -0.25 * gain]);
     editor
-        .execute(hex_project::Command::SetAudioClipGain {
-            clip,
-            millidb: 6_000,
-        })
+        .execute(hex_project::Command::from(
+            hex_project::ClipCommand::SetAudioClipGain {
+                clip,
+                millidb: 6_000,
+            },
+        ))
         .unwrap();
     control.publish(prepare(&editor)).unwrap();
     let mut output = [[0.0; 2]; 128];

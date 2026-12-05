@@ -93,10 +93,12 @@ impl EditorView {
             } else if view.selected_midi_clip_data().is_some() {
                 view.error = Some("midi clip trimming is not supported yet".into());
             } else if let Some((_, clip, ..)) = view.selected_clip_data() {
-                view.enqueue(SessionRequest::Edit(Command::TrimClipEndBy {
-                    clip,
-                    frames: -(view.step_frames() as i64),
-                }));
+                view.enqueue(SessionRequest::Edit(Command::from(
+                    hex_project::ClipCommand::TrimClipEndBy {
+                        clip,
+                        frames: -(view.step_frames() as i64),
+                    },
+                )));
             }
             cx.notify();
         }))
@@ -122,10 +124,12 @@ impl EditorView {
             } else if view.selected_midi_clip_data().is_some() {
                 view.error = Some("midi clip trimming is not supported yet".into());
             } else if let Some((_, clip, ..)) = view.selected_clip_data() {
-                view.enqueue(SessionRequest::Edit(Command::TrimClipEndBy {
-                    clip,
-                    frames: view.step_frames() as i64,
-                }));
+                view.enqueue(SessionRequest::Edit(Command::from(
+                    hex_project::ClipCommand::TrimClipEndBy {
+                        clip,
+                        frames: view.step_frames() as i64,
+                    },
+                )));
             }
             cx.notify();
         }))
@@ -243,10 +247,10 @@ impl EditorView {
                     view.perform_track_group(
                         view.project_generation,
                         revision,
-                        Command::GroupTracks {
+                        Command::from(hex_project::TrackCommand::GroupTracks {
                             tracks,
                             name: "group".into(),
-                        },
+                        }),
                         window,
                         cx,
                     );
@@ -293,17 +297,18 @@ impl EditorView {
                     view.remove_selected_note();
                 }
                 Some(super::super::session_grid::DeleteTarget::SessionCell { track, scene }) => {
-                    if view.enqueue(SessionRequest::Edit(Command::ClearSessionCell {
-                        track,
-                        scene,
-                    })) {
+                    if view.enqueue(SessionRequest::Edit(Command::from(
+                        hex_project::ClipCommand::ClearSessionCell { track, scene },
+                    ))) {
                         view.cancel_duplicate_chain();
                         view.cancel_midi_note_gesture();
                         view.selected_clip = None;
                     }
                 }
                 Some(super::super::session_grid::DeleteTarget::SessionScene(scene)) => {
-                    if view.enqueue(SessionRequest::Edit(Command::RemoveScene(scene))) {
+                    if view.enqueue(SessionRequest::Edit(Command::from(
+                        hex_project::ClipCommand::RemoveScene(scene),
+                    ))) {
                         view.cancel_duplicate_chain();
                         view.cancel_midi_note_gesture();
                         view.session_grid.selected_scene = None;
@@ -318,9 +323,9 @@ impl EditorView {
                     if view.track_header_focused(window) => {}
                 Some(super::super::session_grid::DeleteTarget::ArrangementClip(clip)) => {
                     let command = if view.selected_midi_clip_data().is_some() {
-                        Command::RemoveMidiClip(clip)
+                        Command::from(hex_project::MidiCommand::RemoveMidiClip(clip))
                     } else {
-                        Command::RemoveClip(clip)
+                        Command::from(hex_project::ClipCommand::RemoveClip(clip))
                     };
                     if view.enqueue(SessionRequest::Edit(command)) {
                         view.cancel_duplicate_chain();

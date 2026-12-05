@@ -12,11 +12,13 @@ mod default_tests {
         let mut editor =
             hex_project::Editor::new(hex_project::Project::new(48_000).unwrap(), 1).unwrap();
         let hex_project::Created::NativeSource(source) = editor
-            .execute(Command::CreateNativeSource {
-                name: "source".into(),
-                devices: vec![hex_project::default_instrument_state().unwrap()],
-                instrument_index: 0,
-            })
+            .execute(Command::from(
+                hex_project::DeviceCommand::CreateNativeSource {
+                    name: "source".into(),
+                    devices: vec![hex_project::default_instrument_state().unwrap()],
+                    instrument_index: 0,
+                },
+            ))
             .unwrap()
         else {
             panic!("source")
@@ -46,11 +48,13 @@ mod default_tests {
         let mut editor =
             hex_project::Editor::new(hex_project::Project::new(48_000).unwrap(), 1).unwrap();
         let hex_project::Created::NativeSource(source) = editor
-            .execute(Command::CreateNativeSource {
-                name: "source".into(),
-                devices: vec![hex_project::default_instrument_state().unwrap(); 2],
-                instrument_index: 0,
-            })
+            .execute(Command::from(
+                hex_project::DeviceCommand::CreateNativeSource {
+                    name: "source".into(),
+                    devices: vec![hex_project::default_instrument_state().unwrap(); 2],
+                    instrument_index: 0,
+                },
+            ))
             .unwrap()
         else {
             panic!("source")
@@ -62,11 +66,13 @@ mod default_tests {
             .devices()
             .map(hex_project::Device::id)
             .collect();
-        let description = command(&Command::MoveNativeSourceDevice {
-            source,
-            device: devices[0],
-            before: Some(devices[1]),
-        });
+        let description = command(&Command::from(
+            hex_project::DeviceCommand::MoveNativeSourceDevice {
+                source,
+                device: devices[0],
+                before: Some(devices[1]),
+            },
+        ));
         assert_eq!(description.name, "move_native_source_device");
         assert!(
             description
@@ -96,19 +102,21 @@ mod default_tests {
             hex_lattice_contract::NativeDeviceState::new(type_id, 1, secret.as_bytes().to_vec())
                 .unwrap();
         let initialization = hex_project::DeviceInitialization::new(
-            Command::InsertDefaultTrackWithDevice {
+            Command::from(hex_project::TrackCommand::InsertDefaultTrackWithDevice {
                 before_track: None,
                 slot: hex_project::TrackDeviceSlot::Instrument,
                 state: state.clone(),
                 device_name: secret.into(),
-            },
+            }),
             Some(hex_project::DeviceComparison::new(
                 hex_project::DeviceVariant::B,
                 state,
             )),
         )
         .unwrap();
-        let description = command(&Command::InitializeDevice(Box::new(initialization)));
+        let description = command(&Command::from(
+            hex_project::DeviceCommand::InitializeDevice(Box::new(initialization)),
+        ));
         assert_eq!(description.name, "initialize_device");
         let details = description.details.text;
         assert!(details.contains("creation=insert_default_track_with_device"));
@@ -123,9 +131,9 @@ mod default_tests {
         let mut editor =
             hex_project::Editor::new(hex_project::Project::new(48_000).unwrap(), 1).unwrap();
         let hex_project::Created::Track(track) = editor
-            .execute(Command::AddTrack {
+            .execute(Command::from(hex_project::TrackCommand::AddTrack {
                 name: "fixture".into(),
-            })
+            }))
             .unwrap()
         else {
             panic!("track");
@@ -134,11 +142,11 @@ mod default_tests {
         let type_id = hex_lattice_contract::DeviceTypeId::from_static("hex.utility");
         let state = hex_engine::default_native_device_state_for_class(class, type_id).unwrap();
         let hex_project::Created::Device(device) = editor
-            .execute(Command::InsertDevice {
+            .execute(Command::from(hex_project::DeviceCommand::InsertDevice {
                 track,
                 before: None,
                 state,
-            })
+            }))
             .unwrap()
         else {
             panic!("device");
@@ -170,12 +178,14 @@ mod append_tests {
         let mut editor =
             hex_project::Editor::new(hex_project::Project::new(48_000).unwrap(), 1).unwrap();
         let hex_project::Created::ArrangementSection(section) = editor
-            .execute(Command::AddArrangementSection {
-                name: "source".into(),
-                color: hex_project::ElementColor::Blue,
-                start: hex_project::BeatTime::ZERO,
-                end: hex_project::BeatTime::from_quarters(4).unwrap(),
-            })
+            .execute(Command::from(
+                hex_project::SectionCommand::AddArrangementSection {
+                    name: "source".into(),
+                    color: hex_project::ElementColor::Blue,
+                    start: hex_project::BeatTime::ZERO,
+                    end: hex_project::BeatTime::from_quarters(4).unwrap(),
+                },
+            ))
             .unwrap()
         else {
             panic!("source");
@@ -183,21 +193,23 @@ mod append_tests {
         let start = hex_project::BeatTime::from_quarters(8).unwrap();
         for (edit, name) in [
             (
-                Command::AppendArrangementSectionCopy {
+                Command::from(hex_project::SectionCommand::AppendArrangementSectionCopy {
                     section,
                     start,
                     gap_name: "private secret gap".into(),
                     gap_color: hex_project::ElementColor::Rose,
-                },
+                }),
                 "append_arrangement_section_copy",
             ),
             (
-                Command::MoveArrangementSectionBeyondEnd {
-                    section,
-                    start,
-                    gap_name: "private secret gap".into(),
-                    gap_color: hex_project::ElementColor::Rose,
-                },
+                Command::from(
+                    hex_project::SectionCommand::MoveArrangementSectionBeyondEnd {
+                        section,
+                        start,
+                        gap_name: "private secret gap".into(),
+                        gap_color: hex_project::ElementColor::Rose,
+                    },
+                ),
                 "move_arrangement_section_beyond_end",
             ),
         ] {

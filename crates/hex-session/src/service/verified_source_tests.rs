@@ -270,7 +270,10 @@ fn verified_batch_exceeds_resident_budget_without_pcm_and_undo_retains_source_ep
     let mut previous = redone;
     for clip in clips {
         previous = session
-            .command_prepared_revision(Command::RemoveClip(clip), Some(&previous))
+            .command_prepared_revision(
+                Command::from(hex_project::ClipCommand::RemoveClip(clip)),
+                Some(&previous),
+            )
             .unwrap()
             .1;
     }
@@ -419,7 +422,12 @@ fn canonical_verified_bindings_survive_save_as_and_changed_bytes_require_explici
         verified(event.state.canonical_audio_source.as_ref().unwrap()).path()
     ));
     files.wav("source.wav", 24000, 1024, 3000);
-    let event = run(&service, Request::Edit(Command::MasterGain { gain: 0.5 }));
+    let event = run(
+        &service,
+        Request::Edit(Command::from(hex_project::TrackCommand::MasterGain {
+            gain: 0.5,
+        })),
+    );
     assert_eq!(
         *verified(event.state.canonical_audio_source.as_ref().unwrap()).fingerprint(),
         fingerprint
@@ -609,12 +617,14 @@ fn verified_import_into_existing_track_preserves_its_instrument_and_native_refus
     );
     let added = run(
         &service,
-        Request::Edit(Command::InsertTrackWithDevice {
-            name: "existing".into(),
-            before_track: None,
-            slot: hex_project::TrackDeviceSlot::Instrument,
-            state: hex_project::default_instrument_state().expect("fixture instrument state"),
-        }),
+        Request::Edit(Command::from(
+            hex_project::TrackCommand::InsertTrackWithDevice {
+                name: "existing".into(),
+                before_track: None,
+                slot: hex_project::TrackDeviceSlot::Instrument,
+                state: hex_project::default_instrument_state().expect("fixture instrument state"),
+            },
+        )),
     );
     let track = &added.state.project.tracks()[0];
     let instrument = track.instrument().unwrap().id();
@@ -1589,17 +1599,19 @@ fn ordinary_reopen_keeps_processed_resident_sources_and_plain_files_with_atomic_
     let processed = first.state.project.tracks()[0].clips()[0].id();
     run(
         &service,
-        Request::Edit(Command::SetAudioClipPitch {
+        Request::Edit(Command::from(hex_project::ClipCommand::SetAudioClipPitch {
             clip: processed,
             cents: 137,
-        }),
+        })),
     );
     run(
         &service,
-        Request::Edit(Command::SetAudioClipMusical {
-            clip: processed,
-            enabled: true,
-        }),
+        Request::Edit(Command::from(
+            hex_project::ClipCommand::SetAudioClipMusical {
+                clip: processed,
+                enabled: true,
+            },
+        )),
     );
     let imported = run(
         &service,
@@ -1620,11 +1632,11 @@ fn ordinary_reopen_keeps_processed_resident_sources_and_plain_files_with_atomic_
         .id();
     run(
         &service,
-        Request::Edit(Command::SetClipFades {
+        Request::Edit(Command::from(hex_project::ClipCommand::SetClipFades {
             clip: plain,
             fade_in: 2,
             fade_out: 2,
-        }),
+        })),
     );
     let path = files.0.join("processed-and-file.hex");
     run(&service, Request::SaveNew(path.clone()));
@@ -1651,10 +1663,12 @@ fn ordinary_reopen_keeps_processed_resident_sources_and_plain_files_with_atomic_
     );
     assert_eq!(opened.state.waveforms.len(), 2);
     service
-        .submit(Request::Edit(Command::SetAudioClipPitch {
-            clip: plain,
-            cents: 137,
-        }))
+        .submit(Request::Edit(Command::from(
+            hex_project::ClipCommand::SetAudioClipPitch {
+                clip: plain,
+                cents: 137,
+            },
+        )))
         .unwrap();
     let pitched = next(&service);
     assert!(pitched.error.is_none(), "{:?}", pitched.error);
@@ -1680,10 +1694,12 @@ fn ordinary_reopen_keeps_processed_resident_sources_and_plain_files_with_atomic_
     };
     assert_eq!(before, after);
     service
-        .submit(Request::Edit(Command::SetAudioClipPitch {
-            clip: plain,
-            cents: 4_801,
-        }))
+        .submit(Request::Edit(Command::from(
+            hex_project::ClipCommand::SetAudioClipPitch {
+                clip: plain,
+                cents: 4_801,
+            },
+        )))
         .unwrap();
     let refused = next(&service);
     assert!(
@@ -1724,13 +1740,18 @@ fn plain_reverse_file_backed_clip_commits_and_reopens_without_resident_pcm() {
     let clip = imported.state.project.tracks()[0].clips()[0].id();
     run(
         &service,
-        Request::Edit(Command::SetClipFades {
+        Request::Edit(Command::from(hex_project::ClipCommand::SetClipFades {
             clip,
             fade_in: 0,
             fade_out: 0,
-        }),
+        })),
     );
-    let reversed = run(&service, Request::Edit(Command::ReverseClips(vec![clip])));
+    let reversed = run(
+        &service,
+        Request::Edit(Command::from(hex_project::ClipCommand::ReverseClips(vec![
+            clip,
+        ]))),
+    );
     let expected = reversed.state.project.snapshot();
     let asset = reversed.state.project.clip(clip).unwrap().asset();
     assert!(matches!(
@@ -1797,11 +1818,11 @@ fn verified_repitch_edit_commits_and_survives_undo_redo_without_resident_pcm() {
     let clip = imported.state.project.tracks()[0].clips()[0].id();
     let neutral = run(
         &service,
-        Request::Edit(Command::SetClipFades {
+        Request::Edit(Command::from(hex_project::ClipCommand::SetClipFades {
             clip,
             fade_in: 0,
             fade_out: 0,
-        }),
+        })),
     );
     let warp = hex_project::default_audio_warp(
         neutral.state.project.clip(clip).unwrap(),
@@ -1811,10 +1832,10 @@ fn verified_repitch_edit_commits_and_survives_undo_redo_without_resident_pcm() {
     .unwrap();
     let warped = run(
         &service,
-        Request::Edit(Command::SetAudioClipWarp {
+        Request::Edit(Command::from(hex_project::ClipCommand::SetAudioClipWarp {
             clip,
             settings: Some(warp),
-        }),
+        })),
     );
     let expected = warped.state.project.snapshot();
     let asset = warped.state.project.clip(clip).unwrap().asset();
@@ -1892,7 +1913,10 @@ fn verified_repitch_edit_commits_and_survives_undo_redo_without_resident_pcm() {
         .unwrap();
     assert_eq!(candidate.resident_pcm_capacity_frames().unwrap(), 0);
     candidate.cleanup_on_control().unwrap();
-    let duplicated = run(&service, Request::Edit(Command::DuplicateClip(clip)));
+    let duplicated = run(
+        &service,
+        Request::Edit(Command::from(hex_project::ClipCommand::DuplicateClip(clip))),
+    );
     let quote = duplicated
         .state
         .canonical_audio_source
@@ -1931,11 +1955,11 @@ fn verified_stream_and_effect_share_candidate_reservation(limiter: bool) {
     let asset = imported.state.project.clip(clip).unwrap().asset();
     let neutral = run(
         &service,
-        Request::Edit(Command::SetClipFades {
+        Request::Edit(Command::from(hex_project::ClipCommand::SetClipFades {
             clip,
             fade_in: 0,
             fade_out: 0,
-        }),
+        })),
     );
     let warp = hex_project::default_audio_warp(
         neutral.state.project.clip(clip).unwrap(),
@@ -1945,10 +1969,10 @@ fn verified_stream_and_effect_share_candidate_reservation(limiter: bool) {
     .unwrap();
     run(
         &service,
-        Request::Edit(Command::SetAudioClipWarp {
+        Request::Edit(Command::from(hex_project::ClipCommand::SetAudioClipWarp {
             clip,
             settings: Some(warp),
-        }),
+        })),
     );
     let effect = hex_engine::default_native_device_state_for_class(
         hex_engine::NativeDeviceClass::Effect,
@@ -1960,16 +1984,16 @@ fn verified_stream_and_effect_share_candidate_reservation(limiter: bool) {
     )
     .unwrap();
     let command = if limiter {
-        Command::InsertDevice {
+        Command::from(hex_project::DeviceCommand::InsertDevice {
             track: neutral.state.project.tracks()[0].id(),
             before: None,
             state: effect,
-        }
+        })
     } else {
-        Command::InsertMainDevice {
+        Command::from(hex_project::DeviceCommand::InsertMainDevice {
             before: None,
             state: effect,
-        }
+        })
     };
     let edited = run(&service, Request::Edit(command));
     let snapshot = edited.state.canonical_audio_source.as_ref().unwrap();
@@ -2069,45 +2093,53 @@ fn grouping_cut_up_file_backed_clips_commits_previews_undoes_and_reopens() {
     // first cut, and plain-reverse the third cut before grouping them.
     let first_split = run(
         &service,
-        Request::Edit(Command::SplitClip { clip, frame: 1_000 }),
+        Request::Edit(Command::from(hex_project::ClipCommand::SplitClip {
+            clip,
+            frame: 1_000,
+        })),
     );
     let Created::Clip(middle) = first_split.created.unwrap() else {
         panic!("first split clip");
     };
     let second_split = run(
         &service,
-        Request::Edit(Command::SplitClip {
+        Request::Edit(Command::from(hex_project::ClipCommand::SplitClip {
             clip: middle,
             frame: 2_500,
-        }),
+        })),
     );
     let Created::Clip(right) = second_split.created.unwrap() else {
         panic!("second split clip");
     };
     run(
         &service,
-        Request::Edit(Command::EditClips {
+        Request::Edit(Command::from(hex_project::ClipCommand::EditClips {
             clips: vec![middle],
             edit: hex_project::ClipEdit::Delete,
-        }),
+        })),
     );
     run(
         &service,
-        Request::Edit(Command::SetClipFades {
+        Request::Edit(Command::from(hex_project::ClipCommand::SetClipFades {
             clip,
             fade_in: 48,
             fade_out: 64,
-        }),
+        })),
     );
     run(
         &service,
-        Request::Edit(Command::SetClipFades {
+        Request::Edit(Command::from(hex_project::ClipCommand::SetClipFades {
             clip: right,
             fade_in: 0,
             fade_out: 0,
-        }),
+        })),
     );
-    let before_group = run(&service, Request::Edit(Command::ReverseClips(vec![right])));
+    let before_group = run(
+        &service,
+        Request::Edit(Command::from(hex_project::ClipCommand::ReverseClips(vec![
+            right,
+        ]))),
+    );
     let generation = before_group
         .state
         .canonical_audio_source
@@ -2156,12 +2188,14 @@ fn grouping_cut_up_file_backed_clips_commits_previews_undoes_and_reopens() {
     // Extending the grouped clip exercises preview_root_with_sources over bounded windows.
     let repeated = run(
         &service,
-        Request::Edit(Command::ResizeAudioClipView {
-            clip: group_id,
-            operation: hex_project::AudioViewResizeOperation::RepeatOuterEnd {
-                project_frame: 6_000,
+        Request::Edit(Command::from(
+            hex_project::ClipCommand::ResizeAudioClipView {
+                clip: group_id,
+                operation: hex_project::AudioViewResizeOperation::RepeatOuterEnd {
+                    project_frame: 6_000,
+                },
             },
-        }),
+        )),
     );
     assert!(repeated.error.is_none(), "{:?}", repeated.error);
     assert!(
@@ -2268,10 +2302,10 @@ fn grouping_cut_up_resampled_file_backed_clips_matches_resident_pcm_and_refuses_
     let group_cuts = |session: &mut Session, root_clip: hex_project::ClipId| {
         let (Created::Clip(mid), _) = session
             .command_prepared_revision(
-                Command::SplitClip {
+                Command::from(hex_project::ClipCommand::SplitClip {
                     clip: root_clip,
                     frame: 1_200,
-                },
+                }),
                 None,
             )
             .unwrap()
@@ -2280,10 +2314,10 @@ fn grouping_cut_up_resampled_file_backed_clips_matches_resident_pcm_and_refuses_
         };
         let (Created::Clip(right), _) = session
             .command_prepared_revision(
-                Command::SplitClip {
+                Command::from(hex_project::ClipCommand::SplitClip {
                     clip: mid,
                     frame: 2_800,
-                },
+                }),
                 None,
             )
             .unwrap()
@@ -2292,15 +2326,18 @@ fn grouping_cut_up_resampled_file_backed_clips_matches_resident_pcm_and_refuses_
         };
         session
             .command_prepared_revision(
-                Command::EditClips {
+                Command::from(hex_project::ClipCommand::EditClips {
                     clips: vec![mid],
                     edit: hex_project::ClipEdit::Delete,
-                },
+                }),
                 None,
             )
             .unwrap();
         let (_, prepared) = session
-            .command_prepared_revision(Command::GroupClips(vec![root_clip, right]), None)
+            .command_prepared_revision(
+                Command::from(hex_project::ClipCommand::GroupClips(vec![root_clip, right])),
+                None,
+            )
             .unwrap();
         prepared
     };
@@ -2365,7 +2402,10 @@ fn ordinary_file_backed_clip_supports_audio_events_pitch_warp_fades_undo_and_reo
     // Split a slice out of the file-backed clip and edit audio events, fades, pitch, and view repeat.
     let split = run(
         &service,
-        Request::Edit(Command::SplitClip { clip, frame: 2_000 }),
+        Request::Edit(Command::from(hex_project::ClipCommand::SplitClip {
+            clip,
+            frame: 2_000,
+        })),
     );
     assert!(split.error.is_none(), "{:?}", split.error);
     let Created::Clip(slice) = split.created.unwrap() else {
@@ -2373,10 +2413,10 @@ fn ordinary_file_backed_clip_supports_audio_events_pitch_warp_fades_undo_and_reo
     };
     let event_split = run(
         &service,
-        Request::Edit(Command::EditAudioEvents {
+        Request::Edit(Command::from(hex_project::ClipCommand::EditAudioEvents {
             clip: slice,
             operation: hex_project::AudioEventEdit::Split { at: 2_000 },
-        }),
+        })),
     );
     assert!(event_split.error.is_none(), "{:?}", event_split.error);
     let events = &event_split
@@ -2391,13 +2431,13 @@ fn ordinary_file_backed_clip_supports_audio_events_pitch_warp_fades_undo_and_reo
 
     let muted = run(
         &service,
-        Request::Edit(Command::EditAudioEvents {
+        Request::Edit(Command::from(hex_project::ClipCommand::EditAudioEvents {
             clip: slice,
             operation: hex_project::AudioEventEdit::SetActive {
                 events: vec![second_event],
                 active: false,
             },
-        }),
+        })),
     );
     assert!(muted.error.is_none(), "{:?}", muted.error);
     assert!(
@@ -2413,31 +2453,33 @@ fn ordinary_file_backed_clip_supports_audio_events_pitch_warp_fades_undo_and_reo
 
     let faded = run(
         &service,
-        Request::Edit(Command::SetClipFades {
+        Request::Edit(Command::from(hex_project::ClipCommand::SetClipFades {
             clip: slice,
             fade_in: 120,
             fade_out: 180,
-        }),
+        })),
     );
     assert!(faded.error.is_none(), "{:?}", faded.error);
 
     let pitched = run(
         &service,
-        Request::Edit(Command::SetAudioClipPitch {
+        Request::Edit(Command::from(hex_project::ClipCommand::SetAudioClipPitch {
             clip: slice,
             cents: -200,
-        }),
+        })),
     );
     assert!(pitched.error.is_none(), "{:?}", pitched.error);
 
     let extended = run(
         &service,
-        Request::Edit(Command::ResizeAudioClipView {
-            clip: slice,
-            operation: hex_project::AudioViewResizeOperation::RepeatOuterEnd {
-                project_frame: 12_000,
+        Request::Edit(Command::from(
+            hex_project::ClipCommand::ResizeAudioClipView {
+                clip: slice,
+                operation: hex_project::AudioViewResizeOperation::RepeatOuterEnd {
+                    project_frame: 12_000,
+                },
             },
-        }),
+        )),
     );
     assert!(extended.error.is_none(), "{:?}", extended.error);
     assert!(
@@ -2506,10 +2548,12 @@ fn ordinary_file_backed_clip_supports_audio_events_pitch_warp_fades_undo_and_reo
     assert!(vs_imported.error.is_none(), "{:?}", vs_imported.error);
     let vs_clip = vs_imported.state.project.tracks()[0].clips()[0].id();
     service
-        .submit(Request::Edit(Command::EditAudioEvents {
-            clip: vs_clip,
-            operation: hex_project::AudioEventEdit::Split { at: 2_000 },
-        }))
+        .submit(Request::Edit(Command::from(
+            hex_project::ClipCommand::EditAudioEvents {
+                clip: vs_clip,
+                operation: hex_project::AudioEventEdit::Split { at: 2_000 },
+            },
+        )))
         .unwrap();
     let refused = next(&service);
     assert!(
@@ -2545,7 +2589,10 @@ fn file_backed_clip_pitch_warp_and_device_resource_prepare_succeed_in_resident_m
     // 1. Split a slice, then pitch -> enable warp -> pitch again (matching the real session log sequence).
     let split = run(
         &service,
-        Request::Edit(Command::SplitClip { clip, frame: 2_000 }),
+        Request::Edit(Command::from(hex_project::ClipCommand::SplitClip {
+            clip,
+            frame: 2_000,
+        })),
     );
     assert!(split.error.is_none(), "{:?}", split.error);
     let Created::Clip(slice) = split.created.unwrap() else {
@@ -2553,10 +2600,10 @@ fn file_backed_clip_pitch_warp_and_device_resource_prepare_succeed_in_resident_m
     };
     let pitched = run(
         &service,
-        Request::Edit(Command::SetAudioClipPitch {
+        Request::Edit(Command::from(hex_project::ClipCommand::SetAudioClipPitch {
             clip: slice,
             cents: -1_186,
-        }),
+        })),
     );
     assert!(pitched.error.is_none(), "{:?}", pitched.error);
     let warp = hex_project::default_audio_warp(
@@ -2567,18 +2614,18 @@ fn file_backed_clip_pitch_warp_and_device_resource_prepare_succeed_in_resident_m
     .unwrap();
     let warped = run(
         &service,
-        Request::Edit(Command::SetAudioClipWarp {
+        Request::Edit(Command::from(hex_project::ClipCommand::SetAudioClipWarp {
             clip: slice,
             settings: Some(warp),
-        }),
+        })),
     );
     assert!(warped.error.is_none(), "{:?}", warped.error);
     let repitched = run(
         &service,
-        Request::Edit(Command::SetAudioClipPitch {
+        Request::Edit(Command::from(hex_project::ClipCommand::SetAudioClipPitch {
             clip: slice,
             cents: -1_463,
-        }),
+        })),
     );
     assert!(repitched.error.is_none(), "{:?}", repitched.error);
 
@@ -2618,20 +2665,20 @@ fn file_backed_clip_pitch_warp_and_device_resource_prepare_succeed_in_resident_m
     let clip_a = session.project().tracks()[0].clips()[0].id();
     let Created::Clip(slice_a) = session
         .editor
-        .execute(Command::SplitClip {
+        .execute(Command::from(hex_project::ClipCommand::SplitClip {
             clip: clip_a,
             frame: 2_000,
-        })
+        }))
         .unwrap()
     else {
         panic!("split clip");
     };
     session
         .editor
-        .execute(Command::SetAudioClipPitch {
+        .execute(Command::from(hex_project::ClipCommand::SetAudioClipPitch {
             clip: slice_a,
             cents: -1_186,
-        })
+        }))
         .unwrap();
     let slice_warp = hex_project::default_audio_warp(
         session.project().clip(slice_a).unwrap(),
@@ -2641,10 +2688,10 @@ fn file_backed_clip_pitch_warp_and_device_resource_prepare_succeed_in_resident_m
     .unwrap();
     session
         .editor
-        .execute(Command::SetAudioClipWarp {
+        .execute(Command::from(hex_project::ClipCommand::SetAudioClipWarp {
             clip: slice_a,
             settings: Some(slice_warp),
-        })
+        }))
         .unwrap();
 
     let verified_b = session.verify_import(media).unwrap();
@@ -2661,10 +2708,10 @@ fn file_backed_clip_pitch_warp_and_device_resource_prepare_succeed_in_resident_m
     let clip_b = session.project().tracks().last().unwrap().clips()[0].id();
     session
         .editor
-        .execute(Command::SetAudioClipPitch {
+        .execute(Command::from(hex_project::ClipCommand::SetAudioClipPitch {
             clip: clip_b,
             cents: -500,
-        })
+        }))
         .unwrap();
 
     let empty_rack = hex_engine::drum_rack_drop::default_drum_rack_with_empty_pads(
@@ -2675,12 +2722,14 @@ fn file_backed_clip_pitch_warp_and_device_resource_prepare_succeed_in_resident_m
     .unwrap();
     let Created::Track(drum_track) = session
         .editor
-        .execute(Command::InsertTrackWithDevice {
-            name: "drums".into(),
-            before_track: None,
-            slot: hex_project::TrackDeviceSlot::Instrument,
-            state: empty_rack,
-        })
+        .execute(Command::from(
+            hex_project::TrackCommand::InsertTrackWithDevice {
+                name: "drums".into(),
+                before_track: None,
+                slot: hex_project::TrackDeviceSlot::Instrument,
+                state: empty_rack,
+            },
+        ))
         .unwrap()
     else {
         panic!("drum track");
@@ -2736,10 +2785,10 @@ fn file_backed_uniform_event_gain_edits_stay_streamed_under_tight_resident_frame
         let gain = hex_project::ClipGain::new(millidb).unwrap();
         let edited = run(
             &service,
-            Request::Edit(Command::EditAudioEvents {
+            Request::Edit(Command::from(hex_project::ClipCommand::EditAudioEvents {
                 clip,
                 operation: hex_project::AudioEventEdit::SetGain { event: 1, gain },
-            }),
+            })),
         );
         assert!(
             edited.error.is_none(),
@@ -2779,10 +2828,12 @@ fn file_backed_uniform_event_gain_edits_stay_streamed_under_tight_resident_frame
         .unwrap();
     let faded = run(
         &service,
-        Request::Edit(Command::SetClipFadeEnvelope {
-            clip,
-            fade: envelope,
-        }),
+        Request::Edit(Command::from(
+            hex_project::ClipCommand::SetClipFadeEnvelope {
+                clip,
+                fade: envelope,
+            },
+        )),
     );
     assert!(
         faded.error.is_none(),

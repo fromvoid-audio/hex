@@ -113,7 +113,9 @@ fn per_item_bounce_progress_tracks_queued_active_peaks_and_done() {
 fn control_storage_quote_counts_owned_capacity_and_rejects_unbounded_selection() {
     let mut editor = Editor::new(hex_project::Project::new(48000).unwrap(), 1).unwrap();
     let Created::Track(track) = editor
-        .execute(Command::AddTrack { name: "a".into() })
+        .execute(Command::from(hex_project::TrackCommand::AddTrack {
+            name: "a".into(),
+        }))
         .unwrap()
     else {
         panic!("track")
@@ -179,12 +181,14 @@ fn control_storage_quote_counts_owned_capacity_and_rejects_unbounded_selection()
 fn shared_instrument_effect_range_matches_the_uninterrupted_export() {
     let mut editor = Editor::new(hex_project::Project::new(48_000).unwrap(), 1).unwrap();
     let Created::Track(track) = editor
-        .execute(Command::InsertTrackWithDevice {
-            name: "source".into(),
-            before_track: None,
-            slot: hex_project::TrackDeviceSlot::Instrument,
-            state: hex_project::default_instrument_state().unwrap(),
-        })
+        .execute(Command::from(
+            hex_project::TrackCommand::InsertTrackWithDevice {
+                name: "source".into(),
+                before_track: None,
+                slot: hex_project::TrackDeviceSlot::Instrument,
+                state: hex_project::default_instrument_state().unwrap(),
+            },
+        ))
         .unwrap()
     else {
         panic!("source track")
@@ -203,30 +207,32 @@ fn shared_instrument_effect_range_matches_the_uninterrupted_export() {
     )
     .unwrap();
     editor
-        .execute(Command::InsertNestedDevice {
-            parent: instrument,
-            state: filter,
-        })
+        .execute(Command::from(
+            hex_project::DeviceCommand::InsertNestedDevice {
+                parent: instrument,
+                state: filter,
+            },
+        ))
         .unwrap();
     let Created::Clip(clip) = editor
-        .execute(Command::PlaceMidiClip {
+        .execute(Command::from(hex_project::MidiCommand::PlaceMidiClip {
             track,
             start: hex_project::BeatTime::ZERO,
             length: hex_project::BeatTime::ONE,
-        })
+        }))
         .unwrap()
     else {
         panic!("note clip")
     };
     editor
-        .execute(Command::AddMidiNote {
+        .execute(Command::from(hex_project::MidiCommand::AddMidiNote {
             clip,
             start: hex_project::BeatTime::ZERO,
             duration: hex_project::BeatTime::ONE,
             pitch: 62,
             channel: 0,
             velocity: 100,
-        })
+        }))
         .unwrap();
     let revision = Arc::new(
         PreparedRevision::prepare(
@@ -254,9 +260,9 @@ fn shared_instrument_effect_range_matches_the_uninterrupted_export() {
 fn preroll_progress_cancel_and_budget_refusal_never_return_partial_history() {
     let mut editor = Editor::new(hex_project::Project::new(48000).unwrap(), 8).unwrap();
     let Created::Track(track) = editor
-        .execute(Command::AddTrack {
+        .execute(Command::from(hex_project::TrackCommand::AddTrack {
             name: "stateful".into(),
-        })
+        }))
         .unwrap()
     else {
         panic!("track")
@@ -268,11 +274,11 @@ fn preroll_progress_cancel_and_budget_refusal_never_return_partial_history() {
     )
     .unwrap();
     editor
-        .execute(Command::InsertDevice {
+        .execute(Command::from(hex_project::DeviceCommand::InsertDevice {
             track,
             before: None,
             state,
-        })
+        }))
         .unwrap();
     let revision = Arc::new(
         PreparedRevision::prepare(
@@ -315,16 +321,18 @@ fn late_clip_bounce_past_interactive_preroll_budget_skips_empty_leading_silence(
     let mut editor = Editor::new(hex_project::Project::new(48_000).unwrap(), 8).unwrap();
     let start = hex_engine::MAX_ARRANGEMENT_PREROLL_FRAMES + 48_000;
     let Created::Imported { track, asset, .. } = editor
-        .execute(Command::ImportPreparedAudioTrackAt {
-            name: "late stateful".into(),
-            before_track: None,
-            start,
-            path: "late-clip.wav".into(),
-            source_sample_rate: 48_000,
-            source_frames: 640,
-            playback_frames: 640,
-            conversion_version: hex_project::IDENTITY_CONVERSION,
-        })
+        .execute(Command::from(
+            hex_project::ClipCommand::ImportPreparedAudioTrackAt {
+                name: "late stateful".into(),
+                before_track: None,
+                start,
+                path: "late-clip.wav".into(),
+                source_sample_rate: 48_000,
+                source_frames: 640,
+                playback_frames: 640,
+                conversion_version: hex_project::IDENTITY_CONVERSION,
+            },
+        ))
         .unwrap()
     else {
         panic!("imported track")
@@ -336,11 +344,11 @@ fn late_clip_bounce_past_interactive_preroll_budget_skips_empty_leading_silence(
     )
     .unwrap();
     editor
-        .execute(Command::InsertDevice {
+        .execute(Command::from(hex_project::DeviceCommand::InsertDevice {
             track,
             before: None,
             state: dc_filter,
-        })
+        }))
         .unwrap();
     let pcm_in: Vec<[f32; 2]> = (0..640)
         .map(|i| {
@@ -488,27 +496,29 @@ fn late_clip_bounce_with_automated_delay_settles_before_onset_without_cold_slew(
     let mut editor = Editor::new(hex_project::Project::new(48_000).unwrap(), 8).unwrap();
     let start = 24_000_u64; // 0.5 s (1 beat at 120 BPM)
     let Created::Imported { track, asset, .. } = editor
-        .execute(Command::ImportPreparedAudioTrackAt {
-            name: "late automated delay".into(),
-            before_track: None,
-            start,
-            path: "late-delay.wav".into(),
-            source_sample_rate: 48_000,
-            source_frames: 512,
-            playback_frames: 512,
-            conversion_version: hex_project::IDENTITY_CONVERSION,
-        })
+        .execute(Command::from(
+            hex_project::ClipCommand::ImportPreparedAudioTrackAt {
+                name: "late automated delay".into(),
+                before_track: None,
+                start,
+                path: "late-delay.wav".into(),
+                source_sample_rate: 48_000,
+                source_frames: 512,
+                playback_frames: 512,
+                conversion_version: hex_project::IDENTITY_CONVERSION,
+            },
+        ))
         .unwrap()
     else {
         panic!("imported track")
     };
     let Created::Device(delay) = editor
-        .execute(Command::InsertDevice {
+        .execute(Command::from(hex_project::DeviceCommand::InsertDevice {
             track,
             before: None,
             state: hex_engine::default_native_device_state(DeviceTypeId::from_static("hex.delay"))
                 .unwrap(),
-        })
+        }))
         .unwrap()
     else {
         panic!("delay device")
@@ -517,22 +527,24 @@ fn late_clip_bounce_with_automated_delay_settles_before_onset_without_cold_slew(
     // Without settling preroll before `start`, `hex.delay` starts cold at 0.35 and
     // slews over ~10 ms right across the clip onset instead of matching uninterrupted play.
     editor
-        .execute(Command::ReplaceDeviceAutomationTarget {
-            device: delay,
-            target: DeviceAutomationTarget::Parameter(ParameterId::from_static(3)),
-            points: vec![
-                AutomationPoint {
-                    beat: BeatTime::ZERO,
-                    value: AutomationValue::new(0.0).unwrap(),
-                    outgoing: AutomationInterpolation::Linear,
-                },
-                AutomationPoint {
-                    beat: BeatTime::from_quarters(4).unwrap(),
-                    value: AutomationValue::new(0.0).unwrap(),
-                    outgoing: AutomationInterpolation::Step,
-                },
-            ],
-        })
+        .execute(Command::from(
+            hex_project::AutomationCommand::ReplaceDeviceAutomationTarget {
+                device: delay,
+                target: DeviceAutomationTarget::Parameter(ParameterId::from_static(3)),
+                points: vec![
+                    AutomationPoint {
+                        beat: BeatTime::ZERO,
+                        value: AutomationValue::new(0.0).unwrap(),
+                        outgoing: AutomationInterpolation::Linear,
+                    },
+                    AutomationPoint {
+                        beat: BeatTime::from_quarters(4).unwrap(),
+                        value: AutomationValue::new(0.0).unwrap(),
+                        outgoing: AutomationInterpolation::Step,
+                    },
+                ],
+            },
+        ))
         .unwrap();
     let pcm_in: Vec<[f32; 2]> = (0..512)
         .map(|i| {

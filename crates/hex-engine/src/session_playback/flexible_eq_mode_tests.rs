@@ -43,10 +43,12 @@ fn switch_mode(
 ) -> Arc<PreparedRevision> {
     let device = editor.project().tracks()[0].devices()[0].id();
     editor
-        .execute(Command::ReplaceDeviceState {
-            device,
-            state: eq_settings(mode).encode().expect("eq state"),
-        })
+        .execute(Command::from(
+            hex_project::DeviceCommand::ReplaceDeviceState {
+                device,
+                state: eq_settings(mode).encode().expect("eq state"),
+            },
+        ))
         .expect("switch mode");
     Arc::new(
         PreparedRevision::prepare(
@@ -141,10 +143,12 @@ fn flexible_eq_mode_switch_retargets_live_chain_without_a_detached_tail() {
     let device = original.tracks()[0].devices()[0].id();
     let mut editor = Editor::new(original, 8).expect("editor");
     editor
-        .execute(Command::ReplaceDeviceState {
-            device,
-            state: eq_settings(2).encode().expect("mid/side state"),
-        })
+        .execute(Command::from(
+            hex_project::DeviceCommand::ReplaceDeviceState {
+                device,
+                state: eq_settings(2).encode().expect("mid/side state"),
+            },
+        ))
         .expect("switch mode");
     let changed_revision = Arc::new(
         PreparedRevision::prepare(

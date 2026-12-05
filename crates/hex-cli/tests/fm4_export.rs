@@ -12,12 +12,14 @@ const PHASE_SCALE: f64 = 18_446_744_073_709_551_616.0;
 fn built_in_fm4_offline_export_matches_independent_carrier_pcm() {
     let mut editor = Editor::new(Project::new(RATE).expect("project"), 8).expect("editor");
     let Created::Track(track) = editor
-        .execute(Command::InsertTrackWithDevice {
-            name: "fm4 export".into(),
-            before_track: None,
-            slot: hex_project::TrackDeviceSlot::Instrument,
-            state: hex_project::default_instrument_state().expect("fixture instrument state"),
-        })
+        .execute(Command::from(
+            hex_project::TrackCommand::InsertTrackWithDevice {
+                name: "fm4 export".into(),
+                before_track: None,
+                slot: hex_project::TrackDeviceSlot::Instrument,
+                state: hex_project::default_instrument_state().expect("fixture instrument state"),
+            },
+        ))
         .expect("midi track")
     else {
         panic!("midi track result")
@@ -30,39 +32,41 @@ fn built_in_fm4_offline_export_matches_independent_carrier_pcm() {
         .unwrap()
         .id();
     editor
-        .execute(Command::ReplaceDeviceState {
-            device: instrument,
-            state: default_native_device_state_for_class(
-                NativeDeviceClass::Instrument,
-                hex_engine::native_device_catalog_for_class(NativeDeviceClass::Instrument)
-                    .expect("registered instrument catalog")
-                    .into_iter()
-                    .find(|entry| entry.name == "fm4")
-                    .expect("FM4 is registered")
-                    .type_id,
-            )
-            .expect("registered FM4 default"),
-        })
+        .execute(Command::from(
+            hex_project::DeviceCommand::ReplaceDeviceState {
+                device: instrument,
+                state: default_native_device_state_for_class(
+                    NativeDeviceClass::Instrument,
+                    hex_engine::native_device_catalog_for_class(NativeDeviceClass::Instrument)
+                        .expect("registered instrument catalog")
+                        .into_iter()
+                        .find(|entry| entry.name == "fm4")
+                        .expect("FM4 is registered")
+                        .type_id,
+                )
+                .expect("registered FM4 default"),
+            },
+        ))
         .expect("select FM4");
     let Created::Clip(clip) = editor
-        .execute(Command::PlaceMidiClip {
+        .execute(Command::from(hex_project::MidiCommand::PlaceMidiClip {
             track,
             start: BeatTime::ZERO,
             length: BeatTime::from_quarters(4).unwrap(),
-        })
+        }))
         .expect("MIDI clip")
     else {
         panic!("MIDI clip result")
     };
     editor
-        .execute(Command::AddMidiNote {
+        .execute(Command::from(hex_project::MidiCommand::AddMidiNote {
             clip,
             start: BeatTime::ZERO,
             duration: BeatTime::from_quarters(2).unwrap(),
             pitch: 69,
             channel: 0,
             velocity: 127,
-        })
+        }))
         .expect("MIDI note");
     let directory = TestTempDir::new("hex-fm4-export");
     hex_storage::save_new(directory.join("project.hex"), editor.project())

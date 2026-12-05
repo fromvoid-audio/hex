@@ -21,34 +21,36 @@ fn fixture(streamed: bool) -> (hex_project::Project, OwnedAudioInputs) {
     let asset = project.assets().next().unwrap().id();
     let mut editor = Editor::new(project, 8).unwrap();
     let Created::Scene(scene) = editor
-        .execute(Command::AddScene {
+        .execute(Command::from(hex_project::ClipCommand::AddScene {
             name: "audio scene".into(),
-        })
+        }))
         .unwrap()
     else {
         panic!("scene")
     };
     editor
-        .execute(Command::CreateSessionAudioClip {
-            track,
-            scene,
-            name: "source".into(),
-            asset,
-            source_start: 1,
-            source_end: 7,
-        })
+        .execute(Command::from(
+            hex_project::ClipCommand::CreateSessionAudioClip {
+                track,
+                scene,
+                name: "source".into(),
+                asset,
+                source_start: 1,
+                source_end: 7,
+            },
+        ))
         .unwrap();
     editor
-        .execute(Command::SetMeterPoint {
+        .execute(Command::from(hex_project::TrackCommand::SetMeterPoint {
             beat: hex_project::BeatTime::from_quarters(3).unwrap(),
             meter: hex_project::Meter::new(7, 8).unwrap(),
-        })
+        }))
         .unwrap();
     editor
-        .execute(Command::SetAudioClipGain {
+        .execute(Command::from(hex_project::ClipCommand::SetAudioClipGain {
             clip: arrangement_clip,
             millidb: -6000,
-        })
+        }))
         .unwrap();
     let session_clip = match editor
         .project()
@@ -62,21 +64,23 @@ fn fixture(streamed: bool) -> (hex_project::Project, OwnedAudioInputs) {
         _ => panic!("audio"),
     };
     editor
-        .execute(Command::SetAudioClipGain {
+        .execute(Command::from(hex_project::ClipCommand::SetAudioClipGain {
             clip: session_clip,
             millidb: -3000,
-        })
+        }))
         .unwrap();
     let Created::Scene(stop) = editor
-        .execute(Command::AddScene {
+        .execute(Command::from(hex_project::ClipCommand::AddScene {
             name: "stop scene".into(),
-        })
+        }))
         .unwrap()
     else {
         panic!("scene")
     };
     editor
-        .execute(Command::SetSessionStopCell { track, scene: stop })
+        .execute(Command::from(
+            hex_project::ClipCommand::SetSessionStopCell { track, scene: stop },
+        ))
         .unwrap();
     (
         hex_project::Project::from_snapshot(editor.project().snapshot()).unwrap(),
@@ -590,32 +594,34 @@ fn new_touch_graphs_refuse_before_source_moves() {
     let mut editor = Editor::new(project, 8).unwrap();
     let epoch = editor.project().tracks()[0].gain_lane().recording_epoch();
     editor
-        .execute(Command::SpliceGainTouch {
-            track,
-            expected_epoch: epoch,
-            span: hex_project::GainTouchSpan {
-                source_start: hex_project::BeatTime::ZERO,
-                start: hex_project::BeatTime::ZERO,
-                end: hex_project::BeatTime::from_quarters(1).unwrap(),
-                context: hex_project::GainTouchContext {
-                    recording_epoch: epoch + 1,
-                    project_generation: 1,
-                    canonical_revision: 1,
-                    audio_revision: 1,
-                    transport_epoch: 1,
-                    gesture_epoch: 1,
-                    gesture_serial: 1,
-                    sample_rate: editor.project().sample_rate(),
-                    loop_pass: 0,
+        .execute(Command::from(
+            hex_project::AutomationCommand::SpliceGainTouch {
+                track,
+                expected_epoch: epoch,
+                span: hex_project::GainTouchSpan {
+                    source_start: hex_project::BeatTime::ZERO,
+                    start: hex_project::BeatTime::ZERO,
+                    end: hex_project::BeatTime::from_quarters(1).unwrap(),
+                    context: hex_project::GainTouchContext {
+                        recording_epoch: epoch + 1,
+                        project_generation: 1,
+                        canonical_revision: 1,
+                        audio_revision: 1,
+                        transport_epoch: 1,
+                        gesture_epoch: 1,
+                        gesture_serial: 1,
+                        sample_rate: editor.project().sample_rate(),
+                        loop_pass: 0,
+                    },
+                    steps: vec![hex_project::GainTouchStep {
+                        beat: hex_project::BeatTime::ZERO,
+                        gain: 0.25,
+                        origin_beat: hex_project::BeatTime::ZERO,
+                        source_sequence: 1,
+                    }],
                 },
-                steps: vec![hex_project::GainTouchStep {
-                    beat: hex_project::BeatTime::ZERO,
-                    gain: 0.25,
-                    origin_beat: hex_project::BeatTime::ZERO,
-                    source_sequence: 1,
-                }],
             },
-        })
+        ))
         .unwrap();
     let pointer = bank.sources.as_ptr();
     let count = bank.owning_handle_count();

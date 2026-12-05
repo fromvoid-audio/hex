@@ -122,7 +122,9 @@ impl EditorView {
                     }) {
                         return;
                     }
-                    view.enqueue(Request::Edit(Command::SetProjectTempo { tempo }));
+                    view.enqueue(Request::Edit(Command::from(
+                        hex_project::TrackCommand::SetProjectTempo { tempo },
+                    )));
                     cx.notify();
                 });
             let observation = cx.observe(&entity, |_, _, cx| cx.notify());
@@ -167,10 +169,12 @@ mod tests {
         let mut model =
             hex_project::Editor::new(hex_project::Project::new(48_000).unwrap(), 8).unwrap();
         model
-            .execute(hex_project::Command::SetTempoPoint {
-                beat: hex_project::BeatTime::from_quarters(2).unwrap(),
-                tempo: hex_project::Tempo::new(60_000_000).unwrap(),
-            })
+            .execute(hex_project::Command::from(
+                hex_project::TrackCommand::SetTempoPoint {
+                    beat: hex_project::BeatTime::from_quarters(2).unwrap(),
+                    tempo: hex_project::Tempo::new(60_000_000).unwrap(),
+                },
+            ))
             .unwrap();
         let (handle, editor) =
             clip_drag_ui_test::editor_window(cx, model.project().clone(), Default::default());

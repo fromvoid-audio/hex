@@ -43,37 +43,37 @@ fn populated(service: &Service) -> (hex_project::ClipId, Event) {
     use hex_project::{BeatTime, Created};
     let track_event = edit(
         service,
-        Command::InsertTrackWithDevice {
+        Command::from(hex_project::TrackCommand::InsertTrackWithDevice {
             name: "instrument".into(),
             before_track: None,
             slot: hex_project::TrackDeviceSlot::Instrument,
             state: hex_project::default_instrument_state().expect("fixture instrument state"),
-        },
+        }),
     );
     let Some(Created::Track(track)) = track_event.created else {
         panic!("track expected")
     };
     let clip_event = edit(
         service,
-        Command::PlaceMidiClip {
+        Command::from(hex_project::MidiCommand::PlaceMidiClip {
             track,
             start: BeatTime::from_quarters(20).unwrap(),
             length: BeatTime::ONE,
-        },
+        }),
     );
     let Some(Created::Clip(clip)) = clip_event.created else {
         panic!("clip expected")
     };
     let note_event = edit(
         service,
-        Command::AddMidiNote {
+        Command::from(hex_project::MidiCommand::AddMidiNote {
             clip,
             start: BeatTime::ZERO,
             duration: BeatTime::ONE,
             pitch: 60,
             channel: 0,
             velocity: 100,
-        },
+        }),
     );
     assert!(note_event.error.is_none());
     assert!(note_event.playback.is_some());
@@ -92,14 +92,14 @@ fn unrenderable_edit_preserves_revision_history_ids_and_working_graph() {
     assert!(undone.state.can_redo);
     let rejected = edit(
         &service,
-        Command::AddMidiNote {
+        Command::from(hex_project::MidiCommand::AddMidiNote {
             clip,
             start: BeatTime::ZERO,
             duration: BeatTime::ONE,
             pitch: 127,
             channel: 0,
             velocity: 100,
-        },
+        }),
     );
     assert!(rejected.error.is_some());
     assert_eq!(rejected.state.project, undone.state.project);
@@ -126,9 +126,9 @@ fn unsupported_return_effect_rejects_prepared_edit_without_history_commit() {
     assert!(initial.playback.is_some());
     let added = edit(
         &service,
-        Command::AddReturnTrack {
+        Command::from(hex_project::TrackCommand::AddReturnTrack {
             name: "return".into(),
-        },
+        }),
     );
     let Some(Created::ReturnTrack(return_track)) = added.created else {
         panic!("return track expected")
@@ -142,11 +142,11 @@ fn unsupported_return_effect_rejects_prepared_edit_without_history_commit() {
     .unwrap();
     let rejected = edit(
         &service,
-        Command::InsertReturnDevice {
+        Command::from(hex_project::DeviceCommand::InsertReturnDevice {
             return_track,
             before: None,
             state: unsupported,
-        },
+        }),
     );
     assert!(rejected.error.is_some());
     assert_eq!(rejected.state.project, added.state.project);
@@ -166,35 +166,37 @@ fn open_playable_instrument_and_reject_invalid_candidate_atomically() {
         std::env::temp_dir().join(format!("hex-session-midi-open-{}.hex", std::process::id()));
     let mut editor = Editor::new(Project::new(8_000).unwrap(), 8).unwrap();
     let Created::Track(track) = editor
-        .execute(Command::InsertTrackWithDevice {
-            name: "instrument".into(),
-            before_track: None,
-            slot: hex_project::TrackDeviceSlot::Instrument,
-            state: hex_project::default_instrument_state().expect("fixture instrument state"),
-        })
+        .execute(Command::from(
+            hex_project::TrackCommand::InsertTrackWithDevice {
+                name: "instrument".into(),
+                before_track: None,
+                slot: hex_project::TrackDeviceSlot::Instrument,
+                state: hex_project::default_instrument_state().expect("fixture instrument state"),
+            },
+        ))
         .unwrap()
     else {
         panic!("track expected")
     };
     let Created::Clip(clip) = editor
-        .execute(Command::PlaceMidiClip {
+        .execute(Command::from(hex_project::MidiCommand::PlaceMidiClip {
             track,
             start: BeatTime::ZERO,
             length: BeatTime::ONE,
-        })
+        }))
         .unwrap()
     else {
         panic!("clip expected")
     };
     editor
-        .execute(Command::AddMidiNote {
+        .execute(Command::from(hex_project::MidiCommand::AddMidiNote {
             clip,
             start: BeatTime::ZERO,
             duration: BeatTime::ONE,
             pitch: 60,
             channel: 0,
             velocity: 100,
-        })
+        }))
         .unwrap();
     hex_storage::save_new(&path, editor.project()).unwrap();
     let service = Service::new(8_000, 16, 32).unwrap();
@@ -206,14 +208,14 @@ fn open_playable_instrument_and_reject_invalid_candidate_atomically() {
     assert!(opened.playback.is_some());
     fs::remove_file(&path).unwrap();
     editor
-        .execute(Command::AddMidiNote {
+        .execute(Command::from(hex_project::MidiCommand::AddMidiNote {
             clip,
             start: BeatTime::ZERO,
             duration: BeatTime::ONE,
             pitch: 127,
             channel: 0,
             velocity: 100,
-        })
+        }))
         .unwrap();
     hex_storage::save_new(&path, editor.project()).unwrap();
     service.submit(Request::Open(path.clone())).unwrap();
@@ -240,52 +242,52 @@ fn tempo_edit_that_collapses_a_gate_preserves_the_playable_revision() {
     assert!(
         edit(
             &service,
-            Command::SetTempoPoint {
+            Command::from(hex_project::TrackCommand::SetTempoPoint {
                 beat: BeatTime::ZERO,
                 tempo: Tempo::new(20_000_000).unwrap(),
-            }
+            })
         )
         .error
         .is_none()
     );
     let track_event = edit(
         &service,
-        Command::AddMidiTrack {
+        Command::from(hex_project::MidiCommand::AddMidiTrack {
             name: "short gate".into(),
-        },
+        }),
     );
     let Some(Created::Track(track)) = track_event.created else {
         panic!("track expected")
     };
     let clip_event = edit(
         &service,
-        Command::PlaceMidiClip {
+        Command::from(hex_project::MidiCommand::PlaceMidiClip {
             track,
             start: BeatTime::ZERO,
             length: BeatTime::ONE,
-        },
+        }),
     );
     let Some(Created::Clip(clip)) = clip_event.created else {
         panic!("clip expected")
     };
     let working = edit(
         &service,
-        Command::AddMidiNote {
+        Command::from(hex_project::MidiCommand::AddMidiNote {
             clip,
             start: BeatTime::ZERO,
             duration: BeatTime::from_ratio(1, 8192).unwrap(),
             pitch: 60,
             channel: 0,
             velocity: 100,
-        },
+        }),
     );
     assert!(working.error.is_none());
     let rejected = edit(
         &service,
-        Command::SetTempoPoint {
+        Command::from(hex_project::TrackCommand::SetTempoPoint {
             beat: BeatTime::ZERO,
             tempo: Tempo::new(999_000_000).unwrap(),
-        },
+        }),
     );
     assert!(
         rejected
@@ -324,22 +326,24 @@ fn batch_onset_budget_rejection_keeps_dirty_revision_redo_and_project() {
     ));
     let mut editor = Editor::new(Project::new(8_000).unwrap(), 8).unwrap();
     let Created::Track(track) = editor
-        .execute(Command::InsertTrackWithDevice {
-            name: "instrument".into(),
-            before_track: None,
-            slot: hex_project::TrackDeviceSlot::Instrument,
-            state: hex_project::default_instrument_state().expect("fixture instrument state"),
-        })
+        .execute(Command::from(
+            hex_project::TrackCommand::InsertTrackWithDevice {
+                name: "instrument".into(),
+                before_track: None,
+                slot: hex_project::TrackDeviceSlot::Instrument,
+                state: hex_project::default_instrument_state().expect("fixture instrument state"),
+            },
+        ))
         .unwrap()
     else {
         panic!("track expected")
     };
     let Created::Clip(clip) = editor
-        .execute(Command::PlaceMidiClip {
+        .execute(Command::from(hex_project::MidiCommand::PlaceMidiClip {
             track,
             start: BeatTime::ZERO,
             length: BeatTime::from_quarters(130).unwrap(),
-        })
+        }))
         .unwrap()
     else {
         panic!("clip expected")
@@ -348,14 +352,14 @@ fn batch_onset_budget_rejection_keeps_dirty_revision_redo_and_project() {
     for index in 0..=MAX_ONSETS_PER_WINDOW {
         let start = BeatTime::from_ratio(index as u64, 4).unwrap();
         let Created::Note(note) = editor
-            .execute(Command::AddMidiNote {
+            .execute(Command::from(hex_project::MidiCommand::AddMidiNote {
                 clip,
                 start,
                 duration: BeatTime::from_ratio(1, 1024).unwrap(),
                 pitch: 48,
                 channel: 0,
                 velocity: 100,
-            })
+            }))
             .unwrap()
         else {
             panic!("note expected")
@@ -384,9 +388,9 @@ fn batch_onset_budget_rejection_keeps_dirty_revision_redo_and_project() {
     assert!(
         edit(
             &service,
-            Command::AddMidiTrack {
+            Command::from(hex_project::MidiCommand::AddMidiTrack {
                 name: "temporary one".into(),
-            },
+            }),
         )
         .error
         .is_none()
@@ -394,9 +398,9 @@ fn batch_onset_budget_rejection_keeps_dirty_revision_redo_and_project() {
     assert!(
         edit(
             &service,
-            Command::AddMidiTrack {
+            Command::from(hex_project::MidiCommand::AddMidiTrack {
                 name: "temporary two".into(),
-            },
+            }),
         )
         .error
         .is_none()
@@ -407,10 +411,10 @@ fn batch_onset_budget_rejection_keeps_dirty_revision_redo_and_project() {
     assert!(dirty_with_redo.state.can_redo);
     let rejected = edit(
         &service,
-        Command::UpdateMidiNotes {
+        Command::from(hex_project::MidiCommand::UpdateMidiNotes {
             clip,
             notes: updates,
-        },
+        }),
     );
     assert!(
         rejected
@@ -440,23 +444,23 @@ fn batch_note_admission_commits_once_and_rejects_density_without_publication() {
     assert!(event(&service).playback.is_some());
     let track_event = edit(
         &service,
-        Command::InsertTrackWithDevice {
+        Command::from(hex_project::TrackCommand::InsertTrackWithDevice {
             name: "batch instrument".into(),
             before_track: None,
             slot: hex_project::TrackDeviceSlot::Instrument,
             state: hex_project::default_instrument_state().expect("fixture instrument state"),
-        },
+        }),
     );
     let Some(Created::Track(track)) = track_event.created else {
         panic!("track expected")
     };
     let clip_event = edit(
         &service,
-        Command::PlaceMidiClip {
+        Command::from(hex_project::MidiCommand::PlaceMidiClip {
             track,
             start: BeatTime::ZERO,
             length: BeatTime::from_quarters(16).unwrap(),
-        },
+        }),
     );
     let Some(Created::Clip(clip)) = clip_event.created else {
         panic!("clip expected")
@@ -473,10 +477,10 @@ fn batch_note_admission_commits_once_and_rejects_density_without_publication() {
         .collect();
     let valid = edit(
         &service,
-        Command::AddMidiNotes {
+        Command::from(hex_project::MidiCommand::AddMidiNotes {
             clip,
             notes: valid_notes,
-        },
+        }),
     );
     assert!(valid.error.is_none());
     assert!(valid.playback.is_some());
@@ -515,7 +519,10 @@ fn batch_note_admission_commits_once_and_rejects_density_without_publication() {
     assert_eq!(redone_batch.state.project, batch_project);
 
     for name in ["temporary one", "temporary two"] {
-        let added = edit(&service, Command::AddMidiTrack { name: name.into() });
+        let added = edit(
+            &service,
+            Command::from(hex_project::MidiCommand::AddMidiTrack { name: name.into() }),
+        );
         assert!(added.error.is_none());
     }
     service.submit(Request::Undo).unwrap();
@@ -533,12 +540,12 @@ fn batch_note_admission_commits_once_and_rejects_density_without_publication() {
         .collect::<Vec<_>>();
     let rejected = edit(
         &service,
-        Command::AddMidiNotes {
+        Command::from(hex_project::MidiCommand::AddMidiNotes {
             clip,
             notes: (0..=hex_engine::midi_compile::MAX_ONSETS_PER_WINDOW)
                 .map(|index| dense_note(index, BeatTime::ZERO))
                 .collect(),
-        },
+        }),
     );
     assert!(
         rejected
@@ -585,12 +592,12 @@ fn inactive_notes_do_not_consume_playback_density_and_failed_reactivation_is_ato
     assert!(event(&service).playback.is_some());
     let track = match edit(
         &service,
-        Command::InsertTrackWithDevice {
+        Command::from(hex_project::TrackCommand::InsertTrackWithDevice {
             name: "notes".into(),
             before_track: None,
             slot: hex_project::TrackDeviceSlot::Instrument,
             state: hex_project::default_instrument_state().unwrap(),
-        },
+        }),
     )
     .created
     {
@@ -599,11 +606,11 @@ fn inactive_notes_do_not_consume_playback_density_and_failed_reactivation_is_ato
     };
     let clip = match edit(
         &service,
-        Command::PlaceMidiClip {
+        Command::from(hex_project::MidiCommand::PlaceMidiClip {
             track,
             start: BeatTime::ZERO,
             length: BeatTime::from_quarters(16).unwrap(),
-        },
+        }),
     )
     .created
     {
@@ -612,7 +619,7 @@ fn inactive_notes_do_not_consume_playback_density_and_failed_reactivation_is_ato
     };
     let inserted = edit(
         &service,
-        Command::AddMidiNotes {
+        Command::from(hex_project::MidiCommand::AddMidiNotes {
             clip,
             notes: (0..=hex_engine::midi_compile::MAX_ONSETS_PER_WINDOW)
                 .map(|index| {
@@ -621,7 +628,7 @@ fn inactive_notes_do_not_consume_playback_density_and_failed_reactivation_is_ato
                     note
                 })
                 .collect(),
-        },
+        }),
     );
     assert!(inserted.error.is_none(), "{:?}", inserted.error);
     let ids: Vec<_> = inserted
@@ -639,11 +646,11 @@ fn inactive_notes_do_not_consume_playback_density_and_failed_reactivation_is_ato
     );
     let rejected = edit(
         &service,
-        Command::SetMidiNotesActive {
+        Command::from(hex_project::MidiCommand::SetMidiNotesActive {
             clip,
             notes: ids.clone(),
             active: true,
-        },
+        }),
     );
     assert!(
         rejected
@@ -657,11 +664,11 @@ fn inactive_notes_do_not_consume_playback_density_and_failed_reactivation_is_ato
     assert!(rejected.playback.is_none());
     let accepted = edit(
         &service,
-        Command::SetMidiNotesActive {
+        Command::from(hex_project::MidiCommand::SetMidiNotesActive {
             clip,
             notes: vec![ids[0]],
             active: true,
-        },
+        }),
     );
     assert!(accepted.error.is_none(), "{:?}", accepted.error);
     assert_eq!(
@@ -684,56 +691,56 @@ fn mixed_note_edit_admission_preserves_original_revision_on_compile_rejection() 
     assert!(event(&service).playback.is_some());
     let track_event = edit(
         &service,
-        Command::InsertTrackWithDevice {
+        Command::from(hex_project::TrackCommand::InsertTrackWithDevice {
             name: "mixed instrument".into(),
             before_track: None,
             slot: hex_project::TrackDeviceSlot::Instrument,
             state: hex_project::default_instrument_state().expect("fixture instrument state"),
-        },
+        }),
     );
     let Some(Created::Track(track)) = track_event.created else {
         panic!("track expected")
     };
     let clip_event = edit(
         &service,
-        Command::PlaceMidiClip {
+        Command::from(hex_project::MidiCommand::PlaceMidiClip {
             track,
             start: BeatTime::ZERO,
             length: BeatTime::from_quarters(16).unwrap(),
-        },
+        }),
     );
     let Some(Created::Clip(clip)) = clip_event.created else {
         panic!("clip expected")
     };
     let first_event = edit(
         &service,
-        Command::AddMidiNote {
+        Command::from(hex_project::MidiCommand::AddMidiNote {
             clip,
             start: BeatTime::ZERO,
             duration: BeatTime::from_ratio(1, 8).unwrap(),
             pitch: 48,
             channel: 2,
             velocity: 64,
-        },
+        }),
     );
     let Some(Created::Note(first)) = first_event.created else {
         panic!("note expected")
     };
     let retained_event = edit(
         &service,
-        Command::AddMidiNote {
+        Command::from(hex_project::MidiCommand::AddMidiNote {
             clip,
             start: BeatTime::from_quarters(4).unwrap(),
             duration: BeatTime::from_ratio(1, 8).unwrap(),
             pitch: 72,
             channel: 4,
             velocity: 96,
-        },
+        }),
     );
     assert!(retained_event.error.is_none());
     let valid = edit(
         &service,
-        Command::EditMidiNotes {
+        Command::from(hex_project::MidiCommand::EditMidiNotes {
             clip,
             remove: vec![first],
             insert: vec![
@@ -754,7 +761,7 @@ fn mixed_note_edit_admission_preserves_original_revision_on_compile_rejection() 
                     velocity: 88,
                 },
             ],
-        },
+        }),
     );
     assert!(valid.error.is_none());
     assert!(valid.playback.is_some());
@@ -780,9 +787,12 @@ fn mixed_note_edit_admission_preserves_original_revision_on_compile_rejection() 
 
     for name in ["temporary one", "temporary two"] {
         assert!(
-            edit(&service, Command::AddMidiTrack { name: name.into() })
-                .error
-                .is_none()
+            edit(
+                &service,
+                Command::from(hex_project::MidiCommand::AddMidiTrack { name: name.into() })
+            )
+            .error
+            .is_none()
         );
     }
     service.submit(Request::Undo).unwrap();
@@ -807,13 +817,13 @@ fn mixed_note_edit_admission_preserves_original_revision_on_compile_rejection() 
         .id();
     let rejected = edit(
         &service,
-        Command::EditMidiNotes {
+        Command::from(hex_project::MidiCommand::EditMidiNotes {
             clip,
             remove: vec![remove],
             insert: (0..=hex_engine::midi_compile::MAX_ONSETS_PER_WINDOW)
                 .map(|index| dense_note(index, BeatTime::from_quarters(8).unwrap()))
                 .collect(),
-        },
+        }),
     );
     assert!(
         rejected
@@ -858,7 +868,7 @@ fn stable_note_extent_update_prepares_once_preserves_window_and_roundtrips() {
     let next_id = before.state.project.snapshot().next_id;
     let mut changed = edit(
         &service,
-        Command::UpdateMidiNotesWithSourceExtent {
+        Command::from(hex_project::MidiCommand::UpdateMidiNotesWithSourceExtent {
             clip,
             notes: vec![MidiNoteUpdate {
                 note,
@@ -868,7 +878,7 @@ fn stable_note_extent_update_prepares_once_preserves_window_and_roundtrips() {
                 channel: 0,
                 velocity: 100,
             }],
-        },
+        }),
     );
     assert!(changed.error.is_none(), "{:?}", changed.error);
     assert!(changed.playback.is_some());

@@ -273,11 +273,13 @@ mod tests {
         let mut editor =
             hex_project::Editor::new(hex_project::Project::new(48_000).unwrap(), 4).unwrap();
         let hex_project::Created::Asset(asset) = editor
-            .execute(hex_project::Command::AddAsset {
-                path: "span.wav".into(),
-                sample_rate: 48_000,
-                frames: 4,
-            })
+            .execute(hex_project::Command::from(
+                hex_project::ClipCommand::AddAsset {
+                    path: "span.wav".into(),
+                    sample_rate: 48_000,
+                    frames: 4,
+                },
+            ))
             .unwrap()
         else {
             panic!("asset");

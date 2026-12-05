@@ -7,24 +7,24 @@ use std::{collections::BTreeMap, sync::Arc};
 fn fixture(compensated: bool) -> (Editor, BTreeMap<hex_project::AssetId, Audio>) {
     let mut edit = Editor::new(Project::new(48_000).unwrap(), 32).unwrap();
     let Created::Asset(asset) = edit
-        .execute(Command::AddAsset {
+        .execute(Command::from(hex_project::ClipCommand::AddAsset {
             path: "memory/main-history.wav".into(),
             sample_rate: 48_000,
             frames: 1024,
-        })
+        }))
         .unwrap()
     else {
         panic!("asset")
     };
     let Created::Track(track) = edit
-        .execute(Command::AddTrack {
+        .execute(Command::from(hex_project::TrackCommand::AddTrack {
             name: "source".into(),
-        })
+        }))
         .unwrap()
     else {
         panic!("track")
     };
-    edit.execute(Command::PlaceClip {
+    edit.execute(Command::from(hex_project::ClipCommand::PlaceClip {
         track,
         asset,
         start: 0,
@@ -32,22 +32,22 @@ fn fixture(compensated: bool) -> (Editor, BTreeMap<hex_project::AssetId, Audio>)
         source_offset: 0,
         source_length: 1024,
         looping: false,
-    })
+    }))
     .unwrap();
     if compensated {
         let Created::Track(destination) = edit
-            .execute(Command::AddTrack {
+            .execute(Command::from(hex_project::TrackCommand::AddTrack {
                 name: "routed".into(),
-            })
+            }))
             .unwrap()
         else {
             panic!("track")
         };
-        edit.execute(Command::SetAudioFeed {
+        edit.execute(Command::from(hex_project::RoutingCommand::SetAudioFeed {
             source: hex_project::RoutingOwner::Track(track),
             destination,
             gain: 0.25,
-        })
+        }))
         .unwrap();
     }
     let state = UTILITY_DEFINITION
@@ -57,10 +57,12 @@ fn fixture(compensated: bool) -> (Editor, BTreeMap<hex_project::AssetId, Audio>)
             ParameterValue::Bool(true),
         )
         .unwrap();
-    edit.execute(Command::InsertMainDevice {
-        before: None,
-        state,
-    })
+    edit.execute(Command::from(
+        hex_project::DeviceCommand::InsertMainDevice {
+            before: None,
+            state,
+        },
+    ))
     .unwrap();
     let audio = Audio::new(
         48_000,
@@ -103,10 +105,12 @@ fn warmed_main_filter_history_survives_normal_session_handoff_bitwise() {
 fn stopped_compensated_fast_handoff_allows_authored_main_chain_edits() {
     let (mut edit, media) = fixture(true);
     let mut donor = SessionPlayback::new(revision(&edit, &media)).unwrap();
-    edit.execute(Command::InsertMainDevice {
-        before: None,
-        state: UTILITY_DEFINITION.default_state().unwrap(),
-    })
+    edit.execute(Command::from(
+        hex_project::DeviceCommand::InsertMainDevice {
+            before: None,
+            state: UTILITY_DEFINITION.default_state().unwrap(),
+        },
+    ))
     .unwrap();
     let changed = revision(&edit, &media);
     let mut candidate = SessionPlayback::new(Arc::clone(&changed)).unwrap();
@@ -126,19 +130,21 @@ fn main_effects_count_against_the_combined_native_runtime_budget() {
     let (mut edit, media) = fixture(false);
     let filter = edit.project().main_devices()[0].state().clone();
     for _ in 1..64 {
-        edit.execute(Command::InsertMainDevice {
-            before: None,
-            state: filter.clone(),
-        })
+        edit.execute(Command::from(
+            hex_project::DeviceCommand::InsertMainDevice {
+                before: None,
+                state: filter.clone(),
+            },
+        ))
         .unwrap();
     }
     let first = edit.project().tracks()[0].id();
     let mut tracks = vec![first];
     for _ in 0..2 {
         let Created::Track(track) = edit
-            .execute(Command::AddTrack {
+            .execute(Command::from(hex_project::TrackCommand::AddTrack {
                 name: "effects".into(),
-            })
+            }))
             .unwrap()
         else {
             panic!("track")
@@ -147,11 +153,11 @@ fn main_effects_count_against_the_combined_native_runtime_budget() {
     }
     for track in tracks {
         for _ in 0..64 {
-            edit.execute(Command::InsertDevice {
+            edit.execute(Command::from(hex_project::DeviceCommand::InsertDevice {
                 track,
                 before: None,
                 state: filter.clone(),
-            })
+            }))
             .unwrap();
         }
     }
@@ -161,16 +167,18 @@ fn main_effects_count_against_the_combined_native_runtime_budget() {
         "exact256effect boundary must remain admitted"
     );
     let Created::Track(track) = edit
-        .execute(Command::InsertTrackWithDevice {
-            name: "mutable".into(),
-            before_track: None,
-            slot: hex_project::TrackDeviceSlot::Instrument,
-            state: hex_engine::default_native_device_state_for_class(
-                hex_engine::NativeDeviceClass::Instrument,
-                hex_engine::DeviceTypeId::from_static("hex.instrument.sine"),
-            )
-            .unwrap(),
-        })
+        .execute(Command::from(
+            hex_project::TrackCommand::InsertTrackWithDevice {
+                name: "mutable".into(),
+                before_track: None,
+                slot: hex_project::TrackDeviceSlot::Instrument,
+                state: hex_engine::default_native_device_state_for_class(
+                    hex_engine::NativeDeviceClass::Instrument,
+                    hex_engine::DeviceTypeId::from_static("hex.instrument.sine"),
+                )
+                .unwrap(),
+            },
+        ))
         .unwrap()
     else {
         panic!("track")
@@ -187,16 +195,24 @@ fn main_effects_count_against_the_combined_native_runtime_budget() {
         ParameterValue::Choice(1),
     )
     .unwrap();
-    edit.execute(Command::RemoveInstrument { track }).unwrap();
-    edit.execute(Command::InsertInstrument { track, state })
-        .unwrap();
+    edit.execute(Command::from(
+        hex_project::DeviceCommand::RemoveInstrument { track },
+    ))
+    .unwrap();
+    edit.execute(Command::from(
+        hex_project::DeviceCommand::InsertInstrument { track, state },
+    ))
+    .unwrap();
     assert!(
         PreparedRevision::prepare(edit.project(), &media, Arc::new(SineTable::new()), None)
             .is_err(),
         "Main64 +Track192 +mutable1 must refuse257 before publication"
     );
     let last = edit.project().main_devices().last().unwrap().id();
-    edit.execute(Command::RemoveDevice(last)).unwrap();
+    edit.execute(Command::from(hex_project::DeviceCommand::RemoveDevice(
+        last,
+    )))
+    .unwrap();
     assert!(
         PreparedRevision::prepare(edit.project(), &media, Arc::new(SineTable::new()), None).is_ok(),
         "Main63 +Track192 +mutable1 must remain admitted at256"
@@ -239,21 +255,26 @@ fn main_only_unavailable_session_cannot_adopt_an_unowned_fallback() {
     let track = edit.project().tracks()[0].id();
     // Author the instrument this removal control previously received implicitly.
     // The shared audio fixture remains an ordinary empty track.
-    edit.execute(Command::InsertInstrument {
-        track,
-        state: hex_engine::default_native_device_state_for_class(
-            hex_engine::NativeDeviceClass::Instrument,
-            hex_engine::DeviceTypeId::from_static("hex.instrument.sine"),
-        )
-        .unwrap(),
-    })
+    edit.execute(Command::from(
+        hex_project::DeviceCommand::InsertInstrument {
+            track,
+            state: hex_engine::default_native_device_state_for_class(
+                hex_engine::NativeDeviceClass::Instrument,
+                hex_engine::DeviceTypeId::from_static("hex.instrument.sine"),
+            )
+            .unwrap(),
+        },
+    ))
     .unwrap();
-    edit.execute(Command::RemoveInstrument { track }).unwrap();
-    edit.execute(Command::SetLoopRegion {
+    edit.execute(Command::from(
+        hex_project::DeviceCommand::RemoveInstrument { track },
+    ))
+    .unwrap();
+    edit.execute(Command::from(hex_project::TrackCommand::SetLoopRegion {
         start: u64::MAX - 1,
         end: u64::MAX,
         enabled: true,
-    })
+    }))
     .unwrap();
     let prepared = revision(&edit, &media);
     let error =
@@ -299,24 +320,27 @@ fn launched_session_audio_passes_through_main_effect_and_master_once() {
     let track = edit.project().tracks()[0].id();
     let clip = edit.project().tracks()[0].clips()[0].id();
     let asset = *media.keys().next().unwrap();
-    edit.execute(Command::RemoveClip(clip)).unwrap();
+    edit.execute(Command::from(hex_project::ClipCommand::RemoveClip(clip)))
+        .unwrap();
     let Created::Scene(scene) = edit
-        .execute(Command::AddScene {
+        .execute(Command::from(hex_project::ClipCommand::AddScene {
             name: "live".into(),
-        })
+        }))
         .unwrap()
     else {
         panic!("scene")
     };
     let Created::SessionClip(clip) = edit
-        .execute(Command::CreateSessionAudioClip {
-            track,
-            scene,
-            name: "live audio".into(),
-            asset,
-            source_start: 0,
-            source_end: 1024,
-        })
+        .execute(Command::from(
+            hex_project::ClipCommand::CreateSessionAudioClip {
+                track,
+                scene,
+                name: "live audio".into(),
+                asset,
+                source_start: 0,
+                source_end: 1024,
+            },
+        ))
         .unwrap()
     else {
         panic!("session clip")
@@ -329,9 +353,14 @@ fn launched_session_audio_passes_through_main_effect_and_master_once() {
             ParameterValue::Bool(true),
         )
         .unwrap();
-    edit.execute(Command::ReplaceDeviceState { device, state })
-        .unwrap();
-    edit.execute(Command::MasterGain { gain: 0.5 }).unwrap();
+    edit.execute(Command::from(
+        hex_project::DeviceCommand::ReplaceDeviceState { device, state },
+    ))
+    .unwrap();
+    edit.execute(Command::from(hex_project::TrackCommand::MasterGain {
+        gain: 0.5,
+    }))
+    .unwrap();
     let mut runtime = SessionPlayback::new(revision(&edit, &media)).unwrap();
     runtime
         .apply(SessionPlaybackCommand::LaunchClip {
@@ -413,7 +442,10 @@ fn assert_main_residual(compensated: bool, action: &str) {
         frames[..128].fill([0.25, -0.125]);
         *audio = Audio::new(48_000, frames).unwrap();
     }
-    edit.execute(Command::MasterGain { gain: 0.5 }).unwrap();
+    edit.execute(Command::from(hex_project::TrackCommand::MasterGain {
+        gain: 0.5,
+    }))
+    .unwrap();
     let prepared = revision(&edit, &media);
     let mut donor = SessionPlayback::new(Arc::clone(&prepared)).unwrap();
     let mut oracle = SessionPlayback::new(prepared).unwrap();
@@ -424,14 +456,17 @@ fn assert_main_residual(compensated: bool, action: &str) {
     let device = edit.project().main_devices()[0].id();
     match action {
         "bypass" => {
-            edit.execute(Command::SetDeviceBypass {
+            edit.execute(Command::from(hex_project::DeviceCommand::SetDeviceBypass {
                 device,
                 bypassed: true,
-            })
+            }))
             .unwrap();
         }
         "replace" => {
-            edit.execute(Command::RemoveDevice(device)).unwrap();
+            edit.execute(Command::from(hex_project::DeviceCommand::RemoveDevice(
+                device,
+            )))
+            .unwrap();
             let state = UTILITY_DEFINITION
                 .patch_parameter(
                     &UTILITY_DEFINITION.default_state().unwrap(),
@@ -439,14 +474,19 @@ fn assert_main_residual(compensated: bool, action: &str) {
                     ParameterValue::Bool(true),
                 )
                 .unwrap();
-            edit.execute(Command::InsertMainDevice {
-                before: None,
-                state,
-            })
+            edit.execute(Command::from(
+                hex_project::DeviceCommand::InsertMainDevice {
+                    before: None,
+                    state,
+                },
+            ))
             .unwrap();
         }
         _ => {
-            edit.execute(Command::RemoveDevice(device)).unwrap();
+            edit.execute(Command::from(hex_project::DeviceCommand::RemoveDevice(
+                device,
+            )))
+            .unwrap();
         }
     }
     let mut candidate = SessionPlayback::new(revision(&edit, &media)).unwrap();
@@ -509,11 +549,14 @@ fn repeated_main_detachment_exhausts_shared_bank_atomically() {
     donor.render(&mut [[0.0; 2]; 1]).unwrap();
     for index in 0..=64 {
         let id = edit.project().main_devices()[0].id();
-        edit.execute(Command::RemoveDevice(id)).unwrap();
-        edit.execute(Command::InsertMainDevice {
-            before: None,
-            state: state.clone(),
-        })
+        edit.execute(Command::from(hex_project::DeviceCommand::RemoveDevice(id)))
+            .unwrap();
+        edit.execute(Command::from(
+            hex_project::DeviceCommand::InsertMainDevice {
+                before: None,
+                state: state.clone(),
+            },
+        ))
         .unwrap();
         let mut candidate = SessionPlayback::new(revision(&edit, &media)).unwrap();
         let position = donor.performance_frame();

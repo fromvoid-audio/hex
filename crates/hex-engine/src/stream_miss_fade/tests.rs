@@ -21,23 +21,23 @@ const BOUND: f32 = LEVEL / F as f32 + 1e-6;
 fn project(region: Option<(u64, u64)>) -> (Project, AssetId) {
     let mut editor = Editor::new(Project::new(RATE).unwrap(), 8).unwrap();
     let Created::Imported { asset, .. } = editor
-        .execute(Command::ImportAudioTrack {
+        .execute(Command::from(hex_project::ClipCommand::ImportAudioTrack {
             name: "source".into(),
             path: "source.wav".into(),
             sample_rate: RATE,
             frames: CLIP as u64,
-        })
+        }))
         .unwrap()
     else {
         panic!("import result");
     };
     if let Some((start, end)) = region {
         editor
-            .execute(Command::SetLoopRegion {
+            .execute(Command::from(hex_project::TrackCommand::SetLoopRegion {
                 start,
                 end,
                 enabled: true,
-            })
+            }))
             .unwrap();
     }
     (editor.project().clone(), asset)

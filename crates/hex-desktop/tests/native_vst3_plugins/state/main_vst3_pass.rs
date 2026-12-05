@@ -258,7 +258,9 @@ fn verify_running_main_removal(two_tracks: bool) {
     for cancel in [true, false] {
         let (submitted, resume) = h.probe_next_submitted_device_insert();
         h.service
-            .submit(Request::Edit(Command::RemoveDevice(device)))
+            .submit(Request::Edit(Command::from(
+                hex_project::DeviceCommand::RemoveDevice(device),
+            )))
             .unwrap();
         let exact = submitted.recv_timeout(Duration::from_secs(1)).unwrap();
         resume.send(()).unwrap();
@@ -466,7 +468,9 @@ fn verify_running_main_power_cycle(check: MainPowerCheck) {
     let cancelled_audio = if matches!(check, MainPowerCheck::CancelOff) {
         let (submitted, resume) = h.probe_next_submitted_device_insert();
         h.service
-            .submit(Request::Edit(Command::ToggleDeviceBypass { device }))
+            .submit(Request::Edit(Command::from(
+                hex_project::DeviceCommand::ToggleDeviceBypass { device },
+            )))
             .unwrap();
         let exact = submitted.recv_timeout(Duration::from_secs(1)).unwrap();
         assert_eq!(exact.output_identity, predecessor.output_identity);
@@ -548,10 +552,12 @@ fn verify_running_main_power_cycle(check: MainPowerCheck) {
         None
     };
     h.service
-        .submit(Request::Edit(Command::SetDeviceBypass {
-            device,
-            bypassed: true,
-        }))
+        .submit(Request::Edit(Command::from(
+            hex_project::DeviceCommand::SetDeviceBypass {
+                device,
+                bypassed: true,
+            },
+        )))
         .unwrap();
     let pending = h.next();
     assert!(pending.error.is_none(), "{:?}", pending.error);
@@ -668,10 +674,12 @@ fn assert_running_main_power_on(
     let applied = status(h).recording_source().unwrap();
     let (prepared, enqueue, _) = h.probe_next_native_publication();
     h.service
-        .submit(Request::Edit(Command::SetDeviceBypass {
-            device,
-            bypassed: false,
-        }))
+        .submit(Request::Edit(Command::from(
+            hex_project::DeviceCommand::SetDeviceBypass {
+                device,
+                bypassed: false,
+            },
+        )))
         .unwrap();
     // Let the existing control owner prepare the fresh worker while only the
     // original dry graph can render. The candidate is still held before enqueue.
@@ -921,9 +929,9 @@ fn confirmed_two_track_main_power_off_retires_the_original_worker() {
 
     let (private, enqueue, _) = h.probe_next_native_publication();
     h.service
-        .submit(Request::Edit(Command::ToggleDeviceBypass {
-            device: device_id,
-        }))
+        .submit(Request::Edit(Command::from(
+            hex_project::DeviceCommand::ToggleDeviceBypass { device: device_id },
+        )))
         .unwrap();
     let until = Instant::now() + Duration::from_secs(1);
     loop {

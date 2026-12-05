@@ -7,19 +7,19 @@ fn source_prefix_keeps_unmoved_deadlines_and_existing_source_start_admission() {
     let beat = |n, d| BeatTime::from_ratio(n, d).unwrap();
     let mut editor = Editor::new(Project::new(48_000).unwrap(), 16).unwrap();
     let Created::Track(track) = editor
-        .execute(Command::AddMidiTrack {
+        .execute(Command::from(hex_project::MidiCommand::AddMidiTrack {
             name: "prefix".into(),
-        })
+        }))
         .unwrap()
     else {
         panic!("track")
     };
     let Created::Clip(clip) = editor
-        .execute(Command::PlaceMidiClip {
+        .execute(Command::from(hex_project::MidiCommand::PlaceMidiClip {
             track,
             start: beat(4, 1),
             length: beat(4, 1),
-        })
+        }))
         .unwrap()
     else {
         panic!("clip")
@@ -31,14 +31,14 @@ fn source_prefix_keeps_unmoved_deadlines_and_existing_source_start_admission() {
         (beat(0, 1), beat(1, 4), 60),
     ] {
         let Created::Note(id) = editor
-            .execute(Command::AddMidiNote {
+            .execute(Command::from(hex_project::MidiCommand::AddMidiNote {
                 clip,
                 start,
                 duration,
                 pitch,
                 channel: 2,
                 velocity: 71,
-            })
+            }))
             .unwrap()
         else {
             panic!("note")
@@ -46,25 +46,27 @@ fn source_prefix_keeps_unmoved_deadlines_and_existing_source_start_admission() {
         ids.push(id);
     }
     editor
-        .execute(Command::SetTempoPoint {
+        .execute(Command::from(hex_project::TrackCommand::SetTempoPoint {
             beat: beat(17, 4),
             tempo: Tempo::new(93_500_000).unwrap(),
-        })
+        }))
         .unwrap();
     let before = midi_events(editor.project()).unwrap();
     editor
-        .execute(Command::UpdateMidiNotesWithSourcePrefix {
-            clip,
-            prefix: beat(1, 2),
-            notes: vec![MidiNoteUpdate {
-                note: ids[1],
-                start: BeatTime::ZERO,
-                duration: beat(1, 1),
-                pitch: 60,
-                channel: 2,
-                velocity: 71,
-            }],
-        })
+        .execute(Command::from(
+            hex_project::MidiCommand::UpdateMidiNotesWithSourcePrefix {
+                clip,
+                prefix: beat(1, 2),
+                notes: vec![MidiNoteUpdate {
+                    note: ids[1],
+                    start: BeatTime::ZERO,
+                    duration: beat(1, 1),
+                    pitch: 60,
+                    channel: 2,
+                    velocity: 71,
+                }],
+            },
+        ))
         .unwrap();
     let after = midi_events(editor.project()).unwrap();
     let held = |edges: &[hex_engine::midi_compile::CompiledMidiEvent]| {
@@ -103,14 +105,14 @@ fn source_prefix_keeps_unmoved_deadlines_and_existing_source_start_admission() {
     );
     let start = editor.project().midi_source(clip).unwrap().source_start();
     editor
-        .execute(Command::UpdateMidiNote {
+        .execute(Command::from(hex_project::MidiCommand::UpdateMidiNote {
             note: ids[1],
             start,
             duration: beat(1, 1),
             pitch: 60,
             channel: 2,
             velocity: 71,
-        })
+        }))
         .unwrap();
     let admitted = midi_events(editor.project()).unwrap();
     assert_eq!(held(&admitted), held(&before));
@@ -148,25 +150,25 @@ fn source_prefix_preserves_crossing_gates_in_looped_trimmed_and_reversed_windows
     ] {
         let mut editor = Editor::new(Project::new(48_000).unwrap(), 16).unwrap();
         let Created::Track(track) = editor
-            .execute(Command::AddMidiTrack {
+            .execute(Command::from(hex_project::MidiCommand::AddMidiTrack {
                 name: "prefix".into(),
-            })
+            }))
             .unwrap()
         else {
             panic!("track")
         };
         let Created::Clip(clip) = editor
-            .execute(Command::PlaceMidiClip {
+            .execute(Command::from(hex_project::MidiCommand::PlaceMidiClip {
                 track,
                 start: beat(4),
                 length: beat(9),
-            })
+            }))
             .unwrap()
         else {
             panic!("clip")
         };
         editor
-            .execute(Command::SetMidiClipSource {
+            .execute(Command::from(hex_project::MidiCommand::SetMidiClipSource {
                 clip,
                 source_length: beat(6),
                 source_start: BeatTime::ZERO,
@@ -174,18 +176,18 @@ fn source_prefix_preserves_crossing_gates_in_looped_trimmed_and_reversed_windows
                 loop_end: beat(4),
                 looping,
                 length: beat(9),
-            })
+            }))
             .unwrap();
         let mut add_note = |start, duration, pitch| {
             let Created::Note(id) = editor
-                .execute(Command::AddMidiNote {
+                .execute(Command::from(hex_project::MidiCommand::AddMidiNote {
                     clip,
                     start,
                     duration,
                     pitch,
                     channel: 2,
                     velocity: 71,
-                })
+                }))
                 .unwrap()
             else {
                 panic!("note")
@@ -197,32 +199,38 @@ fn source_prefix_preserves_crossing_gates_in_looped_trimmed_and_reversed_windows
         let moved = add_note(beat(2), beat(2), 67);
         if trimmed {
             editor
-                .execute(Command::TrimMidiClipEdge {
+                .execute(Command::from(hex_project::MidiCommand::TrimMidiClipEdge {
                     clip,
                     edge: TrimEdge::Left,
                     beat: beat(5),
-                })
+                }))
                 .unwrap();
         }
         if reversed {
-            editor.execute(Command::ReverseClips(vec![clip])).unwrap();
+            editor
+                .execute(Command::from(hex_project::ClipCommand::ReverseClips(vec![
+                    clip,
+                ])))
+                .unwrap();
         }
         let before = midi_events(editor.project()).unwrap();
         let old_clip = editor.project().midi_clip(clip).unwrap().clone();
         let duration = beat(2);
         editor
-            .execute(Command::UpdateMidiNotesWithSourcePrefix {
-                clip,
-                prefix: beat(1),
-                notes: vec![MidiNoteUpdate {
-                    note: moved,
-                    start: BeatTime::ZERO,
-                    duration,
-                    pitch: 67,
-                    channel: 2,
-                    velocity: 71,
-                }],
-            })
+            .execute(Command::from(
+                hex_project::MidiCommand::UpdateMidiNotesWithSourcePrefix {
+                    clip,
+                    prefix: beat(1),
+                    notes: vec![MidiNoteUpdate {
+                        note: moved,
+                        start: BeatTime::ZERO,
+                        duration,
+                        pitch: 67,
+                        channel: 2,
+                        velocity: 71,
+                    }],
+                },
+            ))
             .unwrap();
 
         let new_clip = editor.project().midi_clip(clip).unwrap();

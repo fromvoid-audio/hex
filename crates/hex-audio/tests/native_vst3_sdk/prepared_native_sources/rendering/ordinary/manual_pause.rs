@@ -29,11 +29,11 @@ fn paused_ordinary_hold_releases_before_resumed_authored_pcm() {
     const QUANTUM: usize = 256;
     let mut f = fixture_with_authored("processing", 2, QUANTUM as u16, &[7]);
     f.editor
-        .execute(Command::SetLoopRegion {
+        .execute(Command::from(hex_project::TrackCommand::SetLoopRegion {
             start: 0,
             end: 64,
             enabled: true,
-        })
+        }))
         .unwrap();
     let root = f.control.native_candidate_root();
     let playback = compile(&f, true);

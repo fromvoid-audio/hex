@@ -16,15 +16,15 @@ fn bytes(value: &Value) -> Vec<u8> {
 fn fixture() -> Project {
     let mut editor = Editor::new(Project::new(48_000).unwrap(), 8).unwrap();
     let Created::Track(track) = editor
-        .execute(Command::AddTrack {
+        .execute(Command::from(hex_project::TrackCommand::AddTrack {
             name: "Case Preserved".into(),
-        })
+        }))
         .unwrap()
     else {
         panic!("track")
     };
     editor
-        .execute(Command::InsertDevice {
+        .execute(Command::from(hex_project::DeviceCommand::InsertDevice {
             track,
             before: None,
             state: NativeDeviceState::new(
@@ -37,44 +37,50 @@ fn fixture() -> Project {
             .unwrap()
             .with_output_gain_millidb(-9500)
             .unwrap(),
-        })
+        }))
         .unwrap();
     let state = editor.project().track(track).unwrap().devices()[0]
         .state()
         .clone();
     editor
-        .execute(Command::InsertInstrument {
-            track,
-            state: state.clone(),
-        })
+        .execute(Command::from(
+            hex_project::DeviceCommand::InsertInstrument {
+                track,
+                state: state.clone(),
+            },
+        ))
         .unwrap();
     let Created::ReturnTrack(bus) = editor
-        .execute(Command::AddReturnTrack {
+        .execute(Command::from(hex_project::TrackCommand::AddReturnTrack {
             name: "return".into(),
-        })
+        }))
         .unwrap()
     else {
         panic!("return")
     };
     editor
-        .execute(Command::InsertReturnDevice {
-            return_track: bus,
-            before: None,
-            state: state.clone(),
-        })
+        .execute(Command::from(
+            hex_project::DeviceCommand::InsertReturnDevice {
+                return_track: bus,
+                before: None,
+                state: state.clone(),
+            },
+        ))
         .unwrap();
     editor
-        .execute(Command::InsertMainDevice {
-            before: None,
-            state,
-        })
+        .execute(Command::from(
+            hex_project::DeviceCommand::InsertMainDevice {
+                before: None,
+                state,
+            },
+        ))
         .unwrap();
     editor
-        .execute(Command::AddAsset {
+        .execute(Command::from(hex_project::ClipCommand::AddAsset {
             path: "Media/Original.WAV".into(),
             sample_rate: 48_000,
             frames: 128,
-        })
+        }))
         .unwrap();
     editor.project().clone()
 }
@@ -149,7 +155,11 @@ fn current_opaque_host_gains_roundtrip_preserving_history_and_destination() {
     let project = fixture();
     assert_eq!(decode(&encode(&project).unwrap()).unwrap(), project);
     let mut editor = Editor::new(project.clone(), 8).unwrap();
-    editor.execute(Command::MasterGain { gain: 0.25 }).unwrap();
+    editor
+        .execute(Command::from(hex_project::TrackCommand::MasterGain {
+            gain: 0.25,
+        }))
+        .unwrap();
     assert_eq!(
         decode(&encode(editor.project()).unwrap()).unwrap(),
         *editor.project()

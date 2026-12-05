@@ -78,11 +78,13 @@ fn passive_note_hover_tracks_both_edges_and_clears_without_editing(cx: &mut Test
     visual.run_until_parked();
     editor.update(&mut visual, |v, _| {
         let track = v.selected_track.unwrap();
-        assert!(v.enqueue(Request::Edit(Command::PlaceMidiClip {
-            track,
-            start: BeatTime::from_quarters(4).unwrap(),
-            length: BeatTime::from_quarters(4).unwrap(),
-        })));
+        assert!(v.enqueue(Request::Edit(Command::from(
+            hex_project::MidiCommand::PlaceMidiClip {
+                track,
+                start: BeatTime::from_quarters(4).unwrap(),
+                length: BeatTime::from_quarters(4).unwrap(),
+            }
+        ))));
     });
     pump(&editor, &mut visual);
     assert!(!matches!(
@@ -95,14 +97,16 @@ fn passive_note_hover_tracks_both_edges_and_clears_without_editing(cx: &mut Test
 fn tiny_note_hover_and_hits_follow_time_pitch_zoom_and_draw_mode(cx: &mut TestAppContext) {
     let (mut visual, editor, _environment, clip) = fixture(cx);
     editor.update(&mut visual, |v, _| {
-        assert!(v.enqueue(Request::Edit(Command::AddMidiNote {
-            clip,
-            start: BeatTime::from_quarters(2).unwrap(),
-            duration: BeatTime::from_raw(BeatTime::ONE.raw() / 512),
-            pitch: 65,
-            channel: 0,
-            velocity: 100,
-        })));
+        assert!(v.enqueue(Request::Edit(Command::from(
+            hex_project::MidiCommand::AddMidiNote {
+                clip,
+                start: BeatTime::from_quarters(2).unwrap(),
+                duration: BeatTime::from_raw(BeatTime::ONE.raw() / 512),
+                pitch: 65,
+                channel: 0,
+                velocity: 100,
+            }
+        ))));
     });
     pump(&editor, &mut visual);
     let (before, note) = editor.read_with(&visual, |v, _| {

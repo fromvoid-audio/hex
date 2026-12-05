@@ -20,13 +20,15 @@ fn cancelled_picker_and_stale_responses_cannot_release_the_original() {
     let destination = directory.join("copy");
     let mut session = Session::new(48_000, 4, 4096).unwrap();
     let Created::Device(device) = session
-        .command(Command::InsertMainDevice {
-            before: None,
-            state: hex_engine::default_native_device_state(DeviceTypeId::from_static(
-                "hex.utility",
-            ))
-            .unwrap(),
-        })
+        .command(Command::from(
+            hex_project::DeviceCommand::InsertMainDevice {
+                before: None,
+                state: hex_engine::default_native_device_state(DeviceTypeId::from_static(
+                    "hex.utility",
+                ))
+                .unwrap(),
+            },
+        ))
         .unwrap()
     else {
         panic!("fixture did not create a device");
@@ -328,13 +330,15 @@ fn file_action_selects_a_finished_take_without_applying_it(cx: &mut gpui::TestAp
     let path = directory.join("finished.hex-automation-draft");
     let mut capture = Session::new(48_000, 4, 4096).unwrap();
     let Created::Device(device) = capture
-        .command(Command::InsertMainDevice {
-            before: None,
-            state: hex_engine::default_native_device_state(DeviceTypeId::from_static(
-                "hex.utility",
-            ))
-            .unwrap(),
-        })
+        .command(Command::from(
+            hex_project::DeviceCommand::InsertMainDevice {
+                before: None,
+                state: hex_engine::default_native_device_state(DeviceTypeId::from_static(
+                    "hex.utility",
+                ))
+                .unwrap(),
+            },
+        ))
         .unwrap()
     else {
         panic!("fixture did not create a device");

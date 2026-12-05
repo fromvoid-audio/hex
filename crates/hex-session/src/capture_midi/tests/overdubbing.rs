@@ -5,19 +5,21 @@ fn playing_capture_aligns_to_timeline_and_respects_overdub_mode() {
     let (mut editor, track) = instrument_project();
     // Existing clip at beat 4..8 (bar 2) with pitch 60.
     editor
-        .execute(Command::PlaceMidiClipWithNotes {
-            track,
-            start: BeatTime::from_quarters(4).unwrap(),
-            length: BeatTime::from_quarters(4).unwrap(),
-            notes: vec![MidiNoteInsert {
-                active: true,
-                start: BeatTime::ZERO,
-                duration: BeatTime::ONE,
-                pitch: 60,
-                channel: 0,
-                velocity: 100,
-            }],
-        })
+        .execute(Command::from(
+            hex_project::MidiCommand::PlaceMidiClipWithNotes {
+                track,
+                start: BeatTime::from_quarters(4).unwrap(),
+                length: BeatTime::from_quarters(4).unwrap(),
+                notes: vec![MidiNoteInsert {
+                    active: true,
+                    start: BeatTime::ZERO,
+                    duration: BeatTime::ONE,
+                    pitch: 60,
+                    channel: 0,
+                    velocity: 100,
+                }],
+            },
+        ))
         .unwrap();
 
     let tempo = editor.project().tempo_map().clone();
@@ -61,15 +63,17 @@ fn playing_capture_aligns_to_timeline_and_respects_overdub_mode() {
     let original_note = original.notes()[0].id();
     let kind = hex_project::MidiLaneKind::ControlChange(1);
     editor
-        .execute(Command::SetMidiExpressionLane {
-            clip,
-            kind,
-            points: vec![hex_project::MidiLanePoint {
-                beat: BeatTime::ZERO,
-                channel: 0,
-                value: 42,
-            }],
-        })
+        .execute(Command::from(
+            hex_project::MidiCommand::SetMidiExpressionLane {
+                clip,
+                kind,
+                points: vec![hex_project::MidiLanePoint {
+                    beat: BeatTime::ZERO,
+                    channel: 0,
+                    value: 42,
+                }],
+            },
+        ))
         .unwrap();
     let mut extended = phrase.clone();
     extended.notes[0].start_frame = 0;
@@ -94,16 +98,18 @@ fn playing_capture_aligns_to_timeline_and_respects_overdub_mode() {
     .unwrap()
     .with_clip_gain(hex_project::ClipGain::new(-3000).unwrap());
     editor
-        .execute(Command::ReplaceMidiClipVolume {
-            clip,
-            volume: volume.clone(),
-        })
+        .execute(Command::from(
+            hex_project::MidiCommand::ReplaceMidiClipVolume {
+                clip,
+                volume: volume.clone(),
+            },
+        ))
         .unwrap();
     editor
-        .execute(Command::SetMidiClipGain {
+        .execute(Command::from(hex_project::MidiCommand::SetMidiClipGain {
             clip,
             gain: volume.clip_gain(),
-        })
+        }))
         .unwrap();
     assert_eq!(editor.project().midi_clip(clip).unwrap().volume(), &volume);
     let reason = build_capture_midi(
@@ -131,10 +137,12 @@ fn playing_capture_aligns_to_timeline_and_respects_overdub_mode() {
         panic!("arrangement")
     };
     editor
-        .execute(Command::RetrospectiveCapture {
-            commands,
-            session_notes: None,
-        })
+        .execute(Command::from(
+            hex_project::TrackCommand::RetrospectiveCapture {
+                commands,
+                session_notes: None,
+            },
+        ))
         .unwrap();
     let retained = editor.project().midi_clip(clip).unwrap();
     assert!(retained.expression_lane(kind).is_some());
@@ -207,9 +215,9 @@ fn playing_capture_aligns_to_timeline_and_respects_overdub_mode() {
 fn session_capture_is_one_reversible_edit_and_rejections_preserve_history() {
     let (mut editor, track) = instrument_project();
     let Created::Scene(scene) = editor
-        .execute(Command::AddScene {
+        .execute(Command::from(hex_project::ClipCommand::AddScene {
             name: "scene".into(),
-        })
+        }))
         .unwrap()
     else {
         panic!("scene")
@@ -233,31 +241,35 @@ fn session_capture_is_one_reversible_edit_and_rejections_preserve_history() {
         panic!("scene")
     };
     let commands = vec![
-        Command::SetProjectTempo {
+        Command::from(hex_project::TrackCommand::SetProjectTempo {
             tempo: hex_project::Tempo::new(90_000_000).unwrap(),
-        },
-        Command::CreateSessionMidiClip {
+        }),
+        Command::from(hex_project::ClipCommand::CreateSessionMidiClip {
             track,
             scene,
             name: "captured".into(),
             source_length,
-        },
+        }),
     ];
     let original = editor.project().clone();
     assert!(
         editor
-            .execute(Command::RetrospectiveCapture {
-                commands: commands.clone(),
-                session_notes: None
-            })
+            .execute(Command::from(
+                hex_project::TrackCommand::RetrospectiveCapture {
+                    commands: commands.clone(),
+                    session_notes: None
+                }
+            ))
             .is_err()
     );
     assert_eq!(editor.project(), &original);
     let Created::SessionClip(id) = editor
-        .execute(Command::RetrospectiveCapture {
-            commands,
-            session_notes: Some(notes),
-        })
+        .execute(Command::from(
+            hex_project::TrackCommand::RetrospectiveCapture {
+                commands,
+                session_notes: Some(notes),
+            },
+        ))
         .unwrap()
     else {
         panic!("clip")
@@ -317,22 +329,26 @@ fn looped_overdub_bounds_expansion_and_preserves_plain_and_expressive_repeats() 
             expression_points: points.clone(),
         };
         editor
-            .execute(Command::PlaceMidiClipWithExpressiveNotes {
-                track,
-                start: q(0),
-                length: q(1),
-                notes: vec![note],
-            })
+            .execute(Command::from(
+                hex_project::MidiCommand::PlaceMidiClipWithExpressiveNotes {
+                    track,
+                    start: q(0),
+                    length: q(1),
+                    notes: vec![note],
+                },
+            ))
             .unwrap();
         let clip = editor.project().track(track).unwrap().midi_clips()[0].id();
-        let resize = |length| Command::SetMidiClipSource {
-            clip,
-            source_length: q(1),
-            source_start: q(0),
-            loop_start: q(0),
-            loop_end: q(1),
-            looping: true,
-            length,
+        let resize = |length| {
+            Command::from(hex_project::MidiCommand::SetMidiClipSource {
+                clip,
+                source_length: q(1),
+                source_start: q(0),
+                loop_start: q(0),
+                loop_end: q(1),
+                looping: true,
+                length,
+            })
         };
         let plan = |p: &Project| {
             overdub::build_overdub_or_place_command(
@@ -360,7 +376,10 @@ fn looped_overdub_bounds_expansion_and_preserves_plain_and_expressive_repeats() 
             .unwrap();
         let command = plan(editor.project()).unwrap();
         assert_eq!(
-            matches!(command, Command::PlaceMidiClipWithNotes { .. }),
+            matches!(
+                (command).as_midi(),
+                Some(hex_project::MidiCommand::PlaceMidiClipWithNotes { .. })
+            ),
             cents == 0
         );
         editor.execute(command).unwrap();
@@ -391,16 +410,20 @@ fn linked_overdub_requires_explicit_detachment_and_preserves_sibling_notes() {
     };
     let length = BeatTime::from_quarters(4).unwrap();
     editor
-        .execute(Command::PlaceMidiClipWithNotes {
-            track,
-            start: BeatTime::ZERO,
-            length,
-            notes: vec![note],
-        })
+        .execute(Command::from(
+            hex_project::MidiCommand::PlaceMidiClipWithNotes {
+                track,
+                start: BeatTime::ZERO,
+                length,
+                notes: vec![note],
+            },
+        ))
         .unwrap();
     let clip = editor.project().track(track).unwrap().midi_clips()[0].id();
     editor
-        .execute(Command::DuplicateAliasClips(vec![clip]))
+        .execute(Command::from(
+            hex_project::ClipCommand::DuplicateAliasClips(vec![clip]),
+        ))
         .unwrap();
     let plan = |project: &Project| {
         overdub::build_overdub_or_place_command(
@@ -414,7 +437,9 @@ fn linked_overdub_requires_explicit_detachment_and_preserves_sibling_notes() {
     assert!(plan(editor.project()).unwrap_err().contains("unique"));
     assert!(editor.project().clip_alias(clip).is_some());
     editor
-        .execute(Command::MakeClipsUnique(vec![clip]))
+        .execute(Command::from(hex_project::ClipCommand::MakeClipsUnique(
+            vec![clip],
+        )))
         .unwrap();
     editor.execute(plan(editor.project()).unwrap()).unwrap();
     let clips = editor.project().track(track).unwrap().midi_clips();
@@ -437,12 +462,14 @@ fn overdub_does_not_flatten_muted_clips_or_drop_cropped_source_notes() {
         velocity: 80,
     };
     editor
-        .execute(Command::PlaceMidiClipWithNotes {
-            track,
-            start: q(0),
-            length: q(4),
-            notes: vec![old],
-        })
+        .execute(Command::from(
+            hex_project::MidiCommand::PlaceMidiClipWithNotes {
+                track,
+                start: q(0),
+                length: q(4),
+                notes: vec![old],
+            },
+        ))
         .unwrap();
     let clip = editor.project().track(track).unwrap().midi_clips()[0].id();
     let plan = |p: &Project| {
@@ -459,10 +486,10 @@ fn overdub_does_not_flatten_muted_clips_or_drop_cropped_source_notes() {
         )
     };
     editor
-        .execute(Command::SetClipActive {
+        .execute(Command::from(hex_project::ClipCommand::SetClipActive {
             clip,
             active: false,
-        })
+        }))
         .unwrap();
     assert!(
         plan(editor.project())
@@ -470,11 +497,14 @@ fn overdub_does_not_flatten_muted_clips_or_drop_cropped_source_notes() {
             .contains("inactive clip")
     );
     editor
-        .execute(Command::SetClipActive { clip, active: true })
+        .execute(Command::from(hex_project::ClipCommand::SetClipActive {
+            clip,
+            active: true,
+        }))
         .unwrap();
     for length in [2, 3] {
         editor
-            .execute(Command::SetMidiClipSource {
+            .execute(Command::from(hex_project::MidiCommand::SetMidiClipSource {
                 clip,
                 source_length: q(4),
                 source_start: q(0),
@@ -482,7 +512,7 @@ fn overdub_does_not_flatten_muted_clips_or_drop_cropped_source_notes() {
                 loop_end: q(4),
                 looping: false,
                 length: q(length),
-            })
+            }))
             .unwrap();
         assert!(
             plan(editor.project())
@@ -495,7 +525,7 @@ fn overdub_does_not_flatten_muted_clips_or_drop_cropped_source_notes() {
         assert_eq!(notes[0].duration(), q(2));
     }
     editor
-        .execute(Command::SetMidiClipSource {
+        .execute(Command::from(hex_project::MidiCommand::SetMidiClipSource {
             clip,
             source_length: q(4),
             source_start: q(0),
@@ -503,16 +533,16 @@ fn overdub_does_not_flatten_muted_clips_or_drop_cropped_source_notes() {
             loop_end: q(4),
             looping: true,
             length: q(8),
-        })
+        }))
         .unwrap();
     assert!(plan(editor.project()).is_ok());
     // A full repeat remains, but the leading tail must retain Note Chase.
     editor
-        .execute(Command::TrimMidiClipEdge {
+        .execute(Command::from(hex_project::MidiCommand::TrimMidiClipEdge {
             clip,
             edge: hex_project::TrimEdge::Left,
             beat: q(3),
-        })
+        }))
         .unwrap();
     assert!(plan(editor.project()).unwrap_err().contains("retrigger"));
 }
@@ -579,10 +609,12 @@ fn tied_capture_uses_the_last_onset_across_channels() {
         panic!("arrangement")
     };
     editor
-        .execute(Command::RetrospectiveCapture {
-            commands,
-            session_notes: None,
-        })
+        .execute(Command::from(
+            hex_project::TrackCommand::RetrospectiveCapture {
+                commands,
+                session_notes: None,
+            },
+        ))
         .unwrap();
     let notes = editor.project().track(track).unwrap().midi_clips()[0].notes();
     assert_eq!(notes.len(), 1);

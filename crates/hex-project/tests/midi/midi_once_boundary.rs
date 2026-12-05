@@ -12,35 +12,35 @@ fn fixture(
 ) -> (Project, hex_project::ClipId, hex_project::ClipId) {
     let mut e = Editor::new(Project::new(48000).unwrap(), 32).unwrap();
     let Created::Track(track) = e
-        .execute(Command::AddTrack {
+        .execute(Command::from(hex_project::TrackCommand::AddTrack {
             name: "retained".into(),
-        })
+        }))
         .unwrap()
     else {
         panic!("track")
     };
     let Created::Clip(clip) = e
-        .execute(Command::PlaceMidiClip {
+        .execute(Command::from(hex_project::MidiCommand::PlaceMidiClip {
             track,
             start: b(1),
             length: b(12),
-        })
+        }))
         .unwrap()
     else {
         panic!("clip")
     };
     for (start, duration, pitch) in [(4, 4, 60), (10, 2, 64)] {
-        e.execute(Command::AddMidiNote {
+        e.execute(Command::from(hex_project::MidiCommand::AddMidiNote {
             clip,
             start: b(start),
             duration: b(duration),
             pitch,
             channel: 0,
             velocity: 100,
-        })
+        }))
         .unwrap();
     }
-    e.execute(Command::SetMidiClipSource {
+    e.execute(Command::from(hex_project::MidiCommand::SetMidiClipSource {
         clip,
         source_length: b(12),
         source_start: b(2),
@@ -48,21 +48,23 @@ fn fixture(
         loop_end: b(6),
         looping,
         length: b(20),
-    })
+    }))
     .unwrap();
     let Created::Scene(scene) = e
-        .execute(Command::AddScene {
+        .execute(Command::from(hex_project::ClipCommand::AddScene {
             name: "retained".into(),
-        })
+        }))
         .unwrap()
     else {
         panic!("scene")
     };
     let Created::SessionClip(session) = e
-        .execute(Command::CopyArrangementMidiToSession {
-            source: clip,
-            scene,
-        })
+        .execute(Command::from(
+            hex_project::ClipCommand::CopyArrangementMidiToSession {
+                source: clip,
+                scene,
+            },
+        ))
         .unwrap()
     else {
         panic!("session")
@@ -136,7 +138,7 @@ fn repeating_sources_keep_their_existing_loop_law_for_both_policies() {
 fn once_boundary_source_edits_history_copies_and_validation_preserve_policy() {
     let (p, clip, session) = fixture(Boundary::LoopEnd, false);
     let mut e = Editor::new(p.clone(), 32).unwrap();
-    e.execute(Command::SetMidiClipSource {
+    e.execute(Command::from(hex_project::MidiCommand::SetMidiClipSource {
         clip,
         source_length: b(12),
         source_start: b(2),
@@ -144,7 +146,7 @@ fn once_boundary_source_edits_history_copies_and_validation_preserve_policy() {
         loop_end: b(8),
         looping: false,
         length: b(20),
-    })
+    }))
     .unwrap();
     assert_eq!(
         e.project()
@@ -167,30 +169,34 @@ fn once_boundary_source_edits_history_copies_and_validation_preserve_policy() {
     );
     let before = e.project().clone();
     assert!(
-        e.execute(Command::SetSessionMidiClipSource {
-            clip: session,
-            source_length: b(12),
-            source_start: b(6),
-            loop_start: b(2),
-            loop_end: b(6),
-            looping: false
-        })
+        e.execute(Command::from(
+            hex_project::ClipCommand::SetSessionMidiClipSource {
+                clip: session,
+                source_length: b(12),
+                source_start: b(6),
+                loop_start: b(2),
+                loop_end: b(6),
+                looping: false
+            }
+        ))
         .is_err()
     );
     assert_eq!(*e.project(), before);
     let Created::Scene(scene) = e
-        .execute(Command::AddScene {
+        .execute(Command::from(hex_project::ClipCommand::AddScene {
             name: "copy".into(),
-        })
+        }))
         .unwrap()
     else {
         panic!("scene")
     };
     let Created::SessionClip(copy) = e
-        .execute(Command::CopyArrangementMidiToSession {
-            source: clip,
-            scene,
-        })
+        .execute(Command::from(
+            hex_project::ClipCommand::CopyArrangementMidiToSession {
+                source: clip,
+                scene,
+            },
+        ))
         .unwrap()
     else {
         panic!("copy")
@@ -210,7 +216,12 @@ fn once_boundary_source_edits_history_copies_and_validation_preserve_policy() {
         .preview_edge_trim(hex_project::TrimEdge::Left, b(20))
         .unwrap();
     assert!(trim.source_start() < b(8));
-    let Created::Clip(duplicate) = e.execute(Command::DuplicateMidiClip(clip)).unwrap() else {
+    let Created::Clip(duplicate) = e
+        .execute(Command::from(hex_project::MidiCommand::DuplicateMidiClip(
+            clip,
+        )))
+        .unwrap()
+    else {
         panic!("duplicate")
     };
     assert_eq!(
@@ -258,12 +269,14 @@ fn section_edge_and_shared_seam_edits_keep_loop_end_silence_and_history() {
         let mut sections = Vec::new();
         for (start, end) in [(0, 4), (4, 8)] {
             let Created::ArrangementSection(section) = e
-                .execute(Command::AddArrangementSection {
-                    name: "edge".into(),
-                    color: hex_project::ElementColor::Cyan,
-                    start: b(start),
-                    end: b(end),
-                })
+                .execute(Command::from(
+                    hex_project::SectionCommand::AddArrangementSection {
+                        name: "edge".into(),
+                        color: hex_project::ElementColor::Cyan,
+                        start: b(start),
+                        end: b(end),
+                    },
+                ))
                 .unwrap()
             else {
                 panic!("section")
@@ -272,18 +285,20 @@ fn section_edge_and_shared_seam_edits_keep_loop_end_silence_and_history() {
         }
         let before = e.project().clone();
         e.execute(if shared {
-            Command::ResizeArrangementSectionBoundary {
-                left: sections[0],
-                right: sections[1],
-                boundary: b(3),
-                marker_only: false,
-            }
+            Command::from(
+                hex_project::SectionCommand::ResizeArrangementSectionBoundary {
+                    left: sections[0],
+                    right: sections[1],
+                    boundary: b(3),
+                    marker_only: false,
+                },
+            )
         } else {
-            Command::ResizeArrangementSectionEdge {
+            Command::from(hex_project::SectionCommand::ResizeArrangementSectionEdge {
                 section: sections[0],
                 edge: hex_project::TrimEdge::Right,
                 boundary: b(2),
-            }
+            })
         })
         .unwrap();
         // The original prefix retains the complete authored source, including

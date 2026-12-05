@@ -11,36 +11,40 @@ fn repeat_handle_extension_projects_only_audible_musical_occurrences() {
     for (sample_rate, micro_bpm) in [(48_000, 120_000_000), (44_100, 149_123_456)] {
         let mut editor = Editor::new(Project::new(sample_rate).unwrap(), 32).unwrap();
         editor
-            .execute(Command::SetTempoPoint {
+            .execute(Command::from(hex_project::TrackCommand::SetTempoPoint {
                 beat: BeatTime::ZERO,
                 tempo: Tempo::new(micro_bpm).unwrap(),
-            })
+            }))
             .unwrap();
         let Created::Imported { clip, .. } = editor
-            .execute(Command::ImportAudioTrack {
+            .execute(Command::from(hex_project::ClipCommand::ImportAudioTrack {
                 name: "fractional musical cycle".into(),
                 path: "never-opened.wav".into(),
                 sample_rate,
                 frames: 1_006,
-            })
+            }))
             .unwrap()
         else {
             panic!("import")
         };
         editor
-            .execute(Command::SetAudioClipMusical {
-                clip,
-                enabled: true,
-            })
+            .execute(Command::from(
+                hex_project::ClipCommand::SetAudioClipMusical {
+                    clip,
+                    enabled: true,
+                },
+            ))
             .unwrap();
         for repeats in 1..=8 {
             editor
-                .execute(Command::ResizeAudioClipView {
-                    clip,
-                    operation: AudioViewResizeOperation::RepeatOuterEnd {
-                        project_frame: 1_006 * repeats,
+                .execute(Command::from(
+                    hex_project::ClipCommand::ResizeAudioClipView {
+                        clip,
+                        operation: AudioViewResizeOperation::RepeatOuterEnd {
+                            project_frame: 1_006 * repeats,
+                        },
                     },
-                })
+                ))
                 .unwrap();
             let canonical = editor.project().clip(clip).unwrap();
             let projection =
@@ -57,12 +61,14 @@ fn repeat_handle_extension_projects_only_audible_musical_occurrences() {
             assert_eq!(projection.occurrence_count(), repeats);
             assert_eq!(canonical.source_length(), 1_006);
             editor
-                .execute(Command::ResizeAudioClipView {
-                    clip,
-                    operation: AudioViewResizeOperation::RepeatOuterEnd {
-                        project_frame: 1_006 * repeats + 1,
+                .execute(Command::from(
+                    hex_project::ClipCommand::ResizeAudioClipView {
+                        clip,
+                        operation: AudioViewResizeOperation::RepeatOuterEnd {
+                            project_frame: 1_006 * repeats + 1,
+                        },
                     },
-                })
+                ))
                 .unwrap();
             let projection = AudioViewProjection::new(
                 editor.project().clip(clip).unwrap(),
@@ -89,7 +95,7 @@ fn review_adjacent_fixture() -> (Editor, ClipId, ClipId, ClipId) {
     let track = editor.project().tracks()[0].id();
     let asset = editor.project().clip(clip).unwrap().asset();
     let Created::Clip(audio) = editor
-        .execute(Command::PlaceClip {
+        .execute(Command::from(hex_project::ClipCommand::PlaceClip {
             track,
             asset,
             start: 48_000,
@@ -97,17 +103,17 @@ fn review_adjacent_fixture() -> (Editor, ClipId, ClipId, ClipId) {
             source_offset: 2_000,
             source_length: 120_000,
             looping: false,
-        })
+        }))
         .unwrap()
     else {
         panic!("audio")
     };
     let Created::Clip(midi) = editor
-        .execute(Command::PlaceMidiClip {
+        .execute(Command::from(hex_project::MidiCommand::PlaceMidiClip {
             track,
             start: beat(3 * Q),
             length: beat(Q),
-        })
+        }))
         .unwrap()
     else {
         panic!("midi")
@@ -121,7 +127,10 @@ fn review_adjacent_fixture() -> (Editor, ClipId, ClipId, ClipId) {
 fn review_outer_noop_preserves_adjacent_ids_and_redo() {
     let (mut editor, clip, _, _) = review_adjacent_fixture();
     editor
-        .execute(Command::SetAudioClipGain { clip, millidb: 100 })
+        .execute(Command::from(hex_project::ClipCommand::SetAudioClipGain {
+            clip,
+            millidb: 100,
+        }))
         .unwrap();
     let future = editor.project().snapshot();
     assert!(editor.undo());
@@ -129,12 +138,14 @@ fn review_outer_noop_preserves_adjacent_ids_and_redo() {
     assert!(!editor.can_undo());
     assert!(editor.can_redo());
     editor
-        .execute(Command::ResizeAudioClipView {
-            clip,
-            operation: AudioViewResizeOperation::OuterEnd {
-                project_frame: 48_000,
+        .execute(Command::from(
+            hex_project::ClipCommand::ResizeAudioClipView {
+                clip,
+                operation: AudioViewResizeOperation::OuterEnd {
+                    project_frame: 48_000,
+                },
             },
-        })
+        ))
         .unwrap();
     assert_eq!(editor.project().snapshot(), before);
     assert!(!editor.can_undo());
@@ -149,12 +160,14 @@ fn review_outer_shrink_preserves_adjacent_audio_midi_and_one_history_step() {
     let old_audio = editor.project().clip(audio).unwrap().clone();
     let old_midi = editor.project().midi_clip(midi).unwrap().clone();
     editor
-        .execute(Command::ResizeAudioClipView {
-            clip,
-            operation: AudioViewResizeOperation::OuterEnd {
-                project_frame: 36_000,
+        .execute(Command::from(
+            hex_project::ClipCommand::ResizeAudioClipView {
+                clip,
+                operation: AudioViewResizeOperation::OuterEnd {
+                    project_frame: 36_000,
+                },
             },
-        })
+        ))
         .unwrap();
     assert_eq!(editor.project().clip(audio), Some(&old_audio));
     assert_eq!(editor.project().midi_clip(midi), Some(&old_midi));
@@ -172,12 +185,12 @@ fn review_outer_shrink_preserves_adjacent_audio_midi_and_one_history_step() {
 fn review_outer_growth_cuts_only_new_tail_and_prepare_refusal_is_atomic() {
     let (mut editor, clip, audio, midi) = review_adjacent_fixture();
     let before = editor.project().snapshot();
-    let command = Command::ResizeAudioClipView {
+    let command = Command::from(hex_project::ClipCommand::ResizeAudioClipView {
         clip,
         operation: AudioViewResizeOperation::OuterEnd {
             project_frame: 84_000,
         },
-    };
+    });
     let check = |candidate: &Project| {
         assert!(candidate.clip(audio).is_none());
         let retained = candidate.midi_clip(midi).unwrap();
@@ -226,23 +239,28 @@ fn beat(raw: u64) -> BeatTime {
 fn base(musical: bool) -> (Editor, ClipId) {
     let mut e = Editor::new(Project::new(48_000).unwrap(), 32).unwrap();
     let Created::Imported { clip, .. } = e
-        .execute(Command::ImportAudioTrack {
+        .execute(Command::from(hex_project::ClipCommand::ImportAudioTrack {
             name: "root".into(),
             path: "never-opened.wav".into(),
             sample_rate: 48_000,
             frames: 480_000,
-        })
+        }))
         .unwrap()
     else {
         panic!("import")
     };
-    e.execute(Command::SetAudioClipPitch { clip, cents: 123 })
-        .unwrap();
+    e.execute(Command::from(hex_project::ClipCommand::SetAudioClipPitch {
+        clip,
+        cents: 123,
+    }))
+    .unwrap();
     if musical {
-        e.execute(Command::SetAudioClipMusical {
-            clip,
-            enabled: true,
-        })
+        e.execute(Command::from(
+            hex_project::ClipCommand::SetAudioClipMusical {
+                clip,
+                enabled: true,
+            },
+        ))
         .unwrap();
     }
     (e, clip)
@@ -272,10 +290,10 @@ fn beat_fixture() -> (Editor, ClipId) {
 fn beat_fixture_in(mode: AudioViewMode) -> (Editor, ClipId) {
     let (mut e, id) = base(true);
     for (at, bpm) in [(3 * Q, 241_123_456), (5 * Q, 60_333_333)] {
-        e.execute(Command::SetTempoPoint {
+        e.execute(Command::from(hex_project::TrackCommand::SetTempoPoint {
             beat: beat(at),
             tempo: Tempo::new(bpm).unwrap(),
-        })
+        }))
         .unwrap();
     }
     let mut s = e.project().snapshot();
@@ -431,11 +449,11 @@ fn trim_across_cycles_and_split_preserve_phase_root_identity_and_single_history_
                 .unwrap()
                 .occurrence(2)
                 .unwrap();
-        e.execute(Command::TrimClipEdge {
+        e.execute(Command::from(hex_project::ClipCommand::TrimClipEdge {
             clip: id,
             edge: TrimEdge::Left,
             frame: cut,
-        })
+        }))
         .unwrap();
         let c = e.project().clip(id).unwrap();
         assert!(std::sync::Arc::ptr_eq(
@@ -457,10 +475,10 @@ fn trim_across_cycles_and_split_preserve_phase_root_identity_and_single_history_
             30_000
         };
         let Created::Clip(right) = e
-            .execute(Command::SplitClip {
+            .execute(Command::from(hex_project::ClipCommand::SplitClip {
                 clip: id,
                 frame: cut,
-            })
+            }))
             .unwrap()
         else {
             panic!("split")
@@ -501,28 +519,32 @@ fn trim_across_cycles_and_split_preserve_phase_root_identity_and_single_history_
 fn clock_toggle_and_move_retain_selected_cycle_phase_and_project_current_origin() {
     let (mut e, id) = frame_fixture(AudioViewMode::Repeat);
     let before = e.project().snapshot();
-    e.execute(Command::SetAudioClipMusical {
-        clip: id,
-        enabled: true,
-    })
+    e.execute(Command::from(
+        hex_project::ClipCommand::SetAudioClipMusical {
+            clip: id,
+            enabled: true,
+        },
+    ))
     .unwrap();
     let p =
         AudioViewProjection::new(e.project().clip(id).unwrap(), e.project().tempo_map()).unwrap();
     assert_eq!(p.outer_frame_bounds(), (0, 48_000));
     assert_eq!(p.logical_first_boundary(), 18_000);
     assert_eq!(p.occurrence(0).unwrap().root_origin, -3 * i128::from(Q) / 4);
-    e.execute(Command::SetAudioClipMusical {
-        clip: id,
-        enabled: false,
-    })
+    e.execute(Command::from(
+        hex_project::ClipCommand::SetAudioClipMusical {
+            clip: id,
+            enabled: false,
+        },
+    ))
     .unwrap();
     assert_eq!(e.project().snapshot(), before);
     let track = e.project().tracks()[0].id();
-    e.execute(Command::MoveClip {
+    e.execute(Command::from(hex_project::ClipCommand::MoveClip {
         clip: id,
         track,
         start: 10_000,
-    })
+    }))
     .unwrap();
     let p =
         AudioViewProjection::new(e.project().clip(id).unwrap(), e.project().tempo_map()).unwrap();
@@ -546,11 +568,11 @@ fn once_silence_tail_trim_split_and_extend_back_preserve_consumed_origin() {
             .unwrap()
             .domain
             .clone();
-        e.execute(Command::TrimClipEdge {
+        e.execute(Command::from(hex_project::ClipCommand::TrimClipEdge {
             clip: id,
             edge: TrimEdge::Left,
             frame: cut,
-        })
+        }))
         .unwrap();
         let c = e.project().clip(id).unwrap();
         let p = AudioViewProjection::new(c, e.project().tempo_map()).unwrap();
@@ -567,11 +589,11 @@ fn once_silence_tail_trim_split_and_extend_back_preserve_consumed_origin() {
             &root,
             &c.audio_edit().unwrap().domain
         ));
-        e.execute(Command::TrimClipEdge {
+        e.execute(Command::from(hex_project::ClipCommand::TrimClipEdge {
             clip: id,
             edge: TrimEdge::Left,
             frame: 0,
-        })
+        }))
         .unwrap();
         assert_eq!(e.project().snapshot(), before);
         let p = AudioViewProjection::new(e.project().clip(id).unwrap(), e.project().tempo_map())
@@ -591,10 +613,10 @@ fn once_silence_tail_trim_split_and_extend_back_preserve_consumed_origin() {
         .domain
         .clone();
     let Created::Clip(right) = e
-        .execute(Command::SplitClip {
+        .execute(Command::from(hex_project::ClipCommand::SplitClip {
             clip: id,
             frame: 30_000,
-        })
+        }))
         .unwrap()
     else {
         panic!("split");
@@ -641,10 +663,12 @@ fn consumed_once_boundary_toggle_marker_and_clock_conversion_are_explicit() {
         ),
         (-72_000, -36_000, 0)
     );
-    e.execute(Command::SetAudioClipMusical {
-        clip: id,
-        enabled: true,
-    })
+    e.execute(Command::from(
+        hex_project::ClipCommand::SetAudioClipMusical {
+            clip: id,
+            enabled: true,
+        },
+    ))
     .unwrap();
     let p =
         AudioViewProjection::new(e.project().clip(id).unwrap(), e.project().tempo_map()).unwrap();
@@ -652,18 +676,22 @@ fn consumed_once_boundary_toggle_marker_and_clock_conversion_are_explicit() {
         (p.logical_first_boundary(), p.occurrence_count()),
         (-36_000, 0)
     );
-    e.execute(Command::SetAudioClipMusical {
-        clip: id,
-        enabled: false,
-    })
+    e.execute(Command::from(
+        hex_project::ClipCommand::SetAudioClipMusical {
+            clip: id,
+            enabled: false,
+        },
+    ))
     .unwrap();
     assert_eq!(e.project().snapshot(), original);
-    e.execute(Command::ResizeAudioClipView {
-        clip: id,
-        operation: AudioViewResizeOperation::OuterEnd {
-            project_frame: 96_000,
+    e.execute(Command::from(
+        hex_project::ClipCommand::ResizeAudioClipView {
+            clip: id,
+            operation: AudioViewResizeOperation::OuterEnd {
+                project_frame: 96_000,
+            },
         },
-    })
+    ))
     .unwrap();
     let c = e.project().clip(id).unwrap();
     assert_eq!(
@@ -676,12 +704,14 @@ fn consumed_once_boundary_toggle_marker_and_clock_conversion_are_explicit() {
             .occurrence_count(),
         0
     );
-    e.execute(Command::ResizeAudioClipView {
-        clip: id,
-        operation: AudioViewResizeOperation::CycleEnd {
-            project_frame: 12_000,
+    e.execute(Command::from(
+        hex_project::ClipCommand::ResizeAudioClipView {
+            clip: id,
+            operation: AudioViewResizeOperation::CycleEnd {
+                project_frame: 12_000,
+            },
         },
-    })
+    ))
     .unwrap();
     assert_eq!(
         e.project()
@@ -702,10 +732,10 @@ fn consumed_once_boundary_toggle_marker_and_clock_conversion_are_explicit() {
     );
     assert!(e.undo());
     assert!(e.undo());
-    e.execute(Command::SetClipLooping {
+    e.execute(Command::from(hex_project::ClipCommand::SetClipLooping {
         clip: id,
         looping: true,
-    })
+    }))
     .unwrap();
     let p =
         AudioViewProjection::new(e.project().clip(id).unwrap(), e.project().tempo_map()).unwrap();
@@ -896,7 +926,7 @@ fn canonical_audio_loop_growth_overwrites_both_kinds_at_capacity_and_marker_keep
         let track = e.project().tracks()[0].id();
         let asset = e.project().clip(id).unwrap().asset();
         let Created::Clip(audio) = e
-            .execute(Command::PlaceClip {
+            .execute(Command::from(hex_project::ClipCommand::PlaceClip {
                 track,
                 asset,
                 start: 60_000,
@@ -904,17 +934,17 @@ fn canonical_audio_loop_growth_overwrites_both_kinds_at_capacity_and_marker_keep
                 source_offset: 2_000,
                 source_length: 48_000,
                 looping: false,
-            })
+            }))
             .unwrap()
         else {
             panic!("audio")
         };
         let Created::Clip(midi) = e
-            .execute(Command::PlaceMidiClip {
+            .execute(Command::from(hex_project::MidiCommand::PlaceMidiClip {
                 track,
                 start: beat(2 * Q),
                 length: beat(Q / 2),
-            })
+            }))
             .unwrap()
         else {
             panic!("midi")
@@ -947,12 +977,12 @@ fn canonical_audio_loop_growth_overwrites_both_kinds_at_capacity_and_marker_keep
             .clone();
         let mut prepares = 0;
         e.execute_prepared(
-            Command::ResizeAudioClipView {
+            Command::from(hex_project::ClipCommand::ResizeAudioClipView {
                 clip: id,
                 operation: AudioViewResizeOperation::OuterEnd {
                     project_frame: 84_000,
                 },
-            },
+            }),
             |candidate| {
                 prepares += 1;
                 assert_eq!(candidate.clip(id).unwrap().duration(), 84_000);
@@ -1000,12 +1030,14 @@ fn canonical_audio_loop_growth_overwrites_both_kinds_at_capacity_and_marker_keep
             e.project().clip(audio).unwrap().source_offset()
         );
         let tail = e.project().clip(audio).unwrap().clone();
-        e.execute(Command::ResizeAudioClipView {
-            clip: id,
-            operation: AudioViewResizeOperation::CycleEnd {
-                project_frame: 12_000,
+        e.execute(Command::from(
+            hex_project::ClipCommand::ResizeAudioClipView {
+                clip: id,
+                operation: AudioViewResizeOperation::CycleEnd {
+                    project_frame: 12_000,
+                },
             },
-        })
+        ))
         .unwrap();
         assert_eq!(e.project().clip(audio), Some(&tail));
         assert_eq!(e.project().clip(id).unwrap().duration(), 84_000);
@@ -1021,12 +1053,12 @@ fn canonical_audio_loop_growth_overwrites_both_kinds_at_capacity_and_marker_keep
         assert_eq!(e.project().snapshot(), restored);
         let prior = e.project().snapshot();
         let refused = e.execute_prepared(
-            Command::ResizeAudioClipView {
+            Command::from(hex_project::ClipCommand::ResizeAudioClipView {
                 clip: id,
                 operation: AudioViewResizeOperation::OuterEnd {
                     project_frame: 84_000,
                 },
-            },
+            }),
             |_| Err::<(), _>(hex_project::Invalid("injected graph admission refusal")),
         );
         assert!(refused.is_err());
@@ -1048,10 +1080,10 @@ fn canonical_audio_view_loop_toggle_retains_cycle_phase_domain_and_undo() {
         .unwrap()
         .domain
         .clone();
-    e.execute(Command::SetClipLooping {
+    e.execute(Command::from(hex_project::ClipCommand::SetClipLooping {
         clip: id,
         looping: false,
-    })
+    }))
     .unwrap();
     let c = e.project().clip(id).unwrap();
     let edit = c.audio_edit().unwrap();
@@ -1068,10 +1100,10 @@ fn canonical_audio_view_loop_toggle_retains_cycle_phase_domain_and_undo() {
     let p = AudioViewProjection::new(c, e.project().tempo_map()).unwrap();
     assert_eq!(p.occurrence_count(), 1);
     assert_eq!(p.occurrence(0).unwrap().destination_end, 18_000);
-    e.execute(Command::SetClipLooping {
+    e.execute(Command::from(hex_project::ClipCommand::SetClipLooping {
         clip: id,
         looping: true,
-    })
+    }))
     .unwrap();
     assert_eq!(e.project().snapshot(), before);
     assert!(e.undo());
@@ -1107,12 +1139,14 @@ fn shift_stretch_placement_keeps_requested_edge_and_opposite_outer_edge() {
 #[test]
 fn lower_fade_resize_placement_does_not_clamp_outer_extent_to_single_root_end() {
     let (mut e, id) = frame_fixture(AudioViewMode::Repeat);
-    e.execute(Command::ResizeAudioClipView {
-        clip: id,
-        operation: AudioViewResizeOperation::OuterEnd {
-            project_frame: 960_000,
+    e.execute(Command::from(
+        hex_project::ClipCommand::ResizeAudioClipView {
+            clip: id,
+            operation: AudioViewResizeOperation::OuterEnd {
+                project_frame: 960_000,
+            },
         },
-    })
+    ))
     .unwrap();
     let clip = e.project().clip(id).unwrap();
     let next = clip
@@ -1145,17 +1179,19 @@ fn canonical_operation_recomputes_current_crop_instead_of_accepting_old_preview_
     )
     .unwrap();
     assert_eq!(old.view_end, 480_000);
-    e.execute(Command::TrimClipEdge {
+    e.execute(Command::from(hex_project::ClipCommand::TrimClipEdge {
         clip: id,
         edge: TrimEdge::Right,
         frame: 240_000,
-    })
+    }))
     .unwrap();
     let before = e.project().snapshot();
-    e.execute(Command::ResizeAudioClipView {
-        clip: id,
-        operation,
-    })
+    e.execute(Command::from(
+        hex_project::ClipCommand::ResizeAudioClipView {
+            clip: id,
+            operation,
+        },
+    ))
     .unwrap();
     let clip = e.project().clip(id).unwrap();
     assert_eq!(clip.duration(), 960_000);
@@ -1168,12 +1204,12 @@ fn canonical_operation_recomputes_current_crop_instead_of_accepting_old_preview_
     let mut prepares = 0;
     assert!(
         e.execute_prepared(
-            Command::ResizeAudioClipView {
+            Command::from(hex_project::ClipCommand::ResizeAudioClipView {
                 clip: id,
                 operation: AudioViewResizeOperation::CycleEnd {
                     project_frame: 100_000
                 }
-            },
+            }),
             |_| {
                 prepares += 1;
                 Ok::<_, hex_project::Invalid>(())
@@ -1211,14 +1247,16 @@ fn explicit_repeat_outer_activates_once_in_both_clocks_without_changing_retained
             let mut toggled =
                 Editor::new(Project::from_snapshot(before.clone()).unwrap(), 8).unwrap();
             toggled
-                .execute(Command::ResizeAudioClipView {
-                    clip: id,
-                    operation: AudioViewResizeOperation::CycleRange {
-                        start: original.view_start,
-                        end: original.view_end,
-                        looping: true,
+                .execute(Command::from(
+                    hex_project::ClipCommand::ResizeAudioClipView {
+                        clip: id,
+                        operation: AudioViewResizeOperation::CycleRange {
+                            start: original.view_start,
+                            end: original.view_end,
+                            looping: true,
+                        },
                     },
-                })
+                ))
                 .unwrap();
             let repeating = toggled.project().clip(id).unwrap();
             assert_eq!(
@@ -1262,10 +1300,12 @@ fn explicit_repeat_outer_activates_once_in_both_clocks_without_changing_retained
                 (clip.start(), target)
             );
             assert_eq!(e.project().snapshot(), before, "preview cannot mutate");
-            e.execute(Command::ResizeAudioClipView {
-                clip: id,
-                operation,
-            })
+            e.execute(Command::from(
+                hex_project::ClipCommand::ResizeAudioClipView {
+                    clip: id,
+                    operation,
+                },
+            ))
             .unwrap();
             let clip = e.project().clip(id).unwrap();
             let edit = clip.audio_edit().unwrap();
@@ -1299,10 +1339,12 @@ fn explicit_repeat_outer_activates_once_in_both_clocks_without_changing_retained
                 Project::from_snapshot(after.clone()).unwrap().snapshot(),
                 after
             );
-            e.execute(Command::ResizeAudioClipView {
-                clip: id,
-                operation,
-            })
+            e.execute(Command::from(
+                hex_project::ClipCommand::ResizeAudioClipView {
+                    clip: id,
+                    operation,
+                },
+            ))
             .unwrap();
             assert_eq!(e.project().snapshot(), after, "reasserting is a no-op");
             assert!(e.undo());
@@ -1320,16 +1362,16 @@ fn explicit_repeat_outer_activates_once_in_both_clocks_without_changing_retained
 #[test]
 fn explicit_repeat_outer_recomputes_current_raw_loop_crop_and_preserves_processing() {
     let (mut e, id) = base(false);
-    e.execute(Command::SetClipLooping {
+    e.execute(Command::from(hex_project::ClipCommand::SetClipLooping {
         clip: id,
         looping: true,
-    })
+    }))
     .unwrap();
-    e.execute(Command::TrimClipEdge {
+    e.execute(Command::from(hex_project::ClipCommand::TrimClipEdge {
         clip: id,
         edge: TrimEdge::Left,
         frame: 12_000,
-    })
+    }))
     .unwrap();
     let operation = AudioViewResizeOperation::RepeatOuterEnd {
         project_frame: 960_000,
@@ -1340,20 +1382,22 @@ fn explicit_repeat_outer_recomputes_current_raw_loop_crop_and_preserves_processi
         operation,
     )
     .unwrap();
-    e.execute(Command::TrimClipEdge {
+    e.execute(Command::from(hex_project::ClipCommand::TrimClipEdge {
         clip: id,
         edge: TrimEdge::Right,
         frame: 240_000,
-    })
+    }))
     .unwrap();
     let before = e.project().snapshot();
     let original = e.project().clip(id).unwrap().audio_edit().unwrap().clone();
     assert!(original.domain.looping);
     assert!(original.placement.is_none());
-    e.execute(Command::ResizeAudioClipView {
-        clip: id,
-        operation,
-    })
+    e.execute(Command::from(
+        hex_project::ClipCommand::ResizeAudioClipView {
+            clip: id,
+            operation,
+        },
+    ))
     .unwrap();
     let clip = e.project().clip(id).unwrap();
     let edit = clip.audio_edit().unwrap();
@@ -1379,7 +1423,7 @@ fn explicit_repeat_outer_overwrites_both_kinds_and_refusal_preserves_history() {
     let track = e.project().tracks()[0].id();
     let asset = e.project().clip(id).unwrap().asset();
     let Created::Clip(audio) = e
-        .execute(Command::PlaceClip {
+        .execute(Command::from(hex_project::ClipCommand::PlaceClip {
             track,
             asset,
             start: 60_000,
@@ -1387,28 +1431,28 @@ fn explicit_repeat_outer_overwrites_both_kinds_and_refusal_preserves_history() {
             source_offset: 2_000,
             source_length: 48_000,
             looping: false,
-        })
+        }))
         .unwrap()
     else {
         panic!("audio")
     };
     let Created::Clip(midi) = e
-        .execute(Command::PlaceMidiClip {
+        .execute(Command::from(hex_project::MidiCommand::PlaceMidiClip {
             track,
             start: beat(2 * Q),
             length: beat(Q / 2),
-        })
+        }))
         .unwrap()
     else {
         panic!("midi")
     };
     let before = e.project().snapshot();
-    let command = Command::ResizeAudioClipView {
+    let command = Command::from(hex_project::ClipCommand::ResizeAudioClipView {
         clip: id,
         operation: AudioViewResizeOperation::RepeatOuterEnd {
             project_frame: 84_000,
         },
-    };
+    });
     let check = |candidate: &Project| {
         assert_eq!(
             candidate
@@ -1452,10 +1496,10 @@ fn explicit_repeat_outer_overwrites_both_kinds_and_refusal_preserves_history() {
     assert_eq!(e.project().snapshot(), undone);
     assert!(
         e.execute_prepared(
-            Command::ResizeAudioClipView {
+            Command::from(hex_project::ClipCommand::ResizeAudioClipView {
                 clip: id,
                 operation: AudioViewResizeOperation::RepeatOuterEnd { project_frame: 0 },
-            },
+            }),
             |_| {
                 prepares += 1;
                 Ok::<_, hex_project::Invalid>(())
@@ -1518,10 +1562,10 @@ fn materialized_audio_view_preview_matches_canonical_candidate_without_editing_s
             ));
             assert_eq!(e.project().snapshot(), before);
             e.execute_prepared(
-                Command::ResizeAudioClipView {
+                Command::from(hex_project::ClipCommand::ResizeAudioClipView {
                     clip: id,
                     operation,
-                },
+                }),
                 |candidate| {
                     assert_eq!(candidate.clip(id), Some(&preview));
                     Ok::<_, hex_project::Invalid>(())
@@ -1549,11 +1593,11 @@ fn materialized_audio_view_refuses_wrong_asset_and_does_not_submit_stale_preview
     assert!(preview_audio_view_resize(original, e.project().tempo_map(), 0, operation).is_err());
     let old =
         preview_audio_view_resize(original, e.project().tempo_map(), 480_000, operation).unwrap();
-    e.execute(Command::TrimClipEdge {
+    e.execute(Command::from(hex_project::ClipCommand::TrimClipEdge {
         clip: id,
         edge: TrimEdge::Right,
         frame: 240_000,
-    })
+    }))
     .unwrap();
     let before = e.project().snapshot();
     let current = preview_audio_view_resize(
@@ -1568,10 +1612,10 @@ fn materialized_audio_view_refuses_wrong_asset_and_does_not_submit_stale_preview
         current.audio_edit().unwrap().view_end
     );
     e.execute_prepared(
-        Command::ResizeAudioClipView {
+        Command::from(hex_project::ClipCommand::ResizeAudioClipView {
             clip: id,
             operation,
-        },
+        }),
         |candidate| {
             assert_eq!(candidate.clip(id), Some(&current));
             assert_ne!(candidate.clip(id), Some(&old));
@@ -1588,19 +1632,21 @@ fn session_audio_binding_keeps_ordinary_copy_and_refuses_unrepresented_placement
     for mode in [AudioViewMode::Once, AudioViewMode::Repeat] {
         let (mut e, clip) = frame_fixture(mode);
         let Created::Scene(scene) = e
-            .execute(Command::AddScene {
+            .execute(Command::from(hex_project::ClipCommand::AddScene {
                 name: "target".into(),
-            })
+            }))
             .unwrap()
         else {
             panic!("scene")
         };
         let before = e.project().snapshot();
         assert!(
-            e.execute(Command::CopyArrangementAudioClipToSession {
-                source: clip,
-                scene
-            })
+            e.execute(Command::from(
+                hex_project::ClipCommand::CopyArrangementAudioClipToSession {
+                    source: clip,
+                    scene
+                }
+            ))
             .is_err()
         );
         assert_eq!(e.project().snapshot(), before);
@@ -1611,30 +1657,32 @@ fn session_audio_binding_keeps_ordinary_copy_and_refuses_unrepresented_placement
     }
     let mut e = Editor::new(Project::new(48_000).unwrap(), 8).unwrap();
     let Created::Imported { clip, .. } = e
-        .execute(Command::ImportAudioTrack {
+        .execute(Command::from(hex_project::ClipCommand::ImportAudioTrack {
             name: "ordinary".into(),
             path: "not-opened.wav".into(),
             sample_rate: 48_000,
             frames: 48_000,
-        })
+        }))
         .unwrap()
     else {
         panic!("import")
     };
     let Created::Scene(scene) = e
-        .execute(Command::AddScene {
+        .execute(Command::from(hex_project::ClipCommand::AddScene {
             name: "target".into(),
-        })
+        }))
         .unwrap()
     else {
         panic!("scene")
     };
     let before = e.project().snapshot();
     let Created::SessionClip(copied) = e
-        .execute(Command::CopyArrangementAudioClipToSession {
-            source: clip,
-            scene,
-        })
+        .execute(Command::from(
+            hex_project::ClipCommand::CopyArrangementAudioClipToSession {
+                source: clip,
+                scene,
+            },
+        ))
         .unwrap()
     else {
         panic!("session clip")
@@ -1653,10 +1701,10 @@ fn phased_instance_fade_keeps_its_destination_clock_through_tempo_edits_and_hist
     for phase in [0, Q / 2] {
         let (mut setup, clip) = beat_fixture();
         setup
-            .execute(Command::SetTempoPoint {
+            .execute(Command::from(hex_project::TrackCommand::SetTempoPoint {
                 beat: beat(3 * Q / 2),
                 tempo: Tempo::new(60_000_000).unwrap(),
-            })
+            }))
             .unwrap();
         let mut snapshot = setup.project().snapshot();
         snapshot.tracks[0].audio_clips_mut().unwrap()[0]
@@ -1671,8 +1719,10 @@ fn phased_instance_fade_keeps_its_destination_clock_through_tempo_edits_and_hist
         let before = e.project().snapshot();
         let authored = e.project().tempo_map().clone();
         let fade = ClipFade::new(e.project().clip(clip).unwrap().duration(), 0, 48_000, 0).unwrap();
-        e.execute(Command::SetClipFadeEnvelope { clip, fade })
-            .unwrap();
+        e.execute(Command::from(
+            hex_project::ClipCommand::SetClipFadeEnvelope { clip, fade },
+        ))
+        .unwrap();
         let faded = e.project().snapshot();
         let check = |project: &Project| {
             let c = project.clip(clip).unwrap();
@@ -1699,10 +1749,10 @@ fn phased_instance_fade_keeps_its_destination_clock_through_tempo_edits_and_hist
             assert_eq!(edit.placement.unwrap().cycle_phase, phase);
         };
         check(e.project());
-        e.execute(Command::SetTempoPoint {
+        e.execute(Command::from(hex_project::TrackCommand::SetTempoPoint {
             beat: beat(Q),
             tempo: Tempo::new(90_000_000).unwrap(),
-        })
+        }))
         .unwrap();
         check(e.project());
         let changed = e.project().snapshot();
@@ -1727,11 +1777,11 @@ fn review_phase_repeat_cycle_end_refuses_at_or_before_start_without_history_chan
                 let (mut setup, clip) = frame_fixture(mode);
                 let track = setup.project().tracks()[0].id();
                 setup
-                    .execute(Command::MoveClip {
+                    .execute(Command::from(hex_project::ClipCommand::MoveClip {
                         clip,
                         track,
                         start: 12_000,
-                    })
+                    }))
                     .unwrap();
                 let mut snapshot = setup.project().snapshot();
                 snapshot.tracks[0].audio_clips_mut().unwrap()[0]
@@ -1743,8 +1793,11 @@ fn review_phase_repeat_cycle_end_refuses_at_or_before_start_without_history_chan
                     .unwrap()
                     .cycle_phase = phase;
                 let mut e = Editor::new(Project::from_snapshot(snapshot).unwrap(), 32).unwrap();
-                e.execute(Command::SetAudioClipGain { clip, millidb: 200 })
-                    .unwrap();
+                e.execute(Command::from(hex_project::ClipCommand::SetAudioClipGain {
+                    clip,
+                    millidb: 200,
+                }))
+                .unwrap();
                 let redo = e.project().snapshot();
                 assert!(e.undo());
                 let before = e.project().snapshot();
@@ -1755,12 +1808,12 @@ fn review_phase_repeat_cycle_end_refuses_at_or_before_start_without_history_chan
                 .unwrap()
                 .root_origin();
                 let target = u64::try_from(12_000i64 + delta).unwrap();
-                let command = Command::ResizeAudioClipView {
+                let command = Command::from(hex_project::ClipCommand::ResizeAudioClipView {
                     clip,
                     operation: AudioViewResizeOperation::CycleEnd {
                         project_frame: target,
                     },
-                };
+                });
                 let result = e.execute(command);
                 let must_refuse = (mode == AudioViewMode::Repeat && delta <= 0)
                     || i128::from(phase) + i128::from(delta) <= 0;
@@ -1822,12 +1875,14 @@ fn review_phase_musical_cycle_boundary_is_exact_or_refused_without_once_restrict
                     .unwrap();
             let old_origin = old.root_origin();
             let old_outer = old.outer_frame_bounds();
-            let result = e.execute(Command::ResizeAudioClipView {
-                clip,
-                operation: AudioViewResizeOperation::CycleEnd {
-                    project_frame: target,
+            let result = e.execute(Command::from(
+                hex_project::ClipCommand::ResizeAudioClipView {
+                    clip,
+                    operation: AudioViewResizeOperation::CycleEnd {
+                        project_frame: target,
+                    },
                 },
-            });
+            ));
             if mode == AudioViewMode::Repeat && delta <= 0 {
                 assert!(result.is_err());
                 assert_eq!(e.project().snapshot(), before);
@@ -1868,17 +1923,17 @@ fn global_tempo_freezes_repeated_crop_projection_then_translates_every_occurrenc
     let duration = before.duration();
     let track = editor.project().tracks()[0].id();
     editor
-        .execute(Command::SetProjectTempo {
+        .execute(Command::from(hex_project::TrackCommand::SetProjectTempo {
             tempo: Tempo::new(60_000_000).unwrap(),
-        })
+        }))
         .unwrap();
     for destination in [48_000, 160_000] {
         editor
-            .execute(Command::MoveClip {
+            .execute(Command::from(hex_project::ClipCommand::MoveClip {
                 clip,
                 track,
                 start: destination,
-            })
+            }))
             .unwrap();
         let current = editor.project().clip(clip).unwrap();
         assert_eq!(current.duration(), duration);
@@ -1952,10 +2007,12 @@ fn play_start_preserves_cycle_outer_span_and_history_in_both_clocks() {
             preview_audio_view_resize(&clip, editor.project().tempo_map(), 480_000, operation)
                 .unwrap();
         editor
-            .execute(Command::ResizeAudioClipView {
-                clip: id,
-                operation,
-            })
+            .execute(Command::from(
+                hex_project::ClipCommand::ResizeAudioClipView {
+                    clip: id,
+                    operation,
+                },
+            ))
             .unwrap();
         let next = editor.project().clip(id).unwrap();
         assert_eq!(next, &expected);
@@ -1988,10 +2045,12 @@ fn play_start_preserves_cycle_outer_span_and_history_in_both_clocks() {
         for position in [old.view_start - 1, old.view_end, u64::MAX] {
             assert!(
                 editor
-                    .execute(Command::ResizeAudioClipView {
-                        clip: id,
-                        operation: AudioViewResizeOperation::PlayStart { position }
-                    })
+                    .execute(Command::from(
+                        hex_project::ClipCommand::ResizeAudioClipView {
+                            clip: id,
+                            operation: AudioViewResizeOperation::PlayStart { position }
+                        }
+                    ))
                     .is_err()
             );
             assert_eq!(editor.project().snapshot(), after);
@@ -2003,9 +2062,9 @@ fn play_start_preserves_cycle_outer_span_and_history_in_both_clocks() {
 fn once_play_start_keeps_its_region_and_shifts_material() {
     let frozen = || {
         let (mut e, id) = beat_fixture_in(AudioViewMode::Once);
-        e.execute(Command::SetProjectTempo {
+        e.execute(Command::from(hex_project::TrackCommand::SetProjectTempo {
             tempo: Tempo::new(60_000_000).unwrap(),
-        })
+        }))
         .unwrap();
         (e, id)
     };
@@ -2030,10 +2089,12 @@ fn once_play_start_keeps_its_region_and_shifts_material() {
             let operation = AudioViewResizeOperation::PlayStart { position: target };
             let expected = preview_audio_view_resize(&clip, &tempo, 480_000, operation).unwrap();
             editor
-                .execute(Command::ResizeAudioClipView {
-                    clip: id,
-                    operation,
-                })
+                .execute(Command::from(
+                    hex_project::ClipCommand::ResizeAudioClipView {
+                        clip: id,
+                        operation,
+                    },
+                ))
                 .unwrap();
             let next = editor.project().clip(id).unwrap().clone();
             assert_eq!(next, expected, "{name}");
@@ -2070,10 +2131,12 @@ fn once_play_start_at_project_start_can_slip_to_earlier_source() {
     let (mut editor, id) = frame_fixture(AudioViewMode::Once);
     let before = editor.project().clip(id).unwrap().clone();
     editor
-        .execute(Command::ResizeAudioClipView {
-            clip: id,
-            operation: AudioViewResizeOperation::PlayStart { position: 17_999 },
-        })
+        .execute(Command::from(
+            hex_project::ClipCommand::ResizeAudioClipView {
+                clip: id,
+                operation: AudioViewResizeOperation::PlayStart { position: 17_999 },
+            },
+        ))
         .unwrap();
     let next = editor.project().clip(id).unwrap();
     assert_eq!(
@@ -2093,22 +2156,24 @@ fn once_play_start_at_project_start_can_slip_to_earlier_source() {
 fn ordinary_once_play_start_slips_inside_its_region_and_keeps_media_crop() {
     let mut editor = Editor::new(Project::new(48_000).unwrap(), 8).unwrap();
     let Created::Imported { clip: id, .. } = editor
-        .execute(Command::ImportAudioTrack {
+        .execute(Command::from(hex_project::ClipCommand::ImportAudioTrack {
             name: "source".into(),
             path: "never-opened.wav".into(),
             sample_rate: 48_000,
             frames: 100,
-        })
+        }))
         .unwrap()
     else {
         panic!("import")
     };
     let plain = editor.project().snapshot();
     editor
-        .execute(Command::ResizeAudioClipView {
-            clip: id,
-            operation: AudioViewResizeOperation::PlayStart { position: 0 },
-        })
+        .execute(Command::from(
+            hex_project::ClipCommand::ResizeAudioClipView {
+                clip: id,
+                operation: AudioViewResizeOperation::PlayStart { position: 0 },
+            },
+        ))
         .unwrap();
     assert_eq!(
         editor.project().snapshot(),
@@ -2116,10 +2181,12 @@ fn ordinary_once_play_start_slips_inside_its_region_and_keeps_media_crop() {
         "same start must not promote or alter a raw clip"
     );
     editor
-        .execute(Command::ResizeAudioClipView {
-            clip: id,
-            operation: AudioViewResizeOperation::PlayStart { position: 40 },
-        })
+        .execute(Command::from(
+            hex_project::ClipCommand::ResizeAudioClipView {
+                clip: id,
+                operation: AudioViewResizeOperation::PlayStart { position: 40 },
+            },
+        ))
         .unwrap();
     let clip = editor.project().clip(id).unwrap();
     assert_eq!(
@@ -2140,10 +2207,12 @@ fn ordinary_once_play_start_slips_inside_its_region_and_keeps_media_crop() {
     assert_eq!(editor.project().snapshot(), plain);
     assert!(editor.can_redo());
     editor
-        .execute(Command::ResizeAudioClipView {
-            clip: id,
-            operation: AudioViewResizeOperation::PlayStart { position: 0 },
-        })
+        .execute(Command::from(
+            hex_project::ClipCommand::ResizeAudioClipView {
+                clip: id,
+                operation: AudioViewResizeOperation::PlayStart { position: 0 },
+            },
+        ))
         .unwrap();
     assert!(editor.can_redo(), "no-op preserves redo");
 }
@@ -2152,9 +2221,9 @@ fn ordinary_once_play_start_slips_inside_its_region_and_keeps_media_crop() {
 fn frozen_play_start_keeps_original_processing_clock_and_exact_outer_frames() {
     let (mut editor, id) = beat_fixture();
     editor
-        .execute(Command::SetProjectTempo {
+        .execute(Command::from(hex_project::TrackCommand::SetProjectTempo {
             tempo: Tempo::new(60_000_000).unwrap(),
-        })
+        }))
         .unwrap();
     let clip = editor.project().clip(id).unwrap().clone();
     let old = clip.audio_edit().unwrap();
@@ -2167,10 +2236,12 @@ fn frozen_play_start_keeps_original_processing_clock_and_exact_outer_frames() {
         .root_frame_at(3 * Q, editor.project().tempo_map())
         .unwrap();
     editor
-        .execute(Command::ResizeAudioClipView {
-            clip: id,
-            operation: AudioViewResizeOperation::PlayStart { position: 3 * Q },
-        })
+        .execute(Command::from(
+            hex_project::ClipCommand::ResizeAudioClipView {
+                clip: id,
+                operation: AudioViewResizeOperation::PlayStart { position: 3 * Q },
+            },
+        ))
         .unwrap();
     let next = editor.project().clip(id).unwrap();
     assert_eq!(
@@ -2194,57 +2265,63 @@ fn frozen_play_start_keeps_original_processing_clock_and_exact_outer_frames() {
 fn legacy_source_loop_start_refuses_without_inventing_an_outer_loop_or_changing_history() {
     let mut editor = Editor::new(Project::new(48_000).unwrap(), 8).unwrap();
     let Created::Imported { clip, .. } = editor
-        .execute(Command::ImportAudioTrack {
+        .execute(Command::from(hex_project::ClipCommand::ImportAudioTrack {
             name: "native loop".into(),
             path: "never-opened.wav".into(),
             sample_rate: 48_000,
             frames: 37,
-        })
+        }))
         .unwrap()
     else {
         panic!("import")
     };
     editor
-        .execute(Command::SetClipLooping {
+        .execute(Command::from(hex_project::ClipCommand::SetClipLooping {
             clip,
             looping: true,
-        })
+        }))
         .unwrap();
     editor
-        .execute(Command::TrimClip {
+        .execute(Command::from(hex_project::ClipCommand::TrimClip {
             clip,
             start: 0,
             duration: 96,
             source_offset: 0,
             source_length: 37,
-        })
+        }))
         .unwrap();
     let before = editor.project().snapshot();
     assert!(
         editor
-            .execute(Command::ResizeAudioClipView {
-                clip,
-                operation: AudioViewResizeOperation::PlayStart { position: 10 }
-            })
+            .execute(Command::from(
+                hex_project::ClipCommand::ResizeAudioClipView {
+                    clip,
+                    operation: AudioViewResizeOperation::PlayStart { position: 10 }
+                }
+            ))
             .is_err()
     );
     assert_eq!(editor.project().snapshot(), before);
     // Capture an explicit root cycle before editing that cycle's cursor.
     editor
-        .execute(Command::ResizeAudioClipView {
-            clip,
-            operation: AudioViewResizeOperation::CycleRange {
-                start: 0,
-                end: 96,
-                looping: true,
+        .execute(Command::from(
+            hex_project::ClipCommand::ResizeAudioClipView {
+                clip,
+                operation: AudioViewResizeOperation::CycleRange {
+                    start: 0,
+                    end: 96,
+                    looping: true,
+                },
             },
-        })
+        ))
         .unwrap();
     editor
-        .execute(Command::ResizeAudioClipView {
-            clip,
-            operation: AudioViewResizeOperation::PlayStart { position: 10 },
-        })
+        .execute(Command::from(
+            hex_project::ClipCommand::ResizeAudioClipView {
+                clip,
+                operation: AudioViewResizeOperation::PlayStart { position: 10 },
+            },
+        ))
         .unwrap();
     let source = editor.project().clip(clip).unwrap();
     assert_eq!(
@@ -2267,39 +2344,43 @@ fn musical_play_start_at_the_last_tick_retains_a_readable_first_quantum() {
         for repeat in [false, true] {
             let mut editor = Editor::new(Project::new(sample_rate).unwrap(), 16).unwrap();
             let Created::Imported { clip: id, .. } = editor
-                .execute(Command::ImportAudioTrack {
+                .execute(Command::from(hex_project::ClipCommand::ImportAudioTrack {
                     name: "last musical sample".into(),
                     path: "never-opened.wav".into(),
                     sample_rate,
                     frames: u64::from(sample_rate) * 2,
-                })
+                }))
                 .unwrap()
             else {
                 panic!("audio")
             };
             editor
-                .execute(Command::SetTempoPoint {
+                .execute(Command::from(hex_project::TrackCommand::SetTempoPoint {
                     beat: BeatTime::from_quarters(2).unwrap(),
                     tempo: Tempo::new(40_000_000).unwrap(),
-                })
+                }))
                 .unwrap();
             editor
-                .execute(Command::SetAudioClipMusical {
-                    clip: id,
-                    enabled: true,
-                })
+                .execute(Command::from(
+                    hex_project::ClipCommand::SetAudioClipMusical {
+                        clip: id,
+                        enabled: true,
+                    },
+                ))
                 .unwrap();
             if repeat {
                 let root = editor.project().clip(id).unwrap().audio_event_root();
                 editor
-                    .execute(Command::ResizeAudioClipView {
-                        clip: id,
-                        operation: AudioViewResizeOperation::CycleRange {
-                            start: root.view_start,
-                            end: root.view_end,
-                            looping: true,
+                    .execute(Command::from(
+                        hex_project::ClipCommand::ResizeAudioClipView {
+                            clip: id,
+                            operation: AudioViewResizeOperation::CycleRange {
+                                start: root.view_start,
+                                end: root.view_end,
+                                looping: true,
+                            },
                         },
-                    })
+                    ))
                     .unwrap();
             }
             let before = editor.project().snapshot();
@@ -2316,10 +2397,12 @@ fn musical_play_start_at_the_last_tick_retains_a_readable_first_quantum() {
             )
             .unwrap();
             editor
-                .execute(Command::ResizeAudioClipView {
-                    clip: id,
-                    operation,
-                })
+                .execute(Command::from(
+                    hex_project::ClipCommand::ResizeAudioClipView {
+                        clip: id,
+                        operation,
+                    },
+                ))
                 .unwrap();
             let next = editor.project().clip(id).unwrap();
             assert_eq!(next, &preview);
@@ -2345,10 +2428,12 @@ fn musical_play_start_at_the_last_tick_retains_a_readable_first_quantum() {
             );
             let after = editor.project().snapshot();
             editor
-                .execute(Command::ResizeAudioClipView {
-                    clip: id,
-                    operation,
-                })
+                .execute(Command::from(
+                    hex_project::ClipCommand::ResizeAudioClipView {
+                        clip: id,
+                        operation,
+                    },
+                ))
                 .unwrap();
             assert_eq!(editor.project().snapshot(), after);
             assert!(editor.undo());
@@ -2362,7 +2447,11 @@ fn musical_play_start_at_the_last_tick_retains_a_readable_first_quantum() {
 #[test]
 fn reversed_frame_repeat_start_preserves_window_cycle_span_and_history() {
     let (mut editor, id) = frame_fixture(AudioViewMode::Repeat);
-    editor.execute(Command::ReverseClips(vec![id])).unwrap();
+    editor
+        .execute(Command::from(hex_project::ClipCommand::ReverseClips(vec![
+            id,
+        ])))
+        .unwrap();
     let before = editor.project().snapshot();
     let old = editor.project().clip(id).unwrap().clone();
     let old_root = old.audio_edit().unwrap();
@@ -2373,10 +2462,12 @@ fn reversed_frame_repeat_start_preserves_window_cycle_span_and_history() {
     let preview =
         preview_audio_view_resize(&old, editor.project().tempo_map(), 480_000, operation).unwrap();
     editor
-        .execute(Command::ResizeAudioClipView {
-            clip: id,
-            operation,
-        })
+        .execute(Command::from(
+            hex_project::ClipCommand::ResizeAudioClipView {
+                clip: id,
+                operation,
+            },
+        ))
         .unwrap();
     let next = editor.project().clip(id).unwrap();
     assert_eq!(next, &preview);
@@ -2429,23 +2520,29 @@ fn reversed_frame_repeat_start_preserves_window_cycle_span_and_history() {
     // the ordinary repeat cursor, then reflect its finite audible window.
     let (mut equivalent, equivalent_id) = frame_fixture(AudioViewMode::Repeat);
     equivalent
-        .execute(Command::ResizeAudioClipView {
-            clip: equivalent_id,
-            operation: AudioViewResizeOperation::PlayStart {
-                position: target + 1,
+        .execute(Command::from(
+            hex_project::ClipCommand::ResizeAudioClipView {
+                clip: equivalent_id,
+                operation: AudioViewResizeOperation::PlayStart {
+                    position: target + 1,
+                },
             },
-        })
+        ))
         .unwrap();
     equivalent
-        .execute(Command::ReverseClips(vec![equivalent_id]))
+        .execute(Command::from(hex_project::ClipCommand::ReverseClips(vec![
+            equivalent_id,
+        ])))
         .unwrap();
     assert_eq!(equivalent.project().clip(equivalent_id).unwrap(), next);
     let after = editor.project().snapshot();
     editor
-        .execute(Command::ResizeAudioClipView {
-            clip: id,
-            operation,
-        })
+        .execute(Command::from(
+            hex_project::ClipCommand::ResizeAudioClipView {
+                clip: id,
+                operation,
+            },
+        ))
         .unwrap();
     assert_eq!(editor.project().snapshot(), after);
     assert!(editor.undo());
@@ -2459,10 +2556,12 @@ fn reversed_frame_repeat_start_preserves_window_cycle_span_and_history() {
     ] {
         assert!(
             editor
-                .execute(Command::ResizeAudioClipView {
-                    clip: id,
-                    operation: AudioViewResizeOperation::PlayStart { position },
-                })
+                .execute(Command::from(
+                    hex_project::ClipCommand::ResizeAudioClipView {
+                        clip: id,
+                        operation: AudioViewResizeOperation::PlayStart { position },
+                    }
+                ))
                 .is_err()
         );
         assert_eq!(editor.project().snapshot(), after);
@@ -2482,11 +2581,11 @@ fn leading_musical_once_keeps_the_cropped_read_across_a_tempo_change() {
             .beat_to_frame(beat(4 * Q))
             .unwrap();
         editor
-            .execute(Command::MoveClip {
+            .execute(Command::from(hex_project::ClipCommand::MoveClip {
                 clip: id,
                 track,
                 start,
-            })
+            }))
             .unwrap();
         if timing == "frozen" {
             let mut snapshot = editor.project().snapshot();
@@ -2498,9 +2597,9 @@ fn leading_musical_once_keeps_the_cropped_read_across_a_tempo_change() {
             };
             editor = Editor::new(Project::from_snapshot(snapshot).unwrap(), 32).unwrap();
             editor
-                .execute(Command::SetProjectTempo {
+                .execute(Command::from(hex_project::TrackCommand::SetProjectTempo {
                     tempo: Tempo::new(144_000_000).unwrap(),
-                })
+                }))
                 .unwrap();
         } else if timing == "warped" {
             let settings = hex_project::default_audio_warp(
@@ -2510,10 +2609,10 @@ fn leading_musical_once_keeps_the_cropped_read_across_a_tempo_change() {
             )
             .unwrap();
             editor
-                .execute(Command::SetAudioClipWarp {
+                .execute(Command::from(hex_project::ClipCommand::SetAudioClipWarp {
                     clip: id,
                     settings: Some(settings),
-                })
+                }))
                 .unwrap();
         }
         let project = editor.project();
@@ -2595,9 +2694,9 @@ fn scope_changes_keep_active_repeat_bounds_and_place_new_loops_in_both_clocks() 
             },
             {
                 let (mut e, id) = beat_fixture_in(mode);
-                e.execute(Command::SetProjectTempo {
+                e.execute(Command::from(hex_project::TrackCommand::SetProjectTempo {
                     tempo: Tempo::new(60_000_000).unwrap(),
-                })
+                }))
                 .unwrap();
                 (e, id, 3 * Q, 4 * Q, (72_000, 96_000))
             },
@@ -2610,14 +2709,16 @@ fn scope_changes_keep_active_repeat_bounds_and_place_new_loops_in_both_clocks() 
                 new_loop_bounds
             };
             editor
-                .execute(Command::ResizeAudioClipView {
-                    clip: id,
-                    operation: AudioViewResizeOperation::ScopeRange {
-                        start: first,
-                        end: last,
-                        looping: true,
+                .execute(Command::from(
+                    hex_project::ClipCommand::ResizeAudioClipView {
+                        clip: id,
+                        operation: AudioViewResizeOperation::ScopeRange {
+                            start: first,
+                            end: last,
+                            looping: true,
+                        },
                     },
-                })
+                ))
                 .unwrap();
             let next = editor.project().clip(id).unwrap();
             assert_eq!((next.start(), next.start() + next.duration()), expected);
@@ -2647,29 +2748,31 @@ fn slipped_play_start_and_scope_gate_move_independently() {
     for timing in ["frames", "musical", "frozen"] {
         let mut editor = Editor::new(Project::new(48_000).unwrap(), 8).unwrap();
         let Created::Imported { clip, .. } = editor
-            .execute(Command::ImportAudioTrack {
+            .execute(Command::from(hex_project::ClipCommand::ImportAudioTrack {
                 name: "independent markers".into(),
                 path: "never-opened.wav".into(),
                 sample_rate: 48_000,
                 frames: 128,
-            })
+            }))
             .unwrap()
         else {
             panic!("audio fixture")
         };
         if timing != "frames" {
             editor
-                .execute(Command::SetAudioClipMusical {
-                    clip,
-                    enabled: true,
-                })
+                .execute(Command::from(
+                    hex_project::ClipCommand::SetAudioClipMusical {
+                        clip,
+                        enabled: true,
+                    },
+                ))
                 .unwrap();
         }
         if timing == "frozen" {
             editor
-                .execute(Command::SetProjectTempo {
+                .execute(Command::from(hex_project::TrackCommand::SetProjectTempo {
                     tempo: Tempo::new(60_000_000).unwrap(),
-                })
+                }))
                 .unwrap();
         }
         let root = editor.project().clip(clip).unwrap().audio_event_root();
@@ -2695,7 +2798,9 @@ fn slipped_play_start_and_scope_gate_move_independently() {
             AudioViewResizeOperation::PlayStart { position: cursor },
         ] {
             editor
-                .execute(Command::ResizeAudioClipView { clip, operation })
+                .execute(Command::from(
+                    hex_project::ClipCommand::ResizeAudioClipView { clip, operation },
+                ))
                 .unwrap();
         }
         // Extending the end leaves both the gate start and play start alone.
@@ -2716,7 +2821,9 @@ fn slipped_play_start_and_scope_gate_move_independently() {
                 preview_audio_view_resize(original, editor.project().tempo_map(), 128, operation)
                     .unwrap();
             editor
-                .execute(Command::ResizeAudioClipView { clip, operation })
+                .execute(Command::from(
+                    hex_project::ClipCommand::ResizeAudioClipView { clip, operation },
+                ))
                 .unwrap();
             let next = editor.project().clip(clip).unwrap();
             assert_eq!((next.start(), next.duration()), expected, "{timing}");

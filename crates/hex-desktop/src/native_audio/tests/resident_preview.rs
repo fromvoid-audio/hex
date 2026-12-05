@@ -70,9 +70,11 @@ fn held_single_midi_move_reschedules_the_note_before_commit() {
     let mut h = ResidentHarness::with_frame_limit(262_144);
     assert!(h.next().error.is_none());
     let (applied, _) = h.applied(0);
-    let added = h.run(Request::Edit(Command::AddTrack {
-        name: "midi".into(),
-    }));
+    let added = h.run(Request::Edit(Command::from(
+        hex_project::TrackCommand::AddTrack {
+            name: "midi".into(),
+        },
+    )));
     let Some(Created::Track(track)) = added.created else {
         panic!("track")
     };
@@ -85,23 +87,27 @@ fn held_single_midi_move_reschedules_the_note_before_commit() {
     });
     let (applied, _) = h.applied(applied);
     let beat = |q| BeatTime::from_quarters(q).unwrap();
-    let placed = h.run(Request::Edit(Command::PlaceMidiClip {
-        track,
-        start: BeatTime::ZERO,
-        length: beat(4),
-    }));
+    let placed = h.run(Request::Edit(Command::from(
+        hex_project::MidiCommand::PlaceMidiClip {
+            track,
+            start: BeatTime::ZERO,
+            length: beat(4),
+        },
+    )));
     let Some(Created::Clip(clip)) = placed.created else {
         panic!("clip")
     };
     let (applied, _) = h.applied(applied);
-    let before = h.run(Request::Edit(Command::AddMidiNote {
-        clip,
-        start: beat(1),
-        duration: beat(1),
-        pitch: 60,
-        channel: 0,
-        velocity: 127,
-    }));
+    let before = h.run(Request::Edit(Command::from(
+        hex_project::MidiCommand::AddMidiNote {
+            clip,
+            start: beat(1),
+            duration: beat(1),
+            pitch: 60,
+            channel: 0,
+            velocity: 127,
+        },
+    )));
     let (applied, metadata) = h.applied(applied);
     let original = before.state.project.snapshot();
     let target = ArrangementMoveAudition {
@@ -157,11 +163,11 @@ fn held_single_midi_move_reschedules_the_note_before_commit() {
     let committed = h.run(Request::MoveExistingClips {
         project_generation: target.context.project_generation,
         revision: target.context.editor_revision,
-        command: Command::MoveMidiClipWithOverwrite {
+        command: Command::from(hex_project::MidiCommand::MoveMidiClipWithOverwrite {
             clip,
             track,
             start: beat(1),
-        },
+        }),
     });
     assert!(committed.error.is_none());
     h.service.retire_arrangement_move_audition();
@@ -183,11 +189,13 @@ fn held_single_audio_move_uses_single_commit_and_restores_on_cancel() {
     let (applied, _) = h.applied(applied);
     let track = imported.state.project.tracks()[0].id();
     let clip = imported.state.project.tracks()[0].clips()[0].id();
-    let looped = h.run(Request::Edit(Command::SetLoopRegion {
-        start: 0,
-        end: 8192,
-        enabled: true,
-    }));
+    let looped = h.run(Request::Edit(Command::from(
+        hex_project::TrackCommand::SetLoopRegion {
+            start: 0,
+            end: 8192,
+            enabled: true,
+        },
+    )));
     let (applied, metadata) = h.applied(applied);
     let original = looped.state.project.snapshot();
     let target = ArrangementMoveAudition {
@@ -249,11 +257,11 @@ fn held_single_audio_move_uses_single_commit_and_restores_on_cancel() {
     let committed = h.run(Request::MoveExistingClips {
         project_generation: target.context.project_generation,
         revision: target.context.editor_revision,
-        command: Command::MoveClipWithOverwrite {
+        command: Command::from(hex_project::ClipCommand::MoveClipWithOverwrite {
             clip,
             track,
             start: 48_000,
-        },
+        }),
     });
     assert!(committed.error.is_none());
     h.service.retire_arrangement_move_audition();
@@ -281,11 +289,13 @@ fn held_audio_move_to_new_track_is_transient_and_commits_once() {
     let (applied, _) = h.applied(initial);
     let track = imported.state.project.tracks()[0].id();
     let clip = imported.state.project.tracks()[0].clips()[0].id();
-    let looped = h.run(Request::Edit(Command::SetLoopRegion {
-        start: 0,
-        end: 8192,
-        enabled: true,
-    }));
+    let looped = h.run(Request::Edit(Command::from(
+        hex_project::TrackCommand::SetLoopRegion {
+            start: 0,
+            end: 8192,
+            enabled: true,
+        },
+    )));
     let (applied, metadata) = h.applied(applied);
     let original = looped.state.project.snapshot();
     let destination = NewTrackMoveDestination::new(Arc::from("track 2"), Some(track), 0.5).unwrap();
@@ -329,13 +339,13 @@ fn held_audio_move_to_new_track_is_transient_and_commits_once() {
     let committed = h.run(Request::MoveExistingClips {
         project_generation: target.context.project_generation,
         revision: target.context.editor_revision,
-        command: Command::MoveClipToNewTrack {
+        command: Command::from(hex_project::ClipCommand::MoveClipToNewTrack {
             clip,
             name: "track 2".into(),
             before_track: Some(track),
             start: 0,
             initial_gain: Some(0.5),
-        },
+        }),
     });
     assert!(committed.error.is_none(), "{:?}", committed.error);
     assert_eq!(committed.state.revision, looped.state.revision + 1);
@@ -443,13 +453,13 @@ fn held_group_move_auditions_both_clips_and_commits_once() {
     let committed = h.run(Request::MoveExistingClips {
         project_generation: target.context.project_generation,
         revision: target.context.editor_revision,
-        command: Command::MoveClipsWithOverwrite {
+        command: Command::from(hex_project::ClipCommand::MoveClipsWithOverwrite {
             clips: target.clips.to_vec(),
             anchor: a,
             track: second.state.project.tracks()[0].id(),
             position: target.position,
             copy: false,
-        },
+        }),
     });
     assert!(committed.error.is_none());
     assert_eq!(committed.state.revision, second.state.revision + 1);
@@ -511,13 +521,13 @@ fn held_group_move_auditions_both_clips_and_commits_once() {
     let copied = h.run(Request::MoveExistingClips {
         project_generation: copy.context.project_generation,
         revision: copy.context.editor_revision,
-        command: Command::MoveClipsWithOverwrite {
+        command: Command::from(hex_project::ClipCommand::MoveClipsWithOverwrite {
             clips: copy.clips.to_vec(),
             anchor: copy.anchor,
             track: second.state.project.tracks()[0].id(),
             position: copy.position,
             copy: true,
-        },
+        }),
     });
     assert!(copied.error.is_none());
     assert_eq!(copied.state.project.tracks()[0].clips().len(), 2);
@@ -551,12 +561,12 @@ fn held_group_move_auditions_both_clips_and_commits_once() {
     let aliased = h.run(Request::MoveExistingClips {
         project_generation: alias.context.project_generation,
         revision: alias.context.editor_revision,
-        command: Command::DuplicateAliasClipsAt {
+        command: Command::from(hex_project::ClipCommand::DuplicateAliasClipsAt {
             clips: alias.clips.to_vec(),
             anchor: alias.anchor,
             track: second.state.project.tracks()[0].id(),
             position: alias.position,
-        },
+        }),
     });
     assert!(aliased.error.is_none());
     assert!(aliased.state.project.clip_alias(a).is_some());
@@ -631,9 +641,11 @@ fn held_verified_mixed_file_and_midi_move_auditions_and_commits_without_callback
     }
 
     // 2. Add a MIDI track with an audible instrument + MIDI clip (triggers verified->ordinary handoff).
-    let added = h.run(Request::Edit(Command::AddTrack {
-        name: "verified-midi".into(),
-    }));
+    let added = h.run(Request::Edit(Command::from(
+        hex_project::TrackCommand::AddTrack {
+            name: "verified-midi".into(),
+        },
+    )));
     let Some(Created::Track(midi_track)) = added.created else {
         panic!("expected midi track")
     };
@@ -694,29 +706,35 @@ fn held_verified_mixed_file_and_midi_move_auditions_and_commits_without_callback
             .ordinary_owner_active()
     );
     let beat = |q| BeatTime::from_quarters(q).unwrap();
-    let placed = h.run(Request::Edit(Command::PlaceMidiClip {
-        track: midi_track,
-        start: BeatTime::ZERO,
-        length: beat(4),
-    }));
+    let placed = h.run(Request::Edit(Command::from(
+        hex_project::MidiCommand::PlaceMidiClip {
+            track: midi_track,
+            start: BeatTime::ZERO,
+            length: beat(4),
+        },
+    )));
     let Some(Created::Clip(midi_clip)) = placed.created else {
         panic!("expected midi clip")
     };
     let (applied, _) = h.applied(applied);
-    h.run(Request::Edit(Command::AddMidiNote {
-        clip: midi_clip,
-        start: beat(1),
-        duration: beat(1),
-        pitch: 60,
-        channel: 0,
-        velocity: 127,
-    }));
+    h.run(Request::Edit(Command::from(
+        hex_project::MidiCommand::AddMidiNote {
+            clip: midi_clip,
+            start: beat(1),
+            duration: beat(1),
+            pitch: 60,
+            channel: 0,
+            velocity: 127,
+        },
+    )));
     let (applied, _) = h.applied(applied);
-    let looped = h.run(Request::Edit(Command::SetLoopRegion {
-        start: 0,
-        end: 8192,
-        enabled: true,
-    }));
+    let looped = h.run(Request::Edit(Command::from(
+        hex_project::TrackCommand::SetLoopRegion {
+            start: 0,
+            end: 8192,
+            enabled: true,
+        },
+    )));
     let (applied, metadata) = h.applied(applied);
     let original = looped.state.project.snapshot();
     assert!(
@@ -836,11 +854,11 @@ fn held_verified_mixed_file_and_midi_move_auditions_and_commits_without_callback
     let committed = h.run(Request::MoveExistingClips {
         project_generation: midi_final.context.project_generation,
         revision: midi_final.context.editor_revision,
-        command: Command::MoveMidiClipWithOverwrite {
+        command: Command::from(hex_project::MidiCommand::MoveMidiClipWithOverwrite {
             clip: midi_clip,
             track: midi_track,
             start: beat(2),
-        },
+        }),
     });
     assert!(committed.error.is_none(), "{:?}", committed.error);
     let moved_snapshot = committed.state.project.snapshot();
@@ -871,9 +889,11 @@ fn measure_held_clip_move_audition_latency_release() {
     let (applied, _) = h.applied(applied);
     let audio_track = imported.state.project.tracks()[0].id();
     let audio_clip = imported.state.project.tracks()[0].clips()[0].id();
-    let added = h.run(Request::Edit(Command::AddTrack {
-        name: "midi".into(),
-    }));
+    let added = h.run(Request::Edit(Command::from(
+        hex_project::TrackCommand::AddTrack {
+            name: "midi".into(),
+        },
+    )));
     let Some(Created::Track(midi_track)) = added.created else {
         panic!("track")
     };
@@ -886,23 +906,27 @@ fn measure_held_clip_move_audition_latency_release() {
     });
     let (applied, _) = h.applied(applied);
     let beat = |q| BeatTime::from_quarters(q).unwrap();
-    let placed = h.run(Request::Edit(Command::PlaceMidiClip {
-        track: midi_track,
-        start: BeatTime::ZERO,
-        length: beat(4),
-    }));
+    let placed = h.run(Request::Edit(Command::from(
+        hex_project::MidiCommand::PlaceMidiClip {
+            track: midi_track,
+            start: BeatTime::ZERO,
+            length: beat(4),
+        },
+    )));
     let Some(Created::Clip(midi_clip)) = placed.created else {
         panic!("clip")
     };
     let (applied, _) = h.applied(applied);
-    h.run(Request::Edit(Command::AddMidiNote {
-        clip: midi_clip,
-        start: beat(0),
-        duration: beat(1),
-        pitch: 60,
-        channel: 0,
-        velocity: 100,
-    }));
+    h.run(Request::Edit(Command::from(
+        hex_project::MidiCommand::AddMidiNote {
+            clip: midi_clip,
+            start: beat(0),
+            duration: beat(1),
+            pitch: 60,
+            channel: 0,
+            velocity: 100,
+        },
+    )));
     let (mut rev, metadata) = h.applied(applied);
     h.audio
         .as_mut()
@@ -1065,11 +1089,13 @@ fn held_stretch_audition_reaches_playing_callback_and_releases_once() {
     let (held, _) = advance(&mut h, restored);
     h.service.finish_arrangement_stretch_audition();
     assert!(h.render().iter().all(|f| *f == [0.0; 2]));
-    let committed = h.run(Request::Edit(hex_project::Command::StretchAudioClipEdge {
-        clip,
-        edge: target.edge,
-        frame: target.frame,
-    }));
+    let committed = h.run(Request::Edit(hex_project::Command::from(
+        hex_project::ClipCommand::StretchAudioClipEdge {
+            clip,
+            edge: target.edge,
+            frame: target.frame,
+        },
+    )));
     assert_eq!(committed.state.revision, imported.state.revision + 1);
     assert_eq!(
         committed.state.project.clip(clip).unwrap().duration(),
@@ -1128,10 +1154,12 @@ fn held_clip_and_event_gains_reach_the_callback_without_editing_history() {
     let imported = h.run(Request::Import(files.wav(48_000, 96_000)));
     let clip = imported.state.project.tracks()[0].clips()[0].id();
     let (applied, _) = h.applied(initial);
-    let split = h.run(Request::Edit(Command::EditAudioEvents {
-        clip,
-        operation: AudioEventEdit::Split { at: 48_000 },
-    }));
+    let split = h.run(Request::Edit(Command::from(
+        hex_project::ClipCommand::EditAudioEvents {
+            clip,
+            operation: AudioEventEdit::Split { at: 48_000 },
+        },
+    )));
     assert!(split.error.is_none(), "{:?}", split.error);
     let (mut applied, metadata) = h.applied(applied);
     let event = split
@@ -1223,10 +1251,12 @@ fn held_clip_and_event_gains_reach_the_callback_without_editing_history() {
     assert_audio(&h, gain);
     h.service.finish_arrangement_gain_audition();
     assert_audio(&h, gain);
-    let committed = h.run(Request::Edit(Command::EditAudioEvents {
-        clip,
-        operation: AudioEventEdit::SetGain { event, gain },
-    }));
+    let committed = h.run(Request::Edit(Command::from(
+        hex_project::ClipCommand::EditAudioEvents {
+            clip,
+            operation: AudioEventEdit::SetGain { event, gain },
+        },
+    )));
     assert!(committed.error.is_none(), "{:?}", committed.error);
     assert_eq!(committed.state.revision, split.state.revision + 1);
     h.service.retire_arrangement_gain_audition();
@@ -1338,12 +1368,14 @@ fn held_audio_play_start_changes_only_its_clip_during_arrangement_playback() {
     let preview = advance(&mut h, restored);
     h.service.finish_arrangement_play_start_audition();
     render(&h, slipped_mix);
-    let committed = h.run(Request::Edit(Command::ResizeAudioClipView {
-        clip,
-        operation: AudioViewResizeOperation::PlayStart {
-            position: u64::from(slip_frames),
+    let committed = h.run(Request::Edit(Command::from(
+        hex_project::ClipCommand::ResizeAudioClipView {
+            clip,
+            operation: AudioViewResizeOperation::PlayStart {
+                position: u64::from(slip_frames),
+            },
         },
-    }));
+    )));
     assert_eq!(committed.state.revision, mixed.state.revision + 1);
     let edited_clip = committed.state.project.clip(clip).unwrap();
     assert_eq!(
@@ -1372,10 +1404,12 @@ fn held_audio_play_start_changes_only_its_clip_during_arrangement_playback() {
     let preview = advance(&mut h, undone);
     h.service.finish_arrangement_play_start_audition();
     h.service
-        .submit(Request::Edit(Command::ResizeAudioClipView {
-            clip,
-            operation: AudioViewResizeOperation::PlayStart { position: u64::MAX },
-        }))
+        .submit(Request::Edit(Command::from(
+            hex_project::ClipCommand::ResizeAudioClipView {
+                clip,
+                operation: AudioViewResizeOperation::PlayStart { position: u64::MAX },
+            },
+        )))
         .unwrap();
     let refused = h.next();
     assert!(refused.error.is_some());
@@ -1412,19 +1446,23 @@ fn continuous_play_start_slip_coalesces_looped_phase_and_unlooped_trim_without_e
     let imported = h.run(Request::Import(source));
     let clip = imported.state.project.tracks()[0].clips()[0].id();
     let (applied, _) = h.applied(initial);
-    h.run(Request::Edit(Command::SetClipFades {
-        clip,
-        fade_in: 0,
-        fade_out: 0,
-    }));
+    h.run(Request::Edit(Command::from(
+        hex_project::ClipCommand::SetClipFades {
+            clip,
+            fade_in: 0,
+            fade_out: 0,
+        },
+    )));
     let (applied, _) = h.applied(applied);
-    let trimmed = h.run(Request::Edit(Command::TrimClip {
-        clip,
-        start: 0,
-        duration: u64::from(segment),
-        source_offset: 0,
-        source_length: u64::from(segment * 3),
-    }));
+    let trimmed = h.run(Request::Edit(Command::from(
+        hex_project::ClipCommand::TrimClip {
+            clip,
+            start: 0,
+            duration: u64::from(segment),
+            source_offset: 0,
+            source_length: u64::from(segment * 3),
+        },
+    )));
     let original = trimmed.state.project.snapshot();
     let base_revision = trimmed.state.revision;
     let (applied, metadata) = h.applied(applied);
@@ -1531,13 +1569,15 @@ fn continuous_play_start_slip_coalesces_looped_phase_and_unlooped_trim_without_e
     assert!(preview_rev > restored_rev);
     h.service.finish_arrangement_play_start_audition();
     render_level(&h, 0.0625, "after release");
-    let committed = h.run(Request::Edit(Command::TrimClip {
-        clip,
-        start: 0,
-        duration: u64::from(segment),
-        source_offset: u64::from(segment * 2),
-        source_length: u64::from(segment),
-    }));
+    let committed = h.run(Request::Edit(Command::from(
+        hex_project::ClipCommand::TrimClip {
+            clip,
+            start: 0,
+            duration: u64::from(segment),
+            source_offset: u64::from(segment * 2),
+            source_length: u64::from(segment),
+        },
+    )));
     assert_eq!(committed.state.revision, base_revision + 1);
     assert_eq!(
         committed.state.project.clip(clip).unwrap().source_offset(),
@@ -1558,10 +1598,12 @@ fn continuous_play_start_slip_coalesces_looped_phase_and_unlooped_trim_without_e
     render_level(&h, 0.25, "after trim second undo");
 
     // 2. Looped AudioSourcePhase continuous slip.
-    let looped = h.run(Request::Edit(Command::SetClipLooping {
-        clip,
-        looping: true,
-    }));
+    let looped = h.run(Request::Edit(Command::from(
+        hex_project::ClipCommand::SetClipLooping {
+            clip,
+            looping: true,
+        },
+    )));
     let looped_original = looped.state.project.snapshot();
     let looped_rev = looped.state.revision;
     let (_, looped_meta) = h.applied(back_rev);
@@ -1590,10 +1632,12 @@ fn continuous_play_start_slip_coalesces_looped_phase_and_unlooped_trim_without_e
         }));
     let phase_preview = wait_level(&mut h, 0.0625);
     h.service.finish_arrangement_play_start_audition();
-    let phase_committed = h.run(Request::Edit(Command::SetClipSourcePhase {
-        clip,
-        phase: u64::from(segment * 2),
-    }));
+    let phase_committed = h.run(Request::Edit(Command::from(
+        hex_project::ClipCommand::SetClipSourcePhase {
+            clip,
+            phase: u64::from(segment * 2),
+        },
+    )));
     assert_eq!(phase_committed.state.revision, looped_rev + 1);
     h.service.retire_arrangement_play_start_audition();
     let (phase_applied, _) = h.applied(phase_preview);
@@ -1618,9 +1662,11 @@ fn held_midi_play_start_reschedules_notes_in_the_playing_arrangement() {
     let (mut applied, _) = h.applied(0);
     h.run(Request::Import(files.wav(48_000, 96_000)));
     (applied, _) = h.applied(applied);
-    let added = h.run(Request::Edit(Command::AddTrack {
-        name: "midi".into(),
-    }));
+    let added = h.run(Request::Edit(Command::from(
+        hex_project::TrackCommand::AddTrack {
+            name: "midi".into(),
+        },
+    )));
     let Some(Created::Track(track)) = added.created else {
         panic!("midi track")
     };
@@ -1633,32 +1679,38 @@ fn held_midi_play_start_reschedules_notes_in_the_playing_arrangement() {
     });
     (applied, _) = h.applied(applied);
     let beat = |quarters| BeatTime::from_quarters(quarters).unwrap();
-    let placed = h.run(Request::Edit(Command::PlaceMidiClip {
-        track,
-        start: BeatTime::ZERO,
-        length: beat(4),
-    }));
+    let placed = h.run(Request::Edit(Command::from(
+        hex_project::MidiCommand::PlaceMidiClip {
+            track,
+            start: BeatTime::ZERO,
+            length: beat(4),
+        },
+    )));
     let Some(Created::Clip(clip)) = placed.created else {
         panic!("midi clip")
     };
     (applied, _) = h.applied(applied);
-    h.run(Request::Edit(Command::AddMidiNote {
-        clip,
-        start: beat(2),
-        duration: beat(1),
-        pitch: 60,
-        channel: 0,
-        velocity: 127,
-    }));
+    h.run(Request::Edit(Command::from(
+        hex_project::MidiCommand::AddMidiNote {
+            clip,
+            start: beat(2),
+            duration: beat(1),
+            pitch: 60,
+            channel: 0,
+            velocity: 127,
+        },
+    )));
     (applied, _) = h.applied(applied);
-    let source_edit = |source_start| Command::SetMidiClipSource {
-        clip,
-        source_length: beat(4),
-        source_start,
-        loop_start: BeatTime::ZERO,
-        loop_end: beat(4),
-        looping: true,
-        length: beat(4),
+    let source_edit = |source_start| {
+        Command::from(hex_project::MidiCommand::SetMidiClipSource {
+            clip,
+            source_length: beat(4),
+            source_start,
+            loop_start: BeatTime::ZERO,
+            loop_end: beat(4),
+            looping: true,
+            length: beat(4),
+        })
     };
     let before = h.run(Request::Edit(source_edit(BeatTime::ZERO)));
     let (applied, metadata) = h.applied(applied);
@@ -1724,31 +1776,39 @@ fn late_browser_audition(quantized: bool, looped: bool) {
     let mut h = ResidentHarness::with_frame_limit(16_384);
     assert!(h.next().error.is_none());
     let (initial, _) = h.applied(0);
-    let added = h.run(Request::Edit(Command::AddTrack {
-        name: "audition".into(),
-    }));
+    let added = h.run(Request::Edit(Command::from(
+        hex_project::TrackCommand::AddTrack {
+            name: "audition".into(),
+        },
+    )));
     let (applied, _) = h.applied(initial);
     let track = added.state.project.tracks()[0].id();
     // Exercise the compensated group route in the wrap case. Each real
     // callback render below is measured for allocation and deallocation.
     let applied = if looped {
-        let grouped = h.run(Request::Edit(Command::GroupTracks {
-            tracks: hex_project::TrackSelectionIds::new(&[track]).unwrap(),
-            name: "bus".into(),
-        }));
+        let grouped = h.run(Request::Edit(Command::from(
+            hex_project::TrackCommand::GroupTracks {
+                tracks: hex_project::TrackSelectionIds::new(&[track]).unwrap(),
+                name: "bus".into(),
+            },
+        )));
         assert!(grouped.error.is_none(), "{:?}", grouped.error);
         h.applied(applied).0
     } else {
         applied
     };
-    let mixed = h.run(Request::Edit(Command::Gain { track, gain: 0.5 }));
+    let mixed = h.run(Request::Edit(Command::from(
+        hex_project::TrackCommand::Gain { track, gain: 0.5 },
+    )));
     let (applied, metadata) = h.applied(applied);
     let (revision, applied) = if looped {
-        let looped = h.run(Request::Edit(Command::SetLoopRegion {
-            start: 0,
-            end: 512,
-            enabled: true,
-        }));
+        let looped = h.run(Request::Edit(Command::from(
+            hex_project::TrackCommand::SetLoopRegion {
+                start: 0,
+                end: 512,
+                enabled: true,
+            },
+        )));
         (looped.state.revision, h.applied(applied).0)
     } else {
         (mixed.state.revision, applied)
@@ -1903,9 +1963,11 @@ fn browser_insert_audition_keeps_superseded_tracks_silent_on_the_actual_callback
     let mut tracks = Vec::new();
     for index in 0..3 {
         state = h
-            .run(Request::Edit(Command::AddTrack {
-                name: index.to_string(),
-            }))
+            .run(Request::Edit(Command::from(
+                hex_project::TrackCommand::AddTrack {
+                    name: index.to_string(),
+                },
+            )))
             .state;
         tracks.push(state.project.tracks().last().unwrap().id());
         applied = h.applied(applied).0;
@@ -1955,9 +2017,11 @@ fn browser_insert_audition_does_not_follow_a_restarted_output_with_the_same_epoc
     let mut h = ResidentHarness::with_frame_limit(16_384);
     assert!(h.next().error.is_none());
     let (initial, _) = h.applied(0);
-    let added = h.run(Request::Edit(Command::AddTrack {
-        name: "target".into(),
-    }));
+    let added = h.run(Request::Edit(Command::from(
+        hex_project::TrackCommand::AddTrack {
+            name: "target".into(),
+        },
+    )));
     let (_, metadata) = h.applied(initial);
     let track = added.state.project.tracks()[0].id();
 
@@ -2035,9 +2099,11 @@ fn browser_insert_audition_replaces_the_voice_and_does_not_restart_after_stop() 
     let mut h = ResidentHarness::with_frame_limit(16_384);
     assert!(h.next().error.is_none());
     let (initial, _) = h.applied(0);
-    let added = h.run(Request::Edit(Command::AddTrack {
-        name: "audition".into(),
-    }));
+    let added = h.run(Request::Edit(Command::from(
+        hex_project::TrackCommand::AddTrack {
+            name: "audition".into(),
+        },
+    )));
     let (applied, metadata) = h.applied(initial);
     let track = added.state.project.tracks()[0].id();
     let gain = added.state.project.track(track).unwrap().gain();
@@ -4278,9 +4344,11 @@ fn session_prepares_one_monitor_for_the_actual_paused_source_until_retired() {
     let mut h = ResidentHarness::new();
     assert!(h.next().error.is_none());
     let (initial, _) = h.applied(0);
-    let added = h.run(Request::Edit(Command::AddTrack {
-        name: "input".into(),
-    }));
+    let added = h.run(Request::Edit(Command::from(
+        hex_project::TrackCommand::AddTrack {
+            name: "input".into(),
+        },
+    )));
     let Some(Created::Track(track)) = added.created else {
         panic!("track")
     };
@@ -4369,10 +4437,12 @@ fn session_prepares_one_monitor_for_the_actual_paused_source_until_retired() {
         0
     );
     assert!(
-        h.run(Request::Edit(Command::RenameTrack {
-            track,
-            name: "edited".into()
-        }))
+        h.run(Request::Edit(Command::from(
+            hex_project::TrackCommand::RenameTrack {
+                track,
+                name: "edited".into()
+            }
+        )))
         .error
         .is_none()
     );
@@ -4426,9 +4496,11 @@ fn refused_unpublished_gain_releases_the_fader_and_restart_retires_a_real_previe
     let mut h = ResidentHarness::new();
     assert!(h.next().error.is_none());
     let (applied, _) = h.applied(0);
-    let before = h.run(Request::Edit(Command::AddTrack {
-        name: "gain".into(),
-    }));
+    let before = h.run(Request::Edit(Command::from(
+        hex_project::TrackCommand::AddTrack {
+            name: "gain".into(),
+        },
+    )));
     let Some(Created::Track(track)) = before.created else {
         panic!("track");
     };
@@ -4529,9 +4601,11 @@ fn loaded_resident_preview_refused_commit_keeps_pcm_and_cancel_restores_canonica
     let initial = h.next();
     assert!(initial.error.is_none(), "{:?}", initial.error);
     let (mut applied, _) = h.applied(0);
-    let added = h.run(Request::Edit(Command::AddMidiTrack {
-        name: "sampler".into(),
-    }));
+    let added = h.run(Request::Edit(Command::from(
+        hex_project::MidiCommand::AddMidiTrack {
+            name: "sampler".into(),
+        },
+    )));
     let Some(Created::Track(track)) = added.created else {
         panic!("track")
     };
@@ -4806,9 +4880,11 @@ fn loaded_resident_tuning_and_preview_seek_use_actual_sources_and_keep_refused_o
     let mut h = ResidentHarness::new();
     assert!(h.next().error.is_none());
     let (mut applied, _) = h.applied(0);
-    let added = h.run(Request::Edit(Command::AddMidiTrack {
-        name: "sampler".into(),
-    }));
+    let added = h.run(Request::Edit(Command::from(
+        hex_project::MidiCommand::AddMidiTrack {
+            name: "sampler".into(),
+        },
+    )));
     let Some(Created::Track(track)) = added.created else {
         panic!("track")
     };
@@ -4827,23 +4903,27 @@ fn loaded_resident_tuning_and_preview_seek_use_actual_sources_and_keep_refused_o
         cancel: Arc::new(AtomicBool::new(false)),
     });
     (applied, _) = h.applied(applied);
-    let placed = h.run(Request::Edit(Command::PlaceMidiClip {
-        track,
-        start: BeatTime::ZERO,
-        length: BeatTime::ONE,
-    }));
+    let placed = h.run(Request::Edit(Command::from(
+        hex_project::MidiCommand::PlaceMidiClip {
+            track,
+            start: BeatTime::ZERO,
+            length: BeatTime::ONE,
+        },
+    )));
     let Some(Created::Clip(clip)) = placed.created else {
         panic!("clip")
     };
     (applied, _) = h.applied(applied);
-    let canonical = h.run(Request::Edit(Command::AddMidiNote {
-        clip,
-        start: BeatTime::ZERO,
-        duration: BeatTime::ONE,
-        pitch: 60,
-        channel: 0,
-        velocity: 127,
-    }));
+    let canonical = h.run(Request::Edit(Command::from(
+        hex_project::MidiCommand::AddMidiNote {
+            clip,
+            start: BeatTime::ZERO,
+            duration: BeatTime::ONE,
+            pitch: 60,
+            channel: 0,
+            velocity: 127,
+        },
+    )));
     (applied, _) = h.applied(applied);
     let key = GestureKey {
         generation: 0,
@@ -5155,7 +5235,9 @@ fn loaded_resident_tuning_and_preview_seek_use_actual_sources_and_keep_refused_o
     assert_eq!(h.render(), [[0.25; 2]; 64]);
     // Canonical tuning edits and their global history use the same validated
     // family as previews; none may cancel the held physical input.
-    let committed = h.run(Request::Edit(Command::SetTuning(tuned)));
+    let committed = h.run(Request::Edit(Command::from(
+        hex_project::TrackCommand::SetTuning(tuned),
+    )));
     (applied, _) = h.applied(applied);
     assert_eq!(committed.state.project.tuning(), tuned);
     assert!(!next.is_cancelled());
@@ -5184,19 +5266,23 @@ fn midi_recording_wire_and_physical_input_deliver_then_commit_one_native_history
     let mut h = ResidentHarness::new();
     assert!(h.next().error.is_none());
     let (mut applied, _) = h.applied(0);
-    let added = h.run(Request::Edit(Command::InsertTrackWithDevice {
-        name: "record".into(),
-        before_track: None,
-        slot: hex_project::TrackDeviceSlot::Instrument,
-        state: hex_project::default_instrument_state().unwrap(),
-    }));
+    let added = h.run(Request::Edit(Command::from(
+        hex_project::TrackCommand::InsertTrackWithDevice {
+            name: "record".into(),
+            before_track: None,
+            slot: hex_project::TrackDeviceSlot::Instrument,
+            state: hex_project::default_instrument_state().unwrap(),
+        },
+    )));
     let track = added.state.project.tracks()[0].id();
     (applied, _) = h.applied(applied);
-    let placed = h.run(Request::Edit(Command::PlaceMidiClip {
-        track,
-        start: BeatTime::ZERO,
-        length: BeatTime::from_quarters(4).unwrap(),
-    }));
+    let placed = h.run(Request::Edit(Command::from(
+        hex_project::MidiCommand::PlaceMidiClip {
+            track,
+            start: BeatTime::ZERO,
+            length: BeatTime::from_quarters(4).unwrap(),
+        },
+    )));
     let clip = placed.state.project.track(track).unwrap().midi_clips()[0].id();
     (applied, _) = h.applied(applied);
     let binding = Arc::new(MidiTakeBinding::capture(&placed.state.project, track, clip).unwrap());
@@ -5490,13 +5576,15 @@ fn sealed_native_take_recovery_uses_canonical_publication_and_one_undo() {
     let mut h = ResidentHarness::with_frame_limit(8192);
     assert!(h.next().error.is_none());
     let (mut applied, _) = h.applied(0);
-    let inserted = h.run(Request::Edit(hex_project::Command::InsertMainDevice {
-        before: None,
-        state: hex_engine::default_native_device_state(hex_engine::DeviceTypeId::from_static(
-            "hex.utility",
-        ))
-        .unwrap(),
-    }));
+    let inserted = h.run(Request::Edit(hex_project::Command::from(
+        hex_project::DeviceCommand::InsertMainDevice {
+            before: None,
+            state: hex_engine::default_native_device_state(hex_engine::DeviceTypeId::from_static(
+                "hex.utility",
+            ))
+            .unwrap(),
+        },
+    )));
     applied = h.applied(applied).0;
     let device = inserted.state.project.main_devices()[0].id();
     let target = hex_engine::native_parameter_input_target(
@@ -5628,10 +5716,12 @@ fn empty_track_creation_preserves_playing_resident_pcm() {
         .unwrap();
     assert_eq!(h.render(), [[0.25; 2]; 64]);
 
-    let added = h.run(Request::Edit(Command::InsertDefaultTrackWithGain {
-        before_track: None,
-        gain: 0.25,
-    }));
+    let added = h.run(Request::Edit(Command::from(
+        hex_project::TrackCommand::InsertDefaultTrackWithGain {
+            before_track: None,
+            gain: 0.25,
+        },
+    )));
     let Some(Created::Track(track)) = added.created else {
         panic!("created empty track");
     };
@@ -5669,9 +5759,11 @@ fn resident_picker_replacement_cancels_the_exact_queued_graph() {
     let mut h = ResidentHarness::new();
     h.next();
     let (initial, _) = h.applied(0);
-    let added = h.run(Request::Edit(Command::AddTrack {
-        name: "instrument".into(),
-    }));
+    let added = h.run(Request::Edit(Command::from(
+        hex_project::TrackCommand::AddTrack {
+            name: "instrument".into(),
+        },
+    )));
     let (without_instrument, _) = h.applied(initial);
     let track = added.state.project.tracks()[0].id();
     let class = NativeDeviceClass::Instrument;
@@ -5680,7 +5772,9 @@ fn resident_picker_replacement_cancels_the_exact_queued_graph() {
         DeviceTypeId::from_static("hex.instrument.sine"),
     )
     .unwrap();
-    let seeded = h.run(Request::Edit(Command::InsertInstrument { track, state }));
+    let seeded = h.run(Request::Edit(Command::from(
+        hex_project::DeviceCommand::InsertInstrument { track, state },
+    )));
     let (prior_revision, metadata) = h.applied(without_instrument);
     let instrument = seeded
         .state
@@ -5745,14 +5839,16 @@ fn staged_native_insert_is_refused_on_real_output_fault_without_a_late_commit() 
         .unwrap();
     h.enable_confirmed_device_inserts();
     let insert = || {
-        Request::Edit(hex_project::Command::InsertMainDevice {
-            before: None,
-            state: hex_engine::default_native_device_state_for_class(
-                hex_engine::NativeDeviceClass::Effect,
-                hex_engine::DeviceTypeId::from_static("hex.utility"),
-            )
-            .unwrap(),
-        })
+        Request::Edit(hex_project::Command::from(
+            hex_project::DeviceCommand::InsertMainDevice {
+                before: None,
+                state: hex_engine::default_native_device_state_for_class(
+                    hex_engine::NativeDeviceClass::Effect,
+                    hex_engine::DeviceTypeId::from_static("hex.utility"),
+                )
+                .unwrap(),
+            },
+        ))
     };
     h.refuse.store(true, std::sync::atomic::Ordering::Release);
     h.service.submit(insert()).unwrap();
@@ -5859,14 +5955,16 @@ fn running_native_replacement_keeps_the_installed_device_until_exact_receipt() {
     let (applied, _) = h.applied(0);
     h.run(Request::Import(files.wav(48_000, 8192)));
     let (applied, _) = h.applied(applied);
-    let before = h.run(Request::Edit(Command::InsertMainDevice {
-        before: None,
-        state: default_native_device_state_for_class(
-            NativeDeviceClass::Effect,
-            DeviceTypeId::from_static("hex.utility"),
-        )
-        .unwrap(),
-    }));
+    let before = h.run(Request::Edit(Command::from(
+        hex_project::DeviceCommand::InsertMainDevice {
+            before: None,
+            state: default_native_device_state_for_class(
+                NativeDeviceClass::Effect,
+                DeviceTypeId::from_static("hex.utility"),
+            )
+            .unwrap(),
+        },
+    )));
     h.applied(applied);
     h.audio
         .as_mut()
@@ -6007,10 +6105,12 @@ fn removing_longer_main_limiter_retains_the_running_pass_delay_without_consent()
         hex_session::device_gesture::ParameterValue::Choice(1),
     )
     .unwrap();
-    let inserted = h.run(Request::Edit(Command::InsertMainDevice {
-        before: None,
-        state: limiter,
-    }));
+    let inserted = h.run(Request::Edit(Command::from(
+        hex_project::DeviceCommand::InsertMainDevice {
+            before: None,
+            state: limiter,
+        },
+    )));
     h.applied(applied);
     let device = inserted.state.project.main_devices()[0].id();
     h.audio
@@ -6027,7 +6127,9 @@ fn removing_longer_main_limiter_retains_the_running_pass_delay_without_consent()
     let installed = install_running_device_edit(
         &mut h,
         "remove main limiter",
-        Request::Edit(Command::RemoveDevice(device)),
+        Request::Edit(Command::from(hex_project::DeviceCommand::RemoveDevice(
+            device,
+        ))),
         &inserted.state,
     );
     assert!(installed.state.project.main_devices().is_empty());
@@ -6159,9 +6261,11 @@ fn assert_held_instrument_move_history(instrument: HeldMoveInstrument) {
     let (mut applied, _) = h.applied(0);
     let sampler_files = matches!(instrument, HeldMoveInstrument::Sampler).then(Files::new);
     let (source, added) = if let Some(files) = sampler_files.as_ref() {
-        let track = h.run(Request::Edit(Command::AddMidiTrack {
-            name: "source".into(),
-        }));
+        let track = h.run(Request::Edit(Command::from(
+            hex_project::MidiCommand::AddMidiTrack {
+                name: "source".into(),
+            },
+        )));
         let Some(Created::Track(source)) = track.created else {
             panic!("source track");
         };
@@ -6199,12 +6303,14 @@ fn assert_held_instrument_move_history(instrument: HeldMoveInstrument) {
         } else {
             hex_project::default_instrument_state().unwrap()
         };
-        let added = h.run(Request::Edit(Command::InsertTrackWithDevice {
-            name: "source".into(),
-            before_track: None,
-            slot: TrackDeviceSlot::Instrument,
-            state,
-        }));
+        let added = h.run(Request::Edit(Command::from(
+            hex_project::TrackCommand::InsertTrackWithDevice {
+                name: "source".into(),
+                before_track: None,
+                slot: TrackDeviceSlot::Instrument,
+                state,
+            },
+        )));
         let Some(Created::Track(source)) = added.created else {
             panic!("source track");
         };
@@ -6219,30 +6325,36 @@ fn assert_held_instrument_move_history(instrument: HeldMoveInstrument) {
         .instrument()
         .unwrap()
         .id();
-    let target = h.run(Request::Edit(Command::AddMidiTrack {
-        name: "destination".into(),
-    }));
+    let target = h.run(Request::Edit(Command::from(
+        hex_project::MidiCommand::AddMidiTrack {
+            name: "destination".into(),
+        },
+    )));
     let Some(Created::Track(destination)) = target.created else {
         panic!("destination track");
     };
     applied = h.applied(applied).0;
-    let placed = h.run(Request::Edit(Command::PlaceMidiClip {
-        track: source,
-        start: BeatTime::ZERO,
-        length: BeatTime::from_quarters(4).unwrap(),
-    }));
+    let placed = h.run(Request::Edit(Command::from(
+        hex_project::MidiCommand::PlaceMidiClip {
+            track: source,
+            start: BeatTime::ZERO,
+            length: BeatTime::from_quarters(4).unwrap(),
+        },
+    )));
     let Some(Created::Clip(clip)) = placed.created else {
         panic!("midi clip");
     };
     applied = h.applied(applied).0;
-    let original = h.run(Request::Edit(Command::AddMidiNote {
-        clip,
-        start: BeatTime::ZERO,
-        duration: BeatTime::from_quarters(3).unwrap(),
-        pitch: 60,
-        channel: 0,
-        velocity: 100,
-    }));
+    let original = h.run(Request::Edit(Command::from(
+        hex_project::MidiCommand::AddMidiNote {
+            clip,
+            start: BeatTime::ZERO,
+            duration: BeatTime::from_quarters(3).unwrap(),
+            pitch: 60,
+            channel: 0,
+            velocity: 100,
+        },
+    )));
     h.applied(applied);
     h.enable_confirmed_device_inserts();
     h.audio
@@ -6313,9 +6425,11 @@ fn utility_prefix_move_undo_and_redo_wait_for_the_running_audio_cut() {
     let imported = h.run(Request::Import(files.wav(48_000, 16_384)));
     applied = h.applied(applied).0;
     let source = imported.state.project.tracks()[0].id();
-    let added = h.run(Request::Edit(Command::AddTrack {
-        name: "destination".into(),
-    }));
+    let added = h.run(Request::Edit(Command::from(
+        hex_project::TrackCommand::AddTrack {
+            name: "destination".into(),
+        },
+    )));
     applied = h.applied(applied).0;
     let Some(Created::Track(destination)) = added.created else {
         panic!("destination track");
@@ -6324,17 +6438,21 @@ fn utility_prefix_move_undo_and_redo_wait_for_the_running_audio_cut() {
         hex_engine::default_native_device_state(hex_engine::DeviceTypeId::from_static(kind))
             .unwrap()
     };
-    h.run(Request::Edit(Command::InsertDevice {
-        track: destination,
-        before: None,
-        state: state("hex.utility"),
-    }));
+    h.run(Request::Edit(Command::from(
+        hex_project::DeviceCommand::InsertDevice {
+            track: destination,
+            before: None,
+            state: state("hex.utility"),
+        },
+    )));
     applied = h.applied(applied).0;
-    let original = h.run(Request::Edit(Command::InsertDevice {
-        track: source,
-        before: None,
-        state: state("hex.delay"),
-    }));
+    let original = h.run(Request::Edit(Command::from(
+        hex_project::DeviceCommand::InsertDevice {
+            track: source,
+            before: None,
+            state: state("hex.delay"),
+        },
+    )));
     h.applied(applied);
     let Some(Created::Device(device)) = original.created else {
         panic!("delay");
@@ -6397,11 +6515,13 @@ fn resident_discontiguous_reorder_history_restores_exact_order_at_each_audio_cut
     let mut original = imported;
     let mut order = Vec::with_capacity(4);
     for kind in ["hex.utility", "hex.delay", "hex.utility", "hex.delay"] {
-        original = h.run(Request::Edit(Command::InsertDevice {
-            track,
-            before: None,
-            state: state(kind),
-        }));
+        original = h.run(Request::Edit(Command::from(
+            hex_project::DeviceCommand::InsertDevice {
+                track,
+                before: None,
+                state: state(kind),
+            },
+        )));
         let Some(Created::Device(id)) = original.created else {
             panic!("one inserted device");
         };
@@ -6474,10 +6594,12 @@ fn ordinary_zero_latency_track_and_device_edits_keep_compensated_playback_runnin
     let state = |id| {
         hex_engine::default_native_device_state(hex_engine::DeviceTypeId::from_static(id)).unwrap()
     };
-    h.run(Request::Edit(Command::InsertMainDevice {
-        before: None,
-        state: state("hex.limiter"),
-    }));
+    h.run(Request::Edit(Command::from(
+        hex_project::DeviceCommand::InsertMainDevice {
+            before: None,
+            state: state("hex.limiter"),
+        },
+    )));
     h.applied(applied);
     h.audio
         .as_mut()
@@ -6495,15 +6617,20 @@ fn ordinary_zero_latency_track_and_device_edits_keep_compensated_playback_runnin
         assert!(Instant::now() < deadline, "compensated source never played");
     }
     h.enable_confirmed_device_inserts();
-    let added = h.run(Request::Edit(Command::AddTrack {
-        name: "empty".into(),
-    }));
+    let added = h.run(Request::Edit(Command::from(
+        hex_project::TrackCommand::AddTrack {
+            name: "empty".into(),
+        },
+    )));
     assert_eq!(h.render(), [[0.25, 0.125]; 64]);
     let Some(Created::Track(track)) = added.created else {
         panic!("empty track not created");
     };
     let apply = |h: &mut ResidentHarness, previous: &ViewState, command| {
-        let moving = matches!(command, Command::MoveDevice { .. });
+        let moving = matches!(
+            (command).as_device(),
+            Some(hex_project::DeviceCommand::MoveDevice { .. })
+        );
         let previous_source = h
             .audio
             .as_ref()
@@ -6577,11 +6704,11 @@ fn ordinary_zero_latency_track_and_device_edits_keep_compensated_playback_runnin
     let inserted = apply(
         &mut h,
         &added.state,
-        Command::InsertDevice {
+        Command::from(hex_project::DeviceCommand::InsertDevice {
             track,
             before: None,
             state: state("hex.utility"),
-        },
+        }),
     );
     let Some(Created::Device(device)) = inserted.created else {
         panic!("utility not created");
@@ -6589,11 +6716,11 @@ fn ordinary_zero_latency_track_and_device_edits_keep_compensated_playback_runnin
     let moved = apply(
         &mut h,
         &inserted.state,
-        Command::MoveDevice {
+        Command::from(hex_project::DeviceCommand::MoveDevice {
             device,
             track: destination,
             before: None,
-        },
+        }),
     );
     assert_eq!(
         moved.state.project.track(destination).unwrap().devices()[0].id(),
@@ -6603,9 +6730,17 @@ fn ordinary_zero_latency_track_and_device_edits_keep_compensated_playback_runnin
         moved.state.project.device(device).unwrap().state(),
         inserted.state.project.device(device).unwrap().state()
     );
-    let removed = apply(&mut h, &moved.state, Command::RemoveDevice(device));
+    let removed = apply(
+        &mut h,
+        &moved.state,
+        Command::from(hex_project::DeviceCommand::RemoveDevice(device)),
+    );
     assert!(removed.state.project.device(device).is_none());
-    let removed = apply(&mut h, &removed.state, Command::RemoveTrack(track));
+    let removed = apply(
+        &mut h,
+        &removed.state,
+        Command::from(hex_project::TrackCommand::RemoveTrack(track)),
+    );
     assert!(removed.state.project.track(track).is_none());
 
     // The right-only clip ends at its authored frame plus the default limiter's
@@ -6672,18 +6807,22 @@ fn verified_file_native_removal(stop_during_fade: bool) {
         hex_engine::default_native_device_state(hex_engine::DeviceTypeId::from_static(name))
             .unwrap()
     };
-    let reverb = h.run(Request::Edit(Command::InsertMainDevice {
-        before: None,
-        state: native("hex.reverb"),
-    }));
+    let reverb = h.run(Request::Edit(Command::from(
+        hex_project::DeviceCommand::InsertMainDevice {
+            before: None,
+            state: native("hex.reverb"),
+        },
+    )));
     let Some(Created::Device(removed)) = reverb.created else {
         panic!("reverb was not inserted");
     };
     let (applied, _) = h.applied(applied);
-    let delay = h.run(Request::Edit(Command::InsertMainDevice {
-        before: None,
-        state: native("hex.delay"),
-    }));
+    let delay = h.run(Request::Edit(Command::from(
+        hex_project::DeviceCommand::InsertMainDevice {
+            before: None,
+            state: native("hex.delay"),
+        },
+    )));
     let Some(Created::Device(surviving)) = delay.created else {
         panic!("delay was not inserted");
     };
@@ -6731,7 +6870,9 @@ fn verified_file_native_removal(stop_during_fade: bool) {
         .set_audio_diagnostics(AudioDiagnosticsFlags::ALL);
     h.enable_confirmed_device_inserts();
     h.service
-        .submit(Request::Edit(Command::RemoveDevice(removed)))
+        .submit(Request::Edit(Command::from(
+            hex_project::DeviceCommand::RemoveDevice(removed),
+        )))
         .unwrap();
     let staged = h.next();
     assert!(staged.error.is_none(), "{:?}", staged.error);
@@ -6863,9 +7004,11 @@ fn confirmed_limiter_keeps_the_same_output(frame_limit: u64, streamed: bool, edi
         .unwrap()
     };
     let track = if edit == LimiterEdit::RemoveTrack {
-        let added = h.run(Request::Edit(Command::AddTrack {
-            name: "limiter".into(),
-        }));
+        let added = h.run(Request::Edit(Command::from(
+            hex_project::TrackCommand::AddTrack {
+                name: "limiter".into(),
+            },
+        )));
         applied = h.applied(applied).0;
         let Some(Created::Track(track)) = added.created else {
             panic!("limiter track was not created");
@@ -6876,14 +7019,18 @@ fn confirmed_limiter_keeps_the_same_output(frame_limit: u64, streamed: bool, edi
     };
     let insert = || {
         track.map_or_else(
-            || Command::InsertMainDevice {
-                before: None,
-                state: limiter(),
+            || {
+                Command::from(hex_project::DeviceCommand::InsertMainDevice {
+                    before: None,
+                    state: limiter(),
+                })
             },
-            |track| Command::InsertDevice {
-                track,
-                before: None,
-                state: limiter(),
+            |track| {
+                Command::from(hex_project::DeviceCommand::InsertDevice {
+                    track,
+                    before: None,
+                    state: limiter(),
+                })
             },
         )
     };
@@ -6924,7 +7071,9 @@ fn confirmed_limiter_keeps_the_same_output(frame_limit: u64, streamed: bool, edi
                         .unwrap(),
                 },
             },
-            LimiterEdit::RemoveTrack => Request::Edit(Command::RemoveTrack(track.unwrap())),
+            LimiterEdit::RemoveTrack => Request::Edit(Command::from(
+                hex_project::TrackCommand::RemoveTrack(track.unwrap()),
+            )),
         };
         h.service.submit(request).unwrap();
         let staged = h.next();

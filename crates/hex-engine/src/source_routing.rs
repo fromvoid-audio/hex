@@ -318,9 +318,9 @@ mod tests {
     fn shared_plan() -> SourceRoutingData {
         let mut editor = Editor::new(Project::new(48_000).unwrap(), 16).unwrap();
         let Created::Track(receiver) = editor
-            .execute(Command::AddMidiTrack {
+            .execute(Command::from(hex_project::MidiCommand::AddMidiTrack {
                 name: "receiver".into(),
-            })
+            }))
             .unwrap()
         else {
             panic!("receiver")
@@ -328,10 +328,12 @@ mod tests {
         let id =
             hex_lattice_contract::DeviceTypeId::from_static("test.instrument.mutable.feedback");
         editor
-            .execute(Command::InsertInstrument {
-                track: receiver,
-                state: hex_lattice_contract::NativeDeviceState::new(id, 1, vec![0]).unwrap(),
-            })
+            .execute(Command::from(
+                hex_project::DeviceCommand::InsertInstrument {
+                    track: receiver,
+                    state: hex_lattice_contract::NativeDeviceState::new(id, 1, vec![0]).unwrap(),
+                },
+            ))
             .unwrap();
         let source = editor
             .project()
@@ -341,16 +343,18 @@ mod tests {
             .unwrap();
         for name in ["first", "second"] {
             let Created::Track(track) = editor
-                .execute(Command::AddMidiTrack { name: name.into() })
+                .execute(Command::from(hex_project::MidiCommand::AddMidiTrack {
+                    name: name.into(),
+                }))
                 .unwrap()
             else {
                 panic!("contributor")
             };
             editor
-                .execute(Command::BindTrackSource {
+                .execute(Command::from(hex_project::DeviceCommand::BindTrackSource {
                     track,
                     source: Some(source),
-                })
+                }))
                 .unwrap();
         }
         *PreparedSourceRouting::prepare(editor.project())
@@ -363,18 +367,20 @@ mod tests {
     fn retained_receiver_prepares_as_noncontributing_source_owner() {
         let mut editor = Editor::new(Project::new(48_000).unwrap(), 8).unwrap();
         let Created::Track(receiver) = editor
-            .execute(Command::AddMidiTrack {
+            .execute(Command::from(hex_project::MidiCommand::AddMidiTrack {
                 name: "receiver".into(),
-            })
+            }))
             .unwrap()
         else {
             panic!("receiver")
         };
         editor
-            .execute(Command::InsertInstrument {
-                track: receiver,
-                state: hex_project::default_instrument_state().unwrap(),
-            })
+            .execute(Command::from(
+                hex_project::DeviceCommand::InsertInstrument {
+                    track: receiver,
+                    state: hex_project::default_instrument_state().unwrap(),
+                },
+            ))
             .unwrap();
         let mut snapshot = editor.project().snapshot();
         snapshot.retained_source_paths.push(receiver.value());

@@ -63,21 +63,21 @@ fn compensated_release_matches_scalar_through_expiry() {
     let mut editor = Editor::new(project(1.0, 0, 8 << 32), 4).unwrap();
     let track = editor.project().tracks()[0].id();
     editor
-        .execute(Command::InsertDevice {
+        .execute(Command::from(hex_project::DeviceCommand::InsertDevice {
             track,
             before: None,
             state: crate::default_native_device_state(crate::DeviceTypeId::from_static(
                 "hex.saturator",
             ))
             .unwrap(),
-        })
+        }))
         .unwrap();
     editor
-        .execute(Command::SetLoopRegion {
+        .execute(Command::from(hex_project::TrackCommand::SetLoopRegion {
             start: 0,
             end: 529,
             enabled: true,
-        })
+        }))
         .unwrap();
     let revision = revision(editor.project(), Arc::new(hex_devices::SineTable::new()));
     let mut block = SessionPlayback::new(Arc::clone(&revision)).unwrap();

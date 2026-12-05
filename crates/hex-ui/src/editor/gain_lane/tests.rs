@@ -11,30 +11,32 @@ fn point(raw: u64, gain: f32) -> GainPoint {
 fn project() -> (Project, TrackId, TrackId) {
     let mut editor = Editor::new(Project::new(48000).unwrap(), 8).unwrap();
     let Created::Track(a) = editor
-        .execute(Command::AddTrack {
+        .execute(Command::from(hex_project::TrackCommand::AddTrack {
             name: "first".into(),
-        })
+        }))
         .unwrap()
     else {
         panic!("track")
     };
     let Created::Track(b) = editor
-        .execute(Command::AddTrack {
+        .execute(Command::from(hex_project::TrackCommand::AddTrack {
             name: "second".into(),
-        })
+        }))
         .unwrap()
     else {
         panic!("track")
     };
     editor
-        .execute(Command::ReplaceTrackGainEnvelope {
-            track: a,
-            points: vec![
-                point(1, 0.5),
-                point(2, 1.5),
-                point(BeatTime::ONE.raw(), 0.0),
-            ],
-        })
+        .execute(Command::from(
+            hex_project::AutomationCommand::ReplaceTrackGainEnvelope {
+                track: a,
+                points: vec![
+                    point(1, 0.5),
+                    point(2, 1.5),
+                    point(BeatTime::ONE.raw(), 0.0),
+                ],
+            },
+        ))
         .unwrap();
     (editor.project().clone(), a, b)
 }
@@ -53,10 +55,12 @@ mod unit_tests {
         let mut editor = Editor::new(project, 8).unwrap();
         let before = editor.project().clone();
         editor
-            .execute(Command::ReplaceTrackGainEnvelope {
-                track: id,
-                points: moved.clone(),
-            })
+            .execute(Command::from(
+                hex_project::AutomationCommand::ReplaceTrackGainEnvelope {
+                    track: id,
+                    points: moved.clone(),
+                },
+            ))
             .unwrap();
         assert_eq!(editor.project().track(id).unwrap().gain_envelope(), moved);
         assert!(editor.undo());
@@ -201,11 +205,13 @@ pub(in crate::editor) mod native {
         let (_handle, entity, track) = window(cx);
         let mut model = Editor::new(Project::new(48_000).unwrap(), 8).unwrap();
         let Created::NativeSource(source) = model
-            .execute(Command::CreateNativeSource {
-                name: "source".into(),
-                devices: vec![hex_project::default_instrument_state().unwrap()],
-                instrument_index: 0,
-            })
+            .execute(Command::from(
+                hex_project::DeviceCommand::CreateNativeSource {
+                    name: "source".into(),
+                    devices: vec![hex_project::default_instrument_state().unwrap()],
+                    instrument_index: 0,
+                },
+            ))
             .unwrap()
         else {
             panic!("source")
@@ -506,7 +512,7 @@ pub(in crate::editor) mod native {
         entity.update(&mut visual, |view, _| {
             assert!(view.gain_lane.draft.is_some());
             assert!(!view.enqueue(hex_session::service::Request::Edit(
-                hex_project::Command::Mute { track, muted: true }
+                hex_project::Command::from(hex_project::TrackCommand::Mute { track, muted: true })
             )));
             assert!(view.gain_lane.draft.is_some());
             assert_eq!(view.worker_requests_pending, 0);
@@ -533,13 +539,13 @@ pub(in crate::editor) mod native {
         let mut fixture = super::super::super::worker_ui_fixture::open(
             cx,
             vec![
-                Command::AddTrack {
+                Command::from(hex_project::TrackCommand::AddTrack {
                     name: "first".into(),
-                },
-                Command::ReplaceTrackGainEnvelope {
+                }),
+                Command::from(hex_project::AutomationCommand::ReplaceTrackGainEnvelope {
                     track,
                     points: expected.clone(),
-                },
+                }),
             ],
         );
         let entity = fixture.editor.clone();
@@ -561,7 +567,7 @@ pub(in crate::editor) mod native {
         entity.update(&mut visual, |view, cx| {
             assert!(view.gain_numeric_editing(cx));
             assert!(!view.enqueue(hex_session::service::Request::Edit(
-                hex_project::Command::Mute { track, muted: true }
+                hex_project::Command::from(hex_project::TrackCommand::Mute { track, muted: true })
             )));
             assert!(view.gain_numeric_editing(cx));
             let generation = view.project_generation;
@@ -809,10 +815,12 @@ pub(in crate::editor) mod native {
             let old = view.state.as_ref().unwrap();
             let mut project = Editor::new((*old.project).clone(), 8).unwrap();
             project
-                .execute(Command::UpsertTrackGainPoint {
-                    track,
-                    point: point(100 * BeatTime::ONE.raw(), 0.5),
-                })
+                .execute(Command::from(
+                    hex_project::AutomationCommand::UpsertTrackGainPoint {
+                        track,
+                        point: point(100 * BeatTime::ONE.raw(), 0.5),
+                    },
+                ))
                 .unwrap();
             let project = Arc::new(project.project().clone());
             let preview = hex_engine::GainAutomationPreview::prepare(&project).unwrap();
@@ -945,17 +953,17 @@ pub(in crate::editor) mod native {
 
         let mut editor_model = Editor::new(Project::new(48_000).unwrap(), 4).unwrap();
         let Created::Track(track_a) = editor_model
-            .execute(Command::AddTrack {
+            .execute(Command::from(hex_project::TrackCommand::AddTrack {
                 name: "lead".into(),
-            })
+            }))
             .unwrap()
         else {
             panic!("track a")
         };
         let Created::Track(track_b) = editor_model
-            .execute(Command::AddTrack {
+            .execute(Command::from(hex_project::TrackCommand::AddTrack {
                 name: "bass".into(),
-            })
+            }))
             .unwrap()
         else {
             panic!("track b")
@@ -964,21 +972,21 @@ pub(in crate::editor) mod native {
             .default_state()
             .unwrap();
         let Created::Device(dev_a) = editor_model
-            .execute(Command::InsertDevice {
+            .execute(Command::from(hex_project::DeviceCommand::InsertDevice {
                 track: track_a,
                 before: None,
                 state: utility_state.clone(),
-            })
+            }))
             .unwrap()
         else {
             panic!("device a")
         };
         let Created::Device(dev_b) = editor_model
-            .execute(Command::InsertDevice {
+            .execute(Command::from(hex_project::DeviceCommand::InsertDevice {
                 track: track_b,
                 before: None,
                 state: utility_state,
-            })
+            }))
             .unwrap()
         else {
             panic!("device b")
@@ -1105,10 +1113,10 @@ pub(in crate::editor) mod native {
 
         // Install canonical 0.125 alongside exact terminal Commit ACK: dotted line stays seamless.
         editor_model
-            .execute(Command::Gain {
+            .execute(Command::from(hex_project::TrackCommand::Gain {
                 track: track_a,
                 gain: 0.125,
-            })
+            }))
             .unwrap();
         let committed_project = Arc::new(editor_model.project().clone());
         let committed_preview =
@@ -1187,16 +1195,20 @@ pub(in crate::editor) mod native {
         };
         let mut model = Editor::new(Project::new(48_000).unwrap(), 16).unwrap();
         let Created::Track(track) = model
-            .execute(Command::AddTrack { name: "g".into() })
+            .execute(Command::from(hex_project::TrackCommand::AddTrack {
+                name: "g".into(),
+            }))
             .unwrap()
         else {
             panic!("track")
         };
         model
-            .execute(Command::ReplaceTrackGainEnvelope {
-                track,
-                points: vec![p0, p1, p2],
-            })
+            .execute(Command::from(
+                hex_project::AutomationCommand::ReplaceTrackGainEnvelope {
+                    track,
+                    points: vec![p0, p1, p2],
+                },
+            ))
             .unwrap();
         let initial_envelope = model
             .project()
@@ -1336,10 +1348,12 @@ pub(in crate::editor) mod native {
 
         // Executing that single GainLaneEdit::Replace command reverts cleanly in ONE Undo step.
         model
-            .execute(Command::ReplaceTrackGainEnvelope {
-                track,
-                points: replaced_points,
-            })
+            .execute(Command::from(
+                hex_project::AutomationCommand::ReplaceTrackGainEnvelope {
+                    track,
+                    points: replaced_points,
+                },
+            ))
             .unwrap();
         assert_ne!(
             model.project().track(track).unwrap().gain_envelope(),
@@ -1377,16 +1391,20 @@ pub(in crate::editor) mod native {
         };
         let mut model = Editor::new(Project::new(48_000).unwrap(), 16).unwrap();
         let Created::Track(track) = model
-            .execute(Command::AddTrack { name: "g".into() })
+            .execute(Command::from(hex_project::TrackCommand::AddTrack {
+                name: "g".into(),
+            }))
             .unwrap()
         else {
             panic!("track")
         };
         model
-            .execute(Command::ReplaceTrackGainEnvelope {
-                track,
-                points: vec![p0, p1, p2],
-            })
+            .execute(Command::from(
+                hex_project::AutomationCommand::ReplaceTrackGainEnvelope {
+                    track,
+                    points: vec![p0, p1, p2],
+                },
+            ))
             .unwrap();
         let initial_envelope = model
             .project()
@@ -1438,10 +1456,12 @@ pub(in crate::editor) mod native {
             assert!(view.gain_lane.effective_selected().is_empty());
         });
         model
-            .execute(Command::ReplaceTrackGainEnvelope {
-                track,
-                points: vec![p2],
-            })
+            .execute(Command::from(
+                hex_project::AutomationCommand::ReplaceTrackGainEnvelope {
+                    track,
+                    points: vec![p2],
+                },
+            ))
             .unwrap();
         assert_eq!(model.project().track(track).unwrap().gain_envelope(), &[p2]);
         assert!(model.undo());
@@ -1477,16 +1497,20 @@ pub(in crate::editor) mod native {
         };
         let mut model = Editor::new(Project::new(48_000).unwrap(), 16).unwrap();
         let Created::Track(track) = model
-            .execute(Command::AddTrack { name: "g".into() })
+            .execute(Command::from(hex_project::TrackCommand::AddTrack {
+                name: "g".into(),
+            }))
             .unwrap()
         else {
             panic!("track")
         };
         model
-            .execute(Command::ReplaceTrackGainEnvelope {
-                track,
-                points: vec![p0, p1, p2],
-            })
+            .execute(Command::from(
+                hex_project::AutomationCommand::ReplaceTrackGainEnvelope {
+                    track,
+                    points: vec![p0, p1, p2],
+                },
+            ))
             .unwrap();
         let (handle, entity) = crate::editor::clip_drag_ui_test::editor_window(
             cx,

@@ -300,23 +300,23 @@ mod tests {
         let mut editor =
             hex_project::Editor::new(hex_project::Project::new(48_000).unwrap(), 8).unwrap();
         let hex_project::Created::Track(track) = editor
-            .execute(Command::AddTrack {
+            .execute(Command::from(hex_project::TrackCommand::AddTrack {
                 name: "geometry".into(),
-            })
+            }))
             .unwrap()
         else {
             panic!("track");
         };
         for _ in 0..4 {
             editor
-                .execute(Command::InsertDevice {
+                .execute(Command::from(hex_project::DeviceCommand::InsertDevice {
                     track,
                     before: None,
                     state: hex_engine::default_native_device_state(
                         hex_lattice_contract::DeviceTypeId::from_static("hex.utility"),
                     )
                     .unwrap(),
-                })
+                }))
                 .unwrap();
         }
         let ids: Vec<_> = editor

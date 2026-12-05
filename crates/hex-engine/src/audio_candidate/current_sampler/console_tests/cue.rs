@@ -33,38 +33,44 @@ pub(super) fn looping_source(
     let device_id = device.id();
     let mut editor = Editor::new(project, 32).unwrap();
     editor
-        .execute(Command::ReplaceDeviceState {
-            device: device_id,
-            state: native,
-        })
+        .execute(Command::from(
+            hex_project::DeviceCommand::ReplaceDeviceState {
+                device: device_id,
+                state: native,
+            },
+        ))
         .unwrap();
     let Created::Scene(scene) = editor
-        .execute(Command::AddScene { name: "cue".into() })
+        .execute(Command::from(hex_project::ClipCommand::AddScene {
+            name: "cue".into(),
+        }))
         .unwrap()
     else {
         panic!("scene")
     };
     let Created::SessionClip(clip) = editor
-        .execute(Command::CreateSessionMidiClip {
-            track,
-            scene,
-            name: "cue".into(),
-            source_length: BeatTime::from_quarters(2).unwrap(),
-        })
+        .execute(Command::from(
+            hex_project::ClipCommand::CreateSessionMidiClip {
+                track,
+                scene,
+                name: "cue".into(),
+                source_length: BeatTime::from_quarters(2).unwrap(),
+            },
+        ))
         .unwrap()
     else {
         panic!("clip")
     };
     for &(start, duration, pitch, velocity) in notes {
         editor
-            .execute(Command::AddMidiNote {
+            .execute(Command::from(hex_project::MidiCommand::AddMidiNote {
                 clip,
                 start,
                 duration,
                 pitch,
                 channel: 0,
                 velocity,
-            })
+            }))
             .unwrap();
     }
     (editor, asset, track, clip)
@@ -288,16 +294,16 @@ fn activation_inactive_current_sampler_keeps_cell_without_source_events() {
     );
     let arrangement = editor.project().tracks()[0].midi_clips()[0].id();
     editor
-        .execute(Command::SetClipActive {
+        .execute(Command::from(hex_project::ClipCommand::SetClipActive {
             clip: arrangement,
             active: false,
-        })
+        }))
         .unwrap();
     editor
-        .execute(Command::SetClipActive {
+        .execute(Command::from(hex_project::ClipCommand::SetClipActive {
             clip,
             active: false,
-        })
+        }))
         .unwrap();
     let mut cell = prepare(editor.project(), vec![(asset, source())]);
     let owner = cell.owner_on_control().unwrap();

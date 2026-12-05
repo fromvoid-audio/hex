@@ -8,27 +8,27 @@ const RENDER_END: usize = 16_000;
 fn fixture(mute_audio: bool, solo_instrument: bool) -> PlaybackProject {
     let mut editor = Editor::new(Project::new(RATE).expect("project"), 32).expect("editor");
     let asset = match editor
-        .execute(Command::AddAsset {
+        .execute(Command::from(hex_project::ClipCommand::AddAsset {
             path: "mix-fixture.wav".into(),
             sample_rate: RATE,
             frames: 2_048,
-        })
+        }))
         .expect("asset")
     {
         Created::Asset(id) => id,
         _ => panic!("asset result"),
     };
     let audio_track = match editor
-        .execute(Command::AddTrack {
+        .execute(Command::from(hex_project::TrackCommand::AddTrack {
             name: "audio".into(),
-        })
+        }))
         .expect("audio track")
     {
         Created::Track(id) => id,
         _ => panic!("track result"),
     };
     let first = match editor
-        .execute(Command::PlaceClip {
+        .execute(Command::from(hex_project::ClipCommand::PlaceClip {
             track: audio_track,
             asset,
             start: 0,
@@ -36,27 +36,27 @@ fn fixture(mute_audio: bool, solo_instrument: bool) -> PlaybackProject {
             source_offset: 0,
             source_length: 1_024,
             looping: true,
-        })
+        }))
         .expect("place first clip")
     {
         Created::Clip(id) => id,
         _ => panic!("clip result"),
     };
     editor
-        .execute(Command::SetClipFades {
+        .execute(Command::from(hex_project::ClipCommand::SetClipFades {
             clip: first,
             fade_in: 1_000,
             fade_out: 1_500,
-        })
+        }))
         .expect("first fades");
     editor
-        .execute(Command::SplitClip {
+        .execute(Command::from(hex_project::ClipCommand::SplitClip {
             clip: first,
             frame: 333,
-        })
+        }))
         .expect("split looped fade");
     let second = match editor
-        .execute(Command::PlaceClip {
+        .execute(Command::from(hex_project::ClipCommand::PlaceClip {
             track: audio_track,
             asset,
             start: 100,
@@ -64,45 +64,47 @@ fn fixture(mute_audio: bool, solo_instrument: bool) -> PlaybackProject {
             source_offset: 64,
             source_length: 512,
             looping: true,
-        })
+        }))
         .expect("place overlapping clip")
     {
         Created::Clip(id) => id,
         _ => panic!("clip result"),
     };
     editor
-        .execute(Command::SetClipFades {
+        .execute(Command::from(hex_project::ClipCommand::SetClipFades {
             clip: second,
             fade_in: 700,
             fade_out: 1_200,
-        })
+        }))
         .expect("second fades");
 
     let instrument = match editor
-        .execute(Command::InsertTrackWithDevice {
-            name: "instrument".into(),
-            before_track: None,
-            slot: hex_project::TrackDeviceSlot::Instrument,
-            state: hex_project::default_instrument_state().expect("fixture instrument state"),
-        })
+        .execute(Command::from(
+            hex_project::TrackCommand::InsertTrackWithDevice {
+                name: "instrument".into(),
+                before_track: None,
+                slot: hex_project::TrackDeviceSlot::Instrument,
+                state: hex_project::default_instrument_state().expect("fixture instrument state"),
+            },
+        ))
         .expect("instrument track")
     {
         Created::Track(id) => id,
         _ => panic!("track result"),
     };
     let midi_clip = match editor
-        .execute(Command::PlaceMidiClip {
+        .execute(Command::from(hex_project::MidiCommand::PlaceMidiClip {
             track: instrument,
             start: BeatTime::ZERO,
             length: BeatTime::from_quarters(1).expect("arrangement length"),
-        })
+        }))
         .expect("place MIDI")
     {
         Created::Clip(id) => id,
         _ => panic!("clip result"),
     };
     editor
-        .execute(Command::AddMidiNotes {
+        .execute(Command::from(hex_project::MidiCommand::AddMidiNotes {
             clip: midi_clip,
             notes: vec![
                 hex_project::MidiNoteInsert {
@@ -122,49 +124,51 @@ fn fixture(mute_audio: bool, solo_instrument: bool) -> PlaybackProject {
                     velocity: 93,
                 },
             ],
-        })
+        }))
         .expect("add MIDI notes");
 
     editor
-        .execute(Command::Gain {
+        .execute(Command::from(hex_project::TrackCommand::Gain {
             track: audio_track,
             gain: 0.73,
-        })
+        }))
         .expect("audio gain");
     editor
-        .execute(Command::Balance {
+        .execute(Command::from(hex_project::TrackCommand::Balance {
             track: audio_track,
             balance: 0.27,
-        })
+        }))
         .expect("audio balance");
     editor
-        .execute(Command::Mute {
+        .execute(Command::from(hex_project::TrackCommand::Mute {
             track: audio_track,
             muted: mute_audio,
-        })
+        }))
         .expect("audio mute");
     editor
-        .execute(Command::Gain {
+        .execute(Command::from(hex_project::TrackCommand::Gain {
             track: instrument,
             gain: 0.84,
-        })
+        }))
         .expect("instrument gain");
     editor
-        .execute(Command::Balance {
+        .execute(Command::from(hex_project::TrackCommand::Balance {
             track: instrument,
             balance: -0.31,
-        })
+        }))
         .expect("instrument balance");
     if solo_instrument {
         editor
-            .execute(Command::ToggleSolo {
+            .execute(Command::from(hex_project::TrackCommand::ToggleSolo {
                 track: instrument,
                 exclusive: true,
-            })
+            }))
             .expect("solo instrument");
     }
     editor
-        .execute(Command::MasterGain { gain: 0.62 })
+        .execute(Command::from(hex_project::TrackCommand::MasterGain {
+            gain: 0.62,
+        }))
         .expect("master gain");
 
     let source = (0..2_048)

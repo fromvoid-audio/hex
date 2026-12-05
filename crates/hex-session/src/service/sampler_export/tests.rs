@@ -111,9 +111,9 @@ pub(crate) fn assign(s: &Service, path: PathBuf) -> Event {
     };
     let Some(Created::Track(track)) = edit(
         s,
-        Command::AddMidiTrack {
+        Command::from(hex_project::MidiCommand::AddMidiTrack {
             name: "sampler".into(),
-        },
+        }),
     )
     .created
     else {
@@ -121,11 +121,11 @@ pub(crate) fn assign(s: &Service, path: PathBuf) -> Event {
     };
     let Some(Created::Clip(clip)) = edit(
         s,
-        Command::PlaceMidiClip {
+        Command::from(hex_project::MidiCommand::PlaceMidiClip {
             track,
             start: hex_project::BeatTime::ZERO,
             length: hex_project::BeatTime::ONE,
-        },
+        }),
     )
     .created
     else {
@@ -133,14 +133,14 @@ pub(crate) fn assign(s: &Service, path: PathBuf) -> Event {
     };
     edit(
         s,
-        Command::AddMidiNote {
+        Command::from(hex_project::MidiCommand::AddMidiNote {
             clip,
             start: hex_project::BeatTime::ZERO,
             duration: hex_project::BeatTime::ONE,
             pitch: 60,
             channel: 0,
             velocity: 127,
-        },
+        }),
     );
     s.submit(Request::AssignSampler { track, asset }).unwrap();
     let e = event(s);
@@ -261,9 +261,9 @@ fn captured_sampler_survives_new_and_ordinary_open_and_capability_persists() {
     // service capability and must not replace the independently captured export.
     edit(
         &service,
-        Command::AddTrack {
+        Command::from(hex_project::TrackCommand::AddTrack {
             name: "ordinary".into(),
-        },
+        }),
     );
     service
         .submit(Request::Import(files.source.clone()))
@@ -418,9 +418,9 @@ pub(crate) fn direct_sampler(files: &Files) -> (Session, ServiceExportSnapshot) 
     };
     let (Created::Track(track), snapshot) = session
         .command_service_snapshot(
-            Command::AddMidiTrack {
+            Command::from(hex_project::MidiCommand::AddMidiTrack {
                 name: "sampler".into(),
-            },
+            }),
             Admission {
                 current: Some(snapshot.selection()),
                 ..Admission::default()
@@ -436,7 +436,7 @@ pub(crate) fn direct_sampler(files: &Files) -> (Session, ServiceExportSnapshot) 
         .unwrap();
     let (_, snapshot) = session
         .command_service_snapshot(
-            Command::InsertInstrument { track, state },
+            Command::from(hex_project::DeviceCommand::InsertInstrument { track, state }),
             Admission {
                 current: Some(snapshot.selection()),
                 ..Admission::default()
@@ -764,9 +764,9 @@ fn ordinary_import_cannot_spend_frames_still_owned_by_captured_export() {
             assert!(event(&service).error.is_none());
             let fresh = edit(
                 &service,
-                Command::AddTrack {
+                Command::from(hex_project::TrackCommand::AddTrack {
                     name: "ordinary".into(),
-                },
+                }),
             );
             let Some(Created::Track(track)) = fresh.created else {
                 panic!("track")
@@ -944,17 +944,17 @@ fn private_sampler_edit_refuses_unverified_media_metadata_before_history_commit(
         let before = assign(&service, files.source.clone());
         let path = files.source.parent().unwrap().join("never-decoded.wav");
         let command = if native {
-            Command::ImportDeviceAsset {
+            Command::from(hex_project::DeviceCommand::ImportDeviceAsset {
                 path,
                 sample_rate: 16000,
                 frames: 4,
-            }
+            })
         } else {
-            Command::AddAsset {
+            Command::from(hex_project::ClipCommand::AddAsset {
                 path,
                 sample_rate: 16000,
                 frames: 4,
-            }
+            })
         };
         service.submit(Request::Edit(command)).unwrap();
         let result = event(&service);

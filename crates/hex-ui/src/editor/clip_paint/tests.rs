@@ -27,26 +27,32 @@ fn paint_fixture(
     let service = Service::new(48_000, 32, 0).unwrap();
     next_paint_event(&service);
     service
-        .submit(Request::Edit(Command::AddTrack {
-            name: "paint".into(),
-        }))
+        .submit(Request::Edit(Command::from(
+            hex_project::TrackCommand::AddTrack {
+                name: "paint".into(),
+            },
+        )))
         .unwrap();
     let added = next_paint_event(&service);
     let track = added.state.project.tracks()[0].id();
     service
-        .submit(Request::Edit(Command::PlaceMidiClip {
-            track,
-            start: BeatTime::ONE,
-            length: BeatTime::from_quarters(4).unwrap(),
-        }))
+        .submit(Request::Edit(Command::from(
+            hex_project::MidiCommand::PlaceMidiClip {
+                track,
+                start: BeatTime::ONE,
+                length: BeatTime::from_quarters(4).unwrap(),
+            },
+        )))
         .unwrap();
     let displayed = next_paint_event(&service).state;
     if stale {
         service
-            .submit(Request::Edit(Command::RenameTrack {
-                track,
-                name: "changed source".into(),
-            }))
+            .submit(Request::Edit(Command::from(
+                hex_project::TrackCommand::RenameTrack {
+                    track,
+                    name: "changed source".into(),
+                },
+            )))
             .unwrap();
         assert!(next_paint_event(&service).error.is_none());
     }

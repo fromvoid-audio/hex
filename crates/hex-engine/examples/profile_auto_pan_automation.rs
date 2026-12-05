@@ -37,24 +37,26 @@ fn main() -> Result<(), Box<dyn Error>> {
         let mut editor = Editor::new(Project::new(RATE)?, 4)?;
         let mut media = BTreeMap::new();
         for index in 0..tracks {
-            let Created::Imported { track, asset, .. } =
-                editor.execute(Command::ImportPreparedAudioTrack {
+            let Created::Imported { track, asset, .. } = editor.execute(Command::from(
+                hex_project::ClipCommand::ImportPreparedAudioTrack {
                     name: format!("original {index}"),
                     path: format!("original-{index}.wav").into(),
                     source_sample_rate: RATE,
                     source_frames: frames as u64,
                     playback_frames: frames as u64,
                     conversion_version: hex_project::IDENTITY_CONVERSION,
-                })?
+                },
+            ))?
             else {
                 return Err("unexpected import result".into());
             };
             media.insert(asset, audio.clone());
-            let Created::Device(device) = editor.execute(Command::InsertDevice {
-                track,
-                before: None,
-                state: hex_engine::default_native_device_state(AUTO_PAN_TYPE_ID)?,
-            })?
+            let Created::Device(device) =
+                editor.execute(Command::from(hex_project::DeviceCommand::InsertDevice {
+                    track,
+                    before: None,
+                    state: hex_engine::default_native_device_state(AUTO_PAN_TYPE_ID)?,
+                }))?
             else {
                 return Err("unexpected device result".into());
             };
@@ -71,34 +73,38 @@ fn main() -> Result<(), Box<dyn Error>> {
                         *descriptor,
                         AUTO_PAN_DEFINITION.read_parameter(&state, descriptor.id)?,
                     )?;
-                    editor.execute(Command::ReplaceDeviceAutomation {
-                        device,
-                        parameter: descriptor.id,
-                        points: vec![AutomationPoint {
-                            beat: BeatTime::ZERO,
-                            value: AutomationValue::new(normalized)?,
-                            outgoing: AutomationInterpolation::Step,
-                        }],
-                    })?;
+                    editor.execute(Command::from(
+                        hex_project::AutomationCommand::ReplaceDeviceAutomation {
+                            device,
+                            parameter: descriptor.id,
+                            points: vec![AutomationPoint {
+                                beat: BeatTime::ZERO,
+                                value: AutomationValue::new(normalized)?,
+                                outgoing: AutomationInterpolation::Step,
+                            }],
+                        },
+                    ))?;
                 }
             }
             if automated && mode != "held_equivalent" {
-                editor.execute(Command::ReplaceDeviceAutomation {
-                    device,
-                    parameter: parameter::AMOUNT,
-                    points: vec![
-                        AutomationPoint {
-                            beat: BeatTime::ZERO,
-                            value: AutomationValue::new(0.25)?,
-                            outgoing: AutomationInterpolation::Linear,
-                        },
-                        AutomationPoint {
-                            beat: BeatTime::from_quarters(4)?,
-                            value: AutomationValue::new(0.75)?,
-                            outgoing: AutomationInterpolation::Step,
-                        },
-                    ],
-                })?;
+                editor.execute(Command::from(
+                    hex_project::AutomationCommand::ReplaceDeviceAutomation {
+                        device,
+                        parameter: parameter::AMOUNT,
+                        points: vec![
+                            AutomationPoint {
+                                beat: BeatTime::ZERO,
+                                value: AutomationValue::new(0.25)?,
+                                outgoing: AutomationInterpolation::Linear,
+                            },
+                            AutomationPoint {
+                                beat: BeatTime::from_quarters(4)?,
+                                value: AutomationValue::new(0.75)?,
+                                outgoing: AutomationInterpolation::Step,
+                            },
+                        ],
+                    },
+                ))?;
             }
         }
         let revision = Arc::new(PreparedRevision::prepare(

@@ -118,11 +118,11 @@ pub(super) fn adopt(
     if let Some(range) = loop_range {
         range.validate_source(0, file.frames)?;
     }
-    let Created::Asset(asset) = project.apply(Command::AddAsset {
+    let Created::Asset(asset) = project.apply(Command::from(crate::ClipCommand::AddAsset {
         path: file.path,
         sample_rate: project.sample_rate(),
         frames: file.frames,
-    })?
+    }))?
     else {
         return Err(Invalid("console bounce asset was not created"));
     };

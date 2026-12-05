@@ -25,7 +25,7 @@ impl Session {
         let media = self.media_bank();
         let table = self.sine_table();
         let (_, prepared) = preview.execute_prepared(
-            Command::ReplaceDeviceState { device, state },
+            Command::from(hex_project::DeviceCommand::ReplaceDeviceState { device, state }),
             |candidate| {
                 media
                     .prepare(
@@ -57,7 +57,10 @@ impl Session {
             current.state(),
             snapshot,
         )?;
-        self.command_prepared_revision(Command::ReplaceDeviceState { device, state }, previous)
-            .map(|(_, prepared)| prepared)
+        self.command_prepared_revision(
+            Command::from(hex_project::DeviceCommand::ReplaceDeviceState { device, state }),
+            previous,
+        )
+        .map(|(_, prepared)| prepared)
     }
 }

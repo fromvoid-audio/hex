@@ -5,36 +5,40 @@ use super::*;
 fn active_return_tail_survives_refused_restart_without_callback_allocations()
 -> Result<(), Box<dyn Error>> {
     let mut editor = Editor::new(Project::new(RATE)?, 16)?;
-    let Created::Imported { track, asset, .. } = editor.execute(Command::ImportAudioTrack {
-        name: "source".into(),
-        path: "memory/source.wav".into(),
-        sample_rate: RATE,
-        frames: 12_000,
-    })?
+    let Created::Imported { track, asset, .. } =
+        editor.execute(Command::from(hex_project::ClipCommand::ImportAudioTrack {
+            name: "source".into(),
+            path: "memory/source.wav".into(),
+            sample_rate: RATE,
+            frames: 12_000,
+        }))?
     else {
         return Err("expected source track".into());
     };
-    let Created::ReturnTrack(bus) = editor.execute(Command::AddReturnTrack {
-        name: "room".into(),
-    })?
+    let Created::ReturnTrack(bus) =
+        editor.execute(Command::from(hex_project::TrackCommand::AddReturnTrack {
+            name: "room".into(),
+        }))?
     else {
         return Err("expected return".into());
     };
-    editor.execute(Command::SetReturnSend {
+    editor.execute(Command::from(hex_project::TrackCommand::SetReturnSend {
         track,
         return_track: bus,
         gain: 1.0,
-    })?;
+    }))?;
     let state = hex_engine::patch_native_device_parameter(
         &hex_engine::default_native_device_state(DeviceTypeId::from_static("hex.reverb"))?,
         ParameterId::from_static(2),
         ParameterValue::Float(100.0),
     )?;
-    let Created::Device(device) = editor.execute(Command::InsertReturnDevice {
-        return_track: bus,
-        before: None,
-        state,
-    })?
+    let Created::Device(device) = editor.execute(Command::from(
+        hex_project::DeviceCommand::InsertReturnDevice {
+            return_track: bus,
+            before: None,
+            state,
+        },
+    ))?
     else {
         return Err("expected device".into());
     };
@@ -60,7 +64,9 @@ fn active_return_tail_survives_refused_restart_without_callback_allocations()
         oracle.render(&mut expected)?;
         assert_eq!(actual, expected);
     }
-    editor.execute(Command::RemoveDevice(device))?;
+    editor.execute(Command::from(hex_project::DeviceCommand::RemoveDevice(
+        device,
+    )))?;
     let next = prepare(editor.project())?;
     let mut tail_oracle = Playback::try_from_prepared_with_session(Arc::clone(&next))?;
     tail_oracle
@@ -75,10 +81,14 @@ fn active_return_tail_survives_refused_restart_without_callback_allocations()
     assert!(actual.iter().flatten().any(|sample| *sample != 0.0));
     assert!(control.status.rejected_revision().is_none());
     control.reclaim();
-    editor.execute(Command::InsertMainDevice {
-        before: None,
-        state: hex_engine::default_native_device_state(DeviceTypeId::from_static("hex.limiter"))?,
-    })?;
+    editor.execute(Command::from(
+        hex_project::DeviceCommand::InsertMainDevice {
+            before: None,
+            state: hex_engine::default_native_device_state(DeviceTypeId::from_static(
+                "hex.limiter",
+            ))?,
+        },
+    ))?;
     control
         .publish(Playback::try_from_prepared_with_session(prepare(
             editor.project(),
@@ -101,36 +111,40 @@ fn active_return_tail_survives_refused_restart_without_callback_allocations()
 #[test]
 fn active_return_removal_keeps_tail_without_callback_allocations() -> Result<(), Box<dyn Error>> {
     let mut editor = Editor::new(Project::new(RATE)?, 16)?;
-    let Created::Imported { track, asset, .. } = editor.execute(Command::ImportAudioTrack {
-        name: "source".into(),
-        path: "memory/source.wav".into(),
-        sample_rate: RATE,
-        frames: 12_000,
-    })?
+    let Created::Imported { track, asset, .. } =
+        editor.execute(Command::from(hex_project::ClipCommand::ImportAudioTrack {
+            name: "source".into(),
+            path: "memory/source.wav".into(),
+            sample_rate: RATE,
+            frames: 12_000,
+        }))?
     else {
         return Err("expected source track".into());
     };
-    let Created::ReturnTrack(bus) = editor.execute(Command::AddReturnTrack {
-        name: "room".into(),
-    })?
+    let Created::ReturnTrack(bus) =
+        editor.execute(Command::from(hex_project::TrackCommand::AddReturnTrack {
+            name: "room".into(),
+        }))?
     else {
         return Err("expected return".into());
     };
-    editor.execute(Command::SetReturnSend {
+    editor.execute(Command::from(hex_project::TrackCommand::SetReturnSend {
         track,
         return_track: bus,
         gain: 1.0,
-    })?;
+    }))?;
     let state = hex_engine::patch_native_device_parameter(
         &hex_engine::default_native_device_state(DeviceTypeId::from_static("hex.reverb"))?,
         ParameterId::from_static(2),
         ParameterValue::Float(100.0),
     )?;
-    let Created::Device(device) = editor.execute(Command::InsertReturnDevice {
-        return_track: bus,
-        before: None,
-        state,
-    })?
+    let Created::Device(device) = editor.execute(Command::from(
+        hex_project::DeviceCommand::InsertReturnDevice {
+            return_track: bus,
+            before: None,
+            state,
+        },
+    ))?
     else {
         return Err("expected device".into());
     };
@@ -141,10 +155,14 @@ fn active_return_removal_keeps_tail_without_callback_allocations() -> Result<(),
     let prepare = |project: &Project| {
         PreparedRevision::prepare(project, &media, Arc::clone(&table), None).map(Arc::new)
     };
-    editor.execute(Command::InsertMainDevice {
-        before: None,
-        state: hex_engine::default_native_device_state(DeviceTypeId::from_static("hex.limiter"))?,
-    })?;
+    editor.execute(Command::from(
+        hex_project::DeviceCommand::InsertMainDevice {
+            before: None,
+            state: hex_engine::default_native_device_state(DeviceTypeId::from_static(
+                "hex.limiter",
+            ))?,
+        },
+    ))?;
     let first = prepare(editor.project())?;
     let mut oracle = Playback::try_from_prepared_with_session(Arc::clone(&first))?;
     oracle.apply(PlaybackCommand::Play);
@@ -160,7 +178,9 @@ fn active_return_removal_keeps_tail_without_callback_allocations() -> Result<(),
         oracle.render(&mut expected)?;
         assert_eq!(actual, expected);
     }
-    editor.execute(Command::RemoveDevice(device))?;
+    editor.execute(Command::from(hex_project::DeviceCommand::RemoveDevice(
+        device,
+    )))?;
     let accepted_revision = control
         .publish(Playback::try_from_prepared_with_session(prepare(
             editor.project(),
@@ -190,36 +210,40 @@ fn active_return_removal_keeps_tail_without_callback_allocations() -> Result<(),
 fn removing_unrelated_return_keeps_real_tail_without_callback_allocations()
 -> Result<(), Box<dyn Error>> {
     let mut editor = Editor::new(Project::new(RATE)?, 16)?;
-    let Created::Imported { track, asset, .. } = editor.execute(Command::ImportAudioTrack {
-        name: "source".into(),
-        path: "memory/source.wav".into(),
-        sample_rate: RATE,
-        frames: 12_000,
-    })?
+    let Created::Imported { track, asset, .. } =
+        editor.execute(Command::from(hex_project::ClipCommand::ImportAudioTrack {
+            name: "source".into(),
+            path: "memory/source.wav".into(),
+            sample_rate: RATE,
+            frames: 12_000,
+        }))?
     else {
         return Err("expected source track".into());
     };
-    let Created::ReturnTrack(bus) = editor.execute(Command::AddReturnTrack {
-        name: "room".into(),
-    })?
+    let Created::ReturnTrack(bus) =
+        editor.execute(Command::from(hex_project::TrackCommand::AddReturnTrack {
+            name: "room".into(),
+        }))?
     else {
         return Err("expected return".into());
     };
-    editor.execute(Command::SetReturnSend {
+    editor.execute(Command::from(hex_project::TrackCommand::SetReturnSend {
         track,
         return_track: bus,
         gain: 1.0,
-    })?;
+    }))?;
     let state = hex_engine::patch_native_device_parameter(
         &hex_engine::default_native_device_state(DeviceTypeId::from_static("hex.reverb"))?,
         ParameterId::from_static(2),
         ParameterValue::Float(100.0),
     )?;
-    let Created::Device(device) = editor.execute(Command::InsertReturnDevice {
-        return_track: bus,
-        before: None,
-        state,
-    })?
+    let Created::Device(device) = editor.execute(Command::from(
+        hex_project::DeviceCommand::InsertReturnDevice {
+            return_track: bus,
+            before: None,
+            state,
+        },
+    ))?
     else {
         return Err("expected device".into());
     };
@@ -230,13 +254,18 @@ fn removing_unrelated_return_keeps_real_tail_without_callback_allocations()
     let prepare = |project: &Project| {
         PreparedRevision::prepare(project, &media, Arc::clone(&table), None).map(Arc::new)
     };
-    editor.execute(Command::InsertMainDevice {
-        before: None,
-        state: hex_engine::default_native_device_state(DeviceTypeId::from_static("hex.limiter"))?,
-    })?;
-    let Created::ReturnTrack(unused) = editor.execute(Command::AddReturnTrack {
-        name: "unused".into(),
-    })?
+    editor.execute(Command::from(
+        hex_project::DeviceCommand::InsertMainDevice {
+            before: None,
+            state: hex_engine::default_native_device_state(DeviceTypeId::from_static(
+                "hex.limiter",
+            ))?,
+        },
+    ))?;
+    let Created::ReturnTrack(unused) =
+        editor.execute(Command::from(hex_project::TrackCommand::AddReturnTrack {
+            name: "unused".into(),
+        }))?
     else {
         return Err("expected unused Return".into());
     };
@@ -255,7 +284,9 @@ fn removing_unrelated_return_keeps_real_tail_without_callback_allocations()
         oracle.render(&mut expected)?;
         assert_eq!(actual, expected);
     }
-    editor.execute(Command::RemoveDevice(device))?;
+    editor.execute(Command::from(hex_project::DeviceCommand::RemoveDevice(
+        device,
+    )))?;
     let accepted_revision = control
         .publish(Playback::try_from_prepared_with_session(prepare(
             editor.project(),
@@ -271,7 +302,9 @@ fn removing_unrelated_return_keeps_real_tail_without_callback_allocations()
     assert_eq!(actual, expected);
     assert!(actual.iter().flatten().any(|sample| *sample != 0.0));
     control.reclaim();
-    editor.execute(Command::RemoveReturnTrack(unused))?;
+    editor.execute(Command::from(hex_project::TrackCommand::RemoveReturnTrack(
+        unused,
+    )))?;
     let removed_revision = control
         .publish(Playback::try_from_prepared_with_session(prepare(
             editor.project(),
@@ -287,11 +320,11 @@ fn removing_unrelated_return_keeps_real_tail_without_callback_allocations()
     assert_eq!(actual, expected);
     assert!(actual.iter().flatten().any(|sample| *sample != 0.0));
     control.reclaim();
-    editor.execute(Command::SetReturnSend {
+    editor.execute(Command::from(hex_project::TrackCommand::SetReturnSend {
         track,
         return_track: bus,
         gain: 0.0,
-    })?;
+    }))?;
     let disconnected_revision = control
         .publish(Playback::try_from_prepared_with_session(prepare(
             editor.project(),
@@ -306,7 +339,9 @@ fn removing_unrelated_return_keeps_real_tail_without_callback_allocations()
     assert!(control.status.rejected_revision().is_none());
     assert_eq!(actual, expected);
     control.reclaim();
-    editor.execute(Command::RemoveReturnTrack(bus))?;
+    editor.execute(Command::from(hex_project::TrackCommand::RemoveReturnTrack(
+        bus,
+    )))?;
     let owner_removed_revision = control
         .publish(Playback::try_from_prepared_with_session(prepare(
             editor.project(),

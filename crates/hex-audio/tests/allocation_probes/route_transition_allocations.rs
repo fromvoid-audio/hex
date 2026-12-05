@@ -21,69 +21,79 @@ fn callback_route_transition_delivery_and_overflow_allocate_and_free_nothing() {
         .default_state(hex_devices::SINE_INSTRUMENT_TYPE_ID)
         .unwrap();
     let Created::Track(track) = editor
-        .execute(Command::InsertTrackWithDevice {
-            name: "probe".into(),
-            before_track: None,
-            slot: hex_project::TrackDeviceSlot::Instrument,
-            state: sine_state,
-        })
+        .execute(Command::from(
+            hex_project::TrackCommand::InsertTrackWithDevice {
+                name: "probe".into(),
+                before_track: None,
+                slot: hex_project::TrackDeviceSlot::Instrument,
+                state: sine_state,
+            },
+        ))
         .unwrap()
     else {
         panic!("track")
     };
     let Created::Scene(scene) = editor
-        .execute(Command::AddScene { name: "s1".into() })
+        .execute(Command::from(hex_project::ClipCommand::AddScene {
+            name: "s1".into(),
+        }))
         .unwrap()
     else {
         panic!("scene")
     };
     let Created::SessionClip(clip_a) = editor
-        .execute(Command::CreateSessionMidiClip {
-            track,
-            scene,
-            name: "ca".into(),
-            source_length: BeatTime::ONE,
-        })
+        .execute(Command::from(
+            hex_project::ClipCommand::CreateSessionMidiClip {
+                track,
+                scene,
+                name: "ca".into(),
+                source_length: BeatTime::ONE,
+            },
+        ))
         .unwrap()
     else {
         panic!("clip a")
     };
     editor
-        .execute(Command::AddMidiNote {
+        .execute(Command::from(hex_project::MidiCommand::AddMidiNote {
             clip: clip_a,
             start: BeatTime::ZERO,
             duration: BeatTime::ONE,
             pitch: 60,
             channel: 0,
             velocity: 100,
-        })
+        }))
         .unwrap();
     let Created::Scene(scene_2) = editor
-        .execute(Command::AddScene { name: "s2".into() })
+        .execute(Command::from(hex_project::ClipCommand::AddScene {
+            name: "s2".into(),
+        }))
         .unwrap()
     else {
         panic!("scene 2")
     };
     let Created::SessionClip(clip_b) = editor
-        .execute(Command::CreateSessionMidiClip {
-            track,
-            scene: scene_2,
-            name: "cb".into(),
-            source_length: BeatTime::ONE,
-        })
+        .execute(Command::from(
+            hex_project::ClipCommand::CreateSessionMidiClip {
+                track,
+                scene: scene_2,
+                name: "cb".into(),
+                source_length: BeatTime::ONE,
+            },
+        ))
         .unwrap()
     else {
         panic!("clip b")
     };
     editor
-        .execute(Command::AddMidiNote {
+        .execute(Command::from(hex_project::MidiCommand::AddMidiNote {
             clip: clip_b,
             start: BeatTime::ZERO,
             duration: BeatTime::ONE,
             pitch: 67,
             channel: 0,
             velocity: 100,
-        })
+        }))
         .unwrap();
 
     let rev = Arc::new(

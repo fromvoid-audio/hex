@@ -23,42 +23,44 @@ fn control_sampler_prepares_and_renders_a_saved_v3_state() {
 fn normal_preparation_and_render(saved_v3: bool) {
     let mut editor = Editor::new(Project::new(16000).unwrap(), 8).unwrap();
     let Created::Asset(asset) = editor
-        .execute(Command::ImportDeviceAsset {
-            path: "original.wav".into(),
-            sample_rate: 8000,
-            frames: 4,
-        })
+        .execute(Command::from(
+            hex_project::DeviceCommand::ImportDeviceAsset {
+                path: "original.wav".into(),
+                sample_rate: 8000,
+                frames: 4,
+            },
+        ))
         .unwrap()
     else {
         panic!("asset")
     };
     let Created::Track(track) = editor
-        .execute(Command::AddMidiTrack {
+        .execute(Command::from(hex_project::MidiCommand::AddMidiTrack {
             name: "sampler".into(),
-        })
+        }))
         .unwrap()
     else {
         panic!("track")
     };
     let Created::Clip(clip) = editor
-        .execute(Command::PlaceMidiClip {
+        .execute(Command::from(hex_project::MidiCommand::PlaceMidiClip {
             track,
             start: BeatTime::ZERO,
             length: BeatTime::ONE,
-        })
+        }))
         .unwrap()
     else {
         panic!("clip")
     };
     editor
-        .execute(Command::AddMidiNote {
+        .execute(Command::from(hex_project::MidiCommand::AddMidiNote {
             clip,
             start: BeatTime::ZERO,
             duration: BeatTime::ONE,
             pitch: 60,
             channel: 0,
             velocity: 127,
-        })
+        }))
         .unwrap();
     let mut state = hex_devices::sampler::state::SamplerState::for_source_frames(4).unwrap();
     state.mode = hex_devices::sampler::state::AuthoredMode::OneShot {
@@ -83,10 +85,12 @@ fn normal_preparation_and_render(saved_v3: bool) {
         .unwrap();
     assert_eq!(native.state_version(), if saved_v3 { 3 } else { 2 });
     editor
-        .execute(Command::InsertInstrument {
-            track,
-            state: native,
-        })
+        .execute(Command::from(
+            hex_project::DeviceCommand::InsertInstrument {
+                track,
+                state: native,
+            },
+        ))
         .unwrap();
     let mut store = ResidentDeviceAssets::default();
     let cancel = AtomicBool::new(false);
@@ -152,19 +156,19 @@ fn normal_preparation_and_render(saved_v3: bool) {
         .unwrap()
         .id();
     let Created::Track(other) = editor
-        .execute(Command::AddMidiTrack {
+        .execute(Command::from(hex_project::MidiCommand::AddMidiTrack {
             name: "other".into(),
-        })
+        }))
         .unwrap()
     else {
         panic!("track")
     };
     editor
-        .execute(Command::MoveTrackDevice {
+        .execute(Command::from(hex_project::DeviceCommand::MoveTrackDevice {
             device,
             track: other,
             before: None,
-        })
+        }))
         .unwrap();
     assert!(
         PreparedRevision::prepare_control_sampler_export(

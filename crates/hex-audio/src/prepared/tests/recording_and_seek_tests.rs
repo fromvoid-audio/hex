@@ -8,16 +8,16 @@ fn bound_timing_only_capture_tracks_loop_spans_and_output_confirmation() {
     use hex_project::{Command, Editor, Project};
     let mut editor = Editor::new(Project::new(48_000).unwrap(), 8).unwrap();
     editor
-        .execute(Command::AddTrack {
+        .execute(Command::from(hex_project::TrackCommand::AddTrack {
             name: "input".into(),
-        })
+        }))
         .unwrap();
     editor
-        .execute(Command::SetLoopRegion {
+        .execute(Command::from(hex_project::TrackCommand::SetLoopRegion {
             start: 32,
             end: 160,
             enabled: true,
-        })
+        }))
         .unwrap();
     let revision = Arc::new(
         hex_engine::PreparedRevision::prepare(
@@ -118,24 +118,26 @@ fn recorded_audible_clock_accounts_for_actual_main_limiter_delay() {
 
     let mut editor = Editor::new(Project::new(48_000).unwrap(), 8).unwrap();
     let Created::Imported { track, asset, clip } = editor
-        .execute(Command::ImportPreparedAudioTrack {
-            name: "transient".into(),
-            path: "memory/transient.wav".into(),
-            source_sample_rate: 48_000,
-            source_frames: 4_096,
-            playback_frames: 4_096,
-            conversion_version: hex_project::IDENTITY_CONVERSION,
-        })
+        .execute(Command::from(
+            hex_project::ClipCommand::ImportPreparedAudioTrack {
+                name: "transient".into(),
+                path: "memory/transient.wav".into(),
+                source_sample_rate: 48_000,
+                source_frames: 4_096,
+                playback_frames: 4_096,
+                conversion_version: hex_project::IDENTITY_CONVERSION,
+            },
+        ))
         .unwrap()
     else {
         panic!("import")
     };
     editor
-        .execute(Command::MoveClip {
+        .execute(Command::from(hex_project::ClipCommand::MoveClip {
             clip,
             track,
             start: 4_800,
-        })
+        }))
         .unwrap();
     let definition = &hex_devices::limiter::DEFINITION;
     let state = definition
@@ -146,10 +148,12 @@ fn recorded_audible_clock_accounts_for_actual_main_limiter_delay() {
         )
         .unwrap();
     editor
-        .execute(Command::InsertMainDevice {
-            before: None,
-            state,
-        })
+        .execute(Command::from(
+            hex_project::DeviceCommand::InsertMainDevice {
+                before: None,
+                state,
+            },
+        ))
         .unwrap();
     let mut pcm = vec![[0.0; 2]; 4_096];
     pcm[0] = [0.25; 2];

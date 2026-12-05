@@ -48,7 +48,9 @@ fn direct_held_vst3_move_preserves_original_worker_on_cancel_and_refusal() {
     (applied, _) = h.applied(applied);
     let mut add_track = |name: &str| {
         let Created::Track(track) = h
-            .run(Request::Edit(Command::AddMidiTrack { name: name.into() }))
+            .run(Request::Edit(Command::from(
+                hex_project::MidiCommand::AddMidiTrack { name: name.into() },
+            )))
             .created
             .unwrap()
         else {
@@ -61,29 +63,35 @@ fn direct_held_vst3_move_preserves_original_worker_on_cancel_and_refusal() {
     let receiver = add_track("destination");
     let length = BeatTime::from_quarters(32).unwrap();
     let Created::Clip(clip) = h
-        .run(Request::Edit(Command::PlaceMidiClip {
-            track: donor,
-            start: BeatTime::ZERO,
-            length,
-        }))
+        .run(Request::Edit(Command::from(
+            hex_project::MidiCommand::PlaceMidiClip {
+                track: donor,
+                start: BeatTime::ZERO,
+                length,
+            },
+        )))
         .created
         .unwrap()
     else {
         panic!("instrument clip");
     };
     (applied, _) = h.applied(applied);
-    h.run(Request::Edit(Command::AddMidiNote {
-        clip,
-        start: BeatTime::ZERO,
-        duration: length,
-        pitch: 60,
-        channel: 0,
-        velocity: 63,
-    }));
+    h.run(Request::Edit(Command::from(
+        hex_project::MidiCommand::AddMidiNote {
+            clip,
+            start: BeatTime::ZERO,
+            duration: length,
+            pitch: 60,
+            channel: 0,
+            velocity: 63,
+        },
+    )));
     (applied, _) = h.applied(applied);
-    let mixed = h.run(Request::Edit(Command::SetTrackGains {
-        gains: vec![(donor, 0.25), (receiver, 0.75)],
-    }));
+    let mixed = h.run(Request::Edit(Command::from(
+        hex_project::TrackCommand::SetTrackGains {
+            gains: vec![(donor, 0.25), (receiver, 0.75)],
+        },
+    )));
     (applied, _) = h.applied(applied);
     let mut insertion = request(&mixed.state, PluginEffectDestination::Instrument(donor));
     insertion.selection = selected;
@@ -225,9 +233,11 @@ fn direct_held_vst3_move_preserves_original_worker_on_cancel_and_refusal() {
 
     // An unrelated edit recompiles the current canonical donor. It must still
     // select the original worker and preserve its sounding gate.
-    let refreshed = h.run(Request::Edit(Command::SetTrackGains {
-        gains: vec![(receiver, 0.5)],
-    }));
+    let refreshed = h.run(Request::Edit(Command::from(
+        hex_project::TrackCommand::SetTrackGains {
+            gains: vec![(receiver, 0.5)],
+        },
+    )));
     assert!(refreshed.request_complete);
     assert!(
         refreshed

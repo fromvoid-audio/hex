@@ -24,35 +24,37 @@ fn streaming_reservation(max_sources: usize) -> crate::SourcePlanReservation {
 
 fn add_midi_note_track(session: &mut Session, name: &str, pitch: u8, start_beat: u64) -> TrackId {
     let Created::Track(track) = session
-        .command(Command::InsertTrackWithDevice {
-            name: name.into(),
-            before_track: None,
-            slot: hex_project::TrackDeviceSlot::Instrument,
-            state: hex_project::default_instrument_state().unwrap(),
-        })
+        .command(Command::from(
+            hex_project::TrackCommand::InsertTrackWithDevice {
+                name: name.into(),
+                before_track: None,
+                slot: hex_project::TrackDeviceSlot::Instrument,
+                state: hex_project::default_instrument_state().unwrap(),
+            },
+        ))
         .unwrap()
     else {
         panic!("midi track")
     };
     let Created::Clip(clip) = session
-        .command(Command::PlaceMidiClip {
+        .command(Command::from(hex_project::MidiCommand::PlaceMidiClip {
             track,
             start: BeatTime::from_quarters(start_beat).unwrap(),
             length: BeatTime::ONE,
-        })
+        }))
         .unwrap()
     else {
         panic!("midi clip")
     };
     session
-        .command(Command::AddMidiNote {
+        .command(Command::from(hex_project::MidiCommand::AddMidiNote {
             clip,
             start: BeatTime::ZERO,
             duration: BeatTime::from_raw(BeatTime::ONE.raw() / 4),
             pitch,
             channel: 0,
             velocity: 100,
-        })
+        }))
         .unwrap();
     track
 }
@@ -72,12 +74,14 @@ fn parallel_multi_track_in_place_bounce_preserves_pcm_skips_empty_and_undoes_ato
     }
     // Add an empty track with a device that should stay untouched when skipped.
     let Created::Track(empty_track) = session
-        .command(Command::InsertTrackWithDevice {
-            name: "empty".into(),
-            before_track: None,
-            slot: hex_project::TrackDeviceSlot::Instrument,
-            state: hex_project::default_instrument_state().unwrap(),
-        })
+        .command(Command::from(
+            hex_project::TrackCommand::InsertTrackWithDevice {
+                name: "empty".into(),
+                before_track: None,
+                slot: hex_project::TrackDeviceSlot::Instrument,
+                state: hex_project::default_instrument_state().unwrap(),
+            },
+        ))
         .unwrap()
     else {
         panic!("empty")
@@ -85,10 +89,10 @@ fn parallel_multi_track_in_place_bounce_preserves_pcm_skips_empty_and_undoes_ato
     // Add a group with one child track.
     let grouped_child = add_midi_note_track(&mut session, "child", 72, 0);
     let Created::Track(group) = session
-        .command(Command::GroupTracks {
+        .command(Command::from(hex_project::TrackCommand::GroupTracks {
             tracks: TrackSelectionIds::new(&[grouped_child]).unwrap(),
             name: "bus".into(),
-        })
+        }))
         .unwrap()
     else {
         panic!("group")
@@ -510,10 +514,12 @@ fn bounce_in_place_ignores_input_monitoring_in_and_preserves_audio() {
     let auto_track = add_midi_note_track(&mut session, "monitor-auto", 64, 0);
     let in_track = add_midi_note_track(&mut session, "monitor-in", 64, 0);
     session
-        .command(Command::SetTrackInputMonitoring {
-            track: in_track,
-            mode: hex_project::InputMonitoring::In,
-        })
+        .command(Command::from(
+            hex_project::RoutingCommand::SetTrackInputMonitoring {
+                track: in_track,
+                mode: hex_project::InputMonitoring::In,
+            },
+        ))
         .unwrap();
     assert_eq!(
         session

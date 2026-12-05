@@ -216,7 +216,9 @@ pub(super) fn register_roll_events(
                     view.midi_editor.note_gesture = None;
                     view.midi_editor.group_gesture = None;
                     view.midi_editor.selection.set_single(note.id);
-                    view.enqueue(Request::Edit(Command::RemoveMidiNote(note.id)));
+                    view.enqueue(Request::Edit(Command::from(
+                        hex_project::MidiCommand::RemoveMidiNote(note.id),
+                    )));
                     view_cx.notify();
                     return;
                 }

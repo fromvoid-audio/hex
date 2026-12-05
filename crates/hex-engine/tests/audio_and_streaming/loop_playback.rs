@@ -8,23 +8,23 @@ use std::collections::BTreeMap;
 fn compiled(region: Option<(u64, u64, bool)>) -> hex_engine::Project {
     let mut editor = Editor::new(Project::new(48_000).unwrap(), 8).unwrap();
     let Created::Imported { asset, .. } = editor
-        .execute(Command::ImportAudioTrack {
+        .execute(Command::from(hex_project::ClipCommand::ImportAudioTrack {
             name: "audio".into(),
             path: "audio.wav".into(),
             sample_rate: 48_000,
             frames: 8,
-        })
+        }))
         .unwrap()
     else {
         panic!("import result");
     };
     if let Some((start, end, enabled)) = region {
         editor
-            .execute(Command::SetLoopRegion {
+            .execute(Command::from(hex_project::TrackCommand::SetLoopRegion {
                 start,
                 end,
                 enabled,
-            })
+            }))
             .unwrap();
     }
     compile::project(&editor.project().clone(), &media(asset)).unwrap()

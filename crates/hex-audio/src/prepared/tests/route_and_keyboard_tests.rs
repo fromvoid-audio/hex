@@ -118,12 +118,14 @@ fn contextual_monitor_input_rebind_keeps_keys_across_edits_and_fresh_seek_withou
     ] {
         let mut editor = Editor::new(Project::new(48_000).unwrap(), 8).unwrap();
         let Created::Track(track) = editor
-            .execute(Command::InsertTrackWithDevice {
-                name: "keys".into(),
-                before_track: None,
-                slot: hex_project::TrackDeviceSlot::Instrument,
-                state: hex_project::default_instrument_state().unwrap(),
-            })
+            .execute(Command::from(
+                hex_project::TrackCommand::InsertTrackWithDevice {
+                    name: "keys".into(),
+                    before_track: None,
+                    slot: hex_project::TrackDeviceSlot::Instrument,
+                    state: hex_project::default_instrument_state().unwrap(),
+                },
+            ))
             .unwrap()
         else {
             panic!("track")
@@ -169,7 +171,12 @@ fn contextual_monitor_input_rebind_keeps_keys_across_edits_and_fresh_seek_withou
         callback.begin_block();
         callback.render(&mut output).unwrap();
         assert!(output.iter().flatten().any(|sample| sample.abs() > 1e-6));
-        editor.execute(Command::Gain { track, gain: 0.7 }).unwrap();
+        editor
+            .execute(Command::from(hex_project::TrackCommand::Gain {
+                track,
+                gain: 0.7,
+            }))
+            .unwrap();
         let next = graph(editor.project());
         let policy = if fresh {
             PublicationPolicy::InstallFreshRuntimeIfUnchanged(
@@ -242,12 +249,15 @@ fn computer_keyboard_callback_publication_polyphony_release_pressure_stop_and_re
     for (routed, mutable) in [(false, false), (true, false), (false, true), (true, true)] {
         let mut editor = Editor::new(Project::new(48_000).unwrap(), 8).unwrap();
         let Created::Track(track) = editor
-            .execute(Command::InsertTrackWithDevice {
-                name: "keys".into(),
-                before_track: None,
-                slot: hex_project::TrackDeviceSlot::Instrument,
-                state: hex_project::default_instrument_state().expect("fixture instrument state"),
-            })
+            .execute(Command::from(
+                hex_project::TrackCommand::InsertTrackWithDevice {
+                    name: "keys".into(),
+                    before_track: None,
+                    slot: hex_project::TrackDeviceSlot::Instrument,
+                    state: hex_project::default_instrument_state()
+                        .expect("fixture instrument state"),
+                },
+            ))
             .unwrap()
         else {
             panic!("track")
@@ -274,22 +284,26 @@ fn computer_keyboard_callback_publication_polyphony_release_pressure_stop_and_re
                 .unwrap()
                 .id();
             editor
-                .execute(Command::ReplaceDeviceState { device, state })
+                .execute(Command::from(
+                    hex_project::DeviceCommand::ReplaceDeviceState { device, state },
+                ))
                 .unwrap();
         }
         if routed {
             let Created::Track(bus) = editor
-                .execute(Command::AddTrack { name: "bus".into() })
+                .execute(Command::from(hex_project::TrackCommand::AddTrack {
+                    name: "bus".into(),
+                }))
                 .unwrap()
             else {
                 panic!("bus")
             };
             editor
-                .execute(Command::SetAudioFeed {
+                .execute(Command::from(hex_project::RoutingCommand::SetAudioFeed {
                     source: hex_project::RoutingOwner::Track(track),
                     destination: bus,
                     gain: 0.5,
-                })
+                }))
                 .unwrap();
         }
         let revision = Arc::new(

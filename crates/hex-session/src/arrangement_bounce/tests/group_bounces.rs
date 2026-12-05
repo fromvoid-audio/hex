@@ -4,10 +4,10 @@ use hex_project::{BounceAdoption, TimeRange, TrackSelectionIds};
 
 fn group(session: &mut Session, tracks: &[TrackId], name: &str) -> TrackId {
     let Created::Track(id) = session
-        .command(Command::GroupTracks {
+        .command(Command::from(hex_project::TrackCommand::GroupTracks {
             tracks: TrackSelectionIds::new(tracks).unwrap(),
             name: name.into(),
-        })
+        }))
         .unwrap()
     else {
         panic!("group");
@@ -17,10 +17,10 @@ fn group(session: &mut Session, tracks: &[TrackId], name: &str) -> TrackId {
 
 fn audio_track(session: &mut Session, folder: &Folder, name: &str, frame: [f32; 2]) -> TrackId {
     let Created::Track(track) = session
-        .command(Command::InsertTrack {
+        .command(Command::from(hex_project::TrackCommand::InsertTrack {
             name: name.into(),
             before_track: None,
-        })
+        }))
         .unwrap()
     else {
         panic!("audio track");
@@ -61,12 +61,14 @@ fn range_bounces_print_the_audible_frozen_source() {
     let reference = audio_track(&mut session, &folder, "render", [0.375, 0.25]);
     let asset = session.project().track(reference).unwrap().clips()[0].asset();
     session
-        .command(Command::FreezeTrackWithAsset {
-            track: selected,
-            asset,
-            start: 4_000,
-            duration: 192,
-        })
+        .command(Command::from(
+            hex_project::TrackCommand::FreezeTrackWithAsset {
+                track: selected,
+                asset,
+                start: 4_000,
+                duration: 192,
+            },
+        ))
         .unwrap();
     let range = TimeRange::new(vec![selected], 4_032, 4_160).unwrap();
     for target in [
@@ -121,12 +123,14 @@ fn bounce_and_mute_cannot_leave_the_frozen_source_playing() {
     let other = audio_track(&mut session, &folder, "render", [0.375, 0.25]);
     let asset = session.project().track(other).unwrap().clips()[0].asset();
     session
-        .command(Command::FreezeTrackWithAsset {
-            track,
-            asset,
-            start: 4_000,
-            duration: 192,
-        })
+        .command(Command::from(
+            hex_project::TrackCommand::FreezeTrackWithAsset {
+                track,
+                asset,
+                start: 4_000,
+                duration: 192,
+            },
+        ))
         .unwrap();
     let clip = session.project().track(track).unwrap().clips()[0].id();
     let range = TimeRange::new(vec![track], 4_032, 4_160).unwrap();
@@ -180,13 +184,18 @@ fn merged_range_prints_one_mix_and_mutes_only_the_source_interval() {
     let c = audio_track(&mut session, &folder, "third", [0.125, -0.25]);
     let outside = audio_track(&mut session, &folder, "outside", [0.9, 0.9]);
     for (track, gain) in [(a, 0.5), (b, 0.75), (bus, 0.5), (c, 0.25), (outside, 1.0)] {
-        session.command(Command::Gain { track, gain }).unwrap();
+        session
+            .command(Command::from(hex_project::TrackCommand::Gain {
+                track,
+                gain,
+            }))
+            .unwrap();
     }
     session
-        .command(Command::Balance {
+        .command(Command::from(hex_project::TrackCommand::Balance {
             track: b,
             balance: -1.0,
-        })
+        }))
         .unwrap();
     let (start, end) = (4_032, 4_160);
     let group_row = TimeRange::new(vec![bus], start, end).unwrap();
@@ -256,55 +265,57 @@ fn group_range_prints_the_nested_post_device_submix_and_adopts_a_sibling() {
     let b = audio_track(&mut session, &folder, "second", [0.26, 0.5]);
     let muted = audio_track(&mut session, &folder, "muted", [0.85, 0.9]);
     session
-        .command(Command::Gain {
+        .command(Command::from(hex_project::TrackCommand::Gain {
             track: a,
             gain: 0.7,
-        })
+        }))
         .unwrap();
     session
-        .command(Command::Balance {
+        .command(Command::from(hex_project::TrackCommand::Balance {
             track: b,
             balance: -0.35,
-        })
+        }))
         .unwrap();
     session
-        .command(Command::Mute {
+        .command(Command::from(hex_project::TrackCommand::Mute {
             track: muted,
             muted: true,
-        })
+        }))
         .unwrap();
     session
-        .command(Command::SetTrackMixerAutomation {
-            track: b,
-            target: hex_project::MixerLaneTarget::Balance,
-            points: vec![hex_project::MixerAutomationPoint {
-                beat: BeatTime::ZERO,
-                value: 0.5,
-                outgoing: hex_project::AutomationInterpolation::Step,
-            }],
-        })
+        .command(Command::from(
+            hex_project::AutomationCommand::SetTrackMixerAutomation {
+                track: b,
+                target: hex_project::MixerLaneTarget::Balance,
+                points: vec![hex_project::MixerAutomationPoint {
+                    beat: BeatTime::ZERO,
+                    value: 0.5,
+                    outgoing: hex_project::AutomationInterpolation::Step,
+                }],
+            },
+        ))
         .unwrap();
     let inner = group(&mut session, &[midi, a], "inner");
     session
-        .command(Command::Gain {
+        .command(Command::from(hex_project::TrackCommand::Gain {
             track: inner,
             gain: 0.6,
-        })
+        }))
         .unwrap();
     session
-        .command(Command::InsertDevice {
+        .command(Command::from(hex_project::DeviceCommand::InsertDevice {
             track: inner,
             before: None,
             state: overdrive(),
-        })
+        }))
         .unwrap();
     let selected = group(&mut session, &[inner, b, muted], "selected");
     let Created::Device(effect) = session
-        .command(Command::InsertDevice {
+        .command(Command::from(hex_project::DeviceCommand::InsertDevice {
             track: selected,
             before: None,
             state: overdrive(),
-        })
+        }))
         .unwrap()
     else {
         panic!("effect");
@@ -321,10 +332,10 @@ fn group_range_prints_the_nested_post_device_submix_and_adopts_a_sibling() {
             .any(|s| s.abs() > 0.01)
     );
     session
-        .command(Command::SetDeviceBypass {
+        .command(Command::from(hex_project::DeviceCommand::SetDeviceBypass {
             device: effect,
             bypassed: true,
-        })
+        }))
         .unwrap();
     let bypassed = aligned_tap(&session, end);
     assert!(
@@ -339,46 +350,52 @@ fn group_range_prints_the_nested_post_device_submix_and_adopts_a_sibling() {
     let unrelated = audio_track(&mut session, &folder, "unrelated", [0.75, -0.65]);
     let ancestor = group(&mut session, &[selected, unrelated], "ancestor");
     session
-        .command(Command::InsertDevice {
+        .command(Command::from(hex_project::DeviceCommand::InsertDevice {
             track: ancestor,
             before: None,
             state: overdrive(),
-        })
+        }))
         .unwrap();
     session
-        .command(Command::InsertMainDevice {
-            before: None,
-            state: overdrive(),
-        })
+        .command(Command::from(
+            hex_project::DeviceCommand::InsertMainDevice {
+                before: None,
+                state: overdrive(),
+            },
+        ))
         .unwrap();
-    session.command(Command::MasterGain { gain: 0.4 }).unwrap();
     session
-        .command(Command::Gain {
+        .command(Command::from(hex_project::TrackCommand::MasterGain {
+            gain: 0.4,
+        }))
+        .unwrap();
+    session
+        .command(Command::from(hex_project::TrackCommand::Gain {
             track: selected,
             gain: 0.55,
-        })
+        }))
         .unwrap();
     let Created::ReturnTrack(bus) = session
-        .command(Command::AddReturnTrack {
+        .command(Command::from(hex_project::TrackCommand::AddReturnTrack {
             name: "return".into(),
-        })
+        }))
         .unwrap()
     else {
         panic!("return");
     };
     session
-        .command(Command::SetReturnSend {
+        .command(Command::from(hex_project::TrackCommand::SetReturnSend {
             track: a,
             return_track: bus,
             gain: 0.8,
-        })
+        }))
         .unwrap();
     session
-        .command(Command::SetReturnSend {
+        .command(Command::from(hex_project::TrackCommand::SetReturnSend {
             track: selected,
             return_track: bus,
             gain: 0.7,
-        })
+        }))
         .unwrap();
 
     let range = TimeRange::new(vec![selected], start as u64, end as u64).unwrap();
@@ -476,10 +493,10 @@ fn group_range_refuses_sources_and_sidechain_keys_crossing_its_boundary() {
     let (mut session, midi, _) = fixture_at_rate(8_000);
     let selected = group(&mut session, &[midi], "selected");
     let Created::Track(outside) = session
-        .command(Command::InsertTrack {
+        .command(Command::from(hex_project::TrackCommand::InsertTrack {
             name: "outside".into(),
             before_track: None,
-        })
+        }))
         .unwrap()
     else {
         panic!("outside");
@@ -493,10 +510,10 @@ fn group_range_refuses_sources_and_sidechain_keys_crossing_its_boundary() {
     );
     let source = session.project().track(midi).unwrap().source_id().unwrap();
     session
-        .command(Command::BindTrackSource {
+        .command(Command::from(hex_project::DeviceCommand::BindTrackSource {
             track: outside,
             source: Some(source),
-        })
+        }))
         .unwrap();
     assert_eq!(
         session
@@ -513,20 +530,20 @@ fn group_range_refuses_sources_and_sidechain_keys_crossing_its_boundary() {
     )
     .unwrap();
     let Created::Device(device) = session
-        .command(Command::InsertDevice {
+        .command(Command::from(hex_project::DeviceCommand::InsertDevice {
             track: selected,
             before: None,
             state: compressor.clone(),
-        })
+        }))
         .unwrap()
     else {
         panic!("compressor");
     };
     session
-        .command(Command::SetSidechain {
+        .command(Command::from(hex_project::RoutingCommand::SetSidechain {
             device,
             source: Some(outside),
-        })
+        }))
         .unwrap();
     assert_eq!(
         session
@@ -537,10 +554,10 @@ fn group_range_refuses_sources_and_sidechain_keys_crossing_its_boundary() {
         "cannot bounce a group with an external sidechain key"
     );
     session
-        .command(Command::SetSidechain {
+        .command(Command::from(hex_project::RoutingCommand::SetSidechain {
             device,
             source: Some(midi),
-        })
+        }))
         .unwrap();
     let plan = session
         .project()
@@ -550,20 +567,20 @@ fn group_range_refuses_sources_and_sidechain_keys_crossing_its_boundary() {
     assert_eq!(isolated.sidechains(), session.project().sidechains());
 
     let Created::Device(external) = session
-        .command(Command::InsertDevice {
+        .command(Command::from(hex_project::DeviceCommand::InsertDevice {
             track: outside,
             before: None,
             state: compressor,
-        })
+        }))
         .unwrap()
     else {
         panic!("external compressor");
     };
     session
-        .command(Command::SetSidechain {
+        .command(Command::from(hex_project::RoutingCommand::SetSidechain {
             device: external,
             source: Some(midi),
-        })
+        }))
         .unwrap();
     assert!(
         session
@@ -580,10 +597,10 @@ fn group_range_refuses_sources_and_sidechain_keys_crossing_its_boundary() {
         "cannot mute group children used as external sidechain keys"
     );
     session
-        .command(Command::SetSidechain {
+        .command(Command::from(hex_project::RoutingCommand::SetSidechain {
             device: external,
             source: Some(selected),
-        })
+        }))
         .unwrap();
     assert!(
         session
@@ -611,32 +628,36 @@ fn whole_track_adopts_its_audible_freeze_with_or_without_original_clips() {
         let reference = audio_track(&mut session, &folder, "render", [0.375, 0.25]);
         let asset = session.project().track(reference).unwrap().clips()[0].asset();
         session
-            .command(Command::FreezeTrackWithAsset {
-                track,
-                asset,
-                start: 768,
-                duration: 128,
-            })
+            .command(Command::from(
+                hex_project::TrackCommand::FreezeTrackWithAsset {
+                    track,
+                    asset,
+                    start: 768,
+                    duration: 128,
+                },
+            ))
             .unwrap();
         let cell = if !remove {
             let Created::Scene(scene) = session
-                .command(Command::AddScene {
+                .command(Command::from(hex_project::ClipCommand::AddScene {
                     name: "verse".into(),
-                })
+                }))
                 .unwrap()
             else {
                 panic!("scene")
             };
             let editable = session.project().clip(original).unwrap().asset();
             let Created::SessionClip(cell) = session
-                .command(Command::CreateSessionAudioClip {
-                    track,
-                    scene,
-                    name: "console".into(),
-                    asset: editable,
-                    source_start: 0,
-                    source_end: 128,
-                })
+                .command(Command::from(
+                    hex_project::ClipCommand::CreateSessionAudioClip {
+                        track,
+                        scene,
+                        name: "console".into(),
+                        asset: editable,
+                        source_start: 0,
+                        source_end: 128,
+                    },
+                ))
                 .unwrap()
             else {
                 panic!("console clip")
@@ -646,7 +667,11 @@ fn whole_track_adopts_its_audible_freeze_with_or_without_original_clips() {
             None
         };
         if remove {
-            session.command(Command::RemoveClip(original)).unwrap();
+            session
+                .command(Command::from(hex_project::ClipCommand::RemoveClip(
+                    original,
+                )))
+                .unwrap();
         }
         let target = BounceTarget::Track(track);
         let before = aligned_tap(&session, 1024);
@@ -703,28 +728,30 @@ fn whole_track_refuses_to_reenable_a_frozen_shared_receiver() {
         .source_id()
         .unwrap();
     let Created::Track(contributor) = session
-        .command(Command::AddMidiTrack {
+        .command(Command::from(hex_project::MidiCommand::AddMidiTrack {
             name: "peer".into(),
-        })
+        }))
         .unwrap()
     else {
         panic!("peer")
     };
     session
-        .command(Command::BindTrackSource {
+        .command(Command::from(hex_project::DeviceCommand::BindTrackSource {
             track: contributor,
             source: Some(source),
-        })
+        }))
         .unwrap();
     let render = audio_track(&mut session, &folder, "render", [0.25, -0.125]);
     let asset = session.project().track(render).unwrap().clips()[0].asset();
     session
-        .command(Command::FreezeTrackWithAsset {
-            track: receiver,
-            asset,
-            start: 768,
-            duration: 128,
-        })
+        .command(Command::from(
+            hex_project::TrackCommand::FreezeTrackWithAsset {
+                track: receiver,
+                asset,
+                start: 768,
+                duration: 128,
+            },
+        ))
         .unwrap();
     let before = session.project().clone();
     assert!(
@@ -747,17 +774,21 @@ fn whole_group_uses_frozen_child_extent_without_live_clips() {
     let clip = &session.project().track(child).unwrap().clips()[0];
     let (id, asset) = (clip.id(), clip.asset());
     session
-        .command(Command::FreezeTrackWithAsset {
-            track: child,
-            asset,
-            start: 768,
-            duration: 128,
-        })
+        .command(Command::from(
+            hex_project::TrackCommand::FreezeTrackWithAsset {
+                track: child,
+                asset,
+                start: 768,
+                duration: 128,
+            },
+        ))
         .unwrap();
     let target = BounceTarget::Track(group);
     for remove in [false, true] {
         if remove {
-            session.command(Command::RemoveClip(id)).unwrap();
+            session
+                .command(Command::from(hex_project::ClipCommand::RemoveClip(id)))
+                .unwrap();
         }
         let plan = session
             .project()
@@ -788,55 +819,59 @@ fn whole_group_prints_one_child_and_preserves_existing_descendants_and_console()
     let audio = audio_track(&mut session, &folder, "audio", [0.3, -0.2]);
     let muted = audio_track(&mut session, &folder, "muted", [0.8, 0.75]);
     session
-        .command(Command::Mute {
+        .command(Command::from(hex_project::TrackCommand::Mute {
             track: muted,
             muted: true,
-        })
+        }))
         .unwrap();
     let inner = group(&mut session, &[midi, audio], "inner");
     let selected = group(&mut session, &[inner, muted], "selected");
     session
-        .command(Command::InsertDevice {
+        .command(Command::from(hex_project::DeviceCommand::InsertDevice {
             track: inner,
             before: None,
             state: overdrive(),
-        })
+        }))
         .unwrap();
     session
-        .command(Command::InsertDevice {
+        .command(Command::from(hex_project::DeviceCommand::InsertDevice {
             track: selected,
             before: None,
             state: overdrive(),
-        })
+        }))
         .unwrap();
     let Created::Scene(scene) = session
-        .command(Command::AddScene {
+        .command(Command::from(hex_project::ClipCommand::AddScene {
             name: "independent".into(),
-        })
+        }))
         .unwrap()
     else {
         panic!("scene");
     };
     session
-        .command(Command::CopyArrangementMidiToSession {
-            source: midi_clip,
-            scene,
-        })
+        .command(Command::from(
+            hex_project::ClipCommand::CopyArrangementMidiToSession {
+                source: midi_clip,
+                scene,
+            },
+        ))
         .unwrap();
     let audio_clip = session.project().track(audio).unwrap().clips()[0].id();
     session
-        .command(Command::CopyArrangementAudioClipToSession {
-            source: audio_clip,
-            scene,
-        })
+        .command(Command::from(
+            hex_project::ClipCommand::CopyArrangementAudioClipToSession {
+                source: audio_clip,
+                scene,
+            },
+        ))
         .unwrap();
 
     let target = BounceTarget::Track(selected);
     session
-        .command(Command::ToggleSolo {
+        .command(Command::from(hex_project::TrackCommand::ToggleSolo {
             track: audio,
             exclusive: false,
-        })
+        }))
         .unwrap();
     assert_eq!(
         session
@@ -863,16 +898,16 @@ fn whole_group_prints_one_child_and_preserves_existing_descendants_and_console()
         "group effects have a real tail"
     );
     session
-        .command(Command::Gain {
+        .command(Command::from(hex_project::TrackCommand::Gain {
             track: selected,
             gain: 0.6,
-        })
+        }))
         .unwrap();
     session
-        .command(Command::Balance {
+        .command(Command::from(hex_project::TrackCommand::Balance {
             track: selected,
             balance: 0.1,
-        })
+        }))
         .unwrap();
     let live_before = aligned_tap(&session, 8_032);
     let mut original = session.project().snapshot();
@@ -1005,11 +1040,11 @@ fn group_bounce_and_mute_replaces_only_the_half_open_output_with_exact_pcm() {
     let source = audio_track(&mut session, &folder, "source", [0.4, -0.28]);
     let group = group(&mut session, &[source], "selected");
     session
-        .command(Command::InsertDevice {
+        .command(Command::from(hex_project::DeviceCommand::InsertDevice {
             track: group,
             before: None,
             state: overdrive(),
-        })
+        }))
         .unwrap();
     let points = [0, 8_000]
         .into_iter()
@@ -1022,26 +1057,30 @@ fn group_bounce_and_mute_replaces_only_the_half_open_output_with_exact_pcm() {
         })
         .collect();
     session
-        .command(Command::ReplaceTrackGainEnvelope {
-            track: group,
-            points,
-        })
+        .command(Command::from(
+            hex_project::AutomationCommand::ReplaceTrackGainEnvelope {
+                track: group,
+                points,
+            },
+        ))
         .unwrap();
     let Created::ReturnTrack(bus) = session
-        .command(Command::AddReturnTrackWithGain {
-            name: "return".into(),
-            gain: 0.5,
-        })
+        .command(Command::from(
+            hex_project::TrackCommand::AddReturnTrackWithGain {
+                name: "return".into(),
+                gain: 0.5,
+            },
+        ))
         .unwrap()
     else {
         panic!("return");
     };
     session
-        .command(Command::SetReturnSend {
+        .command(Command::from(hex_project::TrackCommand::SetReturnSend {
             track: group,
             return_track: bus,
             gain: 0.25,
-        })
+        }))
         .unwrap();
     for (target, value) in [
         (hex_project::MixerLaneTarget::Balance, 0.3),
@@ -1049,15 +1088,17 @@ fn group_bounce_and_mute_replaces_only_the_half_open_output_with_exact_pcm() {
         (hex_project::MixerLaneTarget::Mute, 0.0),
     ] {
         session
-            .command(Command::SetTrackMixerAutomation {
-                track: group,
-                target,
-                points: vec![hex_project::MixerAutomationPoint {
-                    beat: BeatTime::ZERO,
-                    value,
-                    outgoing: hex_project::AutomationInterpolation::Step,
-                }],
-            })
+            .command(Command::from(
+                hex_project::AutomationCommand::SetTrackMixerAutomation {
+                    track: group,
+                    target,
+                    points: vec![hex_project::MixerAutomationPoint {
+                        beat: BeatTime::ZERO,
+                        value,
+                        outgoing: hex_project::AutomationInterpolation::Step,
+                    }],
+                },
+            ))
             .unwrap();
     }
     let unrelated = audio_track(&mut session, &folder, "unrelated", [0.16, 0.32]);

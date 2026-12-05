@@ -25,24 +25,26 @@ fn close(actual: &[[f32; 2]], expected: &[[f32; 2]]) {
 fn normalized_all_four_lanes_apply_discrete_endpoints_and_five_ms_transitions_in_real_renderers() {
     let mut editor = Editor::new(Project::new(8000).unwrap(), 32).unwrap();
     let Created::Imported { track, asset, .. } = editor
-        .execute(Command::ImportPreparedAudioTrack {
-            name: "original".into(),
-            path: "original-pan.wav".into(),
-            source_sample_rate: 8000,
-            source_frames: FRAMES as u64,
-            playback_frames: FRAMES as u64,
-            conversion_version: hex_project::IDENTITY_CONVERSION,
-        })
+        .execute(Command::from(
+            hex_project::ClipCommand::ImportPreparedAudioTrack {
+                name: "original".into(),
+                path: "original-pan.wav".into(),
+                source_sample_rate: 8000,
+                source_frames: FRAMES as u64,
+                playback_frames: FRAMES as u64,
+                conversion_version: hex_project::IDENTITY_CONVERSION,
+            },
+        ))
         .unwrap()
     else {
         panic!("import")
     };
     let Created::Device(device) = editor
-        .execute(Command::InsertDevice {
+        .execute(Command::from(hex_project::DeviceCommand::InsertDevice {
             track,
             before: None,
             state: hex_engine::default_native_device_state(AUTO_PAN_TYPE_ID).unwrap(),
-        })
+        }))
         .unwrap()
     else {
         panic!("device")
@@ -57,21 +59,23 @@ fn normalized_all_four_lanes_apply_discrete_endpoints_and_five_ms_transitions_in
         (p::WAVEFORM, 4.0 / 5.0, 1.0 / 5.0),
     ] {
         editor
-            .execute(Command::ReplaceDeviceAutomation {
-                device,
-                parameter: id,
-                points: [(BeatTime::ZERO, first), (BeatTime::ONE, second)]
-                    .map(|(beat, value)| AutomationPoint {
-                        beat,
-                        value: AutomationValue::new(value).unwrap(),
-                        outgoing: if id == p::WAVEFORM {
-                            Shape::Linear
-                        } else {
-                            Shape::Step
-                        },
-                    })
-                    .to_vec(),
-            })
+            .execute(Command::from(
+                hex_project::AutomationCommand::ReplaceDeviceAutomation {
+                    device,
+                    parameter: id,
+                    points: [(BeatTime::ZERO, first), (BeatTime::ONE, second)]
+                        .map(|(beat, value)| AutomationPoint {
+                            beat,
+                            value: AutomationValue::new(value).unwrap(),
+                            outgoing: if id == p::WAVEFORM {
+                                Shape::Linear
+                            } else {
+                                Shape::Step
+                            },
+                        })
+                        .to_vec(),
+                },
+            ))
             .unwrap();
     }
     // Independent endpoint laws: positive-log rate; degree phase follows the
@@ -147,11 +151,13 @@ fn normalized_all_four_lanes_apply_discrete_endpoints_and_five_ms_transitions_in
     assert_eq!(editor.project().device(device).unwrap().state(), &base);
     for parameter in ids {
         editor
-            .execute(Command::ReplaceDeviceAutomation {
-                device,
-                parameter,
-                points: Vec::new(),
-            })
+            .execute(Command::from(
+                hex_project::AutomationCommand::ReplaceDeviceAutomation {
+                    device,
+                    parameter,
+                    points: Vec::new(),
+                },
+            ))
             .unwrap();
     }
     let graph = compile::project(editor.project(), &media).unwrap();

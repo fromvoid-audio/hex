@@ -3,12 +3,14 @@ use hex_project::{Command, Created, Editor, Invalid, Project, ReturnId, RoutingO
 
 fn track(editor: &mut Editor) -> TrackId {
     let Created::Track(id) = editor
-        .execute(Command::InsertTrackWithDevice {
-            name: "track".into(),
-            before_track: None,
-            slot: hex_project::TrackDeviceSlot::Instrument,
-            state: hex_project::default_instrument_state().unwrap(),
-        })
+        .execute(Command::from(
+            hex_project::TrackCommand::InsertTrackWithDevice {
+                name: "track".into(),
+                before_track: None,
+                slot: hex_project::TrackDeviceSlot::Instrument,
+                state: hex_project::default_instrument_state().unwrap(),
+            },
+        ))
         .unwrap()
     else {
         panic!("track")
@@ -17,9 +19,9 @@ fn track(editor: &mut Editor) -> TrackId {
 }
 fn bus(editor: &mut Editor) -> ReturnId {
     let Created::ReturnTrack(id) = editor
-        .execute(Command::AddReturnTrack {
+        .execute(Command::from(hex_project::TrackCommand::AddReturnTrack {
             name: "return".into(),
-        })
+        }))
         .unwrap()
     else {
         panic!("return")
@@ -31,17 +33,17 @@ fn audio_fixture() -> (Project, TrackId, ReturnId) {
     let t = track(&mut e);
     let r1 = bus(&mut e);
     let r2 = bus(&mut e);
-    e.execute(Command::SetReturnFeed {
+    e.execute(Command::from(hex_project::RoutingCommand::SetReturnFeed {
         source: r1,
         destination: r2,
         gain: 1.0,
-    })
+    }))
     .unwrap();
-    e.execute(Command::SetAudioFeed {
+    e.execute(Command::from(hex_project::RoutingCommand::SetAudioFeed {
         source: RoutingOwner::Return(r2),
         destination: t,
         gain: 1.0,
-    })
+    }))
     .unwrap();
     (e.project().clone(), t, r1)
 }
@@ -49,19 +51,19 @@ fn midi_fixture() -> (Project, TrackId) {
     let mut e = Editor::new(Project::new(48_000).unwrap(), 8).unwrap();
     let source = track(&mut e);
     let destination = track(&mut e);
-    e.execute(Command::SetMidiSource {
+    e.execute(Command::from(hex_project::RoutingCommand::SetMidiSource {
         destination,
         source: Some(source),
-    })
+    }))
     .unwrap();
     (e.project().clone(), destination)
 }
 fn cycle(track: TrackId, return_track: ReturnId, gain: f32) -> Command {
-    Command::SetReturnSend {
+    Command::from(hex_project::TrackCommand::SetReturnSend {
         track,
         return_track,
         gain,
-    }
+    })
 }
 
 fn refuses_without_preparation_or_history_change(
@@ -71,18 +73,24 @@ fn refuses_without_preparation_or_history_change(
 ) {
     assert_eq!(Project::from_snapshot(project.snapshot()).unwrap(), project);
     let mut e = Editor::new(project.clone(), 4).unwrap();
-    e.execute(Command::MasterGain { gain: 0.5 }).unwrap();
+    e.execute(Command::from(hex_project::TrackCommand::MasterGain {
+        gain: 0.5,
+    }))
+    .unwrap();
     let before = e.project().clone();
-    e.execute(Command::MasterGain { gain: 0.25 }).unwrap();
+    e.execute(Command::from(hex_project::TrackCommand::MasterGain {
+        gain: 0.25,
+    }))
+    .unwrap();
     let redo = e.project().clone();
     assert!(e.undo());
     assert!(e.can_undo() && e.can_redo());
     let mut calls = 0;
     let result = e.execute_many_prepared(
         vec![
-            Command::AddTrack {
+            Command::from(hex_project::TrackCommand::AddTrack {
                 name: "speculative id".into(),
-            },
+            }),
             invalid,
         ],
         |_, _| {
@@ -124,7 +132,7 @@ fn batch_rejects_midi_destination_without_instrument_before_preparation() {
     let (project, destination) = midi_fixture();
     refuses_without_preparation_or_history_change(
         project,
-        Command::RemoveInstrument { track: destination },
+        Command::from(hex_project::DeviceCommand::RemoveInstrument { track: destination }),
         "midi destination requires an instrument",
     );
 }
@@ -143,7 +151,7 @@ fn valid_final_audio_batch_can_pass_through_a_transient_cycle() {
             vec![
                 cycle(t, r1, 1.0),
                 cycle(t, r1, 0.0),
-                Command::MasterGain { gain: 0.5 },
+                Command::from(hex_project::TrackCommand::MasterGain { gain: 0.5 }),
             ],
             |candidate, results| {
                 calls += 1;
@@ -185,17 +193,19 @@ fn valid_final_midi_batch_clears_route_after_removing_instrument() {
     let (project, destination) = midi_fixture();
     let mut e = Editor::new(project.clone(), 4).unwrap();
     assert!(
-        e.execute(Command::RemoveInstrument { track: destination })
-            .is_err()
+        e.execute(Command::from(
+            hex_project::DeviceCommand::RemoveInstrument { track: destination }
+        ))
+        .is_err()
     );
     let mut calls = 0;
     e.execute_many_prepared(
         vec![
-            Command::RemoveInstrument { track: destination },
-            Command::SetMidiSource {
+            Command::from(hex_project::DeviceCommand::RemoveInstrument { track: destination }),
+            Command::from(hex_project::RoutingCommand::SetMidiSource {
                 destination,
                 source: None,
-            },
+            }),
         ],
         |candidate, results| {
             calls += 1;

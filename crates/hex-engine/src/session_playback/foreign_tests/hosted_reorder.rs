@@ -46,23 +46,23 @@ fn staged_hosted_reorder_fades_only_its_track_and_switches_to_the_fresh_binding(
     let delay = &hex_devices::delay::DEFINITION;
     let Created::Device(native) = project
         .editor
-        .execute(Command::InsertDevice {
+        .execute(Command::from(hex_project::DeviceCommand::InsertDevice {
             track,
             before: None,
             state: delay.default_state().unwrap(),
-        })
+        }))
         .unwrap()
     else {
         panic!("native Delay");
     };
     let Created::Device(device) = project
         .editor
-        .execute(Command::InsertDevice {
+        .execute(Command::from(hex_project::DeviceCommand::InsertDevice {
             track,
             before: None,
             state: NativeDeviceState::new(DeviceTypeId::from_static("hex.vst3"), 1, vec![19])
                 .unwrap(),
-        })
+        }))
         .unwrap()
     else {
         panic!("hosted effect");
@@ -91,11 +91,11 @@ fn staged_hosted_reorder_fades_only_its_track_and_switches_to_the_fresh_binding(
     let (mut before, previous_binding) = prepare(project.editor.project(), &project.media, 1);
     project
         .editor
-        .execute(Command::ReorderDevices {
+        .execute(Command::from(hex_project::DeviceCommand::ReorderDevices {
             owner: hex_project::DeviceChainOwner::Track(track),
             selected: hex_project::DeviceSelectionIds::new(&[native]).unwrap(),
             before: None,
-        })
+        }))
         .unwrap();
     let (mut after, binding) = prepare(project.editor.project(), &project.media, 2);
     let request = HostedTrackEffectReorder {
@@ -167,22 +167,22 @@ fn same_track_hosted_reorder_keeps_the_unchanged_dry_delay_and_stamps() {
     let delay = &hex_devices::delay::DEFINITION;
     let Created::Device(first) = project
         .editor
-        .execute(Command::InsertDevice {
+        .execute(Command::from(hex_project::DeviceCommand::InsertDevice {
             track: affected,
             before: None,
             state: delay.default_state().unwrap(),
-        })
+        }))
         .unwrap()
     else {
         panic!("native effect");
     };
     let Created::Device(hosted) = project
         .editor
-        .execute(Command::InsertDevice {
+        .execute(Command::from(hex_project::DeviceCommand::InsertDevice {
             track: affected,
             before: None,
             state: state(19).unwrap(),
-        })
+        }))
         .unwrap()
     else {
         panic!("hosted effect");
@@ -237,11 +237,11 @@ fn same_track_hosted_reorder_keeps_the_unchanged_dry_delay_and_stamps() {
     let mut before = compile(project.editor.project(), [first, hosted]);
     project
         .editor
-        .execute(Command::ReorderDevices {
+        .execute(Command::from(hex_project::DeviceCommand::ReorderDevices {
             owner: hex_project::DeviceChainOwner::Track(affected),
             selected: hex_project::DeviceSelectionIds::new(&[first]).unwrap(),
             before: None,
-        })
+        }))
         .unwrap();
     let mut after = compile(project.editor.project(), [hosted, first]);
 
@@ -332,9 +332,9 @@ fn hosted_track_effect_move_with_empty_third_track_cuts_and_undoes_live() {
     };
     let Created::Track(_empty_third) = project
         .editor
-        .execute(Command::AddTrack {
+        .execute(Command::from(hex_project::TrackCommand::AddTrack {
             name: "empty third".into(),
-        })
+        }))
         .unwrap()
     else {
         panic!("empty third track");
@@ -351,12 +351,12 @@ fn hosted_track_effect_move_with_empty_third_track_cuts_and_undoes_live() {
     );
     let Created::Device(device) = project
         .editor
-        .execute(Command::InsertDevice {
+        .execute(Command::from(hex_project::DeviceCommand::InsertDevice {
             track: donor,
             before: None,
             state: NativeDeviceState::new(DeviceTypeId::from_static("hex.vst3"), 1, vec![19])
                 .unwrap(),
-        })
+        }))
         .unwrap()
     else {
         panic!("hosted effect");
@@ -409,11 +409,13 @@ fn hosted_track_effect_move_with_empty_third_track_cuts_and_undoes_live() {
     // Move donor -> receiver with the empty third track present.
     project
         .editor
-        .execute(Command::MoveTrackDevices {
-            source: donor,
-            selected: hex_project::DeviceSelectionIds::new(&[device]).unwrap(),
-            destination: receiver,
-        })
+        .execute(Command::from(
+            hex_project::DeviceCommand::MoveTrackDevices {
+                source: donor,
+                selected: hex_project::DeviceSelectionIds::new(&[device]).unwrap(),
+                destination: receiver,
+            },
+        ))
         .unwrap();
     let (mut after_move, binding2) =
         prepare(project.editor.project(), &project.media, receiver, 1, 2);

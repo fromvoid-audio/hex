@@ -21,42 +21,44 @@ fn mixed_track_split_with_subframe_carry_prepares_and_undoes_atomically() {
     let audio = imported.state.project.tracks()[0].id();
     let added = run(
         &service,
-        Request::Edit(Command::AddMidiTrack {
+        Request::Edit(Command::from(hex_project::MidiCommand::AddMidiTrack {
             name: "midi".into(),
-        }),
+        })),
     );
     let midi = added.state.project.tracks()[1].id();
     let placed = run(
         &service,
-        Request::Edit(Command::PlaceMidiClip {
+        Request::Edit(Command::from(hex_project::MidiCommand::PlaceMidiClip {
             track: midi,
             start: BeatTime::ZERO,
             length: BeatTime::from_quarters(2).unwrap(),
-        }),
+        })),
     );
     let Some(Created::Clip(clip)) = placed.created else {
         panic!("clip")
     };
     let before = run(
         &service,
-        Request::Edit(Command::AddMidiNote {
+        Request::Edit(Command::from(hex_project::MidiCommand::AddMidiNote {
             clip,
             start: BeatTime::ZERO,
             duration: BeatTime::from_raw(BeatTime::ONE.raw() + 1),
             pitch: 60,
             channel: 0,
             velocity: 100,
-        }),
+        })),
     );
     service
-        .submit(Request::Edit(Command::AddMidiNote {
-            clip,
-            start: BeatTime::from_raw(BeatTime::ONE.raw() / 2),
-            duration: BeatTime::from_raw(1),
-            pitch: 67,
-            channel: 0,
-            velocity: 100,
-        }))
+        .submit(Request::Edit(Command::from(
+            hex_project::MidiCommand::AddMidiNote {
+                clip,
+                start: BeatTime::from_raw(BeatTime::ONE.raw() / 2),
+                duration: BeatTime::from_raw(1),
+                pitch: 67,
+                channel: 0,
+                velocity: 100,
+            },
+        )))
         .unwrap();
     let refused = next_event(&service);
     assert!(
@@ -76,10 +78,12 @@ fn mixed_track_split_with_subframe_carry_prepares_and_undoes_atomically() {
         .unwrap();
     let split = run(
         &service,
-        Request::Edit(Command::SplitTracksAtFrame {
-            tracks: vec![audio, midi],
-            frame,
-        }),
+        Request::Edit(Command::from(
+            hex_project::ClipCommand::SplitTracksAtFrame {
+                tracks: vec![audio, midi],
+                frame,
+            },
+        )),
     );
     assert!(
         split.playback.is_some(),

@@ -26,10 +26,12 @@ fn switch(visual: &mut VisualTestContext, editor: &Entity<EditorView>) {
 }
 fn group(visual: &mut VisualTestContext, editor: &Entity<EditorView>, ids: &[TrackId]) -> TrackId {
     editor.update(visual, |view, _| {
-        assert!(view.enqueue(Request::Edit(Command::GroupTracks {
-            tracks: TrackSelectionIds::new(ids).unwrap(),
-            name: "group".into(),
-        })))
+        assert!(view.enqueue(Request::Edit(Command::from(
+            hex_project::TrackCommand::GroupTracks {
+                tracks: TrackSelectionIds::new(ids).unwrap(),
+                name: "group".into(),
+            }
+        ))))
     });
     receive(visual, editor);
     editor.read_with(visual, |view, _| {
@@ -377,9 +379,11 @@ fn console_unpainted_release_and_refusal_preserve_state(cx: &mut TestAppContext)
 
     editor.update(&mut visual, |view, _| {
         view.service
-            .submit(Request::Edit(Command::AddTrack {
-                name: "other".into(),
-            }))
+            .submit(Request::Edit(Command::from(
+                hex_project::TrackCommand::AddTrack {
+                    name: "other".into(),
+                },
+            )))
             .unwrap();
         assert!(next(&view.service).error.is_none());
     });

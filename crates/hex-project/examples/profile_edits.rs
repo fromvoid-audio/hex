@@ -104,10 +104,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut editor = Editor::new(project, 32)?;
     let mut timings = Vec::with_capacity(200);
     for index in 0..210 {
-        let command = Command::Gain {
+        let command = Command::from(hex_project::TrackCommand::Gain {
             track,
             gain: if index % 2 == 0 { 0.5 } else { 1.0 },
-        };
+        });
         let start = Instant::now();
         let result = editor.execute(command)?;
         black_box(editor.project());

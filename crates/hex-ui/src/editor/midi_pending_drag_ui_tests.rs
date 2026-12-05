@@ -92,20 +92,22 @@ fn repaint(editor: &Entity<EditorView>, visual: &mut VisualTestContext) {
 fn seed(editor: &Entity<EditorView>, visual: &mut VisualTestContext, clip: ClipId) {
     editor.update(&mut *visual, |v, _| {
         assert!(
-            v.enqueue(Request::Edit(Command::AddMidiNotes {
-                clip,
-                notes: [(0.5, 0.5, 60), (1.5, 0.5, 64), (2.0, 1.5, 60)]
-                    .into_iter()
-                    .map(|(start, duration, pitch)| MidiNoteInsert {
-                        active: true,
-                        start: beat(start),
-                        duration: beat(duration),
-                        pitch,
-                        channel: 2,
-                        velocity: 93,
-                    })
-                    .collect(),
-            }))
+            v.enqueue(Request::Edit(Command::from(
+                hex_project::MidiCommand::AddMidiNotes {
+                    clip,
+                    notes: [(0.5, 0.5, 60), (1.5, 0.5, 64), (2.0, 1.5, 60)]
+                        .into_iter()
+                        .map(|(start, duration, pitch)| MidiNoteInsert {
+                            active: true,
+                            start: beat(start),
+                            duration: beat(duration),
+                            pitch,
+                            channel: 2,
+                            velocity: 93,
+                        })
+                        .collect(),
+                }
+            )))
         )
     });
     pump(editor, visual);
@@ -245,9 +247,9 @@ fn released_note_move_copy_and_both_resize_edges_keep_geometry_through_real_term
                     };
                     assert!(notes.iter().all(|note| note.start >= beat(5.0)));
                     notes[0].velocity -= 1;
-                    assert!(!v.pending_midi_drag_matches(&Request::Edit(
-                        Command::UpdateMidiNotesWithSourceExtent { clip, notes }
-                    )));
+                    assert!(!v.pending_midi_drag_matches(&Request::Edit(Command::from(
+                        hex_project::MidiCommand::UpdateMidiNotesWithSourceExtent { clip, notes }
+                    ))));
                     return;
                 }
                 let Command::UpdateMidiNote {
@@ -261,16 +263,16 @@ fn released_note_move_copy_and_both_resize_edges_keep_geometry_through_real_term
                 else {
                     panic!("single move");
                 };
-                assert!(
-                    !v.pending_midi_drag_matches(&Request::Edit(Command::UpdateMidiNote {
+                assert!(!v.pending_midi_drag_matches(&Request::Edit(Command::from(
+                    hex_project::MidiCommand::UpdateMidiNote {
                         note,
                         start,
                         duration,
                         pitch,
                         channel,
                         velocity: velocity - 1
-                    }))
-                );
+                    }
+                ))));
             });
             let deadline = crate::test_wait::hang_deadline();
             while editor.read_with(&visual, |v, _| !v.pending_requests.is_empty()) {
@@ -474,21 +476,23 @@ fn console_note_release_uses_its_own_source_identity_through_delayed_terminal(
     let (mut visual, editor, _environment, arrangement) = fixture(cx);
     seed(&editor, &mut visual, arrangement);
     editor.update(&mut visual, |v, _| {
-        assert!(v.enqueue(Request::Edit(Command::AddScene {
-            name: "pending console".into()
-        })))
+        assert!(v.enqueue(Request::Edit(Command::from(
+            hex_project::ClipCommand::AddScene {
+                name: "pending console".into()
+            }
+        ))))
     });
     pump(&editor, &mut visual);
     let scene = editor.read_with(&visual, |v, _| {
         v.state.as_ref().unwrap().project.scenes()[0].id()
     });
     editor.update(&mut visual, |v, _| {
-        assert!(
-            v.enqueue(Request::Edit(Command::CopyArrangementMidiToSession {
+        assert!(v.enqueue(Request::Edit(Command::from(
+            hex_project::ClipCommand::CopyArrangementMidiToSession {
                 source: arrangement,
                 scene
-            }))
-        )
+            }
+        ))))
     });
     pump(&editor, &mut visual);
     let (clip, before) = editor.update(&mut visual, |v, cx| {

@@ -120,14 +120,14 @@ impl Project {
                 source_start,
                 source_end,
             } => {
-                return self.apply(Command::CreateSessionAudioClip {
+                return self.apply(Command::from(crate::ClipCommand::CreateSessionAudioClip {
                     track,
                     scene,
                     name,
                     asset,
                     source_start,
                     source_end,
-                });
+                }));
             }
             ExistingAudioPlacement::NewTrack {
                 name,
@@ -142,7 +142,7 @@ impl Project {
                 (track, start)
             }
         };
-        let clip = match self.apply(Command::PlaceClip {
+        let clip = match self.apply(Command::from(crate::ClipCommand::PlaceClip {
             track,
             asset,
             start,
@@ -150,7 +150,7 @@ impl Project {
             source_offset: 0,
             source_length: frames,
             looping: false,
-        })? {
+        }))? {
             Created::Clip(id) => id,
             _ => return Err(Invalid("audio import did not create its clip")),
         };

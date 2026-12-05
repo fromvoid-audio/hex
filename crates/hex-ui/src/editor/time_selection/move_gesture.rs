@@ -315,17 +315,17 @@ impl EditorView {
         let source = gesture.range.clone();
         let project_scope = self.interaction.time_selection_project_scope;
         let command = if gesture.copy_modifier {
-            Command::CopyTimeRangeTo {
+            Command::from(hex_project::ClipCommand::CopyTimeRangeTo {
                 range: gesture.range,
                 track: target,
                 frame: destination.start(),
-            }
+            })
         } else {
-            Command::MoveTimeRange {
+            Command::from(hex_project::ClipCommand::MoveTimeRange {
                 range: gesture.range,
                 track: target,
                 frame: destination.start(),
-            }
+            })
         }
         .with_locked_automation(self.automation_view.locked);
         let Some(selection_intent_epoch) = self.interaction.selection_intent_epoch else {
@@ -391,11 +391,11 @@ impl EditorView {
                 keyboard.recovery_attempted = true;
                 keyboard.receipt = Receipt::new(self.project_generation);
                 let request = Request::Edit(
-                    Command::CopyTimeRangeTo {
+                    Command::from(hex_project::ClipCommand::CopyTimeRangeTo {
                         track: pending.source.tracks()[0],
                         frame: pending.range.start(),
                         range: pending.source.clone(),
-                    }
+                    })
                     .with_locked_automation(self.automation_view.locked),
                 );
                 self.interaction.pending_time_range_move = Some(pending);

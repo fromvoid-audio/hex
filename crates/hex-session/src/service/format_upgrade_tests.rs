@@ -40,77 +40,93 @@ fn retained_receiver_open_edit_and_reopen_preserves_source_and_original_bytes() 
     let mut editor =
         hex_project::Editor::new(hex_project::Project::new(32_000).unwrap(), 8).unwrap();
     let hex_project::Created::Track(track) = editor
-        .execute(hex_project::Command::AddMidiTrack {
-            name: "receiver".into(),
-        })
+        .execute(hex_project::Command::from(
+            hex_project::MidiCommand::AddMidiTrack {
+                name: "receiver".into(),
+            },
+        ))
         .unwrap()
     else {
         panic!("track")
     };
     editor
-        .execute(hex_project::Command::InsertInstrument {
-            track,
-            state: hex_project::default_instrument_state().unwrap(),
-        })
+        .execute(hex_project::Command::from(
+            hex_project::DeviceCommand::InsertInstrument {
+                track,
+                state: hex_project::default_instrument_state().unwrap(),
+            },
+        ))
         .unwrap();
     let source = editor.project().track(track).unwrap().source_id().unwrap();
     let hex_project::Created::Track(peer) = editor
-        .execute(hex_project::Command::AddMidiTrack {
-            name: "peer".into(),
-        })
+        .execute(hex_project::Command::from(
+            hex_project::MidiCommand::AddMidiTrack {
+                name: "peer".into(),
+            },
+        ))
         .unwrap()
     else {
         panic!("peer")
     };
     editor
-        .execute(hex_project::Command::BindTrackSource {
-            track: peer,
-            source: Some(source),
-        })
+        .execute(hex_project::Command::from(
+            hex_project::DeviceCommand::BindTrackSource {
+                track: peer,
+                source: Some(source),
+            },
+        ))
         .unwrap();
     let hex_project::Created::Clip(peer_clip) = editor
-        .execute(hex_project::Command::PlaceMidiClip {
-            track: peer,
-            start: hex_project::BeatTime::ZERO,
-            length: hex_project::BeatTime::ONE,
-        })
+        .execute(hex_project::Command::from(
+            hex_project::MidiCommand::PlaceMidiClip {
+                track: peer,
+                start: hex_project::BeatTime::ZERO,
+                length: hex_project::BeatTime::ONE,
+            },
+        ))
         .unwrap()
     else {
         panic!("peer clip")
     };
     editor
-        .execute(hex_project::Command::AddMidiNote {
-            clip: peer_clip,
-            start: hex_project::BeatTime::ZERO,
-            duration: hex_project::BeatTime::ONE,
-            pitch: 60,
-            channel: 0,
-            velocity: 100,
-        })
+        .execute(hex_project::Command::from(
+            hex_project::MidiCommand::AddMidiNote {
+                clip: peer_clip,
+                start: hex_project::BeatTime::ZERO,
+                duration: hex_project::BeatTime::ONE,
+                pitch: 60,
+                channel: 0,
+                velocity: 100,
+            },
+        ))
         .unwrap();
     let media = files.0.join("printed.wav");
     ramp_wav(&media, 3_200);
     let original_media = fs::read(&media).unwrap();
     let hex_project::Created::Asset(asset) = editor
-        .execute(hex_project::Command::AddAsset {
-            path: media.clone(),
-            sample_rate: 32_000,
-            frames: 3_200,
-        })
+        .execute(hex_project::Command::from(
+            hex_project::ClipCommand::AddAsset {
+                path: media.clone(),
+                sample_rate: 32_000,
+                frames: 3_200,
+            },
+        ))
         .unwrap()
     else {
         panic!("asset")
     };
     editor
-        .execute(hex_project::Command::PlaceClip {
-            track,
-            asset,
-            start: 0,
-            duration: 3_200,
-            source_offset: 0,
-            source_length: 3_200,
-            looping: false,
-        })
+        .execute(hex_project::Command::from(
+            hex_project::ClipCommand::PlaceClip {
+                track,
+                asset,
+                start: 0,
+                duration: 3_200,
+                source_offset: 0,
+                source_length: 3_200,
+                looping: false,
+            },
+        ))
         .unwrap();
     let mut snapshot = editor.project().snapshot();
     snapshot.retained_source_paths.push(track.value());
@@ -128,10 +144,12 @@ fn retained_receiver_open_edit_and_reopen_preserves_source_and_original_bytes() 
     assert!(rendered.iter().flatten().any(|sample| *sample != 0.0));
     let mut muted = request(
         &service,
-        Request::Edit(hex_project::Command::Mute {
-            track: peer,
-            muted: true,
-        }),
+        Request::Edit(hex_project::Command::from(
+            hex_project::TrackCommand::Mute {
+                track: peer,
+                muted: true,
+            },
+        )),
     );
     assert!(muted.error.is_none(), "{:?}", muted.error);
     let mut without_peer = muted.playback.take().expect("muted playback");
@@ -148,23 +166,25 @@ fn retained_receiver_open_edit_and_reopen_preserves_source_and_original_bytes() 
     assert_eq!(restored.state.project.snapshot(), project.snapshot());
     let renamed = request(
         &service,
-        Request::Edit(hex_project::Command::RenameTrack {
-            track,
-            name: "renamed".into(),
-        }),
+        Request::Edit(hex_project::Command::from(
+            hex_project::TrackCommand::RenameTrack {
+                track,
+                name: "renamed".into(),
+            },
+        )),
     );
     assert!(renamed.error.is_none(), "{:?}", renamed.error);
     let changed = renamed.state.project.snapshot();
     for command in [
-        hex_project::Command::BindTrackSource {
+        hex_project::Command::from(hex_project::DeviceCommand::BindTrackSource {
             track,
             source: None,
-        },
-        hex_project::Command::SetNativeSourceReceiver {
+        }),
+        hex_project::Command::from(hex_project::DeviceCommand::SetNativeSourceReceiver {
             source,
             track: Some(peer),
-        },
-        hex_project::Command::RemoveTrack(track),
+        }),
+        hex_project::Command::from(hex_project::TrackCommand::RemoveTrack(track)),
     ] {
         let refused = request(&service, Request::Edit(command));
         assert!(refused.error.is_some());
@@ -359,19 +379,19 @@ fn growing_current_document_requires_consent_only_when_crossing_older_reader_lim
     let path = files.0.join("growing.hex");
     let mut editor = hex_project::Editor::new(Project::new(48_000).unwrap(), 1).unwrap();
     let Created::Track(track) = editor
-        .execute(Command::AddMidiTrack {
+        .execute(Command::from(hex_project::MidiCommand::AddMidiTrack {
             name: "midi".into(),
-        })
+        }))
         .unwrap()
     else {
         panic!("track")
     };
     editor
-        .execute(Command::PlaceMidiClip {
+        .execute(Command::from(hex_project::MidiCommand::PlaceMidiClip {
             track,
             start: BeatTime::ZERO,
             length: BeatTime::ONE,
-        })
+        }))
         .unwrap();
     let mut snapshot = editor.project().snapshot();
     let TrackContentSnapshot::Hybrid {
@@ -644,7 +664,9 @@ fn silent_repeat_gap_requires_format_upgrade_consent_before_overwrite() {
     ] {
         let event = request(
             &service,
-            Request::Edit(Command::ResizeAudioClipView { clip, operation }),
+            Request::Edit(Command::from(
+                hex_project::ClipCommand::ResizeAudioClipView { clip, operation },
+            )),
         );
         assert!(event.error.is_none(), "{:?}", event.error);
     }
@@ -730,7 +752,10 @@ fn pitching_a_clip_in_a_schema64_file_requires_overwrite_consent() {
     let clip = opened.state.project.tracks()[0].clips()[0].id();
     let pitched = request(
         &service,
-        Request::Edit(Command::SetAudioClipPitch { clip, cents: 700 }),
+        Request::Edit(Command::from(hex_project::ClipCommand::SetAudioClipPitch {
+            clip,
+            cents: 700,
+        })),
     );
     assert!(pitched.error.is_none(), "{:?}", pitched.error);
     assert_eq!(
@@ -777,13 +802,20 @@ fn reversing_a_musical_clip_in_a_schema64_file_requires_overwrite_consent() {
     let clip = opened.state.project.tracks()[0].clips()[0].id();
     let musical = request(
         &service,
-        Request::Edit(Command::SetAudioClipMusical {
-            clip,
-            enabled: true,
-        }),
+        Request::Edit(Command::from(
+            hex_project::ClipCommand::SetAudioClipMusical {
+                clip,
+                enabled: true,
+            },
+        )),
     );
     assert!(musical.error.is_none(), "{:?}", musical.error);
-    let reversed = request(&service, Request::Edit(Command::ReverseClips(vec![clip])));
+    let reversed = request(
+        &service,
+        Request::Edit(Command::from(hex_project::ClipCommand::ReverseClips(vec![
+            clip,
+        ]))),
+    );
     assert!(reversed.error.is_none(), "{:?}", reversed.error);
     assert_eq!(
         hex_storage::schema_version_for(&reversed.state.project),
@@ -838,9 +870,9 @@ fn sample_rate_apply_preserves_document_history_and_refuses_failed_media_prepara
     assert!(opened.error.is_none(), "{:?}", opened.error);
     let edited = request(
         &service,
-        Request::Edit(Command::AddMidiTrack {
+        Request::Edit(Command::from(hex_project::MidiCommand::AddMidiTrack {
             name: "extra".into(),
-        }),
+        })),
     );
     let apply = |event: &Event| Request::ChangeProjectSampleRate {
         project_generation: event

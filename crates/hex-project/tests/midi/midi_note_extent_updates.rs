@@ -8,32 +8,32 @@ fn beat(value: u64) -> BeatTime {
 fn fixture() -> (Editor, hex_project::ClipId, hex_project::NoteId) {
     let mut editor = Editor::new(Project::new(48_000).unwrap(), 16).unwrap();
     let Created::Track(track) = editor
-        .execute(Command::AddTrack {
+        .execute(Command::from(hex_project::TrackCommand::AddTrack {
             name: "track".into(),
-        })
+        }))
         .unwrap()
     else {
         panic!("track")
     };
     let Created::Clip(clip) = editor
-        .execute(Command::PlaceMidiClip {
+        .execute(Command::from(hex_project::MidiCommand::PlaceMidiClip {
             track,
             start: beat(2),
             length: beat(4),
-        })
+        }))
         .unwrap()
     else {
         panic!("clip")
     };
     let Created::Note(note) = editor
-        .execute(Command::AddMidiNote {
+        .execute(Command::from(hex_project::MidiCommand::AddMidiNote {
             clip,
             start: beat(0),
             duration: beat(1),
             pitch: 60,
             channel: 2,
             velocity: 93,
-        })
+        }))
         .unwrap()
     else {
         panic!("note")
@@ -59,13 +59,14 @@ fn stable_note_extent_growth_preserves_window_markers_ids_history_and_snapshot()
     let notes = vec![update(note, beat(5), beat(1))];
     assert!(
         editor
-            .execute(Command::UpdateMidiNotes {
+            .execute(Command::from(hex_project::MidiCommand::UpdateMidiNotes {
                 clip,
                 notes: notes.clone()
-            })
+            }))
             .is_err()
     );
-    let mut command = Command::UpdateMidiNotesWithSourceExtent { clip, notes };
+    let mut command =
+        Command::from(hex_project::MidiCommand::UpdateMidiNotesWithSourceExtent { clip, notes });
     assert!(command.supports_sampler_midi_edit());
     assert!(command.prepare_sampler_midi_edit(editor.project()).unwrap());
     editor.execute(command).unwrap();
@@ -95,20 +96,22 @@ fn stable_note_extent_growth_preserves_window_markers_ids_history_and_snapshot()
     assert_eq!(changed.next_id, next_id);
     let reopened = Project::from_snapshot(changed.clone()).unwrap();
     assert_eq!(reopened.snapshot(), changed);
-    let mut noop = Command::UpdateMidiNotesWithSourceExtent {
+    let mut noop = Command::from(hex_project::MidiCommand::UpdateMidiNotesWithSourceExtent {
         clip,
         notes: vec![update(note, beat(5), beat(1))],
-    };
+    });
     assert!(!noop.prepare_sampler_midi_edit(editor.project()).unwrap());
     assert!(editor.undo());
     assert_eq!(editor.project().snapshot(), before);
     assert!(editor.redo());
     assert_eq!(editor.project().snapshot(), changed);
     editor
-        .execute(Command::UpdateMidiNotesWithSourceExtent {
-            clip,
-            notes: vec![update(note, beat(1), beat(1))],
-        })
+        .execute(Command::from(
+            hex_project::MidiCommand::UpdateMidiNotesWithSourceExtent {
+                clip,
+                notes: vec![update(note, beat(1), beat(1))],
+            },
+        ))
         .unwrap();
     assert_eq!(
         editor.project().midi_clip(clip).unwrap().source_length(),
@@ -121,14 +124,14 @@ fn stable_note_extent_growth_preserves_window_markers_ids_history_and_snapshot()
 fn extent_update_uses_existing_overwrite_and_atomic_refusal_contracts() {
     let (mut editor, clip, note) = fixture();
     let Created::Note(victim) = editor
-        .execute(Command::AddMidiNote {
+        .execute(Command::from(hex_project::MidiCommand::AddMidiNote {
             clip,
             start: beat(3),
             duration: beat(1),
             pitch: 60,
             channel: 9,
             velocity: 70,
-        })
+        }))
         .unwrap()
     else {
         panic!("victim")
@@ -145,16 +148,20 @@ fn extent_update_uses_existing_overwrite_and_atomic_refusal_contracts() {
     ] {
         assert!(
             editor
-                .execute(Command::UpdateMidiNotesWithSourceExtent { clip, notes })
+                .execute(Command::from(
+                    hex_project::MidiCommand::UpdateMidiNotesWithSourceExtent { clip, notes }
+                ))
                 .is_err()
         );
         assert_eq!(editor.project().snapshot(), before);
     }
     editor
-        .execute(Command::UpdateMidiNotesWithSourceExtent {
-            clip,
-            notes: vec![update(note, beat(3), beat(3))],
-        })
+        .execute(Command::from(
+            hex_project::MidiCommand::UpdateMidiNotesWithSourceExtent {
+                clip,
+                notes: vec![update(note, beat(3), beat(3))],
+            },
+        ))
         .unwrap();
     assert!(editor.project().midi_note(victim).is_none());
     assert_eq!(
@@ -174,7 +181,7 @@ fn extent_growth_keeps_existing_loop_gate_deadlines_and_one_shot_projection() {
     for looping in [false, true] {
         let (mut editor, clip, note) = fixture();
         editor
-            .execute(Command::SetMidiClipSource {
+            .execute(Command::from(hex_project::MidiCommand::SetMidiClipSource {
                 clip,
                 source_length: beat(4),
                 source_start: beat(0),
@@ -182,15 +189,17 @@ fn extent_growth_keeps_existing_loop_gate_deadlines_and_one_shot_projection() {
                 loop_end: beat(4),
                 looping,
                 length: beat(12),
-            })
+            }))
             .unwrap();
         let half = BeatTime::ONE.raw() / 2;
         let crossing = BeatTime::from_raw(7 * half);
         editor
-            .execute(Command::UpdateMidiNotesWithSourceExtent {
-                clip,
-                notes: vec![update(note, crossing, beat(1))],
-            })
+            .execute(Command::from(
+                hex_project::MidiCommand::UpdateMidiNotesWithSourceExtent {
+                    clip,
+                    notes: vec![update(note, crossing, beat(1))],
+                },
+            ))
             .unwrap();
         let placed = editor.project().midi_clip(clip).unwrap();
         assert_eq!(placed.source_length(), BeatTime::from_raw(9 * half));
@@ -221,10 +230,12 @@ fn extent_growth_keeps_existing_loop_gate_deadlines_and_one_shot_projection() {
         };
         assert_eq!(actual, expected);
         editor
-            .execute(Command::UpdateMidiNotesWithSourceExtent {
-                clip,
-                notes: vec![update(note, beat(5), beat(1))],
-            })
+            .execute(Command::from(
+                hex_project::MidiCommand::UpdateMidiNotesWithSourceExtent {
+                    clip,
+                    notes: vec![update(note, beat(5), beat(1))],
+                },
+            ))
             .unwrap();
         let placed = editor.project().midi_clip(clip).unwrap();
         let plan = placed

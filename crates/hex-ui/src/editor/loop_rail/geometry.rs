@@ -211,10 +211,10 @@ mod tests {
         let mut editor = Editor::new(Project::new(44_100).unwrap(), 8).unwrap();
         for (beat, bpm) in [(0, 137_000_000), (2, 93_000_000)] {
             editor
-                .execute(Command::SetTempoPoint {
+                .execute(Command::from(hex_project::TrackCommand::SetTempoPoint {
                     beat: BeatTime::from_raw(beat << 32),
                     tempo: Tempo::new(bpm).unwrap(),
-                })
+                }))
                 .unwrap();
         }
         let project = editor.project();

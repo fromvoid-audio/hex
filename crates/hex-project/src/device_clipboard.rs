@@ -182,9 +182,11 @@ pub(crate) fn remove(
         }
         let command = match (owner, member) {
             (DeviceChainOwner::Track(track), Member::Instrument(_)) => {
-                Command::RemoveInstrument { track }
+                Command::from(crate::DeviceCommand::RemoveInstrument { track })
             }
-            (_, Member::Effect(device)) => Command::RemoveDevice(device.id()),
+            (_, Member::Effect(device)) => {
+                Command::from(crate::DeviceCommand::RemoveDevice(device.id()))
+            }
             _ => return Err(Invalid("instrument destination is invalid")),
         };
         project.apply(command)?;
@@ -235,19 +237,20 @@ pub(crate) fn paste(
                 let target = project.track_mut(track)?;
                 target.instrument = Some(copied);
                 target.instrument_position = Some(0);
-                project.apply(Command::MoveTrackDevice {
+                project.apply(Command::from(crate::DeviceCommand::MoveTrackDevice {
                     device: id,
                     track,
                     before,
-                })?;
+                }))?;
                 id
             }
             (DeviceChainOwner::Track(track), Member::Effect(device)) => {
-                let Created::Device(id) = project.apply(Command::InsertDevice {
-                    track,
-                    before,
-                    state: device.state().clone(),
-                })?
+                let Created::Device(id) =
+                    project.apply(Command::from(crate::DeviceCommand::InsertDevice {
+                        track,
+                        before,
+                        state: device.state().clone(),
+                    }))?
                 else {
                     return Err(Invalid("device insertion failed"));
                 };
@@ -255,10 +258,11 @@ pub(crate) fn paste(
                 id
             }
             (DeviceChainOwner::Main, Member::Effect(device)) => {
-                let Created::Device(id) = project.apply(Command::InsertMainDevice {
-                    before,
-                    state: device.state().clone(),
-                })?
+                let Created::Device(id) =
+                    project.apply(Command::from(crate::DeviceCommand::InsertMainDevice {
+                        before,
+                        state: device.state().clone(),
+                    }))?
                 else {
                     return Err(Invalid("device insertion failed"));
                 };
@@ -266,11 +270,12 @@ pub(crate) fn paste(
                 id
             }
             (DeviceChainOwner::Return(return_track), Member::Effect(device)) => {
-                let Created::Device(id) = project.apply(Command::InsertReturnDevice {
-                    return_track,
-                    before,
-                    state: device.state().clone(),
-                })?
+                let Created::Device(id) =
+                    project.apply(Command::from(crate::DeviceCommand::InsertReturnDevice {
+                        return_track,
+                        before,
+                        state: device.state().clone(),
+                    }))?
                 else {
                     return Err(Invalid("device insertion failed"));
                 };
@@ -380,18 +385,18 @@ mod tests {
         let state = NativeDeviceState::new(DeviceTypeId::from_static("fixture.effect"), 1, vec![1])
             .unwrap();
         let Created::Device(device) = editor
-            .execute(Command::InsertMainDevice {
+            .execute(Command::from(crate::DeviceCommand::InsertMainDevice {
                 before: None,
                 state,
-            })
+            }))
             .unwrap()
         else {
             panic!("main device");
         };
         let Created::ReturnTrack(return_track) = editor
-            .execute(Command::AddReturnTrack {
+            .execute(Command::from(crate::TrackCommand::AddReturnTrack {
                 name: "return".into(),
-            })
+            }))
             .unwrap()
         else {
             panic!("return");
@@ -406,11 +411,11 @@ mod tests {
                 .unwrap(),
         );
         editor
-            .execute(Command::PasteDevices {
+            .execute(Command::from(crate::DeviceCommand::PasteDevices {
                 clipboard: Arc::clone(&clipboard),
                 owner: DeviceChainOwner::Return(return_track),
                 before: None,
-            })
+            }))
             .unwrap();
         let copied = editor
             .project()
@@ -432,11 +437,11 @@ mod tests {
                 .unwrap(),
         );
         editor
-            .execute(Command::PasteDevices {
+            .execute(Command::from(crate::DeviceCommand::PasteDevices {
                 clipboard: return_clipboard,
                 owner: DeviceChainOwner::Main,
                 before: Some(device),
-            })
+            }))
             .unwrap();
         assert_eq!(editor.project().main_devices().len(), 2);
         assert_eq!(editor.project().main_devices()[1].id(), device);
@@ -446,26 +451,26 @@ mod tests {
     fn instrument_copy_is_independent_and_rejects_incompatible_destinations_atomically() {
         let mut editor = Editor::new(Project::new(48_000).unwrap(), 20).unwrap();
         let Created::Track(source) = editor
-            .execute(Command::AddTrack {
+            .execute(Command::from(crate::TrackCommand::AddTrack {
                 name: "source".into(),
-            })
+            }))
             .unwrap()
         else {
             panic!("source");
         };
         let Created::Track(destination) = editor
-            .execute(Command::AddTrack {
+            .execute(Command::from(crate::TrackCommand::AddTrack {
                 name: "destination".into(),
-            })
+            }))
             .unwrap()
         else {
             panic!("destination");
         };
         let Created::Device(instrument) = editor
-            .execute(Command::InsertInstrument {
+            .execute(Command::from(crate::DeviceCommand::InsertInstrument {
                 track: source,
                 state: crate::default_instrument_state().unwrap(),
-            })
+            }))
             .unwrap()
         else {
             panic!("instrument");
@@ -482,20 +487,20 @@ mod tests {
         let initial = editor.project().clone();
         assert!(
             editor
-                .execute(Command::PasteDevices {
+                .execute(Command::from(crate::DeviceCommand::PasteDevices {
                     clipboard: Arc::clone(&clipboard),
                     owner: DeviceChainOwner::Main,
                     before: None
-                })
+                }))
                 .is_err()
         );
         assert_eq!(editor.project(), &initial);
         editor
-            .execute(Command::PasteDevices {
+            .execute(Command::from(crate::DeviceCommand::PasteDevices {
                 clipboard: Arc::clone(&clipboard),
                 owner: DeviceChainOwner::Track(destination),
                 before: None,
-            })
+            }))
             .unwrap();
         let src = editor.project().track(source).unwrap();
         let dst = editor.project().track(destination).unwrap();
@@ -511,11 +516,11 @@ mod tests {
         let before = editor.project().clone();
         assert!(
             editor
-                .execute(Command::PasteDevices {
+                .execute(Command::from(crate::DeviceCommand::PasteDevices {
                     clipboard,
                     owner: DeviceChainOwner::Track(destination),
                     before: None
-                })
+                }))
                 .is_err()
         );
         assert_eq!(editor.project(), &before);
@@ -534,17 +539,17 @@ mod tests {
     fn group_clipboard_preserves_order_state_and_history_atomically() {
         let mut editor = Editor::new(Project::new(48_000).unwrap(), 20).unwrap();
         let Created::Track(source) = editor
-            .execute(Command::AddTrack {
+            .execute(Command::from(crate::TrackCommand::AddTrack {
                 name: "source".into(),
-            })
+            }))
             .unwrap()
         else {
             panic!("track");
         };
         let Created::Track(destination) = editor
-            .execute(Command::AddTrack {
+            .execute(Command::from(crate::TrackCommand::AddTrack {
                 name: "destination".into(),
-            })
+            }))
             .unwrap()
         else {
             panic!("track");
@@ -555,11 +560,11 @@ mod tests {
         let mut ids = Vec::new();
         for name in ["fixture.one", "fixture.two"] {
             let Created::Device(id) = editor
-                .execute(Command::InsertDevice {
+                .execute(Command::from(crate::DeviceCommand::InsertDevice {
                     track: source,
                     before: None,
                     state: state(name),
-                })
+                }))
                 .unwrap()
             else {
                 panic!("device");
@@ -567,30 +572,34 @@ mod tests {
             ids.push(id);
         }
         editor
-            .execute(Command::SetDeviceBypass {
+            .execute(Command::from(crate::DeviceCommand::SetDeviceBypass {
                 device: ids[1],
                 bypassed: true,
-            })
+            }))
             .unwrap();
         let comparison =
             crate::DeviceComparison::new(crate::DeviceVariant::B, state("fixture.one"));
         editor
-            .execute(Command::ReplaceDeviceComparison {
-                device: ids[0],
-                state: state("fixture.one"),
-                comparison: Some(comparison),
-            })
+            .execute(Command::from(
+                crate::DeviceCommand::ReplaceDeviceComparison {
+                    device: ids[0],
+                    state: state("fixture.one"),
+                    comparison: Some(comparison),
+                },
+            ))
             .unwrap();
         editor
-            .execute(Command::ReplaceDeviceAutomation {
-                device: ids[0],
-                parameter: hex_lattice_contract::ParameterId::from_static(1),
-                points: vec![crate::AutomationPoint {
-                    beat: crate::BeatTime::ZERO,
-                    value: crate::AutomationValue::new(0.25).unwrap(),
-                    outgoing: crate::AutomationInterpolation::Linear,
-                }],
-            })
+            .execute(Command::from(
+                crate::AutomationCommand::ReplaceDeviceAutomation {
+                    device: ids[0],
+                    parameter: hex_lattice_contract::ParameterId::from_static(1),
+                    points: vec![crate::AutomationPoint {
+                        beat: crate::BeatTime::ZERO,
+                        value: crate::AutomationValue::new(0.25).unwrap(),
+                        outgoing: crate::AutomationInterpolation::Linear,
+                    }],
+                },
+            ))
             .unwrap();
         let selection = DeviceSelectionIds::new(&[ids[1], ids[0]]).unwrap();
         let clipboard = Arc::new(
@@ -600,11 +609,11 @@ mod tests {
                 .unwrap(),
         );
         editor
-            .execute(Command::PasteDevices {
+            .execute(Command::from(crate::DeviceCommand::PasteDevices {
                 clipboard: Arc::clone(&clipboard),
                 owner: DeviceChainOwner::Track(destination),
                 before: None,
-            })
+            }))
             .unwrap();
         let result = editor.project().track(destination).unwrap().devices();
         assert_eq!(result.len(), 2);
@@ -636,18 +645,18 @@ mod tests {
             2
         );
         let before = editor.project().clone();
-        let result = editor.execute(Command::PasteDevices {
+        let result = editor.execute(Command::from(crate::DeviceCommand::PasteDevices {
             clipboard,
             owner: DeviceChainOwner::Track(destination),
             before: Some(ids[0]),
-        });
+        }));
         assert!(result.is_err());
         assert_eq!(editor.project(), &before);
         editor
-            .execute(Command::RemoveDevices {
+            .execute(Command::from(crate::DeviceCommand::RemoveDevices {
                 owner: DeviceChainOwner::Track(source),
                 selected: selection,
-            })
+            }))
             .unwrap();
         assert!(editor.project().track(source).unwrap().devices().is_empty());
         assert!(editor.undo());

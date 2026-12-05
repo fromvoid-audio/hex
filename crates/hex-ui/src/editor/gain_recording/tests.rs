@@ -119,9 +119,11 @@ fn delivered_fixture(cx: &mut TestAppContext, release: bool) -> DeliveredFixture
     let service = Service::new(48_000, 16, 0).unwrap();
     next(&service);
     service
-        .submit(Request::Edit(hex_project::Command::AddTrack {
-            name: "recorded gain".into(),
-        }))
+        .submit(Request::Edit(hex_project::Command::from(
+            hex_project::TrackCommand::AddTrack {
+                name: "recorded gain".into(),
+            },
+        )))
         .unwrap();
     let canonical = next(&service).state;
     let track = canonical.project.tracks()[0].id();
@@ -242,10 +244,9 @@ fn delivered_source_race(cx: &mut TestAppContext, install_source_first: bool) {
         // take was submitted. Keep its event pending so the UI still owns the
         // actual source view from which recording began.
         view.service
-            .submit(Request::Edit(hex_project::Command::Gain {
-                track,
-                gain: 0.75,
-            }))
+            .submit(Request::Edit(hex_project::Command::from(
+                hex_project::TrackCommand::Gain { track, gain: 0.75 },
+            )))
             .unwrap();
         let changed = next(&view.service);
         assert!(changed.error.is_none());
@@ -306,9 +307,11 @@ fn draft_window(
     let service = Service::new(48_000, 16, 0).unwrap();
     next(&service);
     service
-        .submit(Request::Edit(hex_project::Command::AddTrack {
-            name: "sealed gain draft".into(),
-        }))
+        .submit(Request::Edit(hex_project::Command::from(
+            hex_project::TrackCommand::AddTrack {
+                name: "sealed gain draft".into(),
+            },
+        )))
         .unwrap();
     let canonical = next(&service).state;
     let track = canonical.project.tracks()[0].id();
@@ -591,10 +594,9 @@ fn local_queue_refusal_keeps_gain_take_until_explicit_retry(cx: &mut TestAppCont
     editor.update(&mut visual, |view, _| {
         for _ in 0..super::super::UI_REQUEST_CAPACITY {
             view.pending_requests
-                .push_back(Request::Edit(hex_project::Command::Gain {
-                    track,
-                    gain: 1.0,
-                }));
+                .push_back(Request::Edit(hex_project::Command::from(
+                    hex_project::TrackCommand::Gain { track, gain: 1.0 },
+                )));
         }
         view.seal_gain_take(target, end());
         assert_eq!(view.worker_requests_pending, 0);
@@ -618,10 +620,9 @@ fn queued_gain_take_ignores_earlier_terminal_before_its_own_install(cx: &mut Tes
     let (mut visual, editor, target, track) = draft_window(cx);
     editor.update(&mut visual, |view, cx| {
         view.pending_requests
-            .push_back(Request::Edit(hex_project::Command::Gain {
-                track,
-                gain: 1.0,
-            }));
+            .push_back(Request::Edit(hex_project::Command::from(
+                hex_project::TrackCommand::Gain { track, gain: 1.0 },
+            )));
         view.seal_gain_take(target, end());
         assert_eq!(view.worker_requests_pending, 0);
         assert_eq!(view.pending_requests.len(), 2);
@@ -651,9 +652,11 @@ fn fault_disarms_gain_without_an_admitted_take(cx: &mut TestAppContext) {
     let mut project =
         hex_project::Editor::new(hex_project::Project::new(48_000).unwrap(), 8).unwrap();
     let hex_project::Created::Track(track) = project
-        .execute(hex_project::Command::AddTrack {
-            name: "gain".into(),
-        })
+        .execute(hex_project::Command::from(
+            hex_project::TrackCommand::AddTrack {
+                name: "gain".into(),
+            },
+        ))
         .unwrap()
     else {
         panic!("track")

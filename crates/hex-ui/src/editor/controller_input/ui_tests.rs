@@ -252,12 +252,14 @@ fn controller_input_streaming_guard_cancels_without_discovery_or_retry(
     let mut project =
         hex_project::Editor::new(hex_project::Project::new(48_000).unwrap(), 4).unwrap();
     let hex_project::Created::Track(track) = project
-        .execute(hex_project::Command::InsertTrackWithDevice {
-            name: "controller".into(),
-            before_track: None,
-            slot: hex_project::TrackDeviceSlot::Instrument,
-            state: hex_project::default_instrument_state().expect("fixture instrument state"),
-        })
+        .execute(hex_project::Command::from(
+            hex_project::TrackCommand::InsertTrackWithDevice {
+                name: "controller".into(),
+                before_track: None,
+                slot: hex_project::TrackDeviceSlot::Instrument,
+                state: hex_project::default_instrument_state().expect("fixture instrument state"),
+            },
+        ))
         .unwrap()
     else {
         panic!("track")
@@ -328,10 +330,10 @@ fn midi_recording_reprepare_preserves_configured_hardware_when_replacing_cancell
     let (mut visual, editor, _environment, _) = fixture(cx);
     editor.update(&mut visual, |view, _| {
         assert!(view.enqueue(hex_session::service::Request::Edit(
-            hex_project::Command::InsertInstrument {
+            hex_project::Command::from(hex_project::DeviceCommand::InsertInstrument {
                 track: view.selected_track.unwrap(),
                 state: hex_project::default_instrument_state().unwrap(),
-            }
+            })
         )));
     });
     pump(&editor, &mut visual);
@@ -380,10 +382,10 @@ fn mpe_settings_to_worker_activation_persists_valid_zone_rejects_invalid_and_ret
     // Start with an unsupported target (Sine) to verify visible MPE refusal before switching to FM4.
     editor.update(&mut visual, |view, _| {
         assert!(view.enqueue(hex_session::service::Request::Edit(
-            hex_project::Command::InsertInstrument {
+            hex_project::Command::from(hex_project::DeviceCommand::InsertInstrument {
                 track: view.selected_track.unwrap(),
                 state: hex_project::default_instrument_state().unwrap(),
-            }
+            })
         )));
     });
     pump(&editor, &mut visual);
@@ -492,12 +494,12 @@ fn mpe_settings_to_worker_activation_persists_valid_zone_rejects_invalid_and_ret
         )
         .unwrap();
         assert!(view.enqueue(hex_session::service::Request::Edit(
-            hex_project::Command::LoadInstrument {
+            hex_project::Command::from(hex_project::DeviceCommand::LoadInstrument {
                 track: view.selected_track.unwrap(),
                 replacing: Some(existing),
                 state: fm4,
                 device_name: "fm4".into(),
-            }
+            })
         )));
     });
     pump(&editor, &mut visual);
@@ -856,10 +858,10 @@ fn empty_sampler_stop_and_instrument_removal_preserve_midi_port_without_errors(
         )
         .unwrap();
         assert!(view.enqueue(hex_session::service::Request::Edit(
-            hex_project::Command::InsertInstrument {
+            hex_project::Command::from(hex_project::DeviceCommand::InsertInstrument {
                 track: view.selected_track.unwrap(),
                 state: empty_sampler,
-            }
+            })
         )));
     });
     pump(&editor, &mut visual);
@@ -928,12 +930,12 @@ fn empty_sampler_stop_and_instrument_removal_preserve_midi_port_without_errors(
         )
         .unwrap();
         assert!(view.enqueue(hex_session::service::Request::Edit(
-            hex_project::Command::LoadInstrument {
+            hex_project::Command::from(hex_project::DeviceCommand::LoadInstrument {
                 track,
                 replacing: Some(existing),
                 state: fm4,
                 device_name: "fm4".into(),
-            }
+            })
         )));
     });
     pump(&editor, &mut visual);
@@ -956,7 +958,7 @@ fn empty_sampler_stop_and_instrument_removal_preserve_midi_port_without_errors(
     editor.update(&mut visual, |view, _| {
         let track = view.selected_track.unwrap();
         assert!(view.enqueue(hex_session::service::Request::Edit(
-            hex_project::Command::RemoveInstrument { track }
+            hex_project::Command::from(hex_project::DeviceCommand::RemoveInstrument { track })
         )));
     });
     pump(&editor, &mut visual);
@@ -990,7 +992,10 @@ fn window_deactivation_and_audio_root_retirement_preserve_midi_all_ports(
         )
         .unwrap();
         assert!(view.enqueue(hex_session::service::Request::Edit(
-            hex_project::Command::InsertInstrument { track, state: fm4 }
+            hex_project::Command::from(hex_project::DeviceCommand::InsertInstrument {
+                track,
+                state: fm4
+            })
         )));
     });
     pump(&editor, &mut visual);

@@ -19,11 +19,13 @@ fn modal_captures_workspace_gestures_shortcuts_scroll_and_context_lifecycle(
     let (handle, editor) = actor_editor_window(cx, service, state, track);
     let mut visual = VisualTestContext::from_window(handle, cx);
     editor.update(&mut visual, |view, _| {
-        assert!(view.enqueue(Request::Edit(Command::PlaceMidiClip {
-            track,
-            start: hex_project::BeatTime::ONE,
-            length: hex_project::BeatTime::from_quarters(4).unwrap(),
-        })))
+        assert!(view.enqueue(Request::Edit(Command::from(
+            hex_project::MidiCommand::PlaceMidiClip {
+                track,
+                start: hex_project::BeatTime::ONE,
+                length: hex_project::BeatTime::from_quarters(4).unwrap(),
+            }
+        ))))
     });
     pump(&editor, &mut visual);
     editor.update(&mut visual, |view, _| {
@@ -31,12 +33,12 @@ fn modal_captures_workspace_gestures_shortcuts_scroll_and_context_lifecycle(
         assert!(view.enqueue(Request::EditArrangementSection {
             project_generation: view.project_generation,
             revision,
-            command: Command::AddArrangementSection {
+            command: Command::from(hex_project::SectionCommand::AddArrangementSection {
                 name: "section".into(),
                 color: hex_project::ElementColor::Orange,
                 start: hex_project::BeatTime::ZERO,
                 end: hex_project::BeatTime::from_quarters(8).unwrap()
-            },
+            }),
         }));
     });
     pump(&editor, &mut visual);

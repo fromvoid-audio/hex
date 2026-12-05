@@ -9,9 +9,9 @@ fn tuned(project: &Project, hz: f64) -> Project {
     let mut scale = ProjectTuning::default().scale();
     scale.set_reference(60, hz, 0).unwrap();
     editor
-        .execute(Command::SetTuning(
+        .execute(Command::from(hex_project::TrackCommand::SetTuning(
             ProjectTuning::new(true, scale, Audition::default()).unwrap(),
-        ))
+        )))
         .unwrap();
     editor.project().clone()
 }
@@ -183,10 +183,10 @@ fn ordinary_project_edits_and_fresh_opens_cannot_inherit_tuning_family() {
     );
     let mut editor = Editor::new(p1, 8).unwrap();
     editor
-        .execute(Command::RenameTrack {
+        .execute(Command::from(hex_project::TrackCommand::RenameTrack {
             track,
             name: "changed".into(),
-        })
+        }))
         .unwrap();
     assert!(
         PreparedRevision::prepare_tuning_from(
@@ -257,14 +257,16 @@ fn operator_custom_table_keyboard_retargets_mutable_history() {
         .unwrap()
         .id();
     editor
-        .execute(Command::ReplaceDeviceState {
-            device,
-            state: crate::default_native_device_state_for_class(
-                crate::NativeDeviceClass::Instrument,
-                hex_lattice_contract::DeviceTypeId::from_static("hex.instrument.operator"),
-            )
-            .unwrap(),
-        })
+        .execute(Command::from(
+            hex_project::DeviceCommand::ReplaceDeviceState {
+                device,
+                state: crate::default_native_device_state_for_class(
+                    crate::NativeDeviceClass::Instrument,
+                    hex_lattice_contract::DeviceTypeId::from_static("hex.instrument.operator"),
+                )
+                .unwrap(),
+            },
+        ))
         .unwrap();
     let p0 = tuned(editor.project(), 240.0);
     let p1 = tuned(&p0, 333.0);

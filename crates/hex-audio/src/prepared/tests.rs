@@ -928,43 +928,45 @@ fn check_held_arrangement_loop_handoff(old_enabled: bool, new_enabled: bool, blo
     .unwrap();
     let mut editor = Editor::new(Project::new(48_000).unwrap(), 8).unwrap();
     let Created::Track(track) = editor
-        .execute(Command::InsertTrackWithDevice {
-            name: "loop probe".into(),
-            before_track: None,
-            slot: hex_project::TrackDeviceSlot::Instrument,
-            state,
-        })
+        .execute(Command::from(
+            hex_project::TrackCommand::InsertTrackWithDevice {
+                name: "loop probe".into(),
+                before_track: None,
+                slot: hex_project::TrackDeviceSlot::Instrument,
+                state,
+            },
+        ))
         .unwrap()
     else {
         panic!("track")
     };
     let Created::Clip(clip) = editor
-        .execute(Command::PlaceMidiClip {
+        .execute(Command::from(hex_project::MidiCommand::PlaceMidiClip {
             track,
             start: BeatTime::ZERO,
             length: BeatTime::from_quarters(10).unwrap(),
-        })
+        }))
         .unwrap()
     else {
         panic!("clip")
     };
     editor
-        .execute(Command::AddMidiNote {
+        .execute(Command::from(hex_project::MidiCommand::AddMidiNote {
             clip,
             start: BeatTime::ONE,
             duration: BeatTime::from_quarters(2).unwrap(),
             pitch: 60,
             channel: 0,
             velocity: 100,
-        })
+        }))
         .unwrap();
     // Leave room for the native instrument's conservative release bound.
     editor
-        .execute(Command::SetLoopRegion {
+        .execute(Command::from(hex_project::TrackCommand::SetLoopRegion {
             start: 48_000,
             end: 96_000_000,
             enabled: old_enabled,
-        })
+        }))
         .unwrap();
     let prepare = |project: &Project| {
         Playback::from_prepared(Arc::new(
@@ -991,11 +993,11 @@ fn check_held_arrangement_loop_handoff(old_enabled: bool, new_enabled: bool, blo
     reference.render(&mut expected_prefix).unwrap();
     assert_eq!(prefix, expected_prefix);
     editor
-        .execute(Command::SetLoopRegion {
+        .execute(Command::from(hex_project::TrackCommand::SetLoopRegion {
             start: 24_000,
             end: 120_000_000,
             enabled: new_enabled,
-        })
+        }))
         .unwrap();
     let revision = control.publish(prepare(editor.project())).unwrap();
     let mut actual = vec![[0.0; 2]; block_frames * 3];

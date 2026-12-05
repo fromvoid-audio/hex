@@ -123,9 +123,9 @@ fn activation_session_cells_and_typing_focus_do_not_fall_back_to_track(cx: &mut 
     visual.run_until_parked();
     editor.update(&mut visual, |v, _| {
         assert!(v.enqueue(hex_session::service::Request::Edit(
-            hex_project::Command::AddScene {
+            hex_project::Command::from(hex_project::ClipCommand::AddScene {
                 name: "scene".into(),
-            }
+            })
         )));
     });
     pump(&editor, &mut visual);
@@ -133,14 +133,16 @@ fn activation_session_cells_and_typing_focus_do_not_fall_back_to_track(cx: &mut 
         v.state.as_ref().unwrap().project.scenes()[0].id()
     });
     for command in [
-        hex_project::Command::CopyArrangementAudioClipToSession {
-            source: audio,
-            scene,
-        },
-        hex_project::Command::CopyArrangementMidiToSession {
+        hex_project::Command::from(
+            hex_project::ClipCommand::CopyArrangementAudioClipToSession {
+                source: audio,
+                scene,
+            },
+        ),
+        hex_project::Command::from(hex_project::ClipCommand::CopyArrangementMidiToSession {
             source: midi,
             scene,
-        },
+        }),
     ] {
         editor.update(&mut visual, |v, _| {
             assert!(v.enqueue(hex_session::service::Request::Edit(command)))
@@ -209,9 +211,11 @@ fn activation_header_mute_applies_selection_atomically_and_rejects_deselected_fo
     let mut visual = VisualTestContext::from_window(handle, cx);
     visual.run_until_parked();
     editor.update(&mut visual, |v, _| {
-        assert!(v.enqueue(Request::Edit(Command::AddTrack {
-            name: "empty".into()
-        })));
+        assert!(v.enqueue(Request::Edit(Command::from(
+            hex_project::TrackCommand::AddTrack {
+                name: "empty".into()
+            }
+        ))));
     });
     pump(&editor, &mut visual);
     let tracks = editor.read_with(&visual, |v, _| {
@@ -225,10 +229,12 @@ fn activation_header_mute_applies_selection_atomically_and_rejects_deselected_fo
             .collect::<Vec<_>>()
     });
     editor.update(&mut visual, |v, _| {
-        assert!(v.enqueue(Request::Edit(Command::Mute {
-            track: tracks[2],
-            muted: true
-        })));
+        assert!(v.enqueue(Request::Edit(Command::from(
+            hex_project::TrackCommand::Mute {
+                track: tracks[2],
+                muted: true
+            }
+        ))));
     });
     pump(&editor, &mut visual);
     let names = [tracks[0], tracks[2]]

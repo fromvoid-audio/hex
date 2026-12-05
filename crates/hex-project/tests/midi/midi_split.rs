@@ -15,25 +15,25 @@ fn editor_with_clip(
 ) -> (Editor, ClipId) {
     let mut editor = Editor::new(Project::new(48_000).expect("project"), 16).expect("editor");
     let Created::Track(track) = editor
-        .execute(Command::AddTrack {
+        .execute(Command::from(hex_project::TrackCommand::AddTrack {
             name: "hybrid".into(),
-        })
+        }))
         .expect("track")
     else {
         panic!("track id")
     };
     let Created::Clip(clip) = editor
-        .execute(Command::PlaceMidiClip {
+        .execute(Command::from(hex_project::MidiCommand::PlaceMidiClip {
             track,
             start: beat(10),
             length: beat(arrangement_length),
-        })
+        }))
         .expect("clip")
     else {
         panic!("clip id")
     };
     editor
-        .execute(Command::SetMidiClipSource {
+        .execute(Command::from(hex_project::MidiCommand::SetMidiClipSource {
             clip,
             source_length: beat(source_length),
             source_start: beat(source_start),
@@ -41,7 +41,7 @@ fn editor_with_clip(
             loop_end: beat(source_length),
             looping,
             length: beat(arrangement_length),
-        })
+        }))
         .expect("source");
     let notes = if source_length >= 5 {
         [(1, 2, 60), (4, 2, 67)].as_slice()
@@ -50,14 +50,14 @@ fn editor_with_clip(
     };
     for &(start, duration, pitch) in notes {
         editor
-            .execute(Command::AddMidiNote {
+            .execute(Command::from(hex_project::MidiCommand::AddMidiNote {
                 clip,
                 start: beat(start),
                 duration: beat(duration),
                 pitch,
                 channel: 0,
                 velocity: 100,
-            })
+            }))
             .expect("note");
     }
     (editor, clip)
@@ -69,10 +69,10 @@ fn one_shot_split_materializes_a_carried_gate_into_a_finite_right_source() {
     let original = editor.project().midi_clip(clip).expect("original").clone();
     let original_notes = original.notes().to_vec();
     let Created::Clip(right_id) = editor
-        .execute(Command::SplitMidiClip {
+        .execute(Command::from(hex_project::MidiCommand::SplitMidiClip {
             clip,
             beat: beat(12),
-        })
+        }))
         .expect("split")
     else {
         panic!("right clip id")
@@ -113,10 +113,10 @@ fn one_shot_split_materializes_a_carried_gate_into_a_finite_right_source() {
 fn loop_split_materializes_carry_and_later_loop_onsets_without_repeating_the_carry() {
     let (mut intro, intro_clip) = editor_with_clip(true, 1, 8, 12);
     let Created::Clip(right) = intro
-        .execute(Command::SplitMidiClip {
+        .execute(Command::from(hex_project::MidiCommand::SplitMidiClip {
             clip: intro_clip,
             beat: beat(14),
-        })
+        }))
         .expect("split in intro then loop")
     else {
         panic!("right clip id")
@@ -133,10 +133,10 @@ fn loop_split_materializes_carry_and_later_loop_onsets_without_repeating_the_car
 
     let (mut repeating, repeating_clip) = editor_with_clip(true, 3, 8, 16);
     let Created::Clip(right) = repeating
-        .execute(Command::SplitMidiClip {
+        .execute(Command::from(hex_project::MidiCommand::SplitMidiClip {
             clip: repeating_clip,
             beat: beat(18),
-        })
+        }))
         .expect("split after loop phase advance")
     else {
         panic!("right clip id")
@@ -155,27 +155,30 @@ fn loop_split_materializes_carry_and_later_loop_onsets_without_repeating_the_car
 fn invalid_boundary_splits_preserve_project_and_redo() {
     let (mut editor, clip) = editor_with_clip(false, 2, 8, 12);
     editor
-        .execute(Command::Gain {
+        .execute(Command::from(hex_project::TrackCommand::Gain {
             track: editor.project().tracks()[0].id(),
             gain: 0.5,
-        })
+        }))
         .expect("history edit");
     assert!(editor.undo());
     let before = editor.project().clone();
     for at in [beat(9), beat(10), beat(22), beat(23)] {
         assert!(
             editor
-                .execute(Command::SplitMidiClip { clip, beat: at })
+                .execute(Command::from(hex_project::MidiCommand::SplitMidiClip {
+                    clip,
+                    beat: at
+                }))
                 .is_err()
         );
         assert_eq!(editor.project(), &before);
         assert!(editor.can_redo());
     }
     let Created::Clip(right) = editor
-        .execute(Command::SplitMidiClip {
+        .execute(Command::from(hex_project::MidiCommand::SplitMidiClip {
             clip,
             beat: beat(19),
-        })
+        }))
         .expect("split silent extension")
     else {
         panic!("right clip id")
@@ -283,10 +286,10 @@ fn split_refuses_project_clip_limit_and_note_duplication_limit() {
     let before = editor.project().clone();
     assert!(
         editor
-            .execute(Command::SplitMidiClip {
+            .execute(Command::from(hex_project::MidiCommand::SplitMidiClip {
                 clip: full_clip,
                 beat: beat(1),
-            })
+            }))
             .is_err()
     );
     assert_eq!(editor.project(), &before);
@@ -303,15 +306,18 @@ fn split_refuses_project_clip_limit_and_note_duplication_limit() {
         })
         .collect();
     editor
-        .execute(Command::AddMidiNotes { clip, notes })
+        .execute(Command::from(hex_project::MidiCommand::AddMidiNotes {
+            clip,
+            notes,
+        }))
         .expect("fill note limit");
     let before = editor.project().clone();
     assert!(
         editor
-            .execute(Command::SplitMidiClip {
+            .execute(Command::from(hex_project::MidiCommand::SplitMidiClip {
                 clip,
                 beat: beat(1),
-            })
+            }))
             .is_err()
     );
     assert_eq!(editor.project(), &before);
@@ -327,10 +333,10 @@ fn exhausted_id_space_refuses_split_without_mutating_history() {
     let before = editor.project().clone();
     assert!(
         editor
-            .execute(Command::SplitMidiClip {
+            .execute(Command::from(hex_project::MidiCommand::SplitMidiClip {
                 clip,
                 beat: beat(12),
-            })
+            }))
             .is_err()
     );
     assert_eq!(editor.project(), &before);
@@ -348,17 +354,19 @@ fn split_limit_counts_only_the_repeats_materialized_on_the_right() {
         value: 120,
     };
     editor
-        .execute(Command::SetMidiExpressionLane {
-            clip,
-            kind,
-            points: vec![point],
-        })
+        .execute(Command::from(
+            hex_project::MidiCommand::SetMidiExpressionLane {
+                clip,
+                kind,
+                points: vec![point],
+            },
+        ))
         .unwrap();
     let Created::Clip(right) = editor
-        .execute(Command::SplitMidiClip {
+        .execute(Command::from(hex_project::MidiCommand::SplitMidiClip {
             clip,
             beat: beat(10 + length - 1),
-        })
+        }))
         .unwrap()
     else {
         panic!("right clip")
@@ -375,10 +383,10 @@ fn split_limit_counts_only_the_repeats_materialized_on_the_right() {
     );
     assert!(
         editor
-            .execute(Command::SplitMidiClip {
+            .execute(Command::from(hex_project::MidiCommand::SplitMidiClip {
                 clip,
                 beat: beat(11)
-            })
+            }))
             .is_err()
     );
     assert!(editor.can_redo());
@@ -397,12 +405,14 @@ fn splitting_an_already_chased_gate_rebases_expression_from_the_authored_onset()
         timbre: 70,
     };
     editor
-        .execute(Command::SetMidiNoteExpression {
-            clip,
-            note,
-            expression: Default::default(),
-            points: vec![point],
-        })
+        .execute(Command::from(
+            hex_project::MidiCommand::SetMidiNoteExpression {
+                clip,
+                note,
+                expression: Default::default(),
+                points: vec![point],
+            },
+        ))
         .unwrap();
     let mut snapshot = editor.project().snapshot();
     let clips = match &mut snapshot.tracks[0].content {
@@ -415,10 +425,10 @@ fn splitting_an_already_chased_gate_rebases_expression_from_the_authored_onset()
     clips[0].playback_offset_raw = offset.raw();
     let mut editor = Editor::new(Project::from_snapshot(snapshot).unwrap(), 8).unwrap();
     let Created::Clip(right) = editor
-        .execute(Command::SplitMidiClip {
+        .execute(Command::from(hex_project::MidiCommand::SplitMidiClip {
             clip,
             beat: BeatTime::from_ratio(21, 2).unwrap(),
-        })
+        }))
         .unwrap()
     else {
         panic!("right clip")
@@ -445,23 +455,31 @@ fn overwrite_keeps_only_surviving_controller_repeats_in_both_directions() {
             value: 120,
         };
         editor
-            .execute(Command::SetMidiExpressionLane {
-                clip,
-                kind,
-                points: vec![point],
-            })
+            .execute(Command::from(
+                hex_project::MidiCommand::SetMidiExpressionLane {
+                    clip,
+                    kind,
+                    points: vec![point],
+                },
+            ))
             .unwrap();
         if reversed {
-            editor.execute(Command::ReverseClips(vec![clip])).unwrap();
+            editor
+                .execute(Command::from(hex_project::ClipCommand::ReverseClips(vec![
+                    clip,
+                ])))
+                .unwrap();
         }
         let track = editor.project().tracks()[0].id();
         let mut before = editor.project().snapshot();
         editor
-            .execute(Command::PlaceMidiClipWithOverwrite {
-                track,
-                start: beat(10),
-                length: beat(2),
-            })
+            .execute(Command::from(
+                hex_project::MidiCommand::PlaceMidiClipWithOverwrite {
+                    track,
+                    start: beat(10),
+                    length: beat(2),
+                },
+            ))
             .unwrap();
         let remaining = editor.project().midi_clip(clip).unwrap();
         let expected = if reversed {
@@ -500,23 +518,31 @@ fn overwrite_rebases_the_surviving_note_curve_in_playback_direction() {
             timbre: 70,
         };
         editor
-            .execute(Command::SetMidiNoteExpression {
-                clip,
-                note,
-                expression: Default::default(),
-                points: vec![point(1, 10), point(4, 20), point(6, 30)],
-            })
+            .execute(Command::from(
+                hex_project::MidiCommand::SetMidiNoteExpression {
+                    clip,
+                    note,
+                    expression: Default::default(),
+                    points: vec![point(1, 10), point(4, 20), point(6, 30)],
+                },
+            ))
             .unwrap();
         if reversed {
-            editor.execute(Command::ReverseClips(vec![clip])).unwrap();
+            editor
+                .execute(Command::from(hex_project::ClipCommand::ReverseClips(vec![
+                    clip,
+                ])))
+                .unwrap();
         }
         let track = editor.project().tracks()[0].id();
         editor
-            .execute(Command::PlaceMidiClipWithOverwrite {
-                track,
-                start: beat(10),
-                length: beat(2),
-            })
+            .execute(Command::from(
+                hex_project::MidiCommand::PlaceMidiClipWithOverwrite {
+                    track,
+                    start: beat(10),
+                    length: beat(2),
+                },
+            ))
             .unwrap();
         let remaining = &editor.project().midi_clip(clip).unwrap().notes()[0];
         let last = if reversed { point(3, 10) } else { point(2, 30) };
@@ -545,16 +571,20 @@ fn time_copy_and_ripple_charge_only_passes_overlapping_the_selected_frames() {
     let end = (10 + length) * 24_000;
     for reversed in [false, true] {
         if reversed {
-            editor.execute(Command::ReverseClips(vec![clip])).unwrap();
+            editor
+                .execute(Command::from(hex_project::ClipCommand::ReverseClips(vec![
+                    clip,
+                ])))
+                .unwrap();
         }
         let range = hex_project::TimeRange::new(vec![track], end - 12_000, end).unwrap();
         let clipboard = std::sync::Arc::new(editor.project().capture_time_range(&range).unwrap());
         editor
-            .execute(Command::PasteTimeRange {
+            .execute(Command::from(hex_project::ClipCommand::PasteTimeRange {
                 clipboard,
                 track,
                 frame: 0,
-            })
+            }))
             .unwrap();
         let pasted = editor
             .project()
@@ -572,11 +602,11 @@ fn time_copy_and_ripple_charge_only_passes_overlapping_the_selected_frames() {
         assert!(editor.undo());
         let clipboard = std::sync::Arc::new(editor.project().capture_time_range(&range).unwrap());
         editor
-            .execute(Command::InsertTimeRange {
+            .execute(Command::from(hex_project::ClipCommand::InsertTimeRange {
                 clipboard,
                 track,
                 frame: end - 12_000,
-            })
+            }))
             .unwrap();
         let tail = editor
             .project()

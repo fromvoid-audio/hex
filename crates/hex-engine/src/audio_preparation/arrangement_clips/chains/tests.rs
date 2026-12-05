@@ -5,9 +5,9 @@ fn serial_parent_power_reaches_prepared_flags_and_matrices_without_mutating_auth
     use hex_project::{Command, Created, Editor, Project};
     let mut editor = Editor::new(Project::new(48_000).unwrap(), 8).unwrap();
     let Created::Track(track) = editor
-        .execute(Command::AddTrack {
+        .execute(Command::from(hex_project::TrackCommand::AddTrack {
             name: "chain".into(),
-        })
+        }))
         .unwrap()
     else {
         panic!("track")
@@ -22,11 +22,11 @@ fn serial_parent_power_reaches_prepared_flags_and_matrices_without_mutating_auth
         .unwrap();
     for _ in 0..3 {
         editor
-            .execute(Command::InsertDevice {
+            .execute(Command::from(hex_project::DeviceCommand::InsertDevice {
                 track,
                 before: None,
                 state: state.clone(),
-            })
+            }))
             .unwrap();
     }
     let mut snapshot = editor.project().snapshot();

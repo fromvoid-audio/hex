@@ -64,7 +64,9 @@ impl super::EditorView {
             self.error = Some("meter point unavailable".into());
             return;
         };
-        self.enqueue(Request::Edit(Command::SetMeterPoint { beat, meter }));
+        self.enqueue(Request::Edit(Command::from(
+            hex_project::TrackCommand::SetMeterPoint { beat, meter },
+        )));
     }
 
     pub(super) fn time_controls(&self, cx: &mut Context<Self>) -> Div {

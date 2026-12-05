@@ -47,11 +47,12 @@ fn fixture(source_count: usize, frames: usize) -> Result<Fixture, Box<dyn Error>
     let mut hashes = Vec::new();
     let mut states = Vec::new();
     for source in 0..source_count {
-        let Created::Asset(asset) = editor.execute(Command::AddAsset {
-            path: format!("generated/resource-{source}.wav").into(),
-            sample_rate: RATE,
-            frames: frames as u64,
-        })?
+        let Created::Asset(asset) =
+            editor.execute(Command::from(hex_project::ClipCommand::AddAsset {
+                path: format!("generated/resource-{source}.wav").into(),
+                sample_rate: RATE,
+                frames: frames as u64,
+            }))?
         else {
             return Err("expected profile asset".into());
         };

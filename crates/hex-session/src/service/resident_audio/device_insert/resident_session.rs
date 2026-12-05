@@ -53,11 +53,11 @@ impl Session {
         } else {
             None
         };
-        let reorder_track = match &command {
-            Command::ReorderDevices {
+        let reorder_track = match command.as_device() {
+            Some(hex_project::DeviceCommand::ReorderDevices {
                 owner: hex_project::DeviceChainOwner::Track(track),
                 ..
-            } if self.audio_mode() == DocumentAudioMode::Resident => Some(*track),
+            }) if self.audio_mode() == DocumentAudioMode::Resident => Some(*track),
             _ => None,
         };
         self.stage_resident_graph_change(
@@ -73,27 +73,28 @@ impl Session {
             document_intent,
             |session| {
                 crate::validate_command_media(&command)?;
-                let operation = if stopped_fence.is_some()
-                    || power_on.is_some()
-                    || running_power_off.is_some()
-                {
-                    Operation::Device(GraphEditOperation::PowerDevice)
-                } else if plugin.is_some() {
-                    Operation::Device(match &command {
-                        Command::ReplaceTrackInstrument { .. }
-                        | Command::ReplaceTrackDevice { .. }
-                        | Command::ReplaceMainDevice { .. }
-                        | Command::ReplaceReturnDevice { .. } => GraphEditOperation::ReplaceDevice,
-                        _ => GraphEditOperation::InsertDevice,
-                    })
-                } else {
-                    staged_resident_operation(
-                        session.project(),
-                        &command,
-                        proposal_control.is_some(),
-                    )
-                    .ok_or(SessionError::Invalid("unsupported staged graph edit"))?
-                };
+                let operation =
+                    if stopped_fence.is_some() || power_on.is_some() || running_power_off.is_some()
+                    {
+                        Operation::Device(GraphEditOperation::PowerDevice)
+                    } else if plugin.is_some() {
+                        Operation::Device(match command.as_device() {
+                            Some(
+                                hex_project::DeviceCommand::ReplaceTrackInstrument { .. }
+                                | hex_project::DeviceCommand::ReplaceTrackDevice { .. }
+                                | hex_project::DeviceCommand::ReplaceMainDevice { .. }
+                                | hex_project::DeviceCommand::ReplaceReturnDevice { .. },
+                            ) => GraphEditOperation::ReplaceDevice,
+                            _ => GraphEditOperation::InsertDevice,
+                        })
+                    } else {
+                        staged_resident_operation(
+                            session.project(),
+                            &command,
+                            proposal_control.is_some(),
+                        )
+                        .ok_or(SessionError::Invalid("unsupported staged graph edit"))?
+                    };
                 let edit = session.editor.stage_edit(command)?;
                 if (matches!(
                     operation,

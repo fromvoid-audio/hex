@@ -6,34 +6,37 @@ use super::*;
 use std::time::{Duration, Instant};
 
 pub(super) fn is_command(command: &Command) -> bool {
+    use hex_project::SectionCommand;
     matches!(
-        command,
-        Command::AddArrangementSection { .. }
-            | Command::PlaceLinkedScene { .. }
-            | Command::UnlinkSectionScene(_)
-            | Command::SetArrangementSectionRange { .. }
-            | Command::MoveArrangementSectionMarker { .. }
-            | Command::ResizeArrangementSectionMarker { .. }
-            | Command::RenameArrangementSection { .. }
-            | Command::SetArrangementSectionColor { .. }
-            | Command::RemoveArrangementSection(_)
-            | Command::ReorderSectionBefore { .. }
-            | Command::ReorderSectionAfter { .. }
-            | Command::ResizeArrangementSection { .. }
-            | Command::ResizeArrangementSectionEdge { .. }
-            | Command::ResizeArrangementSectionBoundary { .. }
-            | Command::DeleteArrangementSection(_)
-            | Command::DeleteArrangementTime { .. }
-            | Command::DuplicateArrangementSection(_)
-            | Command::DuplicateArrangementTime { .. }
-            | Command::InsertArrangementTime { .. }
-            | Command::DuplicateArrangementSectionAt { .. }
-            | Command::AppendArrangementSectionCopy { .. }
-            | Command::MoveArrangementSectionBeyondEnd { .. }
-            | Command::ReplaceArrangementSection { .. }
-            | Command::PasteArrangementSection { .. }
-            | Command::SplitArrangementSection { .. }
-            | Command::MergeArrangementSections(_)
+        command.as_section(),
+        Some(
+            SectionCommand::AddArrangementSection { .. }
+                | SectionCommand::PlaceLinkedScene { .. }
+                | SectionCommand::UnlinkSectionScene(_)
+                | SectionCommand::SetArrangementSectionRange { .. }
+                | SectionCommand::MoveArrangementSectionMarker { .. }
+                | SectionCommand::ResizeArrangementSectionMarker { .. }
+                | SectionCommand::RenameArrangementSection { .. }
+                | SectionCommand::SetArrangementSectionColor { .. }
+                | SectionCommand::RemoveArrangementSection(_)
+                | SectionCommand::ReorderSectionBefore { .. }
+                | SectionCommand::ReorderSectionAfter { .. }
+                | SectionCommand::ResizeArrangementSection { .. }
+                | SectionCommand::ResizeArrangementSectionEdge { .. }
+                | SectionCommand::ResizeArrangementSectionBoundary { .. }
+                | SectionCommand::DeleteArrangementSection(_)
+                | SectionCommand::DeleteArrangementTime { .. }
+                | SectionCommand::DuplicateArrangementSection(_)
+                | SectionCommand::DuplicateArrangementTime { .. }
+                | SectionCommand::InsertArrangementTime { .. }
+                | SectionCommand::DuplicateArrangementSectionAt { .. }
+                | SectionCommand::AppendArrangementSectionCopy { .. }
+                | SectionCommand::MoveArrangementSectionBeyondEnd { .. }
+                | SectionCommand::ReplaceArrangementSection { .. }
+                | SectionCommand::PasteArrangementSection { .. }
+                | SectionCommand::SplitArrangementSection { .. }
+                | SectionCommand::MergeArrangementSections(_)
+        )
     )
 }
 pub(super) fn command(
@@ -46,12 +49,12 @@ pub(super) fn command(
     admission: sampler_export::Admission<'_>,
 ) -> Result<(Created, Arc<PreparedRevision>), SessionError> {
     let structural = command.requires_section_publication();
-    let no_op = match &command {
-        Command::ReorderSectionBefore { section, before } => session
+    let no_op = match command.as_section() {
+        Some(hex_project::SectionCommand::ReorderSectionBefore { section, before }) => session
             .project()
             .preview_section_reorder(*section, *before)?
             .is_noop(),
-        Command::ReorderSectionAfter { section, after } => session
+        Some(hex_project::SectionCommand::ReorderSectionAfter { section, after }) => session
             .project()
             .preview_section_reorder_after(*section, *after)?
             .is_noop(),
@@ -66,15 +69,11 @@ pub(super) fn command(
         }
         return session.command_prepared_revision(command, previous);
     }
-    let linked_rename = matches!(
-        &command,
-        Command::RenameArrangementSection { section, .. }
-            if session
+    let linked_rename = matches!(command.as_section(), Some(hex_project::SectionCommand::RenameArrangementSection { section, .. }) if session
                 .project()
                 .arrangement_section(*section)
                 .and_then(|s| s.linked_scene())
-                .is_some()
-    );
+                .is_some());
     if !structural && !linked_rename {
         // Marker-only edits take no callback lease; fence stays zero.
         let mut phases = SectionPhases::default();
@@ -274,12 +273,12 @@ mod split_tests {
             .submit(Request::EditArrangementSection {
                 project_generation: 0,
                 revision: initial.state.revision,
-                command: Command::AddArrangementSection {
+                command: Command::from(hex_project::SectionCommand::AddArrangementSection {
                     name: "Original Name".into(),
                     color: hex_project::ElementColor::Rose,
                     start: hex_project::BeatTime::ZERO,
                     end: hex_project::BeatTime::from_quarters(4).unwrap(),
-                },
+                }),
             })
             .unwrap();
         let added = next(&service);
@@ -288,10 +287,10 @@ mod split_tests {
             panic!("section")
         };
         let before = added.state.project.snapshot();
-        let command = Command::SplitArrangementSection {
+        let command = Command::from(hex_project::SectionCommand::SplitArrangementSection {
             section,
             at: hex_project::BeatTime::from_quarters(2).unwrap(),
-        };
+        });
         for (generation, revision) in [(1, added.state.revision), (0, initial.state.revision)] {
             service
                 .submit(Request::EditArrangementSection {
@@ -352,12 +351,12 @@ mod append_tests {
                 .submit(Request::EditArrangementSection {
                     project_generation: 0,
                     revision: initial.state.revision,
-                    command: Command::AddArrangementSection {
+                    command: Command::from(hex_project::SectionCommand::AddArrangementSection {
                         name: "source".into(),
                         color: hex_project::ElementColor::Blue,
                         start: hex_project::BeatTime::ZERO,
                         end: hex_project::BeatTime::from_quarters(4).unwrap(),
-                    },
+                    }),
                 })
                 .unwrap();
             let added = next(&service);
@@ -367,19 +366,21 @@ mod append_tests {
             let before = added.state.project.snapshot();
             let start = hex_project::BeatTime::from_quarters(8).unwrap();
             let edit = if moving {
-                Command::MoveArrangementSectionBeyondEnd {
-                    section,
-                    start,
-                    gap_name: "gap".into(),
-                    gap_color: hex_project::ElementColor::Rose,
-                }
+                Command::from(
+                    hex_project::SectionCommand::MoveArrangementSectionBeyondEnd {
+                        section,
+                        start,
+                        gap_name: "gap".into(),
+                        gap_color: hex_project::ElementColor::Rose,
+                    },
+                )
             } else {
-                Command::AppendArrangementSectionCopy {
+                Command::from(hex_project::SectionCommand::AppendArrangementSectionCopy {
                     section,
                     start,
                     gap_name: "gap".into(),
                     gap_color: hex_project::ElementColor::Rose,
-                }
+                })
             };
             assert!(is_command(&edit));
             assert!(edit.requires_section_publication());
@@ -440,12 +441,14 @@ mod replace_tests {
                     .submit(Request::EditArrangementSection {
                         project_generation: 0,
                         revision: event.state.revision,
-                        command: Command::AddArrangementSection {
-                            name: name.into(),
-                            color: hex_project::ElementColor::Blue,
-                            start: hex_project::BeatTime::from_quarters(start).unwrap(),
-                            end: hex_project::BeatTime::from_quarters(end).unwrap(),
-                        },
+                        command: Command::from(
+                            hex_project::SectionCommand::AddArrangementSection {
+                                name: name.into(),
+                                color: hex_project::ElementColor::Blue,
+                                start: hex_project::BeatTime::from_quarters(start).unwrap(),
+                                end: hex_project::BeatTime::from_quarters(end).unwrap(),
+                            },
+                        ),
                     })
                     .unwrap();
                 event = next(&service);
@@ -455,11 +458,11 @@ mod replace_tests {
                 ids.push(id);
             }
             let before = event.state.project.snapshot();
-            let command = Command::ReplaceArrangementSection {
+            let command = Command::from(hex_project::SectionCommand::ReplaceArrangementSection {
                 source: ids[0],
                 target: ids[1],
                 copy,
-            };
+            });
             assert!(is_command(&command));
             assert!(command.requires_section_publication());
             service
@@ -505,12 +508,12 @@ mod paste_tests {
             .submit(Request::EditArrangementSection {
                 project_generation: 0,
                 revision: initial.state.revision,
-                command: Command::AddArrangementSection {
+                command: Command::from(hex_project::SectionCommand::AddArrangementSection {
                     name: "verse".into(),
                     color: hex_project::ElementColor::Blue,
                     start: hex_project::BeatTime::ZERO,
                     end: hex_project::BeatTime::from_quarters(4).unwrap(),
-                },
+                }),
             })
             .unwrap();
         let added = next(&service);
@@ -529,19 +532,21 @@ mod paste_tests {
             .submit(Request::EditArrangementSection {
                 project_generation: 0,
                 revision: added.state.revision,
-                command: Command::DeleteArrangementSection(section),
+                command: Command::from(hex_project::SectionCommand::DeleteArrangementSection(
+                    section,
+                )),
             })
             .unwrap();
         let cut = next(&service);
         assert!(cut.error.is_none(), "{:?}", cut.error);
         assert!(cut.state.project.arrangement_sections().is_empty());
         let before = cut.state.project.snapshot();
-        let command = Command::PasteArrangementSection {
+        let command = Command::from(hex_project::SectionCommand::PasteArrangementSection {
             clipboard,
             at: hex_project::BeatTime::from_quarters(4).unwrap(),
             gap_name: "gap".into(),
             gap_color: hex_project::ElementColor::Rose,
-        };
+        });
         assert!(is_command(&command));
         assert!(command.requires_section_publication());
         service
@@ -587,20 +592,24 @@ mod paste_tests {
         );
 
         service
-            .submit(Request::Edit(Command::AddTrack {
-                name: "lead".into(),
-            }))
+            .submit(Request::Edit(Command::from(
+                hex_project::TrackCommand::AddTrack {
+                    name: "lead".into(),
+                },
+            )))
             .unwrap();
         let added_track = next(&service);
         let track = added_track.state.project.tracks()[0].id();
         assert!(added_track.state.project.arrangement_sections().is_empty());
 
         service
-            .submit(Request::Edit(Command::PlaceMidiClip {
-                track,
-                start: hex_project::BeatTime::ZERO,
-                length: hex_project::BeatTime::from_quarters(5).unwrap(),
-            }))
+            .submit(Request::Edit(Command::from(
+                hex_project::MidiCommand::PlaceMidiClip {
+                    track,
+                    start: hex_project::BeatTime::ZERO,
+                    length: hex_project::BeatTime::from_quarters(5).unwrap(),
+                },
+            )))
             .unwrap();
         let placed = next(&service);
         assert!(placed.error.is_none(), "{:?}", placed.error);
@@ -615,14 +624,14 @@ mod paste_tests {
         );
 
         // Duplicate time [0, 4) inserts a new section at [4, 8) and splits section 1.
-        let dup_cmd = Command::DuplicateArrangementTime {
+        let dup_cmd = Command::from(hex_project::SectionCommand::DuplicateArrangementTime {
             start: hex_project::BeatTime::ZERO,
             end: hex_project::BeatTime::from_quarters(4).unwrap(),
             name: "section 2".into(),
             color: hex_project::ElementColor::Amber,
             gap_name: "gap".into(),
             gap_color: hex_project::ElementColor::Rose,
-        };
+        });
         assert!(is_command(&dup_cmd));
         assert!(dup_cmd.requires_section_publication());
         service
@@ -641,10 +650,10 @@ mod paste_tests {
         );
 
         // Delete time [4, 8) removes the duplicated chunk and closes the gap.
-        let del_cmd = Command::DeleteArrangementTime {
+        let del_cmd = Command::from(hex_project::SectionCommand::DeleteArrangementTime {
             start: hex_project::BeatTime::from_quarters(4).unwrap(),
             end: hex_project::BeatTime::from_quarters(8).unwrap(),
-        };
+        });
         assert!(is_command(&del_cmd));
         service
             .submit(Request::EditArrangementSection {
@@ -658,14 +667,14 @@ mod paste_tests {
         assert_eq!(deleted.state.project.arrangement_sections().len(), 2);
 
         // Insert silence [0, 4) shifts sections right and creates a new section at [0, 4).
-        let ins_cmd = Command::InsertArrangementTime {
+        let ins_cmd = Command::from(hex_project::SectionCommand::InsertArrangementTime {
             start: hex_project::BeatTime::ZERO,
             length: hex_project::BeatTime::from_quarters(4).unwrap(),
             name: "intro".into(),
             color: hex_project::ElementColor::Green,
             gap_name: "gap".into(),
             gap_color: hex_project::ElementColor::Rose,
-        };
+        });
         assert!(is_command(&ins_cmd));
         service
             .submit(Request::EditArrangementSection {

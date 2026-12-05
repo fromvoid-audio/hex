@@ -21,10 +21,10 @@ fn ordinary_fresh_mutable_install_suppresses_precut_gates_with_atomic_capacity_r
     let device = enabled.tracks()[0].instrument().unwrap().id();
     let mut editor = Editor::new(enabled.clone(), 8).unwrap();
     editor
-        .execute(Command::SetDeviceBypass {
+        .execute(Command::from(hex_project::DeviceCommand::SetDeviceBypass {
             device,
             bypassed: true,
-        })
+        }))
         .unwrap();
     let disabled = editor.project().clone();
     for session in [false, true] {
@@ -74,37 +74,45 @@ fn ordinary_fresh_mutable_install_suppresses_precut_gates_with_atomic_capacity_r
     // unobserved predecessor. Its pre-cut gate is suppressed without altering old sources.
     let mut new_track_editor = Editor::new(disabled.clone(), 8).unwrap();
     let Created::Track(new_track) = new_track_editor
-        .execute(Command::AddMidiTrack { name: "new".into() })
+        .execute(Command::from(hex_project::MidiCommand::AddMidiTrack {
+            name: "new".into(),
+        }))
         .unwrap()
     else {
         panic!("track")
     };
     new_track_editor
-        .execute(Command::InsertInstrument {
-            track: new_track,
-            state: hex_lattice_contract::NativeDeviceState::new(definition.metadata.id, 1, vec![0])
+        .execute(Command::from(
+            hex_project::DeviceCommand::InsertInstrument {
+                track: new_track,
+                state: hex_lattice_contract::NativeDeviceState::new(
+                    definition.metadata.id,
+                    1,
+                    vec![0],
+                )
                 .unwrap(),
-        })
+            },
+        ))
         .unwrap();
     let Created::Clip(new_clip) = new_track_editor
-        .execute(Command::PlaceMidiClip {
+        .execute(Command::from(hex_project::MidiCommand::PlaceMidiClip {
             track: new_track,
             start: BeatTime::ZERO,
             length: BeatTime::ONE,
-        })
+        }))
         .unwrap()
     else {
         panic!("clip")
     };
     new_track_editor
-        .execute(Command::AddMidiNote {
+        .execute(Command::from(hex_project::MidiCommand::AddMidiNote {
             clip: new_clip,
             start: BeatTime::ZERO,
             duration: BeatTime::ONE,
             pitch: 64,
             channel: 0,
             velocity: 100,
-        })
+        }))
         .unwrap();
     let mut old = ordinary_mutable_playback(&disabled, &registry);
     old.apply(SessionPlaybackCommand::Play).unwrap();
@@ -124,11 +132,11 @@ fn ordinary_fresh_mutable_install_suppresses_precut_gates_with_atomic_capacity_r
     old.render(&mut [[0.0; 2]; 64]).unwrap();
     let mut changed = Editor::new(enabled.clone(), 8).unwrap();
     changed
-        .execute(Command::TrimMidiClipEdge {
+        .execute(Command::from(hex_project::MidiCommand::TrimMidiClipEdge {
             clip: enabled.tracks()[0].midi_clips()[0].id(),
             edge: hex_project::TrimEdge::Right,
             beat: BeatTime::from_raw(2 << 32),
-        })
+        }))
         .unwrap();
     let mut missing_source_proof = ordinary_mutable_playback(changed.project(), &registry);
     assert_eq!(
@@ -256,12 +264,15 @@ fn shared_context_table_admits_the_full_track_bound_without_duplicate_owners() {
     let mut editor = Editor::new(Project::new(48_000).unwrap(), 128).unwrap();
     for index in 0..hex_project::MAX_TRACKS {
         let track = match editor
-            .execute(Command::InsertTrackWithDevice {
-                name: format!("context {index}"),
-                before_track: None,
-                slot: hex_project::TrackDeviceSlot::Instrument,
-                state: hex_project::default_instrument_state().expect("fixture instrument state"),
-            })
+            .execute(Command::from(
+                hex_project::TrackCommand::InsertTrackWithDevice {
+                    name: format!("context {index}"),
+                    before_track: None,
+                    slot: hex_project::TrackDeviceSlot::Instrument,
+                    state: hex_project::default_instrument_state()
+                        .expect("fixture instrument state"),
+                },
+            ))
             .unwrap()
         {
             Created::Track(track) => track,
@@ -274,10 +285,12 @@ fn shared_context_table_admits_the_full_track_bound_without_duplicate_owners() {
             .unwrap()
             .id();
         editor
-            .execute(Command::ReplaceDeviceState {
-                device,
-                state: hex_lattice_contract::NativeDeviceState::new(id, 1, vec![0]).unwrap(),
-            })
+            .execute(Command::from(
+                hex_project::DeviceCommand::ReplaceDeviceState {
+                    device,
+                    state: hex_lattice_contract::NativeDeviceState::new(id, 1, vec![0]).unwrap(),
+                },
+            ))
             .unwrap();
     }
     let prepared = revision_with_instrument_registry(editor.project(), table, &registry);
@@ -440,7 +453,11 @@ pub(super) fn prepared_revision_budget_counts_return_effects_with_mutable_instru
     let base = Project::from_legacy_snapshot(snapshot).unwrap();
     let return_track = base.return_tracks().last().unwrap().id();
     let mut editor = Editor::new(base, 16).unwrap();
-    editor.execute(Command::MasterGain { gain: 0.5 }).unwrap();
+    editor
+        .execute(Command::from(hex_project::TrackCommand::MasterGain {
+            gain: 0.5,
+        }))
+        .unwrap();
     assert!(editor.undo());
     assert!(editor.can_redo());
     // Exactly 255 stateful Returns plus one mutable instrument are admitted.
@@ -469,11 +486,11 @@ pub(super) fn prepared_revision_budget_counts_return_effects_with_mutable_instru
     let can_undo = editor.can_undo();
     let can_redo = editor.can_redo();
     let rejected = editor.execute_prepared(
-        Command::InsertReturnDevice {
+        Command::from(hex_project::DeviceCommand::InsertReturnDevice {
             return_track,
             before: None,
             state: filter_state,
-        },
+        }),
         |candidate| {
             PreparedRevision::prepare_with_instrument_registry(
                 candidate,
@@ -575,10 +592,10 @@ pub(super) fn unchanged_mutable_arrangement_and_session_owners_keep_history_acro
             let track = editor.project().tracks()[0].id();
             let (_, candidate_revision) = editor
                 .execute_prepared(
-                    Command::RenameTrack {
+                    Command::from(hex_project::TrackCommand::RenameTrack {
                         track,
                         name: name.to_owned(),
-                    },
+                    }),
                     |candidate| {
                         Ok::<_, hex_project::Invalid>(revision_with_instrument_registry(
                             candidate,
@@ -634,33 +651,37 @@ fn unchanged_mutable_session_route_carries_across_another_route_source_edit() {
     let table = Arc::new(hex_devices::SineTable::new());
     let mut editor = Editor::new(Project::new(48_000).unwrap(), 16).unwrap();
     let first_track = match editor
-        .execute(Command::InsertTrackWithDevice {
-            name: "short source".into(),
-            before_track: None,
-            slot: hex_project::TrackDeviceSlot::Instrument,
-            state: hex_project::default_instrument_state().expect("fixture instrument state"),
-        })
+        .execute(Command::from(
+            hex_project::TrackCommand::InsertTrackWithDevice {
+                name: "short source".into(),
+                before_track: None,
+                slot: hex_project::TrackDeviceSlot::Instrument,
+                state: hex_project::default_instrument_state().expect("fixture instrument state"),
+            },
+        ))
         .unwrap()
     {
         Created::Track(track) => track,
         _ => panic!("expected first MIDI track"),
     };
     let second_track = match editor
-        .execute(Command::InsertTrackWithDevice {
-            name: "held source".into(),
-            before_track: None,
-            slot: hex_project::TrackDeviceSlot::Instrument,
-            state: hex_project::default_instrument_state().expect("fixture instrument state"),
-        })
+        .execute(Command::from(
+            hex_project::TrackCommand::InsertTrackWithDevice {
+                name: "held source".into(),
+                before_track: None,
+                slot: hex_project::TrackDeviceSlot::Instrument,
+                state: hex_project::default_instrument_state().expect("fixture instrument state"),
+            },
+        ))
         .unwrap()
     {
         Created::Track(track) => track,
         _ => panic!("expected second MIDI track"),
     };
     let scene = match editor
-        .execute(Command::AddScene {
+        .execute(Command::from(hex_project::ClipCommand::AddScene {
             name: "scene".into(),
-        })
+        }))
         .unwrap()
     {
         Created::Scene(scene) => scene,
@@ -672,26 +693,28 @@ fn unchanged_mutable_session_route_carries_across_another_route_source_edit() {
         (second_track, 64, 4_u64 << 32),
     ] {
         let clip = match editor
-            .execute(Command::CreateSessionMidiClip {
-                track,
-                scene,
-                name: "source".into(),
-                source_length: BeatTime::from_quarters(8).unwrap(),
-            })
+            .execute(Command::from(
+                hex_project::ClipCommand::CreateSessionMidiClip {
+                    track,
+                    scene,
+                    name: "source".into(),
+                    source_length: BeatTime::from_quarters(8).unwrap(),
+                },
+            ))
             .unwrap()
         {
             Created::SessionClip(clip) => clip,
             _ => panic!("expected Session MIDI clip"),
         };
         let note = match editor
-            .execute(Command::AddMidiNote {
+            .execute(Command::from(hex_project::MidiCommand::AddMidiNote {
                 clip,
                 start: BeatTime::ZERO,
                 duration: BeatTime::from_raw(duration),
                 pitch,
                 channel: 0,
                 velocity: 100,
-            })
+            }))
             .unwrap()
         {
             Created::Note(note) => note,
@@ -707,10 +730,12 @@ fn unchanged_mutable_session_route_carries_across_another_route_source_edit() {
             .expect("MIDI track has an instrument")
             .id();
         editor
-            .execute(Command::ReplaceDeviceState {
-                device,
-                state: registry.default_state(id).unwrap(),
-            })
+            .execute(Command::from(
+                hex_project::DeviceCommand::ReplaceDeviceState {
+                    device,
+                    state: registry.default_state(id).unwrap(),
+                },
+            ))
             .unwrap();
     }
     let first_note = first_note.expect("first Session note was created");
@@ -749,14 +774,14 @@ fn unchanged_mutable_session_route_carries_across_another_route_source_edit() {
     );
 
     editor
-        .execute(Command::UpdateMidiNote {
+        .execute(Command::from(hex_project::MidiCommand::UpdateMidiNote {
             note: first_note,
             start: BeatTime::ZERO,
             duration: BeatTime::from_raw((1_u64 << 32) / 6_000),
             pitch: 61,
             channel: 0,
             velocity: 100,
-        })
+        }))
         .unwrap();
     let mut candidate = SessionPlayback::new(revision_with_instrument_registry(
         editor.project(),
@@ -817,24 +842,28 @@ fn mutable_arrangement_continuity_uses_track_ids_after_an_earlier_track_is_remov
     let table = Arc::new(hex_devices::SineTable::new());
     let mut editor = Editor::new(Project::new(48_000).unwrap(), 16).unwrap();
     let first_track = match editor
-        .execute(Command::InsertTrackWithDevice {
-            name: "removed mutable track".into(),
-            before_track: None,
-            slot: hex_project::TrackDeviceSlot::Instrument,
-            state: hex_project::default_instrument_state().expect("fixture instrument state"),
-        })
+        .execute(Command::from(
+            hex_project::TrackCommand::InsertTrackWithDevice {
+                name: "removed mutable track".into(),
+                before_track: None,
+                slot: hex_project::TrackDeviceSlot::Instrument,
+                state: hex_project::default_instrument_state().expect("fixture instrument state"),
+            },
+        ))
         .unwrap()
     {
         Created::Track(track) => track,
         _ => panic!("expected first MIDI track"),
     };
     let retained_track = match editor
-        .execute(Command::InsertTrackWithDevice {
-            name: "retained mutable track".into(),
-            before_track: None,
-            slot: hex_project::TrackDeviceSlot::Instrument,
-            state: hex_project::default_instrument_state().expect("fixture instrument state"),
-        })
+        .execute(Command::from(
+            hex_project::TrackCommand::InsertTrackWithDevice {
+                name: "retained mutable track".into(),
+                before_track: None,
+                slot: hex_project::TrackDeviceSlot::Instrument,
+                state: hex_project::default_instrument_state().expect("fixture instrument state"),
+            },
+        ))
         .unwrap()
     {
         Created::Track(track) => track,
@@ -848,31 +877,33 @@ fn mutable_arrangement_continuity_uses_track_ids_after_an_earlier_track_is_remov
             .expect("new MIDI track has an instrument")
             .id();
         editor
-            .execute(Command::ReplaceDeviceState {
-                device: instrument,
-                state: hex_lattice_contract::NativeDeviceState::new(id, 1, vec![0]).unwrap(),
-            })
+            .execute(Command::from(
+                hex_project::DeviceCommand::ReplaceDeviceState {
+                    device: instrument,
+                    state: hex_lattice_contract::NativeDeviceState::new(id, 1, vec![0]).unwrap(),
+                },
+            ))
             .unwrap();
         let clip = match editor
-            .execute(Command::PlaceMidiClip {
+            .execute(Command::from(hex_project::MidiCommand::PlaceMidiClip {
                 track,
                 start: BeatTime::ZERO,
                 length: BeatTime::from_quarters(8).unwrap(),
-            })
+            }))
             .unwrap()
         {
             Created::Clip(clip) => clip,
             _ => panic!("expected Arrangement MIDI clip"),
         };
         editor
-            .execute(Command::AddMidiNote {
+            .execute(Command::from(hex_project::MidiCommand::AddMidiNote {
                 clip,
                 start: BeatTime::ZERO,
                 duration: BeatTime::from_quarters(4).unwrap(),
                 pitch: 60,
                 channel: 0,
                 velocity: 100,
-            })
+            }))
             .unwrap();
     }
     let original_revision =
@@ -886,13 +917,16 @@ fn mutable_arrangement_continuity_uses_track_ids_after_an_earlier_track_is_remov
     oracle.render(&mut prefix).unwrap();
 
     let (_, candidate_revision) = editor
-        .execute_prepared(Command::RemoveTrack(first_track), |candidate| {
-            Ok::<_, hex_project::Invalid>(revision_with_instrument_registry(
-                candidate,
-                Arc::clone(&table),
-                &registry,
-            ))
-        })
+        .execute_prepared(
+            Command::from(hex_project::TrackCommand::RemoveTrack(first_track)),
+            |candidate| {
+                Ok::<_, hex_project::Invalid>(revision_with_instrument_registry(
+                    candidate,
+                    Arc::clone(&table),
+                    &registry,
+                ))
+            },
+        )
         .unwrap();
     let mut retained_oracle = SessionPlayback::new(revision_with_instrument_registry(
         editor.project(),
@@ -958,14 +992,14 @@ fn mutable_arrangement_source_change_does_not_take_the_exact_continuity_path() {
 
     let (_, candidate_revision) = editor
         .execute_prepared(
-            Command::UpdateMidiNote {
+            Command::from(hex_project::MidiCommand::UpdateMidiNote {
                 note,
                 start: BeatTime::ZERO,
                 duration: BeatTime::from_raw(8 << 32),
                 pitch: 61,
                 channel: 0,
                 velocity: 100,
-            },
+            }),
             |candidate| {
                 Ok::<_, hex_project::Invalid>(revision_with_instrument_registry(
                     candidate,
@@ -1036,14 +1070,14 @@ fn live_handoff_restarts_an_unproven_chase_while_playing_or_paused() {
         }
         let frame = playback.performance_frame();
         editor
-            .execute(Command::UpdateMidiNote {
+            .execute(Command::from(hex_project::MidiCommand::UpdateMidiNote {
                 note,
                 start: BeatTime::ZERO,
                 duration: BeatTime::from_raw(8 << 32),
                 pitch: 61,
                 channel: 0,
                 velocity: 100,
-            })
+            }))
             .unwrap();
         let edited = revision(editor.project());
         let mut facade_next =
@@ -1102,7 +1136,11 @@ fn live_handoff_restarts_an_unproven_chase_while_playing_or_paused() {
         assert_eq!(candidate.playing(), !paused);
         assert_eq!(candidate.performance_frame(), frame);
 
-        editor.execute(Command::MasterGain { gain: 0.5 }).unwrap();
+        editor
+            .execute(Command::from(hex_project::TrackCommand::MasterGain {
+                gain: 0.5,
+            }))
+            .unwrap();
         let later_revision = revision(editor.project());
         let mut later = SessionPlayback::new(Arc::clone(&later_revision)).unwrap();
         later.try_inherit_state_live_from(&mut candidate).unwrap();
@@ -1151,7 +1189,11 @@ fn requested_live_restart_drops_a_removed_note_release_tail() {
         Editor::new(with_test_instrument(&project(1.0, 0, 8 << 32), id, 0), 8).unwrap();
     let note = editor.project().tracks()[0].midi_clips()[0].notes()[0].id();
     let sounding = revision(editor.project());
-    editor.execute(Command::RemoveMidiNote(note)).unwrap();
+    editor
+        .execute(Command::from(hex_project::MidiCommand::RemoveMidiNote(
+            note,
+        )))
+        .unwrap();
     let removed = revision(editor.project());
     let handoff = |restart: bool| {
         let mut playback = SessionPlayback::new(Arc::clone(&sounding)).unwrap();

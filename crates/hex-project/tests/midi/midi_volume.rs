@@ -18,19 +18,19 @@ fn volume() -> MidiClipVolume {
 fn fixture() -> (Editor, TrackId, ClipId) {
     let mut editor = Editor::new(Project::new(48_000).unwrap(), 32).unwrap();
     let Created::Track(track) = editor
-        .execute(Command::AddTrack {
+        .execute(Command::from(hex_project::TrackCommand::AddTrack {
             name: "volume".into(),
-        })
+        }))
         .unwrap()
     else {
         panic!("track")
     };
     let Created::Clip(clip) = editor
-        .execute(Command::PlaceMidiClip {
+        .execute(Command::from(hex_project::MidiCommand::PlaceMidiClip {
             track,
             start: beat(0),
             length: beat(8),
-        })
+        }))
         .unwrap()
     else {
         panic!("clip")
@@ -41,16 +41,26 @@ fn fixture() -> (Editor, TrackId, ClipId) {
 fn scalar_gain_survives_copy_split_history_and_curve_replacement() {
     let (mut editor, _, clip) = fixture();
     editor
-        .execute(Command::ReplaceMidiClipVolume {
-            clip,
-            volume: volume(),
-        })
+        .execute(Command::from(
+            hex_project::MidiCommand::ReplaceMidiClipVolume {
+                clip,
+                volume: volume(),
+            },
+        ))
         .unwrap();
     let scalar = hex_project::ClipGain::new(-9_000).unwrap();
     editor
-        .execute(Command::SetMidiClipGain { clip, gain: scalar })
+        .execute(Command::from(hex_project::MidiCommand::SetMidiClipGain {
+            clip,
+            gain: scalar,
+        }))
         .unwrap();
-    let Created::Clip(copy) = editor.execute(Command::DuplicateMidiClip(clip)).unwrap() else {
+    let Created::Clip(copy) = editor
+        .execute(Command::from(hex_project::MidiCommand::DuplicateMidiClip(
+            clip,
+        )))
+        .unwrap()
+    else {
         panic!("copy")
     };
     assert_eq!(
@@ -58,10 +68,10 @@ fn scalar_gain_survives_copy_split_history_and_curve_replacement() {
         scalar
     );
     let Created::Clip(right) = editor
-        .execute(Command::SplitMidiClip {
+        .execute(Command::from(hex_project::MidiCommand::SplitMidiClip {
             clip,
             beat: beat(4),
-        })
+        }))
         .unwrap()
     else {
         panic!("split")
@@ -79,10 +89,12 @@ fn scalar_gain_survives_copy_split_history_and_curve_replacement() {
         scalar
     );
     editor
-        .execute(Command::ReplaceMidiClipVolume {
-            clip,
-            volume: MidiClipVolume::default(),
-        })
+        .execute(Command::from(
+            hex_project::MidiCommand::ReplaceMidiClipVolume {
+                clip,
+                volume: MidiClipVolume::default(),
+            },
+        ))
         .unwrap();
     assert_eq!(
         editor.project().midi_clip_volume(clip).unwrap().clip_gain(),
@@ -105,10 +117,10 @@ fn volume_edit_preserves_note_identity_has_own_history_and_does_not_change_copie
     let identity = before.midi_clip(clip).unwrap().source_identity();
     editor
         .execute_midi_prepared_transition::<_, Invalid>(
-            Command::ReplaceMidiClipVolume {
+            Command::from(hex_project::MidiCommand::ReplaceMidiClipVolume {
                 clip,
                 volume: volume(),
-            },
+            }),
             |a, b| {
                 assert_eq!(
                     a.midi_clip(clip).unwrap().source_identity(),
@@ -129,7 +141,12 @@ fn volume_edit_preserves_note_identity_has_own_history_and_does_not_change_copie
     assert_eq!(editor.project(), &before);
     assert!(editor.redo());
     assert_eq!(editor.project(), &after);
-    let Created::Clip(copy) = editor.execute(Command::DuplicateMidiClip(clip)).unwrap() else {
+    let Created::Clip(copy) = editor
+        .execute(Command::from(hex_project::MidiCommand::DuplicateMidiClip(
+            clip,
+        )))
+        .unwrap()
+    else {
         panic!("copy")
     };
     assert!(
@@ -140,10 +157,12 @@ fn volume_edit_preserves_note_identity_has_own_history_and_does_not_change_copie
             .same_revision(editor.project().midi_clip_volume(copy).unwrap())
     );
     editor
-        .execute(Command::ReplaceMidiClipVolume {
-            clip,
-            volume: MidiClipVolume::default(),
-        })
+        .execute(Command::from(
+            hex_project::MidiCommand::ReplaceMidiClipVolume {
+                clip,
+                volume: MidiClipVolume::default(),
+            },
+        ))
         .unwrap();
     assert_eq!(editor.project().midi_clip_volume(copy), Some(&volume()));
     assert!(
@@ -163,17 +182,19 @@ fn volume_edit_preserves_note_identity_has_own_history_and_does_not_change_copie
 fn envelope_only_range_duplication_is_one_proven_history_edge_and_refusal_preserves_redo() {
     let (mut editor, _, clip) = fixture();
     editor
-        .execute(Command::ReplaceMidiClipVolume {
-            clip,
-            volume: volume(),
-        })
+        .execute(Command::from(
+            hex_project::MidiCommand::ReplaceMidiClipVolume {
+                clip,
+                volume: volume(),
+            },
+        ))
         .unwrap();
     let before = editor.project().clone();
-    let mut command = Command::DuplicateMidiSourceRange {
+    let mut command = Command::from(hex_project::MidiCommand::DuplicateMidiSourceRange {
         clip,
         start: beat(1),
         end: beat(3),
-    };
+    });
     assert!(command.prepare_sampler_midi_edit(editor.project()).unwrap());
     editor
         .execute_midi_prepared_transition::<_, Invalid>(command, |_, _| Ok(()))
@@ -198,7 +219,7 @@ fn envelope_only_range_duplication_is_one_proven_history_edge_and_refusal_preser
     let prior = editor.project().clone();
     assert!(
         editor
-            .execute(Command::SetMidiClipSource {
+            .execute(Command::from(hex_project::MidiCommand::SetMidiClipSource {
                 clip,
                 source_length: beat(4),
                 source_start: beat(0),
@@ -206,15 +227,17 @@ fn envelope_only_range_duplication_is_one_proven_history_edge_and_refusal_preser
                 loop_end: beat(4),
                 looping: false,
                 length: beat(8)
-            })
+            }))
             .is_err()
     );
     assert_eq!(editor.project(), &prior);
     editor
-        .execute(Command::ReplaceMidiClipVolume {
-            clip,
-            volume: volume(),
-        })
+        .execute(Command::from(
+            hex_project::MidiCommand::ReplaceMidiClipVolume {
+                clip,
+                volume: volume(),
+            },
+        ))
         .unwrap();
     assert!(editor.redo(), "no-op or refused edit must preserve redo");
     assert_eq!(editor.project(), &after);
@@ -223,24 +246,28 @@ fn envelope_only_range_duplication_is_one_proven_history_edge_and_refusal_preser
 fn console_copy_and_left_prefix_keep_independent_volume_and_source_coordinates() {
     let (mut editor, track, clip) = fixture();
     editor
-        .execute(Command::ReplaceMidiClipVolume {
-            clip,
-            volume: volume(),
-        })
+        .execute(Command::from(
+            hex_project::MidiCommand::ReplaceMidiClipVolume {
+                clip,
+                volume: volume(),
+            },
+        ))
         .unwrap();
     let Created::Scene(scene) = editor
-        .execute(Command::AddScene {
+        .execute(Command::from(hex_project::ClipCommand::AddScene {
             name: "scene".into(),
-        })
+        }))
         .unwrap()
     else {
         panic!("scene")
     };
     let Created::SessionClip(console) = editor
-        .execute(Command::CopyArrangementMidiToSession {
-            source: clip,
-            scene,
-        })
+        .execute(Command::from(
+            hex_project::ClipCommand::CopyArrangementMidiToSession {
+                source: clip,
+                scene,
+            },
+        ))
         .unwrap()
     else {
         panic!("console")
@@ -254,18 +281,18 @@ fn console_copy_and_left_prefix_keep_independent_volume_and_source_coordinates()
         &volume()
     );
     editor
-        .execute(Command::MoveMidiClip {
+        .execute(Command::from(hex_project::MidiCommand::MoveMidiClip {
             clip,
             track,
             start: beat(2),
-        })
+        }))
         .unwrap();
     editor
-        .execute(Command::TrimMidiClipEdge {
+        .execute(Command::from(hex_project::MidiCommand::TrimMidiClipEdge {
             clip,
             edge: hex_project::TrimEdge::Left,
             beat: beat(0),
-        })
+        }))
         .unwrap();
     let shifted = editor.project().midi_clip_volume(clip).unwrap();
     assert_eq!(shifted.points()[0].beat, beat(2));
@@ -286,32 +313,37 @@ fn console_copy_and_left_prefix_keep_independent_volume_and_source_coordinates()
 fn frame_range_clipboard_preserves_volume_across_source_and_destination_tempo_changes() {
     let (mut editor, track, clip) = fixture();
     editor
-        .execute(Command::SetTempoPoint {
+        .execute(Command::from(hex_project::TrackCommand::SetTempoPoint {
             beat: beat(2),
             tempo: hex_project::Tempo::new(60_000_000).unwrap(),
-        })
+        }))
         .unwrap();
     editor
-        .execute(Command::SetTempoPoint {
+        .execute(Command::from(hex_project::TrackCommand::SetTempoPoint {
             beat: beat(10),
             tempo: hex_project::Tempo::new(180_000_000).unwrap(),
-        })
+        }))
         .unwrap();
     editor
-        .execute(Command::SetTempoPoint {
+        .execute(Command::from(hex_project::TrackCommand::SetTempoPoint {
             beat: beat(14),
             tempo: hex_project::Tempo::new(90_000_000).unwrap(),
-        })
+        }))
         .unwrap();
     editor
-        .execute(Command::ReplaceMidiClipVolume {
-            clip,
-            volume: volume(),
-        })
+        .execute(Command::from(
+            hex_project::MidiCommand::ReplaceMidiClipVolume {
+                clip,
+                volume: volume(),
+            },
+        ))
         .unwrap();
     let scalar = hex_project::ClipGain::new(-6_000).unwrap();
     editor
-        .execute(Command::SetMidiClipGain { clip, gain: scalar })
+        .execute(Command::from(hex_project::MidiCommand::SetMidiClipGain {
+            clip,
+            gain: scalar,
+        }))
         .unwrap();
     let map = editor.project().tempo_map().clone();
     let start = map.beat_to_frame(beat(1)).unwrap();
@@ -323,11 +355,11 @@ fn frame_range_clipboard_preserves_volume_across_source_and_destination_tempo_ch
         .unwrap();
     let before = editor.project().clone();
     editor
-        .execute(Command::PasteTimeRange {
+        .execute(Command::from(hex_project::ClipCommand::PasteTimeRange {
             clipboard: std::sync::Arc::new(clipboard),
             track,
             frame: destination,
-        })
+        }))
         .unwrap();
     let pasted = editor
         .project()
@@ -389,10 +421,12 @@ fn frame_clipboard_keeps_latest_equal_frame_knot_limits() {
     )
     .unwrap();
     editor
-        .execute(Command::ReplaceMidiClipVolume {
-            clip,
-            volume: authored,
-        })
+        .execute(Command::from(
+            hex_project::MidiCommand::ReplaceMidiClipVolume {
+                clip,
+                volume: authored,
+            },
+        ))
         .unwrap();
     let map = editor.project().tempo_map();
     assert_eq!(
@@ -406,11 +440,11 @@ fn frame_clipboard_keeps_latest_equal_frame_knot_limits() {
         .capture_time_range(&hex_project::TimeRange::new(vec![track], 0, end).unwrap())
         .unwrap();
     editor
-        .execute(Command::PasteTimeRange {
+        .execute(Command::from(hex_project::ClipCommand::PasteTimeRange {
             clipboard: std::sync::Arc::new(clipboard),
             track,
             frame: destination,
-        })
+        }))
         .unwrap();
     let pasted = editor
         .project()
@@ -447,14 +481,20 @@ fn frame_clipboard_keeps_latest_equal_frame_knot_limits() {
 fn frame_range_keeps_volume_when_authored_clip_edges_share_earlier_inverse_beats() {
     let (mut editor, track, clip) = fixture();
     editor
-        .execute(Command::ReplaceMidiClipVolume {
-            clip,
-            volume: volume(),
-        })
+        .execute(Command::from(
+            hex_project::MidiCommand::ReplaceMidiClipVolume {
+                clip,
+                volume: volume(),
+            },
+        ))
         .unwrap();
     let start = BeatTime::from_raw(beat(2).raw() + 1);
     editor
-        .execute(Command::MoveMidiClip { clip, track, start })
+        .execute(Command::from(hex_project::MidiCommand::MoveMidiClip {
+            clip,
+            track,
+            start,
+        }))
         .unwrap();
     let map = editor.project().tempo_map();
     let first = map.beat_to_frame(start).unwrap();
@@ -468,11 +508,11 @@ fn frame_range_keeps_volume_when_authored_clip_edges_share_earlier_inverse_beats
         .unwrap();
     let destination = map.beat_to_frame(beat(12)).unwrap();
     editor
-        .execute(Command::PasteTimeRange {
+        .execute(Command::from(hex_project::ClipCommand::PasteTimeRange {
             clipboard: std::sync::Arc::new(copy),
             track,
             frame: destination,
-        })
+        }))
         .unwrap();
     let pasted = editor
         .project()
@@ -495,25 +535,38 @@ fn aggregate_volume_budget_refuses_a_copy_atomically_with_ids_history_and_redo_i
         .map(|raw| MidiClipVolumePoint::linear(BeatTime::from_raw(raw as u64), gain))
         .collect();
     editor
-        .execute(Command::ReplaceMidiClipVolume {
-            clip,
-            volume: MidiClipVolume::new(points, beat(8)).unwrap(),
-        })
+        .execute(Command::from(
+            hex_project::MidiCommand::ReplaceMidiClipVolume {
+                clip,
+                volume: MidiClipVolume::new(points, beat(8)).unwrap(),
+            },
+        ))
         .unwrap();
     for _ in 1..hex_project::MAX_MIDI_VOLUME_POINTS / hex_project::MAX_MIDI_VOLUME_POINTS_PER_CLIP {
-        let Created::Clip(next) = editor.execute(Command::DuplicateMidiClip(clip)).unwrap() else {
+        let Created::Clip(next) = editor
+            .execute(Command::from(hex_project::MidiCommand::DuplicateMidiClip(
+                clip,
+            )))
+            .unwrap()
+        else {
             panic!("copy")
         };
         clip = next;
     }
     editor
-        .execute(Command::AddTrack {
+        .execute(Command::from(hex_project::TrackCommand::AddTrack {
             name: "redo sentinel".into(),
-        })
+        }))
         .unwrap();
     assert!(editor.undo());
     let before = editor.project().clone();
-    assert!(editor.execute(Command::DuplicateMidiClip(clip)).is_err());
+    assert!(
+        editor
+            .execute(Command::from(hex_project::MidiCommand::DuplicateMidiClip(
+                clip
+            )))
+            .is_err()
+    );
     assert_eq!(editor.project(), &before);
     assert!(
         editor.redo(),
@@ -526,13 +579,15 @@ fn split_and_arrangement_overwrite_materialize_real_loop_seam_limits_without_cha
 {
     let (mut editor, track, clip) = fixture();
     editor
-        .execute(Command::ReplaceMidiClipVolume {
-            clip,
-            volume: volume(),
-        })
+        .execute(Command::from(
+            hex_project::MidiCommand::ReplaceMidiClipVolume {
+                clip,
+                volume: volume(),
+            },
+        ))
         .unwrap();
     editor
-        .execute(Command::SetMidiClipSource {
+        .execute(Command::from(hex_project::MidiCommand::SetMidiClipSource {
             clip,
             source_length: beat(8),
             source_start: beat(1),
@@ -540,15 +595,15 @@ fn split_and_arrangement_overwrite_materialize_real_loop_seam_limits_without_cha
             loop_end: beat(6),
             looping: true,
             length: beat(12),
-        })
+        }))
         .unwrap();
     let before = editor.project().clone();
     let identity = before.midi_clip(clip).unwrap().source_identity();
     let Created::Clip(right) = editor
-        .execute(Command::SplitMidiClip {
+        .execute(Command::from(hex_project::MidiCommand::SplitMidiClip {
             clip,
             beat: beat(4),
-        })
+        }))
         .unwrap()
     else {
         panic!("split")
@@ -565,11 +620,13 @@ fn split_and_arrangement_overwrite_materialize_real_loop_seam_limits_without_cha
     assert_eq!(editor.project().midi_clip_volume(clip), Some(&volume()));
     assert!(editor.undo());
     editor
-        .execute(Command::PlaceMidiClipWithOverwrite {
-            track,
-            start: beat(2),
-            length: beat(2),
-        })
+        .execute(Command::from(
+            hex_project::MidiCommand::PlaceMidiClipWithOverwrite {
+                track,
+                start: beat(2),
+                length: beat(2),
+            },
+        ))
         .unwrap();
     let tail = editor
         .project()

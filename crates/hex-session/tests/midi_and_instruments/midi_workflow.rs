@@ -17,9 +17,9 @@ fn authored_notes_survive_edit_delete_undo_save_and_reopen() {
     wait(&service);
     let Some(Created::Track(track)) = edit(
         &service,
-        Command::AddMidiTrack {
+        Command::from(hex_project::MidiCommand::AddMidiTrack {
             name: "original instrument".into(),
-        },
+        }),
     )
     .created
     else {
@@ -27,11 +27,11 @@ fn authored_notes_survive_edit_delete_undo_save_and_reopen() {
     };
     let Some(Created::Clip(clip)) = edit(
         &service,
-        Command::PlaceMidiClip {
+        Command::from(hex_project::MidiCommand::PlaceMidiClip {
             track,
             start: BeatTime::ONE,
             length: BeatTime::from_quarters(4).unwrap(),
-        },
+        }),
     )
     .created
     else {
@@ -39,28 +39,28 @@ fn authored_notes_survive_edit_delete_undo_save_and_reopen() {
     };
     let authored = edit(
         &service,
-        Command::AddMidiNote {
+        Command::from(hex_project::MidiCommand::AddMidiNote {
             clip,
             start: BeatTime::ZERO,
             duration: BeatTime::ONE,
             pitch: 60,
             channel: 0,
             velocity: 100,
-        },
+        }),
     );
     let Some(Created::Note(note)) = authored.created else {
         panic!("note expected")
     };
     let edited = edit(
         &service,
-        Command::UpdateMidiNote {
+        Command::from(hex_project::MidiCommand::UpdateMidiNote {
             note,
             start: BeatTime::from_ratio(1, 4).unwrap(),
             duration: BeatTime::from_ratio(3, 2).unwrap(),
             pitch: 64,
             channel: 0,
             velocity: 92,
-        },
+        }),
     );
     let expected = edited.state.project.clone();
     // A gesture's final compound update restores onset, gate and pitch together.
@@ -72,7 +72,10 @@ fn authored_notes_survive_edit_delete_undo_save_and_reopen() {
     let gesture_redo = wait(&service);
     assert_eq!(gesture_redo.state.project, expected);
     assert!(gesture_redo.playback.is_some());
-    let deleted = edit(&service, Command::RemoveMidiNote(note));
+    let deleted = edit(
+        &service,
+        Command::from(hex_project::MidiCommand::RemoveMidiNote(note)),
+    );
     assert!(
         deleted
             .state
@@ -86,16 +89,21 @@ fn authored_notes_survive_edit_delete_undo_save_and_reopen() {
     let undone = wait(&service);
     assert_eq!(undone.state.project, expected);
     assert!(undone.playback.is_some());
-    let Some(Created::Clip(copy)) = edit(&service, Command::DuplicateMidiClip(clip)).created else {
+    let Some(Created::Clip(copy)) = edit(
+        &service,
+        Command::from(hex_project::MidiCommand::DuplicateMidiClip(clip)),
+    )
+    .created
+    else {
         panic!("copy expected")
     };
     let moved = edit(
         &service,
-        Command::MoveMidiClip {
+        Command::from(hex_project::MidiCommand::MoveMidiClip {
             clip: copy,
             track,
             start: BeatTime::from_quarters(8).unwrap(),
-        },
+        }),
     );
     assert_eq!(
         moved.state.project.midi_clip(copy).unwrap().start(),
@@ -107,7 +115,10 @@ fn authored_notes_survive_edit_delete_undo_save_and_reopen() {
     let saved = wait(&service);
     assert!(saved.save_complete && !saved.state.unsaved);
     assert_eq!(hex_storage::load(&path).unwrap(), *expected);
-    let removed = edit(&service, Command::RemoveMidiClip(copy));
+    let removed = edit(
+        &service,
+        Command::from(hex_project::MidiCommand::RemoveMidiClip(copy)),
+    );
     assert!(removed.state.project.midi_clip(copy).is_none());
     service.submit(Request::Open(path.clone())).unwrap();
     let opened = wait(&service);

@@ -881,7 +881,9 @@ fn removing_track_after_arrangement_handoff_keeps_only_the_copied_voice() {
 
     let track = second_project.tracks()[0].id();
     let mut editor = Editor::new(second_project, 8).unwrap();
-    editor.execute(Command::RemoveTrack(track)).unwrap();
+    editor
+        .execute(Command::from(hex_project::TrackCommand::RemoveTrack(track)))
+        .unwrap();
     let mut removed = SessionPlayback::new(revision_with_instrument_registry(
         editor.project(),
         table,
@@ -1549,33 +1551,37 @@ fn instrument_edit_captures_only_the_changed_session_track() {
     let table = Arc::new(hex_devices::SineTable::new());
     let mut editor = Editor::new(Project::new(48_000).unwrap(), 16).unwrap();
     let first = match editor
-        .execute(Command::InsertTrackWithDevice {
-            name: "first".into(),
-            before_track: None,
-            slot: hex_project::TrackDeviceSlot::Instrument,
-            state: hex_project::default_instrument_state().expect("fixture instrument state"),
-        })
+        .execute(Command::from(
+            hex_project::TrackCommand::InsertTrackWithDevice {
+                name: "first".into(),
+                before_track: None,
+                slot: hex_project::TrackDeviceSlot::Instrument,
+                state: hex_project::default_instrument_state().expect("fixture instrument state"),
+            },
+        ))
         .unwrap()
     {
         Created::Track(track) => track,
         _ => panic!("first MIDI track"),
     };
     let second = match editor
-        .execute(Command::InsertTrackWithDevice {
-            name: "second".into(),
-            before_track: None,
-            slot: hex_project::TrackDeviceSlot::Instrument,
-            state: hex_project::default_instrument_state().expect("fixture instrument state"),
-        })
+        .execute(Command::from(
+            hex_project::TrackCommand::InsertTrackWithDevice {
+                name: "second".into(),
+                before_track: None,
+                slot: hex_project::TrackDeviceSlot::Instrument,
+                state: hex_project::default_instrument_state().expect("fixture instrument state"),
+            },
+        ))
         .unwrap()
     {
         Created::Track(track) => track,
         _ => panic!("second MIDI track"),
     };
     let scene = match editor
-        .execute(Command::AddScene {
+        .execute(Command::from(hex_project::ClipCommand::AddScene {
             name: "scene".into(),
-        })
+        }))
         .unwrap()
     {
         Created::Scene(scene) => scene,
@@ -1583,26 +1589,28 @@ fn instrument_edit_captures_only_the_changed_session_track() {
     };
     for (track, pitch) in [(first, 60), (second, 64)] {
         let clip = match editor
-            .execute(Command::CreateSessionMidiClip {
-                track,
-                scene,
-                name: "source".into(),
-                source_length: BeatTime::from_quarters(8).unwrap(),
-            })
+            .execute(Command::from(
+                hex_project::ClipCommand::CreateSessionMidiClip {
+                    track,
+                    scene,
+                    name: "source".into(),
+                    source_length: BeatTime::from_quarters(8).unwrap(),
+                },
+            ))
             .unwrap()
         {
             Created::SessionClip(clip) => clip,
             _ => panic!("Session MIDI clip"),
         };
         editor
-            .execute(Command::AddMidiNote {
+            .execute(Command::from(hex_project::MidiCommand::AddMidiNote {
                 clip,
                 start: BeatTime::ZERO,
                 duration: BeatTime::from_quarters(4).unwrap(),
                 pitch,
                 channel: 0,
                 velocity: 100,
-            })
+            }))
             .unwrap();
     }
     for track in [first, second] {
@@ -1614,10 +1622,12 @@ fn instrument_edit_captures_only_the_changed_session_track() {
             .unwrap()
             .id();
         editor
-            .execute(Command::ReplaceDeviceState {
-                device,
-                state: registry.default_state(left.id).unwrap(),
-            })
+            .execute(Command::from(
+                hex_project::DeviceCommand::ReplaceDeviceState {
+                    device,
+                    state: registry.default_state(left.id).unwrap(),
+                },
+            ))
             .unwrap();
     }
     let old_project = editor.project().clone();
@@ -1650,10 +1660,12 @@ fn instrument_edit_captures_only_the_changed_session_track() {
         .unwrap()
         .id();
     editor
-        .execute(Command::ReplaceDeviceState {
-            device: first_device,
-            state: hex_lattice_contract::NativeDeviceState::new(left.id, 1, vec![1]).unwrap(),
-        })
+        .execute(Command::from(
+            hex_project::DeviceCommand::ReplaceDeviceState {
+                device: first_device,
+                state: hex_lattice_contract::NativeDeviceState::new(left.id, 1, vec![1]).unwrap(),
+            },
+        ))
         .unwrap();
     let changed = editor.project().clone();
     let mut candidate = SessionPlayback::new(revision_with_instrument_registry(

@@ -277,11 +277,13 @@ impl EditorView {
                         Ok(insert) => self.submit_midi_drag_preview_with_audition(
                             clip,
                             crate::editor::midi_pending_drag::Frozen::Group(g),
-                            Command::EditMidiNotesWithSourceExtent {
-                                clip,
-                                remove: Vec::new(),
-                                insert,
-                            },
+                            Command::from(
+                                hex_project::MidiCommand::EditMidiNotesWithSourceExtent {
+                                    clip,
+                                    remove: Vec::new(),
+                                    insert,
+                                },
+                            ),
                             already_auditioned,
                         ),
                         Err(error) => self.error = Some(error.into()),
@@ -290,20 +292,30 @@ impl EditorView {
                     match g.updates() {
                         Ok(notes) => {
                             let command = if g.source_prefix() > 0 {
-                                Command::UpdateMidiNotesWithSourcePrefix {
-                                    clip,
-                                    prefix: BeatTime::from_raw(g.source_prefix()),
-                                    notes,
-                                }
+                                Command::from(
+                                    hex_project::MidiCommand::UpdateMidiNotesWithSourcePrefix {
+                                        clip,
+                                        prefix: BeatTime::from_raw(g.source_prefix()),
+                                        notes,
+                                    },
+                                )
                             } else if notes.iter().any(|note| {
                                 note.start
                                     .raw()
                                     .checked_add(note.duration.raw())
                                     .is_none_or(|end| end > g.source_length())
                             }) {
-                                Command::UpdateMidiNotesWithSourceExtent { clip, notes }
+                                Command::from(
+                                    hex_project::MidiCommand::UpdateMidiNotesWithSourceExtent {
+                                        clip,
+                                        notes,
+                                    },
+                                )
                             } else {
-                                Command::UpdateMidiNotes { clip, notes }
+                                Command::from(hex_project::MidiCommand::UpdateMidiNotes {
+                                    clip,
+                                    notes,
+                                })
                             };
                             self.submit_midi_drag_preview_with_audition(
                                 clip,
@@ -338,7 +350,7 @@ impl EditorView {
                     .audition
                     .active_matches_bank(clip, &[(g.preview.pitch, g.velocity)]);
             let command = if g.source_prefix > 0 {
-                Command::UpdateMidiNotesWithSourcePrefix {
+                Command::from(hex_project::MidiCommand::UpdateMidiNotesWithSourcePrefix {
                     clip,
                     prefix: BeatTime::from_raw(g.source_prefix),
                     notes: vec![hex_project::MidiNoteUpdate {
@@ -349,14 +361,14 @@ impl EditorView {
                         channel: g.channel,
                         velocity: g.velocity,
                     }],
-                }
+                })
             } else if g
                 .preview
                 .start
                 .checked_add(g.preview.duration)
                 .is_none_or(|end| end > g.clip_length)
             {
-                Command::UpdateMidiNotesWithSourceExtent {
+                Command::from(hex_project::MidiCommand::UpdateMidiNotesWithSourceExtent {
                     clip,
                     notes: vec![hex_project::MidiNoteUpdate {
                         note: g.note,
@@ -366,16 +378,16 @@ impl EditorView {
                         channel: g.channel,
                         velocity: g.velocity,
                     }],
-                }
+                })
             } else {
-                Command::UpdateMidiNote {
+                Command::from(hex_project::MidiCommand::UpdateMidiNote {
                     note: g.note,
                     start: BeatTime::from_raw(g.preview.start),
                     duration: BeatTime::from_raw(g.preview.duration),
                     pitch: g.preview.pitch,
                     channel: g.channel,
                     velocity: g.velocity,
-                }
+                })
             };
             self.submit_midi_drag_preview_with_audition(
                 clip,

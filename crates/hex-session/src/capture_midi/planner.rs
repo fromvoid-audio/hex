@@ -121,7 +121,7 @@ pub fn build_capture_midi(
             let micro = (bpm * 1_000_000.0).round() as u32;
             Tempo::new(micro)
                 .ok()
-                .map(|tempo| Command::SetProjectTempo { tempo })
+                .map(|tempo| Command::from(hex_project::TrackCommand::SetProjectTempo { tempo }))
         });
 
         let arrangement = matches!(target, CaptureTarget::Arrangement { .. });
@@ -226,11 +226,11 @@ pub fn build_capture_midi(
                         && let Ok(loop_end_frame) = tempo_map.beat_to_frame(clip_length)
                         && loop_end_frame > 0
                     {
-                        commands.push(Command::SetLoopRegion {
+                        commands.push(Command::from(hex_project::TrackCommand::SetLoopRegion {
                             start: 0,
                             end: loop_end_frame,
                             enabled: true,
-                        });
+                        }));
                     }
                 }
 

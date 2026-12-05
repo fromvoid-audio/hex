@@ -248,39 +248,41 @@ mod tests {
     fn scoped_sources_preserve_prior_outer_fades_and_round_trip_at_their_own_version() {
         let mut editor = Editor::new(Project::new(48_000).unwrap(), 8).unwrap();
         let Created::Imported { clip, .. } = editor
-            .execute(Command::ImportAudioTrack {
+            .execute(Command::from(hex_project::ClipCommand::ImportAudioTrack {
                 name: "audio".into(),
                 path: "source.wav".into(),
                 sample_rate: 48_000,
                 frames: 96_000,
-            })
+            }))
             .unwrap()
         else {
             panic!("import");
         };
         let beat = BeatTime::ONE.raw();
         for command in [
-            Command::SetAudioClipMusical {
+            Command::from(hex_project::ClipCommand::SetAudioClipMusical {
                 clip,
                 enabled: true,
-            },
-            Command::ResizeAudioClipView {
+            }),
+            Command::from(hex_project::ClipCommand::ResizeAudioClipView {
                 clip,
                 operation: AudioViewResizeOperation::ScopeRange {
                     start: beat,
                     end: 3 * beat,
                     looping: true,
                 },
-            },
+            }),
         ] {
             editor.execute(command).unwrap();
         }
         let length = editor.project().clip(clip).unwrap().duration();
         editor
-            .execute(Command::SetClipFadeEnvelope {
-                clip,
-                fade: ClipFade::new(length, 0, 1_400, 1_200).unwrap(),
-            })
+            .execute(Command::from(
+                hex_project::ClipCommand::SetClipFadeEnvelope {
+                    clip,
+                    fade: ClipFade::new(length, 0, 1_400, 1_200).unwrap(),
+                },
+            ))
             .unwrap();
         let prior = editor.project().clone();
         let historical = crate::encode_stacked_legacy(&prior).unwrap();
@@ -296,13 +298,13 @@ mod tests {
         );
 
         editor
-            .execute(Command::EditAudioEvents {
+            .execute(Command::from(hex_project::ClipCommand::EditAudioEvents {
                 clip,
                 operation: AudioEventEdit::Place {
                     event: 1,
                     start: -(beat as i64),
                 },
-            })
+            }))
             .unwrap();
         let project = editor.project();
         let document = crate::encode_stacked_legacy(project).unwrap();

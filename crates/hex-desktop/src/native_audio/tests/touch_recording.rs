@@ -35,40 +35,49 @@ fn gain_touch_rejoins_a_moving_base() {
 fn check_live_replay(existing_touch: bool, moving_base: bool) {
     let mut editor = Editor::new(Project::new(48_000).unwrap(), 8).unwrap();
     let Created::Imported { track, asset, .. } = editor
-        .execute(Command::ImportPreparedAudioTrack {
-            name: "touch".into(),
-            path: "memory.wav".into(),
-            source_sample_rate: 48_000,
-            source_frames: 4096,
-            playback_frames: 4096,
-            conversion_version: hex_project::IDENTITY_CONVERSION,
-        })
+        .execute(Command::from(
+            hex_project::ClipCommand::ImportPreparedAudioTrack {
+                name: "touch".into(),
+                path: "memory.wav".into(),
+                source_sample_rate: 48_000,
+                source_frames: 4096,
+                playback_frames: 4096,
+                conversion_version: hex_project::IDENTITY_CONVERSION,
+            },
+        ))
         .unwrap()
     else {
         panic!("import")
     };
-    editor.execute(Command::Gain { track, gain: 0.0 }).unwrap();
+    editor
+        .execute(Command::from(hex_project::TrackCommand::Gain {
+            track,
+            gain: 0.0,
+        }))
+        .unwrap();
     if moving_base {
         let start = editor.project().tempo_map().frame_to_beat(0).unwrap();
         let end = editor.project().tempo_map().frame_to_beat(1000).unwrap();
         editor
-            .execute(Command::ReplaceTrackGainEnvelope {
-                track,
-                points: vec![
-                    GainPoint {
-                        beat: start,
-                        gain: 0.1,
-                        incoming_gain: None,
-                        outgoing: GainInterpolation::Linear,
-                    },
-                    GainPoint {
-                        beat: end,
-                        gain: 0.6,
-                        incoming_gain: None,
-                        outgoing: GainInterpolation::Step,
-                    },
-                ],
-            })
+            .execute(Command::from(
+                hex_project::AutomationCommand::ReplaceTrackGainEnvelope {
+                    track,
+                    points: vec![
+                        GainPoint {
+                            beat: start,
+                            gain: 0.1,
+                            incoming_gain: None,
+                            outgoing: GainInterpolation::Linear,
+                        },
+                        GainPoint {
+                            beat: end,
+                            gain: 0.6,
+                            incoming_gain: None,
+                            outgoing: GainInterpolation::Step,
+                        },
+                    ],
+                },
+            ))
             .unwrap();
     }
     if existing_touch {
@@ -88,30 +97,32 @@ fn check_live_replay(existing_touch: bool, moving_base: bool) {
             loop_pass: 0,
         };
         editor
-            .execute(Command::SpliceGainTouch {
-                track,
-                expected_epoch: 0,
-                span: GainTouchSpan {
-                    source_start: start,
-                    start,
-                    end,
-                    context,
-                    steps: vec![
-                        GainTouchStep {
-                            beat: start,
-                            origin_beat: start,
-                            gain: 0.6,
-                            source_sequence: 1,
-                        },
-                        GainTouchStep {
-                            beat: changed,
-                            origin_beat: changed,
-                            gain: 0.3,
-                            source_sequence: 2,
-                        },
-                    ],
+            .execute(Command::from(
+                hex_project::AutomationCommand::SpliceGainTouch {
+                    track,
+                    expected_epoch: 0,
+                    span: GainTouchSpan {
+                        source_start: start,
+                        start,
+                        end,
+                        context,
+                        steps: vec![
+                            GainTouchStep {
+                                beat: start,
+                                origin_beat: start,
+                                gain: 0.6,
+                                source_sequence: 1,
+                            },
+                            GainTouchStep {
+                                beat: changed,
+                                origin_beat: changed,
+                                gain: 0.3,
+                                source_sequence: 2,
+                            },
+                        ],
+                    },
                 },
-            })
+            ))
             .unwrap();
     }
     let media = BTreeMap::from([(asset, Audio::new(48_000, vec![[0.25, -0.5]; 4096]).unwrap())]);
@@ -210,11 +221,13 @@ fn check_live_replay(existing_touch: bool, moving_base: bool) {
             let spans =
                 finish_take(editor.project(), track, 1, context, &events, take_end).unwrap();
             editor
-                .execute(Command::SpliceGainTouchBatch {
-                    track,
-                    expected_epoch: 1,
-                    spans,
-                })
+                .execute(Command::from(
+                    hex_project::AutomationCommand::SpliceGainTouchBatch {
+                        track,
+                        expected_epoch: 1,
+                        spans,
+                    },
+                ))
                 .unwrap();
             let next = Arc::new(
                 PreparedRevision::prepare(
@@ -254,11 +267,13 @@ fn check_live_replay(existing_touch: bool, moving_base: bool) {
         )
         .unwrap();
         editor
-            .execute(Command::SpliceGainTouchBatch {
-                track,
-                expected_epoch,
-                spans,
-            })
+            .execute(Command::from(
+                hex_project::AutomationCommand::SpliceGainTouchBatch {
+                    track,
+                    expected_epoch,
+                    spans,
+                },
+            ))
             .unwrap();
     }
     let revision = Arc::new(

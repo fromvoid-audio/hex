@@ -30,27 +30,27 @@ fn utility_patch(
 fn imported_audio_project() -> (Editor, hex_project::AssetId, hex_project::TrackId) {
     let mut editor = Editor::new(Project::new(48_000).unwrap(), 128).unwrap();
     let asset = match editor
-        .execute(Command::AddAsset {
+        .execute(Command::from(hex_project::ClipCommand::AddAsset {
             path: "memory/device-chain.wav".into(),
             sample_rate: 48_000,
             frames: 1,
-        })
+        }))
         .unwrap()
     {
         Created::Asset(id) => id,
         _ => panic!("asset"),
     };
     let track = match editor
-        .execute(Command::AddTrack {
+        .execute(Command::from(hex_project::TrackCommand::AddTrack {
             name: "audio".into(),
-        })
+        }))
         .unwrap()
     {
         Created::Track(id) => id,
         _ => panic!("track"),
     };
     editor
-        .execute(Command::PlaceClip {
+        .execute(Command::from(hex_project::ClipCommand::PlaceClip {
             track,
             asset,
             start: 0,
@@ -58,7 +58,7 @@ fn imported_audio_project() -> (Editor, hex_project::AssetId, hex_project::Track
             source_offset: 0,
             source_length: 1,
             looping: false,
-        })
+        }))
         .unwrap();
     (editor, asset, track)
 }
@@ -77,11 +77,11 @@ fn add_device(
     state: NativeDeviceState,
 ) -> hex_project::DeviceId {
     match editor
-        .execute(Command::InsertDevice {
+        .execute(Command::from(hex_project::DeviceCommand::InsertDevice {
             track,
             before: None,
             state,
-        })
+        }))
         .unwrap()
     {
         Created::Device(id) => id,
@@ -106,21 +106,25 @@ fn arrangement_utility_instances_process_audio_in_serial_order_and_honor_bypass_
     let swap = add_device(&mut editor, track, swap_state);
     assert_eq!(rendered(editor.project(), asset), [0.5, 0.25]);
     editor
-        .execute(Command::MoveDevice {
+        .execute(Command::from(hex_project::DeviceCommand::MoveDevice {
             device: swap,
             track,
             before: Some(invert),
-        })
+        }))
         .unwrap();
     assert_eq!(rendered(editor.project(), asset), [-0.5, -0.25]);
     editor
-        .execute(Command::SetDeviceBypass {
+        .execute(Command::from(hex_project::DeviceCommand::SetDeviceBypass {
             device: invert,
             bypassed: true,
-        })
+        }))
         .unwrap();
     assert_eq!(rendered(editor.project(), asset), [-0.5, 0.25]);
-    editor.execute(Command::RemoveDevice(swap)).unwrap();
+    editor
+        .execute(Command::from(hex_project::DeviceCommand::RemoveDevice(
+            swap,
+        )))
+        .unwrap();
     assert_eq!(rendered(editor.project(), asset), [0.25, -0.5]);
 }
 
@@ -128,37 +132,39 @@ fn arrangement_utility_instances_process_audio_in_serial_order_and_honor_bypass_
 fn arrangement_midi_receives_the_same_fused_device_transform() {
     let mut editor = Editor::new(Project::new(48_000).unwrap(), 16).unwrap();
     let track = match editor
-        .execute(Command::InsertTrackWithDevice {
-            name: "midi".into(),
-            before_track: None,
-            slot: hex_project::TrackDeviceSlot::Instrument,
-            state: hex_project::default_instrument_state().expect("fixture instrument state"),
-        })
+        .execute(Command::from(
+            hex_project::TrackCommand::InsertTrackWithDevice {
+                name: "midi".into(),
+                before_track: None,
+                slot: hex_project::TrackDeviceSlot::Instrument,
+                state: hex_project::default_instrument_state().expect("fixture instrument state"),
+            },
+        ))
         .unwrap()
     {
         Created::Track(id) => id,
         _ => panic!("track"),
     };
     let clip = match editor
-        .execute(Command::PlaceMidiClip {
+        .execute(Command::from(hex_project::MidiCommand::PlaceMidiClip {
             track,
             start: BeatTime::ZERO,
             length: BeatTime::from_quarters(2).unwrap(),
-        })
+        }))
         .unwrap()
     {
         Created::Clip(id) => id,
         _ => panic!("clip"),
     };
     editor
-        .execute(Command::AddMidiNote {
+        .execute(Command::from(hex_project::MidiCommand::AddMidiNote {
             clip,
             start: BeatTime::ZERO,
             duration: BeatTime::from_quarters(2).unwrap(),
             pitch: 64,
             channel: 0,
             velocity: 100,
-        })
+        }))
         .unwrap();
     let initial = UTILITY_DEFINITION.default_state().unwrap();
     add_device(
@@ -187,27 +193,33 @@ fn unknown_types_and_unsupported_versions_refuse_compile_even_when_bypassed() {
             .unwrap();
     let device = add_device(&mut editor, track, unknown);
     editor
-        .execute(Command::SetDeviceBypass {
+        .execute(Command::from(hex_project::DeviceCommand::SetDeviceBypass {
             device,
             bypassed: true,
-        })
+        }))
         .unwrap();
     let media = BTreeMap::from([(asset, Audio::new(48_000, vec![[0.25, -0.5]]).unwrap())]);
     assert!(compile::project(editor.project(), &media).is_err());
 
-    editor.execute(Command::RemoveDevice(device)).unwrap();
+    editor
+        .execute(Command::from(hex_project::DeviceCommand::RemoveDevice(
+            device,
+        )))
+        .unwrap();
     let future = NativeDeviceState::new(UTILITY_TYPE_ID, 99, vec![1]).unwrap();
     let future_device = add_device(&mut editor, track, future);
     editor
-        .execute(Command::SetDeviceBypass {
+        .execute(Command::from(hex_project::DeviceCommand::SetDeviceBypass {
             device: future_device,
             bypassed: true,
-        })
+        }))
         .unwrap();
     assert!(compile::project(editor.project(), &media).is_err());
 
     editor
-        .execute(Command::RemoveDevice(future_device))
+        .execute(Command::from(hex_project::DeviceCommand::RemoveDevice(
+            future_device,
+        )))
         .unwrap();
     let malformed = NativeDeviceState::new(UTILITY_TYPE_ID, 1, vec![0; 18]).unwrap();
     add_device(&mut editor, track, malformed);
@@ -230,9 +242,9 @@ fn serial_maximum_gain_refuses_matrix_overflow_and_valid_boundary_compiles() {
     assert!(compile::project(editor.project(), &media).is_err());
     let mut one = Editor::new(Project::new(48_000).unwrap(), 16).unwrap();
     let track = match one
-        .execute(Command::AddTrack {
+        .execute(Command::from(hex_project::TrackCommand::AddTrack {
             name: "gain".into(),
-        })
+        }))
         .unwrap()
     {
         Created::Track(id) => id,
@@ -409,22 +421,22 @@ fn registered_stateful_device_processes_the_summed_track_once() {
     let (mut editor, asset, track) = imported_audio_project();
     add_device(&mut editor, track, TestDevice.default_state().unwrap());
     let Created::Track(source) = editor
-        .execute(Command::AddTrack {
+        .execute(Command::from(hex_project::TrackCommand::AddTrack {
             name: "dry source".into(),
-        })
+        }))
         .unwrap()
     else {
         panic!("source track")
     };
     editor
-        .execute(Command::SetAudioFeed {
+        .execute(Command::from(hex_project::RoutingCommand::SetAudioFeed {
             source: hex_project::RoutingOwner::Track(source),
             destination: track,
             gain: 1.0,
-        })
+        }))
         .unwrap();
     editor
-        .execute(Command::PlaceClip {
+        .execute(Command::from(hex_project::ClipCommand::PlaceClip {
             track: source,
             asset,
             start: 0,
@@ -432,7 +444,7 @@ fn registered_stateful_device_processes_the_summed_track_once() {
             source_offset: 0,
             source_length: 1,
             looping: false,
-        })
+        }))
         .unwrap();
     let media = BTreeMap::from([(asset, Audio::new(48_000, vec![[0.25, -0.5]]).unwrap())]);
     let definitions: [&dyn NativeDeviceDefinition; 2] = [&UTILITY_DEFINITION, &TestDevice];
@@ -539,27 +551,27 @@ fn independent_nonlinear_runtimes_keep_order_history_and_partition_exactness() {
 fn utility_stateful_arrangement_renderer_and_session_playback_match() {
     let mut editor = Editor::new(Project::new(48_000).unwrap(), 8).unwrap();
     let asset = match editor
-        .execute(Command::AddAsset {
+        .execute(Command::from(hex_project::ClipCommand::AddAsset {
             path: "memory/stateful.wav".into(),
             sample_rate: 48_000,
             frames: 512,
-        })
+        }))
         .unwrap()
     {
         Created::Asset(id) => id,
         _ => panic!("asset"),
     };
     let track = match editor
-        .execute(Command::AddTrack {
+        .execute(Command::from(hex_project::TrackCommand::AddTrack {
             name: "filters".into(),
-        })
+        }))
         .unwrap()
     {
         Created::Track(id) => id,
         _ => panic!("track"),
     };
     editor
-        .execute(Command::PlaceClip {
+        .execute(Command::from(hex_project::ClipCommand::PlaceClip {
             track,
             asset,
             start: 0,
@@ -567,7 +579,7 @@ fn utility_stateful_arrangement_renderer_and_session_playback_match() {
             source_offset: 0,
             source_length: 512,
             looping: false,
-        })
+        }))
         .unwrap();
     let initial = UTILITY_DEFINITION.default_state().unwrap();
     let state = utility_patch(
@@ -618,9 +630,9 @@ fn active_stateful_budget_is_global_across_track_chains() {
         let mut editor = Editor::new(Project::new(48_000).unwrap(), 16).unwrap();
         for index in 0..track_count {
             let track = match editor
-                .execute(Command::AddTrack {
+                .execute(Command::from(hex_project::TrackCommand::AddTrack {
                     name: format!("track {index}"),
-                })
+                }))
                 .unwrap()
             {
                 Created::Track(track) => track,
@@ -654,10 +666,12 @@ fn typed_utility_filter_edit_round_trips_and_undoes_as_one_project_command() {
         ParameterValue::Bool(true),
     );
     editor
-        .execute(Command::ReplaceDeviceState {
-            device,
-            state: changed_state.clone(),
-        })
+        .execute(Command::from(
+            hex_project::DeviceCommand::ReplaceDeviceState {
+                device,
+                state: changed_state.clone(),
+            },
+        ))
         .unwrap();
     assert_eq!(changed_state.state_version(), 2);
     assert_eq!(
@@ -696,10 +710,12 @@ fn auto_pan_state_round_trips_through_project_snapshot_and_undoes_as_one_edit() 
         )
         .unwrap();
     editor
-        .execute(Command::ReplaceDeviceState {
-            device,
-            state: changed.clone(),
-        })
+        .execute(Command::from(
+            hex_project::DeviceCommand::ReplaceDeviceState {
+                device,
+                state: changed.clone(),
+            },
+        ))
         .unwrap();
     assert_eq!(rendered(editor.project(), asset), [0.25, -0.5]);
     assert!(editor.undo());
@@ -717,27 +733,29 @@ fn return_effect_compilation_requires_known_algorithmic_latency() {
     let state = NativeDeviceState::new(TEST_TYPE, 1, vec![3]).unwrap();
     let (mut editor, asset, track) = imported_audio_project();
     let return_track = match editor
-        .execute(Command::AddReturnTrack {
+        .execute(Command::from(hex_project::TrackCommand::AddReturnTrack {
             name: "return".into(),
-        })
+        }))
         .unwrap()
     {
         Created::ReturnTrack(id) => id,
         other => panic!("unexpected result: {other:?}"),
     };
     editor
-        .execute(Command::InsertReturnDevice {
-            return_track,
-            before: None,
-            state,
-        })
+        .execute(Command::from(
+            hex_project::DeviceCommand::InsertReturnDevice {
+                return_track,
+                before: None,
+                state,
+            },
+        ))
         .unwrap();
     editor
-        .execute(Command::SetReturnSend {
+        .execute(Command::from(hex_project::TrackCommand::SetReturnSend {
             track,
             return_track,
             gain: 0.5,
-        })
+        }))
         .unwrap();
     let media = BTreeMap::from([(asset, Audio::new(48_000, vec![[0.5, -0.25]]).unwrap())]);
     let error = compile::project_with_registry(editor.project(), &media, &registry).unwrap_err();
@@ -831,10 +849,10 @@ fn host_trim_is_post_device_and_meters_preserve_serial_signal_boundaries() {
         hex_engine::DevicePeaks::default()
     );
     editor
-        .execute(Command::SetDeviceBypass {
+        .execute(Command::from(hex_project::DeviceCommand::SetDeviceBypass {
             device: first,
             bypassed: true,
-        })
+        }))
         .unwrap();
     assert_eq!(rendered(editor.project(), asset), [0.125, -0.25]);
 }
@@ -850,19 +868,23 @@ fn main_effects_process_once_after_sum_in_order_and_session_matches() {
     );
     let swap_state = utility_patch(&initial, parameter::CHANNEL, ParameterValue::Choice(3));
     let Created::Device(invert) = editor
-        .execute(Command::InsertMainDevice {
-            before: None,
-            state: invert_state,
-        })
+        .execute(Command::from(
+            hex_project::DeviceCommand::InsertMainDevice {
+                before: None,
+                state: invert_state,
+            },
+        ))
         .unwrap()
     else {
         panic!("device")
     };
     let Created::Device(swap) = editor
-        .execute(Command::InsertMainDevice {
-            before: None,
-            state: swap_state,
-        })
+        .execute(Command::from(
+            hex_project::DeviceCommand::InsertMainDevice {
+                before: None,
+                state: swap_state,
+            },
+        ))
         .unwrap()
     else {
         panic!("device")
@@ -890,19 +912,23 @@ fn main_effects_process_once_after_sum_in_order_and_session_matches() {
     playback.render(&mut actual).unwrap();
     assert_eq!(actual, [[0.25, 0.125]]);
     editor
-        .execute(Command::MoveMainDevice {
+        .execute(Command::from(hex_project::DeviceCommand::MoveMainDevice {
             device: swap,
             before: Some(invert),
-        })
+        }))
         .unwrap();
     assert_eq!(rendered(editor.project(), asset), [-0.5, -0.25]);
     editor
-        .execute(Command::SetDeviceBypass {
+        .execute(Command::from(hex_project::DeviceCommand::SetDeviceBypass {
             device: invert,
             bypassed: true,
-        })
+        }))
         .unwrap();
     assert_eq!(rendered(editor.project(), asset), [-0.5, 0.25]);
-    editor.execute(Command::RemoveDevice(swap)).unwrap();
+    editor
+        .execute(Command::from(hex_project::DeviceCommand::RemoveDevice(
+            swap,
+        )))
+        .unwrap();
     assert_eq!(rendered(editor.project(), asset), [0.25, -0.5]);
 }

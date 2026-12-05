@@ -52,7 +52,11 @@ fn parameter_identity_quantization_and_empty_presentation_preserve_canonical_sta
     assert_eq!(lanes.extra_height(Owner::Track(track)), 0.0);
     assert!(project.device(device).unwrap().automation().is_empty());
     let mut model = Editor::new(project, 16).unwrap();
-    model.execute(Command::RemoveDevice(device)).unwrap();
+    model
+        .execute(Command::from(hex_project::DeviceCommand::RemoveDevice(
+            device,
+        )))
+        .unwrap();
     assert!(entry.target.current(model.project(), 4).is_none());
 }
 
@@ -85,13 +89,15 @@ fn host_metadata_has_no_provider_id_and_keeps_identity_across_native_provider_ch
     );
     let mut editor = Editor::new(project, 16).unwrap();
     editor
-        .execute(Command::ReplaceDeviceState {
-            device,
-            state: hex_engine::default_native_device_state(DeviceTypeId::from_static(
-                "hex.overdrive",
-            ))
-            .unwrap(),
-        })
+        .execute(Command::from(
+            hex_project::DeviceCommand::ReplaceDeviceState {
+                device,
+                state: hex_engine::default_native_device_state(DeviceTypeId::from_static(
+                    "hex.overdrive",
+                ))
+                .unwrap(),
+            },
+        ))
         .unwrap();
     let refreshed = host.refreshed(editor.project(), 4).unwrap();
     assert_eq!(refreshed.target, host.target);
@@ -102,16 +108,18 @@ fn host_metadata_has_no_provider_id_and_keeps_identity_across_native_provider_ch
 fn receiving_fm4_exposes_granted_assignments_and_retires_unrouted_targets() {
     let mut editor = Editor::new(Project::new(48000).unwrap(), 16).unwrap();
     let Created::Track(track) = editor
-        .execute(Command::InsertTrackWithDevice {
-            name: "carrier assignment".into(),
-            before_track: None,
-            slot: hex_project::TrackDeviceSlot::Instrument,
-            state: hex_engine::default_native_device_state_for_class(
-                NativeDeviceClass::Instrument,
-                DeviceTypeId::from_static("hex.instrument.fm4"),
-            )
-            .unwrap(),
-        })
+        .execute(Command::from(
+            hex_project::TrackCommand::InsertTrackWithDevice {
+                name: "carrier assignment".into(),
+                before_track: None,
+                slot: hex_project::TrackDeviceSlot::Instrument,
+                state: hex_engine::default_native_device_state_for_class(
+                    NativeDeviceClass::Instrument,
+                    DeviceTypeId::from_static("hex.instrument.fm4"),
+                )
+                .unwrap(),
+            },
+        ))
         .unwrap()
     else {
         panic!("track")
@@ -153,10 +161,12 @@ fn receiving_fm4_exposes_granted_assignments_and_retires_unrouted_targets() {
     }
     assert_eq!(editor.project(), &before, "discovery never authors a curve");
     editor
-        .execute(Command::SetNativeSourceReceiver {
-            source,
-            track: None,
-        })
+        .execute(Command::from(
+            hex_project::DeviceCommand::SetNativeSourceReceiver {
+                source,
+                track: None,
+            },
+        ))
         .unwrap();
     for target in targets {
         assert!(target.current(editor.project(), 4).is_none());
@@ -219,13 +229,15 @@ fn automation_display_scales_match_control_scales_for_db_bipolar_and_log_paramet
     // Saturator::OUTPUT (-36..+6 dB, asymmetric bipolar): 0 dB sits at exact 50%.
     let mut editor = Editor::new(base_project.clone(), 16).unwrap();
     editor
-        .execute(Command::ReplaceDeviceState {
-            device,
-            state: hex_engine::default_native_device_state(DeviceTypeId::from_static(
-                "hex.saturator",
-            ))
-            .unwrap(),
-        })
+        .execute(Command::from(
+            hex_project::DeviceCommand::ReplaceDeviceState {
+                device,
+                state: hex_engine::default_native_device_state(DeviceTypeId::from_static(
+                    "hex.saturator",
+                ))
+                .unwrap(),
+            },
+        ))
         .unwrap();
     let sat_output = Entry::read(
         editor.project(),
@@ -242,11 +254,15 @@ fn automation_display_scales_match_control_scales_for_db_bipolar_and_log_paramet
     // EQ & EQ8 OUTPUT_GAIN (0..=16.0 linear amplitude): 0 dB sits near 57%.
     for type_id in ["hex.eq", "hex.eq8"] {
         editor
-            .execute(Command::ReplaceDeviceState {
-                device,
-                state: hex_engine::default_native_device_state(DeviceTypeId::from_static(type_id))
+            .execute(Command::from(
+                hex_project::DeviceCommand::ReplaceDeviceState {
+                    device,
+                    state: hex_engine::default_native_device_state(DeviceTypeId::from_static(
+                        type_id,
+                    ))
                     .unwrap(),
-            })
+                },
+            ))
             .unwrap();
         let eq_out = Entry::read(
             editor.project(),
@@ -266,13 +282,15 @@ fn automation_display_scales_match_control_scales_for_db_bipolar_and_log_paramet
 
     // Logarithmic parameter (Auto-Pan Rate) aligns with PositiveLogarithmic.
     editor
-        .execute(Command::ReplaceDeviceState {
-            device,
-            state: hex_engine::default_native_device_state(DeviceTypeId::from_static(
-                "hex.auto-pan",
-            ))
-            .unwrap(),
-        })
+        .execute(Command::from(
+            hex_project::DeviceCommand::ReplaceDeviceState {
+                device,
+                state: hex_engine::default_native_device_state(DeviceTypeId::from_static(
+                    "hex.auto-pan",
+                ))
+                .unwrap(),
+            },
+        ))
         .unwrap();
     let rate = Entry::read(
         editor.project(),

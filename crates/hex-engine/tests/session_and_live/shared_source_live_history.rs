@@ -26,19 +26,21 @@ const PCM: [Frame; 4] = [[0.125, -0.25], [0.5, 0.0], [-0.125, 0.25], [0.25, 0.12
 fn fixture() -> Fixture {
     let mut editor = Editor::new(hex_project::Project::new(8000).unwrap(), 64).unwrap();
     let Created::Asset(asset) = editor
-        .execute(Command::ImportDeviceAsset {
-            path: "held.wav".into(),
-            sample_rate: 8000,
-            frames: 4,
-        })
+        .execute(Command::from(
+            hex_project::DeviceCommand::ImportDeviceAsset {
+                path: "held.wav".into(),
+                sample_rate: 8000,
+                frames: 4,
+            },
+        ))
         .unwrap()
     else {
         panic!("asset")
     };
     let Created::Track(receiver) = editor
-        .execute(Command::AddMidiTrack {
+        .execute(Command::from(hex_project::MidiCommand::AddMidiTrack {
             name: "receiver".into(),
-        })
+        }))
         .unwrap()
     else {
         panic!("receiver")
@@ -63,10 +65,12 @@ fn fixture() -> Fixture {
         }])
         .unwrap();
     editor
-        .execute(Command::InsertInstrument {
-            track: receiver,
-            state,
-        })
+        .execute(Command::from(
+            hex_project::DeviceCommand::InsertInstrument {
+                track: receiver,
+                state,
+            },
+        ))
         .unwrap();
     let source = editor
         .project()
@@ -75,52 +79,52 @@ fn fixture() -> Fixture {
         .source_id()
         .unwrap();
     let Created::Track(contributor) = editor
-        .execute(Command::AddMidiTrack {
+        .execute(Command::from(hex_project::MidiCommand::AddMidiTrack {
             name: "contributor".into(),
-        })
+        }))
         .unwrap()
     else {
         panic!("contributor")
     };
     editor
-        .execute(Command::BindTrackSource {
+        .execute(Command::from(hex_project::DeviceCommand::BindTrackSource {
             track: contributor,
             source: Some(source),
-        })
+        }))
         .unwrap();
     for track in [receiver, contributor] {
         let Created::Clip(clip) = editor
-            .execute(Command::PlaceMidiClip {
+            .execute(Command::from(hex_project::MidiCommand::PlaceMidiClip {
                 track,
                 start: BeatTime::ZERO,
                 length: BeatTime::ONE,
-            })
+            }))
             .unwrap()
         else {
             panic!("clip")
         };
         editor
-            .execute(Command::AddMidiNote {
+            .execute(Command::from(hex_project::MidiCommand::AddMidiNote {
                 clip,
                 start: BeatTime::ZERO,
                 duration: BeatTime::ONE,
                 pitch: 60,
                 channel: 0,
                 velocity: 127,
-            })
+            }))
             .unwrap();
     }
     editor
-        .execute(Command::Gain {
+        .execute(Command::from(hex_project::TrackCommand::Gain {
             track: receiver,
             gain: 0.25,
-        })
+        }))
         .unwrap();
     editor
-        .execute(Command::Gain {
+        .execute(Command::from(hex_project::TrackCommand::Gain {
             track: contributor,
             gain: 0.75,
-        })
+        }))
         .unwrap();
     let mut store = ResidentDeviceAssets::default();
     store
@@ -222,10 +226,12 @@ fn shared_provider_refusal_then_live_undo_redo_preserves_donor_pcm() {
             .default_state()
             .unwrap();
         f.editor
-            .execute(Command::ReplaceDeviceState {
-                device,
-                state: replacement,
-            })
+            .execute(Command::from(
+                hex_project::DeviceCommand::ReplaceDeviceState {
+                    device,
+                    state: replacement,
+                },
+            ))
             .unwrap();
         let mut refused = playback(&f);
         assert_eq!(

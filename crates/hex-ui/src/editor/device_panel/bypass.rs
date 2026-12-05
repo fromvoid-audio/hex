@@ -6,7 +6,7 @@ use super::super::{
     EditorView,
     pending_edit::{Disposition, Receipt},
 };
-use hex_project::{Command, DeviceId};
+use hex_project::{Command, DeviceCommand, DeviceId};
 use hex_session::service::{Event, Request};
 
 #[derive(Default)]
@@ -25,7 +25,10 @@ impl State {
     }
 
     pub(in crate::editor) fn retire_unsubmitted(&mut self, request: &Request) -> bool {
-        let Request::Edit(Command::ToggleDeviceBypass { device }) = request else {
+        let Request::Edit(Command::Device(cmd)) = request else {
+            return false;
+        };
+        let DeviceCommand::ToggleDeviceBypass { device } = cmd.as_ref() else {
             return false;
         };
         if let Some(index) = self
@@ -60,7 +63,16 @@ impl EditorView {
                 .pending_requests
                 .iter()
                 .chain(self.device_panel.gesture_barriers.iter())
-                .all(|r| matches!(r, Request::Edit(Command::ToggleDeviceBypass { .. })))
+                .all(|r| {
+                    matches!(
+                        r,
+                        Request::Edit(command)
+                            if matches!(
+                                command.as_device(),
+                                Some(DeviceCommand::ToggleDeviceBypass { .. })
+                            )
+                    )
+                })
     }
 
     pub(in crate::editor) fn retire_abandoned_bypass(&mut self) -> bool {
@@ -85,7 +97,10 @@ impl EditorView {
                     .map(|edit| edit.request.as_ref()),
             )
             .filter_map(|r| match r {
-                Request::Edit(Command::ToggleDeviceBypass { device }) => Some(*device),
+                Request::Edit(command) => match command.as_device() {
+                    Some(DeviceCommand::ToggleDeviceBypass { device }) => Some(*device),
+                    _ => None,
+                },
                 _ => None,
             })
             .collect::<Vec<_>>();
@@ -109,7 +124,9 @@ impl EditorView {
             device,
             receipt: Receipt::new(self.project_generation),
         });
-        if !self.enqueue_device_barrier(Request::Edit(Command::ToggleDeviceBypass { device })) {
+        if !self.enqueue_device_barrier(Request::Edit(Command::from(
+            hex_project::DeviceCommand::ToggleDeviceBypass { device },
+        ))) {
             // Admission may already have retired the matching queued receipt.
             if let Some(index) = self
                 .device_panel
@@ -124,7 +141,10 @@ impl EditorView {
     }
 
     pub(in crate::editor) fn pending_bypass_matches(&self, request: &Request) -> bool {
-        let Request::Edit(Command::ToggleDeviceBypass { device }) = request else {
+        let Request::Edit(Command::Device(cmd)) = request else {
+            return false;
+        };
+        let DeviceCommand::ToggleDeviceBypass { device } = cmd.as_ref() else {
             return false;
         };
         self.device_panel
@@ -135,7 +155,10 @@ impl EditorView {
     }
 
     pub(in crate::editor) fn bypass_submitted(&mut self, request: &Request) {
-        let Request::Edit(Command::ToggleDeviceBypass { device }) = request else {
+        let Request::Edit(Command::Device(cmd)) = request else {
+            return;
+        };
+        let DeviceCommand::ToggleDeviceBypass { device } = cmd.as_ref() else {
             return;
         };
         if let Some(pending) = self

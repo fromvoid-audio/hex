@@ -148,16 +148,22 @@ fn fixture(
         let source = editor.project().tracks()[0].id();
         let destination = editor.project().tracks()[1].id();
         for track in [source, destination] {
-            editor.execute(hex_project::Command::InsertInstrument {
-                track,
-                state: hex_project::default_instrument_state()?,
-            })?;
+            editor.execute(hex_project::Command::from(
+                hex_project::DeviceCommand::InsertInstrument {
+                    track,
+                    state: hex_project::default_instrument_state()?,
+                },
+            ))?;
         }
-        editor.execute(hex_project::Command::RemoveInstrument { track: source })?;
-        editor.execute(hex_project::Command::SetMidiSource {
-            destination,
-            source: Some(source),
-        })?;
+        editor.execute(hex_project::Command::from(
+            hex_project::DeviceCommand::RemoveInstrument { track: source },
+        ))?;
+        editor.execute(hex_project::Command::from(
+            hex_project::RoutingCommand::SetMidiSource {
+                destination,
+                source: Some(source),
+            },
+        ))?;
     }
     let project = editor.project();
     let asset = project.assets().next().ok_or("missing fixture asset")?.id();

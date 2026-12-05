@@ -54,32 +54,38 @@ fn command_d_duplicates_bounded_audio_midi_gaps_and_advances_scope_atomically(
         let audio = audio_event.state.project.tracks()[0].id();
         let original_audio = audio_event.state.project.tracks()[0].clips()[0].clone();
         service
-            .submit(Request::Edit(Command::AddMidiTrack {
-                name: "midi".into(),
-            }))
+            .submit(Request::Edit(Command::from(
+                hex_project::MidiCommand::AddMidiTrack {
+                    name: "midi".into(),
+                },
+            )))
             .unwrap();
         let added = next(&service);
         let midi = added.state.project.tracks()[1].id();
         service
-            .submit(Request::Edit(Command::PlaceMidiClip {
-                track: midi,
-                start: BeatTime::ZERO,
-                length: BeatTime::from_raw(4 << 32),
-            }))
+            .submit(Request::Edit(Command::from(
+                hex_project::MidiCommand::PlaceMidiClip {
+                    track: midi,
+                    start: BeatTime::ZERO,
+                    length: BeatTime::from_raw(4 << 32),
+                },
+            )))
             .unwrap();
         let placed = next(&service);
         let Created::Clip(clip) = placed.created.unwrap() else {
             panic!("midi clip")
         };
         service
-            .submit(Request::Edit(Command::AddMidiNote {
-                clip,
-                start: BeatTime::ZERO,
-                duration: BeatTime::from_raw(2 << 32),
-                pitch: 60,
-                channel: 0,
-                velocity: 100,
-            }))
+            .submit(Request::Edit(Command::from(
+                hex_project::MidiCommand::AddMidiNote {
+                    clip,
+                    start: BeatTime::ZERO,
+                    duration: BeatTime::from_raw(2 << 32),
+                    pitch: 60,
+                    channel: 0,
+                    velocity: 100,
+                },
+            )))
             .unwrap();
         let event = next(&service);
         let before = event.state.project.snapshot();

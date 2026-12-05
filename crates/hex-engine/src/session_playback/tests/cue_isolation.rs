@@ -5,35 +5,37 @@ fn cue_only_replaces_target_pending_and_leaves_independent_arrangement_sentinel_
     let mut editor = Editor::new(session_only_project(&project(1.0, 0, 12 << 32)), 32).unwrap();
     let target = editor.project().tracks()[0].id();
     let Created::Track(sentinel) = editor
-        .execute(Command::InsertTrackWithDevice {
-            name: "sentinel".into(),
-            before_track: None,
-            slot: hex_project::TrackDeviceSlot::Instrument,
-            state: hex_project::default_instrument_state().unwrap(),
-        })
+        .execute(Command::from(
+            hex_project::TrackCommand::InsertTrackWithDevice {
+                name: "sentinel".into(),
+                before_track: None,
+                slot: hex_project::TrackDeviceSlot::Instrument,
+                state: hex_project::default_instrument_state().unwrap(),
+            },
+        ))
         .unwrap()
     else {
         panic!("track")
     };
     let Created::Clip(sentinel_clip) = editor
-        .execute(Command::PlaceMidiClip {
+        .execute(Command::from(hex_project::MidiCommand::PlaceMidiClip {
             track: sentinel,
             start: BeatTime::ZERO,
             length: BeatTime::from_quarters(16).unwrap(),
-        })
+        }))
         .unwrap()
     else {
         panic!("clip")
     };
     editor
-        .execute(Command::AddMidiNote {
+        .execute(Command::from(hex_project::MidiCommand::AddMidiNote {
             clip: sentinel_clip,
             start: BeatTime::ZERO,
             duration: BeatTime::from_quarters(16).unwrap(),
             pitch: 69,
             channel: 0,
             velocity: 37,
-        })
+        }))
         .unwrap();
     let revision = revision(editor.project(), Arc::new(hex_devices::SineTable::new()));
     let mut playback = SessionPlayback::new(revision).unwrap();

@@ -75,11 +75,11 @@ impl Drop for Fixture {
 fn reservation_counts_distinct_conversion_laws_at_the_same_rates() {
     let mut editor = Editor::new(Project::new(44_100).unwrap(), 2).unwrap();
     let Created::Asset(asset) = editor
-        .execute(Command::AddAsset {
+        .execute(Command::from(hex_project::ClipCommand::AddAsset {
             path: "conversion.wav".into(),
             sample_rate: 44_100,
             frames: 4096,
-        })
+        }))
         .unwrap()
     else {
         panic!("asset fixture")
@@ -151,11 +151,11 @@ fn reservation_counts_distinct_conversion_laws_at_the_same_rates() {
 fn catalog_refuses_unadmitted_derived_sources_before_opening_a_raw_file() {
     let mut editor = Editor::new(Project::new(48_000).unwrap(), 2).unwrap();
     let Created::Asset(asset) = editor
-        .execute(Command::AddAsset {
+        .execute(Command::from(hex_project::ClipCommand::AddAsset {
             path: "missing.wav".into(),
             sample_rate: 48_000,
             frames: 4096,
-        })
+        }))
         .unwrap()
     else {
         panic!("asset")
@@ -238,11 +238,11 @@ fn repitch_pages_match_resident_with_converted_source_and_distinct_extent() {
         let reader = VerifiedWavReader::open(&fixture.0, limits).unwrap();
         let mut editor = Editor::new(Project::new(48_000).unwrap(), 2).unwrap();
         let Created::Asset(asset) = editor
-            .execute(Command::AddAsset {
+            .execute(Command::from(hex_project::ClipCommand::AddAsset {
                 path: fixture.0.clone(),
                 sample_rate: 48_000,
                 frames: 4096,
-            })
+            }))
             .unwrap()
         else {
             panic!("asset fixture")
@@ -408,11 +408,11 @@ fn pitched_worker_data_is_covered_by_its_preconstruction_bound() {
     let reader = VerifiedWavReader::open(&fixture.0, limits).unwrap();
     let mut editor = Editor::new(Project::new(48_000).unwrap(), 2).unwrap();
     let Created::Asset(asset) = editor
-        .execute(Command::AddAsset {
+        .execute(Command::from(hex_project::ClipCommand::AddAsset {
             path: fixture.0.clone(),
             sample_rate: 48_000,
             frames: 4096,
-        })
+        }))
         .unwrap()
     else {
         panic!("asset fixture")
@@ -468,11 +468,11 @@ fn cancelled_page_read_returns_a_typed_failure_without_marking_the_page_ready() 
     let mut reader = VerifiedWavReader::open(&fixture.0, limits).expect("verified source");
     let mut editor = Editor::new(Project::new(48_000).expect("project"), 2).expect("editor");
     let asset = match editor
-        .execute(Command::AddAsset {
+        .execute(Command::from(hex_project::ClipCommand::AddAsset {
             path: "cancel-source.wav".into(),
             sample_rate: 48_000,
             frames: 4096,
-        })
+        }))
         .expect("asset")
     {
         Created::Asset(asset) => asset,
@@ -530,11 +530,11 @@ fn full_ready_queue_retains_page_ownership_until_drain() {
     let source = StreamSourceKey::new(94, {
         let mut editor = Editor::new(Project::new(48_000).expect("project"), 2).expect("editor");
         match editor
-            .execute(Command::AddAsset {
+            .execute(Command::from(hex_project::ClipCommand::AddAsset {
                 path: "ready-queue-test.wav".into(),
                 sample_rate: 48_000,
                 frames: 4096,
-            })
+            }))
             .expect("asset")
         {
             Created::Asset(asset) => asset,
@@ -613,11 +613,11 @@ fn full_failure_queue_retains_copy_events_until_drain() {
     let key = StreamSourceKey::new(95, {
         let mut editor = Editor::new(Project::new(48_000).expect("project"), 2).expect("editor");
         match editor
-            .execute(Command::AddAsset {
+            .execute(Command::from(hex_project::ClipCommand::AddAsset {
                 path: "failure-queue-test.wav".into(),
                 sample_rate: 48_000,
                 frames: 4096,
-            })
+            }))
             .expect("asset")
         {
             Created::Asset(asset) => asset,
@@ -679,11 +679,11 @@ fn catalog_rebuild_reuses_a_captured_manifest_and_refuses_a_changed_file() {
     assert_eq!(verified.raw_page_reads(), 3);
     let mut editor = Editor::new(Project::new(48_000).expect("project"), 2).expect("editor");
     let Created::Asset(asset) = editor
-        .execute(Command::AddAsset {
+        .execute(Command::from(hex_project::ClipCommand::AddAsset {
             path: "rebuild-source.wav".into(),
             sample_rate: 48_000,
             frames: u64::from(FRAMES),
-        })
+        }))
         .expect("asset")
     else {
         panic!("asset fixture");
@@ -852,11 +852,11 @@ fn reader_pool_shares_derived_sources_and_caps_open_fds_below_macos_rlimit() {
         let fixture = Fixture::pcm16_frames(64);
         let verified = VerifiedWavReader::open(&fixture.0, limits).unwrap();
         let Created::Asset(asset) = editor
-            .execute(Command::AddAsset {
+            .execute(Command::from(hex_project::ClipCommand::AddAsset {
                 path: format!("pool-{index}.wav").into(),
                 sample_rate: 48_000,
                 frames: 64,
-            })
+            }))
             .unwrap()
         else {
             panic!("asset")
@@ -970,11 +970,11 @@ fn held_failures_backpressure_blocks_granular_polling_and_preserves_capacity() {
     let reader = VerifiedWavReader::open(&fixture.0, limits).unwrap();
     let mut editor = Editor::new(Project::new(48_000).unwrap(), 2).unwrap();
     let Created::Asset(asset) = editor
-        .execute(Command::AddAsset {
+        .execute(Command::from(hex_project::ClipCommand::AddAsset {
             path: "granular-bp.wav".into(),
             sample_rate: 48_000,
             frames: 8192,
-        })
+        }))
         .unwrap()
     else {
         panic!("asset")
@@ -1130,11 +1130,11 @@ fn granular_routing_supersedes_active_replay_on_seek_jump_but_keeps_lookahead() 
     let reader = VerifiedWavReader::open(&fixture.0, limits).unwrap();
     let mut editor = Editor::new(Project::new(48_000).unwrap(), 2).unwrap();
     let Created::Asset(asset) = editor
-        .execute(Command::AddAsset {
+        .execute(Command::from(hex_project::ClipCommand::AddAsset {
             path: "granular-seek.wav".into(),
             sample_rate: 48_000,
             frames: 32_767,
-        })
+        }))
         .unwrap()
     else {
         panic!("asset")

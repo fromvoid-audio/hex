@@ -58,10 +58,12 @@ fn check_verified_group_entry(scenario: EntryScenario) {
     )));
     h.applied(h.context.unwrap());
     let leaf = imported.state.project.tracks()[1].id();
-    let grouped = h.run(Request::Edit(Command::GroupTracks {
-        tracks: TrackSelectionIds::new(&[child]).unwrap(),
-        name: "group".into(),
-    }));
+    let grouped = h.run(Request::Edit(Command::from(
+        hex_project::TrackCommand::GroupTracks {
+            tracks: TrackSelectionIds::new(&[child]).unwrap(),
+            name: "group".into(),
+        },
+    )));
     let Some(Created::Track(group)) = grouped.created else {
         panic!("group");
     };
@@ -71,19 +73,23 @@ fn check_verified_group_entry(scenario: EntryScenario) {
     );
     let (original, expected_rows, child_parent) = if first_child {
         h.applied(h.context.unwrap());
-        h.run(Request::Edit(Command::ReparentTracks {
-            tracks: TrackSelectionIds::new(&[child]).unwrap(),
-            destination: TrackDestination {
-                parent_group: None,
-                before: Some(group),
+        h.run(Request::Edit(Command::from(
+            hex_project::TrackCommand::ReparentTracks {
+                tracks: TrackSelectionIds::new(&[child]).unwrap(),
+                destination: TrackDestination {
+                    parent_group: None,
+                    before: Some(group),
+                },
             },
-        }));
+        )));
         h.applied(h.context.unwrap());
         // The empty Group's gain makes the successor distinguishable in PCM.
-        let original = h.run(Request::Edit(Command::Gain {
-            track: group,
-            gain: 0.5,
-        }));
+        let original = h.run(Request::Edit(Command::from(
+            hex_project::TrackCommand::Gain {
+                track: group,
+                gain: 0.5,
+            },
+        )));
         (original, [child, group, leaf], None)
     } else {
         (grouped, [group, child, leaf], Some(group))

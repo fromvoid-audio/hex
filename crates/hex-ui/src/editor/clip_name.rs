@@ -125,10 +125,12 @@ impl EditorView {
             if name.trim().is_empty() {
                 self.error = Some("clip name must not be empty".into());
             } else {
-                self.enqueue(Request::Edit(Command::RenameClip {
-                    clip: edit.clip,
-                    name,
-                }));
+                self.enqueue(Request::Edit(Command::from(
+                    hex_project::ClipCommand::RenameClip {
+                        clip: edit.clip,
+                        name,
+                    },
+                )));
             }
         }
         cx.notify();
@@ -619,47 +621,51 @@ mod tests {
         // Both source types use their existing Session label slot.
         let mut canonical = hex_project::Editor::new(project, 8).unwrap();
         let hex_project::Created::Scene(midi_scene) = canonical
-            .execute(Command::AddScene {
+            .execute(Command::from(hex_project::ClipCommand::AddScene {
                 name: "midi".into(),
-            })
+            }))
             .unwrap()
         else {
             panic!("scene")
         };
         canonical
-            .execute(Command::CopyArrangementMidiToSession {
-                source: clip,
-                scene: midi_scene,
-            })
+            .execute(Command::from(
+                hex_project::ClipCommand::CopyArrangementMidiToSession {
+                    source: clip,
+                    scene: midi_scene,
+                },
+            ))
             .unwrap();
         let hex_project::Created::Imported {
             clip: audio,
             track: audio_track,
             ..
         } = canonical
-            .execute(Command::ImportAudioTrack {
+            .execute(Command::from(hex_project::ClipCommand::ImportAudioTrack {
                 name: "audio".into(),
                 path: "missing.wav".into(),
                 sample_rate: 48_000,
                 frames: 48_000,
-            })
+            }))
             .unwrap()
         else {
             panic!("audio")
         };
         let hex_project::Created::Scene(audio_scene) = canonical
-            .execute(Command::AddScene {
+            .execute(Command::from(hex_project::ClipCommand::AddScene {
                 name: "audio".into(),
-            })
+            }))
             .unwrap()
         else {
             panic!("scene")
         };
         canonical
-            .execute(Command::CopyArrangementAudioClipToSession {
-                source: audio,
-                scene: audio_scene,
-            })
+            .execute(Command::from(
+                hex_project::ClipCommand::CopyArrangementAudioClipToSession {
+                    source: audio,
+                    scene: audio_scene,
+                },
+            ))
             .unwrap();
         // Each installed snapshot gets a new revision, as real project updates do,
         // so the Session projection rebuilds and includes the imported track.

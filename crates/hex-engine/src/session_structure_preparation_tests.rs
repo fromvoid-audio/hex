@@ -9,36 +9,44 @@ fn fixture() -> (hex_project::Project, OwnedAudioInputs, AudioSourceToken) {
     let first_scene = project.scenes()[0].id();
     let mut editor = Editor::new(project, 32).unwrap();
     let Created::Track(track) = editor
-        .execute(Command::InsertTrackWithDevice {
-            name: "metadata track".into(),
-            before_track: None,
-            slot: hex_project::TrackDeviceSlot::Instrument,
-            state: hex_project::default_instrument_state().expect("fixture instrument state"),
-        })
+        .execute(Command::from(
+            hex_project::TrackCommand::InsertTrackWithDevice {
+                name: "metadata track".into(),
+                before_track: None,
+                slot: hex_project::TrackDeviceSlot::Instrument,
+                state: hex_project::default_instrument_state().expect("fixture instrument state"),
+            },
+        ))
         .unwrap()
     else {
         panic!("track")
     };
-    editor.execute(Command::RemoveInstrument { track }).unwrap();
     editor
-        .execute(Command::SetSessionStopCell {
-            track,
-            scene: first_scene,
-        })
+        .execute(Command::from(
+            hex_project::DeviceCommand::RemoveInstrument { track },
+        ))
+        .unwrap();
+    editor
+        .execute(Command::from(
+            hex_project::ClipCommand::SetSessionStopCell {
+                track,
+                scene: first_scene,
+            },
+        ))
         .unwrap();
     let Created::Scene(empty) = editor
-        .execute(Command::AddScene {
+        .execute(Command::from(hex_project::ClipCommand::AddScene {
             name: "empty scene".into(),
-        })
+        }))
         .unwrap()
     else {
         panic!("scene")
     };
     editor
-        .execute(Command::MoveScene {
+        .execute(Command::from(hex_project::ClipCommand::MoveScene {
             scene: empty,
             before: Some(first_scene),
-        })
+        }))
         .unwrap();
     (editor.project().clone(), bank, token)
 }

@@ -71,14 +71,16 @@ fn reopened(path: &PathBuf) -> (Session, [AssetId; 2]) {
     let mut assets = Vec::new();
     for version in [SINC_CONVERSION_V1, SINC_CONVERSION_V2] {
         let Created::Imported { asset, .. } = editor
-            .execute(Command::ImportPreparedAudioTrack {
-                name: "converted".into(),
-                path: path.clone(),
-                source_sample_rate: 44_100,
-                source_frames: u64::from(FRAMES),
-                playback_frames: PLAYBACK,
-                conversion_version: version,
-            })
+            .execute(Command::from(
+                hex_project::ClipCommand::ImportPreparedAudioTrack {
+                    name: "converted".into(),
+                    path: path.clone(),
+                    source_sample_rate: 44_100,
+                    source_frames: u64::from(FRAMES),
+                    playback_frames: PLAYBACK,
+                    conversion_version: version,
+                },
+            ))
             .unwrap()
         else {
             panic!("import")

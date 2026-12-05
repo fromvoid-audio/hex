@@ -55,9 +55,9 @@ fn unchanged_file_reimports_through_every_request_without_decoding() {
     let track = imported.state.project.tracks()[0].id();
     let scene = run(
         &service,
-        Request::Edit(Command::AddScene {
+        Request::Edit(Command::from(hex_project::ClipCommand::AddScene {
             name: "scene".into(),
-        }),
+        })),
     )
     .state
     .project
@@ -160,9 +160,11 @@ fn fifo_new_track_gain_is_atomic_and_reuses_resident_audio() {
     let service = Service::new(48_000, 16, 8_000_000).unwrap();
     next_event(&service);
     service
-        .submit(Request::Edit(Command::AddTrack {
-            name: "before".into(),
-        }))
+        .submit(Request::Edit(Command::from(
+            hex_project::TrackCommand::AddTrack {
+                name: "before".into(),
+            },
+        )))
         .unwrap();
     service
         .submit(Request::ImportToNewTrackWithGain {

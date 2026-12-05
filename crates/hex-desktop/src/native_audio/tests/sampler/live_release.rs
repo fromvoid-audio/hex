@@ -15,9 +15,11 @@ fn check(key_up: &str) {
     let mut h = ResidentHarness::with_frame_limit(131_072);
     h.next();
     let (mut applied, _) = h.applied(0);
-    let added = h.run(Request::Edit(Command::AddMidiTrack {
-        name: "sampler".into(),
-    }));
+    let added = h.run(Request::Edit(Command::from(
+        hex_project::MidiCommand::AddMidiTrack {
+            name: "sampler".into(),
+        },
+    )));
     let Some(Created::Track(track)) = added.created else {
         panic!("track")
     };
@@ -59,7 +61,9 @@ fn check(key_up: &str) {
         100.0,
     )
     .unwrap();
-    let changed = h.run(Request::Edit(Command::ReplaceDeviceState { device, state }));
+    let changed = h.run(Request::Edit(Command::from(
+        hex_project::DeviceCommand::ReplaceDeviceState { device, state },
+    )));
     (applied, _) = h.applied(applied);
     let input = Arc::new(hex_engine::computer_keyboard::ComputerKeyboardInput::default());
     let keyboard = h.run(Request::PrepareComputerKeyboard {
@@ -87,7 +91,9 @@ fn check(key_up: &str) {
         input.set_key(0, None).unwrap();
         before = h.render();
     }
-    let toggled = h.run(Request::Edit(Command::ToggleDeviceBypass { device }));
+    let toggled = h.run(Request::Edit(Command::from(
+        hex_project::DeviceCommand::ToggleDeviceBypass { device },
+    )));
     assert!(toggled.error.is_none(), "{:?}", toggled.error);
     let after = h.render();
     assert!(
@@ -121,7 +127,9 @@ fn check(key_up: &str) {
     let bypass_revision = status
         .applied_revision
         .load(std::sync::atomic::Ordering::Acquire);
-    let enabled = h.run(Request::Edit(Command::ToggleDeviceBypass { device }));
+    let enabled = h.run(Request::Edit(Command::from(
+        hex_project::DeviceCommand::ToggleDeviceBypass { device },
+    )));
     assert!(enabled.error.is_none(), "{:?}", enabled.error);
     let resumed = h.render();
     assert_eq!(

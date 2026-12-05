@@ -63,9 +63,9 @@ impl Drop for TestDir {
 fn fixture() -> (Project, DraftTarget, DraftProvenance) {
     let mut editor = Editor::new(Project::new(44_100).unwrap(), 4).unwrap();
     let Created::Track(track) = editor
-        .execute(Command::AddTrack {
+        .execute(Command::from(hex_project::TrackCommand::AddTrack {
             name: "capture".into(),
-        })
+        }))
         .unwrap()
     else {
         panic!("track")
@@ -572,11 +572,13 @@ fn device_targets_resolve_from_complete_source_inventory_and_source_changes_do_n
     let path = dir.path();
     let mut editor = Editor::new(Project::new(48_000).unwrap(), 4).unwrap();
     let Created::NativeSource(source_id) = editor
-        .execute(Command::CreateNativeSource {
-            name: "retained instrument".into(),
-            devices: vec![hex_project::default_instrument_state().unwrap()],
-            instrument_index: 0,
-        })
+        .execute(Command::from(
+            hex_project::DeviceCommand::CreateNativeSource {
+                name: "retained instrument".into(),
+                devices: vec![hex_project::default_instrument_state().unwrap()],
+                instrument_index: 0,
+            },
+        ))
         .unwrap()
     else {
         panic!("native source")

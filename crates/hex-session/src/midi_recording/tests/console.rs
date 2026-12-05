@@ -4,29 +4,35 @@ use super::*;
 fn console_midi_take_maps_linear_and_looping_passes_quantizes_overwrites_and_replays_pcm() {
     let mut editor = Editor::new(Project::new(8_000).unwrap(), 16).unwrap();
     let Created::Track(track) = editor
-        .execute(Command::InsertTrackWithDevice {
-            name: "console".into(),
-            before_track: None,
-            slot: hex_project::TrackDeviceSlot::Instrument,
-            state: hex_project::default_instrument_state().unwrap(),
-        })
+        .execute(Command::from(
+            hex_project::TrackCommand::InsertTrackWithDevice {
+                name: "console".into(),
+                before_track: None,
+                slot: hex_project::TrackDeviceSlot::Instrument,
+                state: hex_project::default_instrument_state().unwrap(),
+            },
+        ))
         .unwrap()
     else {
         panic!("track")
     };
     let Created::Scene(scene) = editor
-        .execute(Command::AddScene { name: "s1".into() })
+        .execute(Command::from(hex_project::ClipCommand::AddScene {
+            name: "s1".into(),
+        }))
         .unwrap()
     else {
         panic!("scene")
     };
     let Created::SessionClip(clip) = editor
-        .execute(Command::CreateSessionMidiClip {
-            track,
-            scene,
-            name: "lead".into(),
-            source_length: beat(4),
-        })
+        .execute(Command::from(
+            hex_project::ClipCommand::CreateSessionMidiClip {
+                track,
+                scene,
+                name: "lead".into(),
+                source_length: beat(4),
+            },
+        ))
         .unwrap()
     else {
         panic!("session clip")
@@ -34,24 +40,24 @@ fn console_midi_take_maps_linear_and_looping_passes_quantizes_overwrites_and_rep
     // Pre-existing notes: pitch 60 at beat 0..2 (will be overlapped on same pitch at beat 1..2)
     // and pitch 67 at beat 2..3 (must remain untouched).
     editor
-        .execute(Command::AddMidiNote {
+        .execute(Command::from(hex_project::MidiCommand::AddMidiNote {
             clip,
             start: BeatTime::ZERO,
             duration: beat(2),
             pitch: 60,
             channel: 0,
             velocity: 90,
-        })
+        }))
         .unwrap();
     editor
-        .execute(Command::AddMidiNote {
+        .execute(Command::from(hex_project::MidiCommand::AddMidiNote {
             clip,
             start: beat(2),
             duration: BeatTime::ONE,
             pitch: 67,
             channel: 0,
             velocity: 95,
-        })
+        }))
         .unwrap();
 
     // Clip launched at performance beat 2 (frame 8_000 at 120 BPM, 8 kHz -> 4_000 frames/beat).
@@ -59,11 +65,11 @@ fn console_midi_take_maps_linear_and_looping_passes_quantizes_overwrites_and_rep
     let anchor = None;
     // Arrangement loop enabled must refuse Console capture.
     editor
-        .execute(Command::SetLoopRegion {
+        .execute(Command::from(hex_project::TrackCommand::SetLoopRegion {
             start: 0,
             end: 8_000,
             enabled: true,
-        })
+        }))
         .unwrap();
     assert!(
         MidiTakeBinding::capture_session_clip(
@@ -77,11 +83,11 @@ fn console_midi_take_maps_linear_and_looping_passes_quantizes_overwrites_and_rep
         .is_err()
     );
     editor
-        .execute(Command::SetLoopRegion {
+        .execute(Command::from(hex_project::TrackCommand::SetLoopRegion {
             start: 0,
             end: 8_000,
             enabled: false,
-        })
+        }))
         .unwrap();
 
     // Expression must not change the Console overwrite policy.
@@ -193,7 +199,10 @@ fn console_midi_take_maps_linear_and_looping_passes_quantizes_overwrites_and_rep
     let command = finish_take(editor.project(), &binding, &captured, 24_000)
         .unwrap()
         .unwrap();
-    assert!(matches!(command, Command::AddMidiNotes { clip: c, .. } if c == clip));
+    assert!(matches!(
+        command.as_midi(),
+        Some(hex_project::MidiCommand::AddMidiNotes { clip: c, .. }) if *c == clip
+    ));
     editor.execute(command).unwrap();
 
     let updated = editor.project().session_midi_clip(clip).unwrap();
@@ -265,14 +274,16 @@ fn console_midi_take_maps_linear_and_looping_passes_quantizes_overwrites_and_rep
 
     // Looping Console clip: record during wrapped loop pass 2 (loop 0..2 beats, launched at beat 0 -> pass 2 is beats 4..6 = frames 16_000..24_000).
     editor
-        .execute(Command::SetSessionMidiClipSource {
-            clip,
-            source_length: beat(4),
-            source_start: BeatTime::ZERO,
-            loop_start: BeatTime::ZERO,
-            loop_end: beat(2),
-            looping: true,
-        })
+        .execute(Command::from(
+            hex_project::ClipCommand::SetSessionMidiClipSource {
+                clip,
+                source_length: beat(4),
+                source_start: BeatTime::ZERO,
+                loop_start: BeatTime::ZERO,
+                loop_end: beat(2),
+                looping: true,
+            },
+        ))
         .unwrap();
     let loop_origin = hex_engine::SessionMidiOrigin::launch(BeatTime::ZERO);
     let loop_binding = MidiTakeBinding::capture_session_clip(
@@ -304,10 +315,10 @@ fn console_midi_take_maps_linear_and_looping_passes_quantizes_overwrites_and_rep
     // Stale source refusal: mutating clip source invalidates binding without losing original notes.
     let mut stale_editor = Editor::new(editor.project().clone(), 8).unwrap();
     stale_editor
-        .execute(Command::SetClipActive {
+        .execute(Command::from(hex_project::ClipCommand::SetClipActive {
             clip,
             active: false,
-        })
+        }))
         .unwrap();
     assert!(
         finish_take(

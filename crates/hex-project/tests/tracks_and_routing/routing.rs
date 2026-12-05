@@ -6,21 +6,25 @@ use hex_project::{
 fn fixture() -> (Editor, RoutingOwner, RoutingOwner, RoutingOwner) {
     let mut editor = Editor::new(Project::new(48_000).unwrap(), 16).unwrap();
     let Created::Track(track) = editor
-        .execute(Command::AddTrack {
+        .execute(Command::from(hex_project::TrackCommand::AddTrack {
             name: "source".into(),
-        })
+        }))
         .unwrap()
     else {
         panic!("track")
     };
     let Created::ReturnTrack(a) = editor
-        .execute(Command::AddReturnTrack { name: "a".into() })
+        .execute(Command::from(hex_project::TrackCommand::AddReturnTrack {
+            name: "a".into(),
+        }))
         .unwrap()
     else {
         panic!("return")
     };
     let Created::ReturnTrack(b) = editor
-        .execute(Command::AddReturnTrack { name: "b".into() })
+        .execute(Command::from(hex_project::TrackCommand::AddReturnTrack {
+            name: "b".into(),
+        }))
         .unwrap()
     else {
         panic!("return")
@@ -43,13 +47,19 @@ fn edge(source: RoutingOwner, target: RoutingOwner) -> RoutingEdge {
 #[test]
 fn valid_proposal_is_not_admitted_and_refusal_preserves_ids_and_redo() {
     let (mut editor, track, a, _) = fixture();
-    editor.execute(Command::MasterGain { gain: 0.5 }).unwrap();
+    editor
+        .execute(Command::from(hex_project::TrackCommand::MasterGain {
+            gain: 0.5,
+        }))
+        .unwrap();
     assert!(editor.undo());
     let before = editor.project().clone();
     let proposal = vec![edge(track, a)];
     assert_eq!(before.validate_routing_proposal(&proposal), Ok(()));
     assert_eq!(
-        editor.execute(Command::SetRouting(proposal.clone())),
+        editor.execute(Command::from(hex_project::RoutingCommand::SetRouting(
+            proposal.clone()
+        ))),
         Err(Invalid(ROUTING_UNSUPPORTED))
     );
     assert_eq!(editor.project(), &before);
@@ -59,7 +69,11 @@ fn valid_proposal_is_not_admitted_and_refusal_preserves_ids_and_redo() {
         Project::from_snapshot_with_routing(snapshot, proposal),
         Err(Invalid(ROUTING_UNSUPPORTED))
     );
-    editor.execute(Command::SetRouting(Vec::new())).unwrap();
+    editor
+        .execute(Command::from(hex_project::RoutingCommand::SetRouting(
+            Vec::new(),
+        )))
+        .unwrap();
     assert!(editor.can_redo());
     assert!(editor.redo());
     assert_eq!(editor.project().master_gain(), 0.5);
@@ -112,7 +126,9 @@ fn cycles_duplicates_capabilities_and_capacity_refuse_before_adoption() {
         ),
     ] {
         assert_eq!(
-            editor.execute(Command::SetRouting(proposal)),
+            editor.execute(Command::from(hex_project::RoutingCommand::SetRouting(
+                proposal
+            ))),
             Err(Invalid(reason))
         );
         assert_eq!(editor.project(), &before);
@@ -134,11 +150,11 @@ fn canonical_sends_are_single_owned_and_removed_owners_become_stale() {
         panic!("return")
     };
     editor
-        .execute(Command::SetReturnSend {
+        .execute(Command::from(hex_project::TrackCommand::SetReturnSend {
             track: track_id,
             return_track: return_id,
             gain: 0.25,
-        })
+        }))
         .unwrap();
     let with_send = editor.project().clone();
     assert_eq!(
@@ -150,7 +166,9 @@ fn canonical_sends_are_single_owned_and_removed_owners_become_stale() {
         with_send
     );
     editor
-        .execute(Command::RemoveReturnTrack(return_id))
+        .execute(Command::from(hex_project::TrackCommand::RemoveReturnTrack(
+            return_id,
+        )))
         .unwrap();
     assert!(editor.project().tracks()[0].sends().is_empty());
     assert_eq!(
@@ -173,9 +191,9 @@ fn exact_structural_edge_budget_is_checked_without_truncation() {
     let mut returns = Vec::new();
     for _ in 0..hex_project::MAX_TRACKS {
         let Created::Track(id) = editor
-            .execute(Command::AddTrack {
+            .execute(Command::from(hex_project::TrackCommand::AddTrack {
                 name: "source".into(),
-            })
+            }))
             .unwrap()
         else {
             panic!("track")
@@ -184,7 +202,9 @@ fn exact_structural_edge_budget_is_checked_without_truncation() {
     }
     for _ in 0..hex_project::MAX_RETURN_TRACKS {
         let Created::ReturnTrack(id) = editor
-            .execute(Command::AddReturnTrack { name: "bus".into() })
+            .execute(Command::from(hex_project::TrackCommand::AddReturnTrack {
+                name: "bus".into(),
+            }))
             .unwrap()
         else {
             panic!("return")

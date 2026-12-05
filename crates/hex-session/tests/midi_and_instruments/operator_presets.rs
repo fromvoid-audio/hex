@@ -8,12 +8,12 @@ fn lfo_history_save_and_above_nyquist_note_admission() {
     let mut session = Session::new(48_000, 64, 0).unwrap();
     let (Created::Track(track), graph) = session
         .command_prepared_revision(
-            Command::InsertTrackWithDevice {
+            Command::from(hex_project::TrackCommand::InsertTrackWithDevice {
                 name: "lfo".into(),
                 before_track: None,
                 slot: hex_project::TrackDeviceSlot::Instrument,
                 state: hex_project::default_instrument_state().expect("fixture instrument state"),
-            },
+            }),
             None,
         )
         .unwrap()
@@ -34,10 +34,10 @@ fn lfo_history_save_and_above_nyquist_note_admission() {
     .unwrap();
     let (_, mut graph) = session
         .command_prepared_revision(
-            Command::ReplaceDeviceState {
+            Command::from(hex_project::DeviceCommand::ReplaceDeviceState {
                 device,
                 state: original.clone(),
-            },
+            }),
             Some(&graph),
         )
         .unwrap();
@@ -76,11 +76,11 @@ fn lfo_history_save_and_above_nyquist_note_admission() {
     assert_eq!(loaded, *session.project());
     let (Created::Clip(clip), next) = session
         .command_prepared_revision(
-            Command::PlaceMidiClip {
+            Command::from(hex_project::MidiCommand::PlaceMidiClip {
                 track,
                 start: hex_project::BeatTime::ZERO,
                 length: hex_project::BeatTime::from_quarters(4).unwrap(),
-            },
+            }),
             Some(&graph),
         )
         .unwrap()
@@ -93,14 +93,14 @@ fn lfo_history_save_and_above_nyquist_note_admission() {
     let before = session.project().clone();
     session
         .command_prepared_revision(
-            Command::AddMidiNote {
+            Command::from(hex_project::MidiCommand::AddMidiNote {
                 clip,
                 start: hex_project::BeatTime::ZERO,
                 duration: hex_project::BeatTime::from_quarters(1).unwrap(),
                 pitch: 127,
                 channel: 0,
                 velocity: 127,
-            },
+            }),
             Some(&graph),
         )
         .expect("above-nyquist operators are silenced, not refused");
@@ -112,12 +112,12 @@ fn fixed_tuning_history_and_above_nyquist_effective_frequency() {
     let mut session = Session::new(48_000, 16, 0).expect("session");
     let (Created::Track(track), _) = session
         .command_prepared_revision(
-            Command::InsertTrackWithDevice {
+            Command::from(hex_project::TrackCommand::InsertTrackWithDevice {
                 name: "fixed operator".into(),
                 before_track: None,
                 slot: hex_project::TrackDeviceSlot::Instrument,
                 state: hex_project::default_instrument_state().expect("fixture instrument state"),
-            },
+            }),
             None,
         )
         .expect("track")
@@ -137,15 +137,18 @@ fn fixed_tuning_history_and_above_nyquist_effective_frequency() {
     )
     .expect("operator");
     let (_, mut graph) = session
-        .command_prepared_revision(Command::ReplaceDeviceState { device, state }, None)
+        .command_prepared_revision(
+            Command::from(hex_project::DeviceCommand::ReplaceDeviceState { device, state }),
+            None,
+        )
         .expect("state");
     let (Created::Clip(clip), next) = session
         .command_prepared_revision(
-            Command::PlaceMidiClip {
+            Command::from(hex_project::MidiCommand::PlaceMidiClip {
                 track,
                 start: hex_project::BeatTime::ZERO,
                 length: hex_project::BeatTime::from_quarters(4).expect("length"),
-            },
+            }),
             Some(&graph),
         )
         .expect("clip")
@@ -155,14 +158,14 @@ fn fixed_tuning_history_and_above_nyquist_effective_frequency() {
     graph = next;
     (_, graph) = session
         .command_prepared_revision(
-            Command::AddMidiNote {
+            Command::from(hex_project::MidiCommand::AddMidiNote {
                 clip,
                 start: hex_project::BeatTime::ZERO,
                 duration: hex_project::BeatTime::from_quarters(2).expect("duration"),
                 pitch: 60,
                 channel: 0,
                 velocity: 100,
-            },
+            }),
             Some(&graph),
         )
         .expect("note");
@@ -250,12 +253,12 @@ fn operator_preset_is_one_canonical_edit_with_exact_undo_redo() {
     let mut session = Session::new(48_000, 16, 0).expect("session");
     let (Created::Track(track), _) = session
         .command_prepared_revision(
-            Command::InsertTrackWithDevice {
+            Command::from(hex_project::TrackCommand::InsertTrackWithDevice {
                 name: "operator".into(),
                 before_track: None,
                 slot: hex_project::TrackDeviceSlot::Instrument,
                 state: hex_project::default_instrument_state().expect("fixture instrument state"),
-            },
+            }),
             None,
         )
         .expect("track")
@@ -297,10 +300,10 @@ fn operator_preset_is_one_canonical_edit_with_exact_undo_redo() {
     .expect("authored disabled oscillator");
     let (_, prepared) = session
         .command_prepared_revision(
-            Command::ReplaceDeviceState {
+            Command::from(hex_project::DeviceCommand::ReplaceDeviceState {
                 device,
                 state: original.clone(),
-            },
+            }),
             None,
         )
         .expect("operator");
@@ -363,12 +366,12 @@ fn legacy_seventeenth_overlapping_feedback_voice_refuses_canonical_edit_and_hist
     let mut session = Session::new(48_000, 16, 0).expect("session");
     let (Created::Track(track), mut graph) = session
         .command_prepared_revision(
-            Command::InsertTrackWithDevice {
+            Command::from(hex_project::TrackCommand::InsertTrackWithDevice {
                 name: "operator capacity".into(),
                 before_track: None,
                 slot: hex_project::TrackDeviceSlot::Instrument,
                 state: hex_project::default_instrument_state().expect("fixture instrument state"),
-            },
+            }),
             None,
         )
         .expect("track")
@@ -412,15 +415,18 @@ fn legacy_seventeenth_overlapping_feedback_voice_refuses_canonical_edit_and_hist
     )
     .expect("legacy processing");
     (_, graph) = session
-        .command_prepared_revision(Command::ReplaceDeviceState { device, state }, Some(&graph))
+        .command_prepared_revision(
+            Command::from(hex_project::DeviceCommand::ReplaceDeviceState { device, state }),
+            Some(&graph),
+        )
         .expect("mutable feedback runtime admitted");
     let (Created::Clip(clip), next) = session
         .command_prepared_revision(
-            Command::PlaceMidiClip {
+            Command::from(hex_project::MidiCommand::PlaceMidiClip {
                 track,
                 start: hex_project::BeatTime::ZERO,
                 length: hex_project::BeatTime::from_quarters(4).expect("clip length"),
-            },
+            }),
             Some(&graph),
         )
         .expect("clip")
@@ -431,14 +437,14 @@ fn legacy_seventeenth_overlapping_feedback_voice_refuses_canonical_edit_and_hist
     for index in 0..16 {
         (_, graph) = session
             .command_prepared_revision(
-                Command::AddMidiNote {
+                Command::from(hex_project::MidiCommand::AddMidiNote {
                     clip,
                     start: hex_project::BeatTime::ZERO,
                     duration: hex_project::BeatTime::from_quarters(2).expect("note duration"),
                     pitch: 60 + index,
                     channel: 0,
                     velocity: 100,
-                },
+                }),
                 Some(&graph),
             )
             .expect("voice fits declared Operator capacity");
@@ -448,14 +454,14 @@ fn legacy_seventeenth_overlapping_feedback_voice_refuses_canonical_edit_and_hist
     assert!(
         session
             .command_prepared_revision(
-                Command::AddMidiNote {
+                Command::from(hex_project::MidiCommand::AddMidiNote {
                     clip,
                     start: hex_project::BeatTime::ZERO,
                     duration: hex_project::BeatTime::from_quarters(2).expect("note duration"),
                     pitch: 76,
                     channel: 0,
                     velocity: 100,
-                },
+                }),
                 Some(&graph),
             )
             .is_err(),
@@ -518,12 +524,12 @@ fn pitch_keytrack_history_and_disk_reopen_preserve_independent_amounts() {
     .unwrap();
     let (Created::Track(track), mut graph) = session
         .command_prepared_revision(
-            Command::InsertTrackWithDevice {
+            Command::from(hex_project::TrackCommand::InsertTrackWithDevice {
                 name: "keytrack".into(),
                 before_track: None,
                 slot: hex_project::TrackDeviceSlot::Instrument,
                 state,
-            },
+            }),
             None,
         )
         .unwrap()
@@ -604,12 +610,12 @@ fn global_time_tone_volume_history_and_disk_reopen_round_trip() {
     .unwrap();
     let (Created::Track(track), mut graph) = session
         .command_prepared_revision(
-            Command::InsertTrackWithDevice {
+            Command::from(hex_project::TrackCommand::InsertTrackWithDevice {
                 name: "vector perf".into(),
                 before_track: None,
                 slot: hex_project::TrackDeviceSlot::Instrument,
                 state,
-            },
+            }),
             None,
         )
         .unwrap()

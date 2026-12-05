@@ -118,7 +118,10 @@ fn section_focus_ignores_muted_audio_and_midi_clips(cx: &mut TestAppContext) {
         (f.clips[0], true, &[1][..]),
     ] {
         f.model
-            .execute(Command::SetClipActive { clip, active })
+            .execute(Command::from(hex_project::ClipCommand::SetClipActive {
+                clip,
+                active,
+            }))
             .unwrap();
         replace(&mut visual, &editor, f.model.project().clone());
         visible(&visual, expected);
@@ -139,10 +142,10 @@ fn section_focus_renders_visible_child_with_nested_group_headers(cx: &mut TestAp
     for _ in 0..2 {
         let Created::Track(group) = f
             .model
-            .execute(Command::GroupTracks {
+            .execute(Command::from(hex_project::TrackCommand::GroupTracks {
                 tracks: hex_project::TrackSelectionIds::new(&[child]).unwrap(),
                 name: "group".into(),
-            })
+            }))
             .unwrap()
         else {
             panic!("group")
@@ -152,9 +155,9 @@ fn section_focus_renders_visible_child_with_nested_group_headers(cx: &mut TestAp
     }
     for index in 0..8 {
         f.model
-            .execute(Command::AddTrack {
+            .execute(Command::from(hex_project::TrackCommand::AddTrack {
                 name: format!("extra {index}"),
-            })
+            }))
             .unwrap();
     }
     replace(&mut visual, &editor, f.model.project().clone());
@@ -405,11 +408,11 @@ fn toggle_tracks_section_selection_and_ignores_loop_changes(cx: &mut TestAppCont
         );
     });
     f.model
-        .execute(Command::SetLoopRegion {
+        .execute(Command::from(hex_project::TrackCommand::SetLoopRegion {
             start: 300_000,
             end: 350_000,
             enabled: true,
-        })
+        }))
         .unwrap();
     replace(&mut visual, &editor, f.model.project().clone());
     editor.read_with(&visual, |v, _| {
@@ -456,7 +459,9 @@ fn toggle_tracks_section_selection_and_ignores_loop_changes(cx: &mut TestAppCont
         assert_eq!(v.arrangement_focus.projection.indices, [1, 3]);
     });
     f.model
-        .execute(Command::RemoveArrangementSection(f.sections[0]))
+        .execute(Command::from(
+            hex_project::SectionCommand::RemoveArrangementSection(f.sections[0]),
+        ))
         .unwrap();
     replace(&mut visual, &editor, f.model.project().clone());
     editor.read_with(&visual, |v, _| {
@@ -749,10 +754,10 @@ fn hidden_track_cues_ignore_folds_tags_and_clear_across_edits_scroll_and_exit(
     // Group tracks[2] so folding its parent creates a non-contiguous visible track index gap.
     let Created::Track(group) = f
         .model
-        .execute(Command::GroupTracks {
+        .execute(Command::from(hex_project::TrackCommand::GroupTracks {
             tracks: hex_project::TrackSelectionIds::new(&[f.tracks[2]]).unwrap(),
             name: "group".into(),
-        })
+        }))
         .unwrap()
     else {
         panic!("group")
@@ -762,19 +767,19 @@ fn hidden_track_cues_ignore_folds_tags_and_clear_across_edits_scroll_and_exit(
     for index in 0..10 {
         let Created::Track(track) = f
             .model
-            .execute(Command::AddTrack {
+            .execute(Command::from(hex_project::TrackCommand::AddTrack {
                 name: format!("extra {index}"),
-            })
+            }))
             .unwrap()
         else {
             panic!("extra track")
         };
         f.model
-            .execute(Command::PlaceMidiClip {
+            .execute(Command::from(hex_project::MidiCommand::PlaceMidiClip {
                 track,
                 start: hex_project::BeatTime::from_quarters(2).unwrap(),
                 length: hex_project::BeatTime::ONE,
-            })
+            }))
             .unwrap();
         extras.push(track);
     }
@@ -787,19 +792,19 @@ fn hidden_track_cues_ignore_folds_tags_and_clear_across_edits_scroll_and_exit(
         .chain(extras.iter().copied())
     {
         f.model
-            .execute(Command::SetTrackTags {
+            .execute(Command::from(hex_project::TrackCommand::SetTrackTags {
                 track,
                 tags: vec![tag.clone()],
-            })
+            }))
             .unwrap();
     }
     // Also place a clip in section 0 on tracks[2] inside `group`, and fold `group`.
     f.model
-        .execute(Command::PlaceMidiClip {
+        .execute(Command::from(hex_project::MidiCommand::PlaceMidiClip {
             track: f.tracks[2],
             start: hex_project::BeatTime::from_quarters(2).unwrap(),
             length: hex_project::BeatTime::ONE,
-        })
+        }))
         .unwrap();
     replace(&mut visual, &editor, f.model.project().clone());
 
@@ -871,10 +876,10 @@ fn hidden_track_cues_ignore_folds_tags_and_clear_across_edits_scroll_and_exit(
     // `before(tracks[3])` stays None because `tracks[2]` is hidden by folding, and
     // `before(extras[0])` marks hidden `tracks[4]`.
     f.model
-        .execute(Command::SetClipActive {
+        .execute(Command::from(hex_project::ClipCommand::SetClipActive {
             clip: f.clips[0],
             active: false,
-        })
+        }))
         .unwrap();
     replace(&mut visual, &editor, f.model.project().clone());
     assert!(visual.debug_bounds(before(group)).is_some());
@@ -915,10 +920,10 @@ fn hidden_track_cues_ignore_folds_tags_and_clear_across_edits_scroll_and_exit(
 
     // 4. Edit (re-activate clips[0]) + selection change + scroll offscreen and back.
     f.model
-        .execute(Command::SetClipActive {
+        .execute(Command::from(hex_project::ClipCommand::SetClipActive {
             clip: f.clips[0],
             active: true,
-        })
+        }))
         .unwrap();
     replace(&mut visual, &editor, f.model.project().clone());
     // Re-activating clips[0] reveals f.tracks[1] above the anchored top row (`group`), so scroll
@@ -1071,11 +1076,11 @@ fn section_focus_lifecycle_guards_empty_state_project_replace_and_mode_switch(
     });
     visual.run_until_parked();
     model
-        .execute(Command::SetLoopRegion {
+        .execute(Command::from(hex_project::TrackCommand::SetLoopRegion {
             start: region.start(),
             end: region.end(),
             enabled: region.enabled(),
-        })
+        }))
         .unwrap();
     replace(&mut visual, &editor, model.project().clone());
     editor.update(&mut visual, |v, cx| {
@@ -1108,10 +1113,12 @@ fn section_focus_tints_arranger_background_per_focused_section_color_and_clears_
     .enumerate()
     {
         f.model
-            .execute(Command::SetArrangementSectionColor {
-                section: f.sections[index],
-                color,
-            })
+            .execute(Command::from(
+                hex_project::SectionCommand::SetArrangementSectionColor {
+                    section: f.sections[index],
+                    color,
+                },
+            ))
             .unwrap();
     }
     replace(&mut visual, &editor, f.model.project().clone());
@@ -1207,7 +1214,11 @@ fn selected_track_cleared_in_section_focus_stays_visible_until_deselected_or_sec
         assert_eq!(v.selected_track, Some(f.tracks[1]));
     });
 
-    f.model.execute(Command::RemoveClip(f.clips[0])).unwrap();
+    f.model
+        .execute(Command::from(hex_project::ClipCommand::RemoveClip(
+            f.clips[0],
+        )))
+        .unwrap();
     replace(&mut visual, &editor, f.model.project().clone());
     assert!(
         visual
@@ -1242,10 +1253,10 @@ fn selected_track_cleared_in_section_focus_stays_visible_until_deselected_or_sec
     // Muting the last clip on selected tracks[3] also keeps tracks[3] visible until
     // the focused section changes.
     f.model
-        .execute(Command::SetClipActive {
+        .execute(Command::from(hex_project::ClipCommand::SetClipActive {
             clip: f.clips[2],
             active: false,
-        })
+        }))
         .unwrap();
     replace(&mut visual, &editor, f.model.project().clone());
     assert!(

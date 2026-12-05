@@ -111,12 +111,12 @@ impl Drop for TestWav {
 fn asset_id(source_frames: usize, sample_rate: u32) -> AssetId {
     let mut editor = Editor::new(Project::new(sample_rate).expect("project"), 4).expect("editor");
     match editor
-        .execute(Command::ImportAudioTrack {
+        .execute(Command::from(hex_project::ClipCommand::ImportAudioTrack {
             name: "stream source".into(),
             path: "stream-source.wav".into(),
             sample_rate,
             frames: source_frames as u64,
-        })
+        }))
         .expect("asset")
     {
         Created::Imported { asset, .. } => asset,
@@ -2065,22 +2065,22 @@ fn canonical_repitch_projection_drives_actual_worker_pages() {
     let (wav, pcm) = TestWav::stereo_pcm16(48_000, 8_000);
     let mut editor = Editor::new(Project::new(48_000).unwrap(), 8).unwrap();
     let Created::Imported { track, clip, asset } = editor
-        .execute(Command::ImportAudioTrack {
+        .execute(Command::from(hex_project::ClipCommand::ImportAudioTrack {
             name: "canonical".into(),
             path: wav.path().to_path_buf(),
             sample_rate: 48_000,
             frames: 8_000,
-        })
+        }))
         .unwrap()
     else {
         panic!("fixture")
     };
     editor
-        .execute(Command::SetClipFades {
+        .execute(Command::from(hex_project::ClipCommand::SetClipFades {
             clip,
             fade_in: 0,
             fade_out: 0,
-        })
+        }))
         .unwrap();
     let mut settings = default_audio_warp(
         editor.project().clip(clip).unwrap(),
@@ -2097,33 +2097,37 @@ fn canonical_repitch_projection_drives_actual_worker_pages() {
         },
     );
     editor
-        .execute(Command::SetAudioClipWarp {
+        .execute(Command::from(hex_project::ClipCommand::SetAudioClipWarp {
             clip,
             settings: Some(settings),
-        })
+        }))
         .unwrap();
     editor
-        .execute(Command::TrimClipEdge {
+        .execute(Command::from(hex_project::ClipCommand::TrimClipEdge {
             clip,
             edge: hex_project::TrimEdge::Left,
             frame: 1_000,
-        })
+        }))
         .unwrap();
     let Created::Scene(scene) = editor
-        .execute(Command::AddScene { name: "raw".into() })
+        .execute(Command::from(hex_project::ClipCommand::AddScene {
+            name: "raw".into(),
+        }))
         .unwrap()
     else {
         panic!("scene fixture")
     };
     editor
-        .execute(Command::CreateSessionAudioClip {
-            track,
-            scene,
-            name: "raw".into(),
-            asset,
-            source_start: 0,
-            source_end: 4096,
-        })
+        .execute(Command::from(
+            hex_project::ClipCommand::CreateSessionAudioClip {
+                track,
+                scene,
+                name: "raw".into(),
+                asset,
+                source_start: 0,
+                source_end: 4096,
+            },
+        ))
         .unwrap();
     let edit = editor.project().clip(clip).unwrap().audio_edit().unwrap();
     let (map, law) = hex_engine::audio_transform::streamed_repitch_map(

@@ -195,7 +195,9 @@ mod tests {
         let other = directory.join("other.hex-journal");
         let mut session = Session::new(48_000, 8, 1024).unwrap();
         session
-            .command(Command::AddTrack { name: "one".into() })
+            .command(Command::from(hex_project::TrackCommand::AddTrack {
+                name: "one".into(),
+            }))
             .unwrap();
         let expected = session.project().clone();
         let mut journal = None;
@@ -251,7 +253,9 @@ mod tests {
         let target = directory.join("recovery.hex-journal");
         let mut session = Session::new(48_000, 8, 1024).unwrap();
         session
-            .command(Command::AddTrack { name: "one".into() })
+            .command(Command::from(hex_project::TrackCommand::AddTrack {
+                name: "one".into(),
+            }))
             .unwrap();
         let expected = session.project().clone();
         let mut journal = None;

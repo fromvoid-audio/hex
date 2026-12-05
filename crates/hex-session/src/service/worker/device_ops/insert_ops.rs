@@ -415,21 +415,30 @@ pub(super) fn handle(ctx: &mut WorkerDispatch<'_>, request: Request) -> ControlF
                                     )
                                 })?;
                                 if let Some(existing) = target.midi_processor() {
-                                    Ok(Command::ReplaceTrackMidiProcessor {
-                                        track,
-                                        replacing: existing.id(),
-                                        state,
-                                    })
+                                    Ok(Command::from(
+                                        hex_project::DeviceCommand::ReplaceTrackMidiProcessor {
+                                            track,
+                                            replacing: existing.id(),
+                                            state,
+                                        },
+                                    ))
                                 } else {
-                                    Ok(Command::InsertMidiProcessor { track, state })
+                                    Ok(Command::from(
+                                        hex_project::DeviceCommand::InsertMidiProcessor {
+                                            track,
+                                            state,
+                                        },
+                                    ))
                                 }
                             }),
                         hex_engine::NativeDeviceClass::Effect => {
                             hex_engine::default_native_device_state_for_class(class, type_id)
-                                .map(|state| Command::InsertDevice {
-                                    track,
-                                    before,
-                                    state,
+                                .map(|state| {
+                                    Command::from(hex_project::DeviceCommand::InsertDevice {
+                                        track,
+                                        before,
+                                        state,
+                                    })
                                 })
                                 .map_err(|reason| {
                                     hex_storage::text::lowercase_outside_verbatim(
@@ -465,12 +474,12 @@ pub(super) fn handle(ctx: &mut WorkerDispatch<'_>, request: Request) -> ControlF
                                 } else if target.instrument().is_some() {
                                     return Err("instrument slot is already occupied".into());
                                 }
-                                Ok(Command::LoadInstrument {
+                                Ok(Command::from(hex_project::DeviceCommand::LoadInstrument {
                                     track,
                                     replacing: replace,
                                     state,
                                     device_name: native_device_name(class, type_id)?,
-                                })
+                                }))
                             }),
                     }
                     .and_then(|command| {
@@ -508,11 +517,13 @@ pub(super) fn handle(ctx: &mut WorkerDispatch<'_>, request: Request) -> ControlF
                             if actual_type != type_id {
                                 return Err("device drag type changed".to_owned());
                             }
-                            Ok(preset::PreparedCommand::plain(Command::MoveTrackDevice {
-                                device,
-                                track,
-                                before,
-                            }))
+                            Ok(preset::PreparedCommand::plain(Command::from(
+                                hex_project::DeviceCommand::MoveTrackDevice {
+                                    device,
+                                    track,
+                                    before,
+                                },
+                            )))
                         }),
                 }
             };
@@ -626,18 +637,22 @@ pub(super) fn handle(ctx: &mut WorkerDispatch<'_>, request: Request) -> ControlF
                 ),
                 hex_engine::NativeDeviceClass::MidiProcessor => {
                     hex_engine::default_native_device_state_for_class(class, *type_id).map(
-                        |state| Command::InsertMidiProcessor {
-                            track: track_id,
-                            state,
+                        |state| {
+                            Command::from(hex_project::DeviceCommand::InsertMidiProcessor {
+                                track: track_id,
+                                state,
+                            })
                         },
                     )
                 }
                 hex_engine::NativeDeviceClass::Effect => {
                     hex_engine::default_native_device_state_for_class(class, *type_id).map(
-                        |state| Command::InsertDevice {
-                            track: track_id,
-                            before,
-                            state,
+                        |state| {
+                            Command::from(hex_project::DeviceCommand::InsertDevice {
+                                track: track_id,
+                                before,
+                                state,
+                            })
                         },
                     )
                 }
@@ -658,11 +673,13 @@ pub(super) fn handle(ctx: &mut WorkerDispatch<'_>, request: Request) -> ControlF
                         let device_name = native_device_name(class, *type_id)
                             .map_err(|_| hex_engine::Invalid("native device is not registered"))?;
                         hex_engine::default_native_device_state_for_class(class, *type_id).map(
-                            |state| Command::LoadInstrument {
-                                track: track_id,
-                                replacing: None,
-                                state,
-                                device_name,
+                            |state| {
+                                Command::from(hex_project::DeviceCommand::LoadInstrument {
+                                    track: track_id,
+                                    replacing: None,
+                                    state,
+                                    device_name,
+                                })
                             },
                         )
                     }),
@@ -762,7 +779,10 @@ pub(super) fn handle(ctx: &mut WorkerDispatch<'_>, request: Request) -> ControlF
                 .and_then(|state| {
                     device_defaults::initialize(
                         &ctx.worker.doc.session,
-                        Command::ReplaceDeviceState { device, state },
+                        Command::from(hex_project::DeviceCommand::ReplaceDeviceState {
+                            device,
+                            state,
+                        }),
                         class,
                         ctx.worker.doc.defaults_root,
                     )
@@ -1294,12 +1314,14 @@ mod tests {
     fn arrangement_device_command_rejects_missing_target_track() {
         let mut session = Session::new(48_000, 8, 1024).unwrap();
         session
-            .command(Command::AddTrack {
+            .command(Command::from(hex_project::TrackCommand::AddTrack {
                 name: "track".to_owned(),
-            })
+            }))
             .unwrap();
         let track = session.project().tracks()[0].id();
-        session.command(Command::RemoveTrack(track)).unwrap();
+        session
+            .command(Command::from(hex_project::TrackCommand::RemoveTrack(track)))
+            .unwrap();
         let first =
             hex_engine::native_device_catalog_for_class(hex_engine::NativeDeviceClass::Effect)
                 .unwrap()

@@ -111,9 +111,9 @@ fn eq8_project() -> (
 ) {
     let mut editor = Editor::new(Project::new(48_000).expect("project"), 8).expect("editor");
     let track = match editor
-        .execute(Command::AddTrack {
+        .execute(Command::from(hex_project::TrackCommand::AddTrack {
             name: "eq8 source".into(),
-        })
+        }))
         .expect("track")
     {
         hex_project::Created::Track(track) => track,
@@ -125,20 +125,20 @@ fn eq8_project() -> (
     )
     .expect("eq8 state");
     let device = match editor
-        .execute(Command::InsertDevice {
+        .execute(Command::from(hex_project::DeviceCommand::InsertDevice {
             track,
             before: None,
             state,
-        })
+        }))
         .expect("insert eq8")
     {
         hex_project::Created::Device(device) => device,
         other => panic!("unexpected device result: {other:?}"),
     };
     let other_track = match editor
-        .execute(Command::AddTrack {
+        .execute(Command::from(hex_project::TrackCommand::AddTrack {
             name: "other".into(),
-        })
+        }))
         .expect("other track")
     {
         hex_project::Created::Track(track) => track,
@@ -160,7 +160,9 @@ fn audio_track_arm_clears_when_the_track_is_removed_or_project_replaced(cx: &mut
     });
     let (project, track, _, _) = eq8_project();
     let mut edited = Editor::new((*project).clone(), 8).unwrap();
-    edited.execute(Command::RemoveTrack(track)).unwrap();
+    edited
+        .execute(Command::from(hex_project::TrackCommand::RemoveTrack(track)))
+        .unwrap();
     let without = Arc::new(edited.project().clone());
     window
         .update(cx, |view, _, _| {
@@ -248,7 +250,9 @@ fn spectrum_target_is_retired_when_detail_context_or_project_changes(cx: &mut Te
 
             let mut without_eq8 = Editor::new((*project).clone(), 8).expect("editor");
             without_eq8
-                .execute(Command::RemoveDevice(device))
+                .execute(Command::from(hex_project::DeviceCommand::RemoveDevice(
+                    device,
+                )))
                 .expect("remove eq8");
             view.state = Some(event(Arc::new(without_eq8.project().clone()), 2, false).state);
             assert!(!view.spectrum_target_is_visible_and_current(target));
@@ -257,14 +261,16 @@ fn spectrum_target_is_retired_when_detail_context_or_project_changes(cx: &mut Te
 
             let mut replaced_eq8 = Editor::new((*project).clone(), 8).expect("editor");
             replaced_eq8
-                .execute(Command::ReplaceDeviceState {
-                    device,
-                    state: hex_engine::default_native_device_state_for_class(
-                        hex_engine::NativeDeviceClass::Effect,
-                        hex_lattice_contract::DeviceTypeId::from_static("hex.utility"),
-                    )
-                    .expect("utility state"),
-                })
+                .execute(Command::from(
+                    hex_project::DeviceCommand::ReplaceDeviceState {
+                        device,
+                        state: hex_engine::default_native_device_state_for_class(
+                            hex_engine::NativeDeviceClass::Effect,
+                            hex_lattice_contract::DeviceTypeId::from_static("hex.utility"),
+                        )
+                        .expect("utility state"),
+                    },
+                ))
                 .expect("replace eq8 type");
             view.state = Some(event(Arc::new(replaced_eq8.project().clone()), 4, false).state);
             assert!(!view.spectrum_target_is_visible_and_current(target));
@@ -348,7 +354,9 @@ fn worker_snapshots_and_undo_keep_the_last_user_detail_focus(cx: &mut TestAppCon
     let project = Arc::new(project);
     let mut without_clip = Editor::new((*project).clone(), 8).expect("project editor");
     without_clip
-        .execute(Command::RemoveMidiClip(clip))
+        .execute(Command::from(hex_project::MidiCommand::RemoveMidiClip(
+            clip,
+        )))
         .expect("remove clip");
     let without_clip = Arc::new(without_clip.project().clone());
 
@@ -406,24 +414,33 @@ fn receive_preserves_fresh_installation_through_edits_and_failed_open(cx: &mut T
     });
     let mut project = Editor::new(Project::new(48_000).expect("project"), 8).expect("editor");
     let hex_project::Created::Track(track) = project
-        .execute(Command::AddTrack {
+        .execute(Command::from(hex_project::TrackCommand::AddTrack {
             name: "new file".into(),
-        })
+        }))
         .expect("track")
     else {
         panic!("track expected")
     };
     let original = Arc::new(project.project().clone());
     project
-        .execute(Command::Gain { track, gain: 0.5 })
+        .execute(Command::from(hex_project::TrackCommand::Gain {
+            track,
+            gain: 0.5,
+        }))
         .expect("first edit");
     let first_edit = Arc::new(project.project().clone());
     project
-        .execute(Command::Gain { track, gain: 0.25 })
+        .execute(Command::from(hex_project::TrackCommand::Gain {
+            track,
+            gain: 0.25,
+        }))
         .expect("second edit");
     let second_edit = Arc::new(project.project().clone());
     project
-        .execute(Command::Gain { track, gain: 0.75 })
+        .execute(Command::from(hex_project::TrackCommand::Gain {
+            track,
+            gain: 0.75,
+        }))
         .expect("later edit");
     let later_edit = Arc::new(project.project().clone());
     window
@@ -515,18 +532,22 @@ fn arrangement_growth_keeps_auto_fit_span_and_explicit_fit_tracks_current_horizo
             assert_eq!(initial_view, Viewport::fit(14 * 48_000));
 
             view.service
-                .submit(Request::Edit(Command::AddTrack {
-                    name: "source".into(),
-                }))
+                .submit(Request::Edit(Command::from(
+                    hex_project::TrackCommand::AddTrack {
+                        name: "source".into(),
+                    },
+                )))
                 .expect("add track");
             receive_worker_event(view);
             let track = view.state.as_ref().unwrap().project.tracks()[0].id();
             view.service
-                .submit(Request::Edit(Command::PlaceMidiClip {
-                    track,
-                    start: hex_project::BeatTime::ZERO,
-                    length: hex_project::BeatTime::from_quarters(4).expect("length"),
-                }))
+                .submit(Request::Edit(Command::from(
+                    hex_project::MidiCommand::PlaceMidiClip {
+                        track,
+                        start: hex_project::BeatTime::ZERO,
+                        length: hex_project::BeatTime::from_quarters(4).expect("length"),
+                    },
+                )))
                 .expect("place source clip");
             receive_worker_event(view);
             assert_eq!(
@@ -537,11 +558,13 @@ fn arrangement_growth_keeps_auto_fit_span_and_explicit_fit_tracks_current_horizo
             let clip = view.state.as_ref().unwrap().project.tracks()[0].midi_clips()[0].id();
 
             view.service
-                .submit(Request::Edit(Command::MoveMidiClip {
-                    clip,
-                    track,
-                    start: hex_project::BeatTime::from_quarters(32).expect("destination"),
-                }))
+                .submit(Request::Edit(Command::from(
+                    hex_project::MidiCommand::MoveMidiClip {
+                        clip,
+                        track,
+                        start: hex_project::BeatTime::from_quarters(32).expect("destination"),
+                    },
+                )))
                 .expect("move beyond current extent");
             receive_worker_event(view);
             let grown_horizon = view.state.as_ref().unwrap().timeline_frames;
@@ -550,7 +573,9 @@ fn arrangement_growth_keeps_auto_fit_span_and_explicit_fit_tracks_current_horizo
             assert_eq!(view.visible_viewport(grown_horizon), initial_view);
 
             view.service
-                .submit(Request::Edit(Command::Gain { track, gain: 0.5 }))
+                .submit(Request::Edit(Command::from(
+                    hex_project::TrackCommand::Gain { track, gain: 0.5 },
+                )))
                 .expect("same-horizon edit");
             receive_worker_event(view);
             assert_eq!(view.viewport, Some(initial_view));
@@ -564,11 +589,13 @@ fn arrangement_growth_keeps_auto_fit_span_and_explicit_fit_tracks_current_horizo
             view.zoom_timeline(true);
             let explicit_zoom = view.viewport.expect("explicit zoom");
             view.service
-                .submit(Request::Edit(Command::MoveMidiClip {
-                    clip,
-                    track,
-                    start: hex_project::BeatTime::from_quarters(64).expect("far destination"),
-                }))
+                .submit(Request::Edit(Command::from(
+                    hex_project::MidiCommand::MoveMidiClip {
+                        clip,
+                        track,
+                        start: hex_project::BeatTime::from_quarters(64).expect("far destination"),
+                    },
+                )))
                 .expect("grow after explicit zoom");
             receive_worker_event(view);
             assert!(view.state.as_ref().unwrap().timeline_frames > grown_horizon);
@@ -577,11 +604,14 @@ fn arrangement_growth_keeps_auto_fit_span_and_explicit_fit_tracks_current_horizo
             view.pan_timeline(true);
             let explicit_pan = view.viewport.expect("explicit pan");
             view.service
-                .submit(Request::Edit(Command::MoveMidiClip {
-                    clip,
-                    track,
-                    start: hex_project::BeatTime::from_quarters(96).expect("farther destination"),
-                }))
+                .submit(Request::Edit(Command::from(
+                    hex_project::MidiCommand::MoveMidiClip {
+                        clip,
+                        track,
+                        start: hex_project::BeatTime::from_quarters(96)
+                            .expect("farther destination"),
+                    },
+                )))
                 .expect("grow after explicit pan");
             receive_worker_event(view);
             assert_eq!(view.viewport, Some(explicit_pan));

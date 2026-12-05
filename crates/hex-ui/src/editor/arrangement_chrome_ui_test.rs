@@ -10,25 +10,27 @@ fn ruler_respects_workspace_frame_and_only_the_bottom_map_remains(cx: &mut TestA
         let mut model = Editor::new(Project::new(48_000).unwrap(), 8).unwrap();
         if populated {
             let Created::Track(track) = model
-                .execute(Command::AddTrack {
+                .execute(Command::from(hex_project::TrackCommand::AddTrack {
                     name: "synth".into(),
-                })
+                }))
                 .unwrap()
             else {
                 panic!("track")
             };
             model
-                .execute(Command::PlaceMidiClip {
+                .execute(Command::from(hex_project::MidiCommand::PlaceMidiClip {
                     track,
                     start: BeatTime::ONE,
                     length: BeatTime::from_quarters(4).unwrap(),
-                })
+                }))
                 .unwrap();
         }
         if populated {
             for name in ["space", "echo"] {
                 model
-                    .execute(Command::AddReturnTrack { name: name.into() })
+                    .execute(Command::from(hex_project::TrackCommand::AddReturnTrack {
+                        name: name.into(),
+                    }))
                     .unwrap();
             }
         }

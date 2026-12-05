@@ -635,12 +635,14 @@ impl EditorView {
                 if let Some(cmd) = tempo_command {
                     commands.push(*cmd);
                 }
-                commands.push(Command::CreateSessionMidiClip {
-                    track,
-                    scene,
-                    name: "captured midi".into(),
-                    source_length,
-                });
+                commands.push(Command::from(
+                    hex_project::ClipCommand::CreateSessionMidiClip {
+                        track,
+                        scene,
+                        name: "captured midi".into(),
+                        source_length,
+                    },
+                ));
                 (
                     commands,
                     Some(notes),
@@ -649,10 +651,12 @@ impl EditorView {
                 )
             }
         };
-        if !self.enqueue(Request::Edit(Command::RetrospectiveCapture {
-            commands,
-            session_notes,
-        })) {
+        if !self.enqueue(Request::Edit(Command::from(
+            hex_project::TrackCommand::RetrospectiveCapture {
+                commands,
+                session_notes,
+            },
+        ))) {
             return;
         }
         self.capture_midi.pending = Some((self.project_generation, track, through, status));

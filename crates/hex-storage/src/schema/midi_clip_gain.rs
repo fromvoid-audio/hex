@@ -157,38 +157,40 @@ mod tests {
     fn fixture() -> (Editor, hex_project::ClipId, hex_project::ClipId) {
         let mut editor = Editor::new(Project::new(48_000).unwrap(), 16).unwrap();
         let Created::Track(track) = editor
-            .execute(Command::AddTrack {
+            .execute(Command::from(hex_project::TrackCommand::AddTrack {
                 name: "midi".into(),
-            })
+            }))
             .unwrap()
         else {
             panic!("track")
         };
         let Created::Clip(arrangement) = editor
-            .execute(Command::PlaceMidiClip {
+            .execute(Command::from(hex_project::MidiCommand::PlaceMidiClip {
                 track,
                 start: BeatTime::ZERO,
                 length: BeatTime::from_quarters(4).unwrap(),
-            })
+            }))
             .unwrap()
         else {
             panic!("arrangement clip")
         };
         let Created::Scene(scene) = editor
-            .execute(Command::AddScene {
+            .execute(Command::from(hex_project::ClipCommand::AddScene {
                 name: "scene".into(),
-            })
+            }))
             .unwrap()
         else {
             panic!("scene")
         };
         let Created::SessionClip(session) = editor
-            .execute(Command::CreateSessionMidiClip {
-                track,
-                scene,
-                name: "session".into(),
-                source_length: BeatTime::from_quarters(4).unwrap(),
-            })
+            .execute(Command::from(
+                hex_project::ClipCommand::CreateSessionMidiClip {
+                    track,
+                    scene,
+                    name: "session".into(),
+                    source_length: BeatTime::from_quarters(4).unwrap(),
+                },
+            ))
             .unwrap()
         else {
             panic!("session clip")
@@ -204,10 +206,10 @@ mod tests {
         assert_eq!(migrated.snapshot(), editor.project().snapshot());
         for (clip, db) in [(arrangement, -6_000), (session, 3_000)] {
             editor
-                .execute(Command::SetMidiClipGain {
+                .execute(Command::from(hex_project::MidiCommand::SetMidiClipGain {
                     clip,
                     gain: ClipGain::new(db).unwrap(),
-                })
+                }))
                 .unwrap();
         }
         let project = editor.project();

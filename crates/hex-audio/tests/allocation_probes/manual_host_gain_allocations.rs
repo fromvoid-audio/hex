@@ -61,20 +61,21 @@ fn check_direct_utility_controls(filtered: bool) -> Result<(), Box<dyn Error>> {
         for block in [1, 7, 64, 512] {
             let mut editor = Editor::new(Project::new(rate)?, 16)?;
             let Created::Imported { track, asset, .. } =
-                editor.execute(Command::ImportAudioTrack {
+                editor.execute(Command::from(hex_project::ClipCommand::ImportAudioTrack {
                     name: "utility ramp source".into(),
                     path: "source.wav".into(),
                     sample_rate: rate,
                     frames: FRAMES,
-                })?
+                }))?
             else {
                 return Err("import".into());
             };
-            let Created::Device(device) = editor.execute(Command::InsertDevice {
-                track,
-                before: None,
-                state: neutral.clone(),
-            })?
+            let Created::Device(device) =
+                editor.execute(Command::from(hex_project::DeviceCommand::InsertDevice {
+                    track,
+                    before: None,
+                    state: neutral.clone(),
+                }))?
             else {
                 return Err("device".into());
             };
@@ -103,10 +104,12 @@ fn check_direct_utility_controls(filtered: bool) -> Result<(), Box<dyn Error>> {
                     [-0.125, 0.25],
                 ),
             ] {
-                editor.execute(Command::ReplaceDeviceState {
-                    device,
-                    state: neutral.clone(),
-                })?;
+                editor.execute(Command::from(
+                    hex_project::DeviceCommand::ReplaceDeviceState {
+                        device,
+                        state: neutral.clone(),
+                    },
+                ))?;
                 let (mut control, mut callback) = prepared::channel(rate)?;
                 control
                     .publish(prepare(&editor)?)
@@ -117,7 +120,9 @@ fn check_direct_utility_controls(filtered: bool) -> Result<(), Box<dyn Error>> {
                 assert_eq!(first, [SOURCE]);
 
                 let state = UTILITY_DEFINITION.patch_parameter(&neutral, parameter, value)?;
-                editor.execute(Command::ReplaceDeviceState { device, state })?;
+                editor.execute(Command::from(
+                    hex_project::DeviceCommand::ReplaceDeviceState { device, state },
+                ))?;
                 let revision = control
                     .publish(prepare(&editor)?)
                     .map_err(|_| "publish edit")?;
@@ -168,22 +173,24 @@ fn static_effect_output_trim_publication_preserves_pcm_and_allocates_nothing()
 -> Result<(), Box<dyn Error>> {
     for block in [1_usize, 7, 64, 512] {
         let mut editor = Editor::new(Project::new(48000)?, 16)?;
-        let Created::Imported { track, asset, .. } = editor.execute(Command::ImportAudioTrack {
-            name: "source".into(),
-            path: "source.wav".into(),
-            sample_rate: 48000,
-            frames: 131072,
-        })?
+        let Created::Imported { track, asset, .. } =
+            editor.execute(Command::from(hex_project::ClipCommand::ImportAudioTrack {
+                name: "source".into(),
+                path: "source.wav".into(),
+                sample_rate: 48000,
+                frames: 131072,
+            }))?
         else {
             return Err("import".into());
         };
-        let Created::Device(device) = editor.execute(Command::InsertDevice {
-            track,
-            before: None,
-            state: hex_engine::default_native_device_state(hex_engine::DeviceTypeId::from_static(
-                "hex.utility",
-            ))?,
-        })?
+        let Created::Device(device) =
+            editor.execute(Command::from(hex_project::DeviceCommand::InsertDevice {
+                track,
+                before: None,
+                state: hex_engine::default_native_device_state(
+                    hex_engine::DeviceTypeId::from_static("hex.utility"),
+                )?,
+            }))?
         else {
             return Err("device".into());
         };
@@ -217,7 +224,9 @@ fn static_effect_output_trim_publication_preserves_pcm_and_allocates_nothing()
                 .state()
                 .clone()
                 .with_output_gain_db(db)?;
-            editor.execute(Command::ReplaceDeviceState { device, state })?;
+            editor.execute(Command::from(
+                hex_project::DeviceCommand::ReplaceDeviceState { device, state },
+            ))?;
             let revision = control
                 .publish_with_policy_and_context_generation(
                     prepare(&editor)?,
@@ -292,38 +301,42 @@ fn effect_trim_keeps_mutable_note_phase_against_uninterrupted_playback_without_a
                 ParameterValue::Float(value),
             )?;
         }
-        let Created::Track(track) = editor.execute(Command::InsertTrackWithDevice {
-            name: "held".into(),
-            before_track: None,
-            slot: TrackDeviceSlot::Instrument,
-            state,
-        })?
+        let Created::Track(track) = editor.execute(Command::from(
+            hex_project::TrackCommand::InsertTrackWithDevice {
+                name: "held".into(),
+                before_track: None,
+                slot: TrackDeviceSlot::Instrument,
+                state,
+            },
+        ))?
         else {
             return Err("track".into());
         };
-        let Created::Clip(clip) = editor.execute(Command::PlaceMidiClip {
-            track,
-            start: BeatTime::ZERO,
-            length: BeatTime::from_quarters(16)?,
-        })?
+        let Created::Clip(clip) =
+            editor.execute(Command::from(hex_project::MidiCommand::PlaceMidiClip {
+                track,
+                start: BeatTime::ZERO,
+                length: BeatTime::from_quarters(16)?,
+            }))?
         else {
             return Err("clip".into());
         };
-        editor.execute(Command::AddMidiNote {
+        editor.execute(Command::from(hex_project::MidiCommand::AddMidiNote {
             clip,
             start: BeatTime::ZERO,
             duration: BeatTime::from_quarters(16)?,
             pitch: 60,
             channel: 0,
             velocity: 100,
-        })?;
-        let Created::Device(device) = editor.execute(Command::InsertDevice {
-            track,
-            before: None,
-            state: hex_engine::default_native_device_state(hex_engine::DeviceTypeId::from_static(
-                "hex.utility",
-            ))?,
-        })?
+        }))?;
+        let Created::Device(device) =
+            editor.execute(Command::from(hex_project::DeviceCommand::InsertDevice {
+                track,
+                before: None,
+                state: hex_engine::default_native_device_state(
+                    hex_engine::DeviceTypeId::from_static("hex.utility"),
+                )?,
+            }))?
         else {
             return Err("effect".into());
         };
@@ -366,7 +379,9 @@ fn effect_trim_keeps_mutable_note_phase_against_uninterrupted_playback_without_a
             .state()
             .clone()
             .with_output_gain_db(-6.0)?;
-        editor.execute(Command::ReplaceDeviceState { device, state })?;
+        editor.execute(Command::from(
+            hex_project::DeviceCommand::ReplaceDeviceState { device, state },
+        ))?;
         let sequence = control
             .publish_with_policy_and_context_generation(
                 Playback::try_from_prepared_with_session(prepare(&editor)?)?,

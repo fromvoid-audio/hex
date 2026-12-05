@@ -138,16 +138,20 @@ fn run_track_effect_move(case: MoveCase) {
     let pair_revision = if approve_interruption {
         // An independent third row deliberately stays on the existing
         // approved interrupted move policy.
-        h.run(Request::Edit(Command::AddTrack {
-            name: "third".into(),
-        }));
+        h.run(Request::Edit(Command::from(
+            hex_project::TrackCommand::AddTrack {
+                name: "third".into(),
+            },
+        )));
         h.applied(pair_revision).0
     } else {
         pair_revision
     };
-    let mixed = h.run(Request::Edit(Command::SetTrackGains {
-        gains: vec![(donor, DONOR_GAIN), (receiver, RECEIVER_GAIN)],
-    }));
+    let mixed = h.run(Request::Edit(Command::from(
+        hex_project::TrackCommand::SetTrackGains {
+            gains: vec![(donor, DONOR_GAIN), (receiver, RECEIVER_GAIN)],
+        },
+    )));
     let (mix_revision, _) = h.applied(pair_revision);
     h.run(Request::InsertPluginEffect(request(
         &mixed.state,
@@ -164,11 +168,13 @@ fn run_track_effect_move(case: MoveCase) {
     let selected = DeviceSelectionIds::new(&[device]).unwrap();
     let mut target = hex_project::Editor::new(before.project.as_ref().clone(), 8).unwrap();
     target
-        .execute(Command::MoveTrackDevices {
-            source: donor,
-            selected: selected.clone(),
-            destination: receiver,
-        })
+        .execute(Command::from(
+            hex_project::DeviceCommand::MoveTrackDevices {
+                source: donor,
+                selected: selected.clone(),
+                destination: receiver,
+            },
+        ))
         .unwrap();
     let live_worker = |h: &ResidentHarness| {
         let [Some((live, worker, _)), None] = h.plugin_progress.lock().unwrap().source_bindings
@@ -416,9 +422,11 @@ fn run_track_effect_move(case: MoveCase) {
     }
 
     const UPDATED_GAIN: f32 = RECEIVER_GAIN * 0.5;
-    let refreshed = h.run(Request::Edit(Command::SetTrackGains {
-        gains: vec![(receiver, UPDATED_GAIN)],
-    }));
+    let refreshed = h.run(Request::Edit(Command::from(
+        hex_project::TrackCommand::SetTrackGains {
+            gains: vec![(receiver, UPDATED_GAIN)],
+        },
+    )));
     assert!(refreshed.request_complete && refreshed.error.is_none());
     let deadline = Instant::now() + Duration::from_millis(800);
     loop {

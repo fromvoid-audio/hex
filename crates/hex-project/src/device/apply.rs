@@ -4,9 +4,12 @@ use super::reorder::{
 };
 use super::*;
 
-pub(crate) fn apply(project: &mut Project, command: Command) -> Result<crate::Created, Invalid> {
+pub(crate) fn apply(
+    project: &mut Project,
+    command: DeviceCommand,
+) -> Result<crate::Created, Invalid> {
     match command {
-        Command::InsertDevice {
+        DeviceCommand::InsertDevice {
             track,
             before,
             state,
@@ -14,7 +17,7 @@ pub(crate) fn apply(project: &mut Project, command: Command) -> Result<crate::Cr
             let id = insert(project, track, before, state)?;
             Ok(crate::Created::Device(id))
         }
-        Command::ReplaceTrackDevice {
+        DeviceCommand::ReplaceTrackDevice {
             track,
             replacing,
             state,
@@ -35,11 +38,11 @@ pub(crate) fn apply(project: &mut Project, command: Command) -> Result<crate::Cr
             project.track_mut(track)?.devices[index] = Device::fresh_serial_leaf(id, state);
             Ok(crate::Created::Device(id))
         }
-        Command::InsertMidiProcessor { track, state } => {
+        DeviceCommand::InsertMidiProcessor { track, state } => {
             let id = insert_midi_processor(project, track, state)?;
             Ok(crate::Created::Device(id))
         }
-        Command::RemoveMidiProcessor { track } => {
+        DeviceCommand::RemoveMidiProcessor { track } => {
             let target = project
                 .track(track)
                 .ok_or(Invalid("track no longer exists"))?;
@@ -49,7 +52,7 @@ pub(crate) fn apply(project: &mut Project, command: Command) -> Result<crate::Cr
             project.track_mut(track)?.midi_processor = None;
             Ok(crate::Created::None)
         }
-        Command::ReplaceTrackMidiProcessor {
+        DeviceCommand::ReplaceTrackMidiProcessor {
             track,
             replacing,
             state,
@@ -67,11 +70,11 @@ pub(crate) fn apply(project: &mut Project, command: Command) -> Result<crate::Cr
             project.track_mut(track)?.midi_processor = Some(Device::fresh_serial_leaf(id, state));
             Ok(crate::Created::Device(id))
         }
-        Command::InsertInstrument { track, state } => {
+        DeviceCommand::InsertInstrument { track, state } => {
             let id = insert_instrument(project, track, state)?;
             Ok(crate::Created::Device(id))
         }
-        Command::RemoveInstrument { track } => {
+        DeviceCommand::RemoveInstrument { track } => {
             if project
                 .track(track)
                 .ok_or(Invalid("track no longer exists"))?
@@ -83,7 +86,7 @@ pub(crate) fn apply(project: &mut Project, command: Command) -> Result<crate::Cr
             project.bind_track_source(track, None)?;
             Ok(crate::Created::None)
         }
-        Command::ReplaceTrackInstrument {
+        DeviceCommand::ReplaceTrackInstrument {
             track,
             replacing,
             state,
@@ -104,7 +107,7 @@ pub(crate) fn apply(project: &mut Project, command: Command) -> Result<crate::Cr
             project.track_mut(track)?.instrument_position = Some(0);
             Ok(crate::Created::Device(id))
         }
-        Command::RemoveDevice(id) => {
+        DeviceCommand::RemoveDevice(id) => {
             if let Some(source) = project.source_owning_device(id) {
                 project.remove_source_device(source, id)?;
                 return Ok(crate::Created::None);
@@ -161,7 +164,7 @@ pub(crate) fn apply(project: &mut Project, command: Command) -> Result<crate::Cr
             }
             Ok(crate::Created::None)
         }
-        Command::MoveDevice {
+        DeviceCommand::MoveDevice {
             device,
             track,
             before,
@@ -169,7 +172,7 @@ pub(crate) fn apply(project: &mut Project, command: Command) -> Result<crate::Cr
             move_device(project, device, track, before)?;
             Ok(crate::Created::None)
         }
-        Command::MoveTrackDevice {
+        DeviceCommand::MoveTrackDevice {
             device,
             track,
             before,
@@ -177,7 +180,7 @@ pub(crate) fn apply(project: &mut Project, command: Command) -> Result<crate::Cr
             move_track_device(project, device, None, track, before)?;
             Ok(crate::Created::None)
         }
-        Command::MoveTrackDevices {
+        DeviceCommand::MoveTrackDevices {
             source,
             selected,
             destination,
@@ -188,7 +191,7 @@ pub(crate) fn apply(project: &mut Project, command: Command) -> Result<crate::Cr
             }
             Ok(crate::Created::None)
         }
-        Command::ReorderDevices {
+        DeviceCommand::ReorderDevices {
             owner,
             selected,
             before,
@@ -196,10 +199,10 @@ pub(crate) fn apply(project: &mut Project, command: Command) -> Result<crate::Cr
             reorder_selection(project, owner, &selected, before)?;
             Ok(crate::Created::None)
         }
-        Command::InsertNestedDevice { parent, state } => {
+        DeviceCommand::InsertNestedDevice { parent, state } => {
             unit_parent::insert(project, parent, state)
         }
-        Command::MoveNativeSourceDevice {
+        DeviceCommand::MoveNativeSourceDevice {
             source,
             device,
             before,
@@ -207,15 +210,15 @@ pub(crate) fn apply(project: &mut Project, command: Command) -> Result<crate::Cr
             project.move_source_device(source, device, before)?;
             Ok(crate::Created::None)
         }
-        Command::ReparentDevice { device, parent } => {
+        DeviceCommand::ReparentDevice { device, parent } => {
             unit_parent::apply(project, device, parent)?;
             Ok(crate::Created::None)
         }
-        Command::ReplaceDeviceState { device, state } => {
+        DeviceCommand::ReplaceDeviceState { device, state } => {
             project.edit_device(device, |d| d.replace_state(state))?;
             Ok(crate::Created::None)
         }
-        Command::ReplaceDeviceStateWithIdentityReservation {
+        DeviceCommand::ReplaceDeviceStateWithIdentityReservation {
             automation,
             device,
             expected_state,
@@ -248,7 +251,7 @@ pub(crate) fn apply(project: &mut Project, command: Command) -> Result<crate::Cr
             project.next_id = next;
             Ok(crate::Created::None)
         }
-        Command::CompareDevice {
+        DeviceCommand::CompareDevice {
             device,
             expected,
             action,
@@ -256,7 +259,7 @@ pub(crate) fn apply(project: &mut Project, command: Command) -> Result<crate::Cr
             project.edit_device(device, |d| d.compare(expected, action))?;
             Ok(crate::Created::None)
         }
-        Command::ReplaceDeviceComparison {
+        DeviceCommand::ReplaceDeviceComparison {
             device,
             state,
             comparison,
@@ -272,14 +275,14 @@ pub(crate) fn apply(project: &mut Project, command: Command) -> Result<crate::Cr
             })?;
             Ok(crate::Created::None)
         }
-        Command::SetDeviceBypass { device, bypassed } => {
+        DeviceCommand::SetDeviceBypass { device, bypassed } => {
             project.edit_device(device, |d| {
                 d.bypassed = bypassed;
                 Ok(())
             })?;
             Ok(crate::Created::None)
         }
-        Command::ToggleDeviceBypass { device } => {
+        DeviceCommand::ToggleDeviceBypass { device } => {
             project.edit_device(device, |d| {
                 d.bypassed = !d.bypassed;
                 Ok(())

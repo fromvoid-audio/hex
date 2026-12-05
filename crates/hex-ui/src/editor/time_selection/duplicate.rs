@@ -124,11 +124,11 @@ impl EditorView {
             return;
         };
         let revision = self.state.as_ref().map_or(0, |state| state.revision);
-        let command = Command::CopyTimeRangeTo {
+        let command = Command::from(hex_project::ClipCommand::CopyTimeRangeTo {
             range: range.clone(),
             track: range.tracks()[0],
             frame: range.end(),
-        }
+        })
         .with_locked_automation(self.automation_view.locked);
         let Some(selection_intent_epoch) = self.interaction.selection_intent_epoch else {
             self.error = Some(
@@ -200,13 +200,9 @@ impl EditorView {
                     && matches!(
                         request,
                         Request::Edit(command)
-                            if matches!(
-                                command.unwrap_locked(),
-                                Command::CopyTimeRangeTo { range, track, frame }
-                                    if *range == pending.source
+                            if matches!((command.unwrap_locked()).as_clip(), Some(hex_project::ClipCommand::CopyTimeRangeTo { range, track, frame }) if *range == pending.source
                                         && pending.range.tracks().first() == Some(track)
-                                        && pending.range.start() == *frame
-                            )
+                                        && pending.range.start() == *frame)
                     )
             })
     }
@@ -355,11 +351,11 @@ impl EditorView {
         else {
             return;
         };
-        let command = Command::CopyTimeRangeTo {
+        let command = Command::from(hex_project::ClipCommand::CopyTimeRangeTo {
             range: source.clone(),
             track: source.tracks()[0],
             frame: source.end(),
-        }
+        })
         .with_locked_automation(self.automation_view.locked);
         self.interaction.ahead_time_range_move = Some(PendingTimeRangeMove {
             source,
@@ -457,13 +453,9 @@ impl EditorView {
                     matches!(
                         request,
                         Request::Edit(command)
-                            if matches!(
-                                command.unwrap_locked(),
-                                Command::CopyTimeRangeTo { range, track, frame }
-                                    if *range == pending.source
+                            if matches!((command.unwrap_locked()).as_clip(), Some(hex_project::ClipCommand::CopyTimeRangeTo { range, track, frame }) if *range == pending.source
                                         && pending.range.tracks().first() == Some(track)
-                                        && pending.range.start() == *frame
-                            )
+                                        && pending.range.start() == *frame)
                     )
                 });
         if matches_ahead {

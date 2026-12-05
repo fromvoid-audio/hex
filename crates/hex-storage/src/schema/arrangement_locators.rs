@@ -124,7 +124,9 @@ mod tests {
     fn locators_preserve_prior_bytes_without_a_curve_envelope() {
         let mut editor = Editor::new(Project::new(48_000).unwrap(), 8).unwrap();
         editor
-            .execute(Command::AddArrangementLocator { frame: 40 })
+            .execute(Command::from(
+                hex_project::SectionCommand::AddArrangementLocator { frame: 40 },
+            ))
             .unwrap();
         let project = editor.project();
         let legacy_bytes = crate::encode_stacked_legacy(project).unwrap();
@@ -140,12 +142,12 @@ mod tests {
     fn locators_round_trip_over_a_prior_s_curve_document() {
         let mut editor = Editor::new(Project::new(48_000).unwrap(), 8).unwrap();
         let Created::Imported { clip, .. } = editor
-            .execute(Command::ImportAudioTrack {
+            .execute(Command::from(hex_project::ClipCommand::ImportAudioTrack {
                 name: "sample".into(),
                 path: "sample.wav".into(),
                 sample_rate: 48_000,
                 frames: 101,
-            })
+            }))
             .unwrap()
         else {
             panic!("import")
@@ -154,7 +156,9 @@ mod tests {
             .unwrap()
             .with_curve_laws([ClipFade::DEFAULT_S_CURVE; 2]);
         editor
-            .execute(Command::SetClipFadeEnvelope { clip, fade })
+            .execute(Command::from(
+                hex_project::ClipCommand::SetClipFadeEnvelope { clip, fade },
+            ))
             .unwrap();
         let prior = crate::encode_stacked_legacy(editor.project()).unwrap();
         assert_eq!(
@@ -167,19 +171,25 @@ mod tests {
         assert_eq!(crate::encode_stacked_legacy(&migrated).unwrap(), prior);
 
         let Created::ArrangementLocator(locator) = editor
-            .execute(Command::AddArrangementLocator { frame: 40 })
+            .execute(Command::from(
+                hex_project::SectionCommand::AddArrangementLocator { frame: 40 },
+            ))
             .unwrap()
         else {
             panic!("locator")
         };
         editor
-            .execute(Command::RenameArrangementLocator {
-                locator,
-                name: Some("Verse".into()),
-            })
+            .execute(Command::from(
+                hex_project::SectionCommand::RenameArrangementLocator {
+                    locator,
+                    name: Some("Verse".into()),
+                },
+            ))
             .unwrap();
         editor
-            .execute(Command::AddArrangementLocator { frame: 101 })
+            .execute(Command::from(
+                hex_project::SectionCommand::AddArrangementLocator { frame: 101 },
+            ))
             .unwrap();
         let expected = editor.project();
         let bytes = crate::encode_stacked_legacy(expected).unwrap();

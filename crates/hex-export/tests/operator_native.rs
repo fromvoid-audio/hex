@@ -85,12 +85,14 @@ fn operator_revision_with_tuning(
 ) -> Arc<PreparedRevision> {
     let mut editor = Editor::new(Project::new(RATE).expect("project"), 16).expect("editor");
     let track = match editor
-        .execute(Command::InsertTrackWithDevice {
-            name: "operator export".into(),
-            before_track: None,
-            slot: hex_project::TrackDeviceSlot::Instrument,
-            state: hex_project::default_instrument_state().expect("fixture instrument state"),
-        })
+        .execute(Command::from(
+            hex_project::TrackCommand::InsertTrackWithDevice {
+                name: "operator export".into(),
+                before_track: None,
+                slot: hex_project::TrackDeviceSlot::Instrument,
+                state: hex_project::default_instrument_state().expect("fixture instrument state"),
+            },
+        ))
         .expect("MIDI track")
     {
         Created::Track(track) => track,
@@ -103,31 +105,33 @@ fn operator_revision_with_tuning(
         .expect("default instrument")
         .id();
     editor
-        .execute(Command::ReplaceDeviceState {
-            device: instrument,
-            state,
-        })
+        .execute(Command::from(
+            hex_project::DeviceCommand::ReplaceDeviceState {
+                device: instrument,
+                state,
+            },
+        ))
         .expect("register Operator state");
     let clip = match editor
-        .execute(Command::PlaceMidiClip {
+        .execute(Command::from(hex_project::MidiCommand::PlaceMidiClip {
             track,
             start: BeatTime::ZERO,
             length: BeatTime::from_quarters(8).expect("clip length"),
-        })
+        }))
         .expect("MIDI clip")
     {
         Created::Clip(clip) => clip,
         _ => panic!("expected MIDI clip"),
     };
     editor
-        .execute(Command::AddMidiNote {
+        .execute(Command::from(hex_project::MidiCommand::AddMidiNote {
             clip,
             start: BeatTime::ZERO,
             duration: BeatTime::from_ratio(1, 4).expect("note duration"),
             pitch: 69,
             channel: 0,
             velocity: 127,
-        })
+        }))
         .expect("MIDI note");
 
     if let Some(hz) = hz {
@@ -135,10 +139,10 @@ fn operator_revision_with_tuning(
         let mut scale = tuning.scale();
         scale.set_reference(69, hz, 0).expect("tuned reference");
         editor
-            .execute(Command::SetTuning(
+            .execute(Command::from(hex_project::TrackCommand::SetTuning(
                 hex_tuning::ProjectTuning::new(true, scale, tuning.audition())
                     .expect("valid tuning"),
-            ))
+            )))
             .expect("project tuning");
     }
     Arc::new(

@@ -48,29 +48,35 @@ fn rendered_ruler_case(cx: &mut TestAppContext, stateful: bool) {
     let _guard = graph_layout_tests::status_fixture_guard();
     let (mut visual, editor, _environment, clip) = fixture(cx);
     editor.update(cx, |view, _| {
-        assert!(view.enqueue(Request::Edit(Command::MoveMidiClip {
-            clip,
-            track: view.selected_track.unwrap(),
-            start: BeatTime::from_quarters(8).unwrap(),
-        })));
+        assert!(view.enqueue(Request::Edit(Command::from(
+            hex_project::MidiCommand::MoveMidiClip {
+                clip,
+                track: view.selected_track.unwrap(),
+                start: BeatTime::from_quarters(8).unwrap(),
+            }
+        ))));
     });
     pump(&editor, &mut visual);
     editor.update(cx, |view, _| {
-        assert!(view.enqueue(Request::Edit(Command::AddMidiNote {
-            clip,
-            start: BeatTime::ONE,
-            duration: BeatTime::from_raw(BeatTime::ONE.raw() / 4),
-            pitch: 60,
-            channel: 0,
-            velocity: 100,
-        })));
+        assert!(view.enqueue(Request::Edit(Command::from(
+            hex_project::MidiCommand::AddMidiNote {
+                clip,
+                start: BeatTime::ONE,
+                duration: BeatTime::from_raw(BeatTime::ONE.raw() / 4),
+                pitch: 60,
+                channel: 0,
+                velocity: 100,
+            }
+        ))));
     });
     pump(&editor, &mut visual);
     editor.update(cx, |view, _| {
-        assert!(view.enqueue(Request::Edit(Command::InsertInstrument {
-            track: view.selected_track.unwrap(),
-            state: hex_project::default_instrument_state().unwrap(),
-        })));
+        assert!(view.enqueue(Request::Edit(Command::from(
+            hex_project::DeviceCommand::InsertInstrument {
+                track: view.selected_track.unwrap(),
+                state: hex_project::default_instrument_state().unwrap(),
+            }
+        ))));
     });
     pump(&editor, &mut visual);
     if stateful {
@@ -183,15 +189,17 @@ fn rendered_note_editor_playhead_stays_visible_past_short_source_and_scope_insid
     let _guard = graph_layout_tests::status_fixture_guard();
     let (mut visual, editor, _environment, clip) = fixture(cx);
     editor.update(cx, |view, _| {
-        assert!(view.enqueue(Request::Edit(Command::SetMidiClipSource {
-            clip,
-            source_length: BeatTime::from_ratio(5, 4).unwrap(),
-            source_start: BeatTime::ZERO,
-            loop_start: BeatTime::ZERO,
-            loop_end: BeatTime::from_ratio(1, 2).unwrap(),
-            looping: false,
-            length: BeatTime::from_quarters(4).unwrap(),
-        })));
+        assert!(view.enqueue(Request::Edit(Command::from(
+            hex_project::MidiCommand::SetMidiClipSource {
+                clip,
+                source_length: BeatTime::from_ratio(5, 4).unwrap(),
+                source_start: BeatTime::ZERO,
+                loop_start: BeatTime::ZERO,
+                loop_end: BeatTime::from_ratio(1, 2).unwrap(),
+                looping: false,
+                length: BeatTime::from_quarters(4).unwrap(),
+            }
+        ))));
     });
     pump(&editor, &mut visual);
     let (mut output, mut backend) =
@@ -230,7 +238,9 @@ fn rendered_console_cue_requires_active_clip_and_moves_only_accepted_source_curs
     let _guard = graph_layout_tests::status_fixture_guard();
     let (mut visual, editor, _environment, _) = fixture(cx);
     editor.update(cx, |view, _| {
-        assert!(view.enqueue(Request::Edit(Command::AddScene { name: "cue".into() })));
+        assert!(view.enqueue(Request::Edit(Command::from(
+            hex_project::ClipCommand::AddScene { name: "cue".into() }
+        ))));
     });
     pump(&editor, &mut visual);
     let (track, scene) = editor.read_with(cx, |view, _| {
@@ -240,12 +250,14 @@ fn rendered_console_cue_requires_active_clip_and_moves_only_accepted_source_curs
         )
     });
     editor.update(cx, |view, _| {
-        assert!(view.enqueue(Request::Edit(Command::CreateSessionMidiClip {
-            track,
-            scene,
-            name: "console cue".into(),
-            source_length: BeatTime::from_quarters(4).unwrap(),
-        })));
+        assert!(view.enqueue(Request::Edit(Command::from(
+            hex_project::ClipCommand::CreateSessionMidiClip {
+                track,
+                scene,
+                name: "console cue".into(),
+                source_length: BeatTime::from_quarters(4).unwrap(),
+            }
+        ))));
     });
     pump(&editor, &mut visual);
     let clip = editor.update(cx, |view, cx| {

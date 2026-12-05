@@ -10,90 +10,94 @@ fn b(value: u64) -> BeatTime {
 fn fixture(length: u64) -> (Project, SectionId) {
     let mut editor = Editor::new(Project::new(8_000).unwrap(), 32).unwrap();
     let Created::Imported { track, clip, .. } = editor
-        .execute(Command::ImportAudioTrack {
+        .execute(Command::from(hex_project::ClipCommand::ImportAudioTrack {
             name: "audio".into(),
             path: "Original.wav".into(),
             sample_rate: 8_000,
             frames: 48_000,
-        })
+        }))
         .unwrap()
     else {
         panic!("audio")
     };
     editor
-        .execute(Command::SetClipLooping {
+        .execute(Command::from(hex_project::ClipCommand::SetClipLooping {
             clip,
             looping: true,
-        })
+        }))
         .unwrap();
     editor
-        .execute(Command::SetClipSourcePhase { clip, phase: 173 })
+        .execute(Command::from(
+            hex_project::ClipCommand::SetClipSourcePhase { clip, phase: 173 },
+        ))
         .unwrap();
     editor
-        .execute(Command::ReplaceTrackGainEnvelope {
-            track,
-            points: vec![
-                hex_project::GainPoint {
-                    beat: b(0),
-                    gain: 0.3,
-                    incoming_gain: None,
-                    outgoing: hex_project::GainInterpolation::Linear,
-                },
-                hex_project::GainPoint {
-                    beat: b(8),
-                    gain: 0.9,
-                    incoming_gain: None,
-                    outgoing: hex_project::GainInterpolation::Linear,
-                },
-            ],
-        })
+        .execute(Command::from(
+            hex_project::AutomationCommand::ReplaceTrackGainEnvelope {
+                track,
+                points: vec![
+                    hex_project::GainPoint {
+                        beat: b(0),
+                        gain: 0.3,
+                        incoming_gain: None,
+                        outgoing: hex_project::GainInterpolation::Linear,
+                    },
+                    hex_project::GainPoint {
+                        beat: b(8),
+                        gain: 0.9,
+                        incoming_gain: None,
+                        outgoing: hex_project::GainInterpolation::Linear,
+                    },
+                ],
+            },
+        ))
         .unwrap();
     let Created::Track(midi) = editor
-        .execute(Command::AddTrack {
+        .execute(Command::from(hex_project::TrackCommand::AddTrack {
             name: "midi".into(),
-        })
+        }))
         .unwrap()
     else {
         panic!("midi")
     };
     let Created::Clip(midi_clip) = editor
-        .execute(Command::PlaceMidiClip {
+        .execute(Command::from(hex_project::MidiCommand::PlaceMidiClip {
             track: midi,
             start: b(1),
             length: b(60),
-        })
+        }))
         .unwrap()
     else {
         panic!("clip")
     };
     editor
-        .execute(Command::AddMidiNote {
+        .execute(Command::from(hex_project::MidiCommand::AddMidiNote {
             clip: midi_clip,
             start: b(2),
             duration: b(3),
             pitch: 60,
             channel: 0,
             velocity: 90,
-        })
+        }))
         .unwrap();
     editor
-        .execute(Command::SetTempoPoint {
+        .execute(Command::from(hex_project::TrackCommand::SetTempoPoint {
             beat: b(24),
             tempo: Tempo::new(90_000_000).unwrap(),
-        })
+        }))
         .unwrap();
     editor
-        .execute(Command::SetMeterPoint {
+        .execute(Command::from(hex_project::TrackCommand::SetMeterPoint {
             beat: b(16),
             meter: Meter::new(3, 4).unwrap(),
-        })
+        }))
         .unwrap();
     editor
-        .execute(Command::SetLoopRegion {
+        .execute(Command::from(hex_project::TrackCommand::SetLoopRegion {
             start: 100,
             end: 8_000,
             enabled: true,
-        })
+        }))
         .unwrap();
     let mut moved = None;
     for (name, color, start, end) in [
@@ -103,12 +107,14 @@ fn fixture(length: u64) -> (Project, SectionId) {
         ("Neighbor", ElementColor::Rose, 48, 56),
     ] {
         let Created::ArrangementSection(id) = editor
-            .execute(Command::AddArrangementSection {
-                name: name.into(),
-                color,
-                start: b(start),
-                end: b(end),
-            })
+            .execute(Command::from(
+                hex_project::SectionCommand::AddArrangementSection {
+                    name: name.into(),
+                    color,
+                    start: b(start),
+                    end: b(end),
+                },
+            ))
             .unwrap()
         else {
             panic!("section")
@@ -224,10 +230,10 @@ fn marker_move_carves_edges_covers_and_splits_with_one_history_edge_and_no_music
     for &(length, start, expected) in cases {
         let (project, id) = fixture(length);
         let before = project.snapshot();
-        let command = Command::MoveArrangementSectionMarker {
+        let command = Command::from(hex_project::SectionCommand::MoveArrangementSectionMarker {
             section: id,
             start: b(start),
-        };
+        });
         assert!(
             !command.requires_section_publication(),
             "metadata-only admission"
@@ -295,41 +301,51 @@ fn marker_move_refusals_preserve_ids_history_and_strict_resize_contract() {
     let mut editor = Editor::new(project, 8).unwrap();
     assert!(
         editor
-            .execute(Command::SetArrangementSectionRange {
-                section: id,
-                start: b(34),
-                end: b(36)
-            })
+            .execute(Command::from(
+                hex_project::SectionCommand::SetArrangementSectionRange {
+                    section: id,
+                    start: b(34),
+                    end: b(36)
+                }
+            ))
             .is_err()
     );
     assert!(
         editor
-            .execute(Command::MoveArrangementSectionMarker {
-                section: id,
-                start: BeatTime::from_raw(u64::MAX)
-            })
+            .execute(Command::from(
+                hex_project::SectionCommand::MoveArrangementSectionMarker {
+                    section: id,
+                    start: BeatTime::from_raw(u64::MAX)
+                }
+            ))
             .is_err()
     );
     assert_eq!(editor.project().snapshot(), before);
     assert!(!editor.can_undo());
     editor
-        .execute(Command::MoveArrangementSectionMarker {
-            section: id,
-            start: b(0),
-        })
+        .execute(Command::from(
+            hex_project::SectionCommand::MoveArrangementSectionMarker {
+                section: id,
+                start: b(0),
+            },
+        ))
         .unwrap();
     assert_eq!(editor.project().snapshot(), before);
     assert!(!editor.can_undo(), "stationary move is a no-op");
     editor
-        .execute(Command::RemoveArrangementSection(id))
+        .execute(Command::from(
+            hex_project::SectionCommand::RemoveArrangementSection(id),
+        ))
         .unwrap();
     let removed = editor.project().snapshot();
     assert!(
         editor
-            .execute(Command::MoveArrangementSectionMarker {
-                section: id,
-                start: b(20)
-            })
+            .execute(Command::from(
+                hex_project::SectionCommand::MoveArrangementSectionMarker {
+                    section: id,
+                    start: b(20)
+                }
+            ))
             .is_err()
     );
     assert_eq!(editor.project().snapshot(), removed);
@@ -341,10 +357,12 @@ fn marker_move_refusals_preserve_ids_history_and_strict_resize_contract() {
     let mut editor = Editor::new(Project::from_snapshot(exhausted.clone()).unwrap(), 8).unwrap();
     assert!(
         editor
-            .execute(Command::MoveArrangementSectionMarker {
-                section: id,
-                start: b(34)
-            })
+            .execute(Command::from(
+                hex_project::SectionCommand::MoveArrangementSectionMarker {
+                    section: id,
+                    start: b(34)
+                }
+            ))
             .is_err()
     );
     assert_eq!(editor.project().snapshot(), exhausted);
@@ -370,10 +388,10 @@ fn contained_marker_move_respects_section_capacity_without_publishing_a_partial_
         snapshot.next_id += 1;
     }
     let project = Project::from_snapshot(snapshot.clone()).unwrap();
-    let command = Command::MoveArrangementSectionMarker {
+    let command = Command::from(hex_project::SectionCommand::MoveArrangementSectionMarker {
         section: id,
         start: b(34),
-    };
+    });
     assert!(project.preview_arrangement_section_edit(&command).is_err());
     let mut editor = Editor::new(project, 8).unwrap();
     assert!(editor.execute(command).is_err());
@@ -440,11 +458,13 @@ fn marker_resize_carves_both_edges_and_cover_without_touching_music_or_history_f
             .find(|s| s.name() == name)
             .unwrap()
             .id();
-        let command = Command::ResizeArrangementSectionMarker {
-            section: id,
-            edge,
-            boundary: b(boundary),
-        };
+        let command = Command::from(
+            hex_project::SectionCommand::ResizeArrangementSectionMarker {
+                section: id,
+                edge,
+                boundary: b(boundary),
+            },
+        );
         assert!(!command.requires_section_publication());
         let preview = project.preview_arrangement_section_edit(&command).unwrap();
         assert_eq!(project.snapshot(), before);
@@ -505,11 +525,13 @@ fn marker_resize_carves_both_edges_and_cover_without_touching_music_or_history_f
         };
         assert!(
             editor
-                .execute(Command::ResizeArrangementSectionMarker {
-                    section: id,
-                    edge,
-                    boundary: opposite
-                })
+                .execute(Command::from(
+                    hex_project::SectionCommand::ResizeArrangementSectionMarker {
+                        section: id,
+                        edge,
+                        boundary: opposite
+                    }
+                ))
                 .is_err()
         );
         assert_eq!(editor.project().snapshot(), before);
@@ -527,40 +549,46 @@ fn only_marker_commands_leave_every_audio_input_unchanged() {
         project.differs_only_in_arrangement_sections(editor.project())
     };
     for command in [
-        Command::AddArrangementSection {
+        Command::from(hex_project::SectionCommand::AddArrangementSection {
             name: "Added".into(),
             color: ElementColor::Green,
             start: b(60),
             end: b(64),
-        },
-        Command::MoveArrangementSectionMarker {
+        }),
+        Command::from(hex_project::SectionCommand::MoveArrangementSectionMarker {
             section,
             start: b(2),
-        },
-        Command::RenameArrangementSection {
+        }),
+        Command::from(hex_project::SectionCommand::RenameArrangementSection {
             section,
             name: "Renamed".into(),
-        },
-        Command::SetArrangementSectionColor {
+        }),
+        Command::from(hex_project::SectionCommand::SetArrangementSectionColor {
             section,
             color: ElementColor::Green,
-        },
-        Command::RemoveArrangementSection(section),
+        }),
+        Command::from(hex_project::SectionCommand::RemoveArrangementSection(
+            section,
+        )),
     ] {
         assert!(changed(command));
     }
     for command in [
-        Command::DuplicateArrangementSection(section),
-        Command::DeleteArrangementSection(section),
-        Command::SetTempoPoint {
+        Command::from(hex_project::SectionCommand::DuplicateArrangementSection(
+            section,
+        )),
+        Command::from(hex_project::SectionCommand::DeleteArrangementSection(
+            section,
+        )),
+        Command::from(hex_project::TrackCommand::SetTempoPoint {
             beat: b(4),
             tempo: Tempo::new(100_000_000).unwrap(),
-        },
-        Command::SetLoopRegion {
+        }),
+        Command::from(hex_project::TrackCommand::SetLoopRegion {
             start: 0,
             end: 4_000,
             enabled: true,
-        },
+        }),
     ] {
         assert!(!changed(command));
     }

@@ -36,13 +36,15 @@ mod idle_tests {
             hex_project::Editor::new(hex_project::Project::new(48_000).unwrap(), 8).unwrap();
         let mut insert = || {
             let hex_project::Created::Device(device) = editor
-                .execute(hex_project::Command::InsertMainDevice {
-                    before: None,
-                    state: hex_engine::default_native_device_state(
-                        hex_engine::DeviceTypeId::from_static("hex.utility"),
-                    )
-                    .unwrap(),
-                })
+                .execute(hex_project::Command::from(
+                    hex_project::DeviceCommand::InsertMainDevice {
+                        before: None,
+                        state: hex_engine::default_native_device_state(
+                            hex_engine::DeviceTypeId::from_static("hex.utility"),
+                        )
+                        .unwrap(),
+                    },
+                ))
                 .unwrap()
             else {
                 panic!("device")
@@ -364,32 +366,40 @@ mod pool_reclamation_tests {
         let mut editor =
             hex_project::Editor::new(hex_project::Project::new(48_000).unwrap(), 16).unwrap();
         let hex_project::Created::Track(track_a) = editor
-            .execute(hex_project::Command::AddTrack { name: "a".into() })
+            .execute(hex_project::Command::from(
+                hex_project::TrackCommand::AddTrack { name: "a".into() },
+            ))
             .unwrap()
         else {
             panic!("track a");
         };
         let hex_project::Created::Track(track_b) = editor
-            .execute(hex_project::Command::AddTrack { name: "b".into() })
+            .execute(hex_project::Command::from(
+                hex_project::TrackCommand::AddTrack { name: "b".into() },
+            ))
             .unwrap()
         else {
             panic!("track b");
         };
         let hex_project::Created::Device(live_main) = editor
-            .execute(hex_project::Command::InsertMainDevice {
-                before: None,
-                state: vst3_state(1),
-            })
+            .execute(hex_project::Command::from(
+                hex_project::DeviceCommand::InsertMainDevice {
+                    before: None,
+                    state: vst3_state(1),
+                },
+            ))
             .unwrap()
         else {
             panic!("main device");
         };
         let hex_project::Created::Device(moved_device) = editor
-            .execute(hex_project::Command::InsertDevice {
-                track: track_b,
-                before: None,
-                state: vst3_state(2),
-            })
+            .execute(hex_project::Command::from(
+                hex_project::DeviceCommand::InsertDevice {
+                    track: track_b,
+                    before: None,
+                    state: vst3_state(2),
+                },
+            ))
             .unwrap()
         else {
             panic!("track b device");
@@ -465,23 +475,29 @@ mod pool_reclamation_tests {
         let mut editor =
             hex_project::Editor::new(hex_project::Project::new(48_000).unwrap(), 16).unwrap();
         let hex_project::Created::Track(track_a) = editor
-            .execute(hex_project::Command::AddTrack { name: "a".into() })
+            .execute(hex_project::Command::from(
+                hex_project::TrackCommand::AddTrack { name: "a".into() },
+            ))
             .unwrap()
         else {
             panic!("track a");
         };
         let hex_project::Created::Track(track_b) = editor
-            .execute(hex_project::Command::AddTrack { name: "b".into() })
+            .execute(hex_project::Command::from(
+                hex_project::TrackCommand::AddTrack { name: "b".into() },
+            ))
             .unwrap()
         else {
             panic!("track b");
         };
         let hex_project::Created::Device(moved_device) = editor
-            .execute(hex_project::Command::InsertDevice {
-                track: track_b,
-                before: None,
-                state: vst3_state(1),
-            })
+            .execute(hex_project::Command::from(
+                hex_project::DeviceCommand::InsertDevice {
+                    track: track_b,
+                    before: None,
+                    state: vst3_state(1),
+                },
+            ))
             .unwrap()
         else {
             panic!("track b device");
@@ -709,10 +725,12 @@ mod pool_reclamation_tests {
         // Run 2.5x active_capacity add -> replace -> remove -> undo -> redo cycles.
         for cycle in 0..(active_capacity * 5 / 2) {
             let hex_project::Created::Device(first) = editor
-                .execute(hex_project::Command::InsertMainDevice {
-                    before: None,
-                    state: vst3_state(1),
-                })
+                .execute(hex_project::Command::from(
+                    hex_project::DeviceCommand::InsertMainDevice {
+                        before: None,
+                        state: vst3_state(1),
+                    },
+                ))
                 .unwrap()
             else {
                 panic!("first insert");
@@ -732,10 +750,12 @@ mod pool_reclamation_tests {
 
             // Replace with a second device and verify the old slot retires.
             let hex_project::Created::Device(replaced) = editor
-                .execute(hex_project::Command::ReplaceMainDevice {
-                    replacing: first,
-                    state: vst3_state(2),
-                })
+                .execute(hex_project::Command::from(
+                    hex_project::DeviceCommand::ReplaceMainDevice {
+                        replacing: first,
+                        state: vst3_state(2),
+                    },
+                ))
                 .unwrap()
             else {
                 panic!("replace insert");
@@ -756,7 +776,9 @@ mod pool_reclamation_tests {
 
             // Remove the replacement device and verify its slot retires.
             editor
-                .execute(hex_project::Command::RemoveDevice(replaced))
+                .execute(hex_project::Command::from(
+                    hex_project::DeviceCommand::RemoveDevice(replaced),
+                ))
                 .unwrap();
             next_epoch += 1;
             retire_for_project(&mut plugins, editor.project(), 1, next_epoch);

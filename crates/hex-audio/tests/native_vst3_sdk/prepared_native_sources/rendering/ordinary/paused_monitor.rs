@@ -56,32 +56,32 @@ fn paused_notes_use_original_generator_and_private_effect_after_host_acceptance(
             )
         });
     f.editor
-        .execute(Command::InsertMainDevice {
+        .execute(Command::from(hex_project::DeviceCommand::InsertMainDevice {
             before: None,
             state: state.clone(),
-        })
+        }))
         .unwrap();
     let authored = f.editor.project().tracks()[0].midi_clips()[0].notes()[0].id();
     f.editor
-        .execute(Command::UpdateMidiNote {
+        .execute(Command::from(hex_project::MidiCommand::UpdateMidiNote {
             note: authored,
             start: hex_project::BeatTime::ZERO,
             duration: hex_project::BeatTime::ONE,
             pitch: 60,
             channel: 0,
             velocity: 127,
-        })
+        }))
         .unwrap();
     let Created::Imported { asset, .. } = f
         .editor
-        .execute(Command::ImportPreparedAudioTrack {
+        .execute(Command::from(hex_project::ClipCommand::ImportPreparedAudioTrack {
             name: "marker".into(),
             path: "pause-marker.wav".into(),
             source_sample_rate: 48_000,
             source_frames: 4096,
             playback_frames: 4096,
             conversion_version: hex_project::IDENTITY_CONVERSION,
-        })
+        }))
         .unwrap()
     else {
         panic!("Arrangement marker")

@@ -35,16 +35,33 @@ impl GainLaneEdit {
             Self::SpliceTake {
                 expected_epoch,
                 spans,
-            } => Command::SpliceGainTouchBatch {
+            } => Command::from(hex_project::AutomationCommand::SpliceGainTouchBatch {
                 track,
                 expected_epoch,
                 spans,
-            },
-            Self::Replace(points) => Command::ReplaceTrackGainEnvelope { track, points },
-            Self::Upsert(point) => Command::UpsertTrackGainPoint { track, point },
-            Self::Move { from, to } => Command::MoveTrackGainPoint { track, from, to },
-            Self::Remove(beat) => Command::RemoveTrackGainPoint { track, beat },
-            Self::Clear => Command::ClearTrackGainEnvelope { track },
+            }),
+            Self::Replace(points) => {
+                Command::from(hex_project::AutomationCommand::ReplaceTrackGainEnvelope {
+                    track,
+                    points,
+                })
+            }
+            Self::Upsert(point) => {
+                Command::from(hex_project::AutomationCommand::UpsertTrackGainPoint { track, point })
+            }
+            Self::Move { from, to } => {
+                Command::from(hex_project::AutomationCommand::MoveTrackGainPoint {
+                    track,
+                    from,
+                    to,
+                })
+            }
+            Self::Remove(beat) => {
+                Command::from(hex_project::AutomationCommand::RemoveTrackGainPoint { track, beat })
+            }
+            Self::Clear => {
+                Command::from(hex_project::AutomationCommand::ClearTrackGainEnvelope { track })
+            }
         }
     }
 }

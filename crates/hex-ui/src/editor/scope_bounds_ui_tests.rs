@@ -50,27 +50,33 @@ fn arrangement_fixture(
     let service = Service::new(48_000, 32, 8_000_000).unwrap();
     next(&service);
     service
-        .submit(Request::Edit(Command::AddMidiTrack {
-            name: "track".into(),
-        }))
+        .submit(Request::Edit(Command::from(
+            hex_project::MidiCommand::AddMidiTrack {
+                name: "track".into(),
+            },
+        )))
         .unwrap();
     let event = next(&service);
     let track = event.state.project.tracks()[0].id();
     service
-        .submit(Request::Edit(Command::PlaceMidiClip {
-            track,
-            start: BeatTime::ZERO,
-            length: BeatTime::from_quarters(16).unwrap(),
-        }))
+        .submit(Request::Edit(Command::from(
+            hex_project::MidiCommand::PlaceMidiClip {
+                track,
+                start: BeatTime::ZERO,
+                length: BeatTime::from_quarters(16).unwrap(),
+            },
+        )))
         .unwrap();
     let mut event = next(&service);
     if let Some((start, end, enabled)) = initial_loop {
         service
-            .submit(Request::Edit(Command::SetLoopRegion {
-                start,
-                end,
-                enabled,
-            }))
+            .submit(Request::Edit(Command::from(
+                hex_project::TrackCommand::SetLoopRegion {
+                    start,
+                    end,
+                    enabled,
+                },
+            )))
             .unwrap();
         event = next(&service);
     }
@@ -278,15 +284,17 @@ fn midi_clip_brackets_follow_cursor_and_hover_with_snapping_and_push_on_cross(
 ) {
     let (mut visual, editor, _environment, clip) = midi_canvas::creation_tests::fixture(cx);
     editor.update(&mut visual, |v, _| {
-        assert!(v.enqueue(Request::Edit(Command::SetMidiClipSource {
-            clip,
-            source_length: BeatTime::from_quarters(4).unwrap(),
-            source_start: BeatTime::ZERO,
-            loop_start: BeatTime::ZERO,
-            loop_end: BeatTime::from_quarters(4).unwrap(),
-            looping: true,
-            length: BeatTime::from_quarters(8).unwrap(),
-        })));
+        assert!(v.enqueue(Request::Edit(Command::from(
+            hex_project::MidiCommand::SetMidiClipSource {
+                clip,
+                source_length: BeatTime::from_quarters(4).unwrap(),
+                source_start: BeatTime::ZERO,
+                loop_start: BeatTime::ZERO,
+                loop_end: BeatTime::from_quarters(4).unwrap(),
+                looping: true,
+                length: BeatTime::from_quarters(8).unwrap(),
+            }
+        ))));
     });
     midi_canvas::creation_tests::pump(&editor, &mut visual);
 

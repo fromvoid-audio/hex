@@ -289,9 +289,9 @@ fn arrangement_catalog_worker_completion_and_undo_preserve_prior_selection(
     next(&service);
     for name in ["selected", "anchor"] {
         service
-            .submit(Request::Edit(hex_project::Command::AddTrack {
-                name: name.into(),
-            }))
+            .submit(Request::Edit(hex_project::Command::from(
+                hex_project::TrackCommand::AddTrack { name: name.into() },
+            )))
             .unwrap();
         if name == "selected" {
             next(&service);

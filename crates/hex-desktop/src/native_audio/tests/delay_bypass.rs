@@ -58,7 +58,9 @@ fn main_delay_power_declicks_and_undo_restarts_with_fresh_history() {
     );
     for (request, bypassed, expected_level) in [
         (
-            Request::Edit(hex_project::Command::ToggleDeviceBypass { device }),
+            Request::Edit(hex_project::Command::from(
+                hex_project::DeviceCommand::ToggleDeviceBypass { device },
+            )),
             true,
             0.25_f32,
         ),

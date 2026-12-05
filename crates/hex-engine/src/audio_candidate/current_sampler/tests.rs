@@ -8,42 +8,44 @@ fn fixture() -> (Project, hex_project::AssetId) {
 fn fixture_with_length(clip_length: BeatTime) -> (Project, hex_project::AssetId) {
     let mut editor = Editor::new(Project::new(16000).unwrap(), 8).unwrap();
     let Created::Asset(asset) = editor
-        .execute(Command::ImportDeviceAsset {
-            path: "original.wav".into(),
-            sample_rate: 8000,
-            frames: 4,
-        })
+        .execute(Command::from(
+            hex_project::DeviceCommand::ImportDeviceAsset {
+                path: "original.wav".into(),
+                sample_rate: 8000,
+                frames: 4,
+            },
+        ))
         .unwrap()
     else {
         panic!("asset")
     };
     let Created::Track(track) = editor
-        .execute(Command::AddMidiTrack {
+        .execute(Command::from(hex_project::MidiCommand::AddMidiTrack {
             name: "sampler".into(),
-        })
+        }))
         .unwrap()
     else {
         panic!("track")
     };
     let Created::Clip(clip) = editor
-        .execute(Command::PlaceMidiClip {
+        .execute(Command::from(hex_project::MidiCommand::PlaceMidiClip {
             track,
             start: BeatTime::ZERO,
             length: clip_length,
-        })
+        }))
         .unwrap()
     else {
         panic!("clip")
     };
     editor
-        .execute(Command::AddMidiNote {
+        .execute(Command::from(hex_project::MidiCommand::AddMidiNote {
             clip,
             start: BeatTime::ZERO,
             duration: clip_length,
             pitch: 60,
             channel: 0,
             velocity: 127,
-        })
+        }))
         .unwrap();
     let mut state = hex_devices::sampler::state::SamplerState::for_source_frames(4).unwrap();
     state.mode = hex_devices::sampler::state::AuthoredMode::OneShot {
@@ -64,10 +66,12 @@ fn fixture_with_length(clip_length: BeatTime) -> (Project, hex_project::AssetId)
         }])
         .unwrap();
     editor
-        .execute(Command::InsertInstrument {
-            track,
-            state: native,
-        })
+        .execute(Command::from(
+            hex_project::DeviceCommand::InsertInstrument {
+                track,
+                state: native,
+            },
+        ))
         .unwrap();
     (editor.project().clone(), asset)
 }
@@ -90,19 +94,19 @@ fn sampler_constructor_case(grouped: bool) {
         let mut editor = Editor::new(project, 8).unwrap();
         let track = editor.project().tracks()[0].id();
         let Created::Track(group) = editor
-            .execute(Command::GroupTracks {
+            .execute(Command::from(hex_project::TrackCommand::GroupTracks {
                 tracks: hex_project::TrackSelectionIds::new(&[track]).unwrap(),
                 name: "group".into(),
-            })
+            }))
             .unwrap()
         else {
             panic!("group")
         };
         editor
-            .execute(Command::Gain {
+            .execute(Command::from(hex_project::TrackCommand::Gain {
                 track: group,
                 gain: 0.5,
-            })
+            }))
             .unwrap();
         editor.project().clone()
     } else {
@@ -375,32 +379,40 @@ fn sampler_compiler_reserves_empty_clip_and_note_workspace_before_entering() {
         let mut editor = Editor::new(project, 8).unwrap();
         let track = editor.project().tracks()[0].id();
         let clip = editor.project().tracks()[0].midi_clips()[0].id();
-        editor.execute(Command::RemoveMidiClip(clip)).unwrap();
+        editor
+            .execute(Command::from(hex_project::MidiCommand::RemoveMidiClip(
+                clip,
+            )))
+            .unwrap();
         if note_count != 0 || session {
             let created = if session {
                 let Created::Scene(scene) = editor
-                    .execute(Command::AddScene {
+                    .execute(Command::from(hex_project::ClipCommand::AddScene {
                         name: "console".into(),
-                    })
+                    }))
                     .unwrap()
                 else {
                     panic!("scene")
                 };
                 editor
-                    .execute(Command::CreateSessionMidiClip {
-                        track,
-                        scene,
-                        name: "pattern".into(),
-                        source_length: BeatTime::from_raw(BeatTime::ONE.raw() * note_count.max(1)),
-                    })
+                    .execute(Command::from(
+                        hex_project::ClipCommand::CreateSessionMidiClip {
+                            track,
+                            scene,
+                            name: "pattern".into(),
+                            source_length: BeatTime::from_raw(
+                                BeatTime::ONE.raw() * note_count.max(1),
+                            ),
+                        },
+                    ))
                     .unwrap()
             } else {
                 editor
-                    .execute(Command::PlaceMidiClip {
+                    .execute(Command::from(hex_project::MidiCommand::PlaceMidiClip {
                         track,
                         start: BeatTime::ZERO,
                         length: BeatTime::from_raw(BeatTime::ONE.raw() * note_count),
-                    })
+                    }))
                     .unwrap()
             };
             let clip = match created {
@@ -411,24 +423,24 @@ fn sampler_compiler_reserves_empty_clip_and_note_workspace_before_entering() {
             };
             for i in 0..note_count {
                 editor
-                    .execute(Command::AddMidiNote {
+                    .execute(Command::from(hex_project::MidiCommand::AddMidiNote {
                         clip,
                         start: BeatTime::from_raw(BeatTime::ONE.raw() * i),
                         duration: BeatTime::from_raw(BeatTime::ONE.raw() / 4),
                         pitch: 60,
                         channel: 0,
                         velocity: 127,
-                    })
+                    }))
                     .unwrap();
             }
         } else {
             for i in 0..128 {
                 editor
-                    .execute(Command::PlaceMidiClip {
+                    .execute(Command::from(hex_project::MidiCommand::PlaceMidiClip {
                         track,
                         start: BeatTime::from_raw(BeatTime::ONE.raw() * i),
                         length: BeatTime::ONE,
-                    })
+                    }))
                     .unwrap();
             }
         }
@@ -502,7 +514,11 @@ fn current_sampler_without_arrangement_notes_has_a_constructor_owned_live_keyboa
     let (project, asset) = fixture();
     let clip = project.tracks()[0].midi_clips()[0].id();
     let mut editor = Editor::new(project, 8).unwrap();
-    editor.execute(Command::RemoveMidiClip(clip)).unwrap();
+    editor
+        .execute(Command::from(hex_project::MidiCommand::RemoveMidiClip(
+            clip,
+        )))
+        .unwrap();
     let project = editor.project().clone();
     let track = project.tracks()[0].id().value();
     let device = project.tracks()[0].instrument().unwrap().id().value();
@@ -610,12 +626,19 @@ fn current_sampler_keyboard_pool_preflight_and_host_route_gains_are_bounded_once
         .unwrap();
     let mut editor = Editor::new(project.clone(), 8).unwrap();
     editor
-        .execute(Command::ReplaceDeviceState {
-            device: device.id(),
-            state: sampler,
-        })
+        .execute(Command::from(
+            hex_project::DeviceCommand::ReplaceDeviceState {
+                device: device.id(),
+                state: sampler,
+            },
+        ))
         .unwrap();
-    editor.execute(Command::Gain { track, gain: 0.5 }).unwrap();
+    editor
+        .execute(Command::from(hex_project::TrackCommand::Gain {
+            track,
+            gain: 0.5,
+        }))
+        .unwrap();
     let definitions: [&dyn NativeDeviceDefinition; 1] = [&hex_devices::utility::UTILITY_DEFINITION];
     let registry = NativeDeviceRegistry::new(&definitions).unwrap();
     let utility = registry
@@ -628,11 +651,11 @@ fn current_sampler_keyboard_pool_preflight_and_host_route_gains_are_bounded_once
         )
         .unwrap();
     editor
-        .execute(Command::InsertDevice {
+        .execute(Command::from(hex_project::DeviceCommand::InsertDevice {
             track,
             before: None,
             state: utility,
-        })
+        }))
         .unwrap();
     let project = editor.project();
     let quote = AudioCandidateReservationQuote::for_project(project, 1).unwrap();

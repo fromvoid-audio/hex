@@ -34,31 +34,37 @@ fn duplicate_section_recovers_after_a_refused_live_midi_edit() {
     );
     assert!(h.next().error.is_none());
     let (applied, _) = h.applied(0);
-    let track = h.run(Request::Edit(Command::AddMidiTrack {
-        name: "synth".into(),
-    }));
+    let track = h.run(Request::Edit(Command::from(
+        hex_project::MidiCommand::AddMidiTrack {
+            name: "synth".into(),
+        },
+    )));
     let Some(Created::Track(track)) = track.created else {
         panic!("midi track");
     };
     let (applied, _) = h.applied(applied);
-    let clip = h.run(Request::Edit(Command::PlaceMidiClip {
-        track,
-        start: BeatTime::ZERO,
-        length: BeatTime::from_quarters(4).unwrap(),
-    }));
+    let clip = h.run(Request::Edit(Command::from(
+        hex_project::MidiCommand::PlaceMidiClip {
+            track,
+            start: BeatTime::ZERO,
+            length: BeatTime::from_quarters(4).unwrap(),
+        },
+    )));
     let Some(Created::Clip(clip)) = clip.created else {
         panic!("midi clip");
     };
     let (applied, _) = h.applied(applied);
     let duration = BeatTime::from_quarters(2).unwrap();
-    let added = h.run(Request::Edit(Command::AddMidiNote {
-        clip,
-        start: BeatTime::ZERO,
-        duration,
-        pitch: 60,
-        channel: 0,
-        velocity: 100,
-    }));
+    let added = h.run(Request::Edit(Command::from(
+        hex_project::MidiCommand::AddMidiNote {
+            clip,
+            start: BeatTime::ZERO,
+            duration,
+            pitch: 60,
+            channel: 0,
+            velocity: 100,
+        },
+    )));
     let Some(Created::Note(note)) = added.created else {
         panic!("midi note");
     };
@@ -66,12 +72,12 @@ fn duplicate_section_recovers_after_a_refused_live_midi_edit() {
     let added = h.run(Request::EditArrangementSection {
         project_generation: 0,
         revision: added.state.revision,
-        command: Command::AddArrangementSection {
+        command: Command::from(hex_project::SectionCommand::AddArrangementSection {
             name: "intro".into(),
             color: ElementColor::Cyan,
             start: BeatTime::ZERO,
             end: BeatTime::from_quarters(4).unwrap(),
-        },
+        }),
     });
     let Some(Created::ArrangementSection(section)) = added.created else {
         panic!("section");
@@ -93,14 +99,14 @@ fn duplicate_section_recovers_after_a_refused_live_midi_edit() {
     transport(&mut h, PlaybackCommand::Play);
     let edited = same_source_edit(
         &mut h,
-        Request::Edit(Command::UpdateMidiNote {
+        Request::Edit(Command::from(hex_project::MidiCommand::UpdateMidiNote {
             note,
             start: BeatTime::ZERO,
             duration,
             pitch: 60,
             channel: 0,
             velocity: 80,
-        }),
+        })),
     );
     render_completed_block(&h);
     let status = h.audio.as_ref().unwrap().status().unwrap();
@@ -112,7 +118,9 @@ fn duplicate_section_recovers_after_a_refused_live_midi_edit() {
     let duplicate = || Request::EditArrangementSection {
         project_generation: 0,
         revision: edited.state.revision,
-        command: Command::DuplicateArrangementSection(section),
+        command: Command::from(hex_project::SectionCommand::DuplicateArrangementSection(
+            section,
+        )),
     };
     let refused = run_callback(&mut h, duplicate());
     assert!(refused.error.is_some());

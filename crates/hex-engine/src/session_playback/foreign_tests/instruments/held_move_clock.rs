@@ -20,9 +20,9 @@ fn prepare_move(duration: BeatTime) -> ([ResidentRevision; 3], HostedInstrumentM
         .unwrap()
         .id();
     let Created::Track(receiver) = editor
-        .execute(Command::AddMidiTrack {
+        .execute(Command::from(hex_project::MidiCommand::AddMidiTrack {
             name: "receiver".into(),
-        })
+        }))
         .unwrap()
     else {
         panic!("MIDI receiver");
@@ -71,11 +71,13 @@ fn prepare_move(duration: BeatTime) -> ([ResidentRevision; 3], HostedInstrumentM
     let old = prepare(editor.project(), original, 1);
     let returned = prepare(editor.project(), original, 3);
     editor
-        .execute(Command::MoveTrackDevices {
-            source: donor,
-            destination: receiver,
-            selected: DeviceSelectionIds::new(&[device]).unwrap(),
-        })
+        .execute(Command::from(
+            hex_project::DeviceCommand::MoveTrackDevices {
+                source: donor,
+                destination: receiver,
+                selected: DeviceSelectionIds::new(&[device]).unwrap(),
+            },
+        ))
         .unwrap();
     let new = prepare(editor.project(), target, 2);
     let [old_donor, old_receiver] = old.prepared.arrangement().tracks() else {

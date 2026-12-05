@@ -335,17 +335,21 @@ mod tests {
         };
         let mut editor = Editor::new(Project::new(8_000).unwrap(), 16).unwrap();
         let Created::Imported { clip, .. } = editor
-            .execute(Command::ImportAudioTrack {
+            .execute(Command::from(hex_project::ClipCommand::ImportAudioTrack {
                 name: "original".into(),
                 path: "Original.wav".into(),
                 sample_rate: 8_000,
                 frames: 8_000,
-            })
+            }))
             .unwrap()
         else {
             panic!("audio fixture")
         };
-        editor.execute(Command::ReverseClips(vec![clip])).unwrap();
+        editor
+            .execute(Command::from(hex_project::ClipCommand::ReverseClips(vec![
+                clip,
+            ])))
+            .unwrap();
         let mut snapshot = editor.project().snapshot();
         let clips = match &mut snapshot.tracks[0].content {
             TrackContentSnapshot::Audio(clips)
@@ -427,7 +431,11 @@ mod tests {
                 .collect::<Vec<_>>();
             let mut editor = Editor::new(original, 32).unwrap();
             if !ids.is_empty() {
-                editor.execute(Command::ReverseClips(ids.clone())).unwrap();
+                editor
+                    .execute(Command::from(hex_project::ClipCommand::ReverseClips(
+                        ids.clone(),
+                    )))
+                    .unwrap();
             }
             let reversed = editor.project().snapshot();
             let encoded = crate::encode(editor.project()).unwrap();
@@ -450,12 +458,14 @@ mod tests {
                     .unwrap();
                 let mut resized = Editor::new(reopened.project().clone(), 32).unwrap();
                 resized
-                    .execute(Command::ResizeMidiClipView {
-                        clip: id,
-                        operation: hex_project::MidiViewResizeOperation::RepeatOuterEnd {
-                            beat: hex_project::BeatTime::from_raw(end),
+                    .execute(Command::from(
+                        hex_project::MidiCommand::ResizeMidiClipView {
+                            clip: id,
+                            operation: hex_project::MidiViewResizeOperation::RepeatOuterEnd {
+                                beat: hex_project::BeatTime::from_raw(end),
+                            },
                         },
-                    })
+                    ))
                     .unwrap();
                 assert_eq!(
                     crate::decode(&crate::encode(resized.project()).unwrap())
@@ -469,7 +479,9 @@ mod tests {
                 super::super::clip_activation::encode(editor.project()).is_err() || ids.is_empty()
             );
             if !ids.is_empty() {
-                reopened.execute(Command::ReverseClips(ids)).unwrap();
+                reopened
+                    .execute(Command::from(hex_project::ClipCommand::ReverseClips(ids)))
+                    .unwrap();
                 assert_eq!(reopened.project().snapshot(), expected);
             }
         }
@@ -513,7 +525,11 @@ mod tests {
             .unwrap()
             .id();
         let mut editor = Editor::new(project, 32).unwrap();
-        editor.execute(Command::ReverseClips(vec![id])).unwrap();
+        editor
+            .execute(Command::from(hex_project::ClipCommand::ReverseClips(vec![
+                id,
+            ])))
+            .unwrap();
         let authored: serde_json::Value =
             serde_json::from_slice(&crate::encode(editor.project()).unwrap()).unwrap();
         let row = authored["content_views"]

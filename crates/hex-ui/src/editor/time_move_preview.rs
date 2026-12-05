@@ -366,11 +366,11 @@ mod visual_tests {
         let (project, _, track, audio) = audio_project();
         let mut canonical = Editor::new(project, 16).unwrap();
         let Created::Clip(midi) = canonical
-            .execute(Command::PlaceMidiClip {
+            .execute(Command::from(hex_project::MidiCommand::PlaceMidiClip {
                 track,
                 start: BeatTime::ZERO,
                 length: BeatTime::from_quarters(4).unwrap(),
-            })
+            }))
             .unwrap()
         else {
             panic!("midi clip")

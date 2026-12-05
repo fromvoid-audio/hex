@@ -122,18 +122,20 @@ impl ForeignProcessors for Endpoint {
 fn instrument_fixture() -> (Editor, ProcessorInstanceIdentity) {
     let mut editor = Editor::new(Project::new(48_000).unwrap(), 8).unwrap();
     let Created::Track(track) = editor
-        .execute(Command::AddMidiTrack {
+        .execute(Command::from(hex_project::MidiCommand::AddMidiTrack {
             name: "instrument".into(),
-        })
+        }))
         .unwrap()
     else {
         panic!("track")
     };
     editor
-        .execute(Command::InsertInstrument {
-            track,
-            state: NativeDeviceState::new(TYPE, 1, vec![19]).unwrap(),
-        })
+        .execute(Command::from(
+            hex_project::DeviceCommand::InsertInstrument {
+                track,
+                state: NativeDeviceState::new(TYPE, 1, vec![19]).unwrap(),
+            },
+        ))
         .unwrap();
     let device = editor.project().track(track).unwrap().instrument().unwrap();
     let identity = ProcessorInstanceIdentity::new(
@@ -142,24 +144,24 @@ fn instrument_fixture() -> (Editor, ProcessorInstanceIdentity) {
     )
     .unwrap();
     let Created::Clip(clip) = editor
-        .execute(Command::PlaceMidiClip {
+        .execute(Command::from(hex_project::MidiCommand::PlaceMidiClip {
             track,
             start: BeatTime::ZERO,
             length: BeatTime::ONE,
-        })
+        }))
         .unwrap()
     else {
         panic!("clip")
     };
     editor
-        .execute(Command::AddMidiNote {
+        .execute(Command::from(hex_project::MidiCommand::AddMidiNote {
             clip,
             start: BeatTime::ZERO,
             duration: BeatTime::ONE,
             pitch: 60,
             channel: 2,
             velocity: 101,
-        })
+        }))
         .unwrap();
     (editor, identity)
 }
@@ -252,25 +254,25 @@ fn timed_mixed_stream_and_foreign_replay_does_not_allocate_or_free() {
     }
     let (mut editor, identity) = instrument_fixture();
     let Created::Imported { asset, track, .. } = editor
-        .execute(Command::ImportAudioTrack {
+        .execute(Command::from(hex_project::ClipCommand::ImportAudioTrack {
             name: "stream".into(),
             path: "stream.wav".into(),
             sample_rate: 48_000,
             frames: 8192,
-        })
+        }))
         .unwrap()
     else {
         panic!("stream")
     };
     editor
-        .execute(Command::InsertDevice {
+        .execute(Command::from(hex_project::DeviceCommand::InsertDevice {
             track,
             before: None,
             state: hex_engine::default_native_device_state(
                 hex_lattice_contract::DeviceTypeId::from_static("hex.utility"),
             )
             .unwrap(),
-        })
+        }))
         .unwrap();
     let key = StreamSourceKey::new(23, asset);
     let source =

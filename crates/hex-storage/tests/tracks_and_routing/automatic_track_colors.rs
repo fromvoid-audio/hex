@@ -6,12 +6,12 @@ fn automatic_colors_survive_current_document_redo_and_repeated_decode_without_re
     let mut editor = Editor::new(Project::new(48_000).unwrap(), 32).unwrap();
     for i in 0..18 {
         let Created::Imported { track, clip, .. } = editor
-            .execute(Command::ImportAudioTrack {
+            .execute(Command::from(hex_project::ClipCommand::ImportAudioTrack {
                 name: format!("audio {i}"),
                 path: format!("not-read-{i}.wav").into(),
                 sample_rate: 48_000,
                 frames: 480,
-            })
+            }))
             .unwrap()
         else {
             panic!("track import")
@@ -26,10 +26,10 @@ fn automatic_colors_survive_current_document_redo_and_repeated_decode_without_re
         assert!(editor.redo());
         assert_eq!(editor.project().snapshot(), snapshot);
         editor
-            .execute(Command::SetClipFlavor {
+            .execute(Command::from(hex_project::ClipCommand::SetClipFlavor {
                 clip,
                 flavor: ClipFlavor::Accent,
-            })
+            }))
             .unwrap();
     }
     let colors: Vec<_> = editor
@@ -62,10 +62,10 @@ fn automatic_colors_survive_current_document_redo_and_repeated_decode_without_re
     // Explicitly authored Gray is still a valid current-format value, not reset.
     let track = colors[0].0;
     editor
-        .execute(Command::SetTrackColor {
+        .execute(Command::from(hex_project::TrackCommand::SetTrackColor {
             track,
             color: ElementColor::Gray,
-        })
+        }))
         .unwrap();
     let loaded = decode(&encode(editor.project()).unwrap()).unwrap();
     assert_eq!(loaded.track(track).unwrap().color(), ElementColor::Gray);

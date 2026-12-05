@@ -10,17 +10,17 @@ fn frozen_adaptive_input_matches_arranger_including_dense_meter_fallback() {
     for count in [3, 160] {
         let mut editor = Editor::new(Project::new(48_000).unwrap(), 8).unwrap();
         editor
-            .execute(Command::SetTempoPoint {
+            .execute(Command::from(hex_project::TrackCommand::SetTempoPoint {
                 beat: BeatTime::from_quarters(3).unwrap(),
                 tempo: Tempo::new(90_000_000).unwrap(),
-            })
+            }))
             .unwrap();
         for index in 1..count {
             editor
-                .execute(Command::SetMeterPoint {
+                .execute(Command::from(hex_project::TrackCommand::SetMeterPoint {
                     beat: BeatTime::from_ratio(index, 16).unwrap(),
                     meter: Meter::new(3, 8).unwrap(),
-                })
+                }))
                 .unwrap();
         }
         let project = editor.project();
@@ -64,16 +64,16 @@ fn frozen_adaptive_input_matches_arranger_including_dense_meter_fallback() {
 fn directional_nudge_landmarks_are_distinct_off_grid_and_across_meter_tempo_seams() {
     let mut editor = Editor::new(Project::new(48_000).unwrap(), 8).unwrap();
     editor
-        .execute(Command::SetTempoPoint {
+        .execute(Command::from(hex_project::TrackCommand::SetTempoPoint {
             beat: BeatTime::from_quarters(2).unwrap(),
             tempo: Tempo::new(60_000_000).unwrap(),
-        })
+        }))
         .unwrap();
     editor
-        .execute(Command::SetMeterPoint {
+        .execute(Command::from(hex_project::TrackCommand::SetMeterPoint {
             beat: BeatTime::from_ratio(5, 2).unwrap(),
             meter: Meter::new(3, 4).unwrap(),
-        })
+        }))
         .unwrap();
     let project = editor.project();
     let viewport = Viewport::fit(384_000);
@@ -336,16 +336,16 @@ fn ruler_stride_does_not_change_at_visible_count_threshold() {
 fn ruler_and_adaptive_grid_share_landmarks_across_zoom_pan_and_meter_changes() {
     let mut editor = Editor::new(Project::new(48_000).unwrap(), 8).unwrap();
     editor
-        .execute(Command::SetTempoPoint {
+        .execute(Command::from(hex_project::TrackCommand::SetTempoPoint {
             beat: BeatTime::from_quarters(8).unwrap(),
             tempo: Tempo::new(90_000_000).unwrap(),
-        })
+        }))
         .unwrap();
     editor
-        .execute(Command::SetMeterPoint {
+        .execute(Command::from(hex_project::TrackCommand::SetMeterPoint {
             beat: BeatTime::from_quarters(12).unwrap(),
             meter: Meter::new(3, 4).unwrap(),
-        })
+        }))
         .unwrap();
     let project = editor.project();
     for (start, length, width) in [
@@ -374,7 +374,10 @@ fn bounded_ruler_marks_quarter_positions_and_fragmentary_meter_changes() {
     let beat = BeatTime::from_ratio(3, 2).expect("meter beat");
     let meter = Meter::new(3, 4).expect("meter");
     let _ = editor
-        .execute(Command::SetMeterPoint { beat, meter })
+        .execute(Command::from(hex_project::TrackCommand::SetMeterPoint {
+            beat,
+            meter,
+        }))
         .expect("meter point");
     assert_eq!(editor.project().meter_map().points().len(), 2);
 
@@ -400,10 +403,10 @@ fn bounded_ruler_marks_quarter_positions_and_fragmentary_meter_changes() {
 fn ruler_keeps_only_visible_landmarks_across_section_end() {
     let mut editor = Editor::new(Project::new(48_000).unwrap(), 8).unwrap();
     editor
-        .execute(Command::SetMeterPoint {
+        .execute(Command::from(hex_project::TrackCommand::SetMeterPoint {
             beat: BeatTime::from_quarters(4).unwrap(),
             meter: Meter::new(3, 4).unwrap(),
-        })
+        }))
         .unwrap();
     // At 120 bpm the second, open-ended section begins at frame 96_000.
     for (start, expected_frames) in [
@@ -444,10 +447,10 @@ fn ruler_keeps_only_visible_landmarks_across_section_end() {
 fn six_eight_ruler_uses_denominator_beats() {
     let mut editor = Editor::new(Project::new(48_000).expect("project"), 32).expect("editor");
     let _ = editor
-        .execute(Command::SetMeterPoint {
+        .execute(Command::from(hex_project::TrackCommand::SetMeterPoint {
             beat: BeatTime::ZERO,
             meter: Meter::new(6, 8).expect("meter"),
-        })
+        }))
         .expect("meter point");
 
     let ticks = ruler_ticks(
@@ -474,10 +477,10 @@ fn six_eight_ruler_uses_denominator_beats() {
 fn fractional_meter_section_starts_its_denominator_beat_landmarks() {
     let mut editor = Editor::new(Project::new(48_000).expect("project"), 32).expect("editor");
     let _ = editor
-        .execute(Command::SetMeterPoint {
+        .execute(Command::from(hex_project::TrackCommand::SetMeterPoint {
             beat: BeatTime::from_ratio(1, 2).expect("fractional point"),
             meter: Meter::new(3, 4).expect("meter"),
-        })
+        }))
         .expect("meter point");
 
     let ticks = ruler_ticks(
@@ -506,7 +509,10 @@ fn huge_fractional_meter_viewport_keeps_tick_attempts_and_markers_bounded() {
     let beat = BeatTime::from_ratio(1, 16).expect("fractional meter point");
     let meter = Meter::new(1, 1).expect("meter");
     let _ = editor
-        .execute(Command::SetMeterPoint { beat, meter })
+        .execute(Command::from(hex_project::TrackCommand::SetMeterPoint {
+            beat,
+            meter,
+        }))
         .expect("meter point");
 
     let viewport = Viewport {
@@ -576,19 +582,19 @@ fn cropped_ruler_keeps_all_rounded_edge_markers_without_visiting_the_whole_map()
             .raw();
         for beat in [center - 2, center - 1, center + 1, center + 2] {
             editor
-                .execute(Command::SetMeterPoint {
+                .execute(Command::from(hex_project::TrackCommand::SetMeterPoint {
                     beat: BeatTime::from_raw(beat),
                     meter,
-                })
+                }))
                 .unwrap();
         }
     }
     for quarter in 2..100 {
         editor
-            .execute(Command::SetMeterPoint {
+            .execute(Command::from(hex_project::TrackCommand::SetMeterPoint {
                 beat: BeatTime::from_quarters(quarter).unwrap(),
                 meter,
-            })
+            }))
             .unwrap();
     }
     let project = editor.project();
@@ -633,10 +639,10 @@ fn cropped_ruler_keeps_all_rounded_edge_markers_without_visiting_the_whole_map()
 fn ruler_landmarks_follow_tempo_boundaries_and_deduplicate_quantized_markers() {
     let mut editor = Editor::new(Project::new(48_000).expect("project"), 32).expect("editor");
     let _ = editor
-        .execute(Command::SetTempoPoint {
+        .execute(Command::from(hex_project::TrackCommand::SetTempoPoint {
             beat: BeatTime::from_quarters(2).expect("tempo beat"),
             tempo: Tempo::new(60_000_000).expect("tempo"),
-        })
+        }))
         .expect("tempo point");
     let ticks = ruler_ticks(
         editor.project(),
@@ -663,10 +669,10 @@ fn ruler_landmarks_follow_tempo_boundaries_and_deduplicate_quantized_markers() {
         (2, Meter::new(6, 8).expect("second meter")),
     ] {
         let _ = editor
-            .execute(Command::SetMeterPoint {
+            .execute(Command::from(hex_project::TrackCommand::SetMeterPoint {
                 beat: BeatTime::from_raw(raw),
                 meter,
-            })
+            }))
             .expect("meter point");
     }
     let ticks = ruler_ticks(
@@ -690,7 +696,10 @@ fn full_meter_map_keeps_marker_priority_spacing_and_tick_cap() {
     for index in 1..MAX_METER_MAP_POINTS {
         let beat = BeatTime::from_ratio(index as u64, 64).expect("meter beat");
         let _ = editor
-            .execute(Command::SetMeterPoint { beat, meter })
+            .execute(Command::from(hex_project::TrackCommand::SetMeterPoint {
+                beat,
+                meter,
+            }))
             .expect("meter point");
     }
     let viewport = Viewport {
@@ -841,10 +850,10 @@ fn zebra_bands_hold_musical_levels_across_zoom_with_a_one_beat_minimum() {
 fn adaptive_background_bands_restart_at_meter_origins() {
     let mut editor = Editor::new(Project::new(48_000).expect("project"), 2).expect("editor");
     editor
-        .execute(Command::SetMeterPoint {
+        .execute(Command::from(hex_project::TrackCommand::SetMeterPoint {
             beat: BeatTime::from_quarters(8).expect("meter beat"),
             meter: Meter::new(3, 4).expect("meter"),
-        })
+        }))
         .expect("meter point");
     let project = editor.project();
     let bands = adaptive_grid_bands(
@@ -903,16 +912,16 @@ fn adaptive_snap_matches_painted_landmarks_across_tempo_meter_and_zoom_seams() {
     let mut editor = Editor::new(Project::new(48_000).expect("project"), 32).expect("editor");
     let meter_beat = BeatTime::from_ratio(5, 2).expect("meter beat");
     let _ = editor
-        .execute(Command::SetMeterPoint {
+        .execute(Command::from(hex_project::TrackCommand::SetMeterPoint {
             beat: meter_beat,
             meter: Meter::new(3, 4).expect("meter"),
-        })
+        }))
         .expect("meter point");
     let _ = editor
-        .execute(Command::SetTempoPoint {
+        .execute(Command::from(hex_project::TrackCommand::SetTempoPoint {
             beat: BeatTime::from_quarters(2).expect("tempo beat"),
             tempo: Tempo::new(60_000_000).expect("tempo"),
-        })
+        }))
         .expect("tempo point");
     let project = editor.project();
     for viewport in [

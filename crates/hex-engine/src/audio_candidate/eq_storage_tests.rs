@@ -15,12 +15,12 @@ fn sparse_eq_closed_candidate_preserves_filter_gain_automation_and_undo() {
     const FRAMES: usize = 557;
     let mut editor = Editor::new(Project::new(RATE).unwrap(), 8).unwrap();
     let Created::Imported { track, asset, .. } = editor
-        .execute(Command::ImportAudioTrack {
+        .execute(Command::from(hex_project::ClipCommand::ImportAudioTrack {
             name: "sparse eq".into(),
             path: "sparse-eq.wav".into(),
             sample_rate: RATE,
             frames: FRAMES as u64,
-        })
+        }))
         .unwrap()
     else {
         panic!("audio fixture");
@@ -31,28 +31,32 @@ fn sparse_eq_closed_candidate_preserves_filter_gain_automation_and_undo() {
     let band_gain = band.parameter(NodeParameter::Gain).unwrap();
     let base = eq.encode().unwrap();
     let Created::Device(device) = editor
-        .execute(Command::InsertDevice {
+        .execute(Command::from(hex_project::DeviceCommand::InsertDevice {
             track,
             before: None,
             state: base.clone(),
-        })
+        }))
         .unwrap()
     else {
         panic!("sparse EQ fixture");
     };
     let change = editor.project().tempo_map().frame_to_beat(121).unwrap();
     editor
-        .execute(Command::ReplaceDeviceAutomationTarget {
-            device,
-            target: DeviceAutomationTarget::Parameter(band.parameter(NodeParameter::Q).unwrap()),
-            points: [(BeatTime::ZERO, 0.35), (change, 0.63)]
-                .map(|(beat, value)| AutomationPoint {
-                    beat,
-                    value: AutomationValue::new(value).unwrap(),
-                    outgoing: AutomationInterpolation::Step,
-                })
-                .to_vec(),
-        })
+        .execute(Command::from(
+            hex_project::AutomationCommand::ReplaceDeviceAutomationTarget {
+                device,
+                target: DeviceAutomationTarget::Parameter(
+                    band.parameter(NodeParameter::Q).unwrap(),
+                ),
+                points: [(BeatTime::ZERO, 0.35), (change, 0.63)]
+                    .map(|(beat, value)| AutomationPoint {
+                        beat,
+                        value: AutomationValue::new(value).unwrap(),
+                        outgoing: AutomationInterpolation::Step,
+                    })
+                    .to_vec(),
+            },
+        ))
         .unwrap();
 
     let dry: [[f32; 2]; FRAMES] = std::array::from_fn(|frame| {
@@ -87,10 +91,12 @@ fn sparse_eq_closed_candidate_preserves_filter_gain_automation_and_undo() {
         })
         .unwrap();
     editor
-        .execute(Command::ReplaceDeviceState {
-            device,
-            state: edited,
-        })
+        .execute(Command::from(
+            hex_project::DeviceCommand::ReplaceDeviceState {
+                device,
+                state: edited,
+            },
+        ))
         .unwrap();
     assert_eq!(
         EqState::decode(editor.project().device(device).unwrap().state())

@@ -191,7 +191,7 @@ pub(super) fn tuning_operation(
     match operation {
         TuningPreparation::Preview(draft) => prepare_preview(
             session,
-            Command::SetTuning(draft.tuning),
+            Command::from(hex_project::TrackCommand::SetTuning(draft.tuning)),
             Identity::Tuning(TuningPreviewIdentity {
                 project_generation: context.project_generation,
                 canonical_revision: context.editor_revision,
@@ -202,9 +202,12 @@ pub(super) fn tuning_operation(
             target,
             None,
         ),
-        TuningPreparation::Commit(draft) => {
-            commit_preview(session, Command::SetTuning(draft.tuning), context, target)
-        }
+        TuningPreparation::Commit(draft) => commit_preview(
+            session,
+            Command::from(hex_project::TrackCommand::SetTuning(draft.tuning)),
+            context,
+            target,
+        ),
         TuningPreparation::Restore => {
             device_operation(session, GesturePreparation::Restore, context, target)
         }

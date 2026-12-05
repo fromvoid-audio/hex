@@ -113,19 +113,23 @@ fn open_browser_metadata(
     let track = state.project.tracks()[0].id();
     let mut target = format!("track-name-{}", track.value());
     if location == 1 {
-        let added = h.run(Request::Edit(Command::AddReturnTrack {
-            name: "effect".into(),
-        }));
+        let added = h.run(Request::Edit(Command::from(
+            hex_project::TrackCommand::AddReturnTrack {
+                name: "effect".into(),
+            },
+        )));
         (applied, _) = h.applied(applied);
         let Some(Created::ReturnTrack(bus)) = added.created else {
             panic!("return");
         };
         state = h
-            .run(Request::Edit(Command::SetReturnSend {
-                track,
-                return_track: bus,
-                gain: 0.5,
-            }))
+            .run(Request::Edit(Command::from(
+                hex_project::TrackCommand::SetReturnSend {
+                    track,
+                    return_track: bus,
+                    gain: 0.5,
+                },
+            )))
             .state;
         (applied, _) = h.applied(applied);
         target = format!("return-track-focus-{}", bus.value());
@@ -139,20 +143,26 @@ fn open_browser_metadata(
     };
     if let Some(anchor) = anchor {
         let command = match expected_owner {
-            PluginEffectDestination::Track(track) => Command::InsertDevice {
-                track,
-                before: None,
-                state: anchor,
-            },
-            PluginEffectDestination::Return(return_track) => Command::InsertReturnDevice {
-                return_track,
-                before: None,
-                state: anchor,
-            },
-            PluginEffectDestination::Main => Command::InsertMainDevice {
-                before: None,
-                state: anchor,
-            },
+            PluginEffectDestination::Track(track) => {
+                Command::from(hex_project::DeviceCommand::InsertDevice {
+                    track,
+                    before: None,
+                    state: anchor,
+                })
+            }
+            PluginEffectDestination::Return(return_track) => {
+                Command::from(hex_project::DeviceCommand::InsertReturnDevice {
+                    return_track,
+                    before: None,
+                    state: anchor,
+                })
+            }
+            PluginEffectDestination::Main => {
+                Command::from(hex_project::DeviceCommand::InsertMainDevice {
+                    before: None,
+                    state: anchor,
+                })
+            }
             _ => panic!("effect fixture destination"),
         };
         state = h.run(Request::Edit(command)).state;
@@ -165,10 +175,12 @@ fn open_browser_metadata(
         )
         .unwrap();
         state = h
-            .run(Request::Edit(Command::InsertInstrument {
-                track,
-                state: instrument,
-            }))
+            .run(Request::Edit(Command::from(
+                hex_project::DeviceCommand::InsertInstrument {
+                    track,
+                    state: instrument,
+                },
+            )))
             .state;
         h.applied(applied);
     }
@@ -620,11 +632,13 @@ fn rendered_vst3_bounce(
     let track = imported.state.project.tracks()[0].id();
     let clip = imported.state.project.track(track).unwrap().clips()[0].id();
     let state = if playing_bounce {
-        let looped = h.run(Request::Edit(Command::SetLoopRegion {
-            start: 0,
-            end: 4096,
-            enabled: true,
-        }));
+        let looped = h.run(Request::Edit(Command::from(
+            hex_project::TrackCommand::SetLoopRegion {
+                start: 0,
+                end: 4096,
+                enabled: true,
+            },
+        )));
         assert!(looped.error.is_none(), "{:?}", looped.error);
         (applied, _) = h.applied(applied);
         looped.state

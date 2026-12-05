@@ -442,9 +442,9 @@ mod tests {
     fn pending_import_rejects_same_numeric_track_id_from_a_new_project() {
         let mut original = Editor::new(Project::new(48_000).expect("project"), 4).expect("editor");
         let original_track = match original
-            .execute(Command::AddTrack {
+            .execute(Command::from(hex_project::TrackCommand::AddTrack {
                 name: "original".into(),
-            })
+            }))
             .expect("original track")
         {
             Created::Track(track) => track,
@@ -453,9 +453,9 @@ mod tests {
         let mut replacement =
             Editor::new(Project::new(48_000).expect("project"), 4).expect("editor");
         let replacement_track = match replacement
-            .execute(Command::AddTrack {
+            .execute(Command::from(hex_project::TrackCommand::AddTrack {
                 name: "replacement".into(),
-            })
+            }))
             .expect("replacement track")
         {
             Created::Track(track) => track,

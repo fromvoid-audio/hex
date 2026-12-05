@@ -272,11 +272,13 @@ impl EditorView {
             || observation.previous_revision != pending.revision
             || base.revision != pending.revision
             || !(matches!(
-                &pending.command,
-                Command::DuplicateArrangementSection(_)
-                    | Command::DuplicateArrangementTime { .. }
-                    | Command::InsertArrangementTime { .. }
-                    | Command::PasteArrangementSection { .. }
+                pending.command.as_section(),
+                Some(
+                    hex_project::SectionCommand::DuplicateArrangementSection(_)
+                        | hex_project::SectionCommand::DuplicateArrangementTime { .. }
+                        | hex_project::SectionCommand::InsertArrangementTime { .. }
+                        | hex_project::SectionCommand::PasteArrangementSection { .. }
+                )
             ) || copied_section_source(&pending.command).is_some())
         {
             return false;
@@ -343,9 +345,9 @@ impl EditorView {
         use std::sync::atomic::Ordering::Acquire;
 
         let pending = self.sections.pending.as_ref()?;
-        let section = match &pending.command {
-            Command::DuplicateArrangementSection(section) => *section,
-            command => copied_section_source(command)?,
+        let section = match pending.command.as_section() {
+            Some(hex_project::SectionCommand::DuplicateArrangementSection(section)) => *section,
+            _ => copied_section_source(&pending.command)?,
         };
         let current = self.state.as_ref()?;
         let committed = self.committed_section_copy_view()?;
@@ -433,25 +435,27 @@ impl EditorView {
     pub(in crate::editor) fn section_install_pending(&self) -> bool {
         self.sections.pending.as_ref().is_some_and(|pending| {
             matches!(
-                &pending.command,
-                Command::ReorderSectionBefore { .. }
-                    | Command::ReorderSectionAfter { .. }
-                    | Command::ResizeArrangementSection { .. }
-                    | Command::ResizeArrangementSectionEdge { .. }
-                    | Command::ResizeArrangementSectionBoundary {
-                        marker_only: false,
-                        ..
-                    }
-                    | Command::DeleteArrangementSection(_)
-                    | Command::DeleteArrangementTime { .. }
-                    | Command::DuplicateArrangementSection(_)
-                    | Command::DuplicateArrangementTime { .. }
-                    | Command::InsertArrangementTime { .. }
-                    | Command::DuplicateArrangementSectionAt { .. }
-                    | Command::AppendArrangementSectionCopy { .. }
-                    | Command::MoveArrangementSectionBeyondEnd { .. }
-                    | Command::ReplaceArrangementSection { .. }
-                    | Command::PasteArrangementSection { .. }
+                pending.command.as_section(),
+                Some(
+                    hex_project::SectionCommand::ReorderSectionBefore { .. }
+                        | hex_project::SectionCommand::ReorderSectionAfter { .. }
+                        | hex_project::SectionCommand::ResizeArrangementSection { .. }
+                        | hex_project::SectionCommand::ResizeArrangementSectionEdge { .. }
+                        | hex_project::SectionCommand::ResizeArrangementSectionBoundary {
+                            marker_only: false,
+                            ..
+                        }
+                        | hex_project::SectionCommand::DeleteArrangementSection(_)
+                        | hex_project::SectionCommand::DeleteArrangementTime { .. }
+                        | hex_project::SectionCommand::DuplicateArrangementSection(_)
+                        | hex_project::SectionCommand::DuplicateArrangementTime { .. }
+                        | hex_project::SectionCommand::InsertArrangementTime { .. }
+                        | hex_project::SectionCommand::DuplicateArrangementSectionAt { .. }
+                        | hex_project::SectionCommand::AppendArrangementSectionCopy { .. }
+                        | hex_project::SectionCommand::MoveArrangementSectionBeyondEnd { .. }
+                        | hex_project::SectionCommand::ReplaceArrangementSection { .. }
+                        | hex_project::SectionCommand::PasteArrangementSection { .. }
+                )
             )
         }) || self
             .audio
@@ -538,11 +542,13 @@ impl EditorView {
     pub(super) fn pending_section_is_copy(&self) -> bool {
         self.sections.pending.as_ref().is_some_and(|pending| {
             matches!(
-                &pending.command,
-                Command::DuplicateArrangementSection(_)
-                    | Command::DuplicateArrangementTime { .. }
-                    | Command::InsertArrangementTime { .. }
-                    | Command::PasteArrangementSection { .. }
+                pending.command.as_section(),
+                Some(
+                    hex_project::SectionCommand::DuplicateArrangementSection(_)
+                        | hex_project::SectionCommand::DuplicateArrangementTime { .. }
+                        | hex_project::SectionCommand::InsertArrangementTime { .. }
+                        | hex_project::SectionCommand::PasteArrangementSection { .. }
+                )
             ) || copied_section_source(&pending.command).is_some()
         })
     }
@@ -993,7 +999,12 @@ impl EditorView {
                     };
                     let start = BeatTime::from_raw(start);
                     if start != marker.start {
-                        let command = Command::MoveArrangementSectionMarker { section: id, start };
+                        let command = Command::from(
+                            hex_project::SectionCommand::MoveArrangementSectionMarker {
+                                section: id,
+                                start,
+                            },
+                        );
                         match state.project.preview_arrangement_section_edit(&command) {
                             Ok(preview) => {
                                 g.display.markers =
@@ -1130,12 +1141,14 @@ impl EditorView {
                         start,
                         end,
                     });
-                    g.command = Some(Command::AddArrangementSection {
-                        name: appearance.name.clone(),
-                        color: appearance.color,
-                        start,
-                        end,
-                    });
+                    g.command = Some(Command::from(
+                        hex_project::SectionCommand::AddArrangementSection {
+                            name: appearance.name.clone(),
+                            color: appearance.color,
+                            start,
+                            end,
+                        },
+                    ));
                 }
             }
         }

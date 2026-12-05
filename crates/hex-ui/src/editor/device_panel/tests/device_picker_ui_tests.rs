@@ -161,7 +161,9 @@ fn native_picker_replacement_keeps_the_instrument_until_its_terminal(cx: &mut Te
             hex_lattice_contract::DeviceTypeId::from_static("hex.instrument.sine"),
         )
         .unwrap();
-        assert!(view.enqueue(Request::Edit(Command::InsertInstrument { track, state })));
+        assert!(view.enqueue(Request::Edit(Command::from(
+            hex_project::DeviceCommand::InsertInstrument { track, state }
+        ))));
     });
     pump_until(&editor, &mut visual, |view| !view.edit_pending());
     visual.run_until_parked();
@@ -226,17 +228,21 @@ fn device_picker_plus_on_first_effect_of_multi_effect_track_inserts_native_instr
             .instrument()
             .is_some()
         {
-            assert!(view.enqueue(Request::Edit(Command::RemoveInstrument { track })));
+            assert!(view.enqueue(Request::Edit(Command::from(
+                hex_project::DeviceCommand::RemoveInstrument { track }
+            ))));
         }
         let eq_state = hex_engine::default_native_device_state(
             hex_lattice_contract::DeviceTypeId::from_static("hex.eq"),
         )
         .unwrap();
-        assert!(view.enqueue(Request::Edit(Command::InsertDevice {
-            track,
-            before: None,
-            state: eq_state,
-        })));
+        assert!(view.enqueue(Request::Edit(Command::from(
+            hex_project::DeviceCommand::InsertDevice {
+                track,
+                before: None,
+                state: eq_state,
+            }
+        ))));
     });
     pump_until(&editor, &mut visual, |view| !view.edit_pending());
     visual.run_until_parked();
@@ -286,10 +292,12 @@ fn device_picker_hides_instruments_on_group_track_and_allows_effects(cx: &mut Te
     let mut visual = VisualTestContext::from_window(handle, cx);
     visual.simulate_resize(size(px(1440.0), px(800.0)));
     editor.update(&mut visual, |view, _| {
-        assert!(view.enqueue(Request::Edit(Command::GroupTracks {
-            tracks: hex_project::TrackSelectionIds::new(&[track]).unwrap(),
-            name: "group".into(),
-        })));
+        assert!(view.enqueue(Request::Edit(Command::from(
+            hex_project::TrackCommand::GroupTracks {
+                tracks: hex_project::TrackSelectionIds::new(&[track]).unwrap(),
+                name: "group".into(),
+            }
+        ))));
     });
     pump_until(&editor, &mut visual, |view| !view.edit_pending());
     let group_track = editor.update(&mut visual, |view, cx| {
@@ -360,9 +368,11 @@ fn device_picker_lists_filters_gates_and_dispatches_discovered_vst3_plugins(
     cx.update(hex_widgets::bind_text_input_keys);
     let (service, _, track, first_effect, _, _) = actor_utility_fixture();
     service
-        .submit(Request::Edit(Command::AddReturnTrack {
-            name: "return".into(),
-        }))
+        .submit(Request::Edit(Command::from(
+            hex_project::TrackCommand::AddReturnTrack {
+                name: "return".into(),
+            },
+        )))
         .unwrap();
     let state = receive_service_event(&service).state;
     let return_id = state.project.return_tracks()[0].id();

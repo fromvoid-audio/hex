@@ -15,34 +15,34 @@ fn fixture(
     let mut ids = Vec::new();
     for index in 0..count {
         let Created::Track(id) = model
-            .execute(Command::AddTrack {
+            .execute(Command::from(hex_project::TrackCommand::AddTrack {
                 name: format!("track {index}"),
-            })
+            }))
             .unwrap()
         else {
             panic!("track")
         };
         ids.push(id);
         let Created::Clip(clip) = model
-            .execute(Command::PlaceMidiClip {
+            .execute(Command::from(hex_project::MidiCommand::PlaceMidiClip {
                 track: id,
                 start: BeatTime::ZERO,
                 length: BeatTime::from_quarters(16).unwrap(),
-            })
+            }))
             .unwrap()
         else {
             panic!("clip")
         };
         for pitch in 60..68 {
             model
-                .execute(Command::AddMidiNote {
+                .execute(Command::from(hex_project::MidiCommand::AddMidiNote {
                     clip,
                     start: BeatTime::ZERO,
                     duration: BeatTime::ONE,
                     pitch,
                     channel: 0,
                     velocity: 100,
-                })
+                }))
                 .unwrap();
         }
     }
@@ -133,19 +133,23 @@ pub(super) fn live_tracks_on_service(
     let mut state = next(&service).state;
     for i in 0..count {
         service
-            .submit(Request::Edit(Command::AddTrack {
-                name: format!("track {i}"),
-            }))
+            .submit(Request::Edit(Command::from(
+                hex_project::TrackCommand::AddTrack {
+                    name: format!("track {i}"),
+                },
+            )))
             .unwrap();
         state = next(&service).state;
         if notes != 0 {
             let track = state.project.tracks().last().unwrap().id();
             service
-                .submit(Request::Edit(Command::PlaceMidiClip {
-                    track,
-                    start: BeatTime::ZERO,
-                    length: BeatTime::from_quarters(16).unwrap(),
-                }))
+                .submit(Request::Edit(Command::from(
+                    hex_project::MidiCommand::PlaceMidiClip {
+                        track,
+                        start: BeatTime::ZERO,
+                        length: BeatTime::from_quarters(16).unwrap(),
+                    },
+                )))
                 .unwrap();
             let event = next(&service);
             let Some(Created::Clip(clip)) = event.created else {
@@ -153,14 +157,16 @@ pub(super) fn live_tracks_on_service(
             };
             for pitch in 60..60 + notes {
                 service
-                    .submit(Request::Edit(Command::AddMidiNote {
-                        clip,
-                        start: BeatTime::ZERO,
-                        duration: BeatTime::ONE,
-                        pitch,
-                        channel: 0,
-                        velocity: 100,
-                    }))
+                    .submit(Request::Edit(Command::from(
+                        hex_project::MidiCommand::AddMidiNote {
+                            clip,
+                            start: BeatTime::ZERO,
+                            duration: BeatTime::ONE,
+                            pitch,
+                            channel: 0,
+                            velocity: 100,
+                        },
+                    )))
                     .unwrap();
                 state = next(&service).state;
             }
@@ -201,10 +207,12 @@ fn dropping_on_folded_group_reparents_and_keeps_target_until_ack(cx: &mut TestAp
     use hex_session::service::Request;
     let (mut visual, editor, ids) = live_tracks(cx, 3, false);
     editor.update(&mut visual, |view, _| {
-        assert!(view.enqueue(Request::Edit(Command::GroupTracks {
-            tracks: TrackSelectionIds::new(&ids[..1]).unwrap(),
-            name: "group".into(),
-        })));
+        assert!(view.enqueue(Request::Edit(Command::from(
+            hex_project::TrackCommand::GroupTracks {
+                tracks: TrackSelectionIds::new(&ids[..1]).unwrap(),
+                name: "group".into(),
+            }
+        ))));
     });
     receive(&mut visual, &editor);
     let (group, before) = editor.read_with(&visual, |view, _| {
@@ -255,7 +263,9 @@ fn dropping_on_folded_group_reparents_and_keeps_target_until_ack(cx: &mut TestAp
     });
     // A directly adjacent root can enter an empty group at the same flat boundary.
     editor.update(&mut visual, |view, _| {
-        assert!(view.enqueue(Request::Edit(Command::RemoveTrack(ids[0]))))
+        assert!(view.enqueue(Request::Edit(Command::from(
+            hex_project::TrackCommand::RemoveTrack(ids[0])
+        ))))
     });
     receive(&mut visual, &editor);
     let from = bounds(&mut visual, ids[1]).center();
@@ -279,10 +289,12 @@ fn dropping_on_folded_group_reparents_and_keeps_target_until_ack(cx: &mut TestAp
         );
     });
     editor.update(&mut visual, |view, _| {
-        assert!(view.enqueue(Request::Edit(Command::GroupTracks {
-            tracks: TrackSelectionIds::new(&[ids[1]]).unwrap(),
-            name: "nested".into(),
-        })));
+        assert!(view.enqueue(Request::Edit(Command::from(
+            hex_project::TrackCommand::GroupTracks {
+                tracks: TrackSelectionIds::new(&[ids[1]]).unwrap(),
+                name: "nested".into(),
+            }
+        ))));
     });
     receive(&mut visual, &editor);
     let nested = editor.read_with(&visual, |view, _| {
@@ -332,10 +344,12 @@ fn group_bottom_drag_distinguishes_append_from_the_outside_gap(cx: &mut TestAppC
         panic!("four tracks")
     };
     editor.update(&mut visual, |view, _| {
-        assert!(view.enqueue(Request::Edit(Command::GroupTracks {
-            tracks: TrackSelectionIds::new(&[*first, *last]).unwrap(),
-            name: "group".into(),
-        })));
+        assert!(view.enqueue(Request::Edit(Command::from(
+            hex_project::TrackCommand::GroupTracks {
+                tracks: TrackSelectionIds::new(&[*first, *last]).unwrap(),
+                name: "group".into(),
+            }
+        ))));
     });
     receive(&mut visual, &editor);
     let (group, original) = editor.read_with(&visual, |view, _| {
@@ -434,10 +448,12 @@ fn group_drop_refusal_keeps_target_until_terminal_installation(cx: &mut TestAppC
     use hex_session::service::Request;
     let (mut visual, editor, ids) = live_tracks(cx, 2, false);
     editor.update(&mut visual, |view, _| {
-        assert!(view.enqueue(Request::Edit(Command::GroupTracks {
-            tracks: TrackSelectionIds::new(&ids[..1]).unwrap(),
-            name: "group".into(),
-        })));
+        assert!(view.enqueue(Request::Edit(Command::from(
+            hex_project::TrackCommand::GroupTracks {
+                tracks: TrackSelectionIds::new(&ids[..1]).unwrap(),
+                name: "group".into(),
+            }
+        ))));
     });
     receive(&mut visual, &editor);
     let group = editor.read_with(&visual, |view, _| {
@@ -454,9 +470,11 @@ fn group_drop_refusal_keeps_target_until_terminal_installation(cx: &mut TestAppC
     // Let the worker advance without delivering its new revision to this view.
     editor.update(&mut visual, |view, _| {
         view.service
-            .submit(Request::Edit(Command::AddTrack {
-                name: "other".into(),
-            }))
+            .submit(Request::Edit(Command::from(
+                hex_project::TrackCommand::AddTrack {
+                    name: "other".into(),
+                },
+            )))
             .unwrap();
         assert!(next(&view.service).error.is_none());
     });
@@ -504,10 +522,12 @@ fn group_drag_never_paints_its_own_subtree_as_a_destination(cx: &mut TestAppCont
     use hex_session::service::Request;
     let (mut visual, editor, ids) = live_tracks(cx, 3, false);
     editor.update(&mut visual, |view, _| {
-        assert!(view.enqueue(Request::Edit(Command::GroupTracks {
-            tracks: TrackSelectionIds::new(&ids[..2]).unwrap(),
-            name: "group".into(),
-        })));
+        assert!(view.enqueue(Request::Edit(Command::from(
+            hex_project::TrackCommand::GroupTracks {
+                tracks: TrackSelectionIds::new(&ids[..2]).unwrap(),
+                name: "group".into(),
+            }
+        ))));
     });
     receive(&mut visual, &editor);
     let (group, before, can_undo, can_redo) = editor.read_with(&visual, |view, _| {
@@ -893,10 +913,12 @@ fn source_revision_and_focus_loss_cancel_held_track_reorder(cx: &mut TestAppCont
         if stale {
             editor.update(&mut visual, |v, _| {
                 v.service
-                    .submit(hex_session::service::Request::Edit(Command::RenameTrack {
-                        track: ids[3],
-                        name: "renamed".into(),
-                    }))
+                    .submit(hex_session::service::Request::Edit(Command::from(
+                        hex_project::TrackCommand::RenameTrack {
+                            track: ids[3],
+                            name: "renamed".into(),
+                        },
+                    )))
                     .unwrap();
             });
             receive(&mut visual, &editor);

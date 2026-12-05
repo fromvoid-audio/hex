@@ -12,7 +12,9 @@ fn device(payload: &[u8]) -> NativeDeviceState {
 
 fn created_return(editor: &mut Editor, name: &str) -> hex_project::ReturnId {
     match editor
-        .execute(Command::AddReturnTrack { name: name.into() })
+        .execute(Command::from(hex_project::TrackCommand::AddReturnTrack {
+            name: name.into(),
+        }))
         .unwrap()
     {
         Created::ReturnTrack(id) => id,
@@ -22,9 +24,9 @@ fn created_return(editor: &mut Editor, name: &str) -> hex_project::ReturnId {
 
 fn created_track(editor: &mut Editor) -> hex_project::TrackId {
     match editor
-        .execute(Command::AddTrack {
+        .execute(Command::from(hex_project::TrackCommand::AddTrack {
             name: "audio".into(),
-        })
+        }))
         .unwrap()
     {
         Created::Track(id) => id,
@@ -38,51 +40,59 @@ fn return_sends_and_effect_chains_roundtrip_through_one_step_history() {
     let track = created_track(&mut editor);
     let return_id = created_return(&mut editor, "reverb");
     editor
-        .execute(Command::SetReturnSend {
+        .execute(Command::from(hex_project::TrackCommand::SetReturnSend {
             track,
             return_track: return_id,
             gain: 0.375,
-        })
+        }))
         .unwrap();
     let first = match editor
-        .execute(Command::InsertReturnDevice {
-            return_track: return_id,
-            before: None,
-            state: device(&[1, 2]),
-        })
+        .execute(Command::from(
+            hex_project::DeviceCommand::InsertReturnDevice {
+                return_track: return_id,
+                before: None,
+                state: device(&[1, 2]),
+            },
+        ))
         .unwrap()
     {
         Created::Device(id) => id,
         other => panic!("unexpected result: {other:?}"),
     };
     let second = match editor
-        .execute(Command::InsertReturnDevice {
-            return_track: return_id,
-            before: Some(first),
-            state: device(&[3]),
-        })
+        .execute(Command::from(
+            hex_project::DeviceCommand::InsertReturnDevice {
+                return_track: return_id,
+                before: Some(first),
+                state: device(&[3]),
+            },
+        ))
         .unwrap()
     {
         Created::Device(id) => id,
         other => panic!("unexpected result: {other:?}"),
     };
     editor
-        .execute(Command::MoveReturnDevice {
-            device: first,
-            before: None,
-        })
+        .execute(Command::from(
+            hex_project::DeviceCommand::MoveReturnDevice {
+                device: first,
+                before: None,
+            },
+        ))
         .unwrap();
     editor
-        .execute(Command::ReplaceDeviceState {
-            device: first,
-            state: device(&[9, 8, 7]),
-        })
+        .execute(Command::from(
+            hex_project::DeviceCommand::ReplaceDeviceState {
+                device: first,
+                state: device(&[9, 8, 7]),
+            },
+        ))
         .unwrap();
     editor
-        .execute(Command::SetDeviceBypass {
+        .execute(Command::from(hex_project::DeviceCommand::SetDeviceBypass {
             device: first,
             bypassed: true,
-        })
+        }))
         .unwrap();
     let committed = editor.project().snapshot();
     assert_eq!(committed.return_tracks[0].devices[0].id, second.value());
@@ -119,7 +129,11 @@ fn return_sends_and_effect_chains_roundtrip_through_one_step_history() {
     assert!(editor.redo());
     assert!(editor.redo());
     assert_eq!(editor.project().snapshot(), committed);
-    editor.execute(Command::RemoveDevice(first)).unwrap();
+    editor
+        .execute(Command::from(hex_project::DeviceCommand::RemoveDevice(
+            first,
+        )))
+        .unwrap();
     assert!(editor.project().device(first).is_none());
     assert!(editor.undo());
     assert!(editor.project().device(first).is_some());
@@ -131,29 +145,31 @@ fn zero_send_is_omitted_and_return_removal_cascades_atomically() {
     let track = created_track(&mut editor);
     let return_id = created_return(&mut editor, "delay");
     editor
-        .execute(Command::SetReturnSend {
+        .execute(Command::from(hex_project::TrackCommand::SetReturnSend {
             track,
             return_track: return_id,
             gain: 1.0,
-        })
+        }))
         .unwrap();
     editor
-        .execute(Command::SetReturnSend {
+        .execute(Command::from(hex_project::TrackCommand::SetReturnSend {
             track,
             return_track: return_id,
             gain: 0.0,
-        })
+        }))
         .unwrap();
     assert!(editor.project().tracks()[0].sends().is_empty());
     editor
-        .execute(Command::SetReturnSend {
+        .execute(Command::from(hex_project::TrackCommand::SetReturnSend {
             track,
             return_track: return_id,
             gain: 0.5,
-        })
+        }))
         .unwrap();
     editor
-        .execute(Command::RemoveReturnTrack(return_id))
+        .execute(Command::from(hex_project::TrackCommand::RemoveReturnTrack(
+            return_id,
+        )))
         .unwrap();
     assert!(editor.project().return_tracks().is_empty());
     assert!(editor.project().tracks()[0].sends().is_empty());
@@ -169,7 +185,9 @@ fn zero_send_is_omitted_and_return_removal_cascades_atomically() {
             .iter()
             .any(|item| item.id() == return_id)
     );
-    editor.execute(Command::RemoveTrack(track)).unwrap();
+    editor
+        .execute(Command::from(hex_project::TrackCommand::RemoveTrack(track)))
+        .unwrap();
     assert!(editor.project().tracks().is_empty());
     assert!(editor.undo());
     assert_eq!(
@@ -183,30 +201,32 @@ fn return_mix_controls_validate_and_share_single_step_history() {
     let mut editor = Editor::new(Project::new(48_000).unwrap(), 8).unwrap();
     let return_id = created_return(&mut editor, "bus");
     editor
-        .execute(Command::RenameReturnTrack {
-            return_track: return_id,
-            name: "master verb".into(),
-        })
+        .execute(Command::from(
+            hex_project::TrackCommand::RenameReturnTrack {
+                return_track: return_id,
+                name: "master verb".into(),
+            },
+        ))
         .unwrap();
     editor
-        .execute(Command::ReturnGain {
+        .execute(Command::from(hex_project::TrackCommand::ReturnGain {
             return_track: return_id,
             gain: 0.75,
-        })
+        }))
         .unwrap();
     editor
-        .execute(Command::ReturnMute {
+        .execute(Command::from(hex_project::TrackCommand::ReturnMute {
             return_track: return_id,
             muted: true,
-        })
+        }))
         .unwrap();
     let before = editor.project().snapshot();
     assert!(
         editor
-            .execute(Command::ReturnGain {
+            .execute(Command::from(hex_project::TrackCommand::ReturnGain {
                 return_track: return_id,
                 gain: f32::INFINITY,
-            })
+            }))
             .is_err()
     );
     assert_eq!(editor.project().snapshot(), before);
@@ -225,11 +245,11 @@ fn malformed_return_and_send_snapshots_are_rejected() {
     let track = created_track(&mut editor);
     let return_id = created_return(&mut editor, "bus");
     editor
-        .execute(Command::SetReturnSend {
+        .execute(Command::from(hex_project::TrackCommand::SetReturnSend {
             track,
             return_track: return_id,
             gain: 0.25,
-        })
+        }))
         .unwrap();
     let valid = editor.project().snapshot();
 
@@ -268,18 +288,18 @@ fn return_and_send_caps_and_command_validation_are_bounded() {
     let before = editor.project().snapshot();
     assert!(
         editor
-            .execute(Command::AddReturnTrack {
+            .execute(Command::from(hex_project::TrackCommand::AddReturnTrack {
                 name: "overflow".into(),
-            })
+            }))
             .is_err()
     );
     for return_id in returns {
         editor
-            .execute(Command::SetReturnSend {
+            .execute(Command::from(hex_project::TrackCommand::SetReturnSend {
                 track,
                 return_track: return_id,
                 gain: 0.25,
-            })
+            }))
             .unwrap();
     }
     assert_eq!(
@@ -289,30 +309,34 @@ fn return_and_send_caps_and_command_validation_are_bounded() {
     let return_id = editor.project().return_tracks()[0].id();
     for index in 0..hex_project::MAX_DEVICES_PER_TRACK {
         editor
-            .execute(Command::InsertReturnDevice {
-                return_track: return_id,
-                before: None,
-                state: device(&[index as u8]),
-            })
+            .execute(Command::from(
+                hex_project::DeviceCommand::InsertReturnDevice {
+                    return_track: return_id,
+                    before: None,
+                    state: device(&[index as u8]),
+                },
+            ))
             .unwrap();
     }
     assert!(
         editor
-            .execute(Command::InsertReturnDevice {
-                return_track: return_id,
-                before: None,
-                state: device(&[99]),
-            })
+            .execute(Command::from(
+                hex_project::DeviceCommand::InsertReturnDevice {
+                    return_track: return_id,
+                    before: None,
+                    state: device(&[99]),
+                }
+            ))
             .is_err()
     );
     let before_full = editor.project().snapshot();
     assert!(
         editor
-            .execute(Command::SetReturnSend {
+            .execute(Command::from(hex_project::TrackCommand::SetReturnSend {
                 track,
                 return_track: editor.project().return_tracks()[0].id(),
                 gain: f32::NAN,
-            })
+            }))
             .is_err()
     );
     assert_eq!(editor.project().snapshot(), before_full);
@@ -327,11 +351,13 @@ fn undo_branch_keeps_return_and_device_ids_below_the_allocator_highwater() {
     let second = created_return(&mut editor, "second");
     assert!(second.value() > first.value());
     let device_id = match editor
-        .execute(Command::InsertReturnDevice {
-            return_track: second,
-            before: None,
-            state: device(&[]),
-        })
+        .execute(Command::from(
+            hex_project::DeviceCommand::InsertReturnDevice {
+                return_track: second,
+                before: None,
+                state: device(&[]),
+            },
+        ))
         .unwrap()
     {
         Created::Device(id) => id,
@@ -349,10 +375,12 @@ fn return_initial_gain_is_validated_prepared_and_undoes_atomically() {
     for gain in [f32::NAN, f32::INFINITY, -0.1, 2.1] {
         assert!(
             editor
-                .execute(Command::AddReturnTrackWithGain {
-                    name: "new".into(),
-                    gain
-                })
+                .execute(Command::from(
+                    hex_project::TrackCommand::AddReturnTrackWithGain {
+                        name: "new".into(),
+                        gain
+                    }
+                ))
                 .is_err()
         );
         assert_eq!(editor.project(), &before);
@@ -360,20 +388,22 @@ fn return_initial_gain_is_validated_prepared_and_undoes_atomically() {
     assert!(
         editor
             .execute_prepared(
-                Command::AddReturnTrackWithGain {
+                Command::from(hex_project::TrackCommand::AddReturnTrackWithGain {
                     name: "new".into(),
                     gain: 0.25
-                },
+                }),
                 |_| Err::<(), _>(hex_project::Invalid("refused")),
             )
             .is_err()
     );
     assert_eq!(editor.project(), &before);
     let Created::ReturnTrack(id) = editor
-        .execute(Command::AddReturnTrackWithGain {
-            name: "new".into(),
-            gain: 0.25,
-        })
+        .execute(Command::from(
+            hex_project::TrackCommand::AddReturnTrackWithGain {
+                name: "new".into(),
+                gain: 0.25,
+            },
+        ))
         .unwrap()
     else {
         panic!("return")

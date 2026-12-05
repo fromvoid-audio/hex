@@ -59,8 +59,8 @@ impl EditorView {
                     ClipAliasOperation::Duplicate(kind) => self.duplicate_selected_with_kind(kind),
                     ClipAliasOperation::MakeUnique => self.make_selected_clips_unique(),
                     ClipAliasOperation::ApplySettings => {
-                        self.enqueue(Request::Edit(Command::ApplyClipSettingsToAliases(
-                            target.clip,
+                        self.enqueue(Request::Edit(Command::from(
+                            hex_project::ClipCommand::ApplyClipSettingsToAliases(target.clip),
                         )));
                     }
                 }
@@ -174,7 +174,9 @@ impl EditorView {
                         .as_ref()
                         .is_some_and(|s| s.project.track(track).is_some())
                 {
-                    self.enqueue(Request::Edit(Command::SetTrackColor { track, color }));
+                    self.enqueue(Request::Edit(Command::from(
+                        hex_project::TrackCommand::SetTrackColor { track, color },
+                    )));
                     cx.notify();
                 }
             }
@@ -190,7 +192,9 @@ impl EditorView {
                         .as_ref()
                         .is_some_and(|s| clip_belongs_to_track(&s.project, track, clip))
                 {
-                    self.enqueue(Request::Edit(Command::SetClipFlavor { clip, flavor }));
+                    self.enqueue(Request::Edit(Command::from(
+                        hex_project::ClipCommand::SetClipFlavor { clip, flavor },
+                    )));
                     cx.notify();
                 }
             }
@@ -224,10 +228,10 @@ impl EditorView {
                 };
                 if device_panel::enqueue_return_edit(
                     self,
-                    Command::AddReturnTrackWithGain {
+                    Command::from(hex_project::TrackCommand::AddReturnTrackWithGain {
                         name: format!("return {}", count + 1),
                         gain,
-                    },
+                    }),
                     cx,
                 ) {
                     self.error = None;

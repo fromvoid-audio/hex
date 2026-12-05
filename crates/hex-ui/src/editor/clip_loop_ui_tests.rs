@@ -15,9 +15,11 @@ fn fixture(cx: &mut TestAppContext, midi: bool) -> Fixture {
     let mut visual = VisualTestContext::from_window(handle, cx);
     if midi {
         editor.update(&mut visual, |v, _| {
-            assert!(v.enqueue(Request::Edit(Command::AddTrack {
-                name: "loop source".into()
-            })));
+            assert!(v.enqueue(Request::Edit(Command::from(
+                hex_project::TrackCommand::AddTrack {
+                    name: "loop source".into()
+                }
+            ))));
         });
         pump(&editor, &mut visual);
         let track = editor.read_with(&visual, |v, _| {
@@ -31,11 +33,13 @@ fn fixture(cx: &mut TestAppContext, midi: bool) -> Fixture {
                 .id()
         });
         editor.update(&mut visual, |v, _| {
-            assert!(v.enqueue(Request::Edit(Command::PlaceMidiClip {
-                track,
-                start: BeatTime::ONE,
-                length: BeatTime::from_quarters(4).unwrap()
-            })));
+            assert!(v.enqueue(Request::Edit(Command::from(
+                hex_project::MidiCommand::PlaceMidiClip {
+                    track,
+                    start: BeatTime::ONE,
+                    length: BeatTime::from_quarters(4).unwrap()
+                }
+            ))));
         });
         pump(&editor, &mut visual);
         clip = editor.read_with(&visual, |v, _| {
@@ -49,34 +53,40 @@ fn fixture(cx: &mut TestAppContext, midi: bool) -> Fixture {
                 .id()
         });
         editor.update(&mut visual, |v, _| {
-            assert!(v.enqueue(Request::Edit(Command::SetMidiClipSource {
-                clip,
-                source_length: BeatTime::from_quarters(8).unwrap(),
-                source_start: BeatTime::ONE,
-                loop_start: BeatTime::ONE,
-                loop_end: BeatTime::from_quarters(5).unwrap(),
-                looping: false,
-                length: BeatTime::from_quarters(4).unwrap(),
-            })));
+            assert!(v.enqueue(Request::Edit(Command::from(
+                hex_project::MidiCommand::SetMidiClipSource {
+                    clip,
+                    source_length: BeatTime::from_quarters(8).unwrap(),
+                    source_start: BeatTime::ONE,
+                    loop_start: BeatTime::ONE,
+                    loop_end: BeatTime::from_quarters(5).unwrap(),
+                    looping: false,
+                    length: BeatTime::from_quarters(4).unwrap(),
+                }
+            ))));
         });
         pump(&editor, &mut visual);
         editor.update(&mut visual, |v, _| {
-            assert!(v.enqueue(Request::Edit(Command::AddMidiNote {
-                clip,
-                start: BeatTime::from_quarters(2).unwrap(),
-                duration: BeatTime::ONE,
-                pitch: 60,
-                channel: 0,
-                velocity: 100,
-            })));
+            assert!(v.enqueue(Request::Edit(Command::from(
+                hex_project::MidiCommand::AddMidiNote {
+                    clip,
+                    start: BeatTime::from_quarters(2).unwrap(),
+                    duration: BeatTime::ONE,
+                    pitch: 60,
+                    channel: 0,
+                    velocity: 100,
+                }
+            ))));
         });
     } else {
         editor.update(&mut visual, |v, _| {
-            assert!(v.enqueue(Request::Edit(Command::TrimClipEdge {
-                clip,
-                edge: TrimEdge::Left,
-                frame: 108_000
-            })));
+            assert!(v.enqueue(Request::Edit(Command::from(
+                hex_project::ClipCommand::TrimClipEdge {
+                    clip,
+                    edge: TrimEdge::Left,
+                    frame: 108_000
+                }
+            ))));
         });
     }
     pump(&editor, &mut visual);
@@ -154,7 +164,9 @@ fn clip_loop_outer_real_pointer_retains_released_paint_and_one_worker_history_ed
         let mut f = fixture(cx, midi);
         if reversed {
             f.editor.update(&mut f.visual, |v, _| {
-                assert!(v.enqueue(Request::Edit(Command::ReverseClips(vec![f.clip]))));
+                assert!(v.enqueue(Request::Edit(Command::from(
+                    hex_project::ClipCommand::ReverseClips(vec![f.clip])
+                ))));
             });
             pump(&f.editor, &mut f.visual);
         }
@@ -629,7 +641,9 @@ fn clip_loop_audio_preview_keeps_nonzero_waveform_across_the_extended_body(
         let mut f = fixture(cx, false);
         if reversed {
             f.editor.update(&mut f.visual, |v, _| {
-                assert!(v.enqueue(Request::Edit(Command::ReverseClips(vec![f.clip]))));
+                assert!(v.enqueue(Request::Edit(Command::from(
+                    hex_project::ClipCommand::ReverseClips(vec![f.clip])
+                ))));
             });
             pump(&f.editor, &mut f.visual);
         }
@@ -681,10 +695,12 @@ fn clip_loop_existing_repeat_shift_warp_keeps_processed_waveform_and_real_histor
                 .unwrap()
             });
             f.editor.update(&mut f.visual, |v, _| {
-                assert!(v.enqueue(Request::Edit(Command::SetAudioClipWarp {
-                    clip: f.clip,
-                    settings: Some(settings)
-                })))
+                assert!(v.enqueue(Request::Edit(Command::from(
+                    hex_project::ClipCommand::SetAudioClipWarp {
+                        clip: f.clip,
+                        settings: Some(settings)
+                    }
+                ))))
             });
             pump(&f.editor, &mut f.visual);
         }
@@ -983,17 +999,21 @@ fn warped_looping_clip_right_edge_extends_by_repeats_instead_of_cancelling(
                 hex_project::WarpMode::RePitch,
             )
             .unwrap();
-            assert!(v.enqueue(Request::Edit(Command::SetAudioClipWarp {
-                clip,
-                settings: Some(settings)
-            })));
+            assert!(v.enqueue(Request::Edit(Command::from(
+                hex_project::ClipCommand::SetAudioClipWarp {
+                    clip,
+                    settings: Some(settings)
+                }
+            ))));
         });
         pump(&f.editor, &mut f.visual);
         f.editor.update(&mut f.visual, |v, _| {
-            assert!(v.enqueue(Request::Edit(Command::SetClipLooping {
-                clip,
-                looping: true
-            })));
+            assert!(v.enqueue(Request::Edit(Command::from(
+                hex_project::ClipCommand::SetClipLooping {
+                    clip,
+                    looping: true
+                }
+            ))));
         });
         pump(&f.editor, &mut f.visual);
         f.visual.run_until_parked();

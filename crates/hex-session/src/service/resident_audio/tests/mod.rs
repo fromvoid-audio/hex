@@ -531,9 +531,11 @@ fn check_held_checkpoint_mute(with_pair: bool, conflict: bool) {
     };
     next();
     service
-        .submit(Request::Edit(Command::AddTrack {
-            name: "track".into(),
-        }))
+        .submit(Request::Edit(Command::from(
+            hex_project::TrackCommand::AddTrack {
+                name: "track".into(),
+            },
+        )))
         .unwrap();
     let track = next().state.project.tracks()[0].id();
     service
@@ -592,7 +594,9 @@ fn check_held_checkpoint_mute(with_pair: bool, conflict: bool) {
     let (release, release_rx) = std::sync::mpsc::sync_channel(1);
     super::super::recovery::install_checkpoint_gate(journal.clone(), entered_tx, release_rx);
     service
-        .submit(Request::Edit(Command::ToggleMute(track)))
+        .submit(Request::Edit(Command::from(
+            hex_project::TrackCommand::ToggleMute(track),
+        )))
         .unwrap();
     entered.recv_timeout(Duration::from_millis(500)).unwrap();
     let first = service.try_track_switch_view().unwrap();
@@ -624,7 +628,9 @@ fn check_held_checkpoint_mute(with_pair: bool, conflict: bool) {
         assert!(ack.accepted && ack.key == key && ack.sequence == 1);
     }
     service
-        .submit(Request::Edit(Command::ToggleMute(track)))
+        .submit(Request::Edit(Command::from(
+            hex_project::TrackCommand::ToggleMute(track),
+        )))
         .unwrap();
     let second_terminal = next();
     let second = service
@@ -732,9 +738,9 @@ fn library_load_uses_admitted_source_transaction_and_preserves_owner_on_refusal(
         })
         .unwrap();
     let Created::Track(track) = session
-        .command(Command::AddMidiTrack {
+        .command(Command::from(hex_project::MidiCommand::AddMidiTrack {
             name: "sampler".into(),
-        })
+        }))
         .unwrap()
     else {
         panic!("track")
@@ -855,10 +861,12 @@ fn native_automation_arm_and_disarm_publish_without_editing_canonical_history() 
     )
     .unwrap();
     service
-        .submit(Request::Edit(Command::InsertMainDevice {
-            before: None,
-            state,
-        }))
+        .submit(Request::Edit(Command::from(
+            hex_project::DeviceCommand::InsertMainDevice {
+                before: None,
+                state,
+            },
+        )))
         .unwrap();
     let added = receive();
     assert!(added.error.is_none(), "{:?}", added.error);
@@ -934,27 +942,31 @@ fn range_copy_reports_source_refusal_only_before_commit() {
     };
     receive();
     service
-        .submit(Request::Edit(Command::AddMidiTrack {
-            name: "track".into(),
-        }))
+        .submit(Request::Edit(Command::from(
+            hex_project::MidiCommand::AddMidiTrack {
+                name: "track".into(),
+            },
+        )))
         .unwrap();
     let added = receive();
     let track = added.state.project.tracks()[0].id();
     service
-        .submit(Request::Edit(Command::PlaceMidiClip {
-            track,
-            start: hex_project::BeatTime::ZERO,
-            length: hex_project::BeatTime::from_raw(4 << 32),
-        }))
+        .submit(Request::Edit(Command::from(
+            hex_project::MidiCommand::PlaceMidiClip {
+                track,
+                start: hex_project::BeatTime::ZERO,
+                length: hex_project::BeatTime::from_raw(4 << 32),
+            },
+        )))
         .unwrap();
     let before = receive();
     assert!(before.error.is_none());
     let copy = || {
-        Request::Edit(Command::CopyTimeRangeTo {
+        Request::Edit(Command::from(hex_project::ClipCommand::CopyTimeRangeTo {
             range: hex_project::TimeRange::new(vec![track], 0, 96_000).unwrap(),
             track,
             frame: 96_000,
-        })
+        }))
     };
     observed.refuse.store(true, Ordering::Release);
     service.submit(copy()).unwrap();
@@ -964,9 +976,11 @@ fn range_copy_reports_source_refusal_only_before_commit() {
     assert_eq!(unrelated.state.revision, before.state.revision);
     observed.refuse_native_source.store(true, Ordering::Release);
     service
-        .submit(Request::Edit(Command::AddMidiTrack {
-            name: "other".into(),
-        }))
+        .submit(Request::Edit(Command::from(
+            hex_project::MidiCommand::AddMidiTrack {
+                name: "other".into(),
+            },
+        )))
         .unwrap();
     let other_edit = receive();
     assert!(other_edit.error.is_some());
@@ -1027,7 +1041,11 @@ fn range_copy_reports_source_refusal_only_before_commit() {
         hex_project::AudioViewResizeOperation::PlayStart { position: 2 },
         hex_project::AudioViewResizeOperation::OuterEnd { project_frame: 12 },
     ] {
-        let edit = || Request::Edit(Command::ResizeAudioClipView { clip, operation });
+        let edit = || {
+            Request::Edit(Command::from(
+                hex_project::ClipCommand::ResizeAudioClipView { clip, operation },
+            ))
+        };
         observed.refuse.store(true, Ordering::Release);
         observed.refuse_native_source.store(true, Ordering::Release);
         service.submit(edit()).unwrap();
@@ -1174,9 +1192,11 @@ fn default_worker_prepares_private_resident_graph_and_refuses_before_commit() {
     let initial = receive();
     assert!(initial.error.as_ref().unwrap().contains("fixture offline"));
     service
-        .submit(Request::Edit(Command::AddMidiTrack {
-            name: "ordinary".into(),
-        }))
+        .submit(Request::Edit(Command::from(
+            hex_project::MidiCommand::AddMidiTrack {
+                name: "ordinary".into(),
+            },
+        )))
         .unwrap();
     let added = receive();
     assert!(added.error.is_none(), "{:?}", added.error);
@@ -1189,16 +1209,20 @@ fn default_worker_prepares_private_resident_graph_and_refuses_before_commit() {
     )
     .unwrap();
     service
-        .submit(Request::Edit(Command::InsertInstrument { track, state }))
+        .submit(Request::Edit(Command::from(
+            hex_project::DeviceCommand::InsertInstrument { track, state },
+        )))
         .unwrap();
     let installed = receive();
     assert!(installed.error.is_none(), "{:?}", installed.error);
     assert!(installed.playback.is_none());
     let files = sampler_export::tests::Files::new(false);
     service
-        .submit(Request::Edit(Command::AddMidiTrack {
-            name: "sampler".into(),
-        }))
+        .submit(Request::Edit(Command::from(
+            hex_project::MidiCommand::AddMidiTrack {
+                name: "sampler".into(),
+            },
+        )))
         .unwrap();
     let sampler_track = receive();
     assert!(sampler_track.error.is_none(), "{:?}", sampler_track.error);
@@ -1424,9 +1448,11 @@ fn default_worker_prepares_private_resident_graph_and_refuses_before_commit() {
             .is_some()
     );
     service
-        .submit(Request::Edit(Command::AddTrack {
-            name: "audio after sampler".into(),
-        }))
+        .submit(Request::Edit(Command::from(
+            hex_project::TrackCommand::AddTrack {
+                name: "audio after sampler".into(),
+            },
+        )))
         .unwrap();
     let installed = receive();
     assert!(installed.error.is_none(), "{:?}", installed.error);
@@ -1456,10 +1482,10 @@ fn default_worker_prepares_private_resident_graph_and_refuses_before_commit() {
         .unwrap()
         .id();
     for request in [
-        Request::Edit(Command::SetDeviceBypass {
+        Request::Edit(Command::from(hex_project::DeviceCommand::SetDeviceBypass {
             device,
             bypassed: true,
-        }),
+        })),
         Request::ReplaceNativeDevice {
             device,
             class: hex_engine::NativeDeviceClass::Instrument,
@@ -1467,9 +1493,11 @@ fn default_worker_prepares_private_resident_graph_and_refuses_before_commit() {
                 "hex.instrument.sine",
             )),
         },
-        Request::Edit(Command::RemoveInstrument {
-            track: sampler_track_id,
-        }),
+        Request::Edit(Command::from(
+            hex_project::DeviceCommand::RemoveInstrument {
+                track: sampler_track_id,
+            },
+        )),
     ] {
         service.submit(request).unwrap();
         let edited = receive();
@@ -1617,10 +1645,12 @@ fn default_worker_prepares_private_resident_graph_and_refuses_before_commit() {
     let before = observed.keyboard_publications.load(Ordering::Acquire);
     for muted in [true, false] {
         service
-            .submit(Request::Edit(Command::Mute {
-                track: sampler_track_id,
-                muted,
-            }))
+            .submit(Request::Edit(Command::from(
+                hex_project::TrackCommand::Mute {
+                    track: sampler_track_id,
+                    muted,
+                },
+            )))
             .unwrap();
         let changed = receive();
         assert!(changed.error.is_none(), "{:?}", changed.error);
@@ -1640,10 +1670,12 @@ fn default_worker_prepares_private_resident_graph_and_refuses_before_commit() {
         before + 2
     );
     service
-        .submit(Request::Edit(Command::Mute {
-            track: sampler_track_id,
-            muted: false,
-        }))
+        .submit(Request::Edit(Command::from(
+            hex_project::TrackCommand::Mute {
+                track: sampler_track_id,
+                muted: false,
+            },
+        )))
         .unwrap();
     let no_change = receive();
     assert!(no_change.error.is_none(), "{:?}", no_change.error);
@@ -1651,9 +1683,11 @@ fn default_worker_prepares_private_resident_graph_and_refuses_before_commit() {
     assert_eq!(no_change.state.revision, installed.state.revision + 2);
     observed.refuse.store(true, Ordering::Release);
     service
-        .submit(Request::Edit(Command::RemoveInstrument {
-            track: sampler_track_id,
-        }))
+        .submit(Request::Edit(Command::from(
+            hex_project::DeviceCommand::RemoveInstrument {
+                track: sampler_track_id,
+            },
+        )))
         .unwrap();
     let refused_remove = receive();
     assert!(refused_remove.error.is_some());
@@ -1664,10 +1698,12 @@ fn default_worker_prepares_private_resident_graph_and_refuses_before_commit() {
     );
     observed.refuse.store(false, Ordering::Release);
     service
-        .submit(Request::Edit(Command::SetDeviceBypass {
-            device,
-            bypassed: true,
-        }))
+        .submit(Request::Edit(Command::from(
+            hex_project::DeviceCommand::SetDeviceBypass {
+                device,
+                bypassed: true,
+            },
+        )))
         .unwrap();
     let bypassed = receive();
     assert!(bypassed.error.is_none(), "{:?}", bypassed.error);
@@ -1726,34 +1762,36 @@ fn section_seek_publication_uses_actual_loop_metadata_allowance() {
             use hex_project::{BeatTime, Created, Editor, Tempo};
             let mut editor = Editor::new(Project::new(48_000).unwrap(), 8).unwrap();
             editor
-                .execute(Command::SetTempoPoint {
+                .execute(Command::from(hex_project::TrackCommand::SetTempoPoint {
                     beat: BeatTime::ZERO,
                     tempo: Tempo::new(123_000_000).unwrap(),
-                })
+                }))
                 .unwrap();
             let Created::Track(track) = editor
-                .execute(Command::AddMidiTrack {
+                .execute(Command::from(hex_project::MidiCommand::AddMidiTrack {
                     name: "keys".into(),
-                })
+                }))
                 .unwrap()
             else {
                 panic!("track")
             };
             let Created::Scene(scene) = editor
-                .execute(Command::AddScene {
+                .execute(Command::from(hex_project::ClipCommand::AddScene {
                     name: "source".into(),
-                })
+                }))
                 .unwrap()
             else {
                 panic!("scene")
             };
             let Created::SessionClip(clip) = editor
-                .execute(Command::CreateSessionMidiClip {
-                    track,
-                    scene,
-                    name: "notes".into(),
-                    source_length: BeatTime::from_quarters(1024).unwrap(),
-                })
+                .execute(Command::from(
+                    hex_project::ClipCommand::CreateSessionMidiClip {
+                        track,
+                        scene,
+                        name: "notes".into(),
+                        source_length: BeatTime::from_quarters(1024).unwrap(),
+                    },
+                ))
                 .unwrap()
             else {
                 panic!("clip")
@@ -1762,14 +1800,14 @@ fn section_seek_publication_uses_actual_loop_metadata_allowance() {
             // in the old canonical-loop runtime quote, while density stays tiny.
             for note in 0..512 {
                 editor
-                    .execute(Command::AddMidiNote {
+                    .execute(Command::from(hex_project::MidiCommand::AddMidiNote {
                         clip,
                         start: BeatTime::from_quarters(note * 2).unwrap(),
                         duration: BeatTime::ONE,
                         pitch: 60,
                         channel: 0,
                         velocity: 100,
-                    })
+                    }))
                     .unwrap();
             }
             let bytes = hex_engine::MAX_ARRANGEMENT_PREROLL_STORAGE_BYTES * 3;
@@ -1916,18 +1954,20 @@ fn resident_keyboard_publication_admits_and_replaces_the_paused_route() {
         })
         .unwrap();
     let Created::Track(track) = session
-        .command(Command::InsertTrackWithDevice {
-            name: "keys".into(),
-            before_track: None,
-            slot: hex_project::TrackDeviceSlot::Instrument,
-            state,
-        })
+        .command(Command::from(
+            hex_project::TrackCommand::InsertTrackWithDevice {
+                name: "keys".into(),
+                before_track: None,
+                slot: hex_project::TrackDeviceSlot::Instrument,
+                state,
+            },
+        ))
         .unwrap()
     else {
         panic!("track");
     };
     session
-        .command(Command::InsertDevice {
+        .command(Command::from(hex_project::DeviceCommand::InsertDevice {
             track,
             before: None,
             state: hex_engine::default_native_device_state_for_class(
@@ -1935,7 +1975,7 @@ fn resident_keyboard_publication_admits_and_replaces_the_paused_route() {
                 hex_lattice_contract::DeviceTypeId::from_static("hex.limiter"),
             )
             .unwrap(),
-        })
+        }))
         .unwrap();
     let mut sink = OfflineSink {
         observed: Arc::new(Observed::default()),
@@ -2054,12 +2094,14 @@ fn captured_seek_refuses_a_later_accepted_input_selection_at_the_same_project_re
         })
         .unwrap();
     let Created::Track(track) = session
-        .command(Command::InsertTrackWithDevice {
-            name: "keys".into(),
-            before_track: None,
-            slot: hex_project::TrackDeviceSlot::Instrument,
-            state: hex_project::default_instrument_state().unwrap(),
-        })
+        .command(Command::from(
+            hex_project::TrackCommand::InsertTrackWithDevice {
+                name: "keys".into(),
+                before_track: None,
+                slot: hex_project::TrackDeviceSlot::Instrument,
+                state: hex_project::default_instrument_state().unwrap(),
+            },
+        ))
         .unwrap()
     else {
         panic!("track")
@@ -2354,9 +2396,11 @@ fn check_locator_checkpoint_seek(stale: bool, cancelled: bool, conflict: bool, s
     };
     next();
     service
-        .submit(Request::Edit(Command::AddTrack {
-            name: "source".into(),
-        }))
+        .submit(Request::Edit(Command::from(
+            hex_project::TrackCommand::AddTrack {
+                name: "source".into(),
+            },
+        )))
         .unwrap();
     let added = next();
     assert!(added.error.is_none());
@@ -2372,7 +2416,9 @@ fn check_locator_checkpoint_seek(stale: bool, cancelled: bool, conflict: bool, s
     let (release, release_rx) = mpsc::sync_channel(1);
     super::super::recovery::install_checkpoint_gate(journal.clone(), entered_tx, release_rx);
     service
-        .submit(Request::Edit(Command::AddArrangementLocator { frame: 129 }))
+        .submit(Request::Edit(Command::from(
+            hex_project::SectionCommand::AddArrangementLocator { frame: 129 },
+        )))
         .unwrap();
     entered.recv_timeout(Duration::from_millis(500)).unwrap();
     let view = service.try_arrangement_edit_view().unwrap();
@@ -2577,9 +2623,11 @@ fn resident_paired_drag_skips_unchanged_publications_handles_retry_lost_output_a
     let _initial = next();
 
     service
-        .submit(Request::Edit(Command::AddTrack {
-            name: "eq track".into(),
-        }))
+        .submit(Request::Edit(Command::from(
+            hex_project::TrackCommand::AddTrack {
+                name: "eq track".into(),
+            },
+        )))
         .unwrap();
     let track_event = next();
     let track = track_event.state.project.tracks()[0].id();
@@ -2695,10 +2743,12 @@ fn resident_paired_drag_skips_unchanged_publications_handles_retry_lost_output_a
         resume: release,
     });
     service
-        .submit(Request::Edit(Command::ToggleSolo {
-            track,
-            exclusive: true,
-        }))
+        .submit(Request::Edit(Command::from(
+            hex_project::TrackCommand::ToggleSolo {
+                track,
+                exclusive: true,
+            },
+        )))
         .unwrap();
     let revision = preview_revision
         .recv_timeout(crate::test_wait::HANG_BOUND)
@@ -2741,7 +2791,9 @@ fn resident_paired_drag_skips_unchanged_publications_handles_retry_lost_output_a
     // reservation for two control polls before it can admit the rebased EQ.
     *observed.pending_switch_polls.lock().unwrap() = Some((solo_ev.state.revision + 1, 2));
     service
-        .submit(Request::Edit(Command::ToggleMute(track)))
+        .submit(Request::Edit(Command::from(
+            hex_project::TrackCommand::ToggleMute(track),
+        )))
         .unwrap();
     let mute_ev = next();
     assert!(mute_ev.error.is_none());
@@ -2925,7 +2977,9 @@ fn reload_plugin_request_recompiles_canonical_state_for_single_device_only() {
 
     // Create a track with one VST3 effect and one built-in utility device.
     service
-        .submit(Request::Edit(Command::AddTrack { name: "vst".into() }))
+        .submit(Request::Edit(Command::from(
+            hex_project::TrackCommand::AddTrack { name: "vst".into() },
+        )))
         .unwrap();
     let track = next().state.project.tracks()[0].id();
     let vst3_state = hex_plugin_state::encode(hex_plugin_state::State {
@@ -2941,11 +2995,13 @@ fn reload_plugin_request_recompiles_canonical_state_for_single_device_only() {
     })
     .unwrap();
     service
-        .submit(Request::Edit(Command::InsertDevice {
-            track,
-            before: None,
-            state: vst3_state.clone(),
-        }))
+        .submit(Request::Edit(Command::from(
+            hex_project::DeviceCommand::InsertDevice {
+                track,
+                before: None,
+                state: vst3_state.clone(),
+            },
+        )))
         .unwrap();
     let inserted = next();
     assert!(inserted.error.is_none(), "{:?}", inserted.error);
@@ -2955,11 +3011,13 @@ fn reload_plugin_request_recompiles_canonical_state_for_single_device_only() {
     )
     .unwrap();
     service
-        .submit(Request::Edit(Command::InsertDevice {
-            track,
-            before: None,
-            state: utility_state,
-        }))
+        .submit(Request::Edit(Command::from(
+            hex_project::DeviceCommand::InsertDevice {
+                track,
+                before: None,
+                state: utility_state,
+            },
+        )))
         .unwrap();
     let after_utility = next();
     assert!(after_utility.error.is_none(), "{:?}", after_utility.error);
@@ -3008,9 +3066,11 @@ fn reload_plugin_request_recompiles_canonical_state_for_single_device_only() {
 
     // Bypassed / powered-off VST3 refuses reload cleanly.
     service
-        .submit(Request::Edit(Command::ToggleDeviceBypass {
-            device: vst3_device,
-        }))
+        .submit(Request::Edit(Command::from(
+            hex_project::DeviceCommand::ToggleDeviceBypass {
+                device: vst3_device,
+            },
+        )))
         .unwrap();
     let bypassed = next();
     assert!(bypassed.error.is_none(), "{:?}", bypassed.error);

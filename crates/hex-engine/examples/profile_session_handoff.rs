@@ -44,10 +44,10 @@ fn main() -> Result<(), Box<dyn Error>> {
         // Control-side edit, graph preparation and candidate construction are
         // deliberately outside the handoff timer. Sources share COW identity.
         let (_, prepared) = editor.execute_prepared(
-            Command::Gain {
+            Command::from(hex_project::TrackCommand::Gain {
                 track,
                 gain: if sample % 2 == 0 { 0.75 } else { 0.25 },
-            },
+            }),
             |project| -> Result<PreparedRevision, Box<dyn Error>> {
                 Ok(PreparedRevision::prepare(
                     project,

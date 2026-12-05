@@ -49,19 +49,23 @@ fn verified_arrangement_track_removal(compensated: bool) {
             2
         );
         let kept = before.state.project.tracks()[1].id();
-        let bus = h.run(Request::Edit(Command::AddReturnTrack {
-            name: "shared".into(),
-        }));
+        let bus = h.run(Request::Edit(Command::from(
+            hex_project::TrackCommand::AddReturnTrack {
+                name: "shared".into(),
+            },
+        )));
         let Some(Created::ReturnTrack(bus)) = bus.created else {
             panic!("shared Return");
         };
         h.applied(h.context.unwrap());
         for source in [track, kept] {
-            let sent = h.run(Request::Edit(Command::SetReturnSend {
-                track: source,
-                return_track: bus,
-                gain: 0.5,
-            }));
+            let sent = h.run(Request::Edit(Command::from(
+                hex_project::TrackCommand::SetReturnSend {
+                    track: source,
+                    return_track: bus,
+                    gain: 0.5,
+                },
+            )));
             assert!(sent.error.is_none(), "{:?}", sent.error);
             h.applied(h.context.unwrap());
         }
@@ -69,11 +73,12 @@ fn verified_arrangement_track_removal(compensated: bool) {
             hex_engine::DeviceTypeId::from_static("hex.limiter"),
         )
         .unwrap();
-        before = h.run_verified_device_insert(Command::InsertDevice {
-            track: kept,
-            before: None,
-            state: limiter,
-        });
+        before =
+            h.run_verified_device_insert(Command::from(hex_project::DeviceCommand::InsertDevice {
+                track: kept,
+                before: None,
+                state: limiter,
+            }));
         assert!(before.error.is_none(), "{:?}", before.error);
         0.375
     } else {
@@ -91,7 +96,9 @@ fn verified_arrangement_track_removal(compensated: bool) {
         assert!(Instant::now() < deadline, "both tracks must be playing");
         std::thread::yield_now();
     }
-    let pending = h.run(Request::Edit(Command::RemoveTrack(track)));
+    let pending = h.run(Request::Edit(Command::from(
+        hex_project::TrackCommand::RemoveTrack(track),
+    )));
     assert!(!pending.request_complete);
     assert_eq!(pending.state.project, before.state.project);
     let status = h.audio.as_ref().unwrap().status().unwrap();
@@ -180,10 +187,12 @@ fn verified_native_removal_commits_the_normal_edit_without_consent() {
         ParameterValue::Bool(true),
     )
     .unwrap();
-    let inserted = h.run_verified_device_insert(Command::InsertMainDevice {
-        before: None,
-        state,
-    });
+    let inserted = h.run_verified_device_insert(Command::from(
+        hex_project::DeviceCommand::InsertMainDevice {
+            before: None,
+            state,
+        },
+    ));
     let Some(Created::Device(device)) = inserted.created else {
         panic!("utility");
     };
@@ -203,7 +212,9 @@ fn verified_native_removal_commits_the_normal_edit_without_consent() {
         std::thread::yield_now();
     }
 
-    let pending = h.run(Request::Edit(Command::RemoveDevice(device)));
+    let pending = h.run(Request::Edit(Command::from(
+        hex_project::DeviceCommand::RemoveDevice(device),
+    )));
     assert!(!pending.request_complete);
     assert_eq!(pending.state.project, inserted.state.project);
     assert_eq!(pending.state.revision, inserted.state.revision);
@@ -270,11 +281,13 @@ fn verified_eq_node_drag_previews_cancels_and_commits_with_one_undo() {
     let id = NodeId::new(7).unwrap();
     let mut eq = EqState::default();
     eq.add(Node::new(id, 320.0, 0.0, 0).unwrap()).unwrap();
-    let inserted = h.run_verified_device_insert(hex_project::Command::InsertDevice {
-        track,
-        before: None,
-        state: eq.encode().unwrap(),
-    });
+    let inserted = h.run_verified_device_insert(hex_project::Command::from(
+        hex_project::DeviceCommand::InsertDevice {
+            track,
+            before: None,
+            state: eq.encode().unwrap(),
+        },
+    ));
     let Some(hex_project::Created::Device(device)) = inserted.created else {
         panic!("sparse EQ")
     };
@@ -418,14 +431,16 @@ fn width_preview(automated_balance: bool, dc_remove: bool) {
     ));
     h.applied(h.context.unwrap());
     let track = imported.state.project.tracks()[0].id();
-    let inserted = h.run_verified_device_insert(hex_project::Command::InsertDevice {
-        track,
-        before: None,
-        state: hex_engine::default_native_device_state(hex_engine::DeviceTypeId::from_static(
-            "hex.utility",
-        ))
-        .unwrap(),
-    });
+    let inserted = h.run_verified_device_insert(hex_project::Command::from(
+        hex_project::DeviceCommand::InsertDevice {
+            track,
+            before: None,
+            state: hex_engine::default_native_device_state(hex_engine::DeviceTypeId::from_static(
+                "hex.utility",
+            ))
+            .unwrap(),
+        },
+    ));
     let Some(hex_project::Created::Device(device)) = inserted.created else {
         panic!("utility")
     };
@@ -437,8 +452,8 @@ fn width_preview(automated_balance: bool, dc_remove: bool) {
         });
     }
     let configured = if automated_balance {
-        h.run(Request::Edit(
-            hex_project::Command::ReplaceDeviceAutomation {
+        h.run(Request::Edit(hex_project::Command::from(
+            hex_project::AutomationCommand::ReplaceDeviceAutomation {
                 device,
                 parameter: ParameterId::from_static(2),
                 points: vec![hex_project::AutomationPoint {
@@ -447,7 +462,7 @@ fn width_preview(automated_balance: bool, dc_remove: bool) {
                     outgoing: hex_project::AutomationInterpolation::Linear,
                 }],
             },
-        ))
+        )))
     } else {
         inserted
     };

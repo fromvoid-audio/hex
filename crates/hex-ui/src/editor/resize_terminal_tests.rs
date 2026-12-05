@@ -44,10 +44,12 @@ fn fixture(cx: &mut TestAppContext) -> Fixture {
     let track = state.project.tracks()[0].id();
     let clip = state.project.tracks()[0].clips()[0].id();
     service
-        .submit(Request::Edit(Command::SetClipLooping {
-            clip,
-            looping: true,
-        }))
+        .submit(Request::Edit(Command::from(
+            hex_project::ClipCommand::SetClipLooping {
+                clip,
+                looping: true,
+            },
+        )))
         .unwrap();
     let state = ok(&service).state;
     let window = *cx.add_window(|_, _| gpui::Empty);
@@ -81,11 +83,11 @@ const OWNED: Viewport = Viewport {
 fn install(v: &mut EditorView, clip: ClipId) -> Request {
     // Controlled UI queue seam. The separate resize_pan_tests prove real
     // pointer capture produces this transient viewport and accepted release.
-    let request = Request::Edit(Command::TrimClipEdge {
+    let request = Request::Edit(Command::from(hex_project::ClipCommand::TrimClipEdge {
         clip,
         edge: TrimEdge::Right,
         frame: 104_000,
-    });
+    }));
     let state = v.state.as_ref().unwrap();
     let original = state.project.clip(clip).unwrap().clone();
     let asset_frames = state
@@ -121,11 +123,11 @@ fn install(v: &mut EditorView, clip: ClipId) -> Request {
     request
 }
 fn growth(track: TrackId) -> Request {
-    Request::Edit(Command::PlaceMidiClip {
+    Request::Edit(Command::from(hex_project::MidiCommand::PlaceMidiClip {
         track,
         start: BeatTime::from_quarters(512).unwrap(),
         length: BeatTime::ONE,
-    })
+    }))
 }
 fn normalized(v: &EditorView) -> Viewport {
     assert!(v.interaction.pending_trim.is_none());
@@ -146,10 +148,12 @@ fn arrangement_resize_source_refusal_keeps_the_preview_for_exactly_one_retry(
         let operation = hex_project::AudioViewResizeOperation::OuterEnd {
             project_frame: 104_000,
         };
-        let request = Request::Edit(Command::ResizeAudioClipView {
-            clip: f.clip,
-            operation,
-        });
+        let request = Request::Edit(Command::from(
+            hex_project::ClipCommand::ResizeAudioClipView {
+                clip: f.clip,
+                operation,
+            },
+        ));
         view.interaction.pending_trim.as_mut().unwrap().command =
             ResizeCommand::from_request(&request).unwrap();
         assert!(view.enqueue(request));
@@ -193,10 +197,10 @@ fn terminal_fifo_counts_real_ordinary_device_and_tuning_completions(cx: &mut Tes
         f.editor.update(&mut visual, |v, _| {
             let resize = install(v, f.clip);
             let earlier = match kind {
-                0 => Request::Edit(Command::RenameClip {
+                0 => Request::Edit(Command::from(hex_project::ClipCommand::RenameClip {
                     clip: f.clip,
                     name: "independent name".into(),
-                }),
+                })),
                 1 => Request::device_gesture(hex_session::device_gesture::GestureRequest::Cancel {
                     key: hex_session::device_gesture::GestureKey {
                         generation: v.project_generation,
@@ -263,16 +267,19 @@ fn terminal_deferred_match_normalizes_before_later_growth_in_one_receive_batch(
     let f = fixture(cx);
     let mut visual = VisualTestContext::from_window(f.window, cx);
     f.editor.update(&mut visual, |v, cx| {
-        assert!(v.enqueue(Request::Edit(Command::RenameClip {
-            clip: f.clip,
-            name: "already in flight".into()
-        })));
+        assert!(v.enqueue(Request::Edit(Command::from(
+            hex_project::ClipCommand::RenameClip {
+                clip: f.clip,
+                name: "already in flight".into()
+            }
+        ))));
         let resize = install(v, f.clip);
-        v.pending_requests
-            .push_back(Request::Edit(Command::RenameClip {
+        v.pending_requests.push_back(Request::Edit(Command::from(
+            hex_project::ClipCommand::RenameClip {
                 clip: f.clip,
                 name: "queued first".into(),
-            }));
+            },
+        )));
         assert!(v.enqueue(resize));
         assert!(v.enqueue(growth(f.track)));
         assert_eq!(v.worker_requests_pending, 1);
@@ -434,10 +441,12 @@ fn terminal_deferred_owner_survives_full_ui_queue_and_failure_retirement_is_idem
     f.editor.update(&mut visual, |v, _| {
         let resize = install(v, f.clip);
         for _ in 0..31 {
-            v.pending_requests.push_back(Request::Edit(Command::Gain {
-                track: f.track,
-                gain: 0.75,
-            }));
+            v.pending_requests.push_back(Request::Edit(Command::from(
+                hex_project::TrackCommand::Gain {
+                    track: f.track,
+                    gain: 0.75,
+                },
+            )));
         }
         assert!(v.enqueue(resize));
         assert_eq!(v.pending_requests.len(), 32);
@@ -477,7 +486,7 @@ fn terminal_uses_current_loop_and_open_gain_lane_display_extent(cx: &mut TestApp
         f.editor.update(&mut visual, |v, _| {
             let extent = if gain {
                 v.gain_lane.track = Some(f.track);
-                Command::UpsertTrackGainPoint {
+                Command::from(hex_project::AutomationCommand::UpsertTrackGainPoint {
                     track: f.track,
                     point: hex_project::GainPoint {
                         incoming_gain: None,
@@ -485,13 +494,13 @@ fn terminal_uses_current_loop_and_open_gain_lane_display_extent(cx: &mut TestApp
                         gain: 1.0,
                         outgoing: hex_project::GainInterpolation::Step,
                     },
-                }
+                })
             } else {
-                Command::SetLoopRegion {
+                Command::from(hex_project::TrackCommand::SetLoopRegion {
                     start: 0,
                     end: 480_000,
                     enabled: true,
-                }
+                })
             };
             assert!(v.enqueue(Request::Edit(extent)));
             v.receive(ok(&v.service));

@@ -38,9 +38,9 @@ fn track_clipboard_copy_cut_paste_duplicate_reuses_missing_media_and_one_history
     let imported = run(&service, Request::Import(path.clone()));
     let original = run(
         &service,
-        Request::Edit(Command::AddTrack {
+        Request::Edit(Command::from(hex_project::TrackCommand::AddTrack {
             name: "empty".into(),
-        }),
+        })),
     );
     let asset = original.state.project.tracks()[0].clips()[0].asset();
     let copied = run(
@@ -112,9 +112,9 @@ fn track_clipboard_stale_cut_preserves_previous_copy_and_replacement_clears_it()
     next_event(&service);
     let first = run(
         &service,
-        Request::Edit(Command::AddTrack {
+        Request::Edit(Command::from(hex_project::TrackCommand::AddTrack {
             name: "copied".into(),
-        }),
+        })),
     );
     let copy = run(
         &service,
@@ -122,9 +122,9 @@ fn track_clipboard_stale_cut_preserves_previous_copy_and_replacement_clears_it()
     );
     let second = run(
         &service,
-        Request::Edit(Command::AddTrack {
+        Request::Edit(Command::from(hex_project::TrackCommand::AddTrack {
             name: "keep".into(),
-        }),
+        })),
     );
     service
         .submit(request(&copy, TrackClipboardAction::Cut(members(&second))))
@@ -187,25 +187,25 @@ fn track_clipboard_full_midi_copy_renders_both_independent_instruments_across_no
     let track = inserted.state.project.tracks()[0].id();
     let placed = run(
         &service,
-        Request::Edit(Command::PlaceMidiClip {
+        Request::Edit(Command::from(hex_project::MidiCommand::PlaceMidiClip {
             track,
             start: hex_project::BeatTime::ZERO,
             length: hex_project::BeatTime::ONE,
-        }),
+        })),
     );
     let Some(Created::Clip(clip)) = placed.created else {
         panic!("clip")
     };
     let mut original = run(
         &service,
-        Request::Edit(Command::AddMidiNote {
+        Request::Edit(Command::from(hex_project::MidiCommand::AddMidiNote {
             clip,
             start: hex_project::BeatTime::ZERO,
             duration: hex_project::BeatTime::ONE,
             pitch: 60,
             channel: 0,
             velocity: 80,
-        }),
+        })),
     );
     let mut copied = run(
         &service,
@@ -241,17 +241,17 @@ fn grouping_commits_and_undo_redo_preserve_canonical_hierarchy() {
     next_event(&service);
     let added = run(
         &service,
-        Request::Edit(Command::AddTrack {
+        Request::Edit(Command::from(hex_project::TrackCommand::AddTrack {
             name: "child".into(),
-        }),
+        })),
     );
     let track = added.state.project.tracks()[0].id();
     let grouped = run(
         &service,
-        Request::Edit(Command::GroupTracks {
+        Request::Edit(Command::from(hex_project::TrackCommand::GroupTracks {
             tracks: TrackSelectionIds::new(&[track]).unwrap(),
             name: "group".into(),
-        }),
+        })),
     );
     assert!(grouped.state.project.has_group_tracks());
     let undone = run(&service, Request::Undo);

@@ -43,21 +43,23 @@ fn refused_compile_preserves_canonical_state_history_and_active_sound() {
     next(&service);
     let added = submit(
         &service,
-        Request::Edit(Command::InsertTrackWithDevice {
-            name: "keys".into(),
-            before_track: None,
-            slot: hex_project::TrackDeviceSlot::Instrument,
-            state: hex_project::default_instrument_state().unwrap(),
-        }),
+        Request::Edit(Command::from(
+            hex_project::TrackCommand::InsertTrackWithDevice {
+                name: "keys".into(),
+                before_track: None,
+                slot: hex_project::TrackDeviceSlot::Instrument,
+                state: hex_project::default_instrument_state().unwrap(),
+            },
+        )),
     );
     let track = added.state.project.tracks()[0].id();
     let clip = submit(
         &service,
-        Request::Edit(Command::PlaceMidiClip {
+        Request::Edit(Command::from(hex_project::MidiCommand::PlaceMidiClip {
             track,
             start: hex_project::BeatTime::ZERO,
             length: hex_project::BeatTime::from_raw(4 << 32),
-        }),
+        })),
     )
     .state
     .project
@@ -65,14 +67,14 @@ fn refused_compile_preserves_canonical_state_history_and_active_sound() {
         .midi_clips()[0]
         .id();
     let note = |pitch| {
-        Request::Edit(Command::AddMidiNote {
+        Request::Edit(Command::from(hex_project::MidiCommand::AddMidiNote {
             clip,
             start: hex_project::BeatTime::ZERO,
             duration: hex_project::BeatTime::from_raw(2 << 32),
             pitch,
             channel: 0,
             velocity: 100,
-        })
+        }))
     };
     let before = submit(&service, note(60));
     assert!(before.error.is_none(), "{:?}", before.error);
@@ -103,12 +105,14 @@ fn vector_b_tuning_edits_keep_canonical_sound_and_stop_can_restore_a_restarted_h
     next(&service);
     let added = submit(
         &service,
-        Request::Edit(Command::InsertTrackWithDevice {
-            name: "vector".into(),
-            before_track: None,
-            slot: hex_project::TrackDeviceSlot::Instrument,
-            state: hex_project::default_instrument_state().unwrap(),
-        }),
+        Request::Edit(Command::from(
+            hex_project::TrackCommand::InsertTrackWithDevice {
+                name: "vector".into(),
+                before_track: None,
+                slot: hex_project::TrackDeviceSlot::Instrument,
+                state: hex_project::default_instrument_state().unwrap(),
+            },
+        )),
     );
     let track = added.state.project.tracks()[0].id();
     let device = added.state.project.tracks()[0].instrument().unwrap().id();
@@ -142,11 +146,11 @@ fn vector_b_tuning_edits_keep_canonical_sound_and_stop_can_restore_a_restarted_h
     ); // mutable filter
     let clip = submit(
         &service,
-        Request::Edit(Command::PlaceMidiClip {
+        Request::Edit(Command::from(hex_project::MidiCommand::PlaceMidiClip {
             track,
             start: hex_project::BeatTime::ZERO,
             length: hex_project::BeatTime::from_raw(4 << 32),
-        }),
+        })),
     )
     .state
     .project
@@ -155,14 +159,14 @@ fn vector_b_tuning_edits_keep_canonical_sound_and_stop_can_restore_a_restarted_h
         .id();
     let before = submit(
         &service,
-        Request::Edit(Command::AddMidiNote {
+        Request::Edit(Command::from(hex_project::MidiCommand::AddMidiNote {
             clip,
             start: hex_project::BeatTime::ZERO,
             duration: hex_project::BeatTime::from_raw(2 << 32),
             pitch: 69,
             channel: 0,
             velocity: 100,
-        }),
+        })),
     );
     assert!(before.error.is_none(), "{:?}", before.error);
     let canonical = Arc::clone(&before.state);

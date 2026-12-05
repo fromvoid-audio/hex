@@ -5,18 +5,20 @@ fn structural_origin_survives_batch_refusal_noop_and_both_history_paths() {
     for batch in [false, true] {
         let mut editor = Editor::new(Project::new(48_000).unwrap(), 8).unwrap();
         let Created::ArrangementSection(section) = editor
-            .execute(Command::AddArrangementSection {
-                name: "one".into(),
-                color: crate::ElementColor::Blue,
-                start: crate::BeatTime::ZERO,
-                end: crate::BeatTime::from_quarters(2).unwrap(),
-            })
+            .execute(Command::from(
+                crate::SectionCommand::AddArrangementSection {
+                    name: "one".into(),
+                    color: crate::ElementColor::Blue,
+                    start: crate::BeatTime::ZERO,
+                    end: crate::BeatTime::from_quarters(2).unwrap(),
+                },
+            ))
             .unwrap()
         else {
             panic!("section")
         };
         assert!(!editor.next_section_history_requires_publication(false));
-        let command = Command::DuplicateArrangementSection(section);
+        let command = Command::from(crate::SectionCommand::DuplicateArrangementSection(section));
         if batch {
             editor
                 .execute_many_prepared(vec![command], |_, _| Ok::<(), Invalid>(()))
@@ -36,10 +38,12 @@ fn structural_origin_survives_batch_refusal_noop_and_both_history_paths() {
         assert!(editor.undo());
         assert!(editor.next_section_history_requires_publication(true));
         editor
-            .execute(Command::RenameArrangementSection {
-                section,
-                name: "one".into(),
-            })
+            .execute(Command::from(
+                crate::SectionCommand::RenameArrangementSection {
+                    section,
+                    name: "one".into(),
+                },
+            ))
             .unwrap();
         assert!(
             editor.next_section_history_requires_publication(true),
@@ -61,10 +65,12 @@ fn structural_origin_survives_batch_refusal_noop_and_both_history_paths() {
         assert!(editor.next_section_history_requires_publication(true));
         assert!(editor.redo());
         editor
-            .execute(Command::RenameArrangementSection {
-                section,
-                name: "renamed".into(),
-            })
+            .execute(Command::from(
+                crate::SectionCommand::RenameArrangementSection {
+                    section,
+                    name: "renamed".into(),
+                },
+            ))
             .unwrap();
         assert!(!editor.next_section_history_requires_publication(false));
         assert!(editor.undo());
@@ -77,9 +83,9 @@ fn structural_origin_survives_batch_refusal_noop_and_both_history_paths() {
 fn arc_sharing_and_fast_validation_preserve_noop_preview_and_history_invariants() {
     let mut editor = Editor::new(Project::new(48_000).unwrap(), 16).unwrap();
     let Created::Track(track) = editor
-        .execute(Command::AddTrack {
+        .execute(Command::from(crate::TrackCommand::AddTrack {
             name: "synth".into(),
-        })
+        }))
         .unwrap()
     else {
         panic!("track expected");
@@ -89,10 +95,10 @@ fn arc_sharing_and_fast_validation_preserve_noop_preview_and_history_invariants(
 
     // Pure mixer no-op reuses exact Arc without cloning or advancing history.
     let noop = editor
-        .stage_edit(Command::Mute {
+        .stage_edit(Command::from(crate::TrackCommand::Mute {
             track,
             muted: false,
-        })
+        }))
         .unwrap();
     assert!(!noop.changed());
     assert!(Arc::ptr_eq(&noop.project_arc(), &baseline));
@@ -102,11 +108,17 @@ fn arc_sharing_and_fast_validation_preserve_noop_preview_and_history_invariants(
 
     // Preview no-op reuses exact Arc; real preview returns distinct Arc without touching history.
     let preview_noop = editor
-        .stage_preview(Command::Gain { track, gain: 1.0 })
+        .stage_preview(Command::from(crate::TrackCommand::Gain {
+            track,
+            gain: 1.0,
+        }))
         .unwrap();
     assert!(Arc::ptr_eq(&preview_noop, &baseline));
     let preview_changed = editor
-        .stage_preview(Command::Gain { track, gain: 0.5 })
+        .stage_preview(Command::from(crate::TrackCommand::Gain {
+            track,
+            gain: 0.5,
+        }))
         .unwrap();
     assert!(!Arc::ptr_eq(&preview_changed, &baseline));
     assert_eq!(preview_changed.track(track).unwrap().gain(), 0.5);
@@ -116,16 +128,19 @@ fn arc_sharing_and_fast_validation_preserve_noop_preview_and_history_invariants(
     // Invalid pure-mixer value still fails cleanly.
     assert!(
         editor
-            .stage_preview(Command::Gain {
+            .stage_preview(Command::from(crate::TrackCommand::Gain {
                 track,
                 gain: f32::NAN,
-            })
+            }))
             .is_err()
     );
 
     // Real mixer edit commits, and Undo returns the exact baseline Arc without re-cloning.
     editor
-        .execute(Command::Mute { track, muted: true })
+        .execute(Command::from(crate::TrackCommand::Mute {
+            track,
+            muted: true,
+        }))
         .unwrap();
     assert!(editor.project().track(track).unwrap().muted());
     assert!(!Arc::ptr_eq(&editor.project_arc(), &baseline));
@@ -136,38 +151,38 @@ fn arc_sharing_and_fast_validation_preserve_noop_preview_and_history_invariants(
 
     // Single-clip MIDI note add/update/undo fast-path preserves exact behavior.
     let Created::Clip(clip) = editor
-        .execute(Command::PlaceMidiClip {
+        .execute(Command::from(crate::MidiCommand::PlaceMidiClip {
             track,
             start: crate::BeatTime::ZERO,
             length: crate::BeatTime::from_quarters(4).unwrap(),
-        })
+        }))
         .unwrap()
     else {
         panic!("midi clip expected");
     };
     let Created::Note(note) = editor
-        .execute(Command::AddMidiNote {
+        .execute(Command::from(crate::MidiCommand::AddMidiNote {
             clip,
             start: crate::BeatTime::ZERO,
             duration: crate::BeatTime::ONE,
             pitch: 60,
             channel: 0,
             velocity: 100,
-        })
+        }))
         .unwrap()
     else {
         panic!("note expected");
     };
     let after_add = editor.project_arc();
     editor
-        .execute(Command::UpdateMidiNote {
+        .execute(Command::from(crate::MidiCommand::UpdateMidiNote {
             note,
             start: crate::BeatTime::ONE,
             duration: crate::BeatTime::ONE,
             pitch: 64,
             channel: 0,
             velocity: 96,
-        })
+        }))
         .unwrap();
     assert_eq!(
         editor.project().track(track).unwrap().midi_clips()[0].notes()[0].pitch(),
@@ -178,45 +193,47 @@ fn arc_sharing_and_fast_validation_preserve_noop_preview_and_history_invariants(
 
     // Session/Console MIDI clip note updates must also be detected as changed (never treated as no-ops).
     let Created::Scene(scene) = editor
-        .execute(Command::AddScene { name: "s".into() })
+        .execute(Command::from(crate::ClipCommand::AddScene {
+            name: "s".into(),
+        }))
         .unwrap()
     else {
         panic!("scene expected");
     };
     let Created::SessionClip(session_clip) = editor
-        .execute(Command::CreateSessionMidiClip {
+        .execute(Command::from(crate::ClipCommand::CreateSessionMidiClip {
             track,
             scene,
             name: "session".into(),
             source_length: crate::BeatTime::from_quarters(4).unwrap(),
-        })
+        }))
         .unwrap()
     else {
         panic!("session clip expected");
     };
     let Created::Note(session_note) = editor
-        .execute(Command::AddMidiNote {
+        .execute(Command::from(crate::MidiCommand::AddMidiNote {
             clip: session_clip,
             start: crate::BeatTime::ZERO,
             duration: crate::BeatTime::ONE,
             pitch: 60,
             channel: 0,
             velocity: 100,
-        })
+        }))
         .unwrap()
     else {
         panic!("session note expected");
     };
     let before_session_update = editor.project_arc();
     let staged = editor
-        .stage_edit(Command::UpdateMidiNote {
+        .stage_edit(Command::from(crate::MidiCommand::UpdateMidiNote {
             note: session_note,
             start: crate::BeatTime::ONE,
             duration: crate::BeatTime::ONE,
             pitch: 67,
             channel: 0,
             velocity: 110,
-        })
+        }))
         .unwrap();
     assert!(staged.changed());
     assert!(!Arc::ptr_eq(&staged.project_arc(), &before_session_update));
@@ -233,9 +250,9 @@ fn track_cow_shares_untouched_tracks_and_m9_commands_use_scoped_validation() {
     let mut track_ids = Vec::new();
     for index in 0..8 {
         let Created::Track(id) = editor
-            .execute(Command::AddTrack {
+            .execute(Command::from(crate::TrackCommand::AddTrack {
                 name: format!("track {index}"),
-            })
+            }))
             .unwrap()
         else {
             panic!("track expected");
@@ -243,24 +260,24 @@ fn track_cow_shares_untouched_tracks_and_m9_commands_use_scoped_validation() {
         track_ids.push(id);
     }
     let Created::Clip(midi_clip) = editor
-        .execute(Command::PlaceMidiClip {
+        .execute(Command::from(crate::MidiCommand::PlaceMidiClip {
             track: track_ids[0],
             start: crate::BeatTime::ZERO,
             length: crate::BeatTime::from_quarters(4).unwrap(),
-        })
+        }))
         .unwrap()
     else {
         panic!("midi clip expected");
     };
     let Created::Note(note) = editor
-        .execute(Command::AddMidiNote {
+        .execute(Command::from(crate::MidiCommand::AddMidiNote {
             clip: midi_clip,
             start: crate::BeatTime::ZERO,
             duration: crate::BeatTime::ONE,
             pitch: 60,
             channel: 0,
             velocity: 100,
-        })
+        }))
         .unwrap()
     else {
         panic!("note expected");
@@ -269,10 +286,10 @@ fn track_cow_shares_untouched_tracks_and_m9_commands_use_scoped_validation() {
     // 1. Single-track gain edit clones only the mutated track and shares Arc<TrackData> for all peers.
     let before_gain = editor.project_arc();
     let preview = editor
-        .stage_preview(Command::Gain {
+        .stage_preview(Command::from(crate::TrackCommand::Gain {
             track: track_ids[0],
             gain: 0.5,
-        })
+        }))
         .unwrap();
     assert!(!before_gain.tracks()[0].ptr_eq(&preview.tracks()[0]));
     assert!(Arc::ptr_eq(
@@ -290,11 +307,11 @@ fn track_cow_shares_untouched_tracks_and_m9_commands_use_scoped_validation() {
         value: -0.25,
         outgoing: crate::AutomationInterpolation::Linear,
     }];
-    let cmd = Command::SetTrackMixerAutomation {
+    let cmd = Command::from(crate::AutomationCommand::SetTrackMixerAutomation {
         track: track_ids[1],
         target: crate::MixerLaneTarget::Balance,
         points: points.clone(),
-    };
+    });
     assert_eq!(
         command_validation_scope(editor.project(), &cmd),
         CommandValidationScope::TrackMixerAutomation(track_ids[1])
@@ -306,20 +323,24 @@ fn track_cow_shares_untouched_tracks_and_m9_commands_use_scoped_validation() {
     assert!(before_auto.tracks()[0].ptr_eq(&after_auto.tracks()[0]));
     assert!(before_auto.tracks()[2].ptr_eq(&after_auto.tracks()[2]));
     let noop_auto = editor
-        .stage_edit(Command::SetTrackMixerAutomation {
-            track: track_ids[1],
-            target: crate::MixerLaneTarget::Balance,
-            points,
-        })
+        .stage_edit(Command::from(
+            crate::AutomationCommand::SetTrackMixerAutomation {
+                track: track_ids[1],
+                target: crate::MixerLaneTarget::Balance,
+                points,
+            },
+        ))
         .unwrap();
     assert!(!noop_auto.changed());
 
     // 3. SetMidiExpressionLane and SetMidiNoteExpression use MidiExpressionOnly scope,
     //    propagate through aliases via direct validate_aliases(), and share untouched tracks.
     editor
-        .execute(Command::DuplicateAliasClips(vec![midi_clip]))
+        .execute(Command::from(crate::ClipCommand::DuplicateAliasClips(
+            vec![midi_clip],
+        )))
         .unwrap();
-    let expr_lane_cmd = Command::SetMidiExpressionLane {
+    let expr_lane_cmd = Command::from(crate::MidiCommand::SetMidiExpressionLane {
         clip: midi_clip,
         kind: crate::MidiLaneKind::ControlChange(1),
         points: vec![crate::MidiLanePoint {
@@ -327,7 +348,7 @@ fn track_cow_shares_untouched_tracks_and_m9_commands_use_scoped_validation() {
             channel: 0,
             value: 96,
         }],
-    };
+    });
     assert_eq!(
         command_validation_scope(editor.project(), &expr_lane_cmd),
         CommandValidationScope::MidiExpressionOnly
@@ -339,7 +360,7 @@ fn track_cow_shares_untouched_tracks_and_m9_commands_use_scoped_validation() {
     let noop_expr = editor.stage_edit(expr_lane_cmd).unwrap();
     assert!(!noop_expr.changed());
 
-    let note_expr_cmd = Command::SetMidiNoteExpression {
+    let note_expr_cmd = Command::from(crate::MidiCommand::SetMidiNoteExpression {
         clip: midi_clip,
         note,
         expression: crate::NoteExpression {
@@ -353,7 +374,7 @@ fn track_cow_shares_untouched_tracks_and_m9_commands_use_scoped_validation() {
             timbre: 90,
             pressure: 75,
         }],
-    };
+    });
     assert_eq!(
         command_validation_scope(editor.project(), &note_expr_cmd),
         CommandValidationScope::MidiExpressionOnly
@@ -382,19 +403,19 @@ fn replace_captured_device_state_treats_identical_capture_as_clean_noop() {
     };
     let mut editor = Editor::new(Project::new(48_000).unwrap(), 16).unwrap();
     let Created::Device(device) = editor
-        .execute(Command::InsertMainDevice {
+        .execute(Command::from(crate::DeviceCommand::InsertMainDevice {
             before: None,
             state: state(1),
-        })
+        }))
         .unwrap()
     else {
         panic!("device expected");
     };
     editor
-        .execute(Command::SetDeviceBypass {
+        .execute(Command::from(crate::DeviceCommand::SetDeviceBypass {
             device,
             bypassed: true,
-        })
+        }))
         .unwrap();
     assert!(editor.undo());
     assert!(editor.can_undo());
@@ -434,33 +455,33 @@ fn replace_captured_device_state_treats_identical_capture_as_clean_noop() {
 fn arrangement_audio_clip_scope_matches_full_validation_and_preserves_noop_redo() {
     let mut editor = Editor::new(Project::new(48_000).unwrap(), 16).unwrap();
     let Created::Track(first) = editor
-        .execute(Command::AddTrack {
+        .execute(Command::from(crate::TrackCommand::AddTrack {
             name: "first".into(),
-        })
+        }))
         .unwrap()
     else {
         panic!("track")
     };
     let Created::Track(second) = editor
-        .execute(Command::AddTrack {
+        .execute(Command::from(crate::TrackCommand::AddTrack {
             name: "second".into(),
-        })
+        }))
         .unwrap()
     else {
         panic!("track")
     };
     let Created::Asset(asset) = editor
-        .execute(Command::AddAsset {
+        .execute(Command::from(crate::ClipCommand::AddAsset {
             path: std::path::PathBuf::from("a.wav"),
             sample_rate: 48_000,
             frames: 48_000,
-        })
+        }))
         .unwrap()
     else {
         panic!("asset")
     };
     let Created::Clip(clip) = editor
-        .execute(Command::PlaceClip {
+        .execute(Command::from(crate::ClipCommand::PlaceClip {
             track: first,
             asset,
             start: 0,
@@ -468,17 +489,17 @@ fn arrangement_audio_clip_scope_matches_full_validation_and_preserves_noop_redo(
             source_offset: 0,
             source_length: 24_000,
             looping: false,
-        })
+        }))
         .unwrap()
     else {
         panic!("clip")
     };
     editor
-        .execute(Command::MoveClip {
+        .execute(Command::from(crate::ClipCommand::MoveClip {
             clip,
             track: first,
             start: 1_000,
-        })
+        }))
         .unwrap();
     assert!(editor.undo());
     assert!(editor.can_redo());
@@ -487,19 +508,19 @@ fn arrangement_audio_clip_scope_matches_full_validation_and_preserves_noop_redo(
     let before = editor.project_arc();
     let rev = editor.history_revision();
     let preview = editor
-        .stage_preview(Command::MoveClip {
+        .stage_preview(Command::from(crate::ClipCommand::MoveClip {
             clip,
             track: first,
             start: 0,
-        })
+        }))
         .unwrap();
     assert!(Arc::ptr_eq(&before, &preview));
     editor
-        .execute(Command::MoveClip {
+        .execute(Command::from(crate::ClipCommand::MoveClip {
             clip,
             track: first,
             start: 0,
-        })
+        }))
         .unwrap();
     assert!(Arc::ptr_eq(&before, &editor.project_arc()));
     assert_eq!(editor.history_revision(), rev);
@@ -507,11 +528,11 @@ fn arrangement_audio_clip_scope_matches_full_validation_and_preserves_noop_redo(
 
     // Real MoveClip updates only the touched track and passes full snapshot validation.
     editor
-        .execute(Command::MoveClip {
+        .execute(Command::from(crate::ClipCommand::MoveClip {
             clip,
             track: first,
             start: 2_000,
-        })
+        }))
         .unwrap();
     let after = editor.project_arc();
     assert!(
@@ -527,11 +548,13 @@ fn arrangement_audio_clip_scope_matches_full_validation_and_preserves_noop_redo(
 #[test]
 fn clip_previews_on_later_track_keeps_earlier_rows_shared() {
     let mut editor = Editor::new(Project::new(48_000).unwrap(), 8).unwrap();
-    let import = |name: &str| Command::ImportAudioTrack {
-        name: name.into(),
-        path: format!("{name}.wav").into(),
-        sample_rate: 48_000,
-        frames: 24_000,
+    let import = |name: &str| {
+        Command::from(crate::ClipCommand::ImportAudioTrack {
+            name: name.into(),
+            path: format!("{name}.wav").into(),
+            sample_rate: 48_000,
+            frames: 24_000,
+        })
     };
     editor.execute(import("first")).unwrap();
     let Created::Imported { clip, .. } = editor.execute(import("second")).unwrap() else {
@@ -539,30 +562,30 @@ fn clip_previews_on_later_track_keeps_earlier_rows_shared() {
     };
     let flavor = editor.project().clip(clip).unwrap().flavor().toggled();
     for command in [
-        Command::SetClipFades {
+        Command::from(crate::ClipCommand::SetClipFades {
             clip,
             fade_in: 200,
             fade_out: 100,
-        },
-        Command::SetClipActive {
+        }),
+        Command::from(crate::ClipCommand::SetClipActive {
             clip,
             active: false,
-        },
-        Command::SetClipFlavor { clip, flavor },
-        Command::EditClips {
+        }),
+        Command::from(crate::ClipCommand::SetClipFlavor { clip, flavor }),
+        Command::from(crate::ClipCommand::EditClips {
             clips: vec![clip],
             edit: crate::ClipEdit::Active { active: false },
-        },
-        Command::EditClips {
+        }),
+        Command::from(crate::ClipCommand::EditClips {
             clips: vec![clip],
             edit: crate::ClipEdit::Flavor { flavor },
-        },
-        Command::EditClips {
+        }),
+        Command::from(crate::ClipCommand::EditClips {
             clips: vec![clip],
             edit: crate::ClipEdit::Rename {
                 name: "renamed".into(),
             },
-        },
+        }),
     ] {
         let preview = editor.stage_preview(command).unwrap();
         assert!(editor.project().tracks()[0].ptr_eq(&preview.tracks()[0]));

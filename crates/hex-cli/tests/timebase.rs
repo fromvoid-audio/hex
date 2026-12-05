@@ -46,10 +46,10 @@ fn saved_tempo_and_fragmentary_meter_edits_preserve_frame_audio_through_history(
     let baseline = fixture.render(&original, "baseline");
     let mut editor = Editor::new(original, 16).unwrap();
     editor
-        .execute(Command::SetTempoPoint {
+        .execute(Command::from(hex_project::TrackCommand::SetTempoPoint {
             beat: BeatTime::from_quarters(2).unwrap(),
             tempo: Tempo::new(90_000_000).unwrap(),
-        })
+        }))
         .unwrap();
     assert_eq!(
         editor
@@ -60,10 +60,10 @@ fn saved_tempo_and_fragmentary_meter_edits_preserve_frame_audio_through_history(
         112_000
     );
     editor
-        .execute(Command::SetMeterPoint {
+        .execute(Command::from(hex_project::TrackCommand::SetMeterPoint {
             beat: BeatTime::from_quarters(3).unwrap(),
             meter: Meter::new(3, 4).unwrap(),
-        })
+        }))
         .unwrap();
     let fragment = editor
         .project()
@@ -82,10 +82,10 @@ fn saved_tempo_and_fragmentary_meter_edits_preserve_frame_audio_through_history(
         .unwrap();
     assert_eq!((next.bar(), next.beat()), (2, 1));
     editor
-        .execute(Command::SetTempoPoint {
+        .execute(Command::from(hex_project::TrackCommand::SetTempoPoint {
             beat: BeatTime::ZERO,
             tempo: Tempo::new(150_000_000).unwrap(),
-        })
+        }))
         .unwrap();
     assert_eq!(
         editor

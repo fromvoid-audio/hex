@@ -30,12 +30,14 @@ fn operator_fixture() -> (Service, Arc<ViewState>, TrackId, DeviceId) {
     )
     .unwrap();
     service
-        .submit(Request::Edit(Command::InsertTrackWithDevice {
-            name: "device track".into(),
-            before_track: None,
-            slot: hex_project::TrackDeviceSlot::Instrument,
-            state: operator,
-        }))
+        .submit(Request::Edit(Command::from(
+            hex_project::TrackCommand::InsertTrackWithDevice {
+                name: "device track".into(),
+                before_track: None,
+                slot: hex_project::TrackDeviceSlot::Instrument,
+                state: operator,
+            },
+        )))
         .unwrap();
     let Created::Track(track) = receive_event(&service).created.unwrap() else {
         panic!("expected operator track");

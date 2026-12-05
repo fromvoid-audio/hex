@@ -4,12 +4,12 @@ use std::collections::BTreeMap;
 
 fn add_track(editor: &mut Editor, name: &str, path: &str, samples: &[Frame]) -> (TrackId, AssetId) {
     let Created::Imported { track, asset, .. } = editor
-        .execute(Command::ImportAudioTrack {
+        .execute(Command::from(hex_project::ClipCommand::ImportAudioTrack {
             name: name.into(),
             path: path.into(),
             sample_rate: 48_000,
             frames: samples.len() as u64,
-        })
+        }))
         .expect("add audio track")
     else {
         panic!("import result")
@@ -35,24 +35,24 @@ fn balance_uses_original_hex_coefficients_and_keeps_default_center_unity() {
 
     assert_eq!(render(editor.project(), &media, 1), [[2.0, -4.0]]);
     editor
-        .execute(Command::Balance {
+        .execute(Command::from(hex_project::TrackCommand::Balance {
             track,
             balance: -1.0,
-        })
+        }))
         .expect("hard left");
     assert_eq!(render(editor.project(), &media, 1), [[2.0, 0.0]]);
     editor
-        .execute(Command::Balance {
+        .execute(Command::from(hex_project::TrackCommand::Balance {
             track,
             balance: 1.0,
-        })
+        }))
         .expect("hard right");
     assert_eq!(render(editor.project(), &media, 1), [[0.0, -4.0]]);
     editor
-        .execute(Command::Balance {
+        .execute(Command::from(hex_project::TrackCommand::Balance {
             track,
             balance: 0.5,
-        })
+        }))
         .expect("intermediate balance");
     assert_eq!(render(editor.project(), &media, 1), [[1.0, -4.0]]);
 }
@@ -71,28 +71,30 @@ fn master_gain_is_applied_after_mix_without_limiting_and_respects_mute_solo() {
         (second_asset, Audio::new(48_000, source).expect("audio")),
     ]);
     editor
-        .execute(Command::MasterGain { gain: 2.0 })
+        .execute(Command::from(hex_project::TrackCommand::MasterGain {
+            gain: 2.0,
+        }))
         .expect("master gain");
     assert_eq!(render(editor.project(), &media, 1), [[3.0, -1.0]]);
 
     editor
-        .execute(Command::Mute {
+        .execute(Command::from(hex_project::TrackCommand::Mute {
             track: first,
             muted: true,
-        })
+        }))
         .expect("mute first");
     assert_eq!(render(editor.project(), &media, 1), [[1.5, -0.5]]);
     editor
-        .execute(Command::Mute {
+        .execute(Command::from(hex_project::TrackCommand::Mute {
             track: first,
             muted: false,
-        })
+        }))
         .expect("unmute first");
     editor
-        .execute(Command::ToggleSolo {
+        .execute(Command::from(hex_project::TrackCommand::ToggleSolo {
             track: second,
             exclusive: true,
-        })
+        }))
         .expect("solo second");
     assert_eq!(render(editor.project(), &media, 1), [[1.5, -0.5]]);
 }
@@ -103,20 +105,22 @@ fn balanced_mastered_render_remains_partition_exact_through_enabled_loop() {
     let mut editor = Editor::new(Project::new(48_000).expect("project"), 16).expect("editor");
     let (track, asset) = add_track(&mut editor, "loop", "loop.wav", &source);
     editor
-        .execute(Command::Balance {
+        .execute(Command::from(hex_project::TrackCommand::Balance {
             track,
             balance: -0.5,
-        })
+        }))
         .expect("balance");
     editor
-        .execute(Command::MasterGain { gain: 0.5 })
+        .execute(Command::from(hex_project::TrackCommand::MasterGain {
+            gain: 0.5,
+        }))
         .expect("master gain");
     editor
-        .execute(Command::SetLoopRegion {
+        .execute(Command::from(hex_project::TrackCommand::SetLoopRegion {
             start: 1,
             end: 4,
             enabled: true,
-        })
+        }))
         .expect("loop region");
     let media = BTreeMap::from([(asset, Audio::new(48_000, source).expect("audio"))]);
     let compiled = std::sync::Arc::new(compile::project(editor.project(), &media).expect("graph"));
@@ -144,16 +148,16 @@ fn solo_overrides_authored_track_mute_without_changing_history() {
         (a, Audio::new(48_000, vec![[0.25; 2]; 16]).unwrap()),
         (b, Audio::new(48_000, vec![[0.5; 2]; 16]).unwrap()),
     ]);
-    e.execute(Command::Mute {
+    e.execute(Command::from(hex_project::TrackCommand::Mute {
         track: first,
         muted: true,
-    })
+    }))
     .unwrap();
     assert_eq!(render(e.project(), &media, 4), [[0.5; 2]; 4]);
-    e.execute(Command::ToggleSolo {
+    e.execute(Command::from(hex_project::TrackCommand::ToggleSolo {
         track: first,
         exclusive: true,
-    })
+    }))
     .unwrap();
     assert!(e.project().track(first).unwrap().muted());
     assert_eq!(render(e.project(), &media, 4), [[0.25; 2]; 4]);

@@ -19,9 +19,11 @@ fn queued_stale_revision_and_reused_generation_refuse_before_history_and_preview
     let service = Service::new(48000, 16, 0).unwrap();
     event(&service);
     service
-        .submit(Request::Edit(Command::AddTrack {
-            name: "gain".into(),
-        }))
+        .submit(Request::Edit(Command::from(
+            hex_project::TrackCommand::AddTrack {
+                name: "gain".into(),
+            },
+        )))
         .unwrap();
     let added = event(&service);
     let Created::Track(track) = added.created.unwrap() else {
@@ -143,9 +145,11 @@ fn occupied_move_and_removed_owner_preserve_exact_committed_history() {
     let service = Service::new(48000, 16, 0).unwrap();
     event(&service);
     service
-        .submit(Request::Edit(Command::AddTrack {
-            name: "gain".into(),
-        }))
+        .submit(Request::Edit(Command::from(
+            hex_project::TrackCommand::AddTrack {
+                name: "gain".into(),
+            },
+        )))
         .unwrap();
     let added = event(&service);
     let Created::Track(track) = added.created.unwrap() else {
@@ -191,7 +195,9 @@ fn occupied_move_and_removed_owner_preserve_exact_committed_history() {
     assert_eq!(refused.state.project, committed.state.project);
     assert_eq!(refused.state.revision, committed.state.revision);
     service
-        .submit(Request::Edit(Command::RemoveTrack(track)))
+        .submit(Request::Edit(Command::from(
+            hex_project::TrackCommand::RemoveTrack(track),
+        )))
         .unwrap();
     let removed = event(&service);
     service
@@ -222,9 +228,11 @@ fn arming_gain_recording_preserves_canonical_revision_dirty_history_and_cache() 
     let service = Service::new(48000, 16, 0).unwrap();
     event(&service);
     service
-        .submit(Request::Edit(Command::AddTrack {
-            name: "record".into(),
-        }))
+        .submit(Request::Edit(Command::from(
+            hex_project::TrackCommand::AddTrack {
+                name: "record".into(),
+            },
+        )))
         .unwrap();
     let added = event(&service);
     let Created::Track(track) = added.created.unwrap() else {

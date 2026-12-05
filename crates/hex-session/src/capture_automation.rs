@@ -512,7 +512,9 @@ pub fn build_capture_automation(
                     lane.discrete,
                 )?;
                 total_points += captured_count(&points, lane_start, lane_end, |p| p.beat);
-                commands.push(Command::ReplaceTrackGainEnvelope { track, points });
+                commands.push(Command::from(
+                    hex_project::AutomationCommand::ReplaceTrackGainEnvelope { track, points },
+                ));
                 captured_targets.push(lane.target);
             }
             CaptureAutomationTarget::TrackMixer { track, target } => {
@@ -524,11 +526,13 @@ pub fn build_capture_automation(
                 let points =
                     build_spliced_envelope(project.tempo_map(), existing, &samples, discrete)?;
                 total_points += captured_count(&points, lane_start, lane_end, |p| p.beat);
-                commands.push(Command::SetTrackMixerAutomation {
-                    track,
-                    target,
-                    points,
-                });
+                commands.push(Command::from(
+                    hex_project::AutomationCommand::SetTrackMixerAutomation {
+                        track,
+                        target,
+                        points,
+                    },
+                ));
                 captured_targets.push(lane.target);
             }
             CaptureAutomationTarget::Device { device, target } => {
@@ -544,12 +548,14 @@ pub fn build_capture_automation(
                         .map_err(|error| error.0)?;
                     let span = build_device_touch_span(project.tempo_map(), &samples)?;
                     total_points = total_points.saturating_add(span.steps.len());
-                    commands.push(Command::SpliceDeviceAutomationTouch {
-                        device,
-                        target,
-                        vst3_class,
-                        spans: vec![span],
-                    });
+                    commands.push(Command::from(
+                        hex_project::AutomationCommand::SpliceDeviceAutomationTouch {
+                            device,
+                            target,
+                            vst3_class,
+                            spans: vec![span],
+                        },
+                    ));
                     captured_targets.push(lane.target);
                 } else {
                     let existing_points = existing_lane.map_or(&[][..], |l| l.points.as_slice());
@@ -560,17 +566,21 @@ pub fn build_capture_automation(
                         lane.discrete,
                     )?;
                     total_points += captured_count(&points, lane_start, lane_end, |p| p.beat);
-                    commands.push(Command::ReplaceDeviceAutomationTarget {
-                        device,
-                        target,
-                        points,
-                    });
-                    if existing_lane.is_some_and(|l| !l.is_reading()) {
-                        commands.push(Command::SetDeviceAutomationReadSelection {
+                    commands.push(Command::from(
+                        hex_project::AutomationCommand::ReplaceDeviceAutomationTarget {
                             device,
                             target,
-                            selection: AutomationReadSelection::Authored,
-                        });
+                            points,
+                        },
+                    ));
+                    if existing_lane.is_some_and(|l| !l.is_reading()) {
+                        commands.push(Command::from(
+                            hex_project::AutomationCommand::SetDeviceAutomationReadSelection {
+                                device,
+                                target,
+                                selection: AutomationReadSelection::Authored,
+                            },
+                        ));
                     }
                     captured_targets.push(lane.target);
                 }

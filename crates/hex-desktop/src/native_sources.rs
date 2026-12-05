@@ -760,11 +760,13 @@ mod tests {
             let path = files.wav(name, sample);
             let file = VerifiedAudioFile::inspect(path.clone(), 48000, limits, || false).unwrap();
             let hex_project::Created::Asset(id) = editor
-                .execute(hex_project::Command::AddAsset {
-                    path,
-                    sample_rate: 48000,
-                    frames: 16,
-                })
+                .execute(hex_project::Command::from(
+                    hex_project::ClipCommand::AddAsset {
+                        path,
+                        sample_rate: 48000,
+                        frames: 16,
+                    },
+                ))
                 .unwrap()
             else {
                 panic!("asset")
@@ -816,11 +818,13 @@ mod tests {
         let clip = imported.state.project.tracks()[0].clips()[0].id();
         let neutral = run(
             &service,
-            Request::Edit(hex_project::Command::SetClipFades {
-                clip,
-                fade_in: 0,
-                fade_out: 0,
-            }),
+            Request::Edit(hex_project::Command::from(
+                hex_project::ClipCommand::SetClipFades {
+                    clip,
+                    fade_in: 0,
+                    fade_out: 0,
+                },
+            )),
         );
         let warp = hex_project::default_audio_warp(
             neutral.state.project.clip(clip).unwrap(),
@@ -830,14 +834,18 @@ mod tests {
         .unwrap();
         let _edited = run(
             &service,
-            Request::Edit(hex_project::Command::SetAudioClipWarp {
-                clip,
-                settings: Some(warp),
-            }),
+            Request::Edit(hex_project::Command::from(
+                hex_project::ClipCommand::SetAudioClipWarp {
+                    clip,
+                    settings: Some(warp),
+                },
+            )),
         );
         let duplicated = run(
             &service,
-            Request::Edit(hex_project::Command::DuplicateClip(clip)),
+            Request::Edit(hex_project::Command::from(
+                hex_project::ClipCommand::DuplicateClip(clip),
+            )),
         );
         let snapshot = duplicated.state.canonical_audio_source.as_ref().unwrap();
         assert_eq!(snapshot.required_repitch_sources().count(), 2);
@@ -945,10 +953,12 @@ mod tests {
         );
         let changed = run(
             &service,
-            Request::Edit(hex_project::Command::SetAudioClipWarp {
-                clip,
-                settings: Some(changed_warp),
-            }),
+            Request::Edit(hex_project::Command::from(
+                hex_project::ClipCommand::SetAudioClipWarp {
+                    clip,
+                    settings: Some(changed_warp),
+                },
+            )),
         );
         let changed_snapshot = changed.state.canonical_audio_source.as_ref().unwrap();
         assert!(!domain.matches_snapshot(changed_snapshot));
@@ -968,15 +978,19 @@ mod tests {
         let clip = imported.state.project.tracks()[0].clips()[0].id();
         run(
             &service,
-            Request::Edit(hex_project::Command::SetClipFades {
-                clip,
-                fade_in: 0,
-                fade_out: 0,
-            }),
+            Request::Edit(hex_project::Command::from(
+                hex_project::ClipCommand::SetClipFades {
+                    clip,
+                    fade_in: 0,
+                    fade_out: 0,
+                },
+            )),
         );
         let duplicate = run(
             &service,
-            Request::Edit(hex_project::Command::DuplicateClip(clip)),
+            Request::Edit(hex_project::Command::from(
+                hex_project::ClipCommand::DuplicateClip(clip),
+            )),
         );
         let other = duplicate.state.project.tracks()[0]
             .clips()
@@ -986,14 +1000,18 @@ mod tests {
             .id();
         run(
             &service,
-            Request::Edit(hex_project::Command::SetAudioClipPitch {
-                clip: other,
-                cents: 700,
-            }),
+            Request::Edit(hex_project::Command::from(
+                hex_project::ClipCommand::SetAudioClipPitch {
+                    clip: other,
+                    cents: 700,
+                },
+            )),
         );
         let edited = run(
             &service,
-            Request::Edit(hex_project::Command::SetAudioClipPitch { clip, cents: 700 }),
+            Request::Edit(hex_project::Command::from(
+                hex_project::ClipCommand::SetAudioClipPitch { clip, cents: 700 },
+            )),
         );
         let snapshot = edited.state.canonical_audio_source.as_ref().unwrap();
         assert_eq!(snapshot.required_plain_pitch_sources().count(), 2);

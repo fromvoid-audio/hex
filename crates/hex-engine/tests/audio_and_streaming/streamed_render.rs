@@ -7,11 +7,11 @@ use hex_project::{AssetId, Command, Created, Editor, Project};
 fn asset() -> AssetId {
     let mut editor = Editor::new(Project::new(48_000).unwrap(), 4).unwrap();
     match editor
-        .execute(Command::AddAsset {
+        .execute(Command::from(hex_project::ClipCommand::AddAsset {
             path: "source.wav".into(),
             sample_rate: 48_000,
             frames: 8,
-        })
+        }))
         .unwrap()
     {
         Created::Asset(asset) => asset,

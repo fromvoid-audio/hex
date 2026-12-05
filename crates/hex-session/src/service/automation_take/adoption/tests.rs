@@ -60,32 +60,36 @@ fn fixture(outgoing: AutomationInterpolation) -> (Session, DeviceId, DraftProven
     // Runtime PCM/admission is owned by the later capture consumer.
     let Created::Device(device) = session
         .editor
-        .execute(Command::InsertMainDevice {
-            before: None,
-            state,
-        })
+        .execute(Command::from(
+            hex_project::DeviceCommand::InsertMainDevice {
+                before: None,
+                state,
+            },
+        ))
         .unwrap()
     else {
         panic!("device")
     };
     session
         .editor
-        .execute(Command::ReplaceDeviceAutomationTarget {
-            device,
-            target: DeviceAutomationTarget::Vst3 { parameter: 0 },
-            points: vec![
-                AutomationPoint {
-                    beat: BeatTime::ZERO,
-                    value: AutomationValue::new(0.1).unwrap(),
-                    outgoing,
-                },
-                AutomationPoint {
-                    beat: BeatTime::ONE,
-                    value: AutomationValue::new(0.9).unwrap(),
-                    outgoing: AutomationInterpolation::Step,
-                },
-            ],
-        })
+        .execute(Command::from(
+            hex_project::AutomationCommand::ReplaceDeviceAutomationTarget {
+                device,
+                target: DeviceAutomationTarget::Vst3 { parameter: 0 },
+                points: vec![
+                    AutomationPoint {
+                        beat: BeatTime::ZERO,
+                        value: AutomationValue::new(0.1).unwrap(),
+                        outgoing,
+                    },
+                    AutomationPoint {
+                        beat: BeatTime::ONE,
+                        value: AutomationValue::new(0.9).unwrap(),
+                        outgoing: AutomationInterpolation::Step,
+                    },
+                ],
+            },
+        ))
         .unwrap();
     (
         session,
@@ -195,7 +199,7 @@ fn sealed_vst3_take_prepares_one_class_stamped_splice_with_unchanged_step_and_li
         let command =
             prepare_device_take_adoption_on_control(&session, None, &mut take, stamp).unwrap();
         assert!(
-            matches!(&command,Command::SpliceDeviceAutomationTouch {vst3_class:Some(class),target:DeviceAutomationTarget::Vst3 {parameter:0},..} if *class==[9;16])
+            matches!(command.as_automation(), Some(hex_project::AutomationCommand::SpliceDeviceAutomationTouch {vst3_class:Some(class),target:DeviceAutomationTarget::Vst3 {parameter:0},..}) if *class==[9;16])
         );
         assert_eq!(session.project(), &before, "preparation is read-only");
         session.editor.execute(command).unwrap();
@@ -255,7 +259,9 @@ fn mismatched_provenance_and_current_source_refuse_without_editing_or_discarding
     assert_eq!(session.project(), &before);
     session
         .editor
-        .execute(Command::RemoveDevice(device))
+        .execute(Command::from(hex_project::DeviceCommand::RemoveDevice(
+            device,
+        )))
         .unwrap();
     let changed = session.project().clone();
     assert!(prepare_device_take_adoption_on_control(&session, None, &mut take, stamp).is_err());
@@ -269,13 +275,15 @@ fn multi_minute_native_and_raw_zero_vst3_takes_keep_every_distinct_step() {
     let (mut session, vst3, stamp) = fixture(AutomationInterpolation::Linear);
     let Created::Device(native) = session
         .editor
-        .execute(Command::InsertMainDevice {
-            before: None,
-            state: hex_engine::default_native_device_state(hex_engine::DeviceTypeId::from_static(
-                "hex.utility",
-            ))
-            .unwrap(),
-        })
+        .execute(Command::from(
+            hex_project::DeviceCommand::InsertMainDevice {
+                before: None,
+                state: hex_engine::default_native_device_state(
+                    hex_engine::DeviceTypeId::from_static("hex.utility"),
+                )
+                .unwrap(),
+            },
+        ))
         .unwrap()
     else {
         panic!("native effect")
@@ -438,15 +446,17 @@ fn complete_group_splices_independent_looped_lanes_and_undoes_together() {
     for (parameter, value) in [(11, 0.33), (23, 0.625)] {
         session
             .editor
-            .execute(Command::ReplaceDeviceAutomationTarget {
-                device,
-                target: DeviceAutomationTarget::Vst3 { parameter },
-                points: vec![AutomationPoint {
-                    beat: BeatTime::ZERO,
-                    value: AutomationValue::new(value).unwrap(),
-                    outgoing: AutomationInterpolation::Step,
-                }],
-            })
+            .execute(Command::from(
+                hex_project::AutomationCommand::ReplaceDeviceAutomationTarget {
+                    device,
+                    target: DeviceAutomationTarget::Vst3 { parameter },
+                    points: vec![AutomationPoint {
+                        beat: BeatTime::ZERO,
+                        value: AutomationValue::new(value).unwrap(),
+                        outgoing: AutomationInterpolation::Step,
+                    }],
+                },
+            ))
             .unwrap();
     }
     let before = session.project().clone();
@@ -514,8 +524,7 @@ fn complete_group_splices_independent_looped_lanes_and_undoes_together() {
     assert!(prepare_group_take_adoption_on_control(&session, None, &mut take, wrong).is_err());
     let command = prepare_group_take_adoption_on_control(&session, None, &mut take, stamp).unwrap();
     assert!(
-        matches!(&command, Command::SpliceVst3AutomationTouchGroup { class, lanes, .. }
-        if *class == [9;16] && lanes.iter().map(|(parameter, _)| *parameter).eq([0, 11]))
+        matches!(command.as_automation(), Some(hex_project::AutomationCommand::SpliceVst3AutomationTouchGroup { class, lanes, .. }) if *class == [9;16] && lanes.iter().map(|(parameter, _)| *parameter).eq([0, 11]))
     );
     assert_eq!(session.project(), &before);
     let refused = session.editor.execute_prepared(command.clone(), |_| {

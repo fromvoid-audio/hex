@@ -215,11 +215,13 @@ fn failed_plugin_copy_uses_enabled_project_loop_without_section_override() {
     let (files, mut session, scope, source) = fixture();
     session
         .editor
-        .execute(hex_project::Command::SetLoopRegion {
-            start: 0,
-            end: 48000,
-            enabled: true,
-        })
+        .execute(hex_project::Command::from(
+            hex_project::TrackCommand::SetLoopRegion {
+                start: 0,
+                end: 48000,
+                enabled: true,
+            },
+        ))
         .unwrap();
     let DeviceCaptureTarget::Vst3(target) = scope.target else {
         panic!("foreign")
@@ -304,16 +306,20 @@ fn capture_clock_prefers_section_loop_and_ignores_disabled_project_loop() {
     assert_eq!(source.capture_clock(session.project()).loop_region, None);
     session
         .editor
-        .execute(hex_project::Command::SetLoopRegion {
-            start: 0,
-            end: 48000,
-            enabled: false,
-        })
+        .execute(hex_project::Command::from(
+            hex_project::TrackCommand::SetLoopRegion {
+                start: 0,
+                end: 48000,
+                enabled: false,
+            },
+        ))
         .unwrap();
     assert_eq!(source.capture_clock(session.project()).loop_region, None);
     session
         .editor
-        .execute(hex_project::Command::ToggleLoopRegion)
+        .execute(hex_project::Command::from(
+            hex_project::TrackCommand::ToggleLoopRegion,
+        ))
         .unwrap();
     assert_eq!(
         source.capture_clock(session.project()).loop_region,

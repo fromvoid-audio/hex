@@ -15,15 +15,19 @@ fn linked_fixture(
     let service = Service::new(48_000, 32, 8_000_000).unwrap();
     next(&service);
     service
-        .submit(Request::Edit(Command::AddTrack {
-            name: "track".into(),
-        }))
+        .submit(Request::Edit(Command::from(
+            hex_project::TrackCommand::AddTrack {
+                name: "track".into(),
+            },
+        )))
         .unwrap();
     next(&service);
     service
-        .submit(Request::Edit(Command::AddScene {
-            name: "chorus".into(),
-        }))
+        .submit(Request::Edit(Command::from(
+            hex_project::ClipCommand::AddScene {
+                name: "chorus".into(),
+            },
+        )))
         .unwrap();
     let event = next(&service);
     let Some(Created::Scene(chorus)) = event.created else {
@@ -34,24 +38,24 @@ fn linked_fixture(
     // 1. Standalone section (0..4), 2. Linked chorus #1 (4..8), 3. Repeated chorus #2 (12..16).
     let mut sections = Vec::new();
     for cmd in [
-        Command::AddArrangementSection {
+        Command::from(hex_project::SectionCommand::AddArrangementSection {
             name: "intro".into(),
             color: ElementColor::Gray,
             start: BeatTime::ZERO,
             end: BeatTime::from_quarters(4).unwrap(),
-        },
-        Command::PlaceLinkedScene {
+        }),
+        Command::from(hex_project::SectionCommand::PlaceLinkedScene {
             scene: chorus,
             start: BeatTime::from_quarters(4).unwrap(),
             end: BeatTime::from_quarters(8).unwrap(),
             color: ElementColor::Blue,
-        },
-        Command::PlaceLinkedScene {
+        }),
+        Command::from(hex_project::SectionCommand::PlaceLinkedScene {
             scene: chorus,
             start: BeatTime::from_quarters(12).unwrap(),
             end: BeatTime::from_quarters(16).unwrap(),
             color: ElementColor::Rose,
-        },
+        }),
     ] {
         service
             .submit(Request::EditArrangementSection {
@@ -157,10 +161,12 @@ fn right_click_linked_arrangement_scene_opens_exact_console_scene_and_propagates
     let selected = editor.read_with(&visual, |view, _| view.session_grid.selected_scene.unwrap());
     let renamed = editor.update(&mut visual, |view, _| {
         view.service
-            .submit(Request::Edit(Command::RenameScene {
-                scene: selected,
-                name: "final chorus".into(),
-            }))
+            .submit(Request::Edit(Command::from(
+                hex_project::ClipCommand::RenameScene {
+                    scene: selected,
+                    name: "final chorus".into(),
+                },
+            )))
             .unwrap();
         let event = next(&view.service);
         assert!(event.error.is_none(), "{:?}", event.error);
@@ -225,16 +231,20 @@ fn edit_scene_in_console_refuses_stale_deleted_and_replaced_projects_without_mut
     // Create and remove a second scene, then verify targeting that deleted scene ID is refused cleanly.
     let deleted_scene = editor.update(&mut visual, |view, _| {
         view.service
-            .submit(Request::Edit(Command::AddScene {
-                name: "temp".into(),
-            }))
+            .submit(Request::Edit(Command::from(
+                hex_project::ClipCommand::AddScene {
+                    name: "temp".into(),
+                },
+            )))
             .unwrap();
         let event = next(&view.service);
         let Some(Created::Scene(temp)) = event.created else {
             panic!("temp scene");
         };
         view.service
-            .submit(Request::Edit(Command::RemoveScene(temp)))
+            .submit(Request::Edit(Command::from(
+                hex_project::ClipCommand::RemoveScene(temp),
+            )))
             .unwrap();
         let event = next(&view.service);
         view.state = Some(event.state);

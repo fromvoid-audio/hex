@@ -139,10 +139,9 @@ impl EditorView {
                     && event.state.revision == pending.revision
                 {
                     pending.remaining = None;
-                    *retry = Some(Request::Edit(Command::ResizeAudioClipView {
-                        clip,
-                        operation,
-                    }));
+                    *retry = Some(Request::Edit(Command::from(
+                        hex_project::ClipCommand::ResizeAudioClipView { clip, operation },
+                    )));
                     return None;
                 }
                 self.service.audition_arrangement_stretch(None);

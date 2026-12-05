@@ -77,20 +77,23 @@ impl Fixture {
         success(&service);
         let Some(Created::Track(track)) = edit(
             &service,
-            Command::InsertTrackWithDevice {
+            Command::from(hex_project::TrackCommand::InsertTrackWithDevice {
                 name: "literal note oracle".into(),
                 before_track: None,
                 slot: hex_project::TrackDeviceSlot::Instrument,
                 state: hex_project::default_instrument_state().unwrap(),
-            },
+            }),
         )
         .created
         else {
             panic!("track")
         };
         let scene = console.then(|| {
-            let Some(Created::Scene(scene)) =
-                edit(&service, Command::AddScene { name: "one".into() }).created
+            let Some(Created::Scene(scene)) = edit(
+                &service,
+                Command::from(hex_project::ClipCommand::AddScene { name: "one".into() }),
+            )
+            .created
             else {
                 panic!("scene")
             };
@@ -99,12 +102,12 @@ impl Fixture {
         let clip = if let Some(scene) = scene {
             let Some(Created::SessionClip(clip)) = edit(
                 &service,
-                Command::CreateSessionMidiClip {
+                Command::from(hex_project::ClipCommand::CreateSessionMidiClip {
                     track,
                     scene,
                     name: "notes".into(),
                     source_length: beat(4),
-                },
+                }),
             )
             .created
             else {
@@ -114,11 +117,11 @@ impl Fixture {
         } else {
             let Some(Created::Clip(clip)) = edit(
                 &service,
-                Command::PlaceMidiClip {
+                Command::from(hex_project::MidiCommand::PlaceMidiClip {
                     track,
                     start: BeatTime::ZERO,
                     length: beat(4),
-                },
+                }),
             )
             .created
             else {
@@ -128,7 +131,7 @@ impl Fixture {
         };
         let before = edit(
             &service,
-            Command::AddMidiNotes {
+            Command::from(hex_project::MidiCommand::AddMidiNotes {
                 clip,
                 notes: vec![
                     MidiNoteInsert {
@@ -156,7 +159,7 @@ impl Fixture {
                         velocity: 77,
                     },
                 ],
-            },
+            }),
         );
         Self {
             service,
@@ -168,14 +171,14 @@ impl Fixture {
     }
     fn move_note(&self, duration: BeatTime) -> Command {
         let source = self.before.state.project.midi_source(self.clip).unwrap();
-        Command::UpdateMidiNote {
+        Command::from(hex_project::MidiCommand::UpdateMidiNote {
             note: source.notes()[1].id(),
             start: BeatTime::ONE,
             duration,
             pitch: 60,
             channel: 7,
             velocity: 103,
-        }
+        })
     }
 }
 fn notes(snapshot: &mut Snapshot, console: bool) -> &mut Vec<MidiNoteSnapshot> {
@@ -306,7 +309,10 @@ fn worker_refusal_commit_history_literal_pcm_and_saved_roundtrip_agree() {
         let saved = success(&f.service);
         assert!(saved.save_complete && !saved.state.unsaved);
         assert_eq!(hex_storage::load(&path).unwrap(), literal);
-        edit(&f.service, Command::MasterGain { gain: 0.5 });
+        edit(
+            &f.service,
+            Command::from(hex_project::TrackCommand::MasterGain { gain: 0.5 }),
+        );
         f.service.submit(Request::Open(path)).unwrap();
         let opened = success(&f.service);
         assert!(opened.project_replaced && opened.open_complete);
@@ -343,7 +349,10 @@ fn invalid_current_saved_source_refuses_without_rewrite_or_working_history_loss(
         let invalid = serde_json::to_vec_pretty(&document).unwrap();
         let bad_path = f.directory.0.join("overlapping-source.hex");
         fs::write(&bad_path, &invalid).unwrap();
-        edit(&f.service, Command::MasterGain { gain: 0.5 });
+        edit(
+            &f.service,
+            Command::from(hex_project::TrackCommand::MasterGain { gain: 0.5 }),
+        );
         f.service.submit(Request::Undo).unwrap();
         let working = success(&f.service);
         assert!(working.state.can_redo);
@@ -379,11 +388,11 @@ fn source_range_worker_prepares_literal_pcm_history_and_saved_extent_in_both_con
         let other = if console {
             let Some(Created::Clip(other)) = edit(
                 &f.service,
-                Command::PlaceMidiClip {
+                Command::from(hex_project::MidiCommand::PlaceMidiClip {
                     track,
                     start: BeatTime::ZERO,
                     length: beat(4),
-                },
+                }),
             )
             .created
             else {
@@ -393,9 +402,9 @@ fn source_range_worker_prepares_literal_pcm_history_and_saved_extent_in_both_con
         } else {
             let Some(Created::Scene(scene)) = edit(
                 &f.service,
-                Command::AddScene {
+                Command::from(hex_project::ClipCommand::AddScene {
                     name: "counterpart".into(),
-                },
+                }),
             )
             .created
             else {
@@ -403,12 +412,12 @@ fn source_range_worker_prepares_literal_pcm_history_and_saved_extent_in_both_con
             };
             let Some(Created::SessionClip(other)) = edit(
                 &f.service,
-                Command::CreateSessionMidiClip {
+                Command::from(hex_project::ClipCommand::CreateSessionMidiClip {
                     track,
                     scene,
                     name: "counterpart".into(),
                     source_length: beat(4),
-                },
+                }),
             )
             .created
             else {
@@ -418,7 +427,7 @@ fn source_range_worker_prepares_literal_pcm_history_and_saved_extent_in_both_con
         };
         edit(
             &f.service,
-            Command::AddMidiNotes {
+            Command::from(hex_project::MidiCommand::AddMidiNotes {
                 clip: other,
                 notes: vec![MidiNoteInsert {
                     active: true,
@@ -428,19 +437,19 @@ fn source_range_worker_prepares_literal_pcm_history_and_saved_extent_in_both_con
                     channel: 0,
                     velocity: 53,
                 }],
-            },
+            }),
         );
         let source_command = if console {
-            Command::SetSessionMidiClipSource {
+            Command::from(hex_project::ClipCommand::SetSessionMidiClipSource {
                 clip: f.clip,
                 source_length: beat(4),
                 source_start: fraction(1, 2),
                 loop_start: beat(1),
                 loop_end: fraction(15, 4),
                 looping: false,
-            }
+            })
         } else {
-            Command::SetMidiClipSource {
+            Command::from(hex_project::MidiCommand::SetMidiClipSource {
                 clip: f.clip,
                 source_length: beat(4),
                 source_start: fraction(1, 2),
@@ -448,10 +457,13 @@ fn source_range_worker_prepares_literal_pcm_history_and_saved_extent_in_both_con
                 loop_end: fraction(15, 4),
                 looping: false,
                 length: beat(10),
-            }
+            })
         };
         edit(&f.service, source_command);
-        edit(&f.service, Command::MasterGain { gain: 0.5 });
+        edit(
+            &f.service,
+            Command::from(hex_project::TrackCommand::MasterGain { gain: 0.5 }),
+        );
         f.service.submit(Request::Undo).unwrap();
         let before = success(&f.service);
         assert!(before.state.can_redo);
@@ -463,11 +475,13 @@ fn source_range_worker_prepares_literal_pcm_history_and_saved_extent_in_both_con
             (BeatTime::ONE, BeatTime::from_raw(BeatTime::ONE.raw() + 1)),
         ] {
             f.service
-                .submit(Request::Edit(Command::DuplicateMidiSourceRange {
-                    clip: f.clip,
-                    start,
-                    end,
-                }))
+                .submit(Request::Edit(Command::from(
+                    hex_project::MidiCommand::DuplicateMidiSourceRange {
+                        clip: f.clip,
+                        start,
+                        end,
+                    },
+                )))
                 .unwrap();
             let refused = receive(&f.service);
             assert!(refused.error.is_some());
@@ -481,11 +495,11 @@ fn source_range_worker_prepares_literal_pcm_history_and_saved_extent_in_both_con
         }
         let accepted = edit(
             &f.service,
-            Command::DuplicateMidiSourceRange {
+            Command::from(hex_project::MidiCommand::DuplicateMidiSourceRange {
                 clip: f.clip,
                 start: beat(1),
                 end: beat(4),
-            },
+            }),
         );
         assert_eq!(accepted.state.revision, before.state.revision + 1);
         assert!(!accepted.state.can_redo);
@@ -568,16 +582,19 @@ fn source_range_worker_prepares_literal_pcm_history_and_saved_extent_in_both_con
             &render_frames(prepared(&redo), f.scene, 137, 40_000),
             &actual,
         );
-        edit(&f.service, Command::MasterGain { gain: 0.5 });
+        edit(
+            &f.service,
+            Command::from(hex_project::TrackCommand::MasterGain { gain: 0.5 }),
+        );
         f.service.submit(Request::Undo).unwrap();
         let before_noop = success(&f.service);
         let noop = edit(
             &f.service,
-            Command::DuplicateMidiSourceRange {
+            Command::from(hex_project::MidiCommand::DuplicateMidiSourceRange {
                 clip: f.clip,
                 start: beat(6),
                 end: fraction(13, 2),
-            },
+            }),
         );
         assert_eq!(noop.state.project, before_noop.state.project);
         assert_eq!(noop.state.revision, before_noop.state.revision);
@@ -588,7 +605,10 @@ fn source_range_worker_prepares_literal_pcm_history_and_saved_extent_in_both_con
         let saved = success(&f.service);
         assert!(saved.save_complete && !saved.state.unsaved);
         assert_eq!(hex_storage::load(&path).unwrap(), literal);
-        edit(&f.service, Command::MasterGain { gain: 0.5 });
+        edit(
+            &f.service,
+            Command::from(hex_project::TrackCommand::MasterGain { gain: 0.5 }),
+        );
         f.service.submit(Request::Open(path)).unwrap();
         let opened = success(&f.service);
         assert!(opened.project_replaced && opened.open_complete);

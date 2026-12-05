@@ -75,43 +75,45 @@ fn source_nudges_keep_the_half_open_window_inside_the_asset() {
 fn source_controls_reject_stale_generation_revision_or_selection() {
     let mut editor = Editor::new(Project::new(48_000).expect("project"), 8).expect("editor");
     let track = match editor
-        .execute(Command::AddTrack {
+        .execute(Command::from(hex_project::TrackCommand::AddTrack {
             name: "audio".into(),
-        })
+        }))
         .expect("audio track")
     {
         Created::Track(id) => id,
         _ => panic!("track"),
     };
     let scene = match editor
-        .execute(Command::AddScene {
+        .execute(Command::from(hex_project::ClipCommand::AddScene {
             name: "scene".into(),
-        })
+        }))
         .expect("scene")
     {
         Created::Scene(id) => id,
         _ => panic!("scene"),
     };
     let asset = match editor
-        .execute(Command::AddAsset {
+        .execute(Command::from(hex_project::ClipCommand::AddAsset {
             path: "source.wav".into(),
             sample_rate: 48_000,
             frames: 32,
-        })
+        }))
         .expect("asset")
     {
         Created::Asset(id) => id,
         _ => panic!("asset"),
     };
     let clip = match editor
-        .execute(Command::CreateSessionAudioClip {
-            track,
-            scene,
-            name: "audio".into(),
-            asset,
-            source_start: 4,
-            source_end: 20,
-        })
+        .execute(Command::from(
+            hex_project::ClipCommand::CreateSessionAudioClip {
+                track,
+                scene,
+                name: "audio".into(),
+                asset,
+                source_start: 4,
+                source_end: 20,
+            },
+        ))
         .expect("Session audio clip")
     {
         Created::SessionClip(id) => id,

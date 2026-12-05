@@ -441,9 +441,11 @@ mod tests {
     fn current_touch_fields_must_be_complete_and_unambiguous() {
         let mut editor = hex_project::Editor::new(Project::new(48_000).unwrap(), 8).unwrap();
         editor
-            .execute(hex_project::Command::AddTrack {
-                name: "touch".into(),
-            })
+            .execute(hex_project::Command::from(
+                hex_project::TrackCommand::AddTrack {
+                    name: "touch".into(),
+                },
+            ))
             .unwrap();
         let original = editor.project();
         let main = crate::encode(original).unwrap();

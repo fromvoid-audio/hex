@@ -7,11 +7,13 @@ fn asset() -> AssetId {
     let mut editor =
         hex_project::Editor::new(hex_project::Project::new(48_000).unwrap(), 1).unwrap();
     let hex_project::Created::Asset(id) = editor
-        .execute(hex_project::Command::AddAsset {
-            path: "original.wav".into(),
-            sample_rate: 48_000,
-            frames: 1,
-        })
+        .execute(hex_project::Command::from(
+            hex_project::ClipCommand::AddAsset {
+                path: "original.wav".into(),
+                sample_rate: 48_000,
+                frames: 1,
+            },
+        ))
         .unwrap()
     else {
         panic!("asset")
@@ -357,11 +359,13 @@ fn replacement_table_accounts_for_old_and_new_row_backing_before_commit() {
     let mut ids = Vec::new();
     for name in ["a.wav", "b.wav"] {
         let hex_project::Created::Asset(id) = editor
-            .execute(hex_project::Command::AddAsset {
-                path: name.into(),
-                sample_rate: 48000,
-                frames: 1,
-            })
+            .execute(hex_project::Command::from(
+                hex_project::ClipCommand::AddAsset {
+                    path: name.into(),
+                    sample_rate: 48000,
+                    frames: 1,
+                },
+            ))
             .unwrap()
         else {
             panic!("asset")

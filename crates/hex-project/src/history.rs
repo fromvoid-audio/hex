@@ -317,18 +317,18 @@ impl Editor {
         if before.type_id() != original.state().type_id() || after.type_id() != before.type_id() {
             return Err(Invalid("captured device type changed").into());
         }
-        let previous = self
-            .project
-            .preview_device_edit(&Command::ReplaceDeviceState {
+        let previous = self.project.preview_device_edit(&Command::from(
+            crate::DeviceCommand::ReplaceDeviceState {
                 device,
                 state: before,
-            })?;
-        let candidate = self
-            .project
-            .preview_device_edit(&Command::ReplaceDeviceState {
+            },
+        ))?;
+        let candidate = self.project.preview_device_edit(&Command::from(
+            crate::DeviceCommand::ReplaceDeviceState {
                 device,
                 state: after,
-            })?;
+            },
+        ))?;
         if previous == candidate {
             // No-op captured device edits should neither fail nor alter history.
             return prepare(&self.project, &self.project);

@@ -720,17 +720,17 @@ mod tests {
     fn hybrid_project() -> (Project, TrackId, TrackId, TrackId) {
         let mut editor = Editor::new(Project::new(48_000).unwrap(), 16).unwrap();
         let Created::Track(audio_track) = editor
-            .execute(Command::AddTrack {
+            .execute(Command::from(hex_project::TrackCommand::AddTrack {
                 name: "audio".into(),
-            })
+            }))
             .unwrap()
         else {
             panic!("audio track")
         };
         let Created::Track(midi_track) = editor
-            .execute(Command::AddTrack {
+            .execute(Command::from(hex_project::TrackCommand::AddTrack {
                 name: "synth".into(),
-            })
+            }))
             .unwrap()
         else {
             panic!("midi track")
@@ -741,15 +741,17 @@ mod tests {
         )
         .unwrap();
         editor
-            .execute(Command::InsertInstrument {
-                track: midi_track,
-                state: fm4,
-            })
+            .execute(Command::from(
+                hex_project::DeviceCommand::InsertInstrument {
+                    track: midi_track,
+                    state: fm4,
+                },
+            ))
             .unwrap();
         let Created::Track(second_audio) = editor
-            .execute(Command::AddTrack {
+            .execute(Command::from(hex_project::TrackCommand::AddTrack {
                 name: "audio 2".into(),
-            })
+            }))
             .unwrap()
         else {
             panic!("second audio track")
@@ -909,9 +911,9 @@ mod tests {
     ) {
         let mut fixture = super::super::worker_ui_fixture::open_with_section_support(
             cx,
-            vec![Command::AddTrack {
+            vec![Command::from(hex_project::TrackCommand::AddTrack {
                 name: "synth".into(),
-            }],
+            })],
             false,
             true,
         );
@@ -926,12 +928,14 @@ mod tests {
                 hex_engine::DeviceTypeId::from_static("hex.instrument.fm4"),
             )
             .unwrap();
-            assert!(view.enqueue(hex_session::service::Request::Edit(
-                Command::InsertInstrument {
-                    track: midi_track,
-                    state: fm4,
-                },
-            )));
+            assert!(
+                view.enqueue(hex_session::service::Request::Edit(Command::from(
+                    hex_project::DeviceCommand::InsertInstrument {
+                        track: midi_track,
+                        state: fm4,
+                    }
+                ),))
+            );
         });
         let deadline = crate::test_wait::hang_deadline();
         loop {
@@ -1218,9 +1222,9 @@ mod tests {
     ) {
         let mut fixture = super::super::worker_ui_fixture::open_with_section_support(
             cx,
-            vec![Command::AddTrack {
+            vec![Command::from(hex_project::TrackCommand::AddTrack {
                 name: "audio".into(),
-            }],
+            })],
             false,
             true,
         );

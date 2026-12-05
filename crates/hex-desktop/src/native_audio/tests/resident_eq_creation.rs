@@ -44,11 +44,13 @@ fn eq_curve_drag_and_burst_reach_the_actual_callback() {
     node.kind = NodeKind::LowShelf;
     let mut eq = EqState::default();
     eq.add(node).unwrap();
-    let inserted = h.run(Request::Edit(Command::InsertDevice {
-        track,
-        before: None,
-        state: eq.encode().unwrap(),
-    }));
+    let inserted = h.run(Request::Edit(Command::from(
+        hex_project::DeviceCommand::InsertDevice {
+            track,
+            before: None,
+            state: eq.encode().unwrap(),
+        },
+    )));
     let Some(Created::Device(device)) = inserted.created else {
         panic!("eq device");
     };
@@ -249,23 +251,27 @@ fn held_eq_creation_reaches_track_return_and_main_pcm_before_commit_with_atomic_
             (applied, _) = h.applied(applied);
             let track = imported.state.project.tracks()[0].id();
             let launched_section = owner == 0 && kind != NodeKind::LowCut;
-            let loop_set = h.run(Request::Edit(Command::SetLoopRegion {
-                start: 0,
-                end: 4096,
-                enabled: true,
-            }));
+            let loop_set = h.run(Request::Edit(Command::from(
+                hex_project::TrackCommand::SetLoopRegion {
+                    start: 0,
+                    end: 4096,
+                    enabled: true,
+                },
+            )));
             assert!(loop_set.error.is_none(), "{:?}", loop_set.error);
             (applied, _) = h.applied(applied);
             let main_compensated = owner == 0 && kind == NodeKind::LowCut;
             if main_compensated {
-                h.run(Request::Edit(Command::InsertMainDevice {
-                    before: None,
-                    state: hex_engine::default_native_device_state_for_class(
-                        hex_engine::NativeDeviceClass::Effect,
-                        hex_engine::DeviceTypeId::from_static("hex.limiter"),
-                    )
-                    .unwrap(),
-                }));
+                h.run(Request::Edit(Command::from(
+                    hex_project::DeviceCommand::InsertMainDevice {
+                        before: None,
+                        state: hex_engine::default_native_device_state_for_class(
+                            hex_engine::NativeDeviceClass::Effect,
+                            hex_engine::DeviceTypeId::from_static("hex.limiter"),
+                        )
+                        .unwrap(),
+                    },
+                )));
                 (applied, _) = h.applied(applied);
                 // Reproduce the native report: insert the EQ into an already
                 // sounding graph whose serial Main chain has latency.
@@ -279,35 +285,39 @@ fn held_eq_creation_reaches_track_return_and_main_pcm_before_commit_with_atomic_
             }
             let state = EqState::default().encode().unwrap();
             let command = match owner {
-                0 => Command::InsertDevice {
+                0 => Command::from(hex_project::DeviceCommand::InsertDevice {
                     track,
                     before: None,
                     state,
-                },
+                }),
                 1 => {
-                    let added = h.run(Request::Edit(Command::AddReturnTrack {
-                        name: "eq return".into(),
-                    }));
+                    let added = h.run(Request::Edit(Command::from(
+                        hex_project::TrackCommand::AddReturnTrack {
+                            name: "eq return".into(),
+                        },
+                    )));
                     (applied, _) = h.applied(applied);
                     let Some(Created::ReturnTrack(return_track)) = added.created else {
                         panic!("return")
                     };
-                    h.run(Request::Edit(Command::SetReturnSend {
-                        track,
-                        return_track,
-                        gain: 1.0,
-                    }));
+                    h.run(Request::Edit(Command::from(
+                        hex_project::TrackCommand::SetReturnSend {
+                            track,
+                            return_track,
+                            gain: 1.0,
+                        },
+                    )));
                     (applied, _) = h.applied(applied);
-                    Command::InsertReturnDevice {
+                    Command::from(hex_project::DeviceCommand::InsertReturnDevice {
                         return_track,
                         before: None,
                         state,
-                    }
+                    })
                 }
-                _ => Command::InsertMainDevice {
+                _ => Command::from(hex_project::DeviceCommand::InsertMainDevice {
                     before: None,
                     state,
-                },
+                }),
             };
             let added = h.run(Request::Edit(command));
             (applied, _) = h.applied(applied);
@@ -490,12 +500,12 @@ fn held_eq_creation_reaches_track_return_and_main_pcm_before_commit_with_atomic_
                 let mut section = h.run(Request::EditArrangementSection {
                     project_generation: 0,
                     revision: redone.state.revision,
-                    command: Command::AddArrangementSection {
+                    command: Command::from(hex_project::SectionCommand::AddArrangementSection {
                         name: "copy".into(),
                         color: hex_project::ElementColor::Cyan,
                         start: hex_project::BeatTime::ZERO,
                         end: hex_project::BeatTime::ONE,
-                    },
+                    }),
                 });
                 (applied, _) = h.applied(applied);
                 let Some(Created::ArrangementSection(section_id)) = section.created else {
@@ -507,12 +517,12 @@ fn held_eq_creation_reaches_track_return_and_main_pcm_before_commit_with_atomic_
                 let destination = h.run(Request::EditArrangementSection {
                     project_generation: 0,
                     revision: section.state.revision,
-                    command: Command::AddArrangementSection {
+                    command: Command::from(hex_project::SectionCommand::AddArrangementSection {
                         name: "destination".into(),
                         color: hex_project::ElementColor::Cyan,
                         start: hex_project::BeatTime::from_quarters(2).unwrap(),
                         end: hex_project::BeatTime::from_quarters(3).unwrap(),
-                    },
+                    }),
                 });
                 (applied, _) = h.applied(applied);
                 let Some(Created::ArrangementSection(destination_id)) = destination.created else {
@@ -546,11 +556,13 @@ fn held_eq_creation_reaches_track_return_and_main_pcm_before_commit_with_atomic_
                         Request::EditArrangementSection {
                             project_generation: 0,
                             revision: section.state.revision,
-                            command: Command::DuplicateArrangementSectionAt {
-                                section: section_id,
-                                target,
-                                after: true,
-                            },
+                            command: Command::from(
+                                hex_project::SectionCommand::DuplicateArrangementSectionAt {
+                                    section: section_id,
+                                    target,
+                                    after: true,
+                                },
+                            ),
                         },
                     );
                     assert!(duplicated.error.is_none(), "{:?}", duplicated.error);
@@ -607,9 +619,11 @@ fn held_sampler_note_survives_eq_creation_commit_and_history_inside_a_launched_l
     let mut h = ResidentHarness::with_frame_limit(8_000_000);
     assert!(h.next().error.is_none());
     let (mut applied, _) = h.applied(0);
-    let added = h.run(Request::Edit(Command::AddMidiTrack {
-        name: "held sampler".into(),
-    }));
+    let added = h.run(Request::Edit(Command::from(
+        hex_project::MidiCommand::AddMidiTrack {
+            name: "held sampler".into(),
+        },
+    )));
     let Some(Created::Track(track)) = added.created else {
         panic!("track")
     };
@@ -629,24 +643,30 @@ fn held_sampler_note_survives_eq_creation_commit_and_history_inside_a_launched_l
         cancel: Arc::new(AtomicBool::new(false)),
     });
     (applied, _) = h.applied(applied);
-    h.run(Request::Edit(Command::PlaceMidiClip {
-        track,
-        start: BeatTime::ZERO,
-        length: BeatTime::ONE,
-    }));
+    h.run(Request::Edit(Command::from(
+        hex_project::MidiCommand::PlaceMidiClip {
+            track,
+            start: BeatTime::ZERO,
+            length: BeatTime::ONE,
+        },
+    )));
     (applied, _) = h.applied(applied);
-    let loop_set = h.run(Request::Edit(Command::SetLoopRegion {
-        start: 0,
-        end: 4096,
-        enabled: true,
-    }));
+    let loop_set = h.run(Request::Edit(Command::from(
+        hex_project::TrackCommand::SetLoopRegion {
+            start: 0,
+            end: 4096,
+            enabled: true,
+        },
+    )));
     assert!(loop_set.error.is_none(), "{:?}", loop_set.error);
     (applied, _) = h.applied(applied);
-    let added = h.run(Request::Edit(Command::InsertDevice {
-        track,
-        before: None,
-        state: EqState::default().encode().unwrap(),
-    }));
+    let added = h.run(Request::Edit(Command::from(
+        hex_project::DeviceCommand::InsertDevice {
+            track,
+            before: None,
+            state: EqState::default().encode().unwrap(),
+        },
+    )));
     let Some(Created::Device(device)) = added.created else {
         panic!("eq")
     };
@@ -748,7 +768,9 @@ fn refused_eq_creation_releases_the_editor_and_restart_discards_only_the_preview
     let mut h = ResidentHarness::new();
     assert!(h.next().error.is_none());
     let (applied, _) = h.applied(0);
-    let added = h.run(Request::Edit(Command::AddTrack { name: "eq".into() }));
+    let added = h.run(Request::Edit(Command::from(
+        hex_project::TrackCommand::AddTrack { name: "eq".into() },
+    )));
     let Some(Created::Track(track)) = added.created else {
         panic!("track");
     };

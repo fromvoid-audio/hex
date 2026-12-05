@@ -152,21 +152,24 @@ fn main() -> Result<(), Box<dyn Error>> {
     let mut times = Vec::new();
     for iteration in 0..20 {
         let started = Instant::now();
-        let (created, compiled) = session.command_prepared(Command::AddMidiNote {
-            clip,
-            start: BeatTime::from_quarters(253)?,
-            duration: BeatTime::ONE,
-            pitch: 60,
-            channel: 0,
-            velocity: 100,
-        })?;
+        let (created, compiled) =
+            session.command_prepared(Command::from(hex_project::MidiCommand::AddMidiNote {
+                clip,
+                start: BeatTime::from_quarters(253)?,
+                duration: BeatTime::ONE,
+                pitch: 60,
+                channel: 0,
+                velocity: 100,
+            }))?;
         black_box(compiled);
         times.push(started.elapsed().as_micros());
         let Created::Note(note) = created else {
             return Err("benchmark note was not created".into());
         };
         let started = Instant::now();
-        black_box(session.command_prepared(Command::RemoveMidiNote(note))?);
+        black_box(session.command_prepared(Command::from(
+            hex_project::MidiCommand::RemoveMidiNote(note),
+        ))?);
         times.push(started.elapsed().as_micros());
         black_box(iteration);
     }
@@ -178,7 +181,12 @@ fn main() -> Result<(), Box<dyn Error>> {
         times[39]
     );
     let started = Instant::now();
-    black_box(session.command_prepared(Command::Gain { track, gain: 0.2 })?);
+    black_box(
+        session.command_prepared(Command::from(hex_project::TrackCommand::Gain {
+            track,
+            gain: 0.2,
+        }))?,
+    );
     println!(
         "track gain edit and candidate compilation: {}us",
         started.elapsed().as_micros()
@@ -276,14 +284,14 @@ fn profile_service(recovery: bool) -> Result<(), Box<dyn Error>> {
         let started = Instant::now();
         submit(
             service,
-            Request::Edit(Command::AddMidiNote {
+            Request::Edit(Command::from(hex_project::MidiCommand::AddMidiNote {
                 clip,
                 start: BeatTime::from_quarters(253)?,
                 duration: BeatTime::ONE,
                 pitch: 60,
                 channel: 0,
                 velocity: 100,
-            }),
+            })),
         )?;
         let added = next_terminal(service)?;
         let elapsed = started.elapsed();
@@ -298,7 +306,12 @@ fn profile_service(recovery: bool) -> Result<(), Box<dyn Error>> {
             times.push(elapsed.as_micros());
         }
         let started = Instant::now();
-        submit(service, Request::Edit(Command::RemoveMidiNote(note)))?;
+        submit(
+            service,
+            Request::Edit(Command::from(hex_project::MidiCommand::RemoveMidiNote(
+                note,
+            ))),
+        )?;
         let removed = next_terminal(service)?;
         let elapsed = started.elapsed();
         revision = revision.checked_add(1).ok_or("revision exhausted")?;
@@ -787,8 +800,14 @@ fn profile_switch_service(recovery: bool) -> Result<(), Box<dyn Error>> {
             .map_err(|_| "diagnostic lock poisoned")?
             .clear();
         let started = Instant::now();
-        submit(service, Request::Edit(Command::ToggleMute(track)))?;
-        submit(service, Request::Edit(Command::ToggleMute(track)))?;
+        submit(
+            service,
+            Request::Edit(Command::from(hex_project::TrackCommand::ToggleMute(track))),
+        )?;
+        submit(
+            service,
+            Request::Edit(Command::from(hex_project::TrackCommand::ToggleMute(track))),
+        )?;
         let mut observed = [None, None];
         let mut terminals = Vec::new();
         let until = started + Duration::from_secs(5);
@@ -959,11 +978,11 @@ fn profile_time_copy_service(recovery: bool) -> Result<(), Box<dyn Error>> {
             let range = hex_project::TimeRange::new(vec![track], start, start + 24_000)?;
             submit(
                 service,
-                Request::Edit(Command::CopyTimeRangeTo {
+                Request::Edit(Command::from(hex_project::ClipCommand::CopyTimeRangeTo {
                     range,
                     track,
                     frame: start + 24_000,
-                }),
+                })),
             )?;
         }
         let first = next_terminal(service)?;
@@ -1083,7 +1102,9 @@ fn profile_locator_service(recovery: bool) -> Result<(), Box<dyn Error>> {
         for frame in [24_000, 48_000] {
             submit(
                 service,
-                Request::Edit(Command::AddArrangementLocator { frame }),
+                Request::Edit(Command::from(
+                    hex_project::SectionCommand::AddArrangementLocator { frame },
+                )),
             )?;
         }
         let first = next_terminal(service)?;

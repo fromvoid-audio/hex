@@ -44,15 +44,16 @@ fn generate(directory: &Path) -> Result<()> {
     for seed in [1, 91] {
         let path = directory.join(format!("source-{seed}.wav"));
         fs::write(&path, source(seed))?;
-        let Created::Imported { track, asset, .. } =
-            editor.execute(Command::ImportPreparedAudioTrack {
+        let Created::Imported { track, asset, .. } = editor.execute(Command::from(
+            hex_project::ClipCommand::ImportPreparedAudioTrack {
                 name: format!("audio {seed}"),
                 path,
                 source_sample_rate: RATE,
                 source_frames: u64::from(FRAMES),
                 playback_frames: u64::from(FRAMES),
                 conversion_version: hex_project::IDENTITY_CONVERSION,
-            })?
+            },
+        ))?
         else {
             return Err("expected imported audio".into());
         };
@@ -62,28 +63,32 @@ fn generate(directory: &Path) -> Result<()> {
         let (track, first) = if index < 2 {
             (assets[index].0, 1)
         } else {
-            let Created::Track(track) = editor.execute(Command::AddTrack {
-                name: format!("audio {index}"),
-            })?
+            let Created::Track(track) =
+                editor.execute(Command::from(hex_project::TrackCommand::AddTrack {
+                    name: format!("audio {index}"),
+                }))?
             else {
                 return Err("expected track".into());
             };
             (track, 0)
         };
         let asset = assets[index % 2].1;
-        editor.execute(Command::Gain { track, gain: 0.2 })?;
+        editor.execute(Command::from(hex_project::TrackCommand::Gain {
+            track,
+            gain: 0.2,
+        }))?;
         let state = hex_engine::patch_native_device_parameter(
             &hex_engine::default_native_device_state(DeviceTypeId::from_static("hex.utility"))?,
             ParameterId::new(11)?,
             ParameterValue::Bool(true),
         )?;
-        editor.execute(Command::InsertDevice {
+        editor.execute(Command::from(hex_project::DeviceCommand::InsertDevice {
             track,
             before: None,
             state,
-        })?;
+        }))?;
         for clip in first..32 {
-            editor.execute(Command::PlaceClip {
+            editor.execute(Command::from(hex_project::ClipCommand::PlaceClip {
                 track,
                 asset,
                 start: u64::from(FRAMES) * clip,
@@ -91,16 +96,18 @@ fn generate(directory: &Path) -> Result<()> {
                 source_offset: 0,
                 source_length: u64::from(FRAMES),
                 looping: false,
-            })?;
+            }))?;
         }
     }
     for index in 0..16 {
-        editor.execute(Command::AddArrangementSection {
-            name: format!("section {index}"),
-            color: ElementColor::Cyan,
-            start: BeatTime::from_quarters(index * 8)?,
-            end: BeatTime::from_quarters((index + 1) * 8)?,
-        })?;
+        editor.execute(Command::from(
+            hex_project::SectionCommand::AddArrangementSection {
+                name: format!("section {index}"),
+                color: ElementColor::Cyan,
+                start: BeatTime::from_quarters(index * 8)?,
+                end: BeatTime::from_quarters((index + 1) * 8)?,
+            },
+        ))?;
     }
     fs::write(
         directory.join("project.hex"),

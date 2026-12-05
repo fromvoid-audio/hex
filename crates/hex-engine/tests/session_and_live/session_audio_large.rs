@@ -102,10 +102,10 @@ fn verify(distinct: bool) -> Result<(), Box<dyn Error>> {
     assert_eq!(playback.performance_frame(), launch_frame + 134);
 
     let mut editor = Editor::new(fixture.project.clone(), 8)?;
-    editor.execute(Command::SetTempoPoint {
+    editor.execute(Command::from(hex_project::TrackCommand::SetTempoPoint {
         beat: BeatTime::ZERO,
         tempo: Tempo::new(60_000_000)?,
-    })?;
+    }))?;
     let candidate = Arc::new(PreparedRevision::prepare(
         editor.project(),
         &fixture.media,

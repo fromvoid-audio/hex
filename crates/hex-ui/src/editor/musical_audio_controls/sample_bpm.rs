@@ -135,7 +135,10 @@ pub(super) fn field(view: &mut EditorView, id: ClipId, cx: &mut Context<EditorVi
                 super::super::arrangement_audio_panel::controls::queue(
                     view,
                     key.1,
-                    hex_project::Command::SetAudioClipSampleBpm { clip: id, tempo },
+                    hex_project::Command::from(hex_project::ClipCommand::SetAudioClipSampleBpm {
+                        clip: id,
+                        tempo,
+                    }),
                 );
                 cx.notify();
             });

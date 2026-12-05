@@ -61,23 +61,23 @@ impl NativeParameterAutomation for Expected {
 fn compressor_modulation_delivers_all_eight_controls_in_ordinary_and_sealed_playback() {
     let mut editor = Editor::new(Project::new(RATE).unwrap(), 8).unwrap();
     let Created::Imported { track, asset, .. } = editor
-        .execute(Command::ImportAudioTrack {
+        .execute(Command::from(hex_project::ClipCommand::ImportAudioTrack {
             name: "compressor".into(),
             path: "compressor-modulation.wav".into(),
             sample_rate: RATE,
             frames: FRAMES as u64,
-        })
+        }))
         .unwrap()
     else {
         panic!("audio fixture");
     };
     let state = COMPRESSOR_DEFINITION.default_state().unwrap();
     let Created::Device(device) = editor
-        .execute(Command::InsertDevice {
+        .execute(Command::from(hex_project::DeviceCommand::InsertDevice {
             track,
             before: None,
             state: state.clone(),
-        })
+        }))
         .unwrap()
     else {
         panic!("effect fixture");
@@ -137,10 +137,12 @@ fn compressor_modulation_delivers_all_eight_controls_in_ordinary_and_sealed_play
     )
     .unwrap();
     editor
-        .execute(Command::ReplaceDeviceModulation {
-            device,
-            modulation: bank.clone(),
-        })
+        .execute(Command::from(
+            hex_project::DeviceCommand::ReplaceDeviceModulation {
+                device,
+                modulation: bank.clone(),
+            },
+        ))
         .unwrap();
 
     let dry: [[f32; 2]; FRAMES] = std::array::from_fn(|index| {
@@ -165,7 +167,10 @@ fn compressor_modulation_delivers_all_eight_controls_in_ordinary_and_sealed_play
     let audio = Audio::new(RATE, dry.to_vec()).unwrap();
     for bypassed in [false, true] {
         editor
-            .execute(Command::SetDeviceBypass { device, bypassed })
+            .execute(Command::from(hex_project::DeviceCommand::SetDeviceBypass {
+                device,
+                bypassed,
+            }))
             .unwrap();
         let project = editor.project();
         let authored = project.device(device).unwrap();

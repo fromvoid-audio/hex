@@ -156,18 +156,22 @@ fn assert_verified_running_vst3_replacement(owner: VerifiedReplacementOwner) {
         VerifiedReplacementOwner::Return
         | VerifiedReplacementOwner::ReturnHistory { .. }
         | VerifiedReplacementOwner::ReturnProjectionContention { .. } => {
-            let added = h.run(Request::Edit(Command::AddReturnTrack {
-                name: "replacement send".into(),
-            }));
+            let added = h.run(Request::Edit(Command::from(
+                hex_project::TrackCommand::AddReturnTrack {
+                    name: "replacement send".into(),
+                },
+            )));
             let Some(Created::ReturnTrack(return_track)) = added.created else {
                 panic!("return track");
             };
             h.applied(h.context.unwrap());
-            let routed = h.run(Request::Edit(Command::SetReturnSend {
-                track,
-                return_track,
-                gain: 0.5,
-            }));
+            let routed = h.run(Request::Edit(Command::from(
+                hex_project::TrackCommand::SetReturnSend {
+                    track,
+                    return_track,
+                    gain: 0.5,
+                },
+            )));
             assert!(routed.error.is_none(), "{:?}", routed.error);
             h.applied(h.context.unwrap());
             (routed.state, PluginEffectDestination::Return(return_track))
@@ -940,7 +944,8 @@ fn verified_hosted_removal_undo_installs_a_fresh_catalog_worker() {
     wait(|| progress.lock().unwrap().source_bindings[0].is_some());
     let original = progress.lock().unwrap().source_bindings[0].unwrap().1;
 
-    let removed = h.run_verified_device_insert(Command::RemoveDevice(vst));
+    let removed =
+        h.run_verified_device_insert(Command::from(hex_project::DeviceCommand::RemoveDevice(vst)));
     assert!(removed.state.project.device(vst).is_none());
     let predecessor = h.applied(h.context.unwrap());
     await_verified_retirement(&h, &progress);
@@ -1120,20 +1125,24 @@ fn verified_file_track_removal_keeps_one_compensated_hosted_return_worker() {
     let imported = h.run(Request::Import(second.wav(48_000, 131_072)));
     let kept = imported.state.project.tracks()[1].id();
     h.applied(h.context.unwrap());
-    let added = h.run(Request::Edit(Command::AddReturnTrack {
-        name: "shared".into(),
-    }));
+    let added = h.run(Request::Edit(Command::from(
+        hex_project::TrackCommand::AddReturnTrack {
+            name: "shared".into(),
+        },
+    )));
     let Some(Created::ReturnTrack(bus)) = added.created else {
         panic!("shared Return");
     };
     h.applied(h.context.unwrap());
     let mut state = added.state;
     for track in [removed, kept] {
-        let sent = h.run(Request::Edit(Command::SetReturnSend {
-            track,
-            return_track: bus,
-            gain: 0.5,
-        }));
+        let sent = h.run(Request::Edit(Command::from(
+            hex_project::TrackCommand::SetReturnSend {
+                track,
+                return_track: bus,
+                gain: 0.5,
+            },
+        )));
         assert!(sent.error.is_none(), "{:?}", sent.error);
         state = sent.state;
         h.applied(h.context.unwrap());
@@ -1203,7 +1212,9 @@ fn verified_file_track_removal_keeps_one_compensated_hosted_return_worker() {
             .map_or(0.0, |input| expected(input, 1.0));
         assert!(pcm.iter().all(|value| (*value - sample).abs() < 1e-5));
     }
-    let pending = h.run(Request::Edit(Command::RemoveTrack(removed)));
+    let pending = h.run(Request::Edit(Command::from(
+        hex_project::TrackCommand::RemoveTrack(removed),
+    )));
     assert!(!pending.request_complete);
     assert_eq!(pending.state.project, before.state.project);
     wait(|| status(&h).publication_in_flight());
@@ -1345,7 +1356,9 @@ fn verified_hosted_removal_fades_and_resumes_on_the_same_output() {
         play_original(&h);
     }
     for proceed in [false, true] {
-        let pending = h.run(Request::Edit(Command::RemoveDevice(vst)));
+        let pending = h.run(Request::Edit(Command::from(
+            hex_project::DeviceCommand::RemoveDevice(vst),
+        )));
         assert!(!pending.request_complete);
         assert_eq!(pending.state.project, inserted.state.project);
         wait(|| status(&h).publication_in_flight());
@@ -1633,11 +1646,12 @@ fn verified_hosted_insert_installs_original_worker_and_retains_it_for_eq_edit() 
     let imported = h.run(Request::Import(files.wav(48_000, 131_072)));
     let track = imported.state.project.tracks()[0].id();
     h.applied(h.context.unwrap());
-    let inserted = h.run_verified_device_insert(Command::InsertDevice {
-        track,
-        before: None,
-        state: hex_engine::eq::EqState::default().encode().unwrap(),
-    });
+    let inserted =
+        h.run_verified_device_insert(Command::from(hex_project::DeviceCommand::InsertDevice {
+            track,
+            before: None,
+            state: hex_engine::eq::EqState::default().encode().unwrap(),
+        }));
     let Some(Created::Device(eq)) = inserted.created else {
         panic!("fixture EQ")
     };

@@ -138,12 +138,12 @@ fn rendered_move_cancel_and_stale_controls_restore_source(cx: &mut TestAppContex
             }),
             _ => {
                 editor.update(&mut visual, |v, _| {
-                    assert!(
-                        v.enqueue(hex_session::service::Request::Edit(Command::RenameClip {
+                    assert!(v.enqueue(hex_session::service::Request::Edit(Command::from(
+                        hex_project::ClipCommand::RenameClip {
                             clip,
                             name: "independent edit".into()
-                        }))
-                    )
+                        }
+                    ))))
                 });
                 if control == 3 {
                     pump_move(&editor, &mut visual);
@@ -332,13 +332,15 @@ fn parameter_observations_preserve_audio_and_midi_resize_custody(cx: &mut TestAp
         };
         let mut model = Editor::new(project, 8).unwrap();
         let Created::Device(device) = model
-            .execute(Command::InsertMainDevice {
-                before: None,
-                state: hex_engine::default_native_device_state(
-                    hex_engine::DeviceTypeId::from_static("hex.utility"),
-                )
-                .unwrap(),
-            })
+            .execute(Command::from(
+                hex_project::DeviceCommand::InsertMainDevice {
+                    before: None,
+                    state: hex_engine::default_native_device_state(
+                        hex_engine::DeviceTypeId::from_static("hex.utility"),
+                    )
+                    .unwrap(),
+                },
+            ))
             .unwrap()
         else {
             panic!("device")
@@ -470,29 +472,29 @@ fn held_midi_move_submits_and_observes_exact_worker_audition(cx: &mut TestAppCon
         commands.push(command);
         result
     };
-    let Created::Track(source) = edit(Command::AddTrack {
+    let Created::Track(source) = edit(Command::from(hex_project::TrackCommand::AddTrack {
         name: "source".into(),
-    }) else {
+    })) else {
         panic!("track")
     };
-    edit(Command::AddTrack {
+    edit(Command::from(hex_project::TrackCommand::AddTrack {
         name: "target".into(),
-    });
-    let Created::Clip(clip) = edit(Command::PlaceMidiClip {
+    }));
+    let Created::Clip(clip) = edit(Command::from(hex_project::MidiCommand::PlaceMidiClip {
         track: source,
         start: BeatTime::ONE,
         length: BeatTime::from_quarters(2).unwrap(),
-    }) else {
+    })) else {
         panic!("clip")
     };
-    edit(Command::AddMidiNote {
+    edit(Command::from(hex_project::MidiCommand::AddMidiNote {
         clip,
         start: BeatTime::ZERO,
         duration: BeatTime::ONE,
         pitch: 60,
         channel: 0,
         velocity: 100,
-    });
+    }));
     let mut fixture =
         super::super::worker_ui_fixture::open_with_audition_readiness(cx, commands, true);
     let editor = fixture.editor.clone();
@@ -755,20 +757,20 @@ fn held_group_audition_reuses_all_selected_members(cx: &mut TestAppContext) {
         commands.push(command);
         result
     };
-    let Created::Track(source) = edit(Command::AddTrack {
+    let Created::Track(source) = edit(Command::from(hex_project::TrackCommand::AddTrack {
         name: "source".into(),
-    }) else {
+    })) else {
         panic!("track")
     };
-    edit(Command::AddTrack {
+    edit(Command::from(hex_project::TrackCommand::AddTrack {
         name: "target".into(),
-    });
+    }));
     for beat in [1, 4] {
-        let Created::Clip(_) = edit(Command::PlaceMidiClip {
+        let Created::Clip(_) = edit(Command::from(hex_project::MidiCommand::PlaceMidiClip {
             track: source,
             start: BeatTime::from_quarters(beat).unwrap(),
             length: BeatTime::ONE,
-        }) else {
+        })) else {
             panic!("clip")
         };
     }
@@ -880,29 +882,31 @@ fn held_clip_audition_admission_latency(cx: &mut TestAppContext) {
         hex_engine::DeviceTypeId::from_static("hex.instrument.operator"),
     )
     .unwrap();
-    let Created::Track(track) = edit(Command::InsertTrackWithDevice {
-        name: "instrument".into(),
-        before_track: None,
-        slot: hex_project::TrackDeviceSlot::Instrument,
-        state: device,
-    }) else {
+    let Created::Track(track) = edit(Command::from(
+        hex_project::TrackCommand::InsertTrackWithDevice {
+            name: "instrument".into(),
+            before_track: None,
+            slot: hex_project::TrackDeviceSlot::Instrument,
+            state: device,
+        },
+    )) else {
         panic!("track")
     };
-    let Created::Clip(clip) = edit(Command::PlaceMidiClip {
+    let Created::Clip(clip) = edit(Command::from(hex_project::MidiCommand::PlaceMidiClip {
         track,
         start: BeatTime::ONE,
         length: BeatTime::from_quarters(2).unwrap(),
-    }) else {
+    })) else {
         panic!("clip")
     };
-    edit(Command::AddMidiNote {
+    edit(Command::from(hex_project::MidiCommand::AddMidiNote {
         clip,
         start: BeatTime::ZERO,
         duration: BeatTime::ONE,
         pitch: 60,
         channel: 0,
         velocity: 100,
-    });
+    }));
     let mut fixture =
         super::super::worker_ui_fixture::open_with_audition_readiness(cx, commands, true);
     let editor = fixture.editor.clone();
@@ -997,31 +1001,31 @@ fn held_new_track_audition_uses_captured_defaults_for_release_and_undo(cx: &mut 
             commands.push(command);
             result
         };
-        let Created::Track(source) = edit(Command::AddTrack {
+        let Created::Track(source) = edit(Command::from(hex_project::TrackCommand::AddTrack {
             name: "source".into(),
-        }) else {
+        })) else {
             panic!("track")
         };
-        let Created::Track(second) = edit(Command::AddTrack {
+        let Created::Track(second) = edit(Command::from(hex_project::TrackCommand::AddTrack {
             name: "second".into(),
-        }) else {
+        })) else {
             panic!("track")
         };
-        let Created::Clip(clip) = edit(Command::PlaceMidiClip {
+        let Created::Clip(clip) = edit(Command::from(hex_project::MidiCommand::PlaceMidiClip {
             track: source,
             start: BeatTime::ONE,
             length: BeatTime::from_quarters(2).unwrap(),
-        }) else {
+        })) else {
             panic!("clip")
         };
-        edit(Command::AddMidiNote {
+        edit(Command::from(hex_project::MidiCommand::AddMidiNote {
             clip,
             start: BeatTime::ZERO,
             duration: BeatTime::ONE,
             pitch: 60,
             channel: 0,
             velocity: 100,
-        });
+        }));
         let mut fixture =
             super::super::worker_ui_fixture::open_with_audition_readiness(cx, commands, true);
         let editor = fixture.editor.clone();

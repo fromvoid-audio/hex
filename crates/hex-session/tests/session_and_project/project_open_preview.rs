@@ -77,42 +77,44 @@ fn save_unpreparable(path: &std::path::Path) {
     use hex_project::{BeatTime, Created, Editor, Project};
     let mut editor = Editor::new(Project::new(48_000).unwrap(), 2).unwrap();
     let Created::Track(track) = editor
-        .execute(Command::AddMidiTrack {
+        .execute(Command::from(hex_project::MidiCommand::AddMidiTrack {
             name: "dense".into(),
-        })
+        }))
         .unwrap()
     else {
         panic!("track");
     };
     let Created::Scene(scene) = editor
-        .execute(Command::AddScene {
+        .execute(Command::from(hex_project::ClipCommand::AddScene {
             name: "scene".into(),
-        })
+        }))
         .unwrap()
     else {
         panic!("scene");
     };
     let Created::SessionClip(clip) = editor
-        .execute(Command::CreateSessionMidiClip {
-            track,
-            scene,
-            name: "dense".into(),
-            source_length: BeatTime::from_quarters(4).unwrap(),
-        })
+        .execute(Command::from(
+            hex_project::ClipCommand::CreateSessionMidiClip {
+                track,
+                scene,
+                name: "dense".into(),
+                source_length: BeatTime::from_quarters(4).unwrap(),
+            },
+        ))
         .unwrap()
     else {
         panic!("clip");
     };
     for pitch in 0..65 {
         editor
-            .execute(Command::AddMidiNote {
+            .execute(Command::from(hex_project::MidiCommand::AddMidiNote {
                 clip,
                 start: BeatTime::ZERO,
                 duration: BeatTime::from_quarters(1).unwrap(),
                 pitch,
                 channel: 0,
                 velocity: 100,
-            })
+            }))
             .unwrap();
     }
     hex_storage::save_new(path, editor.project()).unwrap();
@@ -138,9 +140,11 @@ fn failed_open_preserves_acknowledged_preview_canonical_source_and_history() {
         DocumentAudioMode::VerifiedStreaming,
     ] {
         let fixture = Fixture::new();
-        let edited = fixture.send(Request::Edit(Command::AddTrack {
-            name: "kept".into(),
-        }));
+        let edited = fixture.send(Request::Edit(Command::from(
+            hex_project::TrackCommand::AddTrack {
+                name: "kept".into(),
+            },
+        )));
         assert!(edited.error.is_none());
         let before = fixture.preview();
         let source = before.state.canonical_audio_source.as_ref().unwrap();

@@ -133,9 +133,9 @@ fn snapshot_round_trip_preserves_order_case_ids_and_next_id() {
 
     let mut editor = Editor::new(project, 4).expect("editor");
     assert!(matches!(
-        editor.execute(Command::AddTrack {
+        editor.execute(Command::from(hex_project::TrackCommand::AddTrack {
             name: "after load".into(),
-        }),
+        })),
         Ok(Created::Track(id)) if id.value() == 100
     ));
 }

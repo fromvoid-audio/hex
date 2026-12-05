@@ -19,22 +19,27 @@ impl EditorView {
             pending.generation == self.project_generation
                 && pending.remaining.is_none()
                 && match (pending.toggle, request) {
-                    (true, Request::Edit(Command::ToggleLoopRegion)) => true,
-                    (
-                        false,
-                        Request::Edit(Command::SetLoopRegion {
+                    (true, Request::Edit(cmd))
+                        if matches!(
+                            cmd.as_track(),
+                            Some(hex_project::TrackCommand::ToggleLoopRegion)
+                        ) =>
+                    {
+                        true
+                    }
+                    (false, Request::Edit(cmd)) => matches!(
+                        cmd.as_track(),
+                        Some(hex_project::TrackCommand::SetLoopRegion {
                             start,
                             end,
                             enabled,
-                        }),
-                    ) => {
-                        (*start, *end, *enabled)
+                        }) if (*start, *end, *enabled)
                             == (
                                 pending.region.start(),
                                 pending.region.end(),
                                 pending.region.enabled(),
                             )
-                    }
+                    ),
                     _ => false,
                 }
         })
@@ -73,11 +78,11 @@ impl EditorView {
         self.submit_loop_intent(
             generation,
             region,
-            Command::SetLoopRegion {
+            Command::from(hex_project::TrackCommand::SetLoopRegion {
                 start: region.start(),
                 end: region.end(),
                 enabled: region.enabled(),
-            },
+            }),
         )
     }
 
@@ -85,7 +90,7 @@ impl EditorView {
         if self.audio_pub.recovery.holds_loop_region() {
             return;
         }
-        let command = Command::ToggleLoopRegion;
+        let command = Command::from(hex_project::TrackCommand::ToggleLoopRegion);
         // Predict the toggle only when no earlier edit can change its input.
         // Keep the command relative to the worker's actual loop in either case.
         if !self.edit_pending()
@@ -110,7 +115,10 @@ impl EditorView {
         self.interaction.pending_loop = Some(PendingLoop {
             generation,
             region,
-            toggle: matches!(command, Command::ToggleLoopRegion),
+            toggle: matches!(
+                command.as_track(),
+                Some(hex_project::TrackCommand::ToggleLoopRegion)
+            ),
             remaining: None,
             focus_intent: None,
             start_intent: None,

@@ -9,14 +9,16 @@ fn marquee_selects_on_contact_and_escape_restores_its_owned_baseline(cx: &mut Te
     let (mut visual, editor, _environment, clip) = fixture(cx);
     for (beat, pitch) in [(1, 60), (3, 64)] {
         editor.update(&mut visual, |v, _| {
-            assert!(v.enqueue(Request::Edit(Command::AddMidiNote {
-                clip,
-                start: BeatTime::from_quarters(beat).unwrap(),
-                duration: BeatTime::from_raw(BeatTime::ONE.raw() / 4),
-                pitch,
-                channel: 0,
-                velocity: 100,
-            })));
+            assert!(v.enqueue(Request::Edit(Command::from(
+                hex_project::MidiCommand::AddMidiNote {
+                    clip,
+                    start: BeatTime::from_quarters(beat).unwrap(),
+                    duration: BeatTime::from_raw(BeatTime::ONE.raw() / 4),
+                    pitch,
+                    channel: 0,
+                    velocity: 100,
+                }
+            ))));
         });
         pump(&editor, &mut visual);
     }
@@ -187,14 +189,16 @@ fn empty_grid_drag_selects_notes_without_a_modifier(cx: &mut TestAppContext) {
     let (mut visual, editor, _environment, clip) = fixture(cx);
     for (beat, pitch) in [(1, 60), (3, 64)] {
         editor.update(&mut visual, |view, _| {
-            assert!(view.enqueue(Request::Edit(Command::AddMidiNote {
-                clip,
-                start: BeatTime::from_quarters(beat).unwrap(),
-                duration: BeatTime::from_raw(BeatTime::ONE.raw() / 4),
-                pitch,
-                channel: 0,
-                velocity: 100,
-            })));
+            assert!(view.enqueue(Request::Edit(Command::from(
+                hex_project::MidiCommand::AddMidiNote {
+                    clip,
+                    start: BeatTime::from_quarters(beat).unwrap(),
+                    duration: BeatTime::from_raw(BeatTime::ONE.raw() / 4),
+                    pitch,
+                    channel: 0,
+                    velocity: 100,
+                }
+            ))));
         });
         pump(&editor, &mut visual);
     }

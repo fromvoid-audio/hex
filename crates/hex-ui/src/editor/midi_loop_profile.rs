@@ -24,20 +24,20 @@ fn project() -> Project {
     let mut editor = Editor::new(Project::new(48_000).unwrap(), 64).unwrap();
     for t in 0..TRACKS {
         let Created::Track(track) = editor
-            .execute(Command::AddMidiTrack {
+            .execute(Command::from(hex_project::MidiCommand::AddMidiTrack {
                 name: format!("loop {t}"),
-            })
+            }))
             .unwrap()
         else {
             panic!("track")
         };
         for c in 0..CLIPS_PER_TRACK {
             let Created::Clip(clip) = editor
-                .execute(Command::PlaceMidiClip {
+                .execute(Command::from(hex_project::MidiCommand::PlaceMidiClip {
                     track,
                     start: beats(c * CLIP_BEATS),
                     length: beats(LOOP_BEATS),
-                })
+                }))
                 .unwrap()
             else {
                 panic!("clip")
@@ -45,18 +45,18 @@ fn project() -> Project {
             let sixteenth = BeatTime::ONE.raw() / 4;
             for n in 0..NOTES_PER_LOOP {
                 editor
-                    .execute(Command::AddMidiNote {
+                    .execute(Command::from(hex_project::MidiCommand::AddMidiNote {
                         clip,
                         start: BeatTime::from_raw(n * sixteenth),
                         duration: BeatTime::from_raw(sixteenth / 2),
                         pitch: 48 + ((n * 5 + t as u64) % 24) as u8,
                         channel: 0,
                         velocity: 100,
-                    })
+                    }))
                     .unwrap();
             }
             editor
-                .execute(Command::SetMidiClipSource {
+                .execute(Command::from(hex_project::MidiCommand::SetMidiClipSource {
                     clip,
                     source_length: beats(LOOP_BEATS),
                     source_start: BeatTime::ZERO,
@@ -64,7 +64,7 @@ fn project() -> Project {
                     loop_end: beats(LOOP_BEATS),
                     looping: true,
                     length: beats(CLIP_BEATS),
-                })
+                }))
                 .unwrap();
         }
     }

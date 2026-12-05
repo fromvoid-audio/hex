@@ -9,18 +9,18 @@ fn profile(markers: usize, cycles: u64) {
     let frames = 48_000;
     let mut editor = Editor::new(Project::new(48_000).unwrap(), 8).unwrap();
     let Created::Imported { track, asset, .. } = editor
-        .execute(Command::ImportAudioTrack {
+        .execute(Command::from(hex_project::ClipCommand::ImportAudioTrack {
             name: "cost".into(),
             path: "cost.wav".into(),
             sample_rate: 48_000,
             frames,
-        })
+        }))
         .unwrap()
     else {
         panic!("import")
     };
     let Created::Clip(clip) = editor
-        .execute(Command::PlaceClip {
+        .execute(Command::from(hex_project::ClipCommand::PlaceClip {
             track,
             asset,
             start: 96_000,
@@ -28,7 +28,7 @@ fn profile(markers: usize, cycles: u64) {
             source_offset: 0,
             source_length: frames,
             looping: true,
-        })
+        }))
         .unwrap()
     else {
         panic!("place")
@@ -54,10 +54,10 @@ fn profile(markers: usize, cycles: u64) {
         })
         .collect();
     editor
-        .execute(Command::SetAudioClipWarp {
+        .execute(Command::from(hex_project::ClipCommand::SetAudioClipWarp {
             clip,
             settings: Some(settings),
-        })
+        }))
         .unwrap();
     let original = editor.project().clip(clip).unwrap();
     let tempo = editor.project().tempo_map();

@@ -54,10 +54,12 @@ impl EqNodeCreationSnapshot {
             return Err(SessionError::Invalid("eq node identity or variant changed"));
         }
         if sequence == 0 {
-            return Ok(Command::ReplaceDeviceState {
-                device,
-                state: entry.state().clone(),
-            });
+            return Ok(Command::from(
+                hex_project::DeviceCommand::ReplaceDeviceState {
+                    device,
+                    state: entry.state().clone(),
+                },
+            ));
         }
         let mut eq = EqState::decode(entry.state())
             .map_err(|_| SessionError::Invalid("eq source is unsupported or malformed"))?;
@@ -75,15 +77,17 @@ impl EqNodeCreationSnapshot {
             .encode()
             .and_then(|state| state.with_host_metadata_from(entry.state()))
             .map_err(|_| SessionError::Invalid("eq creation state is unsupported"))?;
-        Ok(Command::ReplaceDeviceStateWithIdentityReservation {
-            automation: None,
-            device,
-            expected_state: entry.state().clone(),
-            expected_variant: self.variant,
-            state,
-            expected_next_id: self.next_id,
-            reserved_ids,
-        })
+        Ok(Command::from(
+            hex_project::DeviceCommand::ReplaceDeviceStateWithIdentityReservation {
+                automation: None,
+                device,
+                expected_state: entry.state().clone(),
+                expected_variant: self.variant,
+                state,
+                expected_next_id: self.next_id,
+                reserved_ids,
+            },
+        ))
     }
 }
 

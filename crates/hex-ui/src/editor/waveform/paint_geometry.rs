@@ -670,25 +670,25 @@ mod tests {
         };
         let mut editor = Editor::new(Project::new(48_000).unwrap(), 16).unwrap();
         let Created::Imported { clip, .. } = editor
-            .execute(Command::ImportAudioTrack {
+            .execute(Command::from(hex_project::ClipCommand::ImportAudioTrack {
                 name: "original transient".into(),
                 path: "original.wav".into(),
                 sample_rate: 48_000,
                 frames: root,
-            })
+            }))
             .unwrap()
         else {
             panic!("audio import")
         };
         editor
-            .execute(Command::SetClipFades {
+            .execute(Command::from(hex_project::ClipCommand::SetClipFades {
                 clip,
                 fade_in: 0,
                 fade_out: 0,
-            })
+            }))
             .unwrap();
         editor
-            .execute(Command::EditAudioEvents {
+            .execute(Command::from(hex_project::ClipCommand::EditAudioEvents {
                 clip,
                 operation: AudioEventEdit::SetFade {
                     event: 1,
@@ -701,22 +701,24 @@ mod tests {
                         .unwrap(),
                     ),
                 },
-            })
+            }))
             .unwrap();
         editor
-            .execute(Command::ResizeAudioClipView {
-                clip,
-                operation: AudioViewResizeOperation::RepeatOuterEnd {
-                    project_frame: root * repeats,
+            .execute(Command::from(
+                hex_project::ClipCommand::ResizeAudioClipView {
+                    clip,
+                    operation: AudioViewResizeOperation::RepeatOuterEnd {
+                        project_frame: root * repeats,
+                    },
                 },
-            })
+            ))
             .unwrap();
         editor
-            .execute(Command::SetClipFades {
+            .execute(Command::from(hex_project::ClipCommand::SetClipFades {
                 clip,
                 fade_in: 13_184.min(root),
                 fade_out: 23_254.min(root * repeats),
-            })
+            }))
             .unwrap();
         (editor, clip)
     }
@@ -765,30 +767,30 @@ mod tests {
             let (mut editor, id) = repeated_fixture(19_174, 4);
             if musical {
                 for command in [
-                    Command::SetClipFades {
+                    Command::from(hex_project::ClipCommand::SetClipFades {
                         clip: id,
                         fade_in: 0,
                         fade_out: 0,
-                    },
-                    Command::SetTempoPoint {
+                    }),
+                    Command::from(hex_project::TrackCommand::SetTempoPoint {
                         beat: BeatTime::ONE,
                         tempo: Tempo::new(72_000_000).unwrap(),
-                    },
-                    Command::SetAudioClipMusical {
+                    }),
+                    Command::from(hex_project::ClipCommand::SetAudioClipMusical {
                         clip: id,
                         enabled: true,
-                    },
-                    Command::ResizeAudioClipView {
+                    }),
+                    Command::from(hex_project::ClipCommand::ResizeAudioClipView {
                         clip: id,
                         operation: AudioViewResizeOperation::RepeatOuterEnd {
                             project_frame: 82_000,
                         },
-                    },
-                    Command::SetClipFades {
+                    }),
+                    Command::from(hex_project::ClipCommand::SetClipFades {
                         clip: id,
                         fade_in: 13_184,
                         fade_out: 23_254,
-                    },
+                    }),
                 ] {
                     editor.execute(command).unwrap();
                 }
@@ -798,7 +800,11 @@ mod tests {
             let projection = AudioViewProjection::new(clip, project.tempo_map()).unwrap();
             let seam = projection.occurrence(2).unwrap().destination_start;
             let end = clip.start() + clip.duration();
-            editor.execute(Command::ReverseClips(vec![id])).unwrap();
+            editor
+                .execute(Command::from(hex_project::ClipCommand::ReverseClips(vec![
+                    id,
+                ])))
+                .unwrap();
 
             let project = editor.project();
             let clip = project.clip(id).unwrap();
@@ -819,11 +825,11 @@ mod tests {
             assert!(clipped[0].1 > 0.5 && clipped[1].1 < 0.001);
 
             editor
-                .execute(Command::TrimClipEdge {
+                .execute(Command::from(hex_project::ClipCommand::TrimClipEdge {
                     clip: id,
                     edge: TrimEdge::Left,
                     frame: 1_009,
-                })
+                }))
                 .unwrap();
             let project = editor.project();
             let cropped = project.clip(id).unwrap();
@@ -847,10 +853,12 @@ mod tests {
         for phase in [0, 137] {
             let (mut editor, id) = repeated_fixture(19_174, 4);
             editor
-                .execute(Command::ResizeAudioClipView {
-                    clip: id,
-                    operation: AudioViewResizeOperation::PlayStart { position: phase },
-                })
+                .execute(Command::from(
+                    hex_project::ClipCommand::ResizeAudioClipView {
+                        clip: id,
+                        operation: AudioViewResizeOperation::PlayStart { position: phase },
+                    },
+                ))
                 .unwrap();
             let preview = ClipFade::new(76_696, 0, 10_001, 20_003)
                 .unwrap()
@@ -870,10 +878,12 @@ mod tests {
                 })
                 .collect();
             editor
-                .execute(Command::SetClipFadeEnvelope {
-                    clip: id,
-                    fade: preview,
-                })
+                .execute(Command::from(
+                    hex_project::ClipCommand::SetClipFadeEnvelope {
+                        clip: id,
+                        fade: preview,
+                    },
+                ))
                 .unwrap();
             for ((a, b), expected) in windows.into_iter().zip(held) {
                 let committed = projected_fade_envelope_samples(
@@ -906,31 +916,35 @@ mod tests {
         };
         let (mut editor, id) = repeated_fixture(19_174, 4);
         editor
-            .execute(Command::SetClipFades {
+            .execute(Command::from(hex_project::ClipCommand::SetClipFades {
                 clip: id,
                 fade_in: 0,
                 fade_out: 0,
-            })
+            }))
             .unwrap();
         editor
-            .execute(Command::SetTempoPoint {
+            .execute(Command::from(hex_project::TrackCommand::SetTempoPoint {
                 beat: BeatTime::ONE,
                 tempo: Tempo::new(72_000_000).unwrap(),
-            })
+            }))
             .unwrap();
         editor
-            .execute(Command::SetAudioClipMusical {
-                clip: id,
-                enabled: true,
-            })
-            .unwrap();
-        editor
-            .execute(Command::ResizeAudioClipView {
-                clip: id,
-                operation: AudioViewResizeOperation::RepeatOuterEnd {
-                    project_frame: 82_000,
+            .execute(Command::from(
+                hex_project::ClipCommand::SetAudioClipMusical {
+                    clip: id,
+                    enabled: true,
                 },
-            })
+            ))
+            .unwrap();
+        editor
+            .execute(Command::from(
+                hex_project::ClipCommand::ResizeAudioClipView {
+                    clip: id,
+                    operation: AudioViewResizeOperation::RepeatOuterEnd {
+                        project_frame: 82_000,
+                    },
+                },
+            ))
             .unwrap();
         let clip = editor.project().clip(id).unwrap();
         let end = clip.start() + clip.duration();
@@ -952,20 +966,22 @@ mod tests {
         assert_eq!(held.first(), Some(&(0.0, 0.0)));
         assert_eq!(held.last(), Some(&(1.0, 0.0)));
         editor
-            .execute(Command::SetClipFadeEnvelope { clip: id, fade })
+            .execute(Command::from(
+                hex_project::ClipCommand::SetClipFadeEnvelope { clip: id, fade },
+            ))
             .unwrap();
         assert_eq!(sample(editor.project(), None), held);
 
         for command in [
-            Command::SetAudioClipMusical {
+            Command::from(hex_project::ClipCommand::SetAudioClipMusical {
                 clip: id,
                 enabled: false,
-            },
-            Command::SetTempoPoint {
+            }),
+            Command::from(hex_project::TrackCommand::SetTempoPoint {
                 beat: BeatTime::ONE,
                 tempo: Tempo::new(180_000_000).unwrap(),
-            },
-            Command::ReverseClips(vec![id]),
+            }),
+            Command::from(hex_project::ClipCommand::ReverseClips(vec![id])),
         ] {
             editor.execute(command).unwrap();
             assert_eq!(sample(editor.project(), None), held);

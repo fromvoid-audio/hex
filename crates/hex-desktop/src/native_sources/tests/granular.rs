@@ -19,11 +19,11 @@ fn granular_projection_deduplicates_and_collects_exact_converted_roots() {
         let clip = imported.state.project.tracks()[0].clips()[0].id();
         let neutral = run(
             &service,
-            Request::Edit(Command::SetClipFades {
+            Request::Edit(Command::from(hex_project::ClipCommand::SetClipFades {
                 clip,
                 fade_in: 0,
                 fade_out: 0,
-            }),
+            })),
         );
         let warp = hex_project::default_audio_warp(
             neutral.state.project.clip(clip).unwrap(),
@@ -33,12 +33,15 @@ fn granular_projection_deduplicates_and_collects_exact_converted_roots() {
         .unwrap();
         run(
             &service,
-            Request::Edit(Command::SetAudioClipWarp {
+            Request::Edit(Command::from(hex_project::ClipCommand::SetAudioClipWarp {
                 clip,
                 settings: Some(warp),
-            }),
+            })),
         );
-        let duplicated = run(&service, Request::Edit(Command::DuplicateClip(clip)));
+        let duplicated = run(
+            &service,
+            Request::Edit(Command::from(hex_project::ClipCommand::DuplicateClip(clip))),
+        );
         let snapshot = duplicated.state.canonical_audio_source.as_ref().unwrap();
         let domain = DomainSources::capture(snapshot, 11).unwrap();
         assert_eq!(
@@ -147,10 +150,10 @@ fn granular_projection_deduplicates_and_collects_exact_converted_roots() {
             .id();
         let changed = run(
             &service,
-            Request::Edit(Command::SetAudioClipPitch {
+            Request::Edit(Command::from(hex_project::ClipCommand::SetAudioClipPitch {
                 clip: duplicate,
                 cents: 300,
-            }),
+            })),
         );
         let changed_snapshot = changed.state.canonical_audio_source.as_ref().unwrap();
         assert!(!domain.matches_snapshot(changed_snapshot));
@@ -194,11 +197,11 @@ fn incomplete_or_foreign_granular_facts_refuse_candidate_collection() {
     let clip = imported.state.project.tracks()[0].clips()[0].id();
     let neutral = run(
         &service,
-        Request::Edit(Command::SetClipFades {
+        Request::Edit(Command::from(hex_project::ClipCommand::SetClipFades {
             clip,
             fade_in: 0,
             fade_out: 0,
-        }),
+        })),
     );
     let warp = hex_project::default_audio_warp(
         neutral.state.project.clip(clip).unwrap(),
@@ -208,10 +211,10 @@ fn incomplete_or_foreign_granular_facts_refuse_candidate_collection() {
     .unwrap();
     let edited = run(
         &service,
-        Request::Edit(Command::SetAudioClipWarp {
+        Request::Edit(Command::from(hex_project::ClipCommand::SetAudioClipWarp {
             clip,
             settings: Some(warp),
-        }),
+        })),
     );
     let snapshot = edited.state.canonical_audio_source.as_ref().unwrap();
     let quote = snapshot.candidate_reservation_quote().unwrap();

@@ -56,24 +56,24 @@ fn one_voice_looping_session_retrigger_with_release_prepares_and_plays() {
 fn one_voice_arrangement_retrigger_with_release_prepares_and_plays() {
     let (mut editor, asset, track, _) = looping_source(&[], 1);
     let Created::Clip(next) = editor
-        .execute(Command::PlaceMidiClip {
+        .execute(Command::from(hex_project::MidiCommand::PlaceMidiClip {
             track,
             start: QUARTER,
             length: QUARTER,
-        })
+        }))
         .unwrap()
     else {
         panic!("clip")
     };
     editor
-        .execute(Command::AddMidiNote {
+        .execute(Command::from(hex_project::MidiCommand::AddMidiNote {
             clip: next,
             start: BeatTime::ZERO,
             duration: QUARTER,
             pitch: 72,
             channel: 0,
             velocity: 127,
-        })
+        }))
         .unwrap();
     let mut cell = prepare(editor.project(), vec![(asset, source())]);
     let owner = cell.owner_on_control().unwrap();

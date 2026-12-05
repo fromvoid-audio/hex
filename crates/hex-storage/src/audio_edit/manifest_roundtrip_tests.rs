@@ -6,25 +6,28 @@ use hex_project::{
 fn musical_root_crop_warp_envelope_and_frozen_fade_roundtrip_and_malformed_bounds() {
     let mut editor = Editor::new(Project::new(48_000).unwrap(), 32).unwrap();
     let Created::Imported { clip, .. } = editor
-        .execute(Command::ImportAudioTrack {
+        .execute(Command::from(hex_project::ClipCommand::ImportAudioTrack {
             name: "original".into(),
             path: "sound.wav".into(),
             sample_rate: 48_000,
             frames: 48_000,
-        })
+        }))
         .unwrap()
     else {
         panic!("import")
     };
     editor
-        .execute(Command::SetClipFades {
+        .execute(Command::from(hex_project::ClipCommand::SetClipFades {
             clip,
             fade_in: 1_337,
             fade_out: 2_911,
-        })
+        }))
         .unwrap();
     editor
-        .execute(Command::SetAudioClipPitch { clip, cents: 137 })
+        .execute(Command::from(hex_project::ClipCommand::SetAudioClipPitch {
+            clip,
+            cents: 137,
+        }))
         .unwrap();
     let mut settings = default_audio_warp(
         editor.project().clip(clip).unwrap(),
@@ -43,41 +46,43 @@ fn musical_root_crop_warp_envelope_and_frozen_fade_roundtrip_and_malformed_bound
         },
     );
     editor
-        .execute(Command::SetAudioClipWarp {
+        .execute(Command::from(hex_project::ClipCommand::SetAudioClipWarp {
             clip,
             settings: Some(settings),
-        })
+        }))
         .unwrap();
     editor
-        .execute(Command::SetAudioClipSourceGain {
-            clip,
-            points: vec![
-                SourceGainPoint {
-                    frame: 0,
-                    gain_q16: 0,
-                },
-                SourceGainPoint {
-                    frame: 17_193,
-                    gain_q16: 81_920,
-                },
-                SourceGainPoint {
-                    frame: 48_000,
-                    gain_q16: 65_536,
-                },
-            ],
-        })
+        .execute(Command::from(
+            hex_project::ClipCommand::SetAudioClipSourceGain {
+                clip,
+                points: vec![
+                    SourceGainPoint {
+                        frame: 0,
+                        gain_q16: 0,
+                    },
+                    SourceGainPoint {
+                        frame: 17_193,
+                        gain_q16: 81_920,
+                    },
+                    SourceGainPoint {
+                        frame: 48_000,
+                        gain_q16: 65_536,
+                    },
+                ],
+            },
+        ))
         .unwrap();
     editor
-        .execute(Command::SplitClip {
+        .execute(Command::from(hex_project::ClipCommand::SplitClip {
             clip,
             frame: 17_123,
-        })
+        }))
         .unwrap();
     editor
-        .execute(Command::SetTempoPoint {
+        .execute(Command::from(hex_project::TrackCommand::SetTempoPoint {
             beat: BeatTime::ONE,
             tempo: Tempo::new(90_000_000).unwrap(),
-        })
+        }))
         .unwrap();
     let json = crate::encode(editor.project()).unwrap();
     let mut current: serde_json::Value = serde_json::from_slice(&json).unwrap();
@@ -130,40 +135,42 @@ fn current_shapes_preserve_events_appearance_names_and_strict_validation() {
     for musical in [false, true] {
         let mut editor = Editor::new(Project::new(48_000).unwrap(), 32).unwrap();
         let Created::Imported { clip, track, .. } = editor
-            .execute(Command::ImportAudioTrack {
+            .execute(Command::from(hex_project::ClipCommand::ImportAudioTrack {
                 name: "fade".into(),
                 path: "sound.wav".into(),
                 sample_rate: 48_000,
                 frames: 48_000,
-            })
+            }))
             .unwrap()
         else {
             panic!("import")
         };
         editor
-            .execute(Command::RenameClip {
+            .execute(Command::from(hex_project::ClipCommand::RenameClip {
                 clip,
                 name: "shaped name".into(),
-            })
+            }))
             .unwrap();
         editor
-            .execute(Command::SetTrackColor {
+            .execute(Command::from(hex_project::TrackCommand::SetTrackColor {
                 track,
                 color: ElementColor::Cyan,
-            })
+            }))
             .unwrap();
         editor
-            .execute(Command::SetClipFlavor {
+            .execute(Command::from(hex_project::ClipCommand::SetClipFlavor {
                 clip,
                 flavor: ClipFlavor::Accent,
-            })
+            }))
             .unwrap();
         if musical {
             editor
-                .execute(Command::SetAudioClipMusical {
-                    clip,
-                    enabled: true,
-                })
+                .execute(Command::from(
+                    hex_project::ClipCommand::SetAudioClipMusical {
+                        clip,
+                        enabled: true,
+                    },
+                ))
                 .unwrap();
         }
         let root_length = editor
@@ -175,42 +182,48 @@ fn current_shapes_preserve_events_appearance_names_and_strict_validation() {
             .clock
             .length();
         editor
-            .execute(Command::EditAudioEvents {
+            .execute(Command::from(hex_project::ClipCommand::EditAudioEvents {
                 clip,
                 operation: AudioEventEdit::Split {
                     at: root_length / 3,
                 },
-            })
+            }))
             .unwrap();
         editor
-            .execute(Command::EditAudioEvents {
+            .execute(Command::from(hex_project::ClipCommand::EditAudioEvents {
                 clip,
                 operation: AudioEventEdit::Move {
                     event: 1,
                     start: root_length / 6,
                 },
-            })
+            }))
             .unwrap();
         let fade = ClipFade::new(48_000, 0, 12_000, 10_000)
             .unwrap()
             .with_shape(1000, 2000, 750, -650)
             .unwrap();
         editor
-            .execute(Command::SetClipFadeEnvelope { clip, fade })
+            .execute(Command::from(
+                hex_project::ClipCommand::SetClipFadeEnvelope { clip, fade },
+            ))
             .unwrap();
         for (edge, frame) in [
             (hex_project::TrimEdge::Left, 4000),
             (hex_project::TrimEdge::Right, 44_000),
         ] {
             editor
-                .execute(Command::TrimClipFadeEdge { clip, edge, frame })
+                .execute(Command::from(hex_project::ClipCommand::TrimClipFadeEdge {
+                    clip,
+                    edge,
+                    frame,
+                }))
                 .unwrap();
         }
         editor
-            .execute(Command::SplitClip {
+            .execute(Command::from(hex_project::ClipCommand::SplitClip {
                 clip,
                 frame: 24_000,
-            })
+            }))
             .unwrap();
         let bytes = crate::encode(editor.project()).unwrap();
         assert_eq!(crate::decode(&bytes).unwrap(), *editor.project());
