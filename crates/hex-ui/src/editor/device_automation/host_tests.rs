@@ -729,7 +729,7 @@ fn explicit_equal_numeric_text_and_real_reenable_menus_preserve_curve_and_receip
                 kind,
             )
             .unwrap();
-            view.automation_menu_action(Action::Show(entry, true), window, cx);
+            view.automation_menu_action(Action::Show(Box::new(entry), true), window, cx);
         })
     });
     pump(&mut visual, &editor);
@@ -2054,7 +2054,7 @@ fn clearing_a_recorded_only_lane_removes_the_take_with_one_undo(cx: &mut TestApp
             assert_eq!(entry.end, Some(touch[0].end));
             let target = entry.target;
             view.automation_view.enabled = true;
-            view.automation_menu_action(Action::Show(entry, true), window, cx);
+            view.automation_menu_action(Action::Show(Box::new(entry), true), window, cx);
             target
         })
     });
@@ -2135,7 +2135,7 @@ fn host_trim_lane_controls_edit_their_exact_stage_and_offer_record_arm(cx: &mut 
                     view.native_automation_arm_action(&entry),
                     Some(("arm automation recording", Action::ToggleNativeArm(target))) if target.kind == kind
                 ));
-                view.automation_menu_action(Action::Show(entry, true), window, cx);
+                view.automation_menu_action(Action::Show(Box::new(entry), true), window, cx);
             });
         });
         pump(&mut visual, &editor);

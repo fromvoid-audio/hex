@@ -74,7 +74,7 @@ const SYNC_BEATS_Q32: [u64; 8] = [
 const DESCRIPTORS: [ParameterDescriptor; 6] = [
     ParameterDescriptor {
         id: parameter::TRIGGER,
-        label: "trigger",
+        label: hex_lattice_contract::ParameterLabel::from_static("trigger"),
         kind: ParameterKind::Choice {
             labels: &TRIGGER_LABELS,
         },
@@ -83,7 +83,7 @@ const DESCRIPTORS: [ParameterDescriptor; 6] = [
     },
     ParameterDescriptor {
         id: parameter::MODE,
-        label: "mode",
+        label: hex_lattice_contract::ParameterLabel::from_static("mode"),
         kind: ParameterKind::Choice {
             labels: &MODE_LABELS,
         },
@@ -92,7 +92,7 @@ const DESCRIPTORS: [ParameterDescriptor; 6] = [
     },
     ParameterDescriptor {
         id: parameter::TIME_MS,
-        label: "length",
+        label: hex_lattice_contract::ParameterLabel::from_static("length"),
         kind: ParameterKind::Float {
             min: MIN_TIME_MS as f32,
             max: MAX_TIME_MS as f32,
@@ -103,7 +103,7 @@ const DESCRIPTORS: [ParameterDescriptor; 6] = [
     },
     ParameterDescriptor {
         id: parameter::SYNC_RATE,
-        label: "sync",
+        label: hex_lattice_contract::ParameterLabel::from_static("sync"),
         kind: ParameterKind::Choice {
             labels: &SYNC_LABELS,
         },
@@ -112,7 +112,7 @@ const DESCRIPTORS: [ParameterDescriptor; 6] = [
     },
     ParameterDescriptor {
         id: parameter::GATE,
-        label: "gate",
+        label: hex_lattice_contract::ParameterLabel::from_static("gate"),
         kind: ParameterKind::Float {
             min: MIN_GATE_PERCENT as f32,
             max: MAX_GATE_PERCENT as f32,
@@ -123,7 +123,7 @@ const DESCRIPTORS: [ParameterDescriptor; 6] = [
     },
     ParameterDescriptor {
         id: parameter::RETRIGGER,
-        label: "retrigger",
+        label: hex_lattice_contract::ParameterLabel::from_static("retrigger"),
         kind: ParameterKind::Choice {
             labels: &RETRIGGER_LABELS,
         },

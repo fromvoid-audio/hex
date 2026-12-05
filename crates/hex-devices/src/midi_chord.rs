@@ -71,7 +71,7 @@ pub mod parameter {
 const fn shift_descriptor(id: ParameterId, label: &'static str) -> ParameterDescriptor {
     ParameterDescriptor {
         id,
-        label,
+        label: hex_lattice_contract::ParameterLabel::from_static(label),
         kind: ParameterKind::Float {
             min: MIN_SHIFT_SEMITONES as f32,
             max: MAX_SHIFT_SEMITONES as f32,
@@ -85,7 +85,7 @@ const fn shift_descriptor(id: ParameterId, label: &'static str) -> ParameterDesc
 const fn velocity_descriptor(id: ParameterId, label: &'static str) -> ParameterDescriptor {
     ParameterDescriptor {
         id,
-        label,
+        label: hex_lattice_contract::ParameterLabel::from_static(label),
         kind: ParameterKind::Float {
             min: 0.0,
             max: 2.0,

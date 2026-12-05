@@ -366,7 +366,7 @@ pub(super) mod tests {
                 };
                 let descriptor = ParameterDescriptor {
                     id: hex_lattice_contract::ParameterId::from_static(id),
-                    label: "row value",
+                    label: hex_lattice_contract::ParameterLabel::from_static("row value"),
                     kind,
                     default: value,
                     presentation: ParameterPresentation::Linear,
@@ -450,7 +450,7 @@ pub(super) mod tests {
             NativeDeviceParameterView {
                 descriptor: ParameterDescriptor {
                     id: hex_lattice_contract::ParameterId::from_static(100),
-                    label: "unsupported",
+                    label: hex_lattice_contract::ParameterLabel::from_static("unsupported"),
                     kind: ParameterKind::Bool,
                     default: ParameterValue::Bool(false),
                     presentation: ParameterPresentation::Linear,

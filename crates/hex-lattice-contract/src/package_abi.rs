@@ -395,7 +395,7 @@ impl AbiProcessContext {
         if self.abi_version != PACKAGE_ABI_VERSION_V1 {
             return Err(AbiStatus::UnsupportedAbi);
         }
-        if !(8_000..=384_000).contains(&self.sample_rate) {
+        if !crate::is_supported_package_abi_sample_rate(self.sample_rate) {
             return Err(AbiStatus::InvalidRate);
         }
         if self.frames == 0 || self.frames > PACKAGE_ABI_MAX_FRAMES {
@@ -459,7 +459,7 @@ impl AbiResourceDescriptor {
         {
             return Err(AbiStatus::InvalidArg);
         }
-        if !(8_000..=384_000).contains(&self.sample_rate) {
+        if !crate::is_supported_package_abi_sample_rate(self.sample_rate) {
             return Err(AbiStatus::InvalidRate);
         }
         if self.channel_layout != RESOURCE_LAYOUT_MONO

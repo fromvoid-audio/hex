@@ -4,7 +4,7 @@ use super::*;
 pub(super) const DESCRIPTORS: &[ParameterDescriptor] = &[
     ParameterDescriptor {
         id: parameter::THRESHOLD,
-        label: "threshold",
+        label: hex_lattice_contract::ParameterLabel::from_static("threshold"),
         kind: ParameterKind::Float {
             min: -60.0,
             max: 0.0,
@@ -15,7 +15,7 @@ pub(super) const DESCRIPTORS: &[ParameterDescriptor] = &[
     },
     ParameterDescriptor {
         id: parameter::RATIO,
-        label: "ratio",
+        label: hex_lattice_contract::ParameterLabel::from_static("ratio"),
         kind: ParameterKind::Float {
             min: 1.0,
             max: 20.0,
@@ -26,7 +26,7 @@ pub(super) const DESCRIPTORS: &[ParameterDescriptor] = &[
     },
     ParameterDescriptor {
         id: parameter::ATTACK,
-        label: "attack",
+        label: hex_lattice_contract::ParameterLabel::from_static("attack"),
         kind: ParameterKind::Float {
             min: 0.1,
             max: 100.0,
@@ -37,7 +37,7 @@ pub(super) const DESCRIPTORS: &[ParameterDescriptor] = &[
     },
     ParameterDescriptor {
         id: parameter::RELEASE,
-        label: "release",
+        label: hex_lattice_contract::ParameterLabel::from_static("release"),
         kind: ParameterKind::Float {
             min: 5.0,
             max: 1_000.0,
@@ -48,7 +48,7 @@ pub(super) const DESCRIPTORS: &[ParameterDescriptor] = &[
     },
     ParameterDescriptor {
         id: parameter::KNEE,
-        label: "knee",
+        label: hex_lattice_contract::ParameterLabel::from_static("knee"),
         kind: ParameterKind::Float {
             min: 0.0,
             max: 12.0,
@@ -59,7 +59,7 @@ pub(super) const DESCRIPTORS: &[ParameterDescriptor] = &[
     },
     ParameterDescriptor {
         id: parameter::MAKEUP,
-        label: "makeup",
+        label: hex_lattice_contract::ParameterLabel::from_static("makeup"),
         kind: ParameterKind::Float {
             min: 0.0,
             max: 24.0,
@@ -70,7 +70,7 @@ pub(super) const DESCRIPTORS: &[ParameterDescriptor] = &[
     },
     ParameterDescriptor {
         id: parameter::DRY_WET,
-        label: "dry/wet",
+        label: hex_lattice_contract::ParameterLabel::from_static("dry/wet"),
         kind: ParameterKind::Float {
             min: 0.0,
             max: 1.0,
@@ -81,7 +81,7 @@ pub(super) const DESCRIPTORS: &[ParameterDescriptor] = &[
     },
     ParameterDescriptor {
         id: parameter::DETECTOR,
-        label: "detector",
+        label: hex_lattice_contract::ParameterLabel::from_static("detector"),
         kind: ParameterKind::Choice {
             labels: &["peak", "rms"],
         },
@@ -90,7 +90,7 @@ pub(super) const DESCRIPTORS: &[ParameterDescriptor] = &[
     },
     ParameterDescriptor {
         id: parameter::MODE,
-        label: "mode",
+        label: hex_lattice_contract::ParameterLabel::from_static("mode"),
         kind: ParameterKind::Choice {
             labels: &["compress", "expand"],
         },
@@ -99,7 +99,7 @@ pub(super) const DESCRIPTORS: &[ParameterDescriptor] = &[
     },
     ParameterDescriptor {
         id: parameter::ENVELOPE,
-        label: "envelope",
+        label: hex_lattice_contract::ParameterLabel::from_static("envelope"),
         kind: ParameterKind::Choice {
             labels: &["lin", "log"],
         },
@@ -108,21 +108,21 @@ pub(super) const DESCRIPTORS: &[ParameterDescriptor] = &[
     },
     ParameterDescriptor {
         id: parameter::AUTO_RELEASE,
-        label: "auto rel",
+        label: hex_lattice_contract::ParameterLabel::from_static("auto rel"),
         kind: ParameterKind::Bool,
         default: ParameterValue::Bool(false),
         presentation: ParameterPresentation::Linear,
     },
     ParameterDescriptor {
         id: parameter::AUTO_MAKEUP,
-        label: "auto makeup",
+        label: hex_lattice_contract::ParameterLabel::from_static("auto makeup"),
         kind: ParameterKind::Bool,
         default: ParameterValue::Bool(false),
         presentation: ParameterPresentation::Linear,
     },
     ParameterDescriptor {
         id: parameter::LOOKAHEAD,
-        label: "lookahead",
+        label: hex_lattice_contract::ParameterLabel::from_static("lookahead"),
         kind: ParameterKind::Choice {
             labels: &["0 ms", "1 ms", "10 ms"],
         },
@@ -131,7 +131,7 @@ pub(super) const DESCRIPTORS: &[ParameterDescriptor] = &[
     },
     ParameterDescriptor {
         id: parameter::SIDECHAIN_GAIN,
-        label: "sc gain",
+        label: hex_lattice_contract::ParameterLabel::from_static("sc gain"),
         kind: ParameterKind::Float {
             min: -24.0,
             max: 24.0,
@@ -142,7 +142,7 @@ pub(super) const DESCRIPTORS: &[ParameterDescriptor] = &[
     },
     ParameterDescriptor {
         id: parameter::SIDECHAIN_MIX,
-        label: "sc mix",
+        label: hex_lattice_contract::ParameterLabel::from_static("sc mix"),
         kind: ParameterKind::Float {
             min: 0.0,
             max: 1.0,
@@ -153,7 +153,7 @@ pub(super) const DESCRIPTORS: &[ParameterDescriptor] = &[
     },
     ParameterDescriptor {
         id: parameter::SIDECHAIN_EQ_MODE,
-        label: "sc eq",
+        label: hex_lattice_contract::ParameterLabel::from_static("sc eq"),
         kind: ParameterKind::Choice {
             labels: &["off", "hp", "bp", "lp", "notch", "bell"],
         },
@@ -162,7 +162,7 @@ pub(super) const DESCRIPTORS: &[ParameterDescriptor] = &[
     },
     ParameterDescriptor {
         id: parameter::SIDECHAIN_EQ_FREQ,
-        label: "sc freq",
+        label: hex_lattice_contract::ParameterLabel::from_static("sc freq"),
         kind: ParameterKind::Float {
             min: 30.0,
             max: 15_000.0,
@@ -173,7 +173,7 @@ pub(super) const DESCRIPTORS: &[ParameterDescriptor] = &[
     },
     ParameterDescriptor {
         id: parameter::SIDECHAIN_EQ_Q,
-        label: "sc q",
+        label: hex_lattice_contract::ParameterLabel::from_static("sc q"),
         kind: ParameterKind::Float {
             min: 0.1,
             max: 10.0,

@@ -39,7 +39,7 @@ impl Default for Settings {
 pub(super) const fn descriptors() -> [ParameterDescriptor; COUNT] {
     let mut out = [ParameterDescriptor {
         id: ParameterId::from_static(FIRST),
-        label: "velocity destination a",
+        label: hex_lattice_contract::ParameterLabel::from_static("velocity destination a"),
         kind: ParameterKind::Choice {
             labels: DESTINATIONS,
         },
@@ -71,7 +71,7 @@ pub(super) const fn descriptors() -> [ParameterDescriptor; COUNT] {
     let mut i = 0;
     while i < COUNT {
         out[i].id = ParameterId::from_static(FIRST + i as u32);
-        out[i].label = labels[i];
+        out[i].label = hex_lattice_contract::ParameterLabel::from_static(labels[i]);
         if i % 2 == 1 {
             out[i].kind = ParameterKind::Float {
                 min: if i == 15 { 0.0 } else { -100.0 },

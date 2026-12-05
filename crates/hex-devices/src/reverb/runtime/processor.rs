@@ -214,31 +214,19 @@ impl ReverbRuntime {
             .enumerate()
         {
             let RingPair {
-                committed,
-                scratch,
+                ring,
                 committed_cursor,
                 committed_filled,
                 cursor,
                 filled,
-                dirty_start,
-                dirty_len,
-                cleared_in_block,
-                post_clear_writes,
-                post_clear_max,
             } = ring;
             inline(committed_cursor);
             inline(committed_filled);
             inline(cursor);
             inline(filled);
-            inline(dirty_start);
-            inline(dirty_len);
-            inline(cleared_in_block);
-            inline(post_clear_writes);
-            inline(post_clear_max);
-            *committed_heap_bytes.get_mut(index)? =
-                committed.len().checked_mul(std::mem::size_of::<f32>())?;
-            *scratch_heap_bytes.get_mut(index)? =
-                scratch.len().checked_mul(std::mem::size_of::<f32>())?;
+            let [committed_bytes, scratch_bytes] = ring.storage_bytes()?;
+            *committed_heap_bytes.get_mut(index)? = committed_bytes;
+            *scratch_heap_bytes.get_mut(index)? = scratch_bytes;
             observed += 1;
         }
         if observed != RUNTIME_HEAP_ALLOCATIONS {

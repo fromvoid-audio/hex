@@ -721,7 +721,7 @@ impl Runtime {
         let wet_gain = s.wet_gain;
         let mut next = s.next;
         let mut nonzero = s.nonzero;
-        let ring = self.scratch.as_mut_slice();
+        let ring = self.ring.scratch_mut();
 
         let whole0 = times[0].floor() as usize;
         let f0 = times[0] - whole0 as f64;
@@ -1001,7 +1001,7 @@ impl Runtime {
         let mut tuned_width = s.tuned_width;
         let mut next = s.next;
         let mut nonzero = s.nonzero;
-        let ring = self.scratch.as_mut_slice();
+        let ring = self.ring.scratch_mut();
         let ring_len = ring.len();
 
         for frame in frames.iter_mut() {

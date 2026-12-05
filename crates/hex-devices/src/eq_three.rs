@@ -36,8 +36,9 @@ pub const EQ_THREE_TYPE_ID: DeviceTypeId = DeviceTypeId::from_static("hex.eq_thr
 pub const EQ_THREE_STATE_VERSION: u32 = 1;
 const STATE_WORDS: usize = 9;
 const STATE_BYTES: usize = STATE_WORDS * size_of::<u32>();
-const MIN_SAMPLE_RATE: u32 = 8_000;
-const MAX_SAMPLE_RATE: u32 = 192_000;
+use hex_lattice_contract::{
+    MAX_DEVICE_SAMPLE_RATE as MAX_SAMPLE_RATE, MIN_DEVICE_SAMPLE_RATE as MIN_SAMPLE_RATE,
+};
 const SMOOTHING_MS: f64 = 5.0;
 const MIN_GAIN_DB: f32 = -60.0;
 const MAX_GAIN_DB: f32 = 6.0;

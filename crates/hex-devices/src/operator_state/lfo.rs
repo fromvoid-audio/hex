@@ -43,7 +43,7 @@ pub(super) const fn descriptors() -> [ParameterDescriptor; COUNT] {
     ];
     let mut result = [ParameterDescriptor {
         id: ParameterId::from_static(82),
-        label: "lfo enabled",
+        label: hex_lattice_contract::ParameterLabel::from_static("lfo enabled"),
         kind: ParameterKind::Bool,
         default: ParameterValue::Bool(false),
         presentation: ParameterPresentation::Linear,
@@ -51,7 +51,7 @@ pub(super) const fn descriptors() -> [ParameterDescriptor; COUNT] {
     let mut i = 0;
     while i < COUNT {
         result[i].id = ParameterId::from_static(82 + i as u32);
-        result[i].label = labels[i];
+        result[i].label = hex_lattice_contract::ParameterLabel::from_static(labels[i]);
         result[i].default = ParameterValue::Bool(i >= 6);
         i += 1;
     }

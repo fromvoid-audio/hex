@@ -86,7 +86,7 @@ fn utility_descriptors() -> Vec<ParameterDescriptor> {
     vec![
         ParameterDescriptor {
             id: ParameterId::from_static(1),
-            label: "gain",
+            label: hex_lattice_contract::ParameterLabel::from_static("gain"),
             kind: ParameterKind::Float {
                 min: 0.0,
                 max: 2.0,
@@ -97,7 +97,7 @@ fn utility_descriptors() -> Vec<ParameterDescriptor> {
         },
         ParameterDescriptor {
             id: ParameterId::from_static(2),
-            label: "balance",
+            label: hex_lattice_contract::ParameterLabel::from_static("balance"),
             kind: ParameterKind::Float {
                 min: -1.0,
                 max: 1.0,
@@ -108,7 +108,7 @@ fn utility_descriptors() -> Vec<ParameterDescriptor> {
         },
         ParameterDescriptor {
             id: ParameterId::from_static(3),
-            label: "width",
+            label: hex_lattice_contract::ParameterLabel::from_static("width"),
             kind: ParameterKind::Float {
                 min: 0.0,
                 max: 4.0,
@@ -119,7 +119,7 @@ fn utility_descriptors() -> Vec<ParameterDescriptor> {
         },
         ParameterDescriptor {
             id: ParameterId::from_static(4),
-            label: "channel",
+            label: hex_lattice_contract::ParameterLabel::from_static("channel"),
             kind: ParameterKind::Choice {
                 labels: &["stereo", "left", "right", "swap"],
             },
@@ -128,21 +128,21 @@ fn utility_descriptors() -> Vec<ParameterDescriptor> {
         },
         ParameterDescriptor {
             id: ParameterId::from_static(5),
-            label: "invert left",
+            label: hex_lattice_contract::ParameterLabel::from_static("invert left"),
             kind: ParameterKind::Bool,
             default: ParameterValue::Bool(false),
             presentation: ParameterPresentation::Linear,
         },
         ParameterDescriptor {
             id: ParameterId::from_static(6),
-            label: "mid/side",
+            label: hex_lattice_contract::ParameterLabel::from_static("mid/side"),
             kind: ParameterKind::Bool,
             default: ParameterValue::Bool(false),
             presentation: ParameterPresentation::Linear,
         },
         ParameterDescriptor {
             id: ParameterId::from_static(7),
-            label: "mid/side balance",
+            label: hex_lattice_contract::ParameterLabel::from_static("mid/side balance"),
             kind: ParameterKind::Float {
                 min: -1.0,
                 max: 1.0,
@@ -153,7 +153,7 @@ fn utility_descriptors() -> Vec<ParameterDescriptor> {
         },
         ParameterDescriptor {
             id: ParameterId::from_static(8),
-            label: "mute",
+            label: hex_lattice_contract::ParameterLabel::from_static("mute"),
             kind: ParameterKind::Bool,
             default: ParameterValue::Bool(false),
             presentation: ParameterPresentation::Linear,
@@ -165,7 +165,7 @@ fn sine_descriptors() -> Vec<ParameterDescriptor> {
     vec![
         ParameterDescriptor {
             id: ParameterId::from_static(1),
-            label: "gain",
+            label: hex_lattice_contract::ParameterLabel::from_static("gain"),
             kind: ParameterKind::Float {
                 min: 0.0,
                 max: 2.0,
@@ -176,7 +176,7 @@ fn sine_descriptors() -> Vec<ParameterDescriptor> {
         },
         ParameterDescriptor {
             id: ParameterId::from_static(2),
-            label: "wave",
+            label: hex_lattice_contract::ParameterLabel::from_static("wave"),
             kind: ParameterKind::Choice {
                 labels: &["sine", "soft"],
             },
@@ -185,14 +185,14 @@ fn sine_descriptors() -> Vec<ParameterDescriptor> {
         },
         ParameterDescriptor {
             id: ParameterId::from_static(3),
-            label: "poly",
+            label: hex_lattice_contract::ParameterLabel::from_static("poly"),
             kind: ParameterKind::Bool,
             default: ParameterValue::Bool(true),
             presentation: ParameterPresentation::Linear,
         },
         ParameterDescriptor {
             id: ParameterId::from_static(4),
-            label: "attack",
+            label: hex_lattice_contract::ParameterLabel::from_static("attack"),
             kind: ParameterKind::Float {
                 min: 0.001,
                 max: 2.0,
@@ -203,7 +203,7 @@ fn sine_descriptors() -> Vec<ParameterDescriptor> {
         },
         ParameterDescriptor {
             id: ParameterId::from_static(5),
-            label: "release",
+            label: hex_lattice_contract::ParameterLabel::from_static("release"),
             kind: ParameterKind::Float {
                 min: 0.005,
                 max: 4.0,
@@ -887,7 +887,7 @@ fn packaged_controls_exercise_undo_cancel_invalid_text_save_draft_replacement_re
     let sampler_descs: Vec<ParameterDescriptor> = (1..=10u32)
         .map(|id| ParameterDescriptor {
             id: ParameterId::new(id).unwrap(),
-            label: "p",
+            label: hex_lattice_contract::ParameterLabel::from_static("p"),
             kind: ParameterKind::Float {
                 min: 0.0,
                 max: 2.0,

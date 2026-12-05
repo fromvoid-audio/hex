@@ -44,7 +44,7 @@ const fn float_desc(
 ) -> ParameterDescriptor {
     ParameterDescriptor {
         id: ParameterId::from_static(id),
-        label,
+        label: hex_lattice_contract::ParameterLabel::from_static(label),
         kind: ParameterKind::Float { min, max, unit },
         default: ParameterValue::Float(default),
         presentation: ParameterPresentation::Linear,
@@ -54,7 +54,7 @@ const fn float_desc(
 const fn bool_desc(id: u32, label: &'static str, default: bool) -> ParameterDescriptor {
     ParameterDescriptor {
         id: ParameterId::from_static(id),
-        label,
+        label: hex_lattice_contract::ParameterLabel::from_static(label),
         kind: ParameterKind::Bool,
         default: ParameterValue::Bool(default),
         presentation: ParameterPresentation::Linear,
@@ -120,7 +120,7 @@ pub(super) const fn descriptors() -> [ParameterDescriptor; COUNT] {
         ),
         ParameterDescriptor {
             id: ParameterId::from_static(LOOP_ID),
-            label: "pitch env loop",
+            label: hex_lattice_contract::ParameterLabel::from_static("pitch env loop"),
             kind: ParameterKind::Choice {
                 labels: &mod_env::LOOPS,
             },
@@ -137,7 +137,7 @@ pub(super) const fn descriptors() -> [ParameterDescriptor; COUNT] {
         ),
         ParameterDescriptor {
             id: ParameterId::from_static(BEAT_ID),
-            label: "pitch env beat",
+            label: hex_lattice_contract::ParameterLabel::from_static("pitch env beat"),
             kind: ParameterKind::Choice {
                 labels: &BEAT_LABELS,
             },

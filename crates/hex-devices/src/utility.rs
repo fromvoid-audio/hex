@@ -254,7 +254,7 @@ const BINDINGS: [crate::parameter_binding::Binding<UtilityControls>; 14] = [
     crate::parameter_binding::Binding::float(
         ParameterDescriptor {
             id: parameter::GAIN,
-            label: "gain",
+            label: hex_lattice_contract::ParameterLabel::from_static("gain"),
             kind: ParameterKind::Float {
                 min: 0.0,
                 max: MAX_UTILITY_GAIN,
@@ -270,7 +270,7 @@ const BINDINGS: [crate::parameter_binding::Binding<UtilityControls>; 14] = [
     crate::parameter_binding::Binding::float(
         ParameterDescriptor {
             id: parameter::BALANCE,
-            label: "balance",
+            label: hex_lattice_contract::ParameterLabel::from_static("balance"),
             kind: ParameterKind::Float {
                 min: -1.0,
                 max: 1.0,
@@ -286,7 +286,7 @@ const BINDINGS: [crate::parameter_binding::Binding<UtilityControls>; 14] = [
     crate::parameter_binding::Binding::float(
         ParameterDescriptor {
             id: parameter::WIDTH,
-            label: "width",
+            label: hex_lattice_contract::ParameterLabel::from_static("width"),
             kind: ParameterKind::Float {
                 min: 0.0,
                 max: 4.0,
@@ -302,7 +302,7 @@ const BINDINGS: [crate::parameter_binding::Binding<UtilityControls>; 14] = [
     crate::parameter_binding::Binding::choice(
         ParameterDescriptor {
             id: parameter::CHANNEL,
-            label: "channel",
+            label: hex_lattice_contract::ParameterLabel::from_static("channel"),
             kind: ParameterKind::Choice {
                 labels: CHANNEL_LABELS,
             },
@@ -330,7 +330,7 @@ const BINDINGS: [crate::parameter_binding::Binding<UtilityControls>; 14] = [
     crate::parameter_binding::Binding::boolean(
         ParameterDescriptor {
             id: parameter::INVERT_LEFT,
-            label: "invert left",
+            label: hex_lattice_contract::ParameterLabel::from_static("invert left"),
             kind: ParameterKind::Bool,
             default: ParameterValue::Bool(false),
             presentation: ParameterPresentation::Linear,
@@ -342,7 +342,7 @@ const BINDINGS: [crate::parameter_binding::Binding<UtilityControls>; 14] = [
     crate::parameter_binding::Binding::boolean(
         ParameterDescriptor {
             id: parameter::INVERT_RIGHT,
-            label: "invert right",
+            label: hex_lattice_contract::ParameterLabel::from_static("invert right"),
             kind: ParameterKind::Bool,
             default: ParameterValue::Bool(false),
             presentation: ParameterPresentation::Linear,
@@ -354,7 +354,7 @@ const BINDINGS: [crate::parameter_binding::Binding<UtilityControls>; 14] = [
     crate::parameter_binding::Binding::boolean(
         ParameterDescriptor {
             id: parameter::MONO,
-            label: "mono",
+            label: hex_lattice_contract::ParameterLabel::from_static("mono"),
             kind: ParameterKind::Bool,
             default: ParameterValue::Bool(false),
             presentation: ParameterPresentation::Linear,
@@ -366,7 +366,7 @@ const BINDINGS: [crate::parameter_binding::Binding<UtilityControls>; 14] = [
     crate::parameter_binding::Binding::boolean(
         ParameterDescriptor {
             id: parameter::MUTE,
-            label: "mute",
+            label: hex_lattice_contract::ParameterLabel::from_static("mute"),
             kind: ParameterKind::Bool,
             default: ParameterValue::Bool(false),
             presentation: ParameterPresentation::Linear,
@@ -378,7 +378,7 @@ const BINDINGS: [crate::parameter_binding::Binding<UtilityControls>; 14] = [
     crate::parameter_binding::Binding::boolean(
         ParameterDescriptor {
             id: parameter::MID_SIDE_ENABLED,
-            label: "mid-side",
+            label: hex_lattice_contract::ParameterLabel::from_static("mid-side"),
             kind: ParameterKind::Bool,
             default: ParameterValue::Bool(false),
             presentation: ParameterPresentation::Linear,
@@ -390,7 +390,7 @@ const BINDINGS: [crate::parameter_binding::Binding<UtilityControls>; 14] = [
     crate::parameter_binding::Binding::float(
         ParameterDescriptor {
             id: parameter::MID_SIDE_BALANCE,
-            label: "mid-side balance",
+            label: hex_lattice_contract::ParameterLabel::from_static("mid-side balance"),
             kind: ParameterKind::Float {
                 min: -1.0,
                 max: 1.0,
@@ -406,7 +406,7 @@ const BINDINGS: [crate::parameter_binding::Binding<UtilityControls>; 14] = [
     crate::parameter_binding::Binding::boolean(
         ParameterDescriptor {
             id: parameter::DC_REMOVE,
-            label: "dc remove",
+            label: hex_lattice_contract::ParameterLabel::from_static("dc remove"),
             kind: ParameterKind::Bool,
             default: ParameterValue::Bool(false),
             presentation: ParameterPresentation::Linear,
@@ -418,7 +418,7 @@ const BINDINGS: [crate::parameter_binding::Binding<UtilityControls>; 14] = [
     crate::parameter_binding::Binding::boolean(
         ParameterDescriptor {
             id: parameter::BASS_MONO,
-            label: "bass mono",
+            label: hex_lattice_contract::ParameterLabel::from_static("bass mono"),
             kind: ParameterKind::Bool,
             default: ParameterValue::Bool(false),
             presentation: ParameterPresentation::Linear,
@@ -430,7 +430,7 @@ const BINDINGS: [crate::parameter_binding::Binding<UtilityControls>; 14] = [
     crate::parameter_binding::Binding::float(
         ParameterDescriptor {
             id: parameter::BASS_MONO_CUTOFF,
-            label: "bass mono cutoff",
+            label: hex_lattice_contract::ParameterLabel::from_static("bass mono cutoff"),
             kind: ParameterKind::Float {
                 min: 50.0,
                 max: 500.0,
@@ -446,7 +446,7 @@ const BINDINGS: [crate::parameter_binding::Binding<UtilityControls>; 14] = [
     crate::parameter_binding::Binding::boolean(
         ParameterDescriptor {
             id: parameter::BASS_MONO_AUDITION,
-            label: "bass mono audition",
+            label: hex_lattice_contract::ParameterLabel::from_static("bass mono audition"),
             kind: ParameterKind::Bool,
             default: ParameterValue::Bool(false),
             presentation: ParameterPresentation::Linear,

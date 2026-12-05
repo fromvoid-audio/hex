@@ -55,8 +55,9 @@ const STATE_BYTES_V1: usize = 12;
 const STATE_BYTES_V2: usize = 16;
 const STATE_BYTES: usize = 52;
 const PARAM_COUNT: usize = 13;
-const MIN_SAMPLE_RATE: u32 = 8_000;
-const MAX_SAMPLE_RATE: u32 = 192_000;
+use hex_lattice_contract::{
+    MAX_DEVICE_SAMPLE_RATE as MAX_SAMPLE_RATE, MIN_DEVICE_SAMPLE_RATE as MIN_SAMPLE_RATE,
+};
 const DEFAULT_RAMP_MS: f64 = 5.0;
 const FALLBACK_TEMPO_BPM: f64 = 120.0;
 const Q32_32_SCALE: f64 = 4_294_967_296.0;

@@ -4,7 +4,7 @@ use super::*;
 
 #[derive(Clone)]
 pub(in crate::editor) enum Action {
-    Show(Entry, bool),
+    Show(Box<Entry>, bool),
     Pick {
         generation: u64,
         owner: Owner,

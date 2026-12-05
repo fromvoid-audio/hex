@@ -148,7 +148,7 @@ impl EditorView {
                 generation,
                 revision,
                 command,
-            } => self.perform_track_group(generation, revision, command, window, cx),
+            } => self.perform_track_group(generation, revision, *command, window, cx),
             EditorContextAction::PlaceIcon { path, id } => {
                 self.set_browser_place_icon(path, id, cx)
             }

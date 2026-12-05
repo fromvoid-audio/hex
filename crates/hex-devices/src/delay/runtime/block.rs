@@ -92,7 +92,7 @@ impl Runtime {
             base_times[0].clamp(min_time, max_time),
             base_times[1].clamp(min_time, max_time),
         ];
-        let ring_len = self.scratch.len();
+        let ring_len = self.ring.len();
         let s = &mut self.speculative;
         if s.ramps_left == [0; 5] {
             if block.immediate.feedback {
@@ -137,8 +137,8 @@ impl Runtime {
                 s.valid = s.valid.saturating_add(frames.len()).min(ring_len);
                 s.next = (s.next + frames.len()) % ring_len;
                 let new_next = s.next;
-                if self.dirty_len == 0 {
-                    self.dirty_start = new_next;
+                if self.ring.is_clean() {
+                    self.ring.reanchor_if_clean(new_next);
                 } else {
                     self.record_undo_span(old_next, frames.len());
                 }

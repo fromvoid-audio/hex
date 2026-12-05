@@ -6,7 +6,7 @@ const ID: DeviceTypeId = DeviceTypeId::from_static("fixture.conformance");
 const PARAMETER: ParameterId = ParameterId::from_static(1);
 const DESCRIPTORS: &[ParameterDescriptor] = &[ParameterDescriptor {
     id: PARAMETER,
-    label: "gain",
+    label: hex_lattice_contract::ParameterLabel::from_static("gain"),
     kind: ParameterKind::Float {
         min: 0.0,
         max: 1.0,

@@ -25,7 +25,7 @@ pub(super) const fn descriptors() -> [ParameterDescriptor; COUNT] {
     [
         ParameterDescriptor {
             id: ParameterId::from_static(SHAPER_TYPE_ID),
-            label: "shaper type",
+            label: hex_lattice_contract::ParameterLabel::from_static("shaper type"),
             kind: ParameterKind::Choice {
                 labels: &SHAPER_TYPES,
             },
@@ -34,7 +34,7 @@ pub(super) const fn descriptors() -> [ParameterDescriptor; COUNT] {
         },
         ParameterDescriptor {
             id: ParameterId::from_static(SHAPER_DRIVE_ID),
-            label: "shaper drive",
+            label: hex_lattice_contract::ParameterLabel::from_static("shaper drive"),
             kind: ParameterKind::Float {
                 min: 0.0,
                 max: 100.0,
@@ -45,7 +45,7 @@ pub(super) const fn descriptors() -> [ParameterDescriptor; COUNT] {
         },
         ParameterDescriptor {
             id: ParameterId::from_static(SHAPER_DRY_WET_ID),
-            label: "shaper dry/wet",
+            label: hex_lattice_contract::ParameterLabel::from_static("shaper dry/wet"),
             kind: ParameterKind::Float {
                 min: 0.0,
                 max: 100.0,
@@ -56,7 +56,7 @@ pub(super) const fn descriptors() -> [ParameterDescriptor; COUNT] {
         },
         ParameterDescriptor {
             id: ParameterId::from_static(FILTER_DRIVE_ID),
-            label: "filter drive",
+            label: hex_lattice_contract::ParameterLabel::from_static("filter drive"),
             kind: ParameterKind::Float {
                 min: 0.0,
                 max: 24.0,

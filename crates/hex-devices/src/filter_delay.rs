@@ -50,8 +50,9 @@ pub const FILTER_DELAY_TYPE_ID: DeviceTypeId = DeviceTypeId::from_static("hex.fi
 pub const FILTER_DELAY_STATE_VERSION: u32 = 1;
 const STATE_WORDS: usize = 22;
 const STATE_BYTES: usize = STATE_WORDS * size_of::<u32>();
-const MIN_SAMPLE_RATE: u32 = 8_000;
-const MAX_SAMPLE_RATE: u32 = 192_000;
+use hex_lattice_contract::{
+    MAX_DEVICE_SAMPLE_RATE as MAX_SAMPLE_RATE, MIN_DEVICE_SAMPLE_RATE as MIN_SAMPLE_RATE,
+};
 const SMOOTHING_MS: f64 = 5.0;
 const MAX_DELAY_MS: f32 = 1_000.0;
 const RING_GUARD_FRAMES: usize = 8;
@@ -171,7 +172,7 @@ const fn float_desc(
 ) -> ParameterDescriptor {
     ParameterDescriptor {
         id,
-        label,
+        label: hex_lattice_contract::ParameterLabel::from_static(label),
         kind: ParameterKind::Float { min, max, unit },
         default: ParameterValue::Float(default),
         presentation,
@@ -181,7 +182,7 @@ const fn float_desc(
 const fn bool_desc(id: ParameterId, label: &'static str, default: bool) -> ParameterDescriptor {
     ParameterDescriptor {
         id,
-        label,
+        label: hex_lattice_contract::ParameterLabel::from_static(label),
         kind: ParameterKind::Bool,
         default: ParameterValue::Bool(default),
         presentation: ParameterPresentation::Linear,

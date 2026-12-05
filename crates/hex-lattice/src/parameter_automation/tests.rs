@@ -3,7 +3,7 @@ use hex_lattice_contract::*;
 fn descriptor() -> ParameterDescriptor {
     ParameterDescriptor {
         id: ParameterId::from_static(1),
-        label: "value",
+        label: hex_lattice_contract::ParameterLabel::from_static("value"),
         kind: ParameterKind::Float {
             min: 1.0,
             max: 9.0,

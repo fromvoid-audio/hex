@@ -8,7 +8,7 @@ use std::sync::{
 const ID: ParameterId = ParameterId::from_static(1);
 const DESCRIPTORS: &[ParameterDescriptor] = &[ParameterDescriptor {
     id: ID,
-    label: "level",
+    label: hex_lattice_contract::ParameterLabel::from_static("level"),
     kind: ParameterKind::Float {
         min: 0.0,
         max: 4.0,
@@ -333,7 +333,7 @@ fn factory_and_actual_views_must_agree() {
         (vec![], Some(DESCRIPTORS)),
         (
             vec![ParameterDescriptor {
-                label: "other",
+                label: hex_lattice_contract::ParameterLabel::from_static("other"),
                 ..DESCRIPTORS[0]
             }],
             Some(DESCRIPTORS),

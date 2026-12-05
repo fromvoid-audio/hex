@@ -118,24 +118,14 @@ impl PreparedOwnedProcessorRuntime for Factory {
     }
     fn create_runtime(&self) -> Result<Box<dyn OwnedProcessorRuntime>, DeviceContractError> {
         let length = self.ring_len();
-        let ring = || {
-            let mut v = Vec::new();
-            v.try_reserve_exact(length)
-                .map_err(|_| DeviceContractError::RuntimeAllocation)?;
-            v.resize(length, [0.0; 2]);
-            Ok(v)
-        };
         let max_delay_frames = length.saturating_sub(4) as f64;
         let scalar = Scalar::new(self.settings, self.rate, self.admitted, max_delay_frames);
         let runtime = Runtime {
             settings: self.settings,
             rate: self.rate,
-            undo: ring()?,
-            scratch: ring()?,
+            ring: crate::transactional_ring::UndoTransactionalRing::try_new(length, [0.0; 2])?,
             primary: scalar,
             speculative: scalar,
-            dirty_start: 0,
-            dirty_len: 0,
             open: false,
             releasing: false,
             pristine: true,

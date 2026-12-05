@@ -140,7 +140,7 @@ const fn parameters() -> [ParameterDescriptor; PARAMETER_COUNT] {
         let time = field >= 3;
         result[index] = ParameterDescriptor {
             id: ParameterId::from_static((CORE_FIELDS + envelope + 1) as u32),
-            label: ENVELOPE_LABELS[envelope],
+            label: hex_lattice_contract::ParameterLabel::from_static(ENVELOPE_LABELS[envelope]),
             kind: ParameterKind::Float {
                 min: if field >= 4 { 0.001 } else { 0.0 },
                 max: match field {
@@ -167,7 +167,7 @@ const fn parameters() -> [ParameterDescriptor; PARAMETER_COUNT] {
     while operator < OPERATORS {
         result[index] = ParameterDescriptor {
             id: ParameterId::from_static((57 + operator) as u32),
-            label: waveforms[operator],
+            label: hex_lattice_contract::ParameterLabel::from_static(waveforms[operator]),
             kind: ParameterKind::Choice {
                 labels: &harmonics::WAVE_LABELS,
             },
@@ -179,7 +179,7 @@ const fn parameters() -> [ParameterDescriptor; PARAMETER_COUNT] {
     }
     result[index] = ParameterDescriptor {
         id: ParameterId::from_static(61),
-        label: "routing preset",
+        label: hex_lattice_contract::ParameterLabel::from_static("routing preset"),
         kind: ParameterKind::Choice {
             labels: &ROUTING_PRESET_LABELS,
         },
@@ -204,7 +204,7 @@ const fn parameters() -> [ParameterDescriptor; PARAMETER_COUNT] {
     while operator < OPERATORS {
         result[index + operator] = ParameterDescriptor {
             id: ParameterId::from_static(74 + operator as u32),
-            label: velocity_labels[operator],
+            label: hex_lattice_contract::ParameterLabel::from_static(velocity_labels[operator]),
             kind: ParameterKind::Float {
                 min: 0.0,
                 max: 1.0,
@@ -225,7 +225,7 @@ const fn parameters() -> [ParameterDescriptor; PARAMETER_COUNT] {
     while operator < OPERATORS {
         result[index + OPERATORS + operator] = ParameterDescriptor {
             id: ParameterId::from_static(78 + operator as u32),
-            label: feedback_labels[operator],
+            label: hex_lattice_contract::ParameterLabel::from_static(feedback_labels[operator]),
             kind: ParameterKind::Float {
                 min: 0.0,
                 max: 1.0,

@@ -16,7 +16,7 @@ fn gain_target() -> ModulationTarget {
     ModulationTarget {
         descriptor: ParameterDescriptor {
             id: ParameterId::from_static(1),
-            label: "gain",
+            label: hex_lattice_contract::ParameterLabel::from_static("gain"),
             kind: ParameterKind::Float {
                 min: 0.0,
                 max: 1.0,

@@ -367,7 +367,7 @@ impl Entry {
                         .normalization
                         .normalize(value.descriptor, value.value)
                         .ok()?,
-                    value.descriptor.label,
+                    value.descriptor.label.as_str(),
                 )
             }
             DeviceAutomationTarget::HostInputGain | DeviceAutomationTarget::HostOutputGain => {

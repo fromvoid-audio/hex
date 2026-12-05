@@ -35,18 +35,11 @@ use tap::{cubic_interp, tap_stereo};
 pub struct Runtime {
     settings: Settings,
     rate: u32,
-    /// L1-hot speculative rollback undo log of the same fixed ring capacity as
-    /// `scratch`. While an open block overwrites `scratch` sequentially from
-    /// `dirty_start`, the overwritten committed slots are saved into
-    /// `undo[0..dirty_len]` (typically the same 2 KiB L1-resident prefix),
-    /// making `commit_block()` zero-copy and leaving `scratch` as the canonical
-    /// committed ring whenever `!open`.
-    undo: Vec<StereoFrame>,
-    scratch: Vec<StereoFrame>,
+    /// L1-hot speculative rollback undo ring backed by
+    /// [`crate::transactional_ring::UndoTransactionalRing`].
+    ring: crate::transactional_ring::UndoTransactionalRing<StereoFrame>,
     primary: Scalar,
     speculative: Scalar,
-    dirty_start: usize,
-    dirty_len: usize,
     open: bool,
     releasing: bool,
     // Reset intentionally leaves old bytes in the rings; only constructor-owned

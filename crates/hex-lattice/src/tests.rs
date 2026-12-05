@@ -191,7 +191,7 @@ fn dynamics_meter_drains_readings_while_metering_is_disabled_or_device_bypassed(
 const SNAPSHOT_PATCH_PARAMETER: ParameterId = ParameterId::from_static(1);
 const SNAPSHOT_PATCH_DESCRIPTORS: &[ParameterDescriptor] = &[ParameterDescriptor {
     id: SNAPSHOT_PATCH_PARAMETER,
-    label: "level",
+    label: hex_lattice_contract::ParameterLabel::from_static("level"),
     kind: hex_lattice_contract::ParameterKind::Float {
         min: 0.0,
         max: 1.0,

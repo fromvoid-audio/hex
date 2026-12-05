@@ -38,7 +38,7 @@ pub(super) const PARAMETER_COUNT: usize = 12;
 pub(super) const DESCRIPTORS: [ParameterDescriptor; PARAMETER_COUNT] = [
     ParameterDescriptor {
         id: GAIN,
-        label: "gain",
+        label: hex_lattice_contract::ParameterLabel::from_static("gain"),
         kind: ParameterKind::Float {
             min: 0.0,
             max: 4.0,
@@ -49,7 +49,7 @@ pub(super) const DESCRIPTORS: [ParameterDescriptor; PARAMETER_COUNT] = [
     },
     ParameterDescriptor {
         id: PAN,
-        label: "pan",
+        label: hex_lattice_contract::ParameterLabel::from_static("pan"),
         kind: ParameterKind::Float {
             min: -1.0,
             max: 1.0,
@@ -60,7 +60,7 @@ pub(super) const DESCRIPTORS: [ParameterDescriptor; PARAMETER_COUNT] = [
     },
     ParameterDescriptor {
         id: TRANSPOSE,
-        label: "transpose",
+        label: hex_lattice_contract::ParameterLabel::from_static("transpose"),
         kind: ParameterKind::Float {
             min: -48.0,
             max: 48.0,
@@ -71,7 +71,7 @@ pub(super) const DESCRIPTORS: [ParameterDescriptor; PARAMETER_COUNT] = [
     },
     ParameterDescriptor {
         id: DETUNE,
-        label: "detune",
+        label: hex_lattice_contract::ParameterLabel::from_static("detune"),
         kind: ParameterKind::Float {
             min: -100.0,
             max: 100.0,
@@ -82,7 +82,7 @@ pub(super) const DESCRIPTORS: [ParameterDescriptor; PARAMETER_COUNT] = [
     },
     ParameterDescriptor {
         id: SAMPLE_START,
-        label: "sample start",
+        label: hex_lattice_contract::ParameterLabel::from_static("sample start"),
         kind: ParameterKind::Float {
             min: 0.0,
             max: 1.0,
@@ -93,7 +93,7 @@ pub(super) const DESCRIPTORS: [ParameterDescriptor; PARAMETER_COUNT] = [
     },
     ParameterDescriptor {
         id: SAMPLE_END,
-        label: "sample end",
+        label: hex_lattice_contract::ParameterLabel::from_static("sample end"),
         kind: ParameterKind::Float {
             min: 0.0,
             max: 1.0,
@@ -104,7 +104,7 @@ pub(super) const DESCRIPTORS: [ParameterDescriptor; PARAMETER_COUNT] = [
     },
     ParameterDescriptor {
         id: LOOP_START,
-        label: "loop start",
+        label: hex_lattice_contract::ParameterLabel::from_static("loop start"),
         kind: ParameterKind::Float {
             min: 0.0,
             max: 1.0,
@@ -115,7 +115,7 @@ pub(super) const DESCRIPTORS: [ParameterDescriptor; PARAMETER_COUNT] = [
     },
     ParameterDescriptor {
         id: LOOP_LENGTH,
-        label: "loop length",
+        label: hex_lattice_contract::ParameterLabel::from_static("loop length"),
         kind: ParameterKind::Float {
             min: 0.0,
             max: 1.0,
@@ -126,7 +126,7 @@ pub(super) const DESCRIPTORS: [ParameterDescriptor; PARAMETER_COUNT] = [
     },
     ParameterDescriptor {
         id: ATTACK,
-        label: "attack",
+        label: hex_lattice_contract::ParameterLabel::from_static("attack"),
         kind: ParameterKind::Float {
             min: 0.0,
             max: 60.0,
@@ -137,7 +137,7 @@ pub(super) const DESCRIPTORS: [ParameterDescriptor; PARAMETER_COUNT] = [
     },
     ParameterDescriptor {
         id: DECAY,
-        label: "decay",
+        label: hex_lattice_contract::ParameterLabel::from_static("decay"),
         kind: ParameterKind::Float {
             min: 0.0,
             max: 60.0,
@@ -148,7 +148,7 @@ pub(super) const DESCRIPTORS: [ParameterDescriptor; PARAMETER_COUNT] = [
     },
     ParameterDescriptor {
         id: SUSTAIN,
-        label: "sustain",
+        label: hex_lattice_contract::ParameterLabel::from_static("sustain"),
         kind: ParameterKind::Float {
             min: 0.0,
             max: 1.0,
@@ -159,7 +159,7 @@ pub(super) const DESCRIPTORS: [ParameterDescriptor; PARAMETER_COUNT] = [
     },
     ParameterDescriptor {
         id: RELEASE,
-        label: "release",
+        label: hex_lattice_contract::ParameterLabel::from_static("release"),
         kind: ParameterKind::Float {
             min: 0.0,
             max: 60.0,

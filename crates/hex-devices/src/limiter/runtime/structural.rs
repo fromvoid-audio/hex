@@ -371,9 +371,7 @@ struct Padding {
     records: Vec<[f64; 2]>,
     next: usize,
     nonzero: usize,
-    dirty_start: usize,
-    dirty_len: usize,
-    dirty_full: bool,
+    dirty: crate::transactional_ring::CyclicDirtyTracker,
 }
 impl Padding {
     fn new(capacity: usize) -> Result<Self, Error> {
@@ -381,65 +379,40 @@ impl Padding {
             records: super::allocate(capacity)?,
             next: 0,
             nonzero: 0,
-            dirty_start: 0,
-            dirty_len: 0,
-            dirty_full: false,
+            dirty: crate::transactional_ring::CyclicDirtyTracker::default(),
         })
     }
     fn begin_block(&mut self) {
-        self.dirty_start = self.next;
-        self.dirty_len = 0;
-        self.dirty_full = false;
+        self.dirty.begin_block(self.next);
     }
     fn reset(&mut self) {
         self.records.fill([0.0; 2]);
         self.next = 0;
         self.nonzero = 0;
-        self.dirty_start = 0;
-        self.dirty_len = 0;
-        self.dirty_full = true;
+        self.dirty.mark_full();
     }
     fn copy_from(&mut self, old: &Self) {
         self.records.copy_from_slice(&old.records);
         self.next = old.next;
         self.nonzero = old.nonzero;
-        self.dirty_start = 0;
-        self.dirty_len = 0;
-        self.dirty_full = false;
+        self.dirty.clear();
     }
     fn sync_from(
         &mut self,
         source: &Self,
-        dirty_start: usize,
-        dirty_len: usize,
-        dirty_full: bool,
+        dirty: crate::transactional_ring::CyclicDirtyTracker,
         delay: usize,
     ) {
-        if dirty_full {
-            self.records.copy_from_slice(&source.records);
-        } else if delay > 0 && dirty_len > 0 {
-            super::copy_cyclic(
-                &source.records,
-                &mut self.records,
-                dirty_start,
-                dirty_len,
-                delay,
-            );
-        }
+        dirty.sync_into(&source.records, &mut self.records, delay);
         self.next = source.next;
         self.nonzero = source.nonzero;
-        self.dirty_start = 0;
-        self.dirty_len = 0;
-        self.dirty_full = false;
+        self.dirty.clear();
     }
     fn process(&mut self, record: [f64; 2], delay: usize) -> [f64; 2] {
         if delay == 0 {
             return record;
         }
-        if self.dirty_len == 0 {
-            self.dirty_start = self.next;
-        }
-        self.dirty_len = (self.dirty_len + 1).min(delay);
+        self.dirty.record_write(self.next, delay);
         let old = self.records[self.next];
         self.nonzero -= usize::from(old != [0.0; 2]);
         self.nonzero += usize::from(record != [0.0; 2]);
@@ -487,14 +460,9 @@ impl Branch {
         let window = p.config(layout).delay + 1;
         let delay = p.padding[layout.index()];
         self.history.commit_from(&mut scratch.history, window);
-        let (ds, dl, df) = (
-            scratch.padding.dirty_start,
-            scratch.padding.dirty_len,
-            scratch.padding.dirty_full,
-        );
-        self.padding.sync_from(&scratch.padding, ds, dl, df, delay);
-        scratch.padding.dirty_len = 0;
-        scratch.padding.dirty_full = false;
+        let dirty = scratch.padding.dirty;
+        self.padding.sync_from(&scratch.padding, dirty, delay);
+        scratch.padding.dirty.clear();
         scratch.touched = false;
         self.touched = false;
     }
@@ -505,13 +473,8 @@ impl Branch {
         let window = p.config(layout).delay + 1;
         let delay = p.padding[layout.index()];
         self.history.rollback_from(&committed.history, window);
-        let (ds, dl, df) = (
-            self.padding.dirty_start,
-            self.padding.dirty_len,
-            self.padding.dirty_full,
-        );
-        self.padding
-            .sync_from(&committed.padding, ds, dl, df, delay);
+        let dirty = self.padding.dirty;
+        self.padding.sync_from(&committed.padding, dirty, delay);
         self.touched = false;
     }
     fn reset(

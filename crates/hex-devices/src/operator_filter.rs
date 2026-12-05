@@ -12,7 +12,7 @@ pub(crate) const CIRCUITS: &[&str] = &["clean", "osr", "ms2", "smp", "prd"];
 pub(crate) const fn descriptors() -> [ParameterDescriptor; COUNT - 1] {
     let mut d = [ParameterDescriptor {
         id: ParameterId::from_static(FIRST),
-        label: "filter enabled",
+        label: hex_lattice_contract::ParameterLabel::from_static("filter enabled"),
         kind: ParameterKind::Bool,
         default: ParameterValue::Bool(false),
         presentation: ParameterPresentation::Linear,
@@ -29,7 +29,7 @@ pub(crate) const fn descriptors() -> [ParameterDescriptor; COUNT - 1] {
     let mut i = 0;
     while i < COUNT - 1 {
         d[i].id = ParameterId::from_static(FIRST + i as u32);
-        d[i].label = labels[i];
+        d[i].label = hex_lattice_contract::ParameterLabel::from_static(labels[i]);
         i += 1;
     }
     d[1].kind = ParameterKind::Choice { labels: MODES };

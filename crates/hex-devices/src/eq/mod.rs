@@ -360,7 +360,7 @@ pub fn descriptor(
     };
     Ok(ParameterDescriptor {
         id: node.parameter(field)?,
-        label,
+        label: hex_lattice_contract::ParameterLabel::from_static(label),
         kind,
         default,
         presentation,

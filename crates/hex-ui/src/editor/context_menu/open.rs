@@ -113,10 +113,10 @@ impl EditorView {
                     action: EditorContextAction::TrackGroup {
                         generation,
                         revision,
-                        command: Command::GroupTracks {
+                        command: Box::new(Command::GroupTracks {
                             tracks,
                             name: "group".into(),
-                        },
+                        }),
                     },
                 }));
                 if let Some(track) = after_track.filter(|id| {
@@ -132,7 +132,7 @@ impl EditorView {
                         action: EditorContextAction::TrackGroup {
                             generation,
                             revision,
-                            command: Command::UngroupTrack(track),
+                            command: Box::new(Command::UngroupTrack(track)),
                         },
                     });
                     menu.items.push(MenuItem {
@@ -142,7 +142,7 @@ impl EditorView {
                         action: EditorContextAction::TrackGroup {
                             generation,
                             revision,
-                            command: Command::RemoveTrack(track),
+                            command: Box::new(Command::RemoveTrack(track)),
                         },
                     });
                 }

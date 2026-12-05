@@ -34,7 +34,7 @@ const OUT_OF_RANGE_LABELS: &[&str] = &["refuse", "clamp", "drop"];
 const DESCRIPTORS: [ParameterDescriptor; 2] = [
     ParameterDescriptor {
         id: PARAM_SEMITONES,
-        label: "semitones",
+        label: hex_lattice_contract::ParameterLabel::from_static("semitones"),
         kind: ParameterKind::Float {
             min: -48.0,
             max: 48.0,
@@ -45,7 +45,7 @@ const DESCRIPTORS: [ParameterDescriptor; 2] = [
     },
     ParameterDescriptor {
         id: PARAM_OUT_OF_RANGE,
-        label: "out of range",
+        label: hex_lattice_contract::ParameterLabel::from_static("out of range"),
         kind: ParameterKind::Choice {
             labels: OUT_OF_RANGE_LABELS,
         },

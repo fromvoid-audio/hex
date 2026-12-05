@@ -31,6 +31,8 @@ ALLOWED = {
     'hex-project': {'hex-lattice-contract', 'hex-plugin-state', 'hex-tuning'},
     'hex-lattice': {'hex-lattice-contract', 'hex-dsp', 'hex-tuning'},
     'hex-devices': {'hex-lattice', 'hex-lattice-contract', 'hex-dsp'},
+    # Generic installed `.hexdevice` C ABI host adapters; owns the narrow `hex-device-abi` edge.
+    'hex-device-packages': {'hex-lattice', 'hex-lattice-contract'},
     'hex-media': {'hex-engine', 'hex-project'},
     'hex-storage': {'hex-project', 'hex-text', 'hex-lattice-contract', 'hex-tuning', 'hex-plugin-state'},
     # Pure captured-save envelope validation; no native runtime/ABI ownership.
@@ -70,11 +72,11 @@ DEV_ALLOWED = {
     # Actual Session -> native adapter fixtures, never a production editor model.
     'hex-desktop': {'hex-project', 'hex-tuning', 'hex-storage', 'hex-plugin-state'},
     # Actual provider/pair callback allocation probes; never a production edge.
-    'hex-audio': {'hex-project', 'hex-storage', 'hex-lattice-contract', 'hex-lattice', 'hex-media', 'hex-tuning', 'hex-devices', 'hex-plugin-worker', 'hex-plugin-state'},
+    'hex-audio': {'hex-project', 'hex-storage', 'hex-lattice-contract', 'hex-lattice', 'hex-media', 'hex-tuning', 'hex-devices', 'hex-device-packages', 'hex-plugin-worker', 'hex-plugin-state'},
     # Listening fixtures author real effect parameters and reopen the exported project.
     'hex-export': {'hex-project', 'hex-lattice-contract', 'hex-lattice', 'hex-tuning', 'hex-devices', 'hex-storage'},
 }
-BOUNDARIES = {'mts-esp-master-adapter': {'hex-mts'}, 'hex-shm-ring': {'hex-plugin-host'}, 'hex-device-abi': {'hex-devices'}, 'libloading': set(), 'coremidi': {'hex-midi'}, 'gpui': {'hex-ui', 'hex-ui-kit', 'hex-desktop', 'hex-widgets', 'hex-sandbox'},
+BOUNDARIES = {'mts-esp-master-adapter': {'hex-mts'}, 'hex-shm-ring': {'hex-plugin-host'}, 'hex-device-abi': {'hex-device-packages'}, 'libloading': set(), 'coremidi': {'hex-midi'}, 'gpui': {'hex-ui', 'hex-ui-kit', 'hex-desktop', 'hex-widgets', 'hex-sandbox'},
               'gpui_platform': {'hex-ui', 'hex-ui-kit', 'hex-desktop', 'hex-widgets', 'hex-sandbox'},
               'cpal': {'hex-audio'}, 'rtrb': {'hex-audio', 'hex-stream', 'hex-plugin-host'},
               # Safe macOS joining-transport scheduling, never callback calls.

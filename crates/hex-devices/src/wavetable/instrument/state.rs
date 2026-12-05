@@ -35,7 +35,7 @@ const INTERPOLATION_LABELS: [&str; 2] = ["linear", "cubic hermite"];
 pub(super) const DESCRIPTORS: [ParameterDescriptor; 6] = [
     ParameterDescriptor {
         id: TABLE_POSITION,
-        label: "table position",
+        label: hex_lattice_contract::ParameterLabel::from_static("table position"),
         kind: ParameterKind::Float {
             min: 0.0,
             max: 1.0,
@@ -46,7 +46,7 @@ pub(super) const DESCRIPTORS: [ParameterDescriptor; 6] = [
     },
     ParameterDescriptor {
         id: GAIN,
-        label: "gain",
+        label: hex_lattice_contract::ParameterLabel::from_static("gain"),
         kind: ParameterKind::Float {
             min: 0.0,
             max: 4.0,
@@ -57,7 +57,7 @@ pub(super) const DESCRIPTORS: [ParameterDescriptor; 6] = [
     },
     ParameterDescriptor {
         id: ATTACK,
-        label: "attack",
+        label: hex_lattice_contract::ParameterLabel::from_static("attack"),
         kind: ParameterKind::Float {
             min: 0.0,
             max: 10.0,
@@ -68,7 +68,7 @@ pub(super) const DESCRIPTORS: [ParameterDescriptor; 6] = [
     },
     ParameterDescriptor {
         id: RELEASE,
-        label: "release",
+        label: hex_lattice_contract::ParameterLabel::from_static("release"),
         kind: ParameterKind::Float {
             min: 0.0,
             max: 10.0,
@@ -79,7 +79,7 @@ pub(super) const DESCRIPTORS: [ParameterDescriptor; 6] = [
     },
     ParameterDescriptor {
         id: INTERPOLATION,
-        label: "interpolation",
+        label: hex_lattice_contract::ParameterLabel::from_static("interpolation"),
         kind: ParameterKind::Choice {
             labels: &INTERPOLATION_LABELS,
         },
@@ -88,7 +88,7 @@ pub(super) const DESCRIPTORS: [ParameterDescriptor; 6] = [
     },
     ParameterDescriptor {
         id: VOICE_LIMIT,
-        label: "voice limit",
+        label: hex_lattice_contract::ParameterLabel::from_static("voice limit"),
         kind: ParameterKind::Float {
             min: 1.0,
             max: MAX_WAVETABLE_VOICES as f32,

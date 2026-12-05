@@ -51,7 +51,7 @@ const OVERFLOW_LABELS: [&str; 3] = ["clamp", "drop", "fold"];
 const DESCRIPTORS: [ParameterDescriptor; 4] = [
     ParameterDescriptor {
         id: parameter::PITCH,
-        label: "pitch",
+        label: hex_lattice_contract::ParameterLabel::from_static("pitch"),
         kind: ParameterKind::Float {
             min: MIN_SEMITONES as f32,
             max: MAX_SEMITONES as f32,
@@ -62,7 +62,7 @@ const DESCRIPTORS: [ParameterDescriptor; 4] = [
     },
     ParameterDescriptor {
         id: parameter::LOWEST,
-        label: "lowest",
+        label: hex_lattice_contract::ParameterLabel::from_static("lowest"),
         kind: ParameterKind::Float {
             min: 0.0,
             max: MAX_MIDI_NOTE as f32,
@@ -73,7 +73,7 @@ const DESCRIPTORS: [ParameterDescriptor; 4] = [
     },
     ParameterDescriptor {
         id: parameter::RANGE,
-        label: "range",
+        label: hex_lattice_contract::ParameterLabel::from_static("range"),
         kind: ParameterKind::Float {
             min: 0.0,
             max: MAX_MIDI_NOTE as f32,
@@ -84,7 +84,7 @@ const DESCRIPTORS: [ParameterDescriptor; 4] = [
     },
     ParameterDescriptor {
         id: parameter::OVERFLOW,
-        label: "overflow",
+        label: hex_lattice_contract::ParameterLabel::from_static("overflow"),
         kind: ParameterKind::Choice {
             labels: &OVERFLOW_LABELS,
         },

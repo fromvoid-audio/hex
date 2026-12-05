@@ -5,16 +5,10 @@ pub struct ShifterRuntime {
     pub(super) settings: ShifterSettings,
     pub(super) rate: u32,
     pub(super) tail_limit: u32,
-    pub(super) pitch_committed: Vec<StereoFrame>,
-    pub(super) pitch_scratch: Vec<StereoFrame>,
-    pub(super) delay_committed: Vec<StereoFrame>,
-    pub(super) delay_scratch: Vec<StereoFrame>,
+    pub(super) pitch_ring: crate::transactional_ring::TransactionalRing<StereoFrame>,
+    pub(super) delay_ring: crate::transactional_ring::TransactionalRing<StereoFrame>,
     pub(super) primary: ShifterScalar,
     pub(super) speculative: ShifterScalar,
-    pub(super) pitch_dirty_start: usize,
-    pub(super) pitch_dirty_len: usize,
-    pub(super) delay_dirty_start: usize,
-    pub(super) delay_dirty_len: usize,
     pub(super) open: bool,
     pub(super) pristine: bool,
     pub(super) direct_commit: bool,
@@ -23,31 +17,11 @@ pub struct ShifterRuntime {
 impl ShifterRuntime {
     /// Control-side exact storage observation matching [`PreparedOwnedProcessorRuntime::declared_pair_bytes`].
     pub fn control_storage(&self) -> Option<(usize, [usize; 2])> {
-        let bytes = |ring: &Vec<StereoFrame>| {
-            ring.capacity()
-                .checked_mul(std::mem::size_of::<StereoFrame>())
-        };
-        let committed = bytes(&self.pitch_committed)?.checked_add(bytes(&self.delay_committed)?)?;
-        let scratch = bytes(&self.pitch_scratch)?.checked_add(bytes(&self.delay_scratch)?)?;
+        let [p_c, p_s] = self.pitch_ring.storage_bytes()?;
+        let [d_c, d_s] = self.delay_ring.storage_bytes()?;
+        let committed = p_c.checked_add(d_c)?;
+        let scratch = p_s.checked_add(d_s)?;
         Some((std::mem::size_of::<Self>(), [committed, scratch]))
-    }
-
-    pub(super) fn copy_interval(
-        src: &[StereoFrame],
-        dst: &mut [StereoFrame],
-        start: usize,
-        len: usize,
-    ) {
-        let n = len.min(src.len());
-        if n == 0 {
-            return;
-        }
-        let first = n.min(src.len() - start);
-        dst[start..start + first].copy_from_slice(&src[start..start + first]);
-        if first < n {
-            let rest = n - first;
-            dst[..rest].copy_from_slice(&src[..rest]);
-        }
     }
 
     pub(super) fn ramp_frames(&self) -> u32 {
@@ -168,7 +142,7 @@ impl ShifterRuntime {
 
         // Feedback delay read before shifting so feedback re-enters the shifter
         // (producing classic ascending/descending harmonic pitch/freq echoes).
-        let delay_len = self.delay_scratch.len();
+        let delay_len = self.delay_ring.len();
         let delay_active = targets.delay_enabled && delay_len > DELAY_STUB_FRAMES;
         let delay_return = if delay_active {
             let max_delay = (delay_len.saturating_sub(4)) as f64;
@@ -176,7 +150,7 @@ impl ShifterRuntime {
                 delay_target_frames(targets, self.rate, s.tempo_micro_bpm, max_delay);
             s.delay_frames_smooth += (target_delay - s.delay_frames_smooth) * s.delay_alpha;
             let [dl, dr] = read_ring_cubic_stereo(
-                &self.delay_scratch,
+                self.delay_ring.scratch(),
                 s.delay_next,
                 s.delay_valid,
                 s.delay_frames_smooth,
@@ -194,8 +168,9 @@ impl ShifterRuntime {
         // Core Pitch / Freq / Ring shift stage.
         let shifted = match targets.mode {
             ShifterMode::Pitch => {
-                let pitch_len = self.pitch_scratch.len();
-                self.pitch_scratch[s.pitch_next] = [shifter_in[0] as f32, shifter_in[1] as f32];
+                let pitch_len = self.pitch_ring.len();
+                self.pitch_ring.scratch_mut()[s.pitch_next] =
+                    [shifter_in[0] as f32, shifter_in[1] as f32];
                 let next_pitch = s.pitch_next + 1;
                 s.pitch_next = if next_pitch == pitch_len {
                     0
@@ -205,7 +180,7 @@ impl ShifterRuntime {
                 if s.pitch_valid < pitch_len {
                     s.pitch_valid += 1;
                 }
-                self.pitch_dirty_len = (self.pitch_dirty_len + 1).min(pitch_len);
+                self.pitch_ring.mark_written_one();
 
                 let fine_st = fine_ct * 0.01;
                 let base_st = if targets.wide {
@@ -243,7 +218,7 @@ impl ShifterRuntime {
                     let rate_delta = 1.0 - ratio;
                     if rate_delta.abs() < 1e-6 {
                         out[ch] = read_ring_cubic(
-                            &self.pitch_scratch,
+                            self.pitch_ring.scratch(),
                             s.pitch_next,
                             s.pitch_valid,
                             4.0,
@@ -276,7 +251,7 @@ impl ShifterRuntime {
                         let d = s.pitch_grain_delay[ch][g].clamp(1.0, max_ring_delay);
                         sample_sum += weight
                             * read_ring_cubic(
-                                &self.pitch_scratch,
+                                self.pitch_ring.scratch(),
                                 s.pitch_next,
                                 s.pitch_valid,
                                 d,
@@ -293,7 +268,7 @@ impl ShifterRuntime {
                             s.pitch_grain_phase[ch][g] = next_p - next_p.floor();
                             let other = 1 - g;
                             let aligned = find_phase_aligned_offset(
-                                &self.pitch_scratch,
+                                self.pitch_ring.scratch(),
                                 PhaseAlignQuery {
                                     write_pos: s.pitch_next,
                                     valid: s.pitch_valid,
@@ -345,7 +320,7 @@ impl ShifterRuntime {
 
         // Write shifted + toned wet sample into delay ring when delay is active.
         if delay_active {
-            self.delay_scratch[s.delay_next] = [toned[0] as f32, toned[1] as f32];
+            self.delay_ring.scratch_mut()[s.delay_next] = [toned[0] as f32, toned[1] as f32];
             let next_delay = s.delay_next + 1;
             s.delay_next = if next_delay == delay_len {
                 0
@@ -355,7 +330,7 @@ impl ShifterRuntime {
             if s.delay_valid < delay_len {
                 s.delay_valid += 1;
             }
-            self.delay_dirty_len = (self.delay_dirty_len + 1).min(delay_len);
+            self.delay_ring.mark_written_one();
         }
 
         // Optional soft-saturation Drive stage + Output Gain.
@@ -510,7 +485,7 @@ impl ShifterRuntime {
         } else {
             1.0
         };
-        let delay_len = self.delay_scratch.len();
+        let delay_len = self.delay_ring.len();
         let delay_active = targets.delay_enabled && delay_len > DELAY_STUB_FRAMES;
         let target_delay = if delay_active {
             let max_delay = (delay_len.saturating_sub(4)) as f64;
@@ -519,7 +494,7 @@ impl ShifterRuntime {
             0.0
         };
 
-        let pitch_len = self.pitch_scratch.len();
+        let pitch_len = self.pitch_ring.len();
         let fine_st = fine_ct * 0.01;
         let base_st = if targets.wide {
             [coarse_st + fine_st, coarse_st - fine_st]
@@ -649,7 +624,7 @@ impl ShifterRuntime {
             let delay_return = if delay_active {
                 s.delay_frames_smooth += (target_delay - s.delay_frames_smooth) * s.delay_alpha;
                 let [dl, dr] = read_ring_cubic_stereo(
-                    &self.delay_scratch,
+                    self.delay_ring.scratch(),
                     s.delay_next,
                     s.delay_valid,
                     s.delay_frames_smooth,
@@ -666,7 +641,8 @@ impl ShifterRuntime {
 
             let shifted = match targets.mode {
                 ShifterMode::Pitch => {
-                    self.pitch_scratch[s.pitch_next] = [shifter_in[0] as f32, shifter_in[1] as f32];
+                    self.pitch_ring.scratch_mut()[s.pitch_next] =
+                        [shifter_in[0] as f32, shifter_in[1] as f32];
                     let next_pitch = s.pitch_next + 1;
                     s.pitch_next = if next_pitch == pitch_len {
                         0
@@ -686,7 +662,7 @@ impl ShifterRuntime {
                         for ch in 0..2 {
                             if static_unity[ch] {
                                 out[ch] = read_ring_cubic(
-                                    &self.pitch_scratch,
+                                    self.pitch_ring.scratch(),
                                     s.pitch_next,
                                     s.pitch_valid,
                                     4.0,
@@ -715,7 +691,7 @@ impl ShifterRuntime {
                             let d1 = s.pitch_grain_delay[ch][1].clamp(1.0, max_ring_delay);
                             out[ch] = weights[0]
                                 * read_ring_cubic(
-                                    &self.pitch_scratch,
+                                    self.pitch_ring.scratch(),
                                     s.pitch_next,
                                     s.pitch_valid,
                                     d0,
@@ -723,7 +699,7 @@ impl ShifterRuntime {
                                 )
                                 + weights[1]
                                     * read_ring_cubic(
-                                        &self.pitch_scratch,
+                                        self.pitch_ring.scratch(),
                                         s.pitch_next,
                                         s.pitch_valid,
                                         d1,
@@ -735,7 +711,7 @@ impl ShifterRuntime {
                                     s.pitch_grain_phase[ch][g] = next_p - next_p.floor();
                                     let other = 1 - g;
                                     let aligned = find_phase_aligned_offset(
-                                        &self.pitch_scratch,
+                                        self.pitch_ring.scratch(),
                                         PhaseAlignQuery {
                                             write_pos: s.pitch_next,
                                             valid: s.pitch_valid,
@@ -776,7 +752,7 @@ impl ShifterRuntime {
                             let rate_delta = 1.0 - ratio;
                             if rate_delta.abs() < 1e-6 {
                                 out[ch] = read_ring_cubic(
-                                    &self.pitch_scratch,
+                                    self.pitch_ring.scratch(),
                                     s.pitch_next,
                                     s.pitch_valid,
                                     4.0,
@@ -806,7 +782,7 @@ impl ShifterRuntime {
                             let d1 = s.pitch_grain_delay[ch][1].clamp(1.0, max_ring_delay);
                             out[ch] = weights[0]
                                 * read_ring_cubic(
-                                    &self.pitch_scratch,
+                                    self.pitch_ring.scratch(),
                                     s.pitch_next,
                                     s.pitch_valid,
                                     d0,
@@ -814,7 +790,7 @@ impl ShifterRuntime {
                                 )
                                 + weights[1]
                                     * read_ring_cubic(
-                                        &self.pitch_scratch,
+                                        self.pitch_ring.scratch(),
                                         s.pitch_next,
                                         s.pitch_valid,
                                         d1,
@@ -826,7 +802,7 @@ impl ShifterRuntime {
                                     s.pitch_grain_phase[ch][g] = next_p - next_p.floor();
                                     let other = 1 - g;
                                     let aligned = find_phase_aligned_offset(
-                                        &self.pitch_scratch,
+                                        self.pitch_ring.scratch(),
                                         PhaseAlignQuery {
                                             write_pos: s.pitch_next,
                                             valid: s.pitch_valid,
@@ -871,7 +847,7 @@ impl ShifterRuntime {
             };
 
             if delay_active {
-                self.delay_scratch[s.delay_next] = [toned[0] as f32, toned[1] as f32];
+                self.delay_ring.scratch_mut()[s.delay_next] = [toned[0] as f32, toned[1] as f32];
                 let next_delay = s.delay_next + 1;
                 s.delay_next = if next_delay == delay_len {
                     0
@@ -914,10 +890,10 @@ impl ShifterRuntime {
         }
 
         if pitch_written > 0 {
-            self.pitch_dirty_len = (self.pitch_dirty_len + pitch_written).min(pitch_len);
+            self.pitch_ring.mark_written(pitch_written);
         }
         if delay_written > 0 {
-            self.delay_dirty_len = (self.delay_dirty_len + delay_written).min(delay_len);
+            self.delay_ring.mark_written(delay_written);
         }
     }
 
@@ -1080,10 +1056,8 @@ impl ShifterRuntime {
         }
         self.primary = inherited;
         self.speculative = inherited;
-        self.pitch_dirty_start = inherited.pitch_next;
-        self.pitch_dirty_len = 0;
-        self.delay_dirty_start = inherited.delay_next;
-        self.delay_dirty_len = 0;
+        self.pitch_ring.reset_tracking(inherited.pitch_next);
+        self.delay_ring.reset_tracking(inherited.delay_next);
         self.open = false;
     }
 }
@@ -1105,10 +1079,8 @@ impl OwnedProcessorRuntime for ShifterRuntime {
         if self.open {
             self.rollback_block();
         }
-        self.pitch_dirty_start = self.speculative.pitch_next;
-        self.pitch_dirty_len = 0;
-        self.delay_dirty_start = self.speculative.delay_next;
-        self.delay_dirty_len = 0;
+        self.pitch_ring.begin_block(self.speculative.pitch_next);
+        self.delay_ring.begin_block(self.speculative.delay_next);
         self.open = true;
     }
     fn process_block(&mut self, frames: &mut [StereoFrame], _: &dyn hex_lattice::DeviceResources) {
@@ -1191,21 +1163,9 @@ impl OwnedProcessorRuntime for ShifterRuntime {
         if self.direct_commit || !self.open {
             return;
         }
-        Self::copy_interval(
-            &self.pitch_scratch,
-            &mut self.pitch_committed,
-            self.pitch_dirty_start,
-            self.pitch_dirty_len,
-        );
-        Self::copy_interval(
-            &self.delay_scratch,
-            &mut self.delay_committed,
-            self.delay_dirty_start,
-            self.delay_dirty_len,
-        );
+        self.pitch_ring.commit();
+        self.delay_ring.commit();
         self.primary = self.speculative;
-        self.pitch_dirty_len = 0;
-        self.delay_dirty_len = 0;
         self.open = false;
         self.pristine = false;
     }
@@ -1213,21 +1173,9 @@ impl OwnedProcessorRuntime for ShifterRuntime {
         if self.direct_commit || !self.open {
             return;
         }
-        Self::copy_interval(
-            &self.pitch_committed,
-            &mut self.pitch_scratch,
-            self.pitch_dirty_start,
-            self.pitch_dirty_len,
-        );
-        Self::copy_interval(
-            &self.delay_committed,
-            &mut self.delay_scratch,
-            self.delay_dirty_start,
-            self.delay_dirty_len,
-        );
+        self.pitch_ring.rollback();
+        self.delay_ring.rollback();
         self.speculative = self.primary;
-        self.pitch_dirty_len = 0;
-        self.delay_dirty_len = 0;
         self.open = false;
     }
     fn set_direct_commit(&mut self, enabled: bool) -> bool {
@@ -1241,21 +1189,9 @@ impl OwnedProcessorRuntime for ShifterRuntime {
         } else if self.direct_commit {
             self.direct_commit = false;
             if self.open {
-                Self::copy_interval(
-                    &self.pitch_scratch,
-                    &mut self.pitch_committed,
-                    self.pitch_dirty_start,
-                    self.pitch_dirty_len,
-                );
-                Self::copy_interval(
-                    &self.delay_scratch,
-                    &mut self.delay_committed,
-                    self.delay_dirty_start,
-                    self.delay_dirty_len,
-                );
+                self.pitch_ring.commit();
+                self.delay_ring.commit();
                 self.primary = self.speculative;
-                self.pitch_dirty_len = 0;
-                self.delay_dirty_len = 0;
                 self.open = false;
                 self.pristine = false;
             }
@@ -1270,15 +1206,13 @@ impl OwnedProcessorRuntime for ShifterRuntime {
             self.rate,
             admitted,
             self.tail_limit,
-            self.delay_committed.len(),
+            self.delay_ring.len(),
         ) {
             self.primary = s;
             self.speculative = s;
         }
-        self.pitch_dirty_start = 0;
-        self.pitch_dirty_len = 0;
-        self.delay_dirty_start = 0;
-        self.delay_dirty_len = 0;
+        self.pitch_ring.reset_tracking(0);
+        self.delay_ring.reset_tracking(0);
         self.open = self.direct_commit;
     }
     fn committed_is_quiescent(&self) -> bool {
@@ -1296,8 +1230,8 @@ impl OwnedProcessorRuntime for ShifterRuntime {
             !self.open
                 && !old.open
                 && self.rate == old.rate
-                && self.pitch_committed.len() == old.pitch_committed.len()
-                && self.delay_committed.len() == old.delay_committed.len()
+                && self.pitch_ring.len() == old.pitch_ring.len()
+                && self.delay_ring.len() == old.delay_ring.len()
         })
     }
     fn inherit_from(&mut self, old: &dyn OwnedProcessorRuntime) {
@@ -1305,31 +1239,17 @@ impl OwnedProcessorRuntime for ShifterRuntime {
             return;
         }
         if let Some(old) = old.as_any().downcast_ref::<Self>() {
-            let p_len = old.pitch_committed.len();
+            let p_len = old.pitch_ring.len();
             let p_start = (old.primary.pitch_next + p_len - old.primary.pitch_valid) % p_len;
-            Self::copy_interval(
-                &old.pitch_committed,
-                &mut self.pitch_committed,
+            self.pitch_ring.copy_committed_range_from(
+                &old.pitch_ring,
                 p_start,
                 old.primary.pitch_valid,
             );
-            Self::copy_interval(
-                &old.pitch_committed,
-                &mut self.pitch_scratch,
-                p_start,
-                old.primary.pitch_valid,
-            );
-            let d_len = old.delay_committed.len();
+            let d_len = old.delay_ring.len();
             let d_start = (old.primary.delay_next + d_len - old.primary.delay_valid) % d_len;
-            Self::copy_interval(
-                &old.delay_committed,
-                &mut self.delay_committed,
-                d_start,
-                old.primary.delay_valid,
-            );
-            Self::copy_interval(
-                &old.delay_committed,
-                &mut self.delay_scratch,
+            self.delay_ring.copy_committed_range_from(
+                &old.delay_ring,
                 d_start,
                 old.primary.delay_valid,
             );
@@ -1341,10 +1261,8 @@ impl OwnedProcessorRuntime for ShifterRuntime {
             return;
         }
         if let Some(old) = old.as_any_mut().and_then(|v| v.downcast_mut::<Self>()) {
-            std::mem::swap(&mut self.pitch_committed, &mut old.pitch_committed);
-            std::mem::swap(&mut self.pitch_scratch, &mut old.pitch_scratch);
-            std::mem::swap(&mut self.delay_committed, &mut old.delay_committed);
-            std::mem::swap(&mut self.delay_scratch, &mut old.delay_scratch);
+            self.pitch_ring.swap_buffers(&mut old.pitch_ring);
+            self.delay_ring.swap_buffers(&mut old.delay_ring);
             self.inherit_scalars(old.primary, old.settings);
             old.reset();
         }
@@ -1363,8 +1281,8 @@ impl OwnedProcessorRuntime for ShifterRuntime {
                 && !old.open
                 && self.rate == old.rate
                 && self.settings == old.settings
-                && self.pitch_committed.len() == old.pitch_committed.len()
-                && self.delay_committed.len() == old.delay_committed.len()
+                && self.pitch_ring.len() == old.pitch_ring.len()
+                && self.delay_ring.len() == old.delay_ring.len()
         })
     }
     fn fork_timing_without_signal_history_from(
@@ -1389,10 +1307,8 @@ impl OwnedProcessorRuntime for ShifterRuntime {
         scalar.silent_frames = self.tail_limit;
         self.primary = scalar;
         self.speculative = scalar;
-        self.pitch_dirty_start = scalar.pitch_next;
-        self.pitch_dirty_len = 0;
-        self.delay_dirty_start = scalar.delay_next;
-        self.delay_dirty_len = 0;
+        self.pitch_ring.reset_tracking(scalar.pitch_next);
+        self.delay_ring.reset_tracking(scalar.delay_next);
         self.pristine = false;
         true
     }

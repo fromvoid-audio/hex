@@ -150,7 +150,7 @@ pub(super) const fn descriptors() -> [ParameterDescriptor; OPERATORS * 3] {
         let field = index % 3;
         output[index] = ParameterDescriptor {
             id: ParameterId::from_static(FIRST_ID + index as u32),
-            label: labels[index],
+            label: hex_lattice_contract::ParameterLabel::from_static(labels[index]),
             kind: if field == 0 {
                 ParameterKind::Bool
             } else {

@@ -70,59 +70,14 @@ pub(super) fn param_value_to_f32(
     })
 }
 
-pub(super) fn static_param_label(index: usize, raw: &str) -> &'static str {
-    match raw {
-        "gain" => "gain",
-        "balance" => "balance",
-        "width" => "width",
-        "invert_left" => "invert_left",
-        "invert_right" => "invert_right",
-        "mute" => "mute",
-        "drive" => "drive",
-        "mix" => "mix",
-        "trim" => "trim",
-        "cutoff" => "cutoff",
-        "resonance" => "resonance",
-        "attack" => "attack",
-        "release" => "release",
-        "threshold" => "threshold",
-        "ratio" => "ratio",
-        "rate" => "rate",
-        "amount" => "amount",
-        "depth" => "depth",
-        "feedback" => "feedback",
-        "decay" => "decay",
-        _ => match index {
-            0 => "param_0",
-            1 => "param_1",
-            2 => "param_2",
-            3 => "param_3",
-            4 => "param_4",
-            5 => "param_5",
-            6 => "param_6",
-            7 => "param_7",
-            8 => "param_8",
-            9 => "param_9",
-            10 => "param_10",
-            11 => "param_11",
-            12 => "param_12",
-            13 => "param_13",
-            14 => "param_14",
-            15 => "param_15",
-            _ => "param",
-        },
-    }
-}
-
 pub(super) fn abi_param_to_descriptor(
-    index: usize,
     raw: &AbiParameterDescriptor,
 ) -> Result<(ParameterDescriptor, String), DeviceContractError> {
     let name = raw
         .validate()
         .map_err(|_| DeviceContractError::InvalidDescriptor)?;
     let id = ParameterId::new(raw.id)?;
-    let label = static_param_label(index, name);
+    let label = ParameterLabel::from_dynamic(name)?;
     let descriptor = ParameterDescriptor {
         id,
         label,
@@ -242,7 +197,7 @@ impl SharedPackageDefinition {
             let raw = module
                 .parameter_descriptor(i)
                 .map_err(|_| DeviceContractError::InvalidDescriptor)?;
-            let (desc, name) = abi_param_to_descriptor(i as usize, &raw)?;
+            let (desc, name) = abi_param_to_descriptor(&raw)?;
             parameters.push(desc);
             parameter_names.push(name);
         }

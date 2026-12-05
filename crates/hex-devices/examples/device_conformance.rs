@@ -56,7 +56,7 @@ fn record<D: NativeDeviceMetadata + ?Sized>(
             format!("{{\"access\":{},\"normalization\":{},\"stepping\":{},\"increment\":{increment},\"automation\":{},\"modulation\":{},\"smoothing\":{},\"change_impact\":{}}}",quoted(s.access.label()),quoted(s.normalization.label()),quoted(s.stepping.label()),quoted(s.automation.label()),quoted(s.modulation.label()),quoted(s.smoothing.label()),quoted(s.change_impact.label()))
         });
         parameters.push(format!("{{\"id\":{},\"label\":{},\"domain\":{kind},\"default\":{},\"current\":{},\"presentation\":{},\"enabled\":{},\"semantics\":{semantics}}}",
-            descriptor.id.value(), quoted(descriptor.label), value(descriptor.default),
+            descriptor.id.value(), quoted(descriptor.label.as_str()), value(descriptor.default),
             value(definition.read_parameter(&state, descriptor.id)?), quoted(&format!("{:?}",descriptor.presentation)),
             definition.parameter_enabled(&state, descriptor.id)?));
     }

@@ -17,7 +17,7 @@ pub(super) const fn descriptors() -> [ParameterDescriptor; COUNT] {
     let labels = ["op1 fine hz", "op2 fine hz", "op3 fine hz", "op4 fine hz"];
     let mut result = [ParameterDescriptor {
         id: parameter(1),
-        label: labels[0],
+        label: hex_lattice_contract::ParameterLabel::from_static(labels[0]),
         kind: ParameterKind::Float {
             min: -crate::fm4::FINE_LIMIT_HZ,
             max: crate::fm4::FINE_LIMIT_HZ,
@@ -29,7 +29,7 @@ pub(super) const fn descriptors() -> [ParameterDescriptor; COUNT] {
     let mut i = 0;
     while i < COUNT {
         result[i].id = parameter(i as u32 + 1);
-        result[i].label = labels[i];
+        result[i].label = hex_lattice_contract::ParameterLabel::from_static(labels[i]);
         i += 1;
     }
     result

@@ -15,7 +15,7 @@ fn borrowed_source_composition_has_no_allocations_or_frees() {
     let target = ModulationTarget {
         descriptor: ParameterDescriptor {
             id,
-            label: "gain",
+            label: hex_lattice_contract::ParameterLabel::from_static("gain"),
             kind: ParameterKind::Float {
                 min: 0.0,
                 max: 1.0,

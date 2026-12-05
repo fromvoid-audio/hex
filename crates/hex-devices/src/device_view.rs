@@ -203,7 +203,7 @@ fn sampler_state_error(error: hex_lattice_contract::DeviceContractError) -> Devi
 pub const DEVICE_OUTPUT_GAIN: hex_lattice_contract::ParameterDescriptor =
     hex_lattice_contract::ParameterDescriptor {
         id: hex_lattice_contract::ParameterId::from_static(u32::MAX),
-        label: "output gain",
+        label: hex_lattice_contract::ParameterLabel::from_static("output gain"),
         kind: hex_lattice_contract::ParameterKind::Float {
             min: hex_lattice_contract::HostGain::MIN_DB,
             max: hex_lattice_contract::HostGain::MAX_DB,
@@ -216,7 +216,7 @@ pub const DEVICE_OUTPUT_GAIN: hex_lattice_contract::ParameterDescriptor =
 pub const DEVICE_INPUT_GAIN: hex_lattice_contract::ParameterDescriptor =
     hex_lattice_contract::ParameterDescriptor {
         id: hex_lattice_contract::ParameterId::from_static(u32::MAX - 1),
-        label: "input gain",
+        label: hex_lattice_contract::ParameterLabel::from_static("input gain"),
         kind: hex_lattice_contract::ParameterKind::Float {
             min: hex_lattice_contract::HostGain::MIN_DB,
             max: hex_lattice_contract::HostGain::MAX_DB,

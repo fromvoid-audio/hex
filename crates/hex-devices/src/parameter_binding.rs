@@ -607,7 +607,7 @@ mod tests {
         Binding::float(
             ParameterDescriptor {
                 id: ParameterId::from_static(1),
-                label: "a",
+                label: hex_lattice_contract::ParameterLabel::from_static("a"),
                 kind: ParameterKind::Float {
                     min: 0.0,
                     max: 10.0,
@@ -623,7 +623,7 @@ mod tests {
         Binding::float(
             ParameterDescriptor {
                 id: ParameterId::from_static(2),
-                label: "b",
+                label: hex_lattice_contract::ParameterLabel::from_static("b"),
                 kind: ParameterKind::Float {
                     min: 0.0,
                     max: 10.0,

@@ -2,7 +2,7 @@ use super::super::*;
 const ID: ParameterId = ParameterId::from_static(1);
 const DESCRIPTOR: ParameterDescriptor = ParameterDescriptor {
     id: ID,
-    label: "value",
+    label: crate::ParameterLabel::from_static("value"),
     kind: ParameterKind::Float {
         min: 1.0,
         max: 100.0,
@@ -545,7 +545,7 @@ fn atomic_candidate_membership_domain_and_access_are_rechecked_before_patch() {
 fn static_descriptors_hook_validates_and_rejects_malformed_slices() {
     const INVALID_STATIC: &[ParameterDescriptor] = &[ParameterDescriptor {
         id: ID,
-        label: "Uppercase",
+        label: crate::ParameterLabel::from_static("Uppercase"),
         kind: ParameterKind::Bool,
         default: ParameterValue::Bool(false),
         presentation: ParameterPresentation::Linear,

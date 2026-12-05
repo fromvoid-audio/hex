@@ -34,7 +34,7 @@ pub(super) const fn float_parameter(
 ) -> ParameterDescriptor {
     ParameterDescriptor {
         id: ParameterId::from_static(id),
-        label,
+        label: hex_lattice_contract::ParameterLabel::from_static(label),
         kind: ParameterKind::Float { min, max, unit },
         default: ParameterValue::Float(default),
         presentation,
@@ -49,7 +49,7 @@ pub(super) const fn choice_parameter(
 ) -> ParameterDescriptor {
     ParameterDescriptor {
         id: ParameterId::from_static(id),
-        label,
+        label: hex_lattice_contract::ParameterLabel::from_static(label),
         kind: ParameterKind::Choice { labels },
         default: ParameterValue::Choice(default),
         presentation: ParameterPresentation::Linear,

@@ -29,8 +29,9 @@ pub const GATE_TYPE_ID: DeviceTypeId = DeviceTypeId::from_static("hex.gate");
 pub const GATE_STATE_VERSION: u32 = 2;
 const STATE_BYTES: usize = 52;
 const PARAM_COUNT: usize = 13;
-const MIN_SAMPLE_RATE: u32 = 8_000;
-const MAX_SAMPLE_RATE: u32 = 192_000;
+use hex_lattice_contract::{
+    MAX_DEVICE_SAMPLE_RATE as MAX_SAMPLE_RATE, MIN_DEVICE_SAMPLE_RATE as MIN_SAMPLE_RATE,
+};
 const MAX_LOOKAHEAD_FRAMES: usize = 1_920; // 10 ms at 192 kHz
 /// Shortest internal hold, whatever the hold control says (Pulse #4107).
 ///
@@ -65,7 +66,7 @@ pub mod parameter {
 const DESCRIPTORS: &[ParameterDescriptor] = &[
     ParameterDescriptor {
         id: parameter::THRESHOLD,
-        label: "threshold",
+        label: hex_lattice_contract::ParameterLabel::from_static("threshold"),
         kind: ParameterKind::Float {
             min: -72.0,
             max: 0.0,
@@ -76,7 +77,7 @@ const DESCRIPTORS: &[ParameterDescriptor] = &[
     },
     ParameterDescriptor {
         id: parameter::RETURN,
-        label: "return",
+        label: hex_lattice_contract::ParameterLabel::from_static("return"),
         kind: ParameterKind::Float {
             min: -84.0,
             max: 0.0,
@@ -87,7 +88,7 @@ const DESCRIPTORS: &[ParameterDescriptor] = &[
     },
     ParameterDescriptor {
         id: parameter::FLOOR,
-        label: "floor",
+        label: hex_lattice_contract::ParameterLabel::from_static("floor"),
         kind: ParameterKind::Float {
             min: -80.0,
             max: 0.0,
@@ -98,7 +99,7 @@ const DESCRIPTORS: &[ParameterDescriptor] = &[
     },
     ParameterDescriptor {
         id: parameter::ATTACK,
-        label: "attack",
+        label: hex_lattice_contract::ParameterLabel::from_static("attack"),
         kind: ParameterKind::Float {
             min: 0.1,
             max: 100.0,
@@ -109,7 +110,7 @@ const DESCRIPTORS: &[ParameterDescriptor] = &[
     },
     ParameterDescriptor {
         id: parameter::HOLD,
-        label: "hold",
+        label: hex_lattice_contract::ParameterLabel::from_static("hold"),
         kind: ParameterKind::Float {
             min: 0.0,
             max: 2_000.0,
@@ -120,7 +121,7 @@ const DESCRIPTORS: &[ParameterDescriptor] = &[
     },
     ParameterDescriptor {
         id: parameter::RELEASE,
-        label: "release",
+        label: hex_lattice_contract::ParameterLabel::from_static("release"),
         kind: ParameterKind::Float {
             min: 1.0,
             max: 2_000.0,
@@ -131,14 +132,14 @@ const DESCRIPTORS: &[ParameterDescriptor] = &[
     },
     ParameterDescriptor {
         id: parameter::FLIP,
-        label: "flip",
+        label: hex_lattice_contract::ParameterLabel::from_static("flip"),
         kind: ParameterKind::Bool,
         default: ParameterValue::Bool(false),
         presentation: ParameterPresentation::Linear,
     },
     ParameterDescriptor {
         id: parameter::LOOKAHEAD,
-        label: "lookahead",
+        label: hex_lattice_contract::ParameterLabel::from_static("lookahead"),
         kind: ParameterKind::Choice {
             labels: &["0 ms", "1.5 ms", "10 ms"],
         },
@@ -147,7 +148,7 @@ const DESCRIPTORS: &[ParameterDescriptor] = &[
     },
     ParameterDescriptor {
         id: parameter::SIDECHAIN_GAIN,
-        label: "sc gain",
+        label: hex_lattice_contract::ParameterLabel::from_static("sc gain"),
         kind: ParameterKind::Float {
             min: -24.0,
             max: 24.0,
@@ -158,7 +159,7 @@ const DESCRIPTORS: &[ParameterDescriptor] = &[
     },
     ParameterDescriptor {
         id: parameter::SIDECHAIN_MIX,
-        label: "sc mix",
+        label: hex_lattice_contract::ParameterLabel::from_static("sc mix"),
         kind: ParameterKind::Float {
             min: 0.0,
             max: 1.0,
@@ -169,7 +170,7 @@ const DESCRIPTORS: &[ParameterDescriptor] = &[
     },
     ParameterDescriptor {
         id: parameter::SIDECHAIN_EQ_MODE,
-        label: "sc eq",
+        label: hex_lattice_contract::ParameterLabel::from_static("sc eq"),
         kind: ParameterKind::Choice {
             labels: &["off", "hp", "bp", "lp", "notch", "bell"],
         },
@@ -178,7 +179,7 @@ const DESCRIPTORS: &[ParameterDescriptor] = &[
     },
     ParameterDescriptor {
         id: parameter::SIDECHAIN_EQ_FREQ,
-        label: "sc freq",
+        label: hex_lattice_contract::ParameterLabel::from_static("sc freq"),
         kind: ParameterKind::Float {
             min: 30.0,
             max: 15_000.0,
@@ -189,7 +190,7 @@ const DESCRIPTORS: &[ParameterDescriptor] = &[
     },
     ParameterDescriptor {
         id: parameter::SIDECHAIN_EQ_Q,
-        label: "sc q",
+        label: hex_lattice_contract::ParameterLabel::from_static("sc q"),
         kind: ParameterKind::Float {
             min: 0.1,
             max: 10.0,

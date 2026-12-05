@@ -35,7 +35,7 @@ impl Default for Settings {
 pub(super) const fn descriptors() -> [ParameterDescriptor; COUNT] {
     let mut out = [ParameterDescriptor {
         id: ParameterId::from_static(357),
-        label: "r",
+        label: hex_lattice_contract::ParameterLabel::from_static("r"),
         kind: ParameterKind::Bool,
         default: ParameterValue::Bool(true),
         presentation: ParameterPresentation::Linear,
@@ -44,7 +44,7 @@ pub(super) const fn descriptors() -> [ParameterDescriptor; COUNT] {
     while i < COUNT {
         let field = i % 8;
         out[i].id = ParameterId::from_static(357 + i as u32);
-        out[i].label = match field {
+        out[i].label = hex_lattice_contract::ParameterLabel::from_static(match field {
             0 => "r",
             1 => "osc<vel",
             2 => "q",
@@ -53,7 +53,7 @@ pub(super) const fn descriptors() -> [ParameterDescriptor; COUNT] {
             5 => "loop",
             6 => "loop time",
             _ => "beat",
-        };
+        });
         out[i].kind = match field {
             0 | 2 => ParameterKind::Bool,
             5 => ParameterKind::Choice { labels: &LOOPS },

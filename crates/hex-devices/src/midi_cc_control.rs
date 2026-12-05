@@ -63,7 +63,7 @@ const ENABLE_LABELS: [&str; 2] = ["off", "on"];
 const DESCRIPTORS: [ParameterDescriptor; 13] = [
     ParameterDescriptor {
         id: parameter::CHANNEL,
-        label: "channel",
+        label: hex_lattice_contract::ParameterLabel::from_static("channel"),
         kind: ParameterKind::Float {
             min: 1.0,
             max: 16.0,
@@ -74,7 +74,7 @@ const DESCRIPTORS: [ParameterDescriptor; 13] = [
     },
     ParameterDescriptor {
         id: parameter::CONFLICT,
-        label: "conflict",
+        label: hex_lattice_contract::ParameterLabel::from_static("conflict"),
         kind: ParameterKind::Choice {
             labels: &CONFLICT_LABELS,
         },
@@ -83,7 +83,7 @@ const DESCRIPTORS: [ParameterDescriptor; 13] = [
     },
     ParameterDescriptor {
         id: parameter::SLEW,
-        label: "slew",
+        label: hex_lattice_contract::ParameterLabel::from_static("slew"),
         kind: ParameterKind::Float {
             min: 0.0,
             max: MAX_MIDI_VALUE as f32,
@@ -94,7 +94,7 @@ const DESCRIPTORS: [ParameterDescriptor; 13] = [
     },
     ParameterDescriptor {
         id: parameter::A_ENABLE,
-        label: "cc a",
+        label: hex_lattice_contract::ParameterLabel::from_static("cc a"),
         kind: ParameterKind::Choice {
             labels: &ENABLE_LABELS,
         },
@@ -103,7 +103,7 @@ const DESCRIPTORS: [ParameterDescriptor; 13] = [
     },
     ParameterDescriptor {
         id: parameter::A_CC,
-        label: "cc a num",
+        label: hex_lattice_contract::ParameterLabel::from_static("cc a num"),
         kind: ParameterKind::Float {
             min: 0.0,
             max: MAX_MIDI_VALUE as f32,
@@ -114,7 +114,7 @@ const DESCRIPTORS: [ParameterDescriptor; 13] = [
     },
     ParameterDescriptor {
         id: parameter::A_VALUE,
-        label: "cc a val",
+        label: hex_lattice_contract::ParameterLabel::from_static("cc a val"),
         kind: ParameterKind::Float {
             min: 0.0,
             max: MAX_MIDI_VALUE as f32,
@@ -125,7 +125,7 @@ const DESCRIPTORS: [ParameterDescriptor; 13] = [
     },
     ParameterDescriptor {
         id: parameter::A_MIN,
-        label: "cc a min",
+        label: hex_lattice_contract::ParameterLabel::from_static("cc a min"),
         kind: ParameterKind::Float {
             min: 0.0,
             max: MAX_MIDI_VALUE as f32,
@@ -136,7 +136,7 @@ const DESCRIPTORS: [ParameterDescriptor; 13] = [
     },
     ParameterDescriptor {
         id: parameter::A_MAX,
-        label: "cc a max",
+        label: hex_lattice_contract::ParameterLabel::from_static("cc a max"),
         kind: ParameterKind::Float {
             min: 0.0,
             max: MAX_MIDI_VALUE as f32,
@@ -147,7 +147,7 @@ const DESCRIPTORS: [ParameterDescriptor; 13] = [
     },
     ParameterDescriptor {
         id: parameter::B_ENABLE,
-        label: "cc b",
+        label: hex_lattice_contract::ParameterLabel::from_static("cc b"),
         kind: ParameterKind::Choice {
             labels: &ENABLE_LABELS,
         },
@@ -156,7 +156,7 @@ const DESCRIPTORS: [ParameterDescriptor; 13] = [
     },
     ParameterDescriptor {
         id: parameter::B_CC,
-        label: "cc b num",
+        label: hex_lattice_contract::ParameterLabel::from_static("cc b num"),
         kind: ParameterKind::Float {
             min: 0.0,
             max: MAX_MIDI_VALUE as f32,
@@ -167,7 +167,7 @@ const DESCRIPTORS: [ParameterDescriptor; 13] = [
     },
     ParameterDescriptor {
         id: parameter::B_VALUE,
-        label: "cc b val",
+        label: hex_lattice_contract::ParameterLabel::from_static("cc b val"),
         kind: ParameterKind::Float {
             min: 0.0,
             max: MAX_MIDI_VALUE as f32,
@@ -178,7 +178,7 @@ const DESCRIPTORS: [ParameterDescriptor; 13] = [
     },
     ParameterDescriptor {
         id: parameter::B_MIN,
-        label: "cc b min",
+        label: hex_lattice_contract::ParameterLabel::from_static("cc b min"),
         kind: ParameterKind::Float {
             min: 0.0,
             max: MAX_MIDI_VALUE as f32,
@@ -189,7 +189,7 @@ const DESCRIPTORS: [ParameterDescriptor; 13] = [
     },
     ParameterDescriptor {
         id: parameter::B_MAX,
-        label: "cc b max",
+        label: hex_lattice_contract::ParameterLabel::from_static("cc b max"),
         kind: ParameterKind::Float {
             min: 0.0,
             max: MAX_MIDI_VALUE as f32,

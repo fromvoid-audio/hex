@@ -58,7 +58,7 @@ const OVERFLOW_LABELS: [&str; 3] = ["clamp", "drop", "fold"];
 const DESCRIPTORS: [ParameterDescriptor; 6] = [
     ParameterDescriptor {
         id: parameter::CHANCE,
-        label: "chance",
+        label: hex_lattice_contract::ParameterLabel::from_static("chance"),
         kind: ParameterKind::Float {
             min: 0.0,
             max: 100.0,
@@ -69,7 +69,7 @@ const DESCRIPTORS: [ParameterDescriptor; 6] = [
     },
     ParameterDescriptor {
         id: parameter::CHOICES,
-        label: "choices",
+        label: hex_lattice_contract::ParameterLabel::from_static("choices"),
         kind: ParameterKind::Float {
             min: MIN_CHOICES as f32,
             max: MAX_CHOICES as f32,
@@ -80,7 +80,7 @@ const DESCRIPTORS: [ParameterDescriptor; 6] = [
     },
     ParameterDescriptor {
         id: parameter::SCALE,
-        label: "scale",
+        label: hex_lattice_contract::ParameterLabel::from_static("scale"),
         kind: ParameterKind::Float {
             min: MIN_SCALE as f32,
             max: MAX_SCALE as f32,
@@ -91,7 +91,7 @@ const DESCRIPTORS: [ParameterDescriptor; 6] = [
     },
     ParameterDescriptor {
         id: parameter::SIGN,
-        label: "sign",
+        label: hex_lattice_contract::ParameterLabel::from_static("sign"),
         kind: ParameterKind::Choice {
             labels: &SIGN_LABELS,
         },
@@ -100,7 +100,7 @@ const DESCRIPTORS: [ParameterDescriptor; 6] = [
     },
     ParameterDescriptor {
         id: parameter::SEED,
-        label: "seed",
+        label: hex_lattice_contract::ParameterLabel::from_static("seed"),
         kind: ParameterKind::Float {
             min: 0.0,
             max: u16::MAX as f32,
@@ -111,7 +111,7 @@ const DESCRIPTORS: [ParameterDescriptor; 6] = [
     },
     ParameterDescriptor {
         id: parameter::OVERFLOW,
-        label: "overflow",
+        label: hex_lattice_contract::ParameterLabel::from_static("overflow"),
         kind: ParameterKind::Choice {
             labels: &OVERFLOW_LABELS,
         },

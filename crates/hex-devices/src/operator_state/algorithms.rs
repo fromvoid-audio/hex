@@ -77,7 +77,7 @@ const LABELS: [&str; 12] = [
 ];
 pub(super) const DESCRIPTOR: ParameterDescriptor = ParameterDescriptor {
     id: super::parameter::ALGORITHM,
-    label: "algorithm",
+    label: hex_lattice_contract::ParameterLabel::from_static("algorithm"),
     kind: ParameterKind::Choice { labels: &LABELS },
     default: ParameterValue::Choice(1),
     presentation: ParameterPresentation::Linear,

@@ -580,7 +580,7 @@ mod tests {
             .map(|parameter| {
                 (
                     parameter.descriptor.id.value(),
-                    parameter.descriptor.label,
+                    parameter.descriptor.label.as_str(),
                     parameter.value,
                 )
             })

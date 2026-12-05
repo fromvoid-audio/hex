@@ -40,8 +40,9 @@ pub const CHORUS_TYPE_ID: DeviceTypeId = DeviceTypeId::from_static("hex.chorus")
 pub const CHORUS_STATE_VERSION: u32 = 1;
 const STATE_BYTES: usize = 32;
 const PARAM_COUNT: usize = 8;
-const MIN_SAMPLE_RATE: u32 = 8_000;
-const MAX_SAMPLE_RATE: u32 = 192_000;
+use hex_lattice_contract::{
+    MAX_DEVICE_SAMPLE_RATE as MAX_SAMPLE_RATE, MIN_DEVICE_SAMPLE_RATE as MIN_SAMPLE_RATE,
+};
 const RAMP_MS: f64 = 5.0;
 const MAX_MOD_EXCURSION_MS: f64 = 12.0;
 const RING_DURATION_SECONDS: f64 = 0.045;
@@ -78,7 +79,7 @@ const BINDINGS: [crate::parameter_binding::Binding<ChorusSettings>; PARAM_COUNT]
     crate::parameter_binding::Binding::float(
         ParameterDescriptor {
             id: parameter::RATE,
-            label: "rate",
+            label: hex_lattice_contract::ParameterLabel::from_static("rate"),
             kind: ParameterKind::Float {
                 min: 0.05,
                 max: 10.0,
@@ -94,7 +95,7 @@ const BINDINGS: [crate::parameter_binding::Binding<ChorusSettings>; PARAM_COUNT]
     crate::parameter_binding::Binding::float(
         ParameterDescriptor {
             id: parameter::AMOUNT,
-            label: "amount",
+            label: hex_lattice_contract::ParameterLabel::from_static("amount"),
             kind: ParameterKind::Float {
                 min: 0.0,
                 max: 1.0,
@@ -110,7 +111,7 @@ const BINDINGS: [crate::parameter_binding::Binding<ChorusSettings>; PARAM_COUNT]
     crate::parameter_binding::Binding::float(
         ParameterDescriptor {
             id: parameter::DELAY_MS,
-            label: "delay",
+            label: hex_lattice_contract::ParameterLabel::from_static("delay"),
             kind: ParameterKind::Float {
                 min: 1.0,
                 max: 25.0,
@@ -126,7 +127,7 @@ const BINDINGS: [crate::parameter_binding::Binding<ChorusSettings>; PARAM_COUNT]
     crate::parameter_binding::Binding::float(
         ParameterDescriptor {
             id: parameter::FEEDBACK,
-            label: "feedback",
+            label: hex_lattice_contract::ParameterLabel::from_static("feedback"),
             kind: ParameterKind::Float {
                 min: -0.75,
                 max: 0.75,
@@ -142,7 +143,7 @@ const BINDINGS: [crate::parameter_binding::Binding<ChorusSettings>; PARAM_COUNT]
     crate::parameter_binding::Binding::float(
         ParameterDescriptor {
             id: parameter::STEREO_WIDTH,
-            label: "width",
+            label: hex_lattice_contract::ParameterLabel::from_static("width"),
             kind: ParameterKind::Float {
                 min: 0.0,
                 max: 1.0,
@@ -158,7 +159,7 @@ const BINDINGS: [crate::parameter_binding::Binding<ChorusSettings>; PARAM_COUNT]
     crate::parameter_binding::Binding::float(
         ParameterDescriptor {
             id: parameter::HPF_HZ,
-            label: "hpf",
+            label: hex_lattice_contract::ParameterLabel::from_static("hpf"),
             kind: ParameterKind::Float {
                 min: 20.0,
                 max: 2_000.0,
@@ -174,7 +175,7 @@ const BINDINGS: [crate::parameter_binding::Binding<ChorusSettings>; PARAM_COUNT]
     crate::parameter_binding::Binding::float(
         ParameterDescriptor {
             id: parameter::WARMTH,
-            label: "warmth",
+            label: hex_lattice_contract::ParameterLabel::from_static("warmth"),
             kind: ParameterKind::Float {
                 min: 0.0,
                 max: 1.0,
@@ -190,7 +191,7 @@ const BINDINGS: [crate::parameter_binding::Binding<ChorusSettings>; PARAM_COUNT]
     crate::parameter_binding::Binding::float(
         ParameterDescriptor {
             id: parameter::DRY_WET,
-            label: "dry/wet",
+            label: hex_lattice_contract::ParameterLabel::from_static("dry/wet"),
             kind: ParameterKind::Float {
                 min: 0.0,
                 max: 1.0,
@@ -503,24 +504,14 @@ impl PreparedOwnedProcessorRuntime for PreparedChorus {
     }
     fn create_runtime(&self) -> Result<Box<dyn OwnedProcessorRuntime>, DeviceContractError> {
         let length = self.ring_len();
-        let alloc_ring = || -> Result<Vec<StereoFrame>, DeviceContractError> {
-            let mut ring = Vec::new();
-            ring.try_reserve_exact(length)
-                .map_err(|_| DeviceContractError::RuntimeAllocation)?;
-            ring.resize(length, [0.0; 2]);
-            Ok(ring)
-        };
         let scalar = ChorusScalar::new(self.settings, self.rate, self.admitted, self.tail_limit());
         let runtime = ChorusRuntime {
             settings: self.settings,
             rate: self.rate,
             tail_limit: self.tail_limit(),
-            committed: alloc_ring()?,
-            scratch: alloc_ring()?,
+            ring: crate::transactional_ring::TransactionalRing::try_new(length, [0.0; 2])?,
             primary: scalar,
             speculative: scalar,
-            dirty_start: 0,
-            dirty_len: 0,
             open: false,
             pristine: true,
             direct_commit: false,
@@ -704,12 +695,9 @@ pub struct ChorusRuntime {
     settings: ChorusSettings,
     rate: u32,
     tail_limit: u32,
-    committed: Vec<StereoFrame>,
-    scratch: Vec<StereoFrame>,
+    ring: crate::transactional_ring::TransactionalRing<StereoFrame>,
     primary: ChorusScalar,
     speculative: ChorusScalar,
-    dirty_start: usize,
-    dirty_len: usize,
     open: bool,
     pristine: bool,
     direct_commit: bool,
@@ -798,27 +786,7 @@ struct FrameParams {
 
 impl ChorusRuntime {
     pub fn control_storage(&self) -> Option<(usize, [usize; 2])> {
-        let bytes = |ring: &Vec<StereoFrame>| {
-            ring.capacity()
-                .checked_mul(std::mem::size_of::<StereoFrame>())
-        };
-        Some((
-            std::mem::size_of::<Self>(),
-            [bytes(&self.committed)?, bytes(&self.scratch)?],
-        ))
-    }
-
-    fn copy_interval(src: &[StereoFrame], dst: &mut [StereoFrame], start: usize, len: usize) {
-        let n = len.min(src.len());
-        if n == 0 {
-            return;
-        }
-        let first = n.min(src.len() - start);
-        dst[start..start + first].copy_from_slice(&src[start..start + first]);
-        if first < n {
-            let rest = n - first;
-            dst[..rest].copy_from_slice(&src[..rest]);
-        }
+        Some((std::mem::size_of::<Self>(), self.ring.storage_bytes()?))
     }
 
     fn ramp_frames(&self) -> u32 {
@@ -862,7 +830,7 @@ impl ChorusRuntime {
             return;
         }
 
-        let len = self.scratch.len();
+        let len = self.ring.len();
         let (sin_l, cos_l) = (TAU * phase).sin_cos();
         let (sin_r, cos_r) = if params.width_sin == 0.0 && params.width_cos == 1.0 {
             (sin_l, cos_l)
@@ -887,8 +855,8 @@ impl ChorusRuntime {
             let d2_ms = (params.delay_ms + params.mod_depth_ms * cos_v).max(0.5);
             let d1 = (d1_ms * samples_per_ms).clamp(1.0, max_delay_frames);
             let d2 = (d2_ms * samples_per_ms).clamp(1.0, max_delay_frames);
-            let v1 = read_ring_cubic(&self.scratch, write_pos, valid, d1, ch);
-            let v2 = read_ring_cubic(&self.scratch, write_pos, valid, d2, ch);
+            let v1 = read_ring_cubic(self.ring.scratch(), write_pos, valid, d1, ch);
+            let v2 = read_ring_cubic(self.ring.scratch(), write_pos, valid, d2, ch);
             let raw = 0.5 * (v1 + v2);
 
             // 1-pole high-pass on wet path (state stores low-pass component).
@@ -911,13 +879,13 @@ impl ChorusRuntime {
             to_write[ch] = fb_in as f32;
         }
 
-        self.scratch[write_pos] = to_write;
+        self.ring.scratch_mut()[write_pos] = to_write;
         let next = write_pos + 1;
         s.next = if next == len { 0 } else { next };
         if s.valid < len {
             s.valid += 1;
         }
-        self.dirty_len = (self.dirty_len + 1).min(len);
+        self.ring.mark_written_one();
 
         if silent && s.silent_frames >= self.tail_limit {
             s.valid = 0;
@@ -971,7 +939,7 @@ impl ChorusRuntime {
     fn process_frame(&mut self, frame: &mut StereoFrame, bypassed: bool) {
         let sr = f64::from(self.rate);
         let samples_per_ms = sr * 1e-3;
-        let max_delay_frames = (self.scratch.len().saturating_sub(4)) as f64;
+        let max_delay_frames = (self.ring.len().saturating_sub(4)) as f64;
         let params = self.next_frame_params(sr);
         self.process_frame_with_params(frame, bypassed, params, samples_per_ms, max_delay_frames);
     }
@@ -982,7 +950,7 @@ impl ChorusRuntime {
         }
         let sr = f64::from(self.rate);
         let samples_per_ms = sr * 1e-3;
-        let max_delay_frames = (self.scratch.len().saturating_sub(4)) as f64;
+        let max_delay_frames = (self.ring.len().saturating_sub(4)) as f64;
         if self.speculative.all_ramps_settled() {
             let params = self.next_frame_params(sr);
             for frame in frames {
@@ -1046,7 +1014,7 @@ impl ChorusRuntime {
             values.fill_values(varying_id, &mut lane_values[..frames.len()])?;
             let sr = f64::from(self.rate);
             let samples_per_ms = sr * 1e-3;
-            let max_delay_frames = (self.scratch.len().saturating_sub(4)) as f64;
+            let max_delay_frames = (self.ring.len().saturating_sub(4)) as f64;
             if let Some(next) = self.speculative.controls.sample_single_varying(
                 &BINDINGS,
                 &mut resolved,
@@ -1128,8 +1096,7 @@ impl ChorusRuntime {
         }
         self.primary = inherited;
         self.speculative = inherited;
-        self.dirty_start = inherited.next;
-        self.dirty_len = 0;
+        self.ring.reset_tracking(inherited.next);
         self.open = false;
     }
 }
@@ -1151,8 +1118,7 @@ impl OwnedProcessorRuntime for ChorusRuntime {
         if self.open {
             self.rollback_block();
         }
-        self.dirty_start = self.speculative.next;
-        self.dirty_len = 0;
+        self.ring.begin_block(self.speculative.next);
         self.open = true;
     }
     fn process_block(&mut self, frames: &mut [StereoFrame], _: &dyn hex_lattice::DeviceResources) {
@@ -1184,14 +1150,8 @@ impl OwnedProcessorRuntime for ChorusRuntime {
         if self.direct_commit || !self.open {
             return;
         }
-        Self::copy_interval(
-            &self.scratch,
-            &mut self.committed,
-            self.dirty_start,
-            self.dirty_len,
-        );
+        self.ring.commit();
         self.primary = self.speculative;
-        self.dirty_len = 0;
         self.open = false;
         self.pristine = false;
     }
@@ -1199,14 +1159,8 @@ impl OwnedProcessorRuntime for ChorusRuntime {
         if self.direct_commit || !self.open {
             return;
         }
-        Self::copy_interval(
-            &self.committed,
-            &mut self.scratch,
-            self.dirty_start,
-            self.dirty_len,
-        );
+        self.ring.rollback();
         self.speculative = self.primary;
-        self.dirty_len = 0;
         self.open = false;
     }
     fn set_direct_commit(&mut self, enabled: bool) -> bool {
@@ -1220,14 +1174,8 @@ impl OwnedProcessorRuntime for ChorusRuntime {
         } else if self.direct_commit {
             self.direct_commit = false;
             if self.open {
-                Self::copy_interval(
-                    &self.scratch,
-                    &mut self.committed,
-                    self.dirty_start,
-                    self.dirty_len,
-                );
+                self.ring.commit();
                 self.primary = self.speculative;
-                self.dirty_len = 0;
                 self.open = false;
                 self.pristine = false;
             }
@@ -1241,8 +1189,7 @@ impl OwnedProcessorRuntime for ChorusRuntime {
         s.stale_slots = true;
         self.primary = s;
         self.speculative = s;
-        self.dirty_start = 0;
-        self.dirty_len = 0;
+        self.ring.reset_tracking(0);
         self.open = self.direct_commit;
     }
     fn committed_is_quiescent(&self) -> bool {
@@ -1265,15 +1212,10 @@ impl OwnedProcessorRuntime for ChorusRuntime {
             return;
         }
         if let Some(old) = old.as_any().downcast_ref::<Self>() {
-            let len = old.committed.len();
+            let len = old.ring.len();
             let start = (old.primary.next + len - old.primary.valid) % len;
-            Self::copy_interval(
-                &old.committed,
-                &mut self.committed,
-                start,
-                old.primary.valid,
-            );
-            Self::copy_interval(&old.committed, &mut self.scratch, start, old.primary.valid);
+            self.ring
+                .copy_committed_range_from(&old.ring, start, old.primary.valid);
             self.inherit_scalars(old.primary, old.settings);
             self.primary.stale_slots = true;
             self.speculative.stale_slots = true;
@@ -1284,8 +1226,7 @@ impl OwnedProcessorRuntime for ChorusRuntime {
             return;
         }
         if let Some(old) = old.as_any_mut().and_then(|v| v.downcast_mut::<Self>()) {
-            std::mem::swap(&mut self.committed, &mut old.committed);
-            std::mem::swap(&mut self.scratch, &mut old.scratch);
+            self.ring.swap_buffers(&mut old.ring);
             self.inherit_scalars(old.primary, old.settings);
             old.reset();
         }
@@ -1302,7 +1243,7 @@ impl OwnedProcessorRuntime for ChorusRuntime {
                 && !old.open
                 && self.rate == old.rate
                 && self.settings == old.settings
-                && self.committed.len() == old.committed.len()
+                && self.ring.len() == old.ring.len()
         })
     }
     fn fork_timing_without_signal_history_from(
@@ -1325,8 +1266,7 @@ impl OwnedProcessorRuntime for ChorusRuntime {
         scalar.silent_frames = self.tail_limit;
         self.primary = scalar;
         self.speculative = scalar;
-        self.dirty_start = scalar.next;
-        self.dirty_len = 0;
+        self.ring.reset_tracking(scalar.next);
         self.pristine = false;
         true
     }

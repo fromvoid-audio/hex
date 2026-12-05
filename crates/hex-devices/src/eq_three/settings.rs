@@ -73,7 +73,7 @@ const fn float_desc(
 ) -> ParameterDescriptor {
     ParameterDescriptor {
         id,
-        label,
+        label: hex_lattice_contract::ParameterLabel::from_static(label),
         kind: ParameterKind::Float { min, max, unit },
         default: ParameterValue::Float(default),
         presentation,
@@ -83,7 +83,7 @@ const fn float_desc(
 const fn bool_desc(id: ParameterId, label: &'static str, default: bool) -> ParameterDescriptor {
     ParameterDescriptor {
         id,
-        label,
+        label: hex_lattice_contract::ParameterLabel::from_static(label),
         kind: ParameterKind::Bool,
         default: ParameterValue::Bool(default),
         presentation: ParameterPresentation::Linear,
@@ -182,7 +182,7 @@ pub(super) const BINDINGS: [crate::parameter_binding::Binding<Settings>; STATE_W
     crate::parameter_binding::Binding::choice(
         ParameterDescriptor {
             id: parameter::SLOPE,
-            label: "slope",
+            label: hex_lattice_contract::ParameterLabel::from_static("slope"),
             kind: ParameterKind::Choice { labels: SLOPES },
             default: ParameterValue::Choice(0),
             presentation: ParameterPresentation::Linear,

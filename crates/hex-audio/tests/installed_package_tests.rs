@@ -1,6 +1,6 @@
 mod common;
 
-use hex_devices::installed_package::{InstalledPackageEffect, InstalledPackageInstrument};
+use hex_device_packages::{InstalledPackageEffect, InstalledPackageInstrument};
 use hex_lattice::{
     DevicePreparationContext, EMPTY_DEVICE_RESOURCES, NativeDeviceDefinition, NativeDeviceRegistry,
     NativeInstrumentDefinition, NativeInstrumentEvent, NativeInstrumentRegistry,
@@ -793,7 +793,7 @@ fn four_stateful_stock_effects_pass_static_oracle_odd_blocks_schema_history_and_
                             PackageUiItem::Control(PackageUiControl {
                                 parameter_id: d.id,
                                 widget: PackageUiWidgetKind::Dial,
-                                label: Some(d.label.to_owned()),
+                                label: Some(d.label.as_str().to_owned()),
                                 tooltip: None,
                                 display_format: PackageNumericFormat::Default,
                                 show_when: None,
@@ -2531,7 +2531,7 @@ fn sampler_native_package_empty_loaded_ab_replacement_save_reopen_and_zero_alloc
 
 #[test]
 fn factory_library_offline_bootstrap_precedence_upgrade_restore_and_generic_load() {
-    use hex_devices::installed_package::{InstalledPackageLoadEntry, InstalledPackageRuntimeBank};
+    use hex_device_packages::{InstalledPackageLoadEntry, InstalledPackageRuntimeBank};
     use hex_storage::device_packages::PackageOrigin;
     use hex_storage::factory_library::{
         FACTORY_LIBRARY_DEVICE_COUNT, FACTORY_LIBRARY_SPECS, FactoryBootstrapMode,

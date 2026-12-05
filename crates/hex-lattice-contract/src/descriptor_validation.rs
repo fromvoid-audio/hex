@@ -116,7 +116,7 @@ mod tests {
         (0..count)
             .map(|index| ParameterDescriptor {
                 id: ParameterId::from_static(index as u32 + 1),
-                label: "switch",
+                label: crate::ParameterLabel::from_static("switch"),
                 kind: ParameterKind::Bool,
                 default: ParameterValue::Bool(false),
                 presentation: ParameterPresentation::Linear,

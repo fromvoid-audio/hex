@@ -162,8 +162,8 @@ impl ReverbRuntime {
 
         let [in0, in1] = &mut self.inputs;
         let (mut in_cur0, mut in_cur1) = (in0.cursor, in1.cursor);
-        let in_buf0 = &mut in0.scratch[..];
-        let in_buf1 = &mut in1.scratch[..];
+        let in_buf0 = in0.scratch_mut();
+        let in_buf1 = in1.scratch_mut();
         let in_max0 = (in_buf0.len() - 2) as f32;
         let in_max1 = (in_buf1.len() - 2) as f32;
 
@@ -172,24 +172,24 @@ impl ReverbRuntime {
             l0.cursor, l1.cursor, l2.cursor, l3.cursor, l4.cursor, l5.cursor, l6.cursor, l7.cursor,
         ];
         let mut line_bufs: [&mut [f32]; 8] = [
-            &mut l0.scratch[..],
-            &mut l1.scratch[..],
-            &mut l2.scratch[..],
-            &mut l3.scratch[..],
-            &mut l4.scratch[..],
-            &mut l5.scratch[..],
-            &mut l6.scratch[..],
-            &mut l7.scratch[..],
+            l0.scratch_mut(),
+            l1.scratch_mut(),
+            l2.scratch_mut(),
+            l3.scratch_mut(),
+            l4.scratch_mut(),
+            l5.scratch_mut(),
+            l6.scratch_mut(),
+            l7.scratch_mut(),
         ];
         let line_max: [f32; 8] = std::array::from_fn(|i| (line_bufs[i].len() - 2) as f32);
 
         let [[ap00, ap01], [ap10, ap11]] = &mut self.allpasses;
         let (mut ap_cur00, mut ap_cur01, mut ap_cur10, mut ap_cur11) =
             (ap00.cursor, ap01.cursor, ap10.cursor, ap11.cursor);
-        let ap_buf00 = &mut ap00.scratch[..];
-        let ap_buf01 = &mut ap01.scratch[..];
-        let ap_buf10 = &mut ap10.scratch[..];
-        let ap_buf11 = &mut ap11.scratch[..];
+        let ap_buf00 = ap00.scratch_mut();
+        let ap_buf01 = ap01.scratch_mut();
+        let ap_buf10 = ap10.scratch_mut();
+        let ap_buf11 = ap11.scratch_mut();
 
         let has_spin = spin_scale != 0.0;
         let has_chorus = chorus_depth != 0.0;

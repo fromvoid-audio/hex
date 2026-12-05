@@ -61,8 +61,9 @@ pub const COMPRESSOR_TYPE_ID: DeviceTypeId = DeviceTypeId::from_static("hex.comp
 pub const COMPRESSOR_STATE_VERSION: u32 = 4;
 const STATE_BYTES: usize = 72;
 const PARAM_COUNT: usize = 18;
-const MIN_SAMPLE_RATE: u32 = 8_000;
-const MAX_SAMPLE_RATE: u32 = 192_000;
+use hex_lattice_contract::{
+    MAX_DEVICE_SAMPLE_RATE as MAX_SAMPLE_RATE, MIN_DEVICE_SAMPLE_RATE as MIN_SAMPLE_RATE,
+};
 const MAX_LOOKAHEAD_FRAMES: usize = 1_920; // 10 ms at 192 kHz
 const GAIN_SMOOTH_MS: f64 = 5.0;
 const RMS_INTEGRATION_SECONDS: f64 = 0.010;
