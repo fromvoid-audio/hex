@@ -10,7 +10,7 @@ use flate2::{Compression, write::GzEncoder};
 use std::{
     collections::{HashMap, VecDeque},
     io::{self, Write},
-    path::Path,
+    path::{Path, PathBuf},
 };
 
 pub const DEFAULT_CAUSAL_WINDOW_SECS: u64 = 60;
@@ -94,7 +94,9 @@ pub fn build_report_bundle(
     let mut dedup_index: HashMap<String, usize> = HashMap::new();
     let mut omitted_dedup_lines = 0usize;
 
-    let mut segment_texts = Vec::new();
+    let mut encoder = GzEncoder::new(BoundedVec::new(config.max_gzip_bytes), Compression::fast());
+    let mut non_empty_segments: Vec<(usize, PathBuf, usize)> = Vec::new();
+    let mut encoder_io_error: Option<io::Error> = None;
 
     let mut previous_sequence: Option<u64> = None;
     let mut previous_segment: Option<u64> = None;
@@ -107,12 +109,12 @@ pub fn build_report_bundle(
         };
         let mut first_line = true;
         let mut malformed = false;
-        let mut segment = String::new();
+        let mut segment_lines = 0usize;
 
         let stats = stream_segment_lines(file, &path, &mut raw_line, |line| {
             total_lines = total_lines.saturating_add(1);
-            segment.push_str(line);
-            segment.push('\n');
+            segment_lines = segment_lines.saturating_add(1);
+            write_gzip_line(&mut encoder, line, &mut encoder_io_error);
 
             if first_line {
                 first_line = false;
@@ -217,9 +219,13 @@ pub fn build_report_bundle(
         if malformed {
             warnings.push(format!("{}: malformed events retained", path.display()));
         }
-        if !segment.is_empty() {
-            segment_texts.push(segment);
+        if segment_lines > 0 {
+            non_empty_segments.push((index, path, segment_lines));
         }
+    }
+
+    if let Some(err) = encoder_io_error {
+        return Err(err);
     }
 
     if sequence_discontinuity {
@@ -231,8 +237,12 @@ pub fn build_report_bundle(
         warnings.push("one or more event messages were truncated by the logger".into());
     }
 
-    let (log_gz_bytes, clipped_segments) =
-        compress_bounded_segments(&segment_texts, config.max_gzip_bytes)?;
+    let (log_gz_bytes, clipped_segments) = finish_or_recompress_bounded(
+        encoder,
+        &non_empty_segments,
+        &mut raw_line,
+        config.max_gzip_bytes,
+    )?;
     if clipped_segments {
         warnings.push(format!(
             "older rolling log segments clipped to fit {} byte gzip budget",
@@ -240,16 +250,16 @@ pub fn build_report_bundle(
         ));
     }
 
-    let (digest_text, omitted_by_digest_cap) = assemble_digest(
-        header.as_deref(),
-        &warnings,
-        &dedup_entries,
+    let digest_inputs = DigestInputs {
+        header: header.as_deref(),
+        warnings: &warnings,
+        dedup_entries: &dedup_entries,
         omitted_dedup_lines,
-        &causal_lines,
+        causal_lines: &causal_lines,
         omitted_causal_lines,
         reported_at_unix_nanos,
-        config,
-    );
+    };
+    let (digest_text, omitted_by_digest_cap) = assemble_digest(&digest_inputs, config);
 
     let omitted_digest_lines = omitted_causal_lines
         .saturating_add(omitted_dedup_lines)
@@ -316,48 +326,158 @@ fn dedup_key(line: &str, level_category: Option<(&str, &str)>) -> String {
     normalized
 }
 
-fn gzip_segments<'a>(segments: impl IntoIterator<Item = &'a str>) -> io::Result<Vec<u8>> {
-    let mut encoder = GzEncoder::new(Vec::new(), Compression::fast());
-    for text in segments {
-        encoder.write_all(text.as_bytes())?;
-    }
-    encoder.finish()
+struct BoundedVec {
+    buf: Vec<u8>,
+    limit: usize,
+    exceeded: bool,
 }
 
-fn compress_bounded_segments(
-    segments: &[String],
-    max_gzip_bytes: usize,
-) -> io::Result<(Vec<u8>, bool)> {
-    // Drop whole older segments before clipping individual lines from the newest.
-    for start in 0..segments.len() {
-        let gz = gzip_segments(segments[start..].iter().map(String::as_str))?;
-        if gz.len() <= max_gzip_bytes {
-            return Ok((gz, start > 0));
+impl BoundedVec {
+    fn new(limit: usize) -> Self {
+        Self {
+            buf: Vec::new(),
+            limit,
+            exceeded: false,
         }
     }
 
-    if let Some(newest) = segments.last() {
-        // Only a clipped final segment needs an index of complete line boundaries.
-        let line_ends: Vec<_> = newest.match_indices('\n').map(|(i, _)| i + 1).collect();
-        let mut candidates = line_ends.as_slice();
+    fn into_fitted(self) -> Option<Vec<u8>> {
+        (!self.exceeded && self.buf.len() <= self.limit).then_some(self.buf)
+    }
+}
+
+impl Write for BoundedVec {
+    fn write(&mut self, data: &[u8]) -> io::Result<usize> {
+        if self.exceeded || self.buf.len().saturating_add(data.len()) > self.limit {
+            self.exceeded = true;
+            self.buf.clear();
+            return Ok(data.len());
+        }
+        self.buf.extend_from_slice(data);
+        Ok(data.len())
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        Ok(())
+    }
+}
+
+fn write_gzip_line(
+    encoder: &mut GzEncoder<BoundedVec>,
+    line: &str,
+    write_err: &mut Option<io::Error>,
+) {
+    if write_err.is_none()
+        && !encoder.get_ref().exceeded
+        && let Err(err) = encoder
+            .write_all(line.as_bytes())
+            .and_then(|()| encoder.write_all(b"\n"))
+    {
+        *write_err = Some(err);
+    }
+}
+
+fn stream_gzip_segments(
+    segments: &[(usize, PathBuf, usize)],
+    raw_line: &mut Vec<u8>,
+    max_gzip_bytes: usize,
+) -> io::Result<Option<Vec<u8>>> {
+    let mut encoder = GzEncoder::new(BoundedVec::new(max_gzip_bytes), Compression::fast());
+    let mut write_err: Option<io::Error> = None;
+    for (index, path, _) in segments {
+        let Some(file) = open_segment(path, *index)? else {
+            continue;
+        };
+        stream_segment_lines(file, path, raw_line, |line| {
+            write_gzip_line(&mut encoder, line, &mut write_err);
+        })?;
+        if let Some(err) = write_err {
+            return Err(err);
+        }
+        if encoder.get_ref().exceeded {
+            return Ok(None);
+        }
+    }
+    Ok(encoder.finish()?.into_fitted())
+}
+
+fn stream_gzip_segment_suffix(
+    index: usize,
+    path: &Path,
+    skip_lines: usize,
+    raw_line: &mut Vec<u8>,
+    max_gzip_bytes: usize,
+) -> io::Result<Option<Vec<u8>>> {
+    let Some(file) = open_segment(path, index)? else {
+        return Ok(None);
+    };
+    let mut encoder = GzEncoder::new(BoundedVec::new(max_gzip_bytes), Compression::fast());
+    let mut write_err: Option<io::Error> = None;
+    let mut seen = 0usize;
+    stream_segment_lines(file, path, raw_line, |line| {
+        let keep = seen >= skip_lines;
+        seen = seen.saturating_add(1);
+        if keep {
+            write_gzip_line(&mut encoder, line, &mut write_err);
+        }
+    })?;
+    if let Some(err) = write_err {
+        return Err(err);
+    }
+    Ok(encoder.finish()?.into_fitted())
+}
+
+fn finish_or_recompress_bounded(
+    encoder: GzEncoder<BoundedVec>,
+    non_empty_segments: &[(usize, PathBuf, usize)],
+    raw_line: &mut Vec<u8>,
+    max_gzip_bytes: usize,
+) -> io::Result<(Vec<u8>, bool)> {
+    // Fast path: all segments already compressed incrementally in pass 1 within budget.
+    if !encoder.get_ref().exceeded
+        && let Some(gz) = encoder.finish()?.into_fitted()
+    {
+        return Ok((gz, false));
+    }
+
+    // Drop whole older segments by streaming suffixes directly from disk.
+    for start in 1..non_empty_segments.len() {
+        if let Some(gz) =
+            stream_gzip_segments(&non_empty_segments[start..], raw_line, max_gzip_bytes)?
+        {
+            return Ok((gz, true));
+        }
+    }
+
+    // Even the single newest segment exceeded budget: binary-search line-skip count by streaming.
+    if let Some((index, path, line_count)) = non_empty_segments.last() {
+        let mut lo = 1usize;
+        let mut hi = *line_count;
         let mut best = None;
-        while !candidates.is_empty() {
-            let mid = (candidates.len() - 1) / 2;
-            let gz = gzip_segments([&newest[candidates[mid]..]])?;
-            if gz.len() <= max_gzip_bytes {
+        while lo <= hi {
+            let mid = lo + (hi - lo) / 2;
+            if let Some(gz) =
+                stream_gzip_segment_suffix(*index, path, mid, raw_line, max_gzip_bytes)?
+            {
                 best = Some(gz);
-                candidates = &candidates[..mid];
+                if mid == 0 {
+                    break;
+                }
+                hi = mid - 1;
             } else {
-                candidates = &candidates[mid + 1..];
+                lo = mid.saturating_add(1);
             }
         }
         if let Some(gz) = best {
             return Ok((gz, true));
         }
     }
-    let empty = gzip_segments([])?;
-    if empty.len() <= max_gzip_bytes {
-        Ok((empty, !segments.is_empty()))
+
+    let empty = GzEncoder::new(BoundedVec::new(max_gzip_bytes), Compression::fast())
+        .finish()?
+        .into_fitted();
+    if let Some(empty) = empty {
+        Ok((empty, !non_empty_segments.is_empty()))
     } else {
         Err(io::Error::new(
             io::ErrorKind::InvalidInput,
@@ -366,17 +486,26 @@ fn compress_bounded_segments(
     }
 }
 
-#[allow(clippy::too_many_arguments)]
-fn assemble_digest(
-    header: Option<&str>,
-    warnings: &[String],
-    dedup_entries: &[DedupEntry],
+struct DigestInputs<'a> {
+    header: Option<&'a str>,
+    warnings: &'a [String],
+    dedup_entries: &'a [DedupEntry],
     omitted_dedup_lines: usize,
-    causal_lines: &VecDeque<String>,
+    causal_lines: &'a VecDeque<String>,
     omitted_causal_lines: usize,
     reported_at_unix_nanos: u128,
-    config: &ReportSliceConfig,
-) -> (String, usize) {
+}
+
+fn assemble_digest(inputs: &DigestInputs<'_>, config: &ReportSliceConfig) -> (String, usize) {
+    let DigestInputs {
+        header,
+        warnings,
+        dedup_entries,
+        omitted_dedup_lines,
+        causal_lines,
+        omitted_causal_lines,
+        reported_at_unix_nanos,
+    } = *inputs;
     let mut candidate_lines: Vec<String> = Vec::new();
     candidate_lines.push(format!(
         "# hex diagnostic digest (reported_at_unix_nanos={reported_at_unix_nanos})"

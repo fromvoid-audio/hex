@@ -240,29 +240,35 @@ impl Handle {
             }) {
                 return Err(ControlError::Stale);
             }
-            state.latest = Some(publication);
-            state.snapshot.desired = Some(publication.revision);
             match state.snapshot.state {
                 State::Active | State::Pending => {
+                    state.latest = Some(publication);
+                    state.snapshot.desired = Some(publication.revision);
                     if state.snapshot.published != Some(publication.revision) {
                         state.snapshot.state = State::Pending;
                     }
                 }
                 State::Blocked { .. } | State::Unavailable(_) => {
-                    state.attempt = state
+                    let attempt = state
                         .attempt
                         .checked_add(1)
                         .ok_or(ControlError::Exhausted)?;
+                    state.attempt = attempt;
                     state.recover = false;
+                    state.latest = Some(publication);
+                    state.snapshot.desired = Some(publication.revision);
                     state.snapshot.state = State::Pending;
                 }
                 State::Disabled | State::Disabling | State::Stopped => {
-                    state.epoch = state.epoch.checked_add(1).ok_or(ControlError::Exhausted)?;
-                    state.attempt = state
+                    let epoch = state.epoch.checked_add(1).ok_or(ControlError::Exhausted)?;
+                    let attempt = state
                         .attempt
                         .checked_add(1)
                         .ok_or(ControlError::Exhausted)?;
+                    state.epoch = epoch;
+                    state.attempt = attempt;
                     state.recover = false;
+                    state.latest = Some(publication);
                     state.snapshot = Snapshot {
                         owner: Some(publication.revision.owner),
                         desired: Some(publication.revision),
@@ -322,6 +328,9 @@ impl Handle {
             .mailbox
             .lock()
             .map_err(|_| ControlError::Unavailable)?;
+        if state.shutdown {
+            return Err(ControlError::Unavailable);
+        }
         if state.snapshot.owner != Some(owner) {
             return Err(ControlError::Stale);
         }

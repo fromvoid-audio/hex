@@ -26,13 +26,13 @@
 //! on its detached worker; it never blocks audio or owns project/media files.
 
 mod event;
+pub mod paths;
 pub mod reader;
 pub mod report;
 mod rolling;
 
 use event::{Context, Record};
 use std::{
-    env,
     path::PathBuf,
     sync::{
         Arc, Mutex, TryLockError,
@@ -119,101 +119,14 @@ const RECEIVE_INTERVAL: Duration = Duration::from_millis(50);
 const SHUTDOWN_TIMEOUT: Duration = Duration::from_secs(2);
 const FLUSH_BATCH_RECORDS: usize = 32;
 
-#[derive(Clone, Copy)]
-enum PlatformPaths {
-    MacOs,
-    Windows,
-    OtherUnix,
-}
-
-impl PlatformPaths {
-    const fn current() -> Self {
-        if cfg!(target_os = "macos") {
-            Self::MacOs
-        } else if cfg!(windows) {
-            Self::Windows
-        } else {
-            Self::OtherUnix
-        }
-    }
-}
-
-fn default_directory_for_platform(
-    platform: PlatformPaths,
-    home: Option<std::ffi::OsString>,
-    user_profile: Option<std::ffi::OsString>,
-    app_data: Option<std::ffi::OsString>,
-    xdg_state_home: Option<std::ffi::OsString>,
-) -> Result<PathBuf, String> {
-    match platform {
-        PlatformPaths::MacOs => {
-            let home = home
-                .filter(|value| !value.is_empty())
-                .ok_or_else(|| "home directory is unavailable".to_owned())?;
-            Ok(PathBuf::from(home).join("Library").join("Logs").join("hex"))
-        }
-        PlatformPaths::Windows => {
-            if let Some(appdata) = app_data.filter(|value| !value.is_empty()) {
-                return Ok(PathBuf::from(appdata).join("hex").join("logs"));
-            }
-            let base = user_profile
-                .filter(|value| !value.is_empty())
-                .or_else(|| home.filter(|value| !value.is_empty()))
-                .ok_or_else(|| "home directory is unavailable".to_owned())?;
-            Ok(PathBuf::from(base)
-                .join("AppData")
-                .join("Roaming")
-                .join("hex")
-                .join("logs"))
-        }
-        PlatformPaths::OtherUnix => {
-            if let Some(xdg) = xdg_state_home
-                .filter(|value| !value.is_empty())
-                .map(PathBuf::from)
-                .filter(|path| path.is_absolute())
-            {
-                return Ok(xdg.join("hex").join("logs"));
-            }
-            let home = home
-                .filter(|value| !value.is_empty())
-                .ok_or_else(|| "home directory is unavailable".to_owned())?;
-            Ok(PathBuf::from(home)
-                .join(".local")
-                .join("state")
-                .join("hex")
-                .join("logs"))
-        }
-    }
-}
-
-/// Resolve the default session log directory from explicit environment values.
-///
-/// Aligns with `hex-preferences` platform conventions:
-/// - macOS: `<HOME>/Library/Logs/hex`
-/// - Windows: `%APPDATA%\hex\logs` (fallback `%USERPROFILE%\AppData\Roaming\hex\logs` / `<HOME>\AppData\Roaming\hex\logs`)
-/// - Linux / other Unix: `$XDG_STATE_HOME/hex/logs` (when absolute), else `<HOME>/.local/state/hex/logs`
-fn default_directory_from(
-    home: Option<std::ffi::OsString>,
-    user_profile: Option<std::ffi::OsString>,
-    app_data: Option<std::ffi::OsString>,
-    xdg_state_home: Option<std::ffi::OsString>,
-) -> Result<PathBuf, String> {
-    default_directory_for_platform(
-        PlatformPaths::current(),
-        home,
-        user_profile,
-        app_data,
-        xdg_state_home,
-    )
-}
+#[cfg(test)]
+use paths::{
+    PlatformPaths, logs_dir_for_platform as default_directory_for_platform,
+    logs_dir_from as default_directory_from,
+};
 
 pub fn default_directory() -> Result<PathBuf, String> {
-    default_directory_from(
-        env::var_os("HOME"),
-        env::var_os("USERPROFILE"),
-        env::var_os("APPDATA"),
-        env::var_os("XDG_STATE_HOME"),
-    )
+    paths::logs_dir()
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

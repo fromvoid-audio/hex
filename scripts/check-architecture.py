@@ -44,7 +44,7 @@ ALLOWED = {
     'hex-stream': {'hex-engine', 'hex-media', 'hex-project', 'hex-storage', 'hex-warp'},
     'hex-export': {'hex-dsp', 'hex-engine', 'hex-media'},
     'hex-library': {'hex-pcm'},
-    'hex-preferences': set(),
+    'hex-preferences': {'hex-diagnostics'},
     'hex-widgets': set(),
     # Pure GPUI-free UI geometry, viewport, musical time, MIDI/section models, and display-handoff state math.
     'hex-ui-model': {'hex-project'},

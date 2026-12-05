@@ -6,7 +6,7 @@ use crate::{
 };
 use serde::{Deserialize, Serialize};
 use std::{
-    env, fs,
+    fs,
     io::{self, Read, Write},
     path::{Path, PathBuf},
     time::{SystemTime, UNIX_EPOCH},
@@ -39,39 +39,7 @@ pub struct FlushReport {
 
 /// Default outbox directory (`~/Library/Application Support/hex/report-outbox` on macOS).
 pub fn default_outbox_dir() -> Result<PathBuf, String> {
-    if cfg!(target_os = "macos") {
-        let home = env::var_os("HOME")
-            .filter(|v| !v.is_empty())
-            .ok_or_else(|| "home directory is unavailable".to_owned())?;
-        Ok(PathBuf::from(home)
-            .join("Library")
-            .join("Application Support")
-            .join("hex")
-            .join("report-outbox"))
-    } else if cfg!(windows) {
-        let base = env::var_os("APPDATA")
-            .filter(|v| !v.is_empty())
-            .or_else(|| env::var_os("USERPROFILE").filter(|v| !v.is_empty()))
-            .or_else(|| env::var_os("HOME").filter(|v| !v.is_empty()))
-            .ok_or_else(|| "home directory is unavailable".to_owned())?;
-        Ok(PathBuf::from(base).join("hex").join("report-outbox"))
-    } else {
-        if let Some(xdg) = env::var_os("XDG_STATE_HOME")
-            .filter(|v| !v.is_empty())
-            .map(PathBuf::from)
-            .filter(|p| p.is_absolute())
-        {
-            return Ok(xdg.join("hex").join("report-outbox"));
-        }
-        let home = env::var_os("HOME")
-            .filter(|v| !v.is_empty())
-            .ok_or_else(|| "home directory is unavailable".to_owned())?;
-        Ok(PathBuf::from(home)
-            .join(".local")
-            .join("state")
-            .join("hex")
-            .join("report-outbox"))
-    }
+    hex_diagnostics::paths::app_state_dir().map(|dir| dir.join("report-outbox"))
 }
 
 /// Atomic directory-backed report outbox.
