@@ -179,7 +179,7 @@ fn clip_editor_audio_w_l_and_brace_align_scope_and_keep_released_paint(cx: &mut 
         assert_eq!(
             visual.rendered_background("scope-range-fill"),
             Some(
-                gpui::Hsla::from(gpui::rgb(crate::theme::color(role)))
+                gpui::Hsla::from(gpui::rgb(crate::theme::color_in(&visual, role)))
                     .alpha(if enabled { 0.94 } else { 0.62 })
                     .into()
             )

@@ -181,17 +181,18 @@ impl EditorView {
         id: &'static str,
         cx: &mut Context<Self>,
     ) -> gpui::Stateful<gpui::Div> {
+        let active_theme = theme::ActiveTheme::get(cx);
         let active = self.session_grid.mixer_resize.is_active();
-        let border = theme::color(theme::PaletteRole::Border);
+        let border = theme::color_in(active_theme, theme::PaletteRole::Border);
         let grip = if active {
-            theme::color(theme::PaletteRole::Primary)
+            theme::color_in(active_theme, theme::PaletteRole::Primary)
         } else {
-            theme::color(theme::PaletteRole::Muted)
+            theme::color_in(active_theme, theme::PaletteRole::Muted)
         };
         let config = SplitterHandleConfig::new(
             SplitterAxis::Vertical,
             RESIZE_HANDLE_HEIGHT,
-            theme::color(theme::PaletteRole::Background),
+            theme::color_in(active_theme, theme::PaletteRole::Background),
         )
         .unwrap_or_else(|| SplitterHandleConfig::thin(SplitterAxis::Vertical, border));
         self.console_mixer_splitter_input(cx)
@@ -202,7 +203,12 @@ impl EditorView {
             .flex()
             .items_center()
             .justify_center()
-            .hover(|style| style.bg(rgb(theme::color(theme::PaletteRole::Raised))))
+            .hover(move |style| {
+                style.bg(rgb(theme::color_in(
+                    active_theme,
+                    theme::PaletteRole::Raised,
+                )))
+            })
             .tooltip(|_, cx| {
                 cx.new(|_| super::transport::MiniTooltip {
                     kind: crate::tooltips::Kind::Identification,

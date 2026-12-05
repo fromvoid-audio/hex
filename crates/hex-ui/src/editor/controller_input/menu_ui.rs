@@ -64,7 +64,8 @@ impl EditorView {
                 "midi in · {port_summary} · monitoring · click to configure"
             ))
         };
-        let accent = theme::control_style().accent;
+        let active_theme = theme::ActiveTheme::get(cx);
+        let accent = theme::control_style(active_theme).accent;
         let led = div()
             .id("midi-activity-led")
             .debug_selector(move || {
@@ -81,14 +82,14 @@ impl EditorView {
             .bg(rgb(if lit {
                 accent
             } else {
-                theme::color(theme::PaletteRole::Surface)
+                active_theme.color(theme::PaletteRole::Surface)
             }))
             .border_color(rgb(if lit {
                 accent
             } else if enabled {
-                theme::color(theme::PaletteRole::Muted)
+                active_theme.color(theme::PaletteRole::Muted)
             } else {
-                theme::color(theme::PaletteRole::Border)
+                active_theme.color(theme::PaletteRole::Border)
             }))
             .when(!enabled && !lit, |el| el.opacity(0.6));
         div()
@@ -142,7 +143,8 @@ impl EditorView {
             .items_center()
             .justify_center()
             .cursor_pointer()
-            .text_color(rgb(theme::color(
+            .text_color(rgb(theme::color_in(
+                &*cx,
                 if self.recording.controller_input.connected {
                     theme::PaletteRole::Primary
                 } else {
@@ -224,6 +226,7 @@ impl EditorView {
         } else {
             "off"
         };
+        let active_theme = theme::ActiveTheme::get(cx);
         let mpe_summary = self.recording.controller_input.mpe_zone_summary();
         div()
             .id("midi-input-settings")
@@ -292,7 +295,7 @@ impl EditorView {
                     .id("controller-input-mpe-summary")
                     .debug_selector(|| "controller-input-mpe-summary".into())
                     .text_xs()
-                    .text_color(rgb(theme::color(theme::PaletteRole::Muted)))
+                    .text_color(rgb(active_theme.color(theme::PaletteRole::Muted)))
                     .child(theme::text(text))
             }))
             .children(
@@ -318,6 +321,7 @@ impl EditorView {
             return None;
         }
         let focus = self.recording.controller_input.menu_focus.as_ref()?;
+        let active_theme = theme::ActiveTheme::get(cx);
         let panel = div()
             .id("controller-input-panel")
             .debug_selector(|| "controller-input-panel".into())
@@ -330,8 +334,8 @@ impl EditorView {
             .flex_col()
             .gap(px(6.0))
             .border_1()
-            .border_color(rgb(theme::color(theme::PaletteRole::Border)))
-            .bg(rgb(theme::color(theme::PaletteRole::Surface)))
+            .border_color(rgb(active_theme.color(theme::PaletteRole::Border)))
+            .bg(rgb(active_theme.color(theme::PaletteRole::Surface)))
             .shadow_md()
             .text_xs()
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())

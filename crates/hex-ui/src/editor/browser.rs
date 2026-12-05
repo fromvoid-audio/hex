@@ -530,6 +530,7 @@ struct BrowserGhostDecor {
 }
 
 fn browser_audio_drag_ghost(
+    active_theme: theme::ActiveTheme,
     payload: &drag::BrowserAudioDrag,
     geometry: BrowserGhostGeometry,
     decor: BrowserGhostDecor,
@@ -560,7 +561,7 @@ fn browser_audio_drag_ghost(
         std::borrow::Cow::Borrowed("preparing waveform…")
     };
     let stroke = 1.0 / scale.max(1.0);
-    let fill = theme::color(theme::PaletteRole::ClipFill);
+    let fill = active_theme.color(theme::PaletteRole::ClipFill);
     let width = width.max(3.0);
     let height = height.max(3.0);
     let mut ghost = div()
@@ -574,11 +575,16 @@ fn browser_audio_drag_ghost(
         .border_1()
         .border_l(px(stroke))
         .border_r(px(0.0))
-        .border_color(rgb(theme::color(theme::PaletteRole::ClipOutline)))
-        .bg(rgb(theme::color(theme::PaletteRole::ClipFill)));
+        .border_color(rgb(active_theme.color(theme::PaletteRole::ClipOutline)))
+        .bg(rgb(active_theme.color(theme::PaletteRole::ClipFill)));
     if let Some((lines, start, end)) = grid {
         ghost = ghost.children(super::tracks::aligned_clip_grid_layer(
-            &lines, start, end, stroke, true,
+            active_theme,
+            &lines,
+            start,
+            end,
+            stroke,
+            true,
         ));
     }
     if let Some(waveform) = waveform_visual {
@@ -587,7 +593,7 @@ fn browser_audio_drag_ghost(
         ghost = ghost.children([super::tracks::clip_waveform_body(
             super::waveform::waveform_summary_view(
                 Arc::clone(&metadata.waveform),
-                crate::theme::color(crate::theme::PaletteRole::Waveform),
+                active_theme.color(crate::theme::PaletteRole::Waveform),
             ),
         )]);
     } else {
@@ -599,12 +605,13 @@ fn browser_audio_drag_ghost(
                     .left(px(4.0))
                     .right(px(4.0))
                     .h(px(1.0))
-                    .bg(rgb(theme::color(theme::PaletteRole::ClipText))),
+                    .bg(rgb(active_theme.color(theme::PaletteRole::ClipText))),
             ),
         ));
     }
     let ghost = ghost.child(
         super::clip_name::passive_name_header(
+            active_theme,
             &drag_source_caption(EntryKind::WaveAudio, &payload.label),
             fill,
             true,
@@ -622,8 +629,8 @@ fn browser_audio_drag_ghost(
         super::clip_boundary::Backdrop {
             body: fill,
             header: fill,
-            outline: theme::color(theme::PaletteRole::ClipOutline),
-            hover_outline: theme::color(theme::PaletteRole::ClipOutline),
+            outline: active_theme.color(theme::PaletteRole::ClipOutline),
+            hover_outline: active_theme.color(theme::PaletteRole::ClipOutline),
             stroke,
             header_height: super::clip_name::CLIP_NAME_HEIGHT,
             header_gradient: None,

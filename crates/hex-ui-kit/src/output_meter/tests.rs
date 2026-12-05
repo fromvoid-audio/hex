@@ -1,12 +1,5 @@
 use super::*;
 
-struct RestoreTheme(hex_preferences::ThemePreferences);
-impl Drop for RestoreTheme {
-    fn drop(&mut self) {
-        theme::apply_preferences(self.0);
-    }
-}
-
 #[cfg(test)]
 mod unit_tests {
     use super::*;
@@ -28,7 +21,6 @@ mod unit_tests {
 
     #[test]
     fn actual_meter_label_styles_meet_contrast_for_valid_saved_themes() {
-        let _restore = RestoreTheme(theme::preferences());
         for colors in [
             hex_preferences::ThemePreferences::default(),
             hex_preferences::ThemePreferences {
@@ -39,7 +31,7 @@ mod unit_tests {
             },
         ] {
             assert!(theme::colors_are_legible(colors));
-            theme::apply_preferences(colors);
+            let active = theme::ActiveTheme::from_preferences(colors);
             for input in [
                 MeterInput::Offline,
                 MeterInput::Stopped,
@@ -53,19 +45,19 @@ mod unit_tests {
                     right: f32::NAN,
                 },
             ] {
-                let mut component = render(input);
+                let mut component = render(active, input);
                 assert_eq!(
                     component.style().background.as_ref().unwrap().color(),
-                    Some(gpui::solid_background(rgb(theme::color(
-                        theme::PaletteRole::Surface
-                    ))))
+                    Some(gpui::solid_background(rgb(
+                        active.color(theme::PaletteRole::Surface)
+                    )))
                 );
-                let mut label = field(input, false);
+                let mut label = field(active, input, false);
                 let foreground = label.text_style().as_ref().unwrap().color.unwrap().to_rgb();
                 assert!(
-                    contrast(foreground, rgb(theme::color(theme::PaletteRole::Surface))) >= 4.5
+                    contrast(foreground, rgb(active.color(theme::PaletteRole::Surface))) >= 4.5
                 );
-                assert_eq!(theme::preferences(), colors);
+                assert_eq!(active.preferences(), colors);
             }
         }
     }

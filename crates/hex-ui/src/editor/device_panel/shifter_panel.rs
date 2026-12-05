@@ -239,12 +239,12 @@ fn bound_control(
     }
 }
 
-fn caption(text: &'static str) -> Div {
+fn caption(theme: impl theme::ThemeSource, text: &'static str) -> Div {
     div()
         .h(px(10.0))
         .flex_shrink_0()
         .text_size(px(7.0))
-        .text_color(rgb(theme::color(theme::PaletteRole::Muted)))
+        .text_color(rgb(theme::color_in(theme, theme::PaletteRole::Muted)))
         .child(theme::text(text))
 }
 
@@ -254,6 +254,7 @@ pub(super) fn render_body(
     device: DeviceId,
     device_view: &NativeDeviceView,
 ) -> Stateful<Div> {
+    let active_theme = theme::ActiveTheme::get(cx);
     let curve = preview(view, device, device_view);
     let pitch_mode =
         effective_value(view, device, device_view, MODE) == Some(ParameterValue::Choice(0));
@@ -389,6 +390,7 @@ pub(super) fn render_body(
             ),
         ]);
     let shift_rail = crate::device_composition::dense_rail(
+        active_theme,
         crate::device_composition::rail_column()
             .h_full()
             .justify_between()
@@ -396,7 +398,7 @@ pub(super) fn render_body(
             .children([
                 shift_dials,
                 tone_row,
-                caption("delay"),
+                caption(active_theme, "delay"),
                 delay_toggle_row,
                 delay_value_row,
             ]),
@@ -417,7 +419,7 @@ pub(super) fn render_body(
             for points in [curve.left, curve.right] {
                 if let Some(plot) = hex_widgets::curve_plot(
                     points,
-                    theme::device_style(theme::DeviceStyleRole::Display),
+                    theme::device_style(active_theme, theme::DeviceStyleRole::Display),
                     hex_widgets::CurvePlotGrid::Horizontal,
                 ) {
                     graph = graph.child(div().flex_1().min_h_0().child(plot));
@@ -499,12 +501,13 @@ pub(super) fn render_body(
         ),
     ]);
     let lfo_rail = crate::device_composition::dense_rail(
+        active_theme,
         crate::device_composition::rail_column()
             .h_full()
             .justify_between()
             .gap(px(3.0))
             .children([
-                crate::device_composition::plot(graph),
+                crate::device_composition::plot(active_theme, graph),
                 lfo_shape_row,
                 lfo_mode_row,
                 lfo_bottom_row,
@@ -515,12 +518,13 @@ pub(super) fn render_body(
 
     // Column 3: Envelope Follower
     let env_rail = crate::device_composition::dense_rail(
+        active_theme,
         crate::device_composition::rail_column()
             .h_full()
             .justify_between()
             .gap(px(3.0))
             .children([
-                caption("env fol"),
+                caption(active_theme, "env fol"),
                 slot(
                     ENV_ENABLED,
                     Some("env fol"),
@@ -571,19 +575,20 @@ pub(super) fn render_body(
             ),
         ]);
     let output_rail = crate::device_composition::dense_rail(
+        active_theme,
         crate::device_composition::rail_column()
             .h_full()
             .justify_between()
             .gap(px(3.0))
             .children([
-                caption("mode"),
+                caption(active_theme, "mode"),
                 slot(
                     MODE,
                     None,
                     ControlPresentation::CompactSegments { columns: 1 },
                     Some(92.0),
                 ),
-                caption("output"),
+                caption(active_theme, "output"),
                 output_row,
                 div().flex().justify_center().children([slot(
                     DRY_WET,
@@ -596,7 +601,7 @@ pub(super) fn render_body(
     .w(px(OUTPUT_RAIL_WIDTH))
     .flex_shrink_0();
 
-    crate::device_composition::body()
+    crate::device_composition::body(active_theme)
         .gap(px(4.0))
         .py(px(3.0))
         .children([shift_rail, lfo_rail, env_rail, output_rail])

@@ -60,6 +60,7 @@ pub(super) fn close_button(
         .get_or_insert_with(|| cx.focus_handle().tab_index(0))
         .clone()
         .tab_stop(true);
+    let active_theme = theme::ActiveTheme::get(cx);
     let focused = window.is_some_and(|window| focus.is_focused(window));
     div()
         .id("close-source-view")
@@ -70,9 +71,17 @@ pub(super) fn close_button(
         .px(px(4.0))
         .text_xs()
         .when(focused, |style| {
-            style.bg(rgb(theme::color(theme::PaletteRole::Hover)))
+            style.bg(rgb(theme::color_in(
+                active_theme,
+                theme::PaletteRole::Hover,
+            )))
         })
-        .hover(|style| style.bg(rgb(theme::color(theme::PaletteRole::Raised))))
+        .hover(move |style| {
+            style.bg(rgb(theme::color_in(
+                active_theme,
+                theme::PaletteRole::Raised,
+            )))
+        })
         .child(theme::text("close"))
         .on_click(cx.listener(|view, _, _, cx| close_view(view, cx)))
         .on_action(cx.listener(|view, _: &CloseSourceView, _, cx| {
@@ -643,6 +652,7 @@ pub(in crate::editor) fn name_overlay(
         .input
         .clone();
     super::super::browser_input::restyle(&input, cx);
+    let active_theme = theme::ActiveTheme::get(cx);
     Some(
         div()
             .id("source-name-modal")
@@ -654,7 +664,7 @@ pub(in crate::editor) fn name_overlay(
             .items_center()
             .justify_center()
             .p_4()
-            .bg(theme::modal_backdrop())
+            .bg(theme::modal_backdrop(active_theme))
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .on_mouse_down(MouseButton::Right, |_, _, cx| cx.stop_propagation())
             .on_scroll_wheel(|_, _, cx| cx.stop_propagation())
@@ -668,9 +678,15 @@ pub(in crate::editor) fn name_overlay(
                     .flex()
                     .flex_col()
                     .gap(px(6.0))
-                    .bg(rgb(theme::color(theme::PaletteRole::Raised)))
+                    .bg(rgb(theme::color_in(
+                        active_theme,
+                        theme::PaletteRole::Raised,
+                    )))
                     .border_1()
-                    .border_color(rgb(theme::color(theme::PaletteRole::Border)))
+                    .border_color(rgb(theme::color_in(
+                        active_theme,
+                        theme::PaletteRole::Border,
+                    )))
                     .key_context("hex_source_name hex_text_editing")
                     .child(theme::text("rename source"))
                     .child(input)
@@ -679,18 +695,24 @@ pub(in crate::editor) fn name_overlay(
                             .flex()
                             .gap(px(8.0))
                             .child(
-                                hex_widgets::action(theme::text("cancel"), theme::action_style())
-                                    .id("source-name-cancel")
-                                    .on_click(cx.listener(|view, _, window, cx| {
-                                        finish_name(view, false, window, cx)
-                                    })),
+                                hex_widgets::action(
+                                    theme::text("cancel"),
+                                    theme::action_style(active_theme),
+                                )
+                                .id("source-name-cancel")
+                                .on_click(cx.listener(
+                                    |view, _, window, cx| finish_name(view, false, window, cx),
+                                )),
                             )
                             .child(
-                                hex_widgets::action(theme::text("rename"), theme::action_style())
-                                    .id("source-name-commit")
-                                    .on_click(cx.listener(|view, _, window, cx| {
-                                        finish_name(view, true, window, cx)
-                                    })),
+                                hex_widgets::action(
+                                    theme::text("rename"),
+                                    theme::action_style(active_theme),
+                                )
+                                .id("source-name-commit")
+                                .on_click(cx.listener(
+                                    |view, _, window, cx| finish_name(view, true, window, cx),
+                                )),
                             ),
                     )
                     .on_action(cx.listener(|view, _: &CommitSourceName, window, cx| {
@@ -717,6 +739,7 @@ pub(super) fn button(
         .get_or_insert_with(|| cx.focus_handle().tab_index(0))
         .clone()
         .tab_stop(true);
+    let active_theme = theme::ActiveTheme::get(cx);
     let bounds = Rc::clone(&view.device_panel.source_manager.bounds);
     let measured = Rc::clone(&bounds);
     let focused = window.is_some_and(|window| focus.is_focused(window));
@@ -730,9 +753,17 @@ pub(super) fn button(
         .track_focus(&focus)
         .key_context("hex_source_manager")
         .when(focused, |style| {
-            style.bg(rgb(theme::color(theme::PaletteRole::Hover)))
+            style.bg(rgb(theme::color_in(
+                active_theme,
+                theme::PaletteRole::Hover,
+            )))
         })
-        .hover(|style| style.bg(rgb(theme::color(theme::PaletteRole::Raised))))
+        .hover(move |style| {
+            style.bg(rgb(theme::color_in(
+                active_theme,
+                theme::PaletteRole::Raised,
+            )))
+        })
         .tooltip(|_, cx| {
             cx.new(|_| super::super::transport::MiniTooltip {
                 kind: crate::tooltips::Kind::Identification,

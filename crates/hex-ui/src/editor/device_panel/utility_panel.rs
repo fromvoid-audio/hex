@@ -43,8 +43,9 @@ pub(super) fn render_body(
             .find(|parameter| parameter.descriptor.id == id)
     };
 
-    let input_heading = section_heading("input");
-    let output_heading = section_heading("output");
+    let active_theme = theme::ActiveTheme::get(cx);
+    let input_heading = section_heading(active_theme, "input");
+    let output_heading = section_heading(active_theme, "output");
     let polarity = div()
         .flex()
         .w_full()
@@ -271,15 +272,15 @@ pub(super) fn render_body(
         .child(balance)
         .child(mute_dc);
 
-    crate::device_composition::utility(input, output)
+    crate::device_composition::utility(active_theme, input, output)
         .id(ElementId::Name(
             format!("device-body-{}", device.value()).into(),
         ))
         .debug_selector(move || format!("device-body-{}", device.value()))
 }
 
-fn section_heading(label: &'static str) -> Div {
-    hex_widgets::device_caption(theme::text(label), super::control_style())
+fn section_heading(theme: impl theme::ThemeSource, label: &'static str) -> Div {
+    hex_widgets::device_caption(theme::text(label), super::control_style(theme))
 }
 
 fn control(
@@ -314,7 +315,7 @@ fn control(
         div()
             .h(px(18.0))
             .text_size(px(8.0))
-            .text_color(rgb(theme::color(theme::PaletteRole::Primary)))
+            .text_color(rgb(theme::color_in(&*cx, theme::PaletteRole::Primary)))
             .child(theme::text("unsupported"))
     }
 }

@@ -303,11 +303,14 @@ impl EditorView {
                     && pointer.y >= bounds.top()
                     && pointer.y <= bounds.top() + px(12.0)
             });
-        let color = theme::color(if active || hovered {
-            theme::PaletteRole::Primary
-        } else {
-            theme::PaletteRole::Text
-        });
+        let color = theme::color_in(
+            cx,
+            if active || hovered {
+                theme::PaletteRole::Primary
+            } else {
+                theme::PaletteRole::Text
+            },
+        );
         let selector = if editable {
             "audio-play-start-handle"
         } else {

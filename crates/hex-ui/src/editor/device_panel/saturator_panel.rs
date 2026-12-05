@@ -108,6 +108,7 @@ pub(super) fn render_body(
     state: &NativeDeviceState,
     device_view: &NativeDeviceView,
 ) -> Stateful<Div> {
+    let active_theme = theme::ActiveTheme::get(cx);
     let curve = preview(view, device, state, device_view);
     let identity = DeviceControlIdentity {
         class: NativeDeviceClass::Effect,
@@ -169,7 +170,7 @@ pub(super) fn render_body(
         Ok(curve) => {
             if let Some(plot) = hex_widgets::curve_plot(
                 curve.points,
-                theme::device_style(theme::DeviceStyleRole::Display),
+                theme::device_style(active_theme, theme::DeviceStyleRole::Display),
                 hex_widgets::CurvePlotGrid::Centered,
             ) {
                 graph = graph.child(plot);
@@ -185,7 +186,10 @@ pub(super) fn render_body(
         .h(px(10.0))
         .flex_shrink_0()
         .text_size(px(7.0))
-        .text_color(rgb(theme::color(theme::PaletteRole::Muted)))
+        .text_color(rgb(theme::color_in(
+            active_theme,
+            theme::PaletteRole::Muted,
+        )))
         .child(theme::text(range));
     let switches = div()
         .h(px(18.0))
@@ -196,7 +200,7 @@ pub(super) fn render_body(
         .gap(px(4.0))
         .child(soft_clip)
         .child(dc_filter);
-    let main_dials = crate::device_composition::control_row()
+    let main_dials = crate::device_composition::control_row(active_theme)
         .h(px(52.0))
         .flex_shrink_0()
         .justify_between()
@@ -211,7 +215,7 @@ pub(super) fn render_body(
         .flex_col()
         .gap(px(2.0))
         .child(div().h(px(14.0)).flex_shrink_0().child(chooser))
-        .child(crate::device_composition::plot(graph))
+        .child(crate::device_composition::plot(active_theme, graph))
         .child(range)
         .child(switches)
         .child(main_dials);
@@ -225,6 +229,7 @@ pub(super) fn render_body(
             .child(b)
     };
     let color_rail = crate::device_composition::dense_rail(
+        active_theme,
         crate::device_composition::rail_column()
             .h_full()
             .justify_between()
@@ -248,9 +253,13 @@ pub(super) fn render_body(
         .h(px(10.0))
         .flex_shrink_0()
         .text_size(px(7.0))
-        .text_color(rgb(theme::color(theme::PaletteRole::Muted)))
+        .text_color(rgb(theme::color_in(
+            active_theme,
+            theme::PaletteRole::Muted,
+        )))
         .child(theme::text("waveshaper"));
     let waveshaper_rail = crate::device_composition::dense_rail(
+        active_theme,
         crate::device_composition::rail_column()
             .h_full()
             .justify_between()
@@ -263,7 +272,7 @@ pub(super) fn render_body(
     .w(px(RAIL_WIDTH))
     .flex_shrink_0();
 
-    crate::device_composition::body()
+    crate::device_composition::body(active_theme)
         .gap(px(4.0))
         .py(px(3.0))
         .child(left)

@@ -396,10 +396,11 @@ pub(super) fn view(
     grid: &[GridLine],
     cx: &mut Context<EditorView>,
 ) -> Div {
+    let active_theme = theme::ActiveTheme::get(cx);
     let current_region = state.project.loop_region();
     let shown_region = displayed_region(view, state);
     let entity = cx.entity();
-    let rail = super::timeline_strip::loop_surface()
+    let rail = super::timeline_strip::loop_surface(active_theme)
         .flex()
         .child(
             div()
@@ -416,11 +417,10 @@ pub(super) fn view(
                     })
                     .into()
                 })
-                .child(loop_grid_layer(grid, viewport))
-                .children(
-                    shown_region
-                        .and_then(|region| loop_region_bar(region, viewport, &state.project)),
-                )
+                .child(loop_grid_layer(active_theme, grid, viewport))
+                .children(shown_region.and_then(|region| {
+                    loop_region_bar(active_theme, region, viewport, &state.project)
+                }))
                 .child(
                     canvas(
                         |_, _, _| (),
@@ -562,7 +562,11 @@ fn snap_frame(
         .snap_frame(project, frame, viewport, width)
 }
 
-fn loop_grid_layer(lines: &[GridLine], viewport: Viewport) -> Div {
+fn loop_grid_layer(
+    active_theme: theme::ActiveTheme,
+    lines: &[GridLine],
+    viewport: Viewport,
+) -> Div {
     let lines = if viewport.length == 0 {
         Vec::new()
     } else {
@@ -580,11 +584,14 @@ fn loop_grid_layer(lines: &[GridLine], viewport: Viewport) -> Div {
                         .bottom_0()
                         .left(relative((offset as f64 / viewport.length as f64) as f32))
                         .w(px(if line.meter_marker { 1.5 } else { 1.0 }))
-                        .bg(rgb(theme::color(if line.meter_marker {
-                            theme::PaletteRole::Primary
-                        } else {
-                            theme::PaletteRole::Grid
-                        })))
+                        .bg(rgb(theme::color_in(
+                            active_theme,
+                            if line.meter_marker {
+                                theme::PaletteRole::Primary
+                            } else {
+                                theme::PaletteRole::Grid
+                            },
+                        )))
                         .opacity(0.48),
                 )
             })
@@ -594,6 +601,7 @@ fn loop_grid_layer(lines: &[GridLine], viewport: Viewport) -> Div {
 }
 
 fn loop_region_bar(
+    active_theme: theme::ActiveTheme,
     region: LoopRegion,
     viewport: Viewport,
     project: &hex_project::Project,
@@ -613,6 +621,7 @@ fn loop_region_bar(
         ((i128::from(region.end()) - i128::from(viewport.start)) as f64) / viewport.length as f64;
     Some(
         super::timeline_strip::loop_range(
+            active_theme,
             raw_start,
             raw_end,
             region.enabled(),
@@ -631,7 +640,10 @@ fn loop_region_bar(
                     .top_0()
                     .size(px(5.0))
                     .rounded_full()
-                    .bg(rgb(theme::color(theme::PaletteRole::Background)))
+                    .bg(rgb(theme::color_in(
+                        active_theme,
+                        theme::PaletteRole::Background,
+                    )))
             }),
         ),
     )

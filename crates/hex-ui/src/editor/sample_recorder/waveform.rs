@@ -405,6 +405,7 @@ impl EditorView {
     }
 
     pub(super) fn take_waveform_panel(&self, cx: &mut Context<Self>) -> Option<Div> {
+        let active_theme = theme::ActiveTheme::get(cx);
         let wave = self.device_panel.sample_recorder.waveform.as_ref()?;
         let full = Range::full(wave.take.frames);
         let view = wave.view;
@@ -430,6 +431,7 @@ impl EditorView {
             )))
             .child(
                 button(
+                    active_theme,
                     if playing { "stop audition" } else { "audition" },
                     "play or stop the selected range",
                     ("take-audition", 0),
@@ -438,6 +440,7 @@ impl EditorView {
             )
             .child(
                 button(
+                    active_theme,
                     if wave.repeat { "loop on" } else { "loop off" },
                     "toggle loop audition",
                     ("take-loop", 0),
@@ -452,6 +455,7 @@ impl EditorView {
             )
             .child(
                 button(
+                    active_theme,
                     if wave.snap { "snap on" } else { "snap off" },
                     if wave.take.timing.is_empty() {
                         "snap uses project tempo · shift adjusts freely"
@@ -469,6 +473,7 @@ impl EditorView {
             )
             .children([true, false].map(|inward| {
                 super::super::waveform::button(
+                    active_theme,
                     if inward { "+" } else { "−" },
                     "zoom waveform",
                     ("take-zoom", u64::from(inward)),
@@ -490,7 +495,7 @@ impl EditorView {
             .min_h_0()
             .relative()
             .overflow_hidden()
-            .bg(rgb(theme::color(theme::PaletteRole::Background)))
+            .bg(rgb(active_theme.color(theme::PaletteRole::Background)))
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(|view, event: &gpui::MouseDownEvent, _, cx| {
@@ -548,7 +553,7 @@ impl EditorView {
             .h(px(12.0))
             .flex_shrink_0()
             .relative()
-            .bg(rgb(theme::color(theme::PaletteRole::Surface)))
+            .bg(rgb(active_theme.color(theme::PaletteRole::Surface)))
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(|view, event: &gpui::MouseDownEvent, _, cx| {
@@ -627,12 +632,13 @@ fn wave_canvas(
 ) -> impl IntoElement {
     canvas(
         move |bounds, _, _| slot.set(Some(bounds)),
-        move |bounds, (), window, _| {
+        move |bounds, (), window, cx| {
+            let active_theme = theme::ActiveTheme::get(cx);
             let left = x_at(view, bounds, highlight.start);
             let right = x_at(view, bounds, highlight.end);
             if right > left {
-                let tint =
-                    gpui::Hsla::from(rgb(theme::color(theme::PaletteRole::Primary))).opacity(0.2);
+                let tint = gpui::Hsla::from(rgb(active_theme.color(theme::PaletteRole::Primary)))
+                    .opacity(0.2);
                 window.paint_quad(fill(
                     Bounds::new(
                         point(left, bounds.top()),
@@ -644,7 +650,7 @@ fn wave_canvas(
             if let Some(peaks) = &peaks {
                 let bins = peaks.len() as u64;
                 let center = bounds.top() + bounds.size.height * 0.5;
-                let color = rgb(theme::color(theme::PaletteRole::Text));
+                let color = rgb(active_theme.color(theme::PaletteRole::Text));
                 for index in visible_peaks(view, full.end, bins) {
                     let frame = index * full.end / bins;
                     let end = (index + 1) * full.end / bins;
@@ -661,8 +667,8 @@ fn wave_canvas(
                 }
             }
             if let Some(guides) = &guides {
-                let color =
-                    gpui::Hsla::from(rgb(theme::color(theme::PaletteRole::Text))).opacity(0.28);
+                let color = gpui::Hsla::from(rgb(active_theme.color(theme::PaletteRole::Text)))
+                    .opacity(0.28);
                 for &frame in guides.iter() {
                     let x = x_at(view, bounds, frame);
                     window.paint_quad(fill(
@@ -677,7 +683,10 @@ fn wave_canvas(
                     point(middle - px(5.0), bounds.bottom() - px(4.0)),
                     size(px(10.0), px(3.0)),
                 );
-                window.paint_quad(fill(handle, rgb(theme::color(theme::PaletteRole::Primary))));
+                window.paint_quad(fill(
+                    handle,
+                    rgb(active_theme.color(theme::PaletteRole::Primary)),
+                ));
             }
             for frame in [Some(highlight.start), Some(highlight.end), playhead]
                 .into_iter()
@@ -687,7 +696,7 @@ fn wave_canvas(
                     continue;
                 }
                 let x = x_at(view, bounds, frame).min(bounds.right() - px(1.0));
-                let color = rgb(theme::color(theme::PaletteRole::Primary));
+                let color = rgb(active_theme.color(theme::PaletteRole::Primary));
                 window.paint_quad(fill(
                     Bounds::new(point(x, bounds.top()), size(px(1.0), bounds.size.height)),
                     color,

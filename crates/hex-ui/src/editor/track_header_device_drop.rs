@@ -227,7 +227,7 @@ impl EditorView {
                         .browser_sampler_drop_track(drag, Some(track), cx)
                         .is_ok()
                 {
-                    let color = rgb(theme::color(theme::PaletteRole::Secondary));
+                    let color = rgb(theme::color_in(cx, theme::PaletteRole::Secondary));
                     style
                         .bg(gpui::Hsla::from(color).alpha(0.18))
                         .border_color(color)
@@ -272,9 +272,10 @@ impl EditorView {
                     theme::PaletteRole::Primary
                 };
                 // Refine paint only: existing header content/hit bounds stay put.
+                let color = rgb(theme::color_in(cx, role));
                 style
-                    .bg(gpui::Hsla::from(rgb(theme::color(role))).alpha(0.18))
-                    .border_color(rgb(theme::color(role)))
+                    .bg(gpui::Hsla::from(color).alpha(0.18))
+                    .border_color(color)
             })
             .on_drop(
                 cx.listener(move |view, drag: &NativeDeviceDrag, window, cx| {

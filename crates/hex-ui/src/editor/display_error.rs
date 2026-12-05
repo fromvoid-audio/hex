@@ -88,16 +88,17 @@ impl ErrorTooltip {
     }
 }
 impl Render for ErrorTooltip {
-    fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let active_theme = theme::ActiveTheme::get(cx);
         div()
             .px_2()
             .py_1()
             .border_1()
-            .border_color(rgb(theme::color(theme::PaletteRole::Border)))
-            .bg(rgb(theme::color(theme::PaletteRole::Raised)))
+            .border_color(rgb(active_theme.color(theme::PaletteRole::Border)))
+            .bg(rgb(active_theme.color(theme::PaletteRole::Raised)))
             .font_family(theme::FONT_FAMILY)
             .text_xs()
-            .text_color(rgb(theme::color(theme::PaletteRole::Text)))
+            .text_color(rgb(active_theme.color(theme::PaletteRole::Text)))
             .child(self.display_text())
     }
 }
@@ -126,18 +127,19 @@ impl RecoveryTooltip {
     }
 }
 impl gpui::Render for RecoveryTooltip {
-    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl gpui::IntoElement {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl gpui::IntoElement {
         use crate::theme;
         use gpui::{div, prelude::*, rgb};
+        let active_theme = theme::ActiveTheme::get(cx);
         div()
             .px_2()
             .py_1()
             .border_1()
-            .border_color(rgb(theme::color(theme::PaletteRole::Border)))
-            .bg(rgb(theme::color(theme::PaletteRole::Raised)))
+            .border_color(rgb(active_theme.color(theme::PaletteRole::Border)))
+            .bg(rgb(active_theme.color(theme::PaletteRole::Raised)))
             .font_family(theme::FONT_FAMILY)
             .text_xs()
-            .text_color(rgb(theme::color(theme::PaletteRole::Text)))
+            .text_color(rgb(active_theme.color(theme::PaletteRole::Text)))
             .child(self.display_text())
     }
 }

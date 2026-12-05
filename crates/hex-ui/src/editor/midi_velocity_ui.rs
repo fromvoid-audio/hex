@@ -154,6 +154,7 @@ impl EditorView {
                 }
             }
         }
+        let active_theme = theme::ActiveTheme::get(cx);
         let scene = Arc::clone(self.midi_editor.velocity.scene.as_ref()?);
         let mode = self.midi_editor.velocity.mode;
         let is_velocity = mode == super::midi_expression_ui::ExpressionLaneMode::Velocity;
@@ -235,13 +236,13 @@ impl EditorView {
                                 .debug_selector(|| "midi-velocity-randomize".into())
                                 .cursor_pointer()
                                 .px_1()
-                                .text_color(rgb(theme::color(if enabled {
+                                .text_color(rgb(active_theme.color(if enabled {
                                     theme::PaletteRole::Text
                                 } else {
                                     theme::PaletteRole::Muted
                                 })))
-                                .hover(|style| {
-                                    style.bg(rgb(theme::color(theme::PaletteRole::Hover)))
+                                .hover(move |style| {
+                                    style.bg(rgb(active_theme.color(theme::PaletteRole::Hover)))
                                 })
                                 .tooltip(|_, cx| {
                                     cx.new(|_| super::transport::MiniTooltip {
@@ -341,7 +342,7 @@ impl EditorView {
             } else {
                 18.0
             }))
-            .bg(rgb(theme::color(theme::PaletteRole::Surface)))
+            .bg(rgb(active_theme.color(theme::PaletteRole::Surface)))
             .child(left);
         if !self.midi_editor.velocity.open {
             return Some(row);
@@ -353,7 +354,7 @@ impl EditorView {
             let handle = hex_widgets::SplitterHandleConfig::new(
                 hex_widgets::SplitterAxis::Vertical,
                 3.0,
-                theme::color(theme::PaletteRole::Border),
+                active_theme.color(theme::PaletteRole::Border),
             )
             .map(|config| splitter.handle("midi-velocity-resize".into(), config));
             return Some(
@@ -387,7 +388,7 @@ impl EditorView {
             .h_full()
             .min_w_0()
             .overflow_hidden()
-            .bg(rgb(theme::color(theme::PaletteRole::Background)))
+            .bg(rgb(active_theme.color(theme::PaletteRole::Background)))
             .track_focus(&self.midi_editor.focus)
             .key_context("hex_midi")
             .child(
@@ -461,6 +462,7 @@ impl EditorView {
                             },
                             &hitbox,
                         );
+                        let paint_theme = theme::ActiveTheme::get(cx);
                         if let Some((first, last)) = time_selection {
                             let first = i128::from(first).max(key.start);
                             let last = i128::from(last)
@@ -475,7 +477,7 @@ impl EditorView {
                                         point(bounds.origin.x + px(left), bounds.origin.y),
                                         size(px(right - left), bounds.size.height),
                                     ),
-                                    gpui::Hsla::from(rgb(theme::time_selection_fill()))
+                                    gpui::Hsla::from(rgb(theme::time_selection_fill(paint_theme)))
                                         .opacity(theme::TIME_SELECTION_OPACITY),
                                 ));
                             }
@@ -493,7 +495,13 @@ impl EditorView {
                         };
                         for velocity in [1, 64, 127] {
                             if let Some(y) = midi_velocity::handle_y(velocity, height) {
-                                quad(0.0, y, width, 1.0, theme::color(theme::PaletteRole::Border));
+                                quad(
+                                    0.0,
+                                    y,
+                                    width,
+                                    1.0,
+                                    paint_theme.color(theme::PaletteRole::Border),
+                                );
                             }
                         }
                         for point in
@@ -513,7 +521,7 @@ impl EditorView {
                                 continue;
                             };
                             let x = point.x * width;
-                            let color = theme::color(if selected {
+                            let color = paint_theme.color(if selected {
                                 theme::PaletteRole::Primary
                             } else {
                                 theme::PaletteRole::Muted
@@ -532,7 +540,7 @@ impl EditorView {
                                     y - 3.0,
                                     8.0_f32.min(width - x + 4.0),
                                     1.0,
-                                    theme::color(theme::PaletteRole::Text),
+                                    paint_theme.color(theme::PaletteRole::Text),
                                 );
                             }
                         }
@@ -542,7 +550,7 @@ impl EditorView {
                             let top = first[1].min(last[1]).clamp(0.0, height);
                             let right = first[0].max(last[0]).clamp(0.0, width);
                             let bottom = first[1].max(last[1]).clamp(0.0, height);
-                            let color = theme::color(theme::PaletteRole::Primary);
+                            let color = paint_theme.color(theme::PaletteRole::Primary);
                             quad(left, top, (right - left).max(1.0), 1.0, color);
                             quad(left, bottom - 1.0, (right - left).max(1.0), 1.0, color);
                             quad(left, top, 1.0, (bottom - top).max(1.0), color);
@@ -749,7 +757,7 @@ impl EditorView {
         let handle = hex_widgets::SplitterHandleConfig::new(
             hex_widgets::SplitterAxis::Vertical,
             3.0,
-            theme::color(theme::PaletteRole::Border),
+            active_theme.color(theme::PaletteRole::Border),
         )
         .map(|config| splitter.handle("midi-velocity-resize".into(), config));
         Some(

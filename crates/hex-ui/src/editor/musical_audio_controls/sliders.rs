@@ -512,6 +512,7 @@ fn slider_row(
         view.retire_warp_sliders();
         view.audio_detail.warp_sliders.key = Some(key);
     }
+    let active_theme = theme::ActiveTheme::get(cx);
     let availability = ControlAvailability::for_edit(row.available, view.edit_pending());
     if let std::collections::btree_map::Entry::Vacant(entry) =
         view.audio_detail.warp_sliders.entries.entry(slider_key)
@@ -522,7 +523,7 @@ fn slider_row(
             NumericControlKind::HorizontalSlider,
             row.spec,
             row.value,
-            theme::control_style(),
+            theme::control_style(active_theme),
         ) else {
             return div();
         };
@@ -597,7 +598,7 @@ fn slider_row(
     };
     binding.entity.update(cx, |numeric, cx| {
         numeric.set_availability(availability, cx);
-        let _ = numeric.set_external_style(theme::control_style(), cx);
+        let _ = numeric.set_external_style(theme::control_style(active_theme), cx);
     });
     let tooltip = row.tooltip;
     let label_id = format!("{}-row-label", row.id);
@@ -614,7 +615,7 @@ fn slider_row(
                 .flex_shrink_0()
                 .truncate()
                 .text_xs()
-                .text_color(rgb(theme::color(theme::PaletteRole::Muted)))
+                .text_color(rgb(active_theme.color(theme::PaletteRole::Muted)))
                 .tooltip(move |_, cx| {
                     cx.new(|_| super::super::transport::MiniTooltip {
                         kind: crate::tooltips::Kind::Identification,

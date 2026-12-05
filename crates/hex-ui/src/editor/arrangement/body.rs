@@ -13,6 +13,7 @@ impl EditorView {
         mut body: Div,
         cx: &mut Context<Self>,
     ) -> gpui::Stateful<Div> {
+        let active_theme = theme::ActiveTheme::get(cx);
         if self
             .interaction
             .time_range_move_gesture
@@ -224,7 +225,7 @@ impl EditorView {
                                 return false;
                             }
                             if view.is_mark_brush_mode() {
-                                if view.begin_focal_brush(x, y, event.modifiers) {
+                                if view.begin_focal_brush(x, y, event.modifiers, &*cx) {
                                     view.focus.focus(window);
                                     if !view.capture_focal_brush(window, cx) {
                                         view.cancel_focal_brush();
@@ -490,7 +491,7 @@ impl EditorView {
                         else {
                             return;
                         };
-                        let fill = gpui::Background::from(rgb(theme::time_selection_fill()))
+                        let fill = gpui::Background::from(rgb(theme::time_selection_fill(cx)))
                             .opacity(theme::TIME_SELECTION_OPACITY);
                         window.paint_quad(gpui::fill(
                             gpui::Bounds::new(
@@ -506,8 +507,8 @@ impl EditorView {
             );
         }
         body = body
-            .children(self.arrangement_device_drop_preview())
-            .children(self.external_audio_preview());
+            .children(self.arrangement_device_drop_preview(active_theme))
+            .children(self.external_audio_preview(active_theme));
         if let Some(drag) = self.browser.active_audio_drag.as_ref()
             && self.browser_sampler_drop_ready(drag, cx).is_ok()
             && let Some(line_y) = self.device_panel.sampler_load.header_insertion_line_y
@@ -524,7 +525,10 @@ impl EditorView {
                     .top(px((line_y - bounds.top - 1.0).max(0.0)))
                     .w(px(header_width))
                     .h(px(2.0))
-                    .bg(rgb(theme::color(theme::PaletteRole::Secondary))),
+                    .bg(rgb(theme::color_in(
+                        active_theme,
+                        theme::PaletteRole::Secondary,
+                    ))),
             );
         }
         let insertion_line_y = if self
@@ -557,11 +561,14 @@ impl EditorView {
                         .right_0()
                         .top(px((relative_y - 1.0).max(0.0)))
                         .h(px(2.0))
-                        .bg(rgb(theme::color(theme::PaletteRole::Secondary)))
+                        .bg(rgb(theme::color_in(
+                            active_theme,
+                            theme::PaletteRole::Secondary,
+                        )))
                         .children(
                             self.displayed_clip_drag()
                                 .filter(|drag| drag.alias_copy())
-                                .map(|_| crate::editor::tracks::alias_drag_badge()),
+                                .map(|_| crate::editor::tracks::alias_drag_badge(active_theme)),
                         ),
                 );
             }
@@ -593,11 +600,16 @@ impl EditorView {
                                     .arrangement_bounds
                                     .map_or(y, |bounds| bounds.top);
                                 let marker_top = (y - 12.0).max(top);
+                                let paint_theme = theme::ActiveTheme::get(cx);
                                 let text = theme::text("audible");
                                 let text_run = gpui::TextRun {
                                     len: text.len(),
                                     font: gpui::font(theme::FONT_FAMILY),
-                                    color: rgb(theme::color(theme::PaletteRole::Background)).into(),
+                                    color: rgb(theme::color_in(
+                                        paint_theme,
+                                        theme::PaletteRole::Background,
+                                    ))
+                                    .into(),
                                     background_color: None,
                                     underline: None,
                                     strikethrough: None,
@@ -613,14 +625,14 @@ impl EditorView {
                                         point(px(x), px(marker_top)),
                                         gpui::size(px(1.0), px(12.0)),
                                     ),
-                                    rgb(theme::color(theme::PaletteRole::Primary)),
+                                    rgb(theme::color_in(paint_theme, theme::PaletteRole::Primary)),
                                 ));
                                 window.paint_quad(gpui::fill(
                                     gpui::Bounds::new(
                                         point(px(x + 2.0), px(marker_top)),
                                         gpui::size(shaped.width + px(4.0), px(12.0)),
                                     ),
-                                    rgb(theme::color(theme::PaletteRole::Primary)),
+                                    rgb(theme::color_in(paint_theme, theme::PaletteRole::Primary)),
                                 ));
                                 let _ = shaped.paint(
                                     point(px(x + 4.0), px(marker_top)),

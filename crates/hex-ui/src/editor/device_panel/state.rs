@@ -435,8 +435,8 @@ pub(in crate::editor) fn cache_device_metadata(
     }
 }
 
-pub(in crate::editor) fn control_style() -> ControlStyle {
-    theme::control_style()
+pub(in crate::editor) fn control_style(theme: impl theme::ThemeSource) -> ControlStyle {
+    theme::control_style(theme)
 }
 
 // Reuse the canonical device-side balance display/parser for track mixer fields.
@@ -444,8 +444,8 @@ pub(in crate::editor) fn balance_spec(spec: NumericSpec) -> NumericSpec {
     numeric_display::NumericDisplayCodec::Balance.apply(spec)
 }
 
-pub(in crate::editor) fn device_layout_style() -> ControlStyle {
-    theme::device_style(theme::DeviceStyleRole::Layout)
+pub(in crate::editor) fn device_layout_style(theme: impl theme::ThemeSource) -> ControlStyle {
+    theme::device_style(theme, theme::DeviceStyleRole::Layout)
 }
 
 /// A source-owned Sampler edit retains its visible owner until its terminal.

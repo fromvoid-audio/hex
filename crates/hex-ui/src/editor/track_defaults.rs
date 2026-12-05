@@ -340,7 +340,8 @@ impl EditorView {
             .collect()
     }
 
-    fn empty_track_header(&self, id: u64) -> Div {
+    fn empty_track_header(&self, theme: impl theme::ThemeSource, id: u64) -> Div {
+        let theme = theme.active_theme();
         let ahead = self
             .pending_edits
             .pending_empty_tracks
@@ -358,8 +359,8 @@ impl EditorView {
             .items_center()
             .px_2()
             .border_l_1()
-            .border_color(rgb(theme::color(theme::PaletteRole::Border)))
-            .bg(rgb(theme::color(theme::PaletteRole::Surface)))
+            .border_color(rgb(theme::color_in(theme, theme::PaletteRole::Border)))
+            .bg(rgb(theme::color_in(theme, theme::PaletteRole::Surface)))
             .text_xs()
             .child(
                 div()
@@ -368,7 +369,12 @@ impl EditorView {
             )
     }
 
-    pub(super) fn proposed_arrangement_empty_track(&self, id: u64) -> Div {
+    pub(super) fn proposed_arrangement_empty_track(
+        &self,
+        theme: impl theme::ThemeSource,
+        id: u64,
+    ) -> Div {
+        let theme = theme.active_theme();
         div()
             .debug_selector(|| "arrangement-pending-empty-track".into())
             .w_full()
@@ -376,12 +382,19 @@ impl EditorView {
             .flex()
             .justify_end()
             .border_b_1()
-            .border_color(rgb(theme::color(theme::PaletteRole::Border)))
-            .children([self.empty_track_header(id).w(px(self.track_header_width()))])
+            .border_color(rgb(theme::color_in(theme, theme::PaletteRole::Border)))
+            .children([self
+                .empty_track_header(theme, id)
+                .w(px(self.track_header_width()))])
     }
 
-    pub(super) fn proposed_session_empty_track(&self, id: u64, width: f32) -> Stateful<Div> {
-        self.empty_track_header(id)
+    pub(super) fn proposed_session_empty_track(
+        &self,
+        theme: impl theme::ThemeSource,
+        id: u64,
+        width: f32,
+    ) -> Stateful<Div> {
+        self.empty_track_header(theme, id)
             .id(("session-pending-empty-track", id))
             .debug_selector(|| "session-pending-empty-track".into())
             .w(px(width))
@@ -405,7 +418,7 @@ impl EditorView {
                     NumericControlKind::HorizontalSlider,
                     spec,
                     f64::from(self.settings.track_defaults.committed.gain()),
-                    theme::control_style(),
+                    theme::control_style(&*cx),
                 )
             });
             if let Ok(config) = config {

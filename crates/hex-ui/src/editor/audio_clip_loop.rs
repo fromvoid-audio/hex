@@ -387,7 +387,8 @@ impl EditorView {
                 })
         };
         let (a, b) = (position(start), position(end));
-        let mut ruler = crate::editor::timeline_strip::loop_surface()
+        let active_theme = crate::theme::ActiveTheme::get(cx);
+        let mut ruler = crate::editor::timeline_strip::loop_surface(active_theme)
             .id("audio-loop-ruler")
             .debug_selector(|| "audio-loop-ruler".into())
             .w_full()
@@ -402,6 +403,7 @@ impl EditorView {
         });
         if let (Some(a), Some(b)) = (a, b) {
             ruler = ruler.children(crate::editor::timeline_strip::loop_range(
+                active_theme,
                 a,
                 b,
                 looping,

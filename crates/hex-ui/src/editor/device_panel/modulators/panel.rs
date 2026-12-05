@@ -55,6 +55,7 @@ pub(in crate::editor) fn panel_with_targets(
     view_data: Option<&NativeDeviceView>,
     is_effect: bool,
 ) -> Option<AnyElement> {
+    let active_theme = theme::ActiveTheme::get(cx);
     let state = view.state.as_ref()?;
     let id = device.id();
     let revision = state.revision;
@@ -106,6 +107,7 @@ pub(in crate::editor) fn panel_with_targets(
             device: id,
         };
         let add_button = action(
+            active_theme,
             format!("add-modulator-{}", id.value()),
             theme::text("+ modulator"),
         )
@@ -183,7 +185,7 @@ pub(in crate::editor) fn panel_with_targets(
         "device-modulator-slots",
         "modulators",
         "no modulators",
-        theme::device_style(theme::DeviceStyleRole::Control),
+        theme::device_style(active_theme, theme::DeviceStyleRole::Control),
     );
     let armed_modulator = selected.is_some_and(|output| {
         bank.sources().iter().any(|source| {
@@ -193,6 +195,7 @@ pub(in crate::editor) fn panel_with_targets(
     if armed_modulator {
         slot_cfg.header_action = Some(
             action(
+                active_theme,
                 format!("modulator-done-{}", id.value()),
                 theme::text("done"),
             )
@@ -212,7 +215,7 @@ pub(in crate::editor) fn panel_with_targets(
                 id: format!("mod-{}", source.id.value()).into(),
                 label: format!("unsupported {modulator_index}").into(),
                 value: "unsupported".into(),
-                accent_color: theme::color(theme::PaletteRole::Border),
+                accent_color: theme::color_in(active_theme, theme::PaletteRole::Border),
                 enabled: false,
                 armed: false,
                 unsupported: true,
@@ -226,7 +229,7 @@ pub(in crate::editor) fn panel_with_targets(
             continue;
         }
         modulator_index += 1;
-        let color = theme::element_colors(source.color).accent;
+        let color = theme::element_colors(active_theme, source.color).accent;
         let (preview, value, base) = slot_preview_and_value(source, kind);
         let ring = source_ring(bank, source.id, base, color);
         let slot_id = format!("mod-{}", source.id.value());

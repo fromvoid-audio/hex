@@ -716,6 +716,7 @@ pub(super) fn retained_controls(
     if !view.recording.gain.has_retained_take() {
         return div().into_any_element();
     }
+    let active_theme = theme::ActiveTheme::get(cx);
     let retry_available = view.gain_take_retry_available();
     let waiting = view
         .recording
@@ -744,6 +745,7 @@ pub(super) fn retained_controls(
         }))
         .child(
             super::waveform::button(
+                active_theme,
                 "↻",
                 if retry_available {
                     "retry retained gain take against its original source"
@@ -760,6 +762,7 @@ pub(super) fn retained_controls(
         )
         .child(
             super::waveform::button(
+                active_theme,
                 "×",
                 "explicitly discard retained gain take · unavailable while applying",
                 ("gain-take-discard", 0),
@@ -774,9 +777,11 @@ pub(super) fn retained_controls(
 }
 
 pub(super) fn controls(view: &mut EditorView, track: TrackId, cx: &mut Context<EditorView>) -> Div {
+    let active_theme = theme::ActiveTheme::get(cx);
     let armed = view.recording.gain.mode != Mode::Idle;
     let mut controls = div().flex().items_center().gap_1().child(
         super::waveform::button(
+            active_theme,
             if armed { "■" } else { "●" },
             if view.recording.gain.has_retained_take() {
                 "gain take retained · use the transport retry/discard controls"
@@ -819,7 +824,7 @@ pub(super) fn controls(view: &mut EditorView, track: TrackId, cx: &mut Context<E
                 NumericControlKind::HorizontalSlider,
                 spec,
                 f64::from(gain) * 100.0,
-                crate::theme::control_style(),
+                crate::theme::control_style(active_theme),
             )
         });
         let config = match config {

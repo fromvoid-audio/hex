@@ -18,11 +18,14 @@ fn assert_scope(v: &mut VisualTestContext, first: f32, last: f32, on: bool) {
     let b = content_bounds(v, "midi-loop-ruler");
     let scale_factor = v.update(|window, _| window.scale_factor());
     let scale = gpui::ScaledPixels::from(scale_factor);
-    let color: gpui::Background = gpui::Hsla::from(rgb(theme::color(if on {
-        theme::PaletteRole::Primary
-    } else {
-        theme::PaletteRole::Muted
-    })))
+    let color: gpui::Background = gpui::Hsla::from(rgb(theme::color_in(
+        &*v,
+        if on {
+            theme::PaletteRole::Primary
+        } else {
+            theme::PaletteRole::Muted
+        },
+    )))
     .opacity(if on { 0.94 } else { 0.62 })
     .into();
     let bars: Vec<_> = v

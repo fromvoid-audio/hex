@@ -68,7 +68,13 @@ fn native_picker_search_clear_keyboard_cancel_and_one_insertion(cx: &mut TestApp
         };
         assert_eq!(
             visual.rendered_background(first_row),
-            Some(gpui::rgb(crate::theme::color(crate::theme::PaletteRole::Primary)).into())
+            Some(
+                gpui::rgb(crate::theme::color_in(
+                    &visual,
+                    crate::theme::PaletteRole::Primary
+                ))
+                .into()
+            )
         );
         visual.simulate_keystrokes("escape");
         visual.run_until_parked();

@@ -57,8 +57,11 @@ fn ruler_respects_workspace_frame_and_only_the_bottom_map_remains(cx: &mut TestA
             assert!(map.top() > ruler.bottom());
             let body = visual.debug_bounds("arrangement-content").unwrap();
             let scale = gpui::ScaledPixels::from(visual.update(|window, _| window.scale_factor()));
-            let color: gpui::Background =
-                gpui::rgb(crate::theme::color(crate::theme::PaletteRole::Text)).into();
+            let color: gpui::Background = gpui::rgb(crate::theme::color_in(
+                &visual,
+                crate::theme::PaletteRole::Text,
+            ))
+            .into();
             let lines: Vec<_> = visual
                 .rendered_filled_quads("arrangement-playback-layer")
                 .into_iter()

@@ -32,6 +32,7 @@ impl EditorView {
             .scenes()
             .get(index + 1)
             .map(|scene| scene.id());
+        let active_theme = theme::ActiveTheme::get(cx);
         let selected = self.session_grid.selected_scene == Some(scene_id);
         let mut row = div()
             .w_full()
@@ -39,10 +40,13 @@ impl EditorView {
             .flex_shrink_0()
             .flex()
             .border_b_1()
-            .border_color(rgb(theme::color(theme::PaletteRole::Border)));
+            .border_color(rgb(theme::color_in(
+                active_theme,
+                theme::PaletteRole::Border,
+            )));
         for column in page.displayed_columns() {
             let Some(column) = column else {
-                row = row.child(pending_device_column(TRACK_COLUMN_WIDTH));
+                row = row.child(pending_device_column(active_theme, TRACK_COLUMN_WIDTH));
                 continue;
             };
             let Some(track) = state
@@ -76,11 +80,14 @@ impl EditorView {
                 .justify_between()
                 .px_2()
                 .border_l_1()
-                .border_color(rgb(theme::color(theme::PaletteRole::Border)))
+                .border_color(rgb(theme::color_in(
+                    active_theme,
+                    theme::PaletteRole::Border,
+                )))
                 .bg(rgb(if selected_cell {
-                    theme::color(theme::PaletteRole::Raised)
+                    theme::color_in(active_theme, theme::PaletteRole::Raised)
                 } else {
-                    theme::color(theme::PaletteRole::Background)
+                    theme::color_in(active_theme, theme::PaletteRole::Background)
                 }))
                 .text_xs()
                 .line_height(px(crate::editor::clip_name::CLIP_NAME_HEIGHT));
@@ -94,8 +101,10 @@ impl EditorView {
                         .gap(px(4.0))
                         .px(px(6.0))
                         .child(session_clip_backdrop(
+                            active_theme,
                             clip_id,
                             theme::clip_activity_fill(
+                                active_theme,
                                 track.color(),
                                 clip.flavor(),
                                 selected_cell,
@@ -106,6 +115,7 @@ impl EditorView {
                         .text_color(rgb(if !clip.active() {
                             theme::readable_text(
                                 theme::clip_activity_fill(
+                                    active_theme,
                                     track.color(),
                                     clip.flavor(),
                                     selected_cell,
@@ -116,10 +126,10 @@ impl EditorView {
                         } else {
                             match clip.flavor() {
                                 hex_project::ClipFlavor::Muted => {
-                                    theme::element_colors(track.color()).muted_text
+                                    theme::element_colors(active_theme, track.color()).muted_text
                                 }
                                 hex_project::ClipFlavor::Accent => {
-                                    theme::element_colors(track.color()).accent_text
+                                    theme::element_colors(active_theme, track.color()).accent_text
                                 }
                             }
                         }))
@@ -141,6 +151,7 @@ impl EditorView {
                             self.clip_alias_indicator(
                                 clip_id,
                                 theme::clip_activity_fill(
+                                    active_theme,
                                     track.color(),
                                     clip.flavor(),
                                     selected_cell,
@@ -151,6 +162,7 @@ impl EditorView {
                         )
                         .child(
                             self.session_icon(
+                                active_theme,
                                 "▶",
                                 "launch midi clip",
                                 ElementId::Name(
@@ -193,6 +205,7 @@ impl EditorView {
                         .child(self.clip_name_label(clip_id, &title))
                         .children(route_markers.into_iter().flatten().map(|marker| {
                             self.route_marker(
+                                active_theme,
                                 marker.glyph,
                                 marker.label,
                                 track_id.value(),
@@ -223,8 +236,10 @@ impl EditorView {
                         .gap(px(4.0))
                         .px(px(6.0))
                         .child(session_clip_backdrop(
+                            active_theme,
                             clip_id,
                             theme::clip_activity_fill(
+                                active_theme,
                                 track.color(),
                                 clip.flavor(),
                                 selected_cell,
@@ -235,6 +250,7 @@ impl EditorView {
                         .text_color(rgb(if !clip.active() {
                             theme::readable_text(
                                 theme::clip_activity_fill(
+                                    active_theme,
                                     track.color(),
                                     clip.flavor(),
                                     selected_cell,
@@ -245,10 +261,10 @@ impl EditorView {
                         } else {
                             match clip.flavor() {
                                 hex_project::ClipFlavor::Muted => {
-                                    theme::element_colors(track.color()).muted_text
+                                    theme::element_colors(active_theme, track.color()).muted_text
                                 }
                                 hex_project::ClipFlavor::Accent => {
-                                    theme::element_colors(track.color()).accent_text
+                                    theme::element_colors(active_theme, track.color()).accent_text
                                 }
                             }
                         }))
@@ -270,6 +286,7 @@ impl EditorView {
                             self.clip_alias_indicator(
                                 clip_id,
                                 theme::clip_activity_fill(
+                                    active_theme,
                                     track.color(),
                                     clip.flavor(),
                                     selected_cell,
@@ -280,6 +297,7 @@ impl EditorView {
                         )
                         .child(
                             self.session_icon(
+                                active_theme,
                                 "▶",
                                 "launch audio one-shot",
                                 ElementId::Name(
@@ -320,6 +338,7 @@ impl EditorView {
                         .child(self.clip_name_label(clip_id, clip.name()))
                         .children(route_markers.into_iter().flatten().map(|marker| {
                             self.route_marker(
+                                active_theme,
                                 marker.glyph,
                                 marker.label,
                                 track_id.value(),
@@ -344,7 +363,10 @@ impl EditorView {
                 }
                 Some(SessionCellContent::Stop) => {
                     cell = cell
-                        .text_color(rgb(theme::color(theme::PaletteRole::Muted)))
+                        .text_color(rgb(theme::color_in(
+                            active_theme,
+                            theme::PaletteRole::Muted,
+                        )))
                         .child(theme::text("stop"))
                         .child(theme::text("■"))
                         .on_click(cx.listener(move |view, _, window, cx| {
@@ -375,7 +397,10 @@ impl EditorView {
                 }
                 None => {
                     cell = cell
-                        .text_color(rgb(theme::color(theme::PaletteRole::Muted)))
+                        .text_color(rgb(theme::color_in(
+                            active_theme,
+                            theme::PaletteRole::Muted,
+                        )))
                         .child(theme::text("·"))
                         .on_click(cx.listener(move |view, _, window, cx| {
                             if view.session_callback_current(revision, generation)
@@ -453,14 +478,15 @@ impl EditorView {
             .items_center()
             .gap(px(4.0))
             .bg(rgb(if selected {
-                theme::color(theme::PaletteRole::Raised)
+                theme::color_in(active_theme, theme::PaletteRole::Raised)
             } else {
-                theme::color(theme::PaletteRole::Surface)
+                theme::color_in(active_theme, theme::PaletteRole::Surface)
             }))
             .text_xs()
-            .text_color(rgb(theme::color(theme::PaletteRole::Text)))
+            .text_color(rgb(theme::color_in(active_theme, theme::PaletteRole::Text)))
             .child(
                 self.session_icon(
+                    active_theme,
                     "▶",
                     "launch scene",
                     ("session-launch-scene", scene_id.value()),

@@ -309,6 +309,7 @@ impl EditorView {
             && self.midi_editor.piano_pitch_zoom.is_none()
             && !self.midi_editor.pan.enabled
             && self.midi_editor.pan.gesture.is_none();
+        let active_theme = theme::ActiveTheme::get(cx);
         let mut roll = div()
             .id("midi-note-roll")
             .relative()
@@ -316,9 +317,9 @@ impl EditorView {
             .flex_1()
             .min_w_0()
             .overflow_hidden()
-            .bg(rgb(theme::color(theme::PaletteRole::Background)))
+            .bg(rgb(active_theme.color(theme::PaletteRole::Background)))
             .border_1()
-            .border_color(rgb(theme::color(theme::PaletteRole::Border)))
+            .border_color(rgb(active_theme.color(theme::PaletteRole::Border)))
             .track_focus(&self.midi_editor.focus)
             .key_context("hex_midi")
             .debug_selector(|| "midi-note-roll".into());
@@ -410,9 +411,9 @@ impl EditorView {
             .flex_shrink_0()
             .flex()
             .flex_row()
-            .bg(rgb(theme::color(theme::PaletteRole::Surface)))
+            .bg(rgb(active_theme.color(theme::PaletteRole::Surface)))
             .border_t_1()
-            .border_color(rgb(theme::color(theme::PaletteRole::Border)));
+            .border_color(rgb(active_theme.color(theme::PaletteRole::Border)));
         let target = chrome::MidiClipTarget {
             clip_id,
             revision,

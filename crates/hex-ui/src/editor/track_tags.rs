@@ -314,7 +314,7 @@ impl EditorView {
             .items_center()
             .justify_center()
             .rounded_full()
-            .bg(rgb(theme::color(theme::PaletteRole::Background)))
+            .bg(rgb(theme::color_in(&*cx, theme::PaletteRole::Background)))
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .on_click(
                 cx.listener(move |view, event: &gpui::ClickEvent, window, cx| {
@@ -334,7 +334,9 @@ impl EditorView {
                     .debug_selector(move || format!("track-tag-dot-{}", id.value()))
                     .size(px(10.0))
                     .rounded_full()
-                    .bg(rgb(theme::element_colors(tag_element_color(&first)).accent)),
+                    .bg(rgb(
+                        theme::element_colors(&*cx, tag_element_color(&first)).accent
+                    )),
             );
         Some(
             div()

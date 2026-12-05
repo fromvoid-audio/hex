@@ -124,11 +124,12 @@ impl EditorView {
         if !self.recording.controller_input.ports.is_empty() {
             choices.push(theme::text("all ports"));
         }
+        let active_theme = theme::ActiveTheme::get(cx);
         let port_config = SelectorConfig::new(
             "controller-input-port",
             choices,
             self.recording.controller_input.port_selector_index(),
-            theme::control_style(),
+            theme::control_style(active_theme),
         );
         let channel_choices = (1..=16)
             .map(|channel| theme::text(format!("channel {channel}")))
@@ -137,7 +138,7 @@ impl EditorView {
             "controller-input-channel",
             channel_choices,
             self.recording.controller_input.channel_selector_index(),
-            theme::control_style(),
+            theme::control_style(active_theme),
         );
         let mpe_zone_choices = [
             theme::text("mpe off"),
@@ -148,7 +149,7 @@ impl EditorView {
             "controller-input-mpe-zone",
             mpe_zone_choices,
             self.recording.controller_input.mpe_zone_selector_index(),
-            theme::control_style(),
+            theme::control_style(active_theme),
         );
         let mpe_members_choices = (1_u8..=15).map(|count| {
             if count == 1 {
@@ -161,7 +162,7 @@ impl EditorView {
             "controller-input-mpe-members",
             mpe_members_choices,
             self.recording.controller_input.mpe_members_selector_index(),
-            theme::control_style(),
+            theme::control_style(active_theme),
         );
         let mpe_member_bend_config = SelectorConfig::new(
             "controller-input-mpe-member-bend",
@@ -169,7 +170,7 @@ impl EditorView {
             self.recording
                 .controller_input
                 .mpe_member_bend_selector_index(),
-            theme::control_style(),
+            theme::control_style(active_theme),
         );
         let mpe_master_bend_config = SelectorConfig::new(
             "controller-input-mpe-master-bend",
@@ -177,7 +178,7 @@ impl EditorView {
             self.recording
                 .controller_input
                 .mpe_master_bend_selector_index(),
-            theme::control_style(),
+            theme::control_style(active_theme),
         );
         let (
             Ok(port_config),

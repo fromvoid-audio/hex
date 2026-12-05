@@ -110,6 +110,7 @@ pub(super) fn render_body(
     device_view: &NativeDeviceView,
     sample_rate: u32,
 ) -> Stateful<Div> {
+    let active_theme = theme::ActiveTheme::get(cx);
     let identity = DeviceControlIdentity {
         class: NativeDeviceClass::Effect,
         type_id: device_view.type_id,
@@ -143,7 +144,7 @@ pub(super) fn render_body(
     );
     let mode_parameter = parameter(device_view.parameters.as_slice(), id(201));
     let mode_control = mode_parameter.map_or_else(
-        || unavailable("mode"),
+        || unavailable(active_theme, "mode"),
         |parameter| {
             parameter_control_with_presentation(
                 view,
@@ -172,6 +173,7 @@ pub(super) fn render_body(
         .child(mode_control);
     toolbar = toolbar.child(
         action_button(
+            active_theme,
             format!("eq-upgrade-{}", device.value()),
             "edit nodes",
             "upgrade all five authored banks to flexible eq",
@@ -215,10 +217,14 @@ pub(super) fn render_body(
             band_letter(bank)
         )))
         .text_size(px(8.0))
-        .text_color(rgb(theme::color(theme::PaletteRole::Muted)));
+        .text_color(rgb(theme::color_in(
+            active_theme,
+            theme::PaletteRole::Muted,
+        )));
 
     let graph_model = graph_model(
         view,
+        active_theme,
         GraphModelRequest {
             device,
             owner,
@@ -243,11 +249,14 @@ pub(super) fn render_body(
             .items_center()
             .justify_center()
             .text_size(px(8.0))
-            .text_color(rgb(theme::color(theme::PaletteRole::Muted)))
+            .text_color(rgb(theme::color_in(
+                active_theme,
+                theme::PaletteRole::Muted,
+            )))
             .child(theme::text("response unavailable"));
     };
     let selected = panel.selected_band.min(BAND_COUNT - 1);
-    let controls = crate::device_composition::control_row()
+    let controls = crate::device_composition::control_row(active_theme)
         .id(ElementId::Name(
             format!("eq8-selected-{}", device.value()).into(),
         ))
@@ -293,10 +302,10 @@ pub(super) fn render_body(
             id(202),
             "out",
         ));
-    let main = crate::device_composition::plot_column(toolbar, graph, controls).id(
+    let main = crate::device_composition::plot_column(active_theme, toolbar, graph, controls).id(
         ElementId::Name(format!("eq8-main-{}", device.value()).into()),
     );
-    crate::device_composition::split_body(left, main)
+    crate::device_composition::split_body(active_theme, left, main)
         .id(ElementId::Name(
             format!("eq8-body-{}", device.value()).into(),
         ))
@@ -308,6 +317,7 @@ fn audition_toggle(
     cx: &mut Context<EditorView>,
     device: DeviceId,
 ) -> Stateful<Div> {
+    let active_theme = theme::ActiveTheme::get(cx);
     let armed = view
         .device_panel
         .eq8_panels
@@ -320,11 +330,11 @@ fn audition_toggle(
             format!("eq8-audition-arm-{}", device.value()),
             "eq8 band audition",
             armed,
-            super::control_style(),
+            super::control_style(active_theme),
         ) else {
             return div()
                 .id(ElementId::Name("eq8-audition-unavailable".into()))
-                .child(unavailable("audition toggle unavailable"));
+                .child(unavailable(active_theme, "audition toggle unavailable"));
         };
         let config = config.with_appearance(ToggleAppearance::CompactIconButton);
         let entity = cx.new(|control_cx| Toggle::from_config(control_cx, config));
@@ -350,11 +360,11 @@ fn audition_toggle(
     let Some(control) = view.device_panel.eq8_audition_toggles.get(&device) else {
         return div()
             .id(ElementId::Name("eq8-audition-unavailable".into()))
-            .child(unavailable("audition toggle unavailable"));
+            .child(unavailable(active_theme, "audition toggle unavailable"));
     };
     let entity = control.entity.clone();
     entity.update(cx, |toggle, cx| {
-        let _ = toggle.set_external_style(super::control_style(), cx);
+        let _ = toggle.set_external_style(super::control_style(active_theme), cx);
         toggle.set_checked(armed, cx);
     });
     div()
@@ -398,66 +408,68 @@ fn band_list(
     bank: usize,
     selected: u8,
 ) -> Div {
+    let active_theme = theme::ActiveTheme::get(cx);
     let mut rows = Vec::with_capacity(BAND_COUNT);
     for band in 0..BAND_COUNT {
         let index = band + 1;
         let selected = selected & (1 << band) != 0;
-        let row = hex_widgets::device_compact_row(super::device_layout_style(), selected)
-            .id(ElementId::Name(
-                format!("eq8-band-row-{}-{band}", device.value()).into(),
-            ))
-            .debug_selector(move || format!("eq8-band-row-{}-{band}", device.value()))
-            .w(px(92.0))
-            .h(px(17.0))
-            .flex()
-            .items_center()
-            .gap(px(2.0))
-            .on_click(cx.listener(move |view, _, _, cx| {
-                if !finalize_controls(view, cx) {
-                    return;
-                }
-                if let Some(panel) = view.device_panel.eq8_panels.get_mut(&device) {
-                    panel.selected_band = band;
-                    panel.selected_bands = None;
-                    panel.collapse_band = None;
-                }
-                cx.notify();
-            }))
-            .child(
-                div()
-                    .id(ElementId::Name(
-                        format!("eq8-band-select-{}-{band}", device.value()).into(),
-                    ))
-                    .w(px(10.0))
-                    .h(px(14.0))
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .text_size(px(8.0))
-                    .text_color(rgb(if selected {
-                        theme::color(theme::PaletteRole::Secondary)
-                    } else {
-                        theme::color(theme::PaletteRole::Muted)
-                    }))
-                    .child(theme::text(index.to_string())),
-            )
-            .child(compact_control(
-                view,
-                cx,
-                device,
-                identity,
-                device_view,
-                band_id(bank, band, 0),
-                "on",
-            ))
-            .child(compact_selector(
-                view,
-                cx,
-                device,
-                identity,
-                device_view,
-                band_id(bank, band, 1),
-            ));
+        let row =
+            hex_widgets::device_compact_row(super::device_layout_style(active_theme), selected)
+                .id(ElementId::Name(
+                    format!("eq8-band-row-{}-{band}", device.value()).into(),
+                ))
+                .debug_selector(move || format!("eq8-band-row-{}-{band}", device.value()))
+                .w(px(92.0))
+                .h(px(17.0))
+                .flex()
+                .items_center()
+                .gap(px(2.0))
+                .on_click(cx.listener(move |view, _, _, cx| {
+                    if !finalize_controls(view, cx) {
+                        return;
+                    }
+                    if let Some(panel) = view.device_panel.eq8_panels.get_mut(&device) {
+                        panel.selected_band = band;
+                        panel.selected_bands = None;
+                        panel.collapse_band = None;
+                    }
+                    cx.notify();
+                }))
+                .child(
+                    div()
+                        .id(ElementId::Name(
+                            format!("eq8-band-select-{}-{band}", device.value()).into(),
+                        ))
+                        .w(px(10.0))
+                        .h(px(14.0))
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .text_size(px(8.0))
+                        .text_color(rgb(if selected {
+                            theme::color_in(active_theme, theme::PaletteRole::Secondary)
+                        } else {
+                            theme::color_in(active_theme, theme::PaletteRole::Muted)
+                        }))
+                        .child(theme::text(index.to_string())),
+                )
+                .child(compact_control(
+                    view,
+                    cx,
+                    device,
+                    identity,
+                    device_view,
+                    band_id(bank, band, 0),
+                    "on",
+                ))
+                .child(compact_selector(
+                    view,
+                    cx,
+                    device,
+                    identity,
+                    device_view,
+                    band_id(bank, band, 1),
+                ));
         rows.push(row);
     }
     let mut column = crate::device_composition::rail_column()
@@ -470,11 +482,11 @@ fn band_list(
         .flex()
         .flex_col()
         .gap(px(1.0))
-        .child(section_heading("bands"));
+        .child(section_heading(active_theme, "bands"));
     for row in rows {
         column = column.child(row);
     }
-    crate::device_composition::compact_rail(column)
+    crate::device_composition::compact_rail(active_theme, column)
         .w(px(96.0))
         .flex_shrink_0()
 }
@@ -489,7 +501,7 @@ fn compact_control(
     label: &'static str,
 ) -> Div {
     let Some(parameter) = parameter(device_view.parameters.as_slice(), parameter_id) else {
-        return unavailable(label);
+        return unavailable(&*cx, label);
     };
     let presentation = match parameter.descriptor.kind {
         hex_lattice_contract::ParameterKind::Bool => ControlPresentation::CompactButton,
@@ -518,7 +530,7 @@ fn compact_selector(
     parameter_id: ParameterId,
 ) -> Div {
     let Some(parameter) = parameter(device_view.parameters.as_slice(), parameter_id) else {
-        return unavailable("type");
+        return unavailable(&*cx, "type");
     };
     parameter_control_with_presentation(
         view,
@@ -539,22 +551,25 @@ fn lane_button(
     label: &'static str,
 ) -> Stateful<Div> {
     let selected = lane == selected_lane;
-    hex_widgets::device_segment(theme::text(label), theme::device_segment_style(selected))
-        .id(ElementId::Name(
-            format!("eq8-lane-{}-{lane}", device.value()).into(),
-        ))
-        .debug_selector(move || format!("eq8-lane-{}-{lane}", device.value()))
-        .w(px(18.0))
-        .h(px(14.0))
-        .on_click(cx.listener(move |view, _, _, cx| {
-            if !finalize_controls(view, cx) {
-                return;
-            }
-            if let Some(panel) = view.device_panel.eq8_panels.get_mut(&device) {
-                panel.selected_lane = lane;
-            }
-            cx.notify();
-        }))
+    hex_widgets::device_segment(
+        theme::text(label),
+        theme::device_segment_style(&*cx, selected),
+    )
+    .id(ElementId::Name(
+        format!("eq8-lane-{}-{lane}", device.value()).into(),
+    ))
+    .debug_selector(move || format!("eq8-lane-{}-{lane}", device.value()))
+    .w(px(18.0))
+    .h(px(14.0))
+    .on_click(cx.listener(move |view, _, _, cx| {
+        if !finalize_controls(view, cx) {
+            return;
+        }
+        if let Some(panel) = view.device_panel.eq8_panels.get_mut(&device) {
+            panel.selected_lane = lane;
+        }
+        cx.notify();
+    }))
 }
 
 fn band_letter(bank: usize) -> char {
@@ -575,15 +590,15 @@ fn bank_label(bank: usize) -> &'static str {
     }
 }
 
-fn section_heading(label: &'static str) -> Div {
-    hex_widgets::device_caption(theme::text(label), super::control_style())
+fn section_heading(theme: impl theme::ThemeSource, label: &'static str) -> Div {
+    hex_widgets::device_caption(theme::text(label), super::control_style(theme))
 }
 
-fn unavailable(label: &'static str) -> Div {
+fn unavailable(theme: impl theme::ThemeSource, label: &'static str) -> Div {
     div()
         .w(px(46.0))
         .h(px(14.0))
         .text_size(px(7.0))
-        .text_color(rgb(theme::color(theme::PaletteRole::Muted)))
+        .text_color(rgb(theme::color_in(theme, theme::PaletteRole::Muted)))
         .child(theme::text(label))
 }

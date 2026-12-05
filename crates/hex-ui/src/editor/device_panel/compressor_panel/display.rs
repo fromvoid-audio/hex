@@ -351,10 +351,11 @@ pub(in crate::editor::device_panel) fn tick_isolated(
     if mounted.is_empty() {
         return;
     }
+    let active_theme = theme::ActiveTheme::get(cx);
     let now = Instant::now();
-    let colors = theme::meter_colors();
-    let style = theme::device_style(theme::DeviceStyleRole::Display);
-    let text_color = theme::color(theme::PaletteRole::Text);
+    let colors = theme::meter_colors(active_theme);
+    let style = theme::device_style(active_theme, theme::DeviceStyleRole::Display);
+    let text_color = theme::color_in(active_theme, theme::PaletteRole::Text);
     let mut any_changed = false;
     for (id, entity) in mounted {
         let Some(device) = view
@@ -390,11 +391,12 @@ pub(super) fn mode_buttons(
     let Some(display) = view.device_panel.compressor_displays.get(&device) else {
         return row;
     };
+    let active_theme = theme::ActiveTheme::get(cx);
     for (index, (target, focus)) in Mode::ALL.into_iter().zip(&display.focus).enumerate() {
-        let mut style = theme::action_style();
-        let focus_color = theme::color(theme::PaletteRole::Primary);
+        let mut style = theme::action_style(active_theme);
+        let focus_color = theme::color_in(active_theme, theme::PaletteRole::Primary);
         if mode == target {
-            let accent = theme::color(theme::PaletteRole::Secondary);
+            let accent = theme::color_in(active_theme, theme::PaletteRole::Secondary);
             style = style.with_state_colors(accent, theme::readable_text(accent, style.text));
         }
         let selector = format!("compressor-view-{}-{}", target.label(), device.value());
@@ -449,10 +451,11 @@ pub(super) fn render(
     threshold_db: Option<f32>,
     curve: Option<Result<CompressorTransferCurve, String>>,
 ) -> Div {
+    let active_theme = theme::ActiveTheme::get(cx);
     let now = Instant::now();
-    let colors = theme::meter_colors();
-    let style = theme::device_style(theme::DeviceStyleRole::Display);
-    let text_color = theme::color(theme::PaletteRole::Text);
+    let colors = theme::meter_colors(active_theme);
+    let style = theme::device_style(active_theme, theme::DeviceStyleRole::Display);
+    let text_color = theme::color_in(active_theme, theme::PaletteRole::Text);
     let snapshot = DisplaySnapshot {
         mode,
         reading,
@@ -783,9 +786,10 @@ mod tests {
     #[test]
     fn sync_live_notifies_on_reading_and_activity_scroll_and_idles_when_stopped() {
         let start = Instant::now();
-        let colors = theme::meter_colors();
-        let style = theme::device_style(theme::DeviceStyleRole::Display);
-        let text_color = theme::color(theme::PaletteRole::Text);
+        let active_theme = theme::ActiveTheme::default();
+        let colors = theme::meter_colors(active_theme);
+        let style = theme::device_style(active_theme, theme::DeviceStyleRole::Display);
+        let text_color = theme::color_in(active_theme, theme::PaletteRole::Text);
         let device = hex_project::Editor::new(hex_project::Project::new(48_000).unwrap(), 8)
             .and_then(|mut editor| {
                 let hex_project::Created::Track(track) =

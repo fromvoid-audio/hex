@@ -277,8 +277,11 @@ fn group_leading_resize_paints_and_commits_the_same_destructive_prefix(cx: &mut 
     visual.simulate_mouse_move(end, Some(MouseButton::Left), Modifiers::default());
     visual.run_until_parked();
     let scale = gpui::ScaledPixels::from(visual.update(|window, _| window.scale_factor()));
-    let secondary: gpui::Background =
-        gpui::rgb(crate::theme::color(crate::theme::PaletteRole::Secondary)).into();
+    let secondary: gpui::Background = gpui::rgb(crate::theme::color_in(
+        &visual,
+        crate::theme::PaletteRole::Secondary,
+    ))
+    .into();
     let retained: Vec<_> = visual
         .rendered_filled_quads("midi-note-roll")
         .into_iter()

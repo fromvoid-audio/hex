@@ -315,23 +315,16 @@ fn playback_vector_controls_follow_actual_transport_status(cx: &mut TestAppConte
     );
     assert!(visual.debug_bounds("transport-pause-icon").is_none());
 
-    struct RestoreTheme(hex_preferences::ThemePreferences);
-    impl Drop for RestoreTheme {
-        fn drop(&mut self) {
-            crate::theme::apply_preferences(self.0);
-        }
-    }
-    let original = crate::theme::preferences();
-    let _restore = RestoreTheme(original);
+    let original = crate::theme::preferences_in(&visual);
     for (background, text) in [(0x20, 0xe0), (0xe0, 0x20)] {
         let mut preferences = original;
         preferences.background = hex_preferences::RgbColor::new(background, background, background);
         preferences.text = hex_preferences::RgbColor::new(text, text, text);
-        crate::theme::apply_preferences(preferences);
+        cx.update(|cx| crate::theme::apply_preferences_in(cx, preferences));
         visual.simulate_mouse_move(gpui::point(px(2.0), px(500.0)), None, Modifiers::default());
         editor.update(cx, |_, cx| cx.notify());
         visual.run_until_parked();
-        let style = crate::theme::action_style();
+        let style = crate::theme::action_style(&visual);
         let normal = gpui::Hsla::from(gpui::rgb(style.text));
         assert!(
             visual
@@ -407,23 +400,16 @@ fn transport_edit_vectors_keep_history_commands_and_theme_colors(cx: &mut TestAp
     for selector in ["transport-play-icon", "transport-stop-icon"] {
         assert!(!visual.rendered_monochrome_colors(selector).is_empty());
     }
-    struct RestoreTheme(hex_preferences::ThemePreferences);
-    impl Drop for RestoreTheme {
-        fn drop(&mut self) {
-            crate::theme::apply_preferences(self.0);
-        }
-    }
-    let original = crate::theme::preferences();
-    let _restore = RestoreTheme(original);
+    let original = crate::theme::preferences_in(&visual);
     for (background, text) in [(0x20, 0xe0), (0xe0, 0x20)] {
         let mut preferences = original;
         preferences.background = hex_preferences::RgbColor::new(background, background, background);
         preferences.text = hex_preferences::RgbColor::new(text, text, text);
-        crate::theme::apply_preferences(preferences);
+        cx.update(|cx| crate::theme::apply_preferences_in(cx, preferences));
         visual.simulate_mouse_move(gpui::point(px(2.0), px(500.0)), None, Modifiers::default());
         editor.update(cx, |_, cx| cx.notify());
         visual.run_until_parked();
-        let style = crate::theme::action_style();
+        let style = crate::theme::action_style(&visual);
         assert!(
             visual
                 .rendered_monochrome_colors("transport-stop-icon")

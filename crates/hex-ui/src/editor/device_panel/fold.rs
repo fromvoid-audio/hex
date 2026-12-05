@@ -31,9 +31,10 @@ pub(super) fn frame(
             |metadata| metadata.name.clone(),
         ))
     };
+    let active_theme = theme::ActiveTheme::get(cx);
     hex_widgets::device_frame_header_only(
         device_drag_title(view, cx, device, class, title),
-        theme::device_frame_style(view.device_panel.is_selected(device.id())),
+        theme::device_frame_style(active_theme, view.device_panel.is_selected(device.id())),
         leading,
         actions,
     )

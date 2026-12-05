@@ -50,6 +50,7 @@ pub(in crate::editor) fn render_device_card_target(
         replace: Some(device),
     };
     let active_replace = active == Some(replacement_target);
+    let active_theme = theme::ActiveTheme::get(cx);
     let selector = format!("device-drop-card-{}", device.value());
     let entity = cx.entity();
     let target_visible_bounds = visible_chain_bounds.clone();
@@ -63,7 +64,10 @@ pub(in crate::editor) fn render_device_card_target(
         .h(px(DEVICE_FRAME_HEIGHT))
         .flex_shrink_0()
         .drag_over::<drag::NativeDeviceDrag>(move |style, _, _, _| {
-            style.bg(rgb(theme::color(theme::PaletteRole::Hover)))
+            style.bg(rgb(theme::color_in(
+                active_theme,
+                theme::PaletteRole::Hover,
+            )))
         })
         .on_drag_move::<drag::NativeDeviceDrag>(move |event, _, cx| {
             let Some(payload) = event
@@ -139,10 +143,11 @@ pub(in crate::editor) fn render_device_card_target(
         .child(insertion_gap(cx, device));
     if is_sampler {
         wrapper = wrapper
-            .drag_over::<drag::BrowserAudioDrag>(|style, _, _, _| {
-                style
-                    .border_1()
-                    .border_color(rgb(theme::color(theme::PaletteRole::Secondary)))
+            .drag_over::<drag::BrowserAudioDrag>(move |style, _, _, _| {
+                style.border_1().border_color(rgb(theme::color_in(
+                    active_theme,
+                    theme::PaletteRole::Secondary,
+                )))
             })
             .on_drop(
                 cx.listener(move |view, payload: &drag::BrowserAudioDrag, _, cx| {
@@ -159,7 +164,10 @@ pub(in crate::editor) fn render_device_card_target(
                 .top_0()
                 .w(px(2.0))
                 .h(px(DEVICE_FRAME_HEIGHT))
-                .bg(rgb(theme::color(theme::PaletteRole::Secondary))),
+                .bg(rgb(theme::color_in(
+                    active_theme,
+                    theme::PaletteRole::Secondary,
+                ))),
         );
     }
     if active_right {
@@ -171,11 +179,15 @@ pub(in crate::editor) fn render_device_card_target(
                 .top_0()
                 .w(px(2.0))
                 .h(px(DEVICE_FRAME_HEIGHT))
-                .bg(rgb(theme::color(theme::PaletteRole::Secondary))),
+                .bg(rgb(theme::color_in(
+                    active_theme,
+                    theme::PaletteRole::Secondary,
+                ))),
         );
     }
     if replace_vst3 {
         wrapper = with_replace_pad(
+            active_theme,
             wrapper,
             move || format!("vst3-replace-{}", device.value()),
             active_replace,
@@ -189,7 +201,10 @@ pub(in crate::editor) fn render_device_card_target(
                 .top_0()
                 .bottom_0()
                 .border_1()
-                .border_color(rgb(theme::color(theme::PaletteRole::Secondary))),
+                .border_color(rgb(theme::color_in(
+                    active_theme,
+                    theme::PaletteRole::Secondary,
+                ))),
         );
     }
     wrapper
@@ -262,6 +277,7 @@ pub(in crate::editor) fn render_device_end_target(
             };
             drag.destination.get() == Some(expected)
         });
+    let active_theme = theme::ActiveTheme::get(cx);
     let entity = cx.entity();
     let target_visible_bounds = visible_chain_bounds.clone();
     let selector = format!("device-drop-end-{}", target.track.value());
@@ -275,12 +291,15 @@ pub(in crate::editor) fn render_device_end_target(
         .flex_shrink_0()
         .on_mouse_down(MouseButton::Left, select_insertion(cx, None))
         .bg(rgb(if active {
-            theme::color(theme::PaletteRole::Hover)
+            theme::color_in(active_theme, theme::PaletteRole::Hover)
         } else {
-            theme::color(theme::PaletteRole::Surface)
+            theme::color_in(active_theme, theme::PaletteRole::Surface)
         }))
         .drag_over::<drag::NativeDeviceDrag>(move |style, _, _, _| {
-            style.bg(rgb(theme::color(theme::PaletteRole::Hover)))
+            style.bg(rgb(theme::color_in(
+                active_theme,
+                theme::PaletteRole::Hover,
+            )))
         })
         .on_drag_move::<drag::NativeDeviceDrag>(move |event, _, cx| {
             let Some(payload) = event
@@ -339,7 +358,10 @@ pub(in crate::editor) fn render_device_end_target(
                 .top_0()
                 .w(px(2.0))
                 .h(px(DEVICE_FRAME_HEIGHT))
-                .bg(rgb(theme::color(theme::PaletteRole::Secondary))),
+                .bg(rgb(theme::color_in(
+                    active_theme,
+                    theme::PaletteRole::Secondary,
+                ))),
         );
     }
     receiver

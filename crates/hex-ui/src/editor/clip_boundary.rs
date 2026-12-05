@@ -254,9 +254,9 @@ pub(super) fn pixel_backdrop_shell<T: gpui::IntoElement + gpui::Styled>(
                     #[cfg(any(test, feature = "ui-test-support"))]
                     observed_anchor.set(Some(bounds));
                 },
-                move |bounds, _, window, _| {
+                move |bounds, _, window, cx| {
                     let color = rgb(paint_style.outline).into();
-                    paint_backdrop(bounds, &paint_style, color, window);
+                    paint_backdrop(bounds, &paint_style, color, window, cx);
                     paint_resolved_trailing(bounds, &paint_style, color, window);
                 },
             )
@@ -364,11 +364,11 @@ pub(super) fn backdrop_shell(
                     #[cfg(any(test, feature = "ui-test-support"))]
                     observed_anchor.set(Some(bounds));
                 },
-                move |bounds, _, window, _| {
+                move |bounds, _, window, cx| {
                     if visible {
                         let color = window.text_style().color;
                         window.paint_ordered_group(|window| {
-                            paint_backdrop(bounds, &paint_style, color, window);
+                            paint_backdrop(bounds, &paint_style, color, window, cx);
                         });
                         paint_resolved_trailing(bounds, &paint_style, color, window);
                     }
@@ -452,6 +452,7 @@ pub(super) fn paint_backdrop(
     style: &Backdrop,
     color: gpui::Hsla,
     window: &mut gpui::Window,
+    theme: impl crate::theme::ThemeSource,
 ) {
     paint_backdrop_with_cut(
         bounds,
@@ -465,6 +466,7 @@ pub(super) fn paint_backdrop(
             color,
         },
         window,
+        theme,
     );
 }
 
@@ -472,7 +474,9 @@ pub(super) fn paint_backdrop_with_cut(
     bounds: gpui::Bounds<gpui::Pixels>,
     paint: BackdropCutPaint<'_>,
     window: &mut gpui::Window,
+    theme: impl crate::theme::ThemeSource,
 ) {
+    let active_theme = theme.active_theme();
     let BackdropCutPaint {
         body,
         header_color,
@@ -517,7 +521,17 @@ pub(super) fn paint_backdrop_with_cut(
     };
     let paint_header_gradient = |window: &mut gpui::Window| {
         if let Some(gradient) = header_gradient {
-            gradient.paint(bounds, header_height, stroke, cut, header_color, window);
+            gradient.paint(
+                super::clip_header_loop::HeaderGradientPaint {
+                    bounds,
+                    header_height,
+                    stroke,
+                    cut,
+                    color: header_color,
+                },
+                window,
+                active_theme,
+            );
         }
     };
     if cut == 0.0 {

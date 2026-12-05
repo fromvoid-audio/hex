@@ -88,22 +88,36 @@ pub(super) fn variations(base: Scale, max_move: f32, seed: u64) -> Vec<Scale> {
     choices
 }
 
-fn color(role: theme::PaletteRole) -> u32 {
-    theme::color(role)
+fn color(theme: impl theme::ThemeSource, role: theme::PaletteRole) -> u32 {
+    theme::color_in(theme, role)
 }
-fn line(window: &mut Window, a: (f32, f32), b: (f32, f32), role: theme::PaletteRole, width: f32) {
+fn line(
+    window: &mut Window,
+    theme: impl theme::ThemeSource,
+    a: (f32, f32),
+    b: (f32, f32),
+    role: theme::PaletteRole,
+    width: f32,
+) {
     let mut path = PathBuilder::stroke(px(width));
     path.move_to(point(px(a.0), px(a.1)));
     path.line_to(point(px(b.0), px(b.1)));
     if let Ok(path) = path.build() {
-        window.paint_path(path, rgb(color(role)));
+        window.paint_path(path, rgb(color(theme, role)));
     }
 }
-fn dot(window: &mut Window, x: f32, y: f32, r: f32, role: theme::PaletteRole) {
+fn dot(
+    window: &mut Window,
+    theme: impl theme::ThemeSource,
+    x: f32,
+    y: f32,
+    r: f32,
+    role: theme::PaletteRole,
+) {
     window.paint_quad(
         fill(
             Bounds::from_corners(point(px(x - r), px(y - r)), point(px(x + r), px(y + r))),
-            rgb(color(role)),
+            rgb(color(theme, role)),
         )
         .corner_radii(px(r)),
     );
@@ -129,7 +143,7 @@ fn label(
     let run = gpui::TextRun {
         len: text.len(),
         font: window.text_style().font(),
-        color: rgb(color(role)).into(),
+        color: rgb(color(&*cx, role)).into(),
         background_color: None,
         underline: None,
         strikethrough: None,
@@ -147,12 +161,14 @@ pub(super) fn pitch(
     window: &mut Window,
     cx: &mut App,
 ) {
+    let active_theme = theme::ActiveTheme::get(cx);
     let left = f32::from(bounds.left());
     let top = f32::from(bounds.top());
     let width = f32::from(bounds.size.width);
     let mid = top + 48.0;
     line(
         window,
+        active_theme,
         (left, mid),
         (left + width, mid),
         theme::PaletteRole::Border,
@@ -173,12 +189,20 @@ pub(super) fn pitch(
         };
         line(
             window,
+            active_theme,
             (x, mid - 12.0),
             (x, mid + 12.0),
             role,
             if i == selected { 2.0 } else { 1.0 },
         );
-        dot(window, x, mid, if i == selected { 5.0 } else { 3.0 }, role);
+        dot(
+            window,
+            active_theme,
+            x,
+            mid,
+            if i == selected { 5.0 } else { 3.0 },
+            role,
+        );
         label(window, cx, format!("{}", i + 1), x - 3.0, mid - 31.0, role);
         if s.count() <= 16 || i == selected {
             label(
@@ -325,6 +349,7 @@ pub(super) fn palette(view: &EditorView, cx: &mut Context<EditorView>) -> Statef
                     }
                 },
                 move |bounds, _, window, cx| {
+                    let active_theme = theme::ActiveTheme::get(cx);
                     let left = f32::from(bounds.left());
                     let top = f32::from(bounds.top());
                     label(
@@ -340,13 +365,20 @@ pub(super) fn palette(view: &EditorView, cx: &mut Context<EditorView>) -> Statef
                             continue;
                         }
                         let (x, y) = palette_node_center(bounds, pos);
-                        dot(window, x, y, 3.0, theme::PaletteRole::Secondary);
+                        dot(
+                            window,
+                            active_theme,
+                            x,
+                            y,
+                            3.0,
+                            theme::PaletteRole::Secondary,
+                        );
                     }
                     if let Some(&pos) = draw_positions.first()
                         && hovered != Some(0)
                     {
                         let (x, y) = palette_node_center(bounds, pos);
-                        dot(window, x, y, 5.0, theme::PaletteRole::Primary);
+                        dot(window, active_theme, x, y, 5.0, theme::PaletteRole::Primary);
                     }
                     if let Some(i) = hovered
                         && let Some(&pos) = draw_positions.get(i)
@@ -357,9 +389,16 @@ pub(super) fn palette(view: &EditorView, cx: &mut Context<EditorView>) -> Statef
                         } else {
                             theme::PaletteRole::Waveform
                         };
-                        dot_rgba(window, x, y, 9.0, (color(halo_role) << 8) | 0x4c);
+                        dot_rgba(
+                            window,
+                            x,
+                            y,
+                            9.0,
+                            (color(active_theme, halo_role) << 8) | 0x4c,
+                        );
                         dot(
                             window,
+                            active_theme,
                             x,
                             y,
                             if i == 0 { 6.0 } else { 5.0 },
@@ -395,6 +434,7 @@ pub(super) fn lattice(view: &EditorView, _cx: &mut Context<EditorView>) -> Div {
         canvas(
             |_, _, _| (),
             move |bounds, _, window, cx| {
+                let active_theme = theme::ActiveTheme::get(cx);
                 let center = (f32::from(bounds.center().x), f32::from(bounds.center().y));
                 let radius =
                     (f32::from(bounds.size.height) * 0.37).min(f32::from(bounds.size.width) * 0.4);
@@ -412,6 +452,7 @@ pub(super) fn lattice(view: &EditorView, _cx: &mut Context<EditorView>) -> Div {
                     if i != selected {
                         line(
                             window,
+                            active_theme,
                             positions[selected],
                             positions[i],
                             if pair_fit((s.cents()[i] - s.cents()[selected]).abs()) > 0.45 {
@@ -429,7 +470,14 @@ pub(super) fn lattice(view: &EditorView, _cx: &mut Context<EditorView>) -> Div {
                     } else {
                         theme::PaletteRole::Text
                     };
-                    dot(window, x, y, if i == selected { 5.0 } else { 3.0 }, role);
+                    dot(
+                        window,
+                        active_theme,
+                        x,
+                        y,
+                        if i == selected { 5.0 } else { 3.0 },
+                        role,
+                    );
                     label(window, cx, format!("{}", i + 1), x + 6.0, y - 5.0, role);
                 }
                 let (point, error) = nearest_lattice((s.cents()[selected] - s.cents()[pair]).abs());

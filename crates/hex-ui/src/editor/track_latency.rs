@@ -63,10 +63,14 @@ impl EditorView {
         reading
     }
 
-    pub(super) fn track_latency_indicator(&self, owner: Owner) -> Option<Stateful<Div>> {
+    pub(super) fn track_latency_indicator(
+        &self,
+        theme: impl theme::ThemeSource,
+        owner: Owner,
+    ) -> Option<Stateful<Div>> {
         self.diagnostics
             .show_track_latency
-            .then(|| render(owner, self.latency_reading(owner)))
+            .then(|| render(theme, owner, self.latency_reading(owner)))
     }
 }
 
@@ -85,7 +89,7 @@ fn from_observation(owner: Owner, observation: &PreparedPlaybackObservation) -> 
     })
 }
 
-fn render(owner: Owner, reading: Reading) -> Stateful<Div> {
+fn render(theme: impl theme::ThemeSource, owner: Owner, reading: Reading) -> Stateful<Div> {
     let (label, color, description) = present(owner, reading);
     let description = theme::text(description);
     let id = match owner {
@@ -100,7 +104,7 @@ fn render(owner: Owner, reading: Reading) -> Stateful<Div> {
         .flex_shrink_0()
         .text_size(px(9.0))
         .text_center()
-        .text_color(rgb(theme::color(color)))
+        .text_color(rgb(theme::color_in(theme, color)))
         .tooltip(move |_, cx| {
             cx.new(|_| MiniTooltip {
                 kind: tooltips::Kind::Identification,

@@ -31,21 +31,33 @@ const GROUP_BAND_HEIGHT: f32 = 1.0;
 const SCENE_HEADER_WIDTH: f32 = 110.0;
 
 /// The proposed column has no cell, mixer, or drop actions until preparation ends.
-pub(super) fn pending_device_column(width: f32) -> Div {
+pub(super) fn pending_device_column(theme: impl theme::ThemeSource, width: f32) -> Div {
+    let active_theme = theme.active_theme();
     div()
         .w(px(width))
         .h_full()
         .flex_shrink_0()
         .border_l_1()
-        .border_color(rgb(theme::color(theme::PaletteRole::Border)))
-        .bg(rgb(theme::color(theme::PaletteRole::Surface)))
+        .border_color(rgb(theme::color_in(
+            active_theme,
+            theme::PaletteRole::Border,
+        )))
+        .bg(rgb(theme::color_in(
+            active_theme,
+            theme::PaletteRole::Surface,
+        )))
 }
 
 /// Paint occupies an inset surface; the cell keeps its original IDs, layout,
 /// rename/launch controls and drop targets. Console clips are one caption row,
 /// so their entire surface uses the header fill without an arrangement divider.
-fn session_clip_backdrop(clip: ClipId, fill: u32, stroke: f32) -> Div {
-    let outline = theme::color(theme::PaletteRole::ClipOutline);
+fn session_clip_backdrop(
+    theme: impl theme::ThemeSource,
+    clip: ClipId,
+    fill: u32,
+    stroke: f32,
+) -> Div {
+    let outline = theme::color_in(theme, theme::PaletteRole::ClipOutline);
     div()
         .debug_selector(move || format!("console-clip-{}", clip.value()))
         .absolute()

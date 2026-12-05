@@ -214,16 +214,27 @@ impl EditorView {
 
     pub(super) fn track_performance_indicator(
         &self,
+        theme: impl theme::ThemeSource,
         owner: OutputCaptureId,
     ) -> Option<gpui::Stateful<Div>> {
-        self.diagnostics
-            .track_performance
-            .enabled
-            .then(|| render(&self.diagnostics.track_performance, owner, Instant::now()))
+        self.diagnostics.track_performance.enabled.then(|| {
+            render(
+                theme,
+                &self.diagnostics.track_performance,
+                owner,
+                Instant::now(),
+            )
+        })
     }
 }
 
-fn render(state: &State, owner: OutputCaptureId, now: Instant) -> gpui::Stateful<Div> {
+fn render(
+    theme: impl theme::ThemeSource,
+    state: &State,
+    owner: OutputCaptureId,
+    now: Instant,
+) -> gpui::Stateful<Div> {
+    let theme = theme.active_theme();
     let (availability, segments) = state.appearance(owner, now);
     let status = match availability {
         Availability::Waiting => "waiting for a sample",
@@ -273,8 +284,9 @@ fn render(state: &State, owner: OutputCaptureId, now: Instant) -> gpui::Stateful
                 .w(px(3.0))
                 .h(px(5.0))
                 .border_1()
-                .border_color(rgb(theme::color(theme::PaletteRole::Muted)))
-                .bg(rgb(theme::color(
+                .border_color(rgb(theme::color_in(theme, theme::PaletteRole::Muted)))
+                .bg(rgb(theme::color_in(
+                    theme,
                     if availability == Availability::Fresh && index < segments {
                         theme::PaletteRole::Secondary
                     } else {

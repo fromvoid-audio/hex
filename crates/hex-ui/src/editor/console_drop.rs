@@ -19,12 +19,16 @@ impl EditorView {
         target: ConsoleDestination,
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
+        let active_theme = theme::ActiveTheme::get(cx);
         let active = self.sample_drop_target() == Some(BrowserDropDestination::Console(target));
         let entity = cx.entity();
         surface
             .when(active, |surface| {
                 surface
-                    .bg(rgb(theme::color(theme::PaletteRole::Secondary)))
+                    .bg(rgb(theme::color_in(
+                        active_theme,
+                        theme::PaletteRole::Secondary,
+                    )))
                     .debug_selector(|| "console-sample-drop-preview".to_owned())
             })
             .on_drag_move::<BrowserAudioDrag>(move |event, _, cx| {

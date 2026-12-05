@@ -24,6 +24,7 @@ pub(super) fn selector(
     device: DeviceId,
     selected: Option<ParameterValue>,
 ) -> Div {
+    let active_theme = theme::ActiveTheme::get(cx);
     let owner = context::Owner::capture(view, device);
     let mut row = div()
         .w_full()
@@ -46,9 +47,9 @@ pub(super) fn selector(
             .flex()
             .items_end()
             .justify_center()
-            .child(detail_caption("custom"));
+            .child(detail_caption(active_theme, "custom"));
         if let Some(summary) = custom_summary {
-            custom_tile = custom_tile.children([custom_diagram(summary, true)]);
+            custom_tile = custom_tile.children([custom_diagram(active_theme, summary, true)]);
         }
         row = row.children([custom_tile]);
     }
@@ -58,39 +59,44 @@ pub(super) fn selector(
         let focus = navigation_focus(view, cx, device, NavigationTarget::Algorithm(choice));
         let pointer_focus = focus.clone();
         row = row.child(
-            hex_widgets::device_segment(theme::text(""), theme::device_segment_style(active))
-                .id(ElementId::Name(
-                    format!("operator-algorithm-{}-{choice}", device.value()).into(),
-                ))
-                .debug_selector(move || format!("operator-algorithm-{}-{choice}", device.value()))
-                .flex_1()
-                .min_w_0()
-                .h_full()
-                .relative()
-                .track_focus(&focus)
-                .cursor(gpui::CursorStyle::PointingHand)
-                .tooltip(move |_, cx| {
-                    cx.new(|_| crate::editor::transport::MiniTooltip {
-                        kind: crate::tooltips::Kind::Identification,
-                        description: theme::text(format!("algorithm {choice}")),
-                    })
-                    .into()
+            hex_widgets::device_segment(
+                theme::text(""),
+                theme::device_segment_style(active_theme, active),
+            )
+            .id(ElementId::Name(
+                format!("operator-algorithm-{}-{choice}", device.value()).into(),
+            ))
+            .debug_selector(move || format!("operator-algorithm-{}-{choice}", device.value()))
+            .flex_1()
+            .min_w_0()
+            .h_full()
+            .relative()
+            .track_focus(&focus)
+            .cursor(gpui::CursorStyle::PointingHand)
+            .tooltip(move |_, cx| {
+                cx.new(|_| crate::editor::transport::MiniTooltip {
+                    kind: crate::tooltips::Kind::Identification,
+                    description: theme::text(format!("algorithm {choice}")),
                 })
-                .child(diagram(index, active))
-                .on_click(cx.listener(move |view, _, window, cx| {
-                    if owner.is_some_and(|owner| owner.is_current(view)) {
-                        pointer_focus.focus(window);
-                        select(view, cx, device, choice);
-                    }
-                }))
-                .on_key_down(cx.listener(move |view, event: &gpui::KeyDownEvent, _, cx| {
+                .into()
+            })
+            .child(diagram(active_theme, index, active))
+            .on_click(cx.listener(move |view, _, window, cx| {
+                if owner.is_some_and(|owner| owner.is_current(view)) {
+                    pointer_focus.focus(window);
+                    select(view, cx, device, choice);
+                }
+            }))
+            .on_key_down(cx.listener(
+                move |view, event: &gpui::KeyDownEvent, _, cx| {
                     if matches!(event.keystroke.key.as_str(), "enter" | "space")
                         && owner.is_some_and(|owner| owner.is_current(view))
                     {
                         select(view, cx, device, choice);
                         cx.stop_propagation();
                     }
-                })),
+                },
+            )),
         );
     }
     row
@@ -150,14 +156,23 @@ fn dag_node_centers(edges: &[(usize, usize)], width: f32, height: f32) -> [[f32;
 }
 
 pub(super) fn custom_diagram(
+    theme: impl theme::ThemeSource,
     summary: hex_devices::device_previews::OperatorFmSummary,
     selected: bool,
 ) -> impl IntoElement {
     let edges = summary.edges();
     let carriers: Vec<usize> = (0..4).filter(|&op| summary.carriers[op]).collect();
     let colors = std::array::from_fn::<_, 4, _>(|operator| {
-        theme::device_identity_style(operator, true, false).surface
+        theme::device_identity_style(&theme, operator, true, false).surface
     });
+    let stroke_color = theme::color_in(
+        &theme,
+        if selected {
+            theme::PaletteRole::Text
+        } else {
+            theme::PaletteRole::Muted
+        },
+    );
     canvas(
         |_, _, _| (),
         move |bounds, _, window, _| {
@@ -167,7 +182,13 @@ pub(super) fn custom_diagram(
                 f32::from(bounds.size.height),
             );
             paint_topology_graph(
-                bounds, &centers, &edges, &carriers, colors, selected, window,
+                bounds,
+                &centers,
+                &edges,
+                &carriers,
+                colors,
+                stroke_color,
+                window,
             );
         },
     )
@@ -181,7 +202,7 @@ fn paint_topology_graph(
     edges: &[(usize, usize)],
     carriers: &[usize],
     colors: [u32; 4],
-    selected: bool,
+    stroke_color: u32,
     window: &mut gpui::Window,
 ) {
     let position = |operator: usize| {
@@ -225,14 +246,7 @@ fn paint_topology_graph(
         path.line_to(point(output_x, bounds.bottom() - px(0.5)));
     }
     if let Ok(built) = path.build() {
-        window.paint_path(
-            built,
-            rgb(theme::color(if selected {
-                theme::PaletteRole::Text
-            } else {
-                theme::PaletteRole::Muted
-            })),
-        );
+        window.paint_path(built, rgb(stroke_color));
     }
     for (operator, color) in colors.into_iter().enumerate() {
         let center = position(operator);
@@ -246,11 +260,23 @@ fn paint_topology_graph(
     }
 }
 
-pub(super) fn diagram(index: usize, selected: bool) -> impl IntoElement {
+pub(super) fn diagram(
+    theme: impl theme::ThemeSource,
+    index: usize,
+    selected: bool,
+) -> impl IntoElement {
     let topology = hex_devices::device_previews::native_operator_algorithms[index];
     let colors = std::array::from_fn::<_, 4, _>(|operator| {
-        theme::device_identity_style(operator, true, false).surface
+        theme::device_identity_style(&theme, operator, true, false).surface
     });
+    let stroke_color = theme::color_in(
+        &theme,
+        if selected {
+            theme::PaletteRole::Text
+        } else {
+            theme::PaletteRole::Muted
+        },
+    );
     canvas(
         |_, _, _| (),
         move |bounds, _, window, _| {
@@ -265,7 +291,7 @@ pub(super) fn diagram(index: usize, selected: bool) -> impl IntoElement {
                 topology.edges,
                 topology.carriers,
                 colors,
-                selected,
+                stroke_color,
                 window,
             );
         },

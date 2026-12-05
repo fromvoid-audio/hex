@@ -381,7 +381,8 @@ mod tests {
         editor: &gpui::Entity<EditorView>,
         visual: &mut VisualTestContext,
     ) -> BTreeSet<ClipId> {
-        let (members, paints) = editor.read_with(&*visual, |view, _| {
+        let (members, paints) = editor.read_with(&*visual, |view, cx| {
+            let active_theme = crate::theme::ActiveTheme::get(cx);
             let members = view
                 .selected_clip_ids()
                 .into_iter()
@@ -403,7 +404,7 @@ mod tests {
                         id,
                         prefix,
                         crate::theme::arrangement_clip_body_fill(
-                            crate::theme::clip_fill(track.color(), flavor, false),
+                            crate::theme::clip_fill(active_theme, track.color(), flavor, false),
                             members.contains(&id),
                         ),
                     ));

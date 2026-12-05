@@ -82,12 +82,13 @@ fn notched_header_fills_its_clipped_corner_with_the_authored_mask(cx: &mut TestA
                     .child(
                         canvas(
                             move |bounds, _, _| notch.observe(bounds),
-                            move |bounds, _, window, _| {
+                            move |bounds, _, window, cx| {
                                 super::paint_backdrop(
                                     bounds,
                                     &style,
                                     rgb(style.outline).into(),
                                     window,
+                                    cx,
                                 );
                             },
                         )
@@ -323,8 +324,8 @@ fn narrow_audio_and_midi_clips_paint_as_joined_color_bars(cx: &mut TestAppContex
     };
     set_view(&mut visual, 0, 144_000);
     let bars = Box::leak(format!("narrow-clip-bars-{}", track.value()).into_boxed_str());
-    let muted = theme::clip_fill(ElementColor::Red, ClipFlavor::Muted, false);
-    let accent = theme::clip_fill(ElementColor::Red, ClipFlavor::Accent, false);
+    let muted = theme::clip_fill(&visual, ElementColor::Red, ClipFlavor::Muted, false);
+    let accent = theme::clip_fill(&visual, ElementColor::Red, ClipFlavor::Accent, false);
     let fills = visual.rendered_filled_quads(bars);
     let one_fill = |color| {
         let mut matches = fills
@@ -472,7 +473,7 @@ fn selected_audio_midi_borders_cover_visible_bounds_and_restore_each_member(
     visual.run_until_parked();
     // Inject after the editor loads its stored theme; a non-black role
     // proves every unselected outline reads the palette.
-    let _outline = theme::inject_test_clip_outline(0x2a4b6c);
+    let _outline = visual.update(|_, cx| theme::inject_test_clip_outline_in(cx, 0x2a4b6c));
     editor.update(&mut visual, |_, cx| cx.notify());
     visual.run_until_parked();
     let selectors = clips
@@ -540,9 +541,9 @@ fn selected_audio_midi_borders_cover_visible_bounds_and_restore_each_member(
             assert_eq!(
                 color,
                 gpui::Hsla::from(gpui::rgb(if selected {
-                    theme::color(theme::PaletteRole::Primary)
+                    theme::color_in(&visual, theme::PaletteRole::Primary)
                 } else {
-                    theme::color(theme::PaletteRole::ClipOutline)
+                    theme::color_in(&visual, theme::PaletteRole::ClipOutline)
                 })),
                 "{id:?} selected border"
             );
@@ -599,7 +600,7 @@ fn selected_audio_midi_borders_cover_visible_bounds_and_restore_each_member(
                     "the cut must be transparent, not a covering triangle"
                 );
             }
-            let fill = editor.read_with(&visual, |view: &EditorView, _| {
+            let fill = editor.read_with(&visual, |view: &EditorView, cx| {
                 let source = view.state.as_ref().unwrap().project.track(track).unwrap();
                 let flavor = source
                     .clips()
@@ -615,7 +616,7 @@ fn selected_audio_midi_borders_cover_visible_bounds_and_restore_each_member(
                             .flavor()
                     });
                 theme::arrangement_clip_body_fill(
-                    theme::clip_fill(source.color(), flavor, false),
+                    theme::clip_fill(cx, source.color(), flavor, false),
                     selected,
                 )
             });
@@ -649,7 +650,10 @@ fn selected_audio_midi_borders_cover_visible_bounds_and_restore_each_member(
             .rendered_border("trim-live-preview")
             .expect("held edge preview")
             .0,
-        gpui::Hsla::from(gpui::rgb(theme::color(theme::PaletteRole::Primary)))
+        gpui::Hsla::from(gpui::rgb(theme::color_in(
+            &visual,
+            theme::PaletteRole::Primary
+        )))
     );
     let trim = visual.debug_bounds("trim-live-preview").unwrap();
     let trailing = visual.debug_bounds("trim-preview-trailing").unwrap();
@@ -778,7 +782,7 @@ fn all_four_clip_edges_paint_above_actual_row_separator_without_geometry_changes
     visual.run_until_parked();
     // Inject after the editor loads its stored theme; a non-black role
     // proves every unselected outline reads the palette.
-    let _outline = theme::inject_test_clip_outline(0x2a4b6c);
+    let _outline = visual.update(|_, cx| theme::inject_test_clip_outline_in(cx, 0x2a4b6c));
     editor.update(&mut visual, |_, cx| cx.notify());
     visual.run_until_parked();
     let original = editor.read_with(&visual, |v, _| v.state.as_ref().unwrap().project.snapshot());
@@ -850,9 +854,9 @@ fn all_four_clip_edges_paint_above_actual_row_separator_without_geometry_changes
                 assert_eq!(
                     color,
                     gpui::rgb(if selected {
-                        theme::color(theme::PaletteRole::Primary)
+                        theme::color_in(&visual, theme::PaletteRole::Primary)
                     } else {
-                        theme::color(theme::PaletteRole::ClipOutline)
+                        theme::color_in(&visual, theme::PaletteRole::ClipOutline)
                     })
                     .into()
                 );
@@ -1029,7 +1033,7 @@ fn selected_track_header_has_no_selection_outline_and_color_strip_stays_distinct
         assert_eq!(visual.debug_bounds(strip).unwrap().size.width, gpui::px(4.));
         assert_eq!(
             visual.rendered_background(strip).unwrap(),
-            gpui::rgb(theme::element_colors(color).accent).into()
+            gpui::rgb(theme::element_colors(&visual, color).accent).into()
         );
         editor.read_with(&visual, |view, _| {
             assert_eq!(view.selected_track, Some(id));
@@ -1049,7 +1053,7 @@ fn selected_track_header_has_no_selection_outline_and_color_strip_stays_distinct
         );
         assert_eq!(
             visual.rendered_background(strip).unwrap(),
-            gpui::rgb(theme::element_colors(color).accent).into()
+            gpui::rgb(theme::element_colors(&visual, color).accent).into()
         );
     }
 }
@@ -1157,7 +1161,8 @@ fn adjacent_clip_edges_share_one_grid_pixel(cx: &mut TestAppContext) {
     assert_eq!(selected.left(), grid.left());
     assert_eq!(
         visual.rendered_background(selected_edge),
-        Some(gpui::Background::from(gpui::rgb(theme::color(
+        Some(gpui::Background::from(gpui::rgb(theme::color_in(
+            &visual,
             theme::PaletteRole::Primary
         ))))
     );
@@ -1538,9 +1543,9 @@ fn profile_clip_edge_paint_composition(cx: &mut TestAppContext) {
                     let paint_style = style.clone();
                     let paint = canvas(
                         move |bounds, _, _| observe.observe(bounds),
-                        move |bounds, _, window, _| {
+                        move |bounds, _, window, cx| {
                             let color = rgb(paint_style.outline).into();
-                            super::paint_backdrop(bounds, &paint_style, color, window);
+                            super::paint_backdrop(bounds, &paint_style, color, window, cx);
                             if resolved {
                                 super::paint_resolved_trailing(bounds, &paint_style, color, window);
                             }

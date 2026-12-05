@@ -470,7 +470,7 @@ fn auto_first_section_and_ableton_time_shortcuts_create_and_edit_sections(cx: &m
             track: Some(track),
             frame: 192_000,
             generation: view.project_generation,
-            pulse_color: theme::color(theme::PaletteRole::Text),
+            pulse_color: theme::color_in(&*cx, theme::PaletteRole::Text),
             pulse_started: std::time::Instant::now(),
         });
         cx.notify();

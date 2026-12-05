@@ -51,7 +51,8 @@ pub(in crate::editor) fn render_body(
     device: DeviceId,
     cx: &mut Context<EditorView>,
 ) -> Div {
-    let body = crate::device_composition::body()
+    let active_theme = theme::ActiveTheme::get(cx);
+    let body = crate::device_composition::body(active_theme)
         .w(px(crate::device_composition::GENERIC_FRAME_WIDTH))
         .flex_col()
         .min_w_0();
@@ -123,7 +124,7 @@ pub(in crate::editor) fn render_body(
     let value = row.map(|row| panel.display_text(row)).unwrap_or("");
     let retry = panel.cache_error.is_some() || panel.retry_count > MAX_AUTOMATIC_RETRIES;
     let field = if retry {
-        hex_widgets::action(theme::text("retry"), theme::action_style())
+        hex_widgets::action(theme::text("retry"), theme::action_style(active_theme))
             .id(("vst3-parameter-retry", device.value()))
             .debug_selector(|| "vst3-parameter-retry".to_string())
             .w(px(80.0))
@@ -188,7 +189,11 @@ pub(in crate::editor) fn render_body(
         },
         |control| {
             control.set_external_style(
-                automation_tint::style(theme::control_style(), follow_automated),
+                automation_tint::style(
+                    active_theme,
+                    theme::control_style(active_theme),
+                    follow_automated,
+                ),
                 cx,
             );
             div()
@@ -197,7 +202,9 @@ pub(in crate::editor) fn render_body(
                 .h(px(hex_widgets::MICRO_DIAL_HEIGHT))
                 .flex_shrink_0()
                 .child(control.into_slot_element())
-                .when(follow_automated, automation_tint::mark)
+                .when(follow_automated, |control| {
+                    automation_tint::mark(active_theme, control)
+                })
                 .capture_any_mouse_down(cx.listener(
                     move |view, event: &gpui::MouseDownEvent, _, cx| {
                         if event.button == gpui::MouseButton::Left {
@@ -351,7 +358,8 @@ pub(in crate::editor) fn render_body(
                                                 if let Some(knob) = &knob {
                                                     knob.set_external_style(
                                                         automation_tint::style(
-                                                            theme::control_style(),
+                                                            active_theme,
+                                                            theme::control_style(active_theme),
                                                             automated,
                                                         ),
                                                         cx,
@@ -372,6 +380,7 @@ pub(in crate::editor) fn render_body(
                                                 .child(
                                                     hex_widgets::device_section(
                                                         theme::device_style(
+                                                            active_theme,
                                                             crate::theme::DeviceStyleRole::Layout,
                                                         ),
                                                         hex_widgets::DeviceSectionSurface::Rail,
@@ -402,7 +411,9 @@ pub(in crate::editor) fn render_body(
                                                     )
                                                     .children(knob)
                                                     .children(mapping)
-                                                    .when(automated, automation_tint::mark)
+                                                    .when(automated, |item| {
+                                                        automation_tint::mark(active_theme, item)
+                                                    })
                                                     .capture_any_mouse_down({
                                                         let press_editor = row_editor.clone();
                                                         let has_automation =

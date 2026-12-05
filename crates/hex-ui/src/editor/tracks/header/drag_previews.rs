@@ -4,13 +4,18 @@ use super::super::*;
 impl EditorView {
     pub(super) fn group_clip_drag_overlays(
         &self,
+        theme: impl theme::ThemeSource,
         state: &ViewState,
         track: &Track,
-        viewport: Viewport,
-        viewport_end: u64,
-        grid: &std::rc::Rc<[crate::editor::musical_time::GridLine]>,
-        scale_factor: f32,
+        timeline: super::RowOverlayTimeline<'_>,
     ) -> Vec<Div> {
+        let super::RowOverlayTimeline {
+            viewport,
+            viewport_end,
+            grid,
+            scale_factor,
+        } = timeline;
+        let theme = theme.active_theme();
         let mut out = Vec::new();
         let track_id = track.id();
         // Group metadata is projected once per pointer/modifier/timer update.
@@ -63,8 +68,8 @@ impl EditorView {
                 .get(&track_id)
                 .map_or(0.0, |lane| lane.width * width);
             let has_border = hex_widgets::rectangle_border_width(pixel_width) > 0.0;
-            let fill = theme::clip_activity_fill(track.color(), flavor, false, active);
-            let color = theme::clip_activity_outline(active, theme::PaletteRole::Primary);
+            let fill = theme::clip_activity_fill(theme, track.color(), flavor, false, active);
+            let color = theme::clip_activity_outline(theme, active, theme::PaletteRole::Primary);
             let mut overlay = hex_widgets::rectangle_surface(left, width, pixel_width)
                 .left_0()
                 .w_full()
@@ -86,6 +91,7 @@ impl EditorView {
                 })
                 .children(
                     aligned_clip_grid_layer(
+                        theme,
                         grid,
                         start,
                         end,
@@ -102,12 +108,19 @@ impl EditorView {
             };
             if let Some(source) = source
                 && let Some(content) = self.clip_drag_content(
+                    theme,
                     state,
                     ClipDragContentSpec {
                         source,
                         destination: (bounds.start_frame, bounds.end_frame),
                         visible: (start, end),
-                        fill: theme::clip_activity_fill(track.color(), flavor, false, active),
+                        fill: theme::clip_activity_fill(
+                            theme,
+                            track.color(),
+                            flavor,
+                            false,
+                            active,
+                        ),
                         pixel_width,
                         scale: scale_factor,
                         header_only: self.track_body_height(track_id)
@@ -119,7 +132,7 @@ impl EditorView {
                 overlay = overlay.child(content);
             }
             if drag.alias_copy() {
-                overlay = overlay.children([alias_drag_badge()]);
+                overlay = overlay.children([alias_drag_badge(theme)]);
             }
             let framed_clip = if has_border {
                 crate::editor::clip_boundary::backdrop_shell(
@@ -197,7 +210,7 @@ impl EditorView {
                             (start - viewport.start) as f32 / viewport.length as f32,
                         ))
                         .w(relative((end - start) as f32 / viewport.length as f32))
-                        .bg(rgb(theme::color(theme::PaletteRole::Secondary)))
+                        .bg(rgb(theme::color_in(theme, theme::PaletteRole::Secondary)))
                         .opacity(0.72),
                 );
             }
@@ -207,13 +220,18 @@ impl EditorView {
 
     pub(super) fn single_clip_or_browser_drop_overlays(
         &self,
+        theme: impl theme::ThemeSource,
         state: &ViewState,
         track: &Track,
-        viewport: Viewport,
-        viewport_end: u64,
-        grid: &std::rc::Rc<[crate::editor::musical_time::GridLine]>,
-        scale_factor: f32,
+        timeline: super::RowOverlayTimeline<'_>,
     ) -> Vec<gpui::AnyElement> {
+        let super::RowOverlayTimeline {
+            viewport,
+            viewport_end,
+            grid,
+            scale_factor,
+        } = timeline;
+        let theme = theme.active_theme();
         let mut out = Vec::new();
         let track_id = track.id();
         let clip_preview = self
@@ -247,6 +265,7 @@ impl EditorView {
                     .and_then(|drag| state.project.clip_active(drag.clip))
                     .unwrap_or(true);
                 let color = theme::clip_activity_outline(
+                    theme,
                     active,
                     if clip_preview.is_some() {
                         theme::PaletteRole::Primary
@@ -255,6 +274,7 @@ impl EditorView {
                     },
                 );
                 let fill = theme::clip_activity_fill(
+                    theme,
                     track.color(),
                     self.displayed_clip_drag()
                         .and_then(|d| state.project.clip_flavor(d.clip))
@@ -285,6 +305,7 @@ impl EditorView {
                         })
                         .children(
                             aligned_clip_grid_layer(
+                                theme,
                                 grid,
                                 visible_start,
                                 visible_end,
@@ -309,12 +330,14 @@ impl EditorView {
                         });
                     if let Some(source) = source {
                         let fill = theme::clip_activity_fill(
+                            theme,
                             track.color(),
                             state.project.clip_flavor(drag.clip).unwrap_or_default(),
                             false,
                             state.project.clip_active(drag.clip).unwrap_or(true),
                         );
                         if let Some(content) = self.clip_drag_content(
+                            theme,
                             state,
                             ClipDragContentSpec {
                                 source,
@@ -351,7 +374,7 @@ impl EditorView {
                             visible_start,
                             visible_end,
                             std::rc::Rc::clone(&self.timeline_caches.waveform_geometry_cache),
-                            crate::theme::color(crate::theme::PaletteRole::Waveform),
+                            crate::theme::color_in(theme, crate::theme::PaletteRole::Waveform),
                         ),
                     )]);
                 }
@@ -360,7 +383,7 @@ impl EditorView {
                         .displayed_clip_drag()
                         .is_some_and(|drag| drag.alias_copy())
                 {
-                    drop_preview = drop_preview.children([alias_drag_badge()]);
+                    drop_preview = drop_preview.children([alias_drag_badge(theme)]);
                 }
                 let framed_clip = (if has_border {
                     crate::editor::clip_boundary::backdrop_shell(
@@ -424,7 +447,7 @@ impl EditorView {
                             .w(relative(
                                 ((end - start) as f64 / viewport.length as f64) as f32,
                             ))
-                            .bg(rgb(theme::color(theme::PaletteRole::Secondary)))
+                            .bg(rgb(theme::color_in(theme, theme::PaletteRole::Secondary)))
                             .opacity(0.72)
                             .into_any_element(),
                     );
@@ -452,12 +475,12 @@ impl EditorView {
                         .bottom(px(3.0))
                         .left(relative(left as f32))
                         .w(px(2.0))
-                        .bg(rgb(theme::color(theme::PaletteRole::Secondary)))
+                        .bg(rgb(theme::color_in(theme, theme::PaletteRole::Secondary)))
                         .into_any_element(),
                 );
             }
         } else {
-            out.extend(self.pending_audio_clips_for_track(track_id, viewport));
+            out.extend(self.pending_audio_clips_for_track(track_id, viewport, theme));
         }
         out
     }

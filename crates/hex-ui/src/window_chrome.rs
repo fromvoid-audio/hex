@@ -21,10 +21,9 @@
 //! shared [`WindowsControlHitboxCache`] so `EditorWindowRoot` replays the
 //! retained `(WindowControlArea, Hitbox)` entries on cached frames, matching
 //! the hitboxes GPUI's `reuse_prepaint` already restores.
+use crate::theme;
 use gpui::{AnyElement, App, ClickEvent, Div, Stateful, Window};
 
-#[cfg(target_os = "windows")]
-use crate::theme;
 #[cfg(target_os = "windows")]
 use gpui::{Hitbox, HitboxBehavior, WindowControlArea, canvas, div, prelude::*, px, rgb};
 #[cfg(all(test, feature = "ui-test-support", target_os = "windows"))]
@@ -235,6 +234,7 @@ pub(crate) fn windows_drag_region(
 ///
 /// Returns `None` on non-Windows targets.
 pub(crate) fn windows_caption_controls(
+    theme: impl theme::ThemeSource,
     window: &Window,
     height: f32,
     cache: Option<&WindowsControlHitboxCache>,
@@ -242,9 +242,10 @@ pub(crate) fn windows_caption_controls(
 ) -> Option<Stateful<Div>> {
     #[cfg(target_os = "windows")]
     {
-        let style = theme::action_style();
+        let active_theme = theme.active_theme();
+        let style = theme::action_style(active_theme);
         let hover_bg = style.hover_background;
-        let icon_color = theme::color(theme::PaletteRole::Muted);
+        let icon_color = active_theme.color(theme::PaletteRole::Muted);
         let hover_icon = style.hover_text.unwrap_or(style.text);
         let is_maximized = window.is_maximized();
         let is_fullscreen = window.is_fullscreen();
@@ -286,7 +287,7 @@ pub(crate) fn windows_caption_controls(
 
         let maximize_icon = if is_maximized || is_fullscreen {
             // Overlapping double-square restore glyph.
-            let surface = theme::color(theme::PaletteRole::Surface);
+            let surface = active_theme.color(theme::PaletteRole::Surface);
             div()
                 .relative()
                 .size(px(9.0))
@@ -405,7 +406,7 @@ pub(crate) fn windows_caption_controls(
     }
     #[cfg(not(target_os = "windows"))]
     {
-        let _ = (window, height, cache, on_fullscreen_close);
+        let _ = (theme, window, height, cache, on_fullscreen_close);
         None
     }
 }
@@ -417,17 +418,18 @@ struct CaptionTooltip {
 
 #[cfg(target_os = "windows")]
 impl gpui::Render for CaptionTooltip {
-    fn render(&mut self, _: &mut Window, _: &mut gpui::Context<Self>) -> impl IntoElement {
+    fn render(&mut self, _: &mut Window, cx: &mut gpui::Context<Self>) -> impl IntoElement {
+        let active_theme = theme::ActiveTheme::get(cx);
         div()
             .px_2()
             .py_1()
             .rounded_sm()
             .border_1()
-            .border_color(rgb(theme::color(theme::PaletteRole::Border)))
-            .bg(rgb(theme::color(theme::PaletteRole::Raised)))
+            .border_color(rgb(active_theme.color(theme::PaletteRole::Border)))
+            .bg(rgb(active_theme.color(theme::PaletteRole::Raised)))
             .font_family(theme::FONT_FAMILY)
             .text_xs()
-            .text_color(rgb(theme::color(theme::PaletteRole::Text)))
+            .text_color(rgb(active_theme.color(theme::PaletteRole::Text)))
             .child(self.description.clone())
     }
 }

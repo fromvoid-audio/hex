@@ -93,10 +93,16 @@ fn seed(cx: &mut TestAppContext, vertical: bool) -> Seed {
 fn bodies(visual: &mut VisualTestContext, y: Pixels) -> Vec<Bounds<Pixels>> {
     let roll = visual.debug_bounds("midi-note-roll").unwrap();
     let scale = gpui::ScaledPixels::from(visual.update(|window, _| window.scale_factor()));
-    let primary: gpui::Background =
-        gpui::rgb(crate::theme::color(crate::theme::PaletteRole::Primary)).into();
-    let secondary: gpui::Background =
-        gpui::rgb(crate::theme::color(crate::theme::PaletteRole::Secondary)).into();
+    let primary: gpui::Background = gpui::rgb(crate::theme::color_in(
+        &*visual,
+        crate::theme::PaletteRole::Primary,
+    ))
+    .into();
+    let secondary: gpui::Background = gpui::rgb(crate::theme::color_in(
+        &*visual,
+        crate::theme::PaletteRole::Secondary,
+    ))
+    .into();
     let mut bodies: Vec<_> = visual
         .rendered_filled_quads("midi-note-roll")
         .into_iter()

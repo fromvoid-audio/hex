@@ -482,6 +482,7 @@ impl EditorView {
         let revision = state.revision;
         let original = clip;
         let owner = cx.entity_id();
+        let active_theme = theme::ActiveTheme::get(cx);
         let displayed = self.displayed_clip_gain(clip_id);
         let value = displayed.unwrap_or(original.gain()).millidb();
         Some(
@@ -494,8 +495,12 @@ impl EditorView {
                 .right(px(9.0))
                 .h(px(4.0))
                 .when(self.interaction.option_held || held, |s| {
-                    s.cursor(gpui::CursorStyle::ResizeUpDown)
-                        .hover(|s| s.bg(rgb(theme::color(theme::PaletteRole::Secondary))))
+                    s.cursor(gpui::CursorStyle::ResizeUpDown).hover(move |s| {
+                        s.bg(rgb(theme::color_in(
+                            active_theme,
+                            theme::PaletteRole::Secondary,
+                        )))
+                    })
                 })
                 .when(held, |s| {
                     s.children([gpui::canvas(

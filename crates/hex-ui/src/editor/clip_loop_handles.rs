@@ -264,7 +264,9 @@ fn markers(
     count: u64,
     first: Option<u64>,
     frame: impl Fn(u64) -> Option<u64>,
+    theme: impl theme::ThemeSource,
 ) -> Div {
+    let active_theme = theme.active_theme();
     let mut layer = div()
         .debug_selector(|| "clip-loop-markers".into())
         .absolute()
@@ -314,7 +316,7 @@ fn markers(
                 .top(px(super::super::clip_name::CLIP_NAME_HEIGHT + 1.0))
                 .bottom_0()
                 .w(px(if primary { 1.0 } else { 0.5 }))
-                .bg(rgb(theme::color(theme::PaletteRole::Text)))
+                .bg(rgb(theme::color_in(active_theme, theme::PaletteRole::Text)))
                 .opacity(if primary { 0.85 } else { 0.3 }),
         );
     }
@@ -326,6 +328,7 @@ pub(in crate::editor) fn audio_markers(
     project: &Project,
     start: u64,
     end: u64,
+    theme: impl theme::ThemeSource,
 ) -> Div {
     if !audio_repeats(clip) {
         return div();
@@ -343,6 +346,7 @@ pub(in crate::editor) fn audio_markers(
         plan.map_or(0, |plan| plan.count()),
         frame(0),
         frame,
+        theme,
     )
 }
 
@@ -352,6 +356,7 @@ pub(in crate::editor) fn midi_markers(
     project: &Project,
     start: u64,
     end: u64,
+    theme: impl theme::ThemeSource,
 ) -> Div {
     if !preview.map_or(clip.looping(), |p| p.looping(clip)) {
         return div();
@@ -380,18 +385,30 @@ pub(in crate::editor) fn midi_markers(
         plan.map_or(0, |plan| plan.count()),
         frame(0),
         frame,
+        theme,
     )
 }
 
+#[derive(Clone)]
+pub(in crate::editor) struct MarkerPaintTarget {
+    pub bounds: gpui::Bounds<gpui::Pixels>,
+    pub visible: std::ops::Range<u64>,
+    pub detail_opacity: f32,
+}
+
 fn paint_markers(
-    bounds: gpui::Bounds<gpui::Pixels>,
-    visible: std::ops::Range<u64>,
+    target: MarkerPaintTarget,
     count: u64,
     first: Option<u64>,
-    detail_opacity: f32,
     frame: impl Fn(u64) -> Option<u64>,
     window: &mut Window,
+    theme: impl theme::ThemeSource,
 ) {
+    let MarkerPaintTarget {
+        bounds,
+        visible,
+        detail_opacity,
+    } = target;
     let (start, end) = (visible.start, visible.end);
     if start >= end || bounds.size.width <= px(0.0) || bounds.size.height <= px(0.0) {
         return;
@@ -424,7 +441,7 @@ fn paint_markers(
         .saturating_sub(first_visible)
         .div_ceil(32)
         .max(1);
-    let base_color = gpui::Hsla::from(rgb(theme::color(theme::PaletteRole::Text)));
+    let base_color = gpui::Hsla::from(rgb(theme::color_in(theme, theme::PaletteRole::Text)));
     for offset in 0_u64..32 {
         let index = first_visible.saturating_add(offset.saturating_mul(stride));
         if index >= last_visible {
@@ -446,13 +463,11 @@ fn paint_markers(
 }
 
 pub(in crate::editor) fn paint_audio_markers(
-    bounds: gpui::Bounds<gpui::Pixels>,
+    target: MarkerPaintTarget,
     clip: &Clip,
     project: &Project,
-    start: u64,
-    end: u64,
-    detail_opacity: f32,
     window: &mut Window,
+    theme: impl theme::ThemeSource,
 ) {
     if !audio_repeats(clip) {
         return;
@@ -465,24 +480,21 @@ pub(in crate::editor) fn paint_audio_markers(
     };
     let frame = |index| projection.frame_at_elapsed(plan?.boundary(index)?).ok();
     paint_markers(
-        bounds,
-        start..end,
+        target,
         plan.map_or(0, |plan| plan.count()),
         frame(0),
-        detail_opacity,
         frame,
         window,
+        theme,
     );
 }
 
 pub(in crate::editor) fn paint_midi_markers(
-    bounds: gpui::Bounds<gpui::Pixels>,
+    target: MarkerPaintTarget,
     clip: &MidiClip,
     project: &Project,
-    start: u64,
-    end: u64,
-    detail_opacity: f32,
     window: &mut Window,
+    theme: impl theme::ThemeSource,
 ) {
     if !clip.looping() {
         return;
@@ -502,13 +514,12 @@ pub(in crate::editor) fn paint_midi_markers(
             .ok()
     };
     paint_markers(
-        bounds,
-        start..end,
+        target,
         plan.map_or(0, |plan| plan.count()),
         frame(0),
-        detail_opacity,
         frame,
         window,
+        theme,
     );
 }
 

@@ -10,6 +10,7 @@ impl EditorView {
         cx: &mut Context<Self>,
         coverage: Option<&crate::section_surface::SectionCoverage>,
     ) -> Vec<AnyElement> {
+        let active_theme = theme::ActiveTheme::get(cx);
         let Some(state) = self.state.as_ref() else {
             return Vec::new();
         };
@@ -188,8 +189,8 @@ impl EditorView {
             .contains(m.id, m.start, m.end);
             let marker_only = (display.marker_only && owned_hover)
                 || m.id.is_some_and(|id| hover_marker == Some(id));
-            let colors = theme::section_colors(m.color, selected, owned_hover);
-            let hover = theme::section_colors(m.color, selected, true);
+            let colors = theme::section_colors(active_theme, m.color, selected, owned_hover);
+            let hover = theme::section_colors(active_theme, m.color, selected, true);
             let border = colors.2;
             let pixel_width = self
                 .timeline_caches
@@ -200,11 +201,16 @@ impl EditorView {
             let stroke = 1.0 / scale.max(1.0);
             let has_border = hex_widgets::rectangle_border_width(pixel_width) > 0.0;
             let mut element = crate::section_surface::surface(
+                active_theme,
                 (
                     (start - viewport.start) as f32 / viewport.length as f32,
                     (end - start) as f32 / viewport.length as f32,
                 ),
-                pixel_width, chamfer, m.color, selected, owned_hover,
+                pixel_width,
+                chamfer,
+                m.color,
+                selected,
+                owned_hover,
                 coverage.cloned(),
             )
                 .id(("arrangement-section", index))
@@ -229,13 +235,14 @@ impl EditorView {
                 );
             }
             let mut header = crate::section_surface::header(
+                active_theme,
                 m.color,
                 selected,
                 owned_hover,
                 crate::editor::clip_name::CLIP_NAME_HEIGHT,
             )
             .when(marker_only, |header| {
-                header.text_color(rgb(theme::color(theme::PaletteRole::Text)))
+                header.text_color(rgb(active_theme.color(theme::PaletteRole::Text)))
             })
             .id(("arrangement-section-header", index))
             .debug_selector(move || format!("arrangement-section-header-{index}"));
@@ -387,7 +394,7 @@ impl EditorView {
                     .bottom(px(1.0))
                     .left(relative(fraction))
                     .w(px(1.0))
-                    .bg(rgb(theme::color(theme::PaletteRole::Text)))
+                    .bg(rgb(active_theme.color(theme::PaletteRole::Text)))
                     .into_any_element(),
             );
         }
@@ -401,7 +408,7 @@ impl EditorView {
                 section_reorder::DropFeedback::Insert(at) => {
                     if let Some(left) = fraction(at) {
                         elements.push(
-                            crate::section_surface::insertion_indicator(left)
+                            crate::section_surface::insertion_indicator(active_theme, left)
                                 .debug_selector(|| "section-drop-insertion".into())
                                 .into_any_element(),
                         );
@@ -410,9 +417,13 @@ impl EditorView {
                 section_reorder::DropFeedback::Replace { start, end, .. } => {
                     if let (Some(left), Some(right)) = (fraction(start), fraction(end)) {
                         elements.push(
-                            crate::section_surface::replacement_indicator(left, right - left)
-                                .debug_selector(|| "section-drop-replace".into())
-                                .into_any_element(),
+                            crate::section_surface::replacement_indicator(
+                                active_theme,
+                                left,
+                                right - left,
+                            )
+                            .debug_selector(|| "section-drop-replace".into())
+                            .into_any_element(),
                         );
                     }
                 }

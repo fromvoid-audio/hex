@@ -155,12 +155,13 @@ impl EditorView {
     /// Compact Ableton Live-style vertical waveform zoom toggle + scrub control
     /// mounted in the Arrangement ruler header corner above the track headers.
     pub(super) fn waveform_zoom_control(&self, cx: &mut Context<Self>) -> Div {
+        let active_theme = theme::ActiveTheme::get(cx);
         let zoom = self.timeline_nav.waveform_zoom.current;
         let zoomed = zoom.is_zoomed();
-        let accent = theme::color(Color::Primary);
-        let style = theme::action_style();
+        let accent = theme::color_in(active_theme, Color::Primary);
+        let style = theme::action_style(active_theme);
         let icon_color = if zoomed {
-            theme::readable_text(accent, theme::color(Color::Background))
+            theme::readable_text(accent, theme::color_in(active_theme, Color::Background))
         } else {
             style.text
         };
@@ -206,7 +207,7 @@ impl EditorView {
             .border_color(rgb(if zoomed {
                 accent
             } else {
-                theme::color(Color::Border)
+                theme::color_in(active_theme, Color::Border)
             }))
             .tooltip(|_, cx| {
                 cx.new(|_| super::transport::MiniTooltip {
@@ -250,7 +251,7 @@ impl EditorView {
             .border_color(rgb(if zoomed || drag_active {
                 accent
             } else {
-                theme::color(Color::Border)
+                theme::color_in(active_theme, Color::Border)
             }))
             .tooltip(|_, cx| {
                 cx.new(|_| super::transport::MiniTooltip {
@@ -301,9 +302,9 @@ impl EditorView {
                     .relative()
                     .text_xs()
                     .text_color(rgb(if zoomed {
-                        theme::color(Color::Text)
+                        theme::color_in(active_theme, Color::Text)
                     } else {
-                        theme::color(Color::Muted)
+                        theme::color_in(active_theme, Color::Muted)
                     }))
                     .child(theme::text(zoom.label())),
             )

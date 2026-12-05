@@ -132,12 +132,11 @@ fn fixture(
     assert!(path.is_file(), "existing profile fixture required");
     let mut scratch = Scratch {
         path: crate::test_temp::unique_path("hex-navigation-framework"),
-        palette: theme::preferences(),
         created: false,
     };
     std::fs::create_dir(&scratch.path).unwrap();
     scratch.created = true;
-    theme::apply_preferences(hex_preferences::ThemePreferences::default());
+    cx.update(|cx| theme::apply_preferences_in(cx, hex_preferences::ThemePreferences::default()));
     cx.update(crate::editor::bind_editor_keys);
     let service = if input.content == "project" {
         // Saved projects may contain device-original sources, which need an

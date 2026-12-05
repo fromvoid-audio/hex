@@ -490,6 +490,7 @@ pub(super) fn number(
     cx: &mut Context<EditorView>,
 ) -> Div {
     sync(view, window);
+    let active_theme = theme::ActiveTheme::get(cx);
     if !view.audio_detail.clip_controls.numbers.contains_key(&field) {
         let horizon = view
             .state
@@ -516,7 +517,7 @@ pub(super) fn number(
             },
             spec,
             initial,
-            theme::control_style(),
+            theme::control_style(active_theme),
         ) else {
             return div();
         };
@@ -681,7 +682,7 @@ pub(super) fn number(
             hex_widgets::ControlAvailability::for_edit(available, view.edit_pending()),
             cx,
         );
-        let _ = n.set_external_style(theme::control_style(), cx);
+        let _ = n.set_external_style(theme::control_style(active_theme), cx);
     });
     if field == Field::Pitch {
         return div()
@@ -704,7 +705,10 @@ pub(super) fn number(
                 .flex_shrink_0()
                 .truncate()
                 .text_xs()
-                .text_color(rgb(theme::color(theme::PaletteRole::Muted)))
+                .text_color(rgb(theme::color_in(
+                    active_theme,
+                    theme::PaletteRole::Muted,
+                )))
                 .child(theme::text(label)),
         )
         .child(
@@ -722,6 +726,7 @@ pub(super) fn toggle(
     cx: &mut Context<EditorView>,
 ) -> Div {
     sync(view, window);
+    let active_theme = theme::ActiveTheme::get(cx);
     let checked = if warp {
         view.state
             .as_ref()
@@ -739,7 +744,7 @@ pub(super) fn toggle(
             format!("audio-clip-{label}-toggle"),
             theme::text(label),
             checked,
-            theme::control_style(),
+            theme::control_style(active_theme),
         ) else {
             return div();
         };
@@ -786,7 +791,7 @@ pub(super) fn toggle(
             hex_widgets::ControlAvailability::for_edit(true, view.edit_pending()),
             cx,
         );
-        let _ = t.set_external_style(theme::control_style(), cx);
+        let _ = t.set_external_style(theme::control_style(active_theme), cx);
     });
     let tooltip = if warp {
         "enable or disable clip warping"

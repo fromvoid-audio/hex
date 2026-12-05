@@ -38,17 +38,21 @@ impl EditorView {
         return_width: f32,
         cx: &mut Context<Self>,
     ) -> gpui::Stateful<Div> {
+        let active_theme = theme::ActiveTheme::get(cx);
         let mut row = div()
             .w_full()
             .h(px(SCENE_ROW_HEIGHT))
             .flex()
             .flex_shrink_0()
             .border_b_1()
-            .border_color(rgb(theme::color(theme::PaletteRole::Border)));
+            .border_color(rgb(theme::color_in(
+                active_theme,
+                theme::PaletteRole::Border,
+            )));
         if let Some(state) = self.state.as_ref() {
             for column in page.displayed_columns() {
                 let Some(column) = column else {
-                    row = row.child(pending_device_column(TRACK_COLUMN_WIDTH));
+                    row = row.child(pending_device_column(active_theme, TRACK_COLUMN_WIDTH));
                     continue;
                 };
                 let Some(track) = state
@@ -68,12 +72,18 @@ impl EditorView {
                     .h(px(SCENE_ROW_HEIGHT))
                     .flex_shrink_0()
                     .border_l_1()
-                    .border_color(rgb(theme::color(theme::PaletteRole::Border)))
+                    .border_color(rgb(theme::color_in(
+                        active_theme,
+                        theme::PaletteRole::Border,
+                    )))
                     .flex()
                     .items_center()
                     .px_2()
                     .text_xs()
-                    .text_color(rgb(theme::color(theme::PaletteRole::Muted)))
+                    .text_color(rgb(theme::color_in(
+                        active_theme,
+                        theme::PaletteRole::Muted,
+                    )))
                     .child(theme::text("+"));
                 let cell = self.console_drop_surface(
                     cell,
@@ -114,7 +124,10 @@ impl EditorView {
             .flex()
             .items_center()
             .text_xs()
-            .text_color(rgb(theme::color(theme::PaletteRole::Muted)))
+            .text_color(rgb(theme::color_in(
+                active_theme,
+                theme::PaletteRole::Muted,
+            )))
             .child(theme::text("add scene"));
         crate::editor::console_columns::pinned_row(
             row.child(tail),
@@ -135,12 +148,13 @@ impl EditorView {
 
     pub(in crate::editor::session_grid) fn session_icon(
         &self,
+        theme: impl theme::ThemeSource,
         glyph: &'static str,
         label: &'static str,
         id: impl Into<ElementId>,
         listener: impl Fn(&gpui::ClickEvent, &mut Window, &mut gpui::App) + 'static,
     ) -> gpui::Stateful<Div> {
-        let icon = hex_widgets::action(theme::text(glyph), theme::action_style())
+        let icon = hex_widgets::action(theme::text(glyph), theme::action_style(theme))
             .id(id)
             .size(px(23.0))
             .text_xs()
@@ -174,6 +188,7 @@ impl EditorView {
 
     pub(in crate::editor::session_grid) fn route_marker_for_track(
         &self,
+        theme: impl theme::ThemeSource,
         track_id: u64,
         snapshot: Option<SessionRouteSnapshot>,
         routes_ready: bool,
@@ -195,11 +210,12 @@ impl EditorView {
                 SessionRouteOwner::Arrangement => return None,
             },
         };
-        Some(self.route_marker(glyph, label, track_id, 0))
+        Some(self.route_marker(theme, glyph, label, track_id, 0))
     }
 
     pub(in crate::editor::session_grid) fn route_marker(
         &self,
+        theme: impl theme::ThemeSource,
         glyph: &'static str,
         label: &'static str,
         track: u64,
@@ -215,7 +231,10 @@ impl EditorView {
             .items_center()
             .justify_center()
             .text_xs()
-            .text_color(rgb(theme::color(theme::PaletteRole::SecondaryText)))
+            .text_color(rgb(theme::color_in(
+                theme,
+                theme::PaletteRole::SecondaryText,
+            )))
             .tooltip(move |_, cx| {
                 cx.new(|_| crate::editor::transport::MiniTooltip {
                     kind: crate::tooltips::Kind::Identification,

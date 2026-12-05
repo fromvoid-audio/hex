@@ -509,8 +509,9 @@ pub(super) fn render(
 ) -> Stateful<Div> {
     use super::super::numeric_display::NumericDisplayCodec as Codec;
 
+    let active_theme = theme::ActiveTheme::get(cx);
     let values = read_envelope_values(view, device, parameters);
-    let style = super::display_style();
+    let style = super::display_style(active_theme);
     let preview_state = view
         .device_panel
         .operator_previews
@@ -615,7 +616,14 @@ pub(super) fn render(
                 None
             },
         );
-        row_levels = row_levels.child(detail_field(device, id(parameter), label, width, control));
+        row_levels = row_levels.child(detail_field(
+            active_theme,
+            device,
+            id(parameter),
+            label,
+            width,
+            control,
+        ));
     }
 
     // Row 2: attack, decay, release, transpose (640), spread (641).
@@ -641,7 +649,14 @@ pub(super) fn render(
             ControlPresentation::InlineValue,
             ControlText { label: None, codec },
         );
-        row_times = row_times.child(detail_field(device, id(parameter), label, width, control));
+        row_times = row_times.child(detail_field(
+            active_theme,
+            device,
+            id(parameter),
+            label,
+            width,
+            control,
+        ));
     }
 
     // Row 3: destination chips a, b, c, d, lfo + read-only routes/glide summary.
@@ -670,7 +685,7 @@ pub(super) fn render(
     }
     let summary = routes_and_glide_summary(view, device, parameters);
     row_dest = row_dest.child(
-        section_title(summary)
+        section_title(active_theme, summary)
             .id(ElementId::Name(
                 format!("operator-pitch-routes-{}", device.value()).into(),
             ))

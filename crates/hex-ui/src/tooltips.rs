@@ -73,16 +73,17 @@ pub(crate) fn view(kind: &Kind, description: &str, cx: &App) -> Div {
     } else {
         "identification-tooltip"
     };
+    let active_theme = theme::ActiveTheme::get(cx);
     div()
         .debug_selector(move || selector.into())
         .px_2()
         .py_1()
         .border_1()
-        .border_color(rgb(theme::color(theme::PaletteRole::Border)))
-        .bg(rgb(theme::color(theme::PaletteRole::Raised)))
+        .border_color(rgb(active_theme.color(theme::PaletteRole::Border)))
+        .bg(rgb(active_theme.color(theme::PaletteRole::Raised)))
         .font_family(theme::FONT_FAMILY)
         .text_xs()
-        .text_color(rgb(theme::color(theme::PaletteRole::Text)))
+        .text_color(rgb(active_theme.color(theme::PaletteRole::Text)))
         .child(theme::text(text))
 }
 
@@ -104,6 +105,7 @@ struct ButtonState {
 pub(crate) struct HelpToggle;
 impl RenderOnce for HelpToggle {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let active_theme = theme::ActiveTheme::get(cx);
         let state = window.use_keyed_state("help-tooltip-toggle-state", cx, |_, cx| ButtonState {
             focus: cx.focus_handle().tab_stop(true).tab_index(0),
             lifetime: AccessibilityLifetime::default(),
@@ -114,7 +116,7 @@ impl RenderOnce for HelpToggle {
         let owner = state.downgrade();
         hex_widgets::toggle_action(
             theme::text("?"),
-            theme::device_segment_style(current.enabled),
+            theme::device_segment_style(active_theme, current.enabled),
         )
         .id("help-tooltip-toggle")
         .debug_selector(|| "help-tooltip-toggle".into())
@@ -123,10 +125,10 @@ impl RenderOnce for HelpToggle {
         .text_size(px(12.0))
         .track_focus(&focus)
         .key_context("hex_help_tooltip_toggle")
-        .focus(|style| {
+        .focus(move |style| {
             style
                 .border_1()
-                .border_color(rgb(theme::color(theme::PaletteRole::Primary)))
+                .border_color(rgb(active_theme.color(theme::PaletteRole::Primary)))
         })
         .tooltip(|_, cx| cx.new(|_| HelpStateTooltip).into())
         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())

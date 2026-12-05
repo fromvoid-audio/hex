@@ -1,6 +1,6 @@
 //! Locked play-start marker dragging, ruler placement, and lock/unlock gestures.
 
-use super::EditCursor;
+use super::{EditCursor, UNRESOLVED_PULSE_COLOR};
 use crate::editor::{EditorMode, EditorView, viewport::Viewport};
 use crate::theme;
 use gpui::{Bounds, Context, Modifiers, Pixels, Point};
@@ -39,11 +39,11 @@ impl EditorView {
                 .interaction
                 .locked_play_start
                 .filter(|cursor| self.cursor_is_current(*cursor))
-                .unwrap_or_else(|| EditCursor {
+                .unwrap_or(EditCursor {
                     track: None,
                     frame: drag.preview_frame,
                     generation: drag.generation,
-                    pulse_color: theme::locked_time_position_marker_color(0.0),
+                    pulse_color: UNRESOLVED_PULSE_COLOR,
                     pulse_started: drag.pulse_started,
                 });
             cursor.track = None;
@@ -398,7 +398,7 @@ impl EditorView {
                         track: None,
                         frame: drag.preview_frame,
                         generation: self.project_generation,
-                        pulse_color: theme::locked_time_position_marker_color(0.0),
+                        pulse_color: UNRESOLVED_PULSE_COLOR,
                         pulse_started: drag.pulse_started,
                     });
                 }
@@ -472,7 +472,7 @@ impl EditorView {
                         .filter(|cursor| self.cursor_is_current(*cursor))
                 });
             self.interaction.locked_play_start = point.map(|point| EditCursor {
-                pulse_color: theme::locked_time_position_marker_color(0.0),
+                pulse_color: theme::locked_time_position_marker_color(&*cx, 0.0),
                 pulse_started: Instant::now(),
                 ..point
             });

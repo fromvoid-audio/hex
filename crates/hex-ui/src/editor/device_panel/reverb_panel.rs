@@ -167,12 +167,19 @@ fn title(device: DeviceId, label: &'static str) -> Div {
                 .child(theme::text(label)),
         )
 }
-fn graph(device: DeviceId, kind: &'static str, points: Option<[[f32; 2]; 65]>, height: f32) -> Div {
+fn graph(
+    theme: impl theme::ThemeSource,
+    device: DeviceId,
+    kind: &'static str,
+    points: Option<[[f32; 2]; 65]>,
+    height: f32,
+) -> Div {
+    let active_theme = theme.active_theme();
     let mut graph = div().w_full().flex_1().min_h_0();
     if let Some(points) = points
         && let Some(plot) = hex_widgets::curve_plot(
             points,
-            theme::device_style(theme::DeviceStyleRole::Display),
+            theme::device_style(active_theme, theme::DeviceStyleRole::Display),
             hex_widgets::CurvePlotGrid::Horizontal,
         )
     {
@@ -181,13 +188,13 @@ fn graph(device: DeviceId, kind: &'static str, points: Option<[[f32; 2]; 65]>, h
     }
     // Shared plots fill remaining space with a zero flex basis. This panel
     // allocates fixed plot rows; flex_none alone does not clear that basis.
-    device_composition::plot(graph)
+    device_composition::plot(active_theme, graph)
         .h(px(height))
         .flex_basis(px(height))
         .flex_none()
 }
-fn section(controls: Div) -> Div {
-    device_composition::dense_rail(controls).h_full()
+fn section(theme: impl theme::ThemeSource, controls: Div) -> Div {
+    device_composition::dense_rail(theme, controls).h_full()
 }
 pub(super) fn render_body(
     view: &mut EditorView,
@@ -195,6 +202,7 @@ pub(super) fn render_body(
     device: DeviceId,
     metadata: &NativeDeviceView,
 ) -> Stateful<Div> {
+    let active_theme = theme::ActiveTheme::get(cx);
     let preview = preview(view, device, metadata).ok();
     let mut field =
         |id, label, presentation| control(view, cx, device, metadata, id, label, presentation);
@@ -206,6 +214,7 @@ pub(super) fn render_body(
                 .child(field(5, "hi cut", P::CompactButton)),
         )
         .child(graph(
+            active_theme,
             device,
             "input",
             preview.as_ref().map(|p| p.input),
@@ -223,7 +232,9 @@ pub(super) fn render_body(
                 .child(field(6, "hi hz", P::InlineValue))
                 .child(field(33, "hi q", P::InlineValue)),
         );
-    let input = section(input_controls).w(px(128.0)).flex_shrink_0();
+    let input = section(active_theme, input_controls)
+        .w(px(128.0))
+        .flex_shrink_0();
     let early_controls = device_composition::rail_column()
         .child(title(device, "early reflections"))
         .child(field(8, "spin", P::CompactButton))
@@ -237,7 +248,9 @@ pub(super) fn render_body(
                 .child(theme::text("shape"))
                 .child(field(11, "shape", P::InlineValue)),
         );
-    let early = section(early_controls).w(px(124.0)).flex_shrink_0();
+    let early = section(active_theme, early_controls)
+        .w(px(124.0))
+        .flex_shrink_0();
     let high = row()
         .child(field(12, "high", P::CompactButton))
         .child(field(13, "freq", P::InlineValue))
@@ -250,7 +263,13 @@ pub(super) fn render_body(
         .flex_1()
         .min_w_0()
         .child(high)
-        .child(graph(device, "decay", preview.map(|p| p.decay), 48.0))
+        .child(graph(
+            active_theme,
+            device,
+            "decay",
+            preview.map(|p| p.decay),
+            48.0,
+        ))
         .child(low);
     let contour = device_composition::rail_column()
         .w(px(hex_widgets::MICRO_DIAL_WIDTH))
@@ -260,13 +279,15 @@ pub(super) fn render_body(
     let diffusion_controls = device_composition::rail_column()
         .child(title(device, "diffusion network"))
         .child(row().items_start().child(graph_column).child(contour));
-    let diffusion = section(diffusion_controls).flex_1().min_w_0();
+    let diffusion = section(active_theme, diffusion_controls).flex_1().min_w_0();
     let chorus_controls = device_composition::rail_column()
         .items_center()
         .child(field(21, "chorus", P::CompactButton))
         .child(field(22, "amount", P::MicroDial))
         .child(field(23, "rate", P::MicroDial));
-    let chorus = section(chorus_controls).w(px(64.0)).flex_shrink_0();
+    let chorus = section(active_theme, chorus_controls)
+        .w(px(64.0))
+        .flex_shrink_0();
     let top = row()
         .items_start()
         .h(px(106.0))
@@ -314,8 +335,10 @@ pub(super) fn render_body(
         .child(field(30, "reflect", P::CompactDial))
         .child(field(31, "diffuse", P::CompactDial))
         .child(field(2, "dry/wet", P::CompactDial));
-    let output = section(output_controls).w(px(66.0)).flex_shrink_0();
-    device_composition::body()
+    let output = section(active_theme, output_controls)
+        .w(px(66.0))
+        .flex_shrink_0();
+    device_composition::body(active_theme)
         .gap(px(2.0))
         .text_size(px(8.0))
         .line_height(px(10.0))

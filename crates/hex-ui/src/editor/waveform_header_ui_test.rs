@@ -436,7 +436,7 @@ fn waveform_body_painter_omits_header_only_rows_and_clips_tiny_bodies(cx: &mut T
         visual.draw(
             point(px(0.0), px(0.0)),
             size(px(260.0), px(height)),
-            |_, _| {
+            |_, cx| {
                 div()
                     .relative()
                     .w(px(260.0))
@@ -465,7 +465,7 @@ fn waveform_body_painter_omits_header_only_rows_and_clips_tiny_bodies(cx: &mut T
                         96_000,
                         Some(Rc::clone(&cache)),
                         None,
-                        crate::theme::color(crate::theme::PaletteRole::Waveform),
+                        crate::theme::color_in(&*cx, crate::theme::PaletteRole::Waveform),
                     )))
                     .into_element()
             },
@@ -534,7 +534,7 @@ fn waveform_scale_is_applied_to_canonical_and_preview_paints(cx: &mut TestAppCon
         visual.draw(
             point(px(0.0), px(0.0)),
             size(px(200.0), px(80.0)),
-            |_, _| {
+            |_, cx| {
                 gpui::div()
                     .relative()
                     .w(px(200.0))
@@ -546,7 +546,7 @@ fn waveform_scale_is_applied_to_canonical_and_preview_paints(cx: &mut TestAppCon
                         100,
                         Some(Rc::clone(cache)),
                         None,
-                        crate::theme::color(crate::theme::PaletteRole::Waveform),
+                        crate::theme::color_in(&*cx, crate::theme::PaletteRole::Waveform),
                     )])
                     .into_element()
             },
@@ -598,8 +598,8 @@ fn arrangement_drag_waveform_helpers_follow_view_scale(cx: &mut TestAppContext) 
             visual.draw(
                 point(px(0.0), px(0.0)),
                 size(px(200.0), px(80.0)),
-                |_, _| {
-                    let ink = crate::theme::color(crate::theme::PaletteRole::Waveform);
+                |_, cx| {
+                    let ink = crate::theme::color_in(&*cx, crate::theme::PaletteRole::Waveform);
                     let waveform = if summary {
                         super::waveform_summary_view_cached(
                             Arc::clone(&waveform),
@@ -662,10 +662,11 @@ fn clip_waveform_palette_uses_a_contrasting_hue(cx: &mut TestAppContext) {
         });
         pump(&editor, &mut visual);
         let body_bounds = visual.debug_bounds("clip-waveform-body");
-        editor.read_with(&visual, |view, _| {
+        editor.read_with(&visual, |view, cx| {
             let state = view.state.as_ref().unwrap();
             let model = state.project.clip(clip).unwrap();
             let expected = theme::clip_waveform_ink(
+                cx,
                 identity,
                 ClipWaveformBackground::Arrangement {
                     flavor: model.flavor(),
@@ -692,7 +693,7 @@ fn clip_waveform_palette_uses_a_contrasting_hue(cx: &mut TestAppContext) {
             );
             assert_ne!(paint.colors.waveform, 0);
             let fill = theme::arrangement_clip_body_fill(
-                theme::clip_activity_fill(identity, model.flavor(), false, true),
+                theme::clip_activity_fill(cx, identity, model.flavor(), false, true),
                 view.selected_clip == Some(clip),
             );
             assert!(theme::contrast_ratio(paint.colors.waveform, fill) >= 3.0);
@@ -713,8 +714,9 @@ fn clip_waveform_palette_uses_a_contrasting_hue(cx: &mut TestAppContext) {
         });
         visual.run_until_parked();
         let panel = visual.debug_bounds("arrangement-audio-clip-view").unwrap();
-        editor.read_with(&visual, |view, _| {
+        editor.read_with(&visual, |view, cx| {
             let expected = theme::clip_waveform_ink(
+                cx,
                 hex_project::ElementColor::Rose,
                 if source {
                     ClipWaveformBackground::Source
@@ -735,11 +737,14 @@ fn clip_waveform_palette_uses_a_contrasting_hue(cx: &mut TestAppContext) {
             );
             for paint in paints {
                 assert_eq!(paint.colors.waveform, expected);
-                let fill = theme::color(if source {
-                    theme::PaletteRole::Surface
-                } else {
-                    theme::PaletteRole::Clip
-                });
+                let fill = theme::color_in(
+                    cx,
+                    if source {
+                        theme::PaletteRole::Surface
+                    } else {
+                        theme::PaletteRole::Clip
+                    },
+                );
                 assert!(theme::contrast_ratio(paint.colors.waveform, fill) >= 3.0);
             }
         });

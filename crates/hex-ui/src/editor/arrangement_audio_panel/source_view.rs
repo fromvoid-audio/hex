@@ -29,6 +29,7 @@ pub(super) fn waveform_panel(
     spec: WaveformPanelSpec<'_>,
     cx: &mut Context<EditorView>,
 ) -> Option<gpui::Stateful<Div>> {
+    let active_theme = theme::ActiveTheme::get(cx);
     let WaveformPanelSpec {
         state,
         clip_id,
@@ -68,7 +69,10 @@ pub(super) fn waveform_panel(
             .items_center()
             .justify_center()
             .text_xs()
-            .text_color(rgb(theme::color(theme::PaletteRole::SecondaryText)))
+            .text_color(rgb(theme::color_in(
+                active_theme,
+                theme::PaletteRole::SecondaryText,
+            )))
             .tooltip(|_, cx| {
                 cx.new(|_| waveform::ClipTooltip {
                     kind: crate::tooltips::Kind::Identification,
@@ -80,26 +84,36 @@ pub(super) fn waveform_panel(
             .debug_selector(|| "audio-source-tab-unavailable".into())
     } else {
         waveform::button(
+            active_theme,
             "source",
             "inspect original source and warp markers",
             ("audio-source-tab", 0),
         )
         .w(px(56.0))
-        .bg(rgb(theme::color(if source_view {
-            theme::PaletteRole::Raised
-        } else {
-            theme::PaletteRole::Surface
-        })))
-        .border_color(rgb(theme::color(if source_view {
-            theme::PaletteRole::Primary
-        } else {
-            theme::PaletteRole::Border
-        })))
-        .text_color(rgb(theme::color(if source_view {
-            theme::PaletteRole::Text
-        } else {
-            theme::PaletteRole::SecondaryText
-        })))
+        .bg(rgb(theme::color_in(
+            active_theme,
+            if source_view {
+                theme::PaletteRole::Raised
+            } else {
+                theme::PaletteRole::Surface
+            },
+        )))
+        .border_color(rgb(theme::color_in(
+            active_theme,
+            if source_view {
+                theme::PaletteRole::Primary
+            } else {
+                theme::PaletteRole::Border
+            },
+        )))
+        .text_color(rgb(theme::color_in(
+            active_theme,
+            if source_view {
+                theme::PaletteRole::Text
+            } else {
+                theme::PaletteRole::SecondaryText
+            },
+        )))
         .debug_selector(|| "audio-source-tab".into())
         .on_click(cx.listener(|view, _, window, cx| {
             view.audio_detail.event.gesture = None;
@@ -114,7 +128,10 @@ pub(super) fn waveform_panel(
             .h(px(12.0))
             .mx(px(2.0))
             .flex_shrink_0()
-            .bg(rgb(theme::color(theme::PaletteRole::Border)))
+            .bg(rgb(theme::color_in(
+                active_theme,
+                theme::PaletteRole::Border,
+            )))
     };
     panel = panel.child(
         div()
@@ -124,34 +141,49 @@ pub(super) fn waveform_panel(
             .items_center()
             .gap(px(3.0))
             .child(
-                waveform::button("events", "edit audio events", ("audio-events-tab", 0))
-                    .w(px(56.0))
-                    .bg(rgb(theme::color(if !source_view {
+                waveform::button(
+                    active_theme,
+                    "events",
+                    "edit audio events",
+                    ("audio-events-tab", 0),
+                )
+                .w(px(56.0))
+                .bg(rgb(theme::color_in(
+                    active_theme,
+                    if !source_view {
                         theme::PaletteRole::Raised
                     } else {
                         theme::PaletteRole::Surface
-                    })))
-                    .border_color(rgb(theme::color(if !source_view {
+                    },
+                )))
+                .border_color(rgb(theme::color_in(
+                    active_theme,
+                    if !source_view {
                         theme::PaletteRole::Primary
                     } else {
                         theme::PaletteRole::Border
-                    })))
-                    .text_color(rgb(theme::color(if !source_view {
+                    },
+                )))
+                .text_color(rgb(theme::color_in(
+                    active_theme,
+                    if !source_view {
                         theme::PaletteRole::Text
                     } else {
                         theme::PaletteRole::SecondaryText
-                    })))
-                    .debug_selector(|| "audio-events-tab".into())
-                    .on_click(cx.listener(|view, _, window, cx| {
-                        view.audio_detail.event.source_view = false;
-                        view.audio_detail.focus.focus(window);
-                        cx.notify();
-                    })),
+                    },
+                )))
+                .debug_selector(|| "audio-events-tab".into())
+                .on_click(cx.listener(|view, _, window, cx| {
+                    view.audio_detail.event.source_view = false;
+                    view.audio_detail.focus.focus(window);
+                    cx.notify();
+                })),
             )
             .child(control)
             .child(divider())
             .child(
                 waveform::button(
+                    active_theme,
                     if decibels { "db" } else { "linear" },
                     if decibels {
                         "waveform scale · switch to linear"
@@ -200,7 +232,7 @@ pub(super) fn waveform_panel(
         )));
     }
     let viewport = view.audio_source_viewport();
-    panel = panel.child(time_ruler(window, viewport));
+    panel = panel.child(time_ruler(active_theme, window, viewport));
     let mut canvas_region = div()
         .id("arrangement-audio-waveform")
         .on_mouse_down(
@@ -223,9 +255,15 @@ pub(super) fn waveform_panel(
         .min_h_0()
         .w_full()
         .overflow_hidden()
-        .bg(rgb(theme::color(theme::PaletteRole::Surface)))
+        .bg(rgb(theme::color_in(
+            active_theme,
+            theme::PaletteRole::Surface,
+        )))
         .border_1()
-        .border_color(rgb(theme::color(theme::PaletteRole::Border)))
+        .border_color(rgb(theme::color_in(
+            active_theme,
+            theme::PaletteRole::Border,
+        )))
         .debug_selector(|| "arrangement-audio-waveform".into())
         .track_focus(&view.audio_detail.focus)
         .on_action(cx.listener(|view, _: &ZoomIn, _, cx| {
@@ -319,7 +357,10 @@ pub(super) fn waveform_panel(
                 .items_center()
                 .justify_center()
                 .text_xs()
-                .text_color(rgb(theme::color(theme::PaletteRole::Muted)))
+                .text_color(rgb(theme::color_in(
+                    active_theme,
+                    theme::PaletteRole::Muted,
+                )))
                 .child(theme::text("waveform unavailable")),
         );
     }
@@ -339,19 +380,19 @@ pub(super) fn waveform_panel(
                 display_source_start,
                 viewport,
                 "source-start-marker",
-                theme::color(theme::PaletteRole::Primary),
+                theme::color_in(active_theme, theme::PaletteRole::Primary),
             ))
             .children(source_marker(
                 window.source_end,
                 viewport,
                 "source-end-marker",
-                theme::color(theme::PaletteRole::Primary),
+                theme::color_in(active_theme, theme::PaletteRole::Primary),
             ))
             .children(source_marker(
                 display_play_start,
                 viewport,
                 "play-start-marker",
-                theme::color(theme::PaletteRole::Secondary),
+                theme::color_in(active_theme, theme::PaletteRole::Secondary),
             ));
     }
     if let Some(edit) = clip.audio_edit() {
@@ -361,7 +402,7 @@ pub(super) fn waveform_panel(
                     marker.source_frame,
                     viewport,
                     "warp-source-marker",
-                    theme::color(theme::PaletteRole::Secondary),
+                    theme::color_in(active_theme, theme::PaletteRole::Secondary),
                 ));
             }
         }
@@ -370,13 +411,13 @@ pub(super) fn waveform_panel(
                 point.frame,
                 viewport,
                 "source-gain-point",
-                theme::color(theme::PaletteRole::Primary),
+                theme::color_in(active_theme, theme::PaletteRole::Primary),
             ));
         }
     }
     if view.uses_sibling_playback_overlay() {
         let slots = std::rc::Rc::clone(&view.audio_pub.playback_subviews.slots);
-        let color = theme::color(theme::PaletteRole::Text);
+        let color = theme::color_in(active_theme, theme::PaletteRole::Text);
         canvas_region = canvas_region.child(
             gpui::canvas(
                 move |bounds, window, _| {
@@ -404,7 +445,7 @@ pub(super) fn waveform_panel(
             position,
             viewport,
             "audio-source-playback-position",
-            theme::color(theme::PaletteRole::Text),
+            theme::color_in(active_theme, theme::PaletteRole::Text),
         ));
     }
     panel = panel.child(canvas_region).child(
@@ -412,7 +453,10 @@ pub(super) fn waveform_panel(
             .h(px(16.0))
             .flex_shrink_0()
             .text_xs()
-            .text_color(rgb(theme::color(theme::PaletteRole::Muted)))
+            .text_color(rgb(theme::color_in(
+                active_theme,
+                theme::PaletteRole::Muted,
+            )))
             .debug_selector(|| "arrangement-audio-source-range".into())
             .child(theme::text(format!(
                 "source {}–{} / {} frames · play at {}{}",
@@ -430,8 +474,12 @@ pub(super) fn waveform_panel(
     Some(panel)
 }
 
-fn time_ruler(window: ClipWindow, viewport: SignedFrameViewport) -> Div {
-    let mut ruler = timeline_strip::ruler_surface()
+fn time_ruler(
+    active_theme: theme::ActiveTheme,
+    window: ClipWindow,
+    viewport: SignedFrameViewport,
+) -> Div {
+    let mut ruler = timeline_strip::ruler_surface(active_theme)
         .w_full()
         .debug_selector(|| "arrangement-audio-time-ruler".into());
     if viewport.length == 0 {
@@ -441,6 +489,7 @@ fn time_ruler(window: ClipWindow, viewport: SignedFrameViewport) -> Div {
         let frame = viewport.start + i128::from(viewport.length) * i128::from(index) / 4;
         let x = index as f32 / 4.0;
         ruler = ruler.children(timeline_strip::ruler_tick(
+            active_theme,
             x,
             format_frame_time(frame, window.sample_rate),
             index == 0,
@@ -472,6 +521,7 @@ fn source_marker(
 }
 
 fn source_navigation(view: &EditorView, cx: &mut Context<EditorView>) -> Div {
+    let active_theme = theme::ActiveTheme::get(cx);
     let mut toolbar = div()
         .h(px(20.0))
         .flex_shrink_0()
@@ -483,13 +533,13 @@ fn source_navigation(view: &EditorView, cx: &mut Context<EditorView>) -> Div {
         ("−", "audio-source-zoom-out", false),
     ] {
         toolbar = toolbar.child(
-            waveform::button(label, "zoom original audio source", (id, 0)).on_click(cx.listener(
-                move |view, _, window, cx| {
+            waveform::button(active_theme, label, "zoom original audio source", (id, 0)).on_click(
+                cx.listener(move |view, _, window, cx| {
                     view.audio_detail.focus.focus(window);
                     view.event_zoom(inward);
                     cx.notify();
-                },
-            )),
+                }),
+            ),
         );
     }
     toolbar

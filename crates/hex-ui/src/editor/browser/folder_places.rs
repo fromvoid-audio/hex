@@ -13,7 +13,8 @@ pub(super) struct FolderDrag {
 pub(super) struct FolderGhost(pub(super) String);
 
 impl gpui::Render for FolderGhost {
-    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let active_theme = theme::ActiveTheme::get(cx);
         div()
             .debug_selector(|| "browser-folder-bookmark-ghost".into())
             .px_1()
@@ -21,8 +22,8 @@ impl gpui::Render for FolderGhost {
             .max_w(px(220.0))
             .overflow_hidden()
             .whitespace_nowrap()
-            .bg(rgb(theme::color(theme::PaletteRole::Surface)))
-            .text_color(rgb(theme::color(theme::PaletteRole::Text)))
+            .bg(rgb(active_theme.color(theme::PaletteRole::Surface)))
+            .text_color(rgb(active_theme.color(theme::PaletteRole::Text)))
             .child(theme::text(drag_source_caption(
                 EntryKind::Directory,
                 &self.0,

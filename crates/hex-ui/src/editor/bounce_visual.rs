@@ -219,7 +219,9 @@ impl EditorView {
         &self,
         track: &Track,
         viewport: Viewport,
+        theme: impl theme::ThemeSource,
     ) -> Option<Div> {
+        let active_theme = theme.active_theme();
         let track_id = track.id();
         let progress = self.in_place_bounce_track(track_id)?;
         let viewport_end = viewport.end()?;
@@ -227,7 +229,7 @@ impl EditorView {
             return None;
         }
         let body_height = self.track_body_height(track_id);
-        let accent = theme::element_colors(track.color()).accent;
+        let accent = theme::element_colors(active_theme, track.color()).accent;
         let mut layer = div()
             .absolute()
             .inset_0()
@@ -280,8 +282,13 @@ impl EditorView {
                 if vis_end > vis_start {
                     let left_frac = (vis_start - viewport.start) as f32 / viewport.length as f32;
                     let width_frac = (vis_end - vis_start) as f32 / viewport.length as f32;
-                    let header_fill =
-                        theme::clip_activity_fill(track.color(), ClipFlavor::Accent, false, true);
+                    let header_fill = theme::clip_activity_fill(
+                        active_theme,
+                        track.color(),
+                        ClipFlavor::Accent,
+                        false,
+                        true,
+                    );
                     let body_fill =
                         theme::arrangement_clip_activity_body_fill(header_fill, false, true);
                     let show_header = body_height >= 24.0;
@@ -297,9 +304,13 @@ impl EditorView {
                     };
                     let peaks = progress.peaks;
                     let filled_bins = progress.filled_bins;
-                    let waveform_color = rgb(theme::color(theme::PaletteRole::Waveform));
-                    let centerline_color =
-                        gpui::Hsla::from(rgb(theme::color(theme::PaletteRole::Border))).alpha(0.5);
+                    let waveform_color =
+                        rgb(theme::color_in(active_theme, theme::PaletteRole::Waveform));
+                    let centerline_color = gpui::Hsla::from(rgb(theme::color_in(
+                        active_theme,
+                        theme::PaletteRole::Border,
+                    )))
+                    .alpha(0.5);
                     let waveform_canvas = canvas(
                         |_, _, _| (),
                         move |bounds, _, window, _| {
@@ -335,7 +346,10 @@ impl EditorView {
                         .overflow_hidden()
                         .bg(rgb(body_fill))
                         .border_1()
-                        .border_color(rgb(theme::color(theme::PaletteRole::ClipOutline)))
+                        .border_color(rgb(theme::color_in(
+                            active_theme,
+                            theme::PaletteRole::ClipOutline,
+                        )))
                         .children([waveform_canvas]);
 
                     if show_header {
@@ -351,7 +365,10 @@ impl EditorView {
                                 .items_center()
                                 .overflow_hidden()
                                 .bg(rgb(header_fill))
-                                .text_color(rgb(theme::color(theme::PaletteRole::ClipText)))
+                                .text_color(rgb(theme::color_in(
+                                    active_theme,
+                                    theme::PaletteRole::ClipText,
+                                )))
                                 .text_size(px(10.0))
                                 .child(theme::text(clip_label)),
                         );
@@ -376,7 +393,10 @@ impl EditorView {
                             .bottom(px(1.0))
                             .left(relative(sweep_frac))
                             .w(px(2.0))
-                            .bg(rgb(theme::color(theme::PaletteRole::Primary))),
+                            .bg(rgb(theme::color_in(
+                                active_theme,
+                                theme::PaletteRole::Primary,
+                            ))),
                     );
                 }
             }
@@ -391,12 +411,18 @@ impl EditorView {
                 .len() as f32
                 * 2.0;
             let text_color = if progress.cancelling || progress.clear_only {
-                theme::color(theme::PaletteRole::Muted)
+                theme::color_in(active_theme, theme::PaletteRole::Muted)
             } else {
                 match progress.state {
-                    BounceItemState::Queued => theme::color(theme::PaletteRole::Muted),
-                    BounceItemState::Active => theme::color(theme::PaletteRole::Primary),
-                    BounceItemState::Done => theme::color(theme::PaletteRole::Text),
+                    BounceItemState::Queued => {
+                        theme::color_in(active_theme, theme::PaletteRole::Muted)
+                    }
+                    BounceItemState::Active => {
+                        theme::color_in(active_theme, theme::PaletteRole::Primary)
+                    }
+                    BounceItemState::Done => {
+                        theme::color_in(active_theme, theme::PaletteRole::Text)
+                    }
                 }
             };
             layer = layer.child(
@@ -409,12 +435,16 @@ impl EditorView {
                     .px(px(5.0))
                     .flex()
                     .items_center()
-                    .bg(
-                        gpui::Hsla::from(rgb(theme::color(theme::PaletteRole::Background)))
-                            .alpha(0.9),
-                    )
+                    .bg(gpui::Hsla::from(rgb(theme::color_in(
+                        active_theme,
+                        theme::PaletteRole::Background,
+                    )))
+                    .alpha(0.9))
                     .border_1()
-                    .border_color(rgb(theme::color(theme::PaletteRole::Border)))
+                    .border_color(rgb(theme::color_in(
+                        active_theme,
+                        theme::PaletteRole::Border,
+                    )))
                     .text_size(px(10.0))
                     .text_color(rgb(text_color))
                     .child(theme::text(progress.badge_label())),
@@ -429,14 +459,16 @@ impl EditorView {
         &self,
         track: &Track,
         hierarchy_indent: f32,
+        theme: impl theme::ThemeSource,
     ) -> Option<Div> {
+        let active_theme = theme.active_theme();
         let track_id = track.id();
         let progress = self.in_place_bounce_track(track_id)?;
         let rail_left = hierarchy_indent + super::track_hierarchy_indent::RAIL_WIDTH;
         let fill_color = match progress.state {
-            BounceItemState::Done => theme::element_colors(track.color()).accent,
+            BounceItemState::Done => theme::element_colors(active_theme, track.color()).accent,
             BounceItemState::Active | BounceItemState::Queued => {
-                theme::color(theme::PaletteRole::Primary)
+                theme::color_in(active_theme, theme::PaletteRole::Primary)
             }
         };
         let fill_fraction = if progress.state == BounceItemState::Done {
@@ -453,7 +485,10 @@ impl EditorView {
                 .bottom_0()
                 .h(px(2.0))
                 .overflow_hidden()
-                .bg(rgb(theme::color(theme::PaletteRole::Border)))
+                .bg(rgb(theme::color_in(
+                    active_theme,
+                    theme::PaletteRole::Border,
+                )))
                 .when(fill_fraction > 0.0, |bar| {
                     bar.child(
                         div()

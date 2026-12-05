@@ -439,7 +439,7 @@ fn rattle_display_reads_authored_automation_and_manual_draft_precedence(cx: &mut
     idle(&editor, cx);
     visual.run_until_parked();
     let red = gpui::solid_background(gpui::rgb(
-        theme::element_colors(hex_project::ElementColor::Red).accent,
+        theme::element_colors(&visual, hex_project::ElementColor::Red).accent,
     ));
     assert_eq!(
         visual.rendered_background("device-automation-indicator"),

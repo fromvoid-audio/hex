@@ -91,7 +91,7 @@ impl EditorView {
         visible_change |= self.tick_clip_gesture_autoscroll(now, cx);
         visible_change |= self.tick_track_reorder(now);
         visible_change |= self.poll_committed_copy();
-        let cursor_tick = self.tick_edit_cursor_detailed(now);
+        let cursor_tick = self.tick_edit_cursor_detailed(now, &*cx);
         visible_change |= cursor_tick.structural_changed;
         if cursor_tick.pulse_changed {
             if self.uses_sibling_playback_overlay() {

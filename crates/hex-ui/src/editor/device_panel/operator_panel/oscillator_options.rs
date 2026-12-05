@@ -8,34 +8,39 @@ pub(super) fn button(
     device: DeviceId,
     open: bool,
 ) -> Stateful<Div> {
+    let active_theme = theme::ActiveTheme::get(cx);
     let owner = context::Owner::capture(view, device);
     let focus = navigation_focus(view, cx, device, NavigationTarget::Options);
-    hex_widgets::panel_tab(theme::text("osc options"), open, display_style())
-        .id(ElementId::Name(
-            format!("operator-options-{}", device.value()).into(),
-        ))
-        .debug_selector(move || format!("operator-options-{}", device.value()))
-        .w_full()
-        .h(px(14.0))
-        .flex_shrink_0()
-        .track_focus(&focus)
-        .key_context("hex_operator_options")
-        .on_mouse_down(
-            MouseButton::Left,
-            cx.listener(move |view, _, window, cx| {
-                cx.stop_propagation();
-                window.prevent_default();
-                if owner.is_some_and(|owner| context::toggle_options(view, cx, owner)) {
-                    focus.focus(window);
-                }
-            }),
-        )
-        .on_action(cx.trace(move |view, _: &ToggleOptions, _, cx| {
-            if let Some(owner) = owner {
-                context::toggle_options(view, cx, owner);
-            }
+    hex_widgets::panel_tab(
+        theme::text("osc options"),
+        open,
+        display_style(active_theme),
+    )
+    .id(ElementId::Name(
+        format!("operator-options-{}", device.value()).into(),
+    ))
+    .debug_selector(move || format!("operator-options-{}", device.value()))
+    .w_full()
+    .h(px(14.0))
+    .flex_shrink_0()
+    .track_focus(&focus)
+    .key_context("hex_operator_options")
+    .on_mouse_down(
+        MouseButton::Left,
+        cx.listener(move |view, _, window, cx| {
             cx.stop_propagation();
-        }))
+            window.prevent_default();
+            if owner.is_some_and(|owner| context::toggle_options(view, cx, owner)) {
+                focus.focus(window);
+            }
+        }),
+    )
+    .on_action(cx.trace(move |view, _: &ToggleOptions, _, cx| {
+        if let Some(owner) = owner {
+            context::toggle_options(view, cx, owner);
+        }
+        cx.stop_propagation();
+    }))
 }
 
 pub(super) fn render(
@@ -47,9 +52,10 @@ pub(super) fn render(
     operator: usize,
 ) -> Div {
     use super::super::numeric_display::NumericDisplayCodec as Codec;
+    let active_theme = theme::ActiveTheme::get(cx);
     let fixed = 62 + operator as u32 * 3;
     let companion = 357 + operator as u32 * 8;
-    let mut content = hex_widgets::device_rail(super::super::device_layout_style())
+    let mut content = hex_widgets::device_rail(super::super::device_layout_style(active_theme))
         .debug_selector(move || format!("operator-options-panel-{}", device.value()))
         .w(px(crate::device_composition::VECTOR_OPTIONS_WIDTH))
         .h_full()
@@ -119,7 +125,7 @@ pub(super) fn render(
                 .flex_shrink_0()
                 .flex()
                 .flex_col()
-                .child(detail_caption(label).h(px(8.0)))
+                .child(detail_caption(active_theme, label).h(px(8.0)))
                 .child(control),
         );
     }
@@ -132,6 +138,7 @@ pub(super) fn feedback(
     device: DeviceId,
     device_view: &NativeDeviceView,
 ) -> Stateful<Div> {
+    let active_theme = theme::ActiveTheme::get(cx);
     let operator = view
         .device_panel
         .operator_pages
@@ -174,7 +181,7 @@ pub(super) fn feedback(
         },
     );
     let control = control.flex_1().min_w_0();
-    hex_widgets::device_grouped_row(super::super::device_layout_style(), focused)
+    hex_widgets::device_grouped_row(super::super::device_layout_style(active_theme), focused)
         .on_children_prepainted(context::section_listener(view, cx, device, section))
         .id(ElementId::Name(
             format!("operator-preview-row-{}-feedback", device.value()).into(),
@@ -186,6 +193,6 @@ pub(super) fn feedback(
         .flex()
         .items_center()
         .gap(px(2.0))
-        .child(detail_caption(["a fb", "b fb", "c fb", "d fb"][operator]).w(px(44.0)))
+        .child(detail_caption(active_theme, ["a fb", "b fb", "c fb", "d fb"][operator]).w(px(44.0)))
         .child(control)
 }

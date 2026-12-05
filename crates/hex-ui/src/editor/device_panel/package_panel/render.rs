@@ -49,6 +49,7 @@ pub(in crate::editor) fn render_body(
     cx: &mut Context<EditorView>,
     input: PackageRenderInput<'_>,
 ) -> Stateful<Div> {
+    let active_theme = theme::ActiveTheme::get(cx);
     let PackageRenderInput {
         device,
         identity,
@@ -77,7 +78,10 @@ pub(in crate::editor) fn render_body(
                 .px(px(4.0))
                 .py(px(2.0))
                 .text_size(px(9.0))
-                .text_color(rgb(theme::color(theme::PaletteRole::Muted)))
+                .text_color(rgb(theme::color_in(
+                    active_theme,
+                    theme::PaletteRole::Muted,
+                )))
                 .debug_selector(move || format!("package-ui-fallback-{}", device.value()))
                 .child(theme::text(format!(
                     "unsupported package ui · {reason} · generic controls"
@@ -123,7 +127,7 @@ pub(in crate::editor) fn render_body(
             .gap(px(2.0))
             .child(hex_widgets::device_caption(
                 theme::text(section.heading.as_str()),
-                control_style(),
+                control_style(active_theme),
             ));
 
         let mut grid = div()
@@ -196,19 +200,23 @@ pub(in crate::editor) fn render_body(
                     grid = grid.child(rendered);
                 }
                 PackageUiItem::Meter(meter) => {
-                    grid = grid.child(render_readonly_meter(meter, snapshot));
+                    grid = grid.child(render_readonly_meter(active_theme, meter, snapshot));
                 }
                 PackageUiItem::CurvePlot(plot) => {
-                    grid = grid.child(render_readonly_curve_plot(plot, snapshot));
+                    grid = grid.child(render_readonly_curve_plot(active_theme, plot, snapshot));
                 }
                 PackageUiItem::EnvelopePlot(env) => {
-                    grid = grid.child(render_readonly_envelope_plot(env));
+                    grid = grid.child(render_readonly_envelope_plot(active_theme, env));
                 }
                 PackageUiItem::HarmonicBarGraph(harm) => {
-                    grid = grid.child(render_readonly_harmonic_bars(harm));
+                    grid = grid.child(render_readonly_harmonic_bars(active_theme, harm));
                 }
                 PackageUiItem::WaveformRegion(region) => {
-                    grid = grid.child(render_readonly_waveform_region(region, snapshot));
+                    grid = grid.child(render_readonly_waveform_region(
+                        active_theme,
+                        region,
+                        snapshot,
+                    ));
                 }
             }
         }
@@ -230,13 +238,16 @@ pub(in crate::editor) fn render_body(
                 .w_full()
                 .px(px(4.0))
                 .text_size(px(9.0))
-                .text_color(rgb(theme::color(theme::PaletteRole::Muted)))
+                .text_color(rgb(theme::color_in(
+                    active_theme,
+                    theme::PaletteRole::Muted,
+                )))
                 .debug_selector(move || format!("package-ui-telemetry-{}", device.value()))
                 .child(theme::text(parts.join(" · ")))
         })
     });
 
-    crate::device_composition::body()
+    crate::device_composition::body(active_theme)
         .id(ElementId::Name(
             format!("device-body-{}", device.value()).into(),
         ))
@@ -281,9 +292,11 @@ fn map_numeric_codec(format: PackageNumericFormat) -> Option<NumericDisplayCodec
 }
 
 fn render_readonly_meter(
+    theme: impl theme::ThemeSource,
     meter: &PackageUiMeter,
     snapshot: Option<&PackagePresentationSnapshot>,
 ) -> Div {
+    let active_theme = theme.active_theme();
     let peaks = snapshot
         .filter(|snap| snap.validate().is_ok())
         .and_then(|snap| {
@@ -298,10 +311,10 @@ fn render_readonly_meter(
             )
         })
         .unwrap_or((0.0, 0.0));
-    let colors = theme::meter_colors();
+    let colors = theme::meter_colors(active_theme);
     let meter_style = hex_widgets::LevelMeterStyle {
-        background: theme::color(theme::PaletteRole::Surface),
-        fill: theme::color(theme::PaletteRole::Primary),
+        background: theme::color_in(active_theme, theme::PaletteRole::Surface),
+        fill: theme::color_in(active_theme, theme::PaletteRole::Primary),
         above: colors.clipping,
     };
     let bar = |lane: &str, level: f32| {
@@ -316,18 +329,26 @@ fn render_readonly_meter(
     if meter.stereo {
         lanes = lanes.child(bar("r", peaks.1));
     }
-    hex_widgets::device_display(theme::device_style(theme::DeviceStyleRole::Display))
-        .gap(px(2.0))
-        .text_size(px(9.0))
-        .text_color(rgb(theme::color(theme::PaletteRole::Muted)))
-        .child(theme::text(meter.label.as_str()))
-        .child(lanes)
+    hex_widgets::device_display(theme::device_style(
+        active_theme,
+        theme::DeviceStyleRole::Display,
+    ))
+    .gap(px(2.0))
+    .text_size(px(9.0))
+    .text_color(rgb(theme::color_in(
+        active_theme,
+        theme::PaletteRole::Muted,
+    )))
+    .child(theme::text(meter.label.as_str()))
+    .child(lanes)
 }
 
 fn render_readonly_curve_plot(
+    theme: impl theme::ThemeSource,
     plot: &PackageUiCurvePlot,
     snapshot: Option<&PackagePresentationSnapshot>,
 ) -> Div {
+    let active_theme = theme.active_theme();
     let valid_snap = snapshot.filter(|snap| snap.validate().is_ok());
     let bins = valid_snap.map_or(0, |snap| snap.response_db.len());
     let spectrum_bins = if plot.spectrum_overlay {
@@ -335,67 +356,101 @@ fn render_readonly_curve_plot(
     } else {
         0
     };
-    hex_widgets::device_display(theme::device_style(theme::DeviceStyleRole::Display))
-        .w(px(160.0))
-        .h(px(64.0))
-        .justify_between()
-        .p(px(4.0))
-        .text_size(px(9.0))
-        .text_color(rgb(theme::color(theme::PaletteRole::Muted)))
-        .child(theme::text(plot.label.as_str()))
-        .child(theme::text(format!(
-            "{} bands · {bins} pts · {spectrum_bins} fft",
-            plot.nodes.len()
-        )))
+    hex_widgets::device_display(theme::device_style(
+        active_theme,
+        theme::DeviceStyleRole::Display,
+    ))
+    .w(px(160.0))
+    .h(px(64.0))
+    .justify_between()
+    .p(px(4.0))
+    .text_size(px(9.0))
+    .text_color(rgb(theme::color_in(
+        active_theme,
+        theme::PaletteRole::Muted,
+    )))
+    .child(theme::text(plot.label.as_str()))
+    .child(theme::text(format!(
+        "{} bands · {bins} pts · {spectrum_bins} fft",
+        plot.nodes.len()
+    )))
 }
 
-fn render_readonly_envelope_plot(env: &PackageUiEnvelopePlot) -> Div {
-    hex_widgets::device_display(theme::device_style(theme::DeviceStyleRole::Display))
-        .w(px(120.0))
-        .h(px(44.0))
-        .justify_between()
-        .p(px(4.0))
-        .text_size(px(9.0))
-        .text_color(rgb(theme::color(theme::PaletteRole::Muted)))
-        .child(theme::text(env.label.as_str()))
-        .child(theme::text("adsr"))
+fn render_readonly_envelope_plot(
+    theme: impl theme::ThemeSource,
+    env: &PackageUiEnvelopePlot,
+) -> Div {
+    let active_theme = theme.active_theme();
+    hex_widgets::device_display(theme::device_style(
+        active_theme,
+        theme::DeviceStyleRole::Display,
+    ))
+    .w(px(120.0))
+    .h(px(44.0))
+    .justify_between()
+    .p(px(4.0))
+    .text_size(px(9.0))
+    .text_color(rgb(theme::color_in(
+        active_theme,
+        theme::PaletteRole::Muted,
+    )))
+    .child(theme::text(env.label.as_str()))
+    .child(theme::text("adsr"))
 }
 
-fn render_readonly_harmonic_bars(harm: &PackageUiHarmonicBarGraph) -> Div {
-    hex_widgets::device_display(theme::device_style(theme::DeviceStyleRole::Display))
-        .w(px(120.0))
-        .h(px(44.0))
-        .justify_between()
-        .p(px(4.0))
-        .text_size(px(9.0))
-        .text_color(rgb(theme::color(theme::PaletteRole::Muted)))
-        .child(theme::text(harm.label.as_str()))
-        .child(theme::text(format!(
-            "{} partials",
-            harm.harmonic_parameters.len()
-        )))
+fn render_readonly_harmonic_bars(
+    theme: impl theme::ThemeSource,
+    harm: &PackageUiHarmonicBarGraph,
+) -> Div {
+    let active_theme = theme.active_theme();
+    hex_widgets::device_display(theme::device_style(
+        active_theme,
+        theme::DeviceStyleRole::Display,
+    ))
+    .w(px(120.0))
+    .h(px(44.0))
+    .justify_between()
+    .p(px(4.0))
+    .text_size(px(9.0))
+    .text_color(rgb(theme::color_in(
+        active_theme,
+        theme::PaletteRole::Muted,
+    )))
+    .child(theme::text(harm.label.as_str()))
+    .child(theme::text(format!(
+        "{} partials",
+        harm.harmonic_parameters.len()
+    )))
 }
 
 fn render_readonly_waveform_region(
+    theme: impl theme::ThemeSource,
     region: &PackageUiWaveformRegion,
     snapshot: Option<&PackagePresentationSnapshot>,
 ) -> Div {
+    let active_theme = theme.active_theme();
     let valid_snap = snapshot.filter(|snap| snap.validate().is_ok());
     let sample_name = valid_snap
         .and_then(|snap| snap.sample_name.as_deref())
         .unwrap_or("drop sample");
     let peak_count = valid_snap.map_or(0, |snap| snap.waveform_peaks.len());
-    hex_widgets::device_display(theme::device_style(theme::DeviceStyleRole::Display))
-        .w(px(184.0))
-        .h(px(64.0))
-        .justify_between()
-        .p(px(4.0))
-        .text_size(px(9.0))
-        .text_color(rgb(theme::color(theme::PaletteRole::Muted)))
-        .child(theme::text(region.label.as_str()))
-        .child(theme::text(sample_name))
-        .child(theme::text(format!(
-            "slot {} · {peak_count} peaks",
-            region.asset_slot
-        )))
+    hex_widgets::device_display(theme::device_style(
+        active_theme,
+        theme::DeviceStyleRole::Display,
+    ))
+    .w(px(184.0))
+    .h(px(64.0))
+    .justify_between()
+    .p(px(4.0))
+    .text_size(px(9.0))
+    .text_color(rgb(theme::color_in(
+        active_theme,
+        theme::PaletteRole::Muted,
+    )))
+    .child(theme::text(region.label.as_str()))
+    .child(theme::text(sample_name))
+    .child(theme::text(format!(
+        "slot {} · {peak_count} peaks",
+        region.asset_slot
+    )))
 }

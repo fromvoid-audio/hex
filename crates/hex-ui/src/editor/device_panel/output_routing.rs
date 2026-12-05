@@ -123,7 +123,7 @@ pub(in crate::editor::device_panel) fn control(
             format!("vst3-aux-output-{}-bus-{bus_index}", device.value()),
             labels,
             selected,
-            theme::control_style(),
+            theme::control_style(&*cx),
         )
         .ok()?
         .with_accessibility_name(theme::text(format!("aux output {bus_index} destination")))

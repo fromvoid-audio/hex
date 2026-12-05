@@ -30,8 +30,10 @@ pub(in crate::editor) fn instrument_actions(
     } else {
         actions
     };
+    let active_theme = theme::ActiveTheme::get(cx);
     let actions = actions.child(
         action_button(
+            active_theme,
             format!("instrument-replace-{}", id.value()),
             "↻",
             "replace instrument",
@@ -56,6 +58,7 @@ pub(in crate::editor) fn instrument_actions(
     };
     actions.child(
         action_button(
+            active_theme,
             format!("instrument-remove-{}", id.value()),
             "×",
             "remove instrument",
@@ -101,7 +104,7 @@ pub(in crate::editor) fn bypass_action(
         hex_lattice_contract::DeviceAutomationTarget::HostBypass,
     )
     .is_some();
-    let (on_color, off_color) = theme::device_enable_colors();
+    let (on_color, off_color) = theme::device_enable_colors(&*cx);
     let tooltip = if ancestor_bypassed {
         if authored_bypassed {
             "bypassed by parent · child switch off"
@@ -157,7 +160,7 @@ pub(in crate::editor) fn bypass_action(
         cx.notify();
     }));
     if automated {
-        super::automation_tint::mark(control)
+        super::automation_tint::mark(&*cx, control)
     } else {
         control
     }
@@ -189,6 +192,7 @@ pub(in crate::editor) fn device_actions(
     }
     actions.child(
         action_button(
+            &*cx,
             format!("device-remove-{}", id.value()),
             "×",
             "remove device",
@@ -219,6 +223,7 @@ pub(in crate::editor) fn vst3_editor_button(
         .plugin_editor_windows
         .contains(&id.value());
     action_button(
+        &*cx,
         format!("device-vst3-editor-{}", id.value()),
         "↗",
         if open {
@@ -243,6 +248,7 @@ pub(in crate::editor) fn vst3_editor_button(
 }
 
 pub(in crate::editor) fn action_button(
+    theme: impl theme::ThemeSource,
     id: String,
     icon: &'static str,
     tooltip: &'static str,
@@ -252,7 +258,7 @@ pub(in crate::editor) fn action_button(
     button_details(
         hex_widgets::device_action(
             theme::text(icon),
-            theme::device_header_action_style(selected, role),
+            theme::device_header_action_style(theme, selected, role),
         ),
         id,
         tooltip,
@@ -261,6 +267,7 @@ pub(in crate::editor) fn action_button(
 
 /// Latched header/toolbar settings retain segment artwork, distinct from commands.
 pub(in crate::editor) fn segment_button(
+    theme: impl theme::ThemeSource,
     id: String,
     label: &'static str,
     tooltip: &'static str,
@@ -270,7 +277,7 @@ pub(in crate::editor) fn segment_button(
     button_details(
         hex_widgets::device_segment(
             theme::text(label),
-            theme::device_header_action_style(selected, role),
+            theme::device_header_action_style(theme, selected, role),
         ),
         id,
         tooltip,
@@ -416,7 +423,7 @@ pub(in crate::editor) fn parameter_control_with_label(
             compact_toggle_width,
         },
     );
-    let feedback = modulators::modulation_feedback_overlay(view, device, parameter);
+    let feedback = modulators::modulation_feedback_overlay(&*cx, view, device, parameter);
     let overlay = modulators::target_overlay(view, cx, device, parameter);
     if feedback.is_some() || overlay.is_some() {
         control.relative().children(feedback).children(overlay)

@@ -81,7 +81,8 @@ pub(super) fn plot(
                     let xy = |beat: BeatTime, value: f32| -> Option<Point<Pixels>> {
                         Some(point(px(x(frame(beat)?)), px(y(value))))
                     };
-                    let color = rgb(theme::color(theme::PaletteRole::Secondary));
+                    let active_theme = theme::ActiveTheme::get(cx);
+                    let color = rgb(theme::color_in(active_theme, theme::PaletteRole::Secondary));
                     let lanes = &entity.read(cx).tracks.automation_view.devices;
                     let all_points = lanes.points_ref(&project, target);
                     let paint_base = |section: std::ops::Range<u64>, window: &mut Window| {
@@ -279,7 +280,11 @@ pub(super) fn plot(
                             && let Some(mut band) = hex_widgets::Marquee::new([x(start), rect[1]])
                         {
                             band.update([x(end), rect[1] + rect[3]]);
-                            band.paint(bounds, theme::color(theme::PaletteRole::Secondary), window);
+                            band.paint(
+                                bounds,
+                                theme::color_in(active_theme, theme::PaletteRole::Secondary),
+                                window,
+                            );
                         }
                         let mouse = window.mouse_position();
                         let pos = [f32::from(mouse.x), f32::from(mouse.y)];
@@ -297,8 +302,10 @@ pub(super) fn plot(
                                 None => transform_box::BoxGeometry::resting(x(start), x(end), rect),
                             }
                         {
-                            let primary = rgb(theme::color(theme::PaletteRole::Primary));
-                            let surface = rgb(theme::color(theme::PaletteRole::Surface));
+                            let primary =
+                                rgb(theme::color_in(active_theme, theme::PaletteRole::Primary));
+                            let surface =
+                                rgb(theme::color_in(active_theme, theme::PaletteRole::Surface));
                             let border_color = if active_transform.is_some() {
                                 primary
                             } else {
@@ -374,7 +381,10 @@ pub(super) fn plot(
                                 if let Some((segment_index, position)) = curve_segment_hit(
                                     &project, &entry, all_points, viewport, rect, pos,
                                 ) {
-                                    let primary = rgb(theme::color(theme::PaletteRole::Primary));
+                                    let primary = rgb(theme::color_in(
+                                        active_theme,
+                                        theme::PaletteRole::Primary,
+                                    ));
                                     if let (Some(left), Some(right)) = (
                                         all_points.get(segment_index),
                                         all_points.get(segment_index + 1),
@@ -476,6 +486,7 @@ pub(super) fn plot(
                                 dragged_pos,
                                 snap.target.map(|hovered| hovered.position),
                                 window,
+                                active_theme,
                             );
                         }
                         if (marquee.is_some()

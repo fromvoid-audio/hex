@@ -166,23 +166,25 @@ pub(in crate::editor) fn midi_trim_note_shapes(
 }
 
 pub(in crate::editor) fn clip_grid_layer(
+    theme: impl theme::ThemeSource,
     lines: &[crate::editor::musical_time::GridLine],
     start: u64,
     end: u64,
 ) -> Option<Div> {
-    clip_grid_layer_impl(lines, start, end, None)
+    clip_grid_layer_impl(theme, lines, start, end, None)
 }
 
 /// Place the grid against the outer clip interval rather than its inset
 /// content box. This shares the lane's physical-pixel columns.
 pub(in crate::editor) fn aligned_clip_grid_layer(
+    theme: impl theme::ThemeSource,
     lines: &[crate::editor::musical_time::GridLine],
     start: u64,
     end: u64,
     stroke: f32,
     has_border: bool,
 ) -> Option<Div> {
-    clip_grid_layer_impl(lines, start, end, Some(stroke)).map(|grid| {
+    clip_grid_layer_impl(theme, lines, start, end, Some(stroke)).map(|grid| {
         // The title content is transparent on a shared backdrop. Restrict
         // timeline strokes to the body instead of relying on an opaque title.
         grid.top(px(crate::editor::clip_name::CLIP_NAME_HEIGHT))
@@ -192,6 +194,7 @@ pub(in crate::editor) fn aligned_clip_grid_layer(
 }
 
 pub(super) fn clip_grid_layer_impl(
+    theme: impl theme::ThemeSource,
     lines: &[crate::editor::musical_time::GridLine],
     start: u64,
     end: u64,
@@ -200,6 +203,7 @@ pub(super) fn clip_grid_layer_impl(
     if start >= end {
         return None;
     }
+    let theme = theme.active_theme();
     let width = end - start;
     let children = lines
         .iter()
@@ -221,9 +225,9 @@ pub(super) fn clip_grid_layer_impl(
                         1.0
                     })))
                     .bg(rgb(if line.meter_marker {
-                        theme::color(theme::PaletteRole::Primary)
+                        theme::color_in(theme, theme::PaletteRole::Primary)
                     } else {
-                        theme::color(theme::PaletteRole::Grid)
+                        theme::color_in(theme, theme::PaletteRole::Grid)
                     }))
                     .opacity(if line.meter_marker || line.bar_start {
                         0.42

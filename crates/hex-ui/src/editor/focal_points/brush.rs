@@ -289,6 +289,7 @@ impl EditorView {
         x: f32,
         y: f32,
         modifiers: gpui::Modifiers,
+        theme: impl theme::ThemeSource,
     ) -> bool {
         if !x.is_finite() || !y.is_finite() || !self.focal_brush_available() {
             return false;
@@ -341,7 +342,7 @@ impl EditorView {
             return false;
         };
         let hit_range = self.hit_test_focal_range(x, y);
-        let (mark_type, accent, label) = self.active_brush_visual();
+        let (mark_type, accent, label) = self.active_brush_visual(theme);
 
         self.interaction.focal_delete.brush_stroke = Some(FocalBrushStroke {
             anchor_x: x,
@@ -685,7 +686,9 @@ impl EditorView {
         track: TrackId,
         viewport: Viewport,
         scale_factor: f32,
+        theme: impl theme::ThemeSource,
     ) -> Option<AnyElement> {
+        let active_theme = theme.active_theme();
         let stroke = self.interaction.focal_delete.brush_stroke.as_ref()?;
         if stroke.receipt.is_none() && !self.focal_brush_is_current(stroke) {
             return None;
@@ -717,10 +720,11 @@ impl EditorView {
         let left_frac = (visible_start - viewport.start) as f32 / viewport.length as f32;
         let width_frac = (visible_end - visible_start) as f32 / viewport.length as f32;
         let hairline = 1.0 / scale_factor.max(1.0);
-        let label_bg = theme::color(theme::PaletteRole::Background);
+        let label_bg = theme::color_in(active_theme, theme::PaletteRole::Background);
 
         if is_erase {
-            let accent = focal_hover_color(theme::color(theme::PaletteRole::Secondary));
+            let accent =
+                focal_hover_color(theme::color_in(active_theme, theme::PaletteRole::Secondary));
             return Some(
                 div()
                     .debug_selector(move || format!("focal-brush-erase-preview-{}", track.value()))

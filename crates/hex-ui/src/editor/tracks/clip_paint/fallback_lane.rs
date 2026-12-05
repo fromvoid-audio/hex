@@ -32,6 +32,7 @@ impl EditorView {
             scale_factor,
             caption_rem_size,
         } = timeline;
+        let active_theme = theme::ActiveTheme::get(cx);
         let mut clip_area = div().size_full().relative();
         let mut fade_foreground = Vec::new();
         let mut selected_fade_foreground = Vec::new();
@@ -78,6 +79,7 @@ impl EditorView {
                                 .map_or(0.0, |lane| lane.width),
                             scale: scale_factor,
                             fill: theme::clip_activity_fill(
+                                active_theme,
                                 track.color(),
                                 fragment.flavor(),
                                 false,
@@ -97,6 +99,7 @@ impl EditorView {
                             track_id.value(),
                             fragment.start()
                         ),
+                        active_theme,
                     ) {
                         clip_area = clip_area.children([fragment_view]);
                     }
@@ -121,7 +124,8 @@ impl EditorView {
                 let end = end.min(viewport_end);
                 let id = clip.id();
                 let active = self.displayed_clip_active(id, clip.active());
-                let outline = theme::clip_activity_outline(active, theme::PaletteRole::Primary);
+                let outline =
+                    theme::clip_activity_outline(active_theme, active, theme::PaletteRole::Primary);
                 selected_edges.push(
                     crate::editor::clip_boundary::trailing_edge(notch, outline, outline)
                         .debug_selector(move || format!("clip-selected-trailing-{}", id.value()))
@@ -199,6 +203,7 @@ impl EditorView {
                                 .map_or(0.0, |lane| lane.width),
                             scale: scale_factor,
                             fill: theme::clip_activity_fill(
+                                active_theme,
                                 track.color(),
                                 clip.flavor(),
                                 false,
@@ -221,6 +226,7 @@ impl EditorView {
                             self.loop_note_shapes(&state.project, clip, start, end, merge)
                         },
                         format!("time-move-midi-residual-{fragment_index}"),
+                        active_theme,
                     );
                     if let Some(fragment) = fragment {
                         clip_area = clip_area.children([fragment]);
@@ -264,11 +270,17 @@ impl EditorView {
             );
             let midi_drag_source =
                 self.midi_drag_source(state, track_id, clip, start, end, viewport);
-            let header_fill =
-                theme::clip_activity_fill(track.color(), clip.flavor(), false, active);
+            let header_fill = theme::clip_activity_fill(
+                active_theme,
+                track.color(),
+                clip.flavor(),
+                false,
+                active,
+            );
             let fill =
                 theme::arrangement_clip_activity_body_fill(header_fill, selected_clip, active);
             let color = theme::clip_activity_outline(
+                active_theme,
                 active,
                 if selected_clip {
                     theme::PaletteRole::Primary
@@ -323,6 +335,7 @@ impl EditorView {
             {
                 midi = midi.children(
                     aligned_clip_grid_layer(
+                        active_theme,
                         grid,
                         visible_start,
                         visible_end,
@@ -442,6 +455,7 @@ impl EditorView {
                         &state.project,
                         visible_start,
                         visible_end,
+                        active_theme,
                     )
                     .opacity(detail_opacity),
                 )

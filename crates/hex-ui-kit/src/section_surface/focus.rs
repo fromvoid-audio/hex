@@ -9,7 +9,8 @@ use hex_ui_model::section_focus_geometry as focus_geometry;
 pub fn overlay(identity: ElementColor, chamfer: f32) -> Div {
     div().absolute().inset_0().children([canvas(
         |_, _, _| (),
-        move |bounds, _, window, _| {
+        move |bounds, _, window, cx| {
+            let active_theme = theme::ActiveTheme::get(cx);
             let scale = window.scale_factor();
             if !scale.is_finite() || scale <= 0.0 {
                 return;
@@ -43,12 +44,12 @@ pub fn overlay(identity: ElementColor, chamfer: f32) -> Div {
             if count > 0
                 && let Ok(path) = path.build()
             {
-                window.paint_path(path, rgba(theme::section_focus_ink(identity)));
+                window.paint_path(path, rgba(theme::section_focus_ink(active_theme, identity)));
             }
             paint_outline(
                 bounds,
                 chamfer,
-                theme::color(theme::PaletteRole::Primary),
+                active_theme.color(theme::PaletteRole::Primary),
                 style.outline_device_px,
                 window,
             );

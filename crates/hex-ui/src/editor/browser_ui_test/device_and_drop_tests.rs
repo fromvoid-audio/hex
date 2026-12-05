@@ -174,22 +174,16 @@ fn browser_right_opens_selected_folder_without_sample_or_project_commands(cx: &m
         editor.read_with(visual, |view, _| view.browser.tree.disclosure(&folder)),
         super::super::tree::Disclosure::Collapsed
     );
-    struct RestoreTheme(hex_preferences::ThemePreferences);
-    impl Drop for RestoreTheme {
-        fn drop(&mut self) {
-            crate::theme::apply_preferences(self.0);
-        }
-    }
-    let original = crate::theme::preferences();
-    let _restore = RestoreTheme(original);
+    let original = crate::theme::preferences_in(&*visual);
     for (background, text) in [(0x20, 0xe0), (0xe0, 0x20)] {
         let mut preferences = original;
         preferences.background = hex_preferences::RgbColor::new(background, background, background);
         preferences.text = hex_preferences::RgbColor::new(text, text, text);
-        crate::theme::apply_preferences(preferences);
+        visual.update(|_, cx| crate::theme::apply_preferences_in(cx, preferences));
         editor.update(visual, |_, cx| cx.notify());
         visual.run_until_parked();
-        let expected = gpui::Hsla::from(gpui::rgb(crate::theme::color(
+        let expected = gpui::Hsla::from(gpui::rgb(crate::theme::color_in(
+            &*visual,
             crate::theme::PaletteRole::Muted,
         )));
         assert!(
@@ -1100,8 +1094,16 @@ fn browser_source_groups_have_exactly_one_persistent_selected_row(cx: &mut TestA
         "browser-place-0",
         "browser-collection-0",
     ];
-    let selected = gpui::rgb(crate::theme::color(crate::theme::PaletteRole::Secondary)).into();
-    let idle = gpui::rgb(crate::theme::color(crate::theme::PaletteRole::Surface)).into();
+    let selected = gpui::rgb(crate::theme::color_in(
+        &visual,
+        crate::theme::PaletteRole::Secondary,
+    ))
+    .into();
+    let idle = gpui::rgb(crate::theme::color_in(
+        &visual,
+        crate::theme::PaletteRole::Surface,
+    ))
+    .into();
     let minimum = f32::from(visual.debug_bounds("browser-control-⚙").unwrap().size.width) + 1.0;
     let places = editor.read_with(&visual, |view, _| view.browser.places.clone());
     for width in [124.0, 64.0, 63.0, minimum] {

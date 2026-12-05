@@ -358,7 +358,13 @@ impl EditorView {
         }
     }
 
-    pub(super) fn clip_paint_overlay(&self, track: TrackId, viewport: Viewport) -> Option<Div> {
+    pub(super) fn clip_paint_overlay(
+        &self,
+        track: TrackId,
+        viewport: Viewport,
+        theme: impl theme::ThemeSource,
+    ) -> Option<Div> {
+        let active_theme = theme.active_theme();
         let gesture = self.interaction.clip_paint_gesture.as_ref()?;
         let paint = gesture.paint;
         if paint.track != track || (gesture.receipt.is_none() && !self.clip_paint_is_current(paint))
@@ -383,8 +389,12 @@ impl EditorView {
                 ))
                 .w(relative((end - start) as f32 / viewport.length as f32))
                 .border_1()
-                .border_color(rgb(theme::color(theme::PaletteRole::Secondary)))
+                .border_color(rgb(theme::color_in(
+                    active_theme,
+                    theme::PaletteRole::Secondary,
+                )))
                 .bg(rgb(theme::clip_fill(
+                    active_theme,
                     project.track(track)?.color(),
                     hex_project::ClipFlavor::Muted,
                     false,

@@ -1,7 +1,7 @@
 //! Production device geometry shared by the editor and disposable native galleries.
 //! Slots contain already-bound controls. This module owns no entities, editing,
 //! devices, project state or audio work, and selects no device-specific colors.
-use crate::theme::{self, DeviceStyleRole};
+use crate::theme::{self, DeviceStyleRole, ThemeSource};
 use gpui::{Div, IntoElement, SharedString, div, prelude::*, px, rgb};
 use hex_widgets::{DeviceLayout, DeviceSectionSurface, device_compact_section, device_layout};
 
@@ -36,22 +36,23 @@ pub const VECTOR_WIDTH: f32 = VECTOR_SHELL_WIDTH
     + VECTOR_PERFORMANCE_COLUMN_WIDTH
     + 30.0;
 
-pub fn body() -> Div {
-    hex_widgets::device_body(theme::device_style(DeviceStyleRole::Layout))
+pub fn body(theme: impl ThemeSource) -> Div {
+    hex_widgets::device_body(theme::device_style(theme, DeviceStyleRole::Layout))
         .w_full()
         .h(px(BODY_HEIGHT))
         .min_h_0()
 }
 
 /// Registered devices without a specialized arrangement use this same surface.
-pub fn wrapped_body(controls: impl IntoIterator<Item = Div>) -> Div {
-    body()
+pub fn wrapped_body(theme: impl ThemeSource, controls: impl IntoIterator<Item = Div>) -> Div {
+    let theme = theme.active_theme();
+    body(theme)
         .flex_wrap()
         .content_start()
         .gap(px(hex_widgets::DEVICE_ROW_GUTTER))
         .children(controls.into_iter().map(|control| {
             hex_widgets::device_dense_section(
-                theme::device_style(DeviceStyleRole::Layout),
+                theme::device_style(theme, DeviceStyleRole::Layout),
                 DeviceSectionSurface::Rail,
             )
             .flex_shrink_0()
@@ -60,8 +61,8 @@ pub fn wrapped_body(controls: impl IntoIterator<Item = Div>) -> Div {
 }
 
 /// Shared windowed generic body; the widget owns its surface/corner inset.
-pub fn windowed_body(content: impl IntoElement) -> Div {
-    hex_widgets::device_windowed_body(theme::device_style(DeviceStyleRole::Layout), content)
+pub fn windowed_body(theme: impl ThemeSource, content: impl IntoElement) -> Div {
+    hex_widgets::device_windowed_body(theme::device_style(theme, DeviceStyleRole::Layout), content)
         .w_full()
         .h(px(BODY_HEIGHT))
         .min_h_0()
@@ -69,9 +70,10 @@ pub fn windowed_body(content: impl IntoElement) -> Div {
 
 /// One unsupported-state presentation for instruments, Track and Return effects.
 /// The outer caller supplies its device ID; the nested scroll ID is scoped by it.
-pub fn unsupported_body(message: SharedString) -> Div {
-    let style = theme::device_style(DeviceStyleRole::ErrorDisplay);
-    body().child(
+pub fn unsupported_body(theme: impl ThemeSource, message: SharedString) -> Div {
+    let theme = theme.active_theme();
+    let style = theme::device_style(theme, DeviceStyleRole::ErrorDisplay);
+    body(theme).child(
         device_compact_section(style, DeviceSectionSurface::Display)
             .id("device-unsupported-content")
             .w_full()
@@ -86,9 +88,14 @@ pub fn unsupported_body(message: SharedString) -> Div {
 
 /// Degraded VST3 presentation showing the actual failure reason and an
 /// actionable per-device reload control while healthy devices keep playing.
-pub fn degraded_body(message: SharedString, footer: impl IntoElement) -> Div {
-    let style = theme::device_style(DeviceStyleRole::ErrorDisplay);
-    body().child(
+pub fn degraded_body(
+    theme: impl ThemeSource,
+    message: SharedString,
+    footer: impl IntoElement,
+) -> Div {
+    let theme = theme.active_theme();
+    let style = theme::device_style(theme, DeviceStyleRole::ErrorDisplay);
+    body(theme).child(
         device_compact_section(style, DeviceSectionSurface::Display)
             .id("device-degraded-content")
             .w_full()
@@ -113,42 +120,44 @@ pub fn rail_column() -> Div {
     device_layout(DeviceLayout::Column).gap(px(hex_widgets::DEVICE_ROW_GUTTER))
 }
 
-pub fn compact_rail(content: impl IntoElement) -> Div {
+pub fn compact_rail(theme: impl ThemeSource, content: impl IntoElement) -> Div {
     device_compact_section(
-        theme::device_style(DeviceStyleRole::Layout),
+        theme::device_style(theme, DeviceStyleRole::Layout),
         DeviceSectionSurface::Rail,
     )
     .h_full()
     .child(content)
 }
 
-pub fn dense_rail(content: impl IntoElement) -> Div {
+pub fn dense_rail(theme: impl ThemeSource, content: impl IntoElement) -> Div {
     hex_widgets::device_dense_section(
-        theme::device_style(DeviceStyleRole::Layout),
+        theme::device_style(theme, DeviceStyleRole::Layout),
         DeviceSectionSurface::Rail,
     )
     .h_full()
     .child(content)
 }
 
-pub fn utility(input: impl IntoElement, output: impl IntoElement) -> Div {
-    body()
+pub fn utility(theme: impl ThemeSource, input: impl IntoElement, output: impl IntoElement) -> Div {
+    let theme = theme.active_theme();
+    body(theme)
         .relative()
         .w(px(140.0))
         .overflow_hidden()
         .gap(px(2.0))
         .py(px(2.0))
         .child(
-            compact_rail(input)
+            compact_rail(theme, input)
                 .debug_selector(|| "device-input-section".into())
                 .w(px(64.0))
                 .flex_shrink_0(),
         )
         .child(hex_widgets::device_divider(theme::device_style(
+            theme,
             DeviceStyleRole::Layout,
         )))
         .child(
-            compact_rail(output)
+            compact_rail(theme, output)
                 .debug_selector(|| "device-output-section".into())
                 .w(px(64.0))
                 .flex_shrink_0(),
@@ -156,9 +165,9 @@ pub fn utility(input: impl IntoElement, output: impl IntoElement) -> Div {
 }
 
 /// A graph receives one rounded boundary. Vertical insets preserve its width.
-pub fn plot(content: impl IntoElement) -> Div {
+pub fn plot(theme: impl ThemeSource, content: impl IntoElement) -> Div {
     device_compact_section(
-        theme::device_style(DeviceStyleRole::Layout),
+        theme::device_style(theme, DeviceStyleRole::Layout),
         DeviceSectionSurface::Display,
     )
     .debug_selector(|| "device-plot-section".into())
@@ -170,9 +179,9 @@ pub fn plot(content: impl IntoElement) -> Div {
     .child(content)
 }
 
-pub fn control_row() -> Div {
+pub fn control_row(theme: impl ThemeSource) -> Div {
     hex_widgets::device_section(
-        theme::device_style(DeviceStyleRole::Layout),
+        theme::device_style(theme, DeviceStyleRole::Layout),
         DeviceSectionSurface::Rail,
     )
     .w_full()
@@ -181,26 +190,29 @@ pub fn control_row() -> Div {
 }
 
 pub fn stacked_plot(
+    theme: impl ThemeSource,
     chooser: impl IntoElement,
     graph: impl IntoElement,
     range: impl IntoElement,
     controls: impl IntoElement,
 ) -> Div {
-    body()
+    let theme = theme.active_theme();
+    body(theme)
         .flex_col()
         .gap(px(2.0))
         .py(px(3.0))
         .child(div().h(px(14.0)).flex_shrink_0().child(chooser))
-        .child(plot(graph))
+        .child(plot(theme, graph))
         .child(range)
         .child(controls)
 }
 
-pub fn split_body(rail: impl IntoElement, main: impl IntoElement) -> Div {
-    body().gap(px(4.0)).py(px(3.0)).child(rail).child(main)
+pub fn split_body(theme: impl ThemeSource, rail: impl IntoElement, main: impl IntoElement) -> Div {
+    body(theme).gap(px(4.0)).py(px(3.0)).child(rail).child(main)
 }
 
 pub fn plot_column(
+    theme: impl ThemeSource,
     toolbar: impl IntoElement,
     graph: impl IntoElement,
     footer: impl IntoElement,
@@ -211,29 +223,35 @@ pub fn plot_column(
         .h_full()
         .flex_1()
         .child(toolbar)
-        .child(plot(graph))
+        .child(plot(theme, graph))
         .child(footer)
 }
 
-pub fn centered_rails(rails: impl IntoElement) -> Div {
-    body().justify_center().py(px(3.0)).child(rails)
+pub fn centered_rails(theme: impl ThemeSource, rails: impl IntoElement) -> Div {
+    body(theme).justify_center().py(px(3.0)).child(rails)
 }
 
-pub fn paired_rails(first: impl IntoElement, second: impl IntoElement) -> Div {
-    body()
+pub fn paired_rails(
+    theme: impl ThemeSource,
+    first: impl IntoElement,
+    second: impl IntoElement,
+) -> Div {
+    let theme = theme.active_theme();
+    body(theme)
         .justify_between()
         .gap(px(2.0))
         .py(px(3.0))
-        .child(dense_rail(first))
-        .child(dense_rail(second))
+        .child(dense_rail(theme, first))
+        .child(dense_rail(theme, second))
 }
 
 pub fn three_pane(
+    theme: impl ThemeSource,
     shell: impl IntoElement,
     detail: impl IntoElement,
     preview: impl IntoElement,
 ) -> Div {
-    body()
+    body(theme)
         .overflow_hidden()
         .child(shell)
         .child(detail)
@@ -241,8 +259,13 @@ pub fn three_pane(
 }
 
 /// Stable Vector inspector and tab slots; the owner retains focus and page state.
-pub fn tabbed_detail(detail: impl IntoElement, tabs: impl IntoElement, width: f32) -> Div {
-    hex_widgets::device_display(theme::device_style(DeviceStyleRole::Layout))
+pub fn tabbed_detail(
+    theme: impl ThemeSource,
+    detail: impl IntoElement,
+    tabs: impl IntoElement,
+    width: f32,
+) -> Div {
+    hex_widgets::device_display(theme::device_style(theme, DeviceStyleRole::Layout))
         .flex_1()
         .w(px(width))
         .min_w_0()
@@ -291,9 +314,14 @@ pub fn eq_sidebar(
         .child(div().w_full().h(px(14.0)).flex_shrink_0().child(controls))
 }
 
-pub fn eq_graph_body(graph: impl IntoElement, sidebar: impl IntoElement) -> Div {
-    body()
+pub fn eq_graph_body(
+    theme: impl ThemeSource,
+    graph: impl IntoElement,
+    sidebar: impl IntoElement,
+) -> Div {
+    let theme = theme.active_theme();
+    body(theme)
         .gap(px(2.0))
-        .child(plot(graph).min_w_0())
+        .child(plot(theme, graph).min_w_0())
         .child(sidebar)
 }

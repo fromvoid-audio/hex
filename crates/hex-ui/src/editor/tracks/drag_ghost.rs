@@ -190,24 +190,27 @@ pub(super) fn waveform_body_below(content: Div, header_height: f32) -> Div {
         .overflow_hidden()
 }
 
-pub(in crate::editor) fn alias_drag_badge() -> Div {
+pub(in crate::editor) fn alias_drag_badge(theme: impl theme::ThemeSource) -> Div {
+    let theme = theme.active_theme();
     div()
         .debug_selector(|| "clip-alias-drag-indicator".to_owned())
         .absolute()
         .right(px(6.0))
         .top_0()
         .px_1()
-        .bg(rgb(theme::color(theme::PaletteRole::Primary)))
-        .text_color(rgb(theme::color(theme::PaletteRole::Background)))
+        .bg(rgb(theme::color_in(theme, theme::PaletteRole::Primary)))
+        .text_color(rgb(theme::color_in(theme, theme::PaletteRole::Background)))
         .text_xs()
         .child(theme::text("alias"))
 }
 
 pub(super) fn clip_drag_ghost(
+    theme: impl theme::ThemeSource,
     payload: &ClipDrag,
     geometry: ClipGhostGeometry,
     decor: ClipGhostDecor,
 ) -> Div {
+    let theme = theme.active_theme();
     let ClipGhostGeometry {
         left,
         top,
@@ -230,7 +233,7 @@ pub(super) fn clip_drag_ghost(
         point(px(left), px(top)),
         gpui::size(px(width), px(height.max(3.0))),
     );
-    let outline = theme::clip_activity_outline(active, theme::PaletteRole::Primary);
+    let outline = theme::clip_activity_outline(theme, active, theme::PaletteRole::Primary);
     let detail_opacity = theme::clip_detail_opacity(active);
     let backdrop = crate::editor::clip_boundary::Backdrop {
         body: fill,
@@ -254,14 +257,14 @@ pub(super) fn clip_drag_ghost(
         .bg(rgb(fill));
     if let Some((lines, start, end)) = grid {
         ghost = ghost.children(
-            aligned_clip_grid_layer(&lines, start, end, stroke, has_border)
+            aligned_clip_grid_layer(theme, &lines, start, end, stroke, has_border)
                 .map(|grid| grid.opacity(detail_opacity)),
         );
     }
     if let Some(content) = contents {
         ghost = ghost.child(content);
         if payload.alias_copy() {
-            ghost = ghost.children([alias_drag_badge()]);
+            ghost = ghost.children([alias_drag_badge(theme)]);
         }
         return crate::editor::clip_boundary::pixel_backdrop_shell(
             ghost,
@@ -288,17 +291,18 @@ pub(super) fn clip_drag_ghost(
                     .left(px(4.0))
                     .right(px(4.0))
                     .h(px(1.0))
-                    .bg(rgb(theme::color(theme::PaletteRole::ClipText))),
+                    .bg(rgb(theme::color_in(theme, theme::PaletteRole::ClipText))),
             ),
         ));
     }
     let ghost = ghost.child(super::clip_name::passive_name_header(
+        theme,
         &payload.ghost_label,
         fill,
         has_border,
     ));
     let ghost = if payload.alias_copy() {
-        ghost.children([alias_drag_badge()])
+        ghost.children([alias_drag_badge(theme)])
     } else {
         ghost
     };
@@ -357,7 +361,12 @@ impl EditorView {
             && !self.pending_clip_move_active()
     }
 
-    pub(in crate::editor) fn floating_clip_drag_ghost(&self, scale: f32) -> Option<Div> {
+    pub(in crate::editor) fn floating_clip_drag_ghost(
+        &self,
+        theme: impl theme::ThemeSource,
+        scale: f32,
+    ) -> Option<Div> {
+        let theme = theme.active_theme();
         let payload = self.displayed_clip_drag()?;
         let active = self
             .state
@@ -403,6 +412,7 @@ impl EditorView {
                 return None;
             }
             return Some(clip_drag_ghost(
+                theme,
                 payload,
                 ClipGhostGeometry {
                     left,
@@ -418,6 +428,7 @@ impl EditorView {
                     ),
                     notched: visible_end == preview.end_frame,
                     fill: theme::clip_activity_fill(
+                        theme,
                         hex_project::ElementColor::default(),
                         state.project.clip_flavor(payload.clip).unwrap_or_default(),
                         false,
@@ -447,12 +458,14 @@ impl EditorView {
                             });
                         source.and_then(|source| {
                             self.clip_drag_content(
+                                theme,
                                 state,
                                 ClipDragContentSpec {
                                     source,
                                     destination: (preview.start_frame, preview.end_frame),
                                     visible: (visible_start, visible_end),
                                     fill: theme::clip_activity_fill(
+                                        theme,
                                         hex_project::ElementColor::default(),
                                         state.project.clip_flavor(payload.clip).unwrap_or_default(),
                                         false,
@@ -483,6 +496,7 @@ impl EditorView {
         }
         let (pointer_x, pointer_y) = payload.last_pointer.get()?;
         Some(clip_drag_ghost(
+            theme,
             payload,
             ClipGhostGeometry {
                 left: pointer_x + 12.0,
@@ -496,6 +510,7 @@ impl EditorView {
                 waveform_cache: std::rc::Rc::clone(&self.timeline_caches.waveform_geometry_cache),
                 notched: true,
                 fill: theme::clip_activity_fill(
+                    theme,
                     self.state
                         .as_ref()
                         .and_then(|s| s.project.track(payload.source_track))
@@ -523,12 +538,14 @@ impl EditorView {
                     let bounds =
                         drag::preview_for(&state.project, payload.source_track, payload.position)?;
                     self.clip_drag_content(
+                        theme,
                         state,
                         ClipDragContentSpec {
                             source,
                             destination: (bounds.start_frame, bounds.end_frame),
                             visible: (bounds.start_frame, bounds.end_frame),
                             fill: theme::clip_activity_fill(
+                                theme,
                                 state
                                     .project
                                     .track(payload.source_track)

@@ -165,13 +165,14 @@ pub(super) fn render(
     operator: usize,
     parameters: &[NativeDeviceParameterView],
 ) -> Div {
+    let active_theme = theme::ActiveTheme::get(cx);
     let (graph, waveform) = harmonics::graph(view, cx, device, operator, parameters);
     let harmonic_range_control = harmonics::ranges(view, cx, device, operator, parameters);
     let tuning = OscillatorTuning::from_parameters(view, device, operator, parameters);
     let readout = tuning.format_readout();
-    let badge_color = theme::device_identity_style(operator, true, false).surface;
+    let badge_color = theme::device_identity_style(active_theme, operator, true, false).surface;
     let graph = graph.flex_1().min_w_0();
-    hex_widgets::device_display(super::super::device_layout_style())
+    hex_widgets::device_display(super::super::device_layout_style(active_theme))
         .debug_selector(move || format!("operator-waveform-editor-{}", device.value()))
         .w(px(crate::device_composition::VECTOR_WAVEFORM_WIDTH))
         .h_full()
@@ -199,7 +200,7 @@ pub(super) fn render(
                 .child(
                     hex_widgets::device_inline_caption(
                         theme::text(readout),
-                        super::super::control_style(),
+                        super::super::control_style(active_theme),
                     )
                     .id(ElementId::Name(
                         format!("operator-tuning-readout-{}-{operator}", device.value()).into(),

@@ -16,7 +16,7 @@ impl EditorView {
             self.sync_theme_controls(cx);
             return;
         }
-        let style = crate::theme::control_style();
+        let style = crate::theme::control_style(&*cx);
         for channel in ThemeChannel::ALL {
             let spec = match NumericSpec::new(
                 0.0,
@@ -172,7 +172,7 @@ impl EditorView {
 
     pub(super) fn sync_theme_controls(&mut self, cx: &mut Context<Self>) {
         let colors = self.settings.theme.draft;
-        let style = crate::theme::control_style();
+        let style = crate::theme::control_style(&*cx);
         for (channel, control) in &self.settings.theme.controls {
             let value = f64::from(channel.get(colors));
             control.entity.update(cx, |control, cx| {

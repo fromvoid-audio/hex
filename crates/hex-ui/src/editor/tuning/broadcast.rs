@@ -276,7 +276,7 @@ impl EditorView {
             .flex_col()
             .gap_1()
             .child(
-                button(label, active)
+                button(&*cx, label, active)
                     .debug_selector(move || selector.into())
                     .on_click(cx.listener(move |view, _, _, cx| {
                         if let Some(owner) = force_owner {

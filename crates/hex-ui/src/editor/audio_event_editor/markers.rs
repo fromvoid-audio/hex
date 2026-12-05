@@ -230,7 +230,7 @@ pub(super) fn marker_handle(
                 .mx_auto()
                 .w(px(if authored { 5.0 } else { 1.0 }))
                 .h_full()
-                .bg(rgb(theme::color(role))),
+                .bg(rgb(theme::color_in(&*cx, role))),
         )
         .on_mouse_down(
             MouseButton::Left,

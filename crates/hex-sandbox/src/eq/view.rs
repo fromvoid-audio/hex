@@ -58,6 +58,7 @@ pub(in crate::gallery) fn sync(fixture: &Fixture, disabled: bool, cx: &mut Conte
             .eq_local
             .as_ref()
             .is_some_and(|local| local.drag.is_none() && local.state.nodes.len() < eq::MAX_NODES);
+    let active_theme = theme::ActiveTheme::get(cx);
     fixture.graph.update(cx, |graph, cx| {
         if disabled {
             graph.cancel(cx);
@@ -69,13 +70,13 @@ pub(in crate::gallery) fn sync(fixture: &Fixture, disabled: bool, cx: &mut Conte
         let _ = graph.set_axes(Some(axes::frequency_axes(SAMPLE_RATE)), cx);
         let _ = graph.set_model(
             model,
-            theme::device_style(theme::DeviceStyleRole::Display),
+            theme::device_style(active_theme, theme::DeviceStyleRole::Display),
             cx,
         );
     });
 }
 
-pub(in crate::gallery) fn body(fixture: &Fixture) -> Div {
+pub(in crate::gallery) fn body(fixture: &Fixture, active_theme: theme::ActiveTheme) -> Div {
     let row = || {
         div()
             .flex()
@@ -129,6 +130,7 @@ pub(in crate::gallery) fn body(fixture: &Fixture) -> Div {
         )
         .child(theme::text("fixture · no audio"));
     device_composition::eq_graph_body(
+        active_theme,
         fixture.graph.clone(),
         device_composition::eq_sidebar(
             "fixture-eq-sidebar",

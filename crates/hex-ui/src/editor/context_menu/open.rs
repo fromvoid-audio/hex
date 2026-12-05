@@ -279,6 +279,7 @@ impl EditorView {
         else {
             return;
         };
+        let active_theme = crate::theme::ActiveTheme::get(cx);
         self.open_track_context_menu(position, Some(track), window, cx);
         if let Some(menu) = &mut self.interaction.context_menu {
             menu.items.push(MenuItem {
@@ -296,7 +297,7 @@ impl EditorView {
                     .into_iter()
                     .map(|choice| MenuItem {
                         label: choice.key(),
-                        swatch: Some(crate::theme::element_colors(choice).accent),
+                        swatch: Some(crate::theme::element_colors(active_theme, choice).accent),
                         checked: color == choice,
                         action: EditorContextAction::TrackColor {
                             generation: self.project_generation,
@@ -370,6 +371,7 @@ impl EditorView {
             .take()
             .and_then(|m| m.previous_focus)
             .or_else(|| window.focused(cx));
+        let active_theme = crate::theme::ActiveTheme::get(cx);
         let focus = cx.focus_handle();
         window.focus(&focus);
         let target = flavor.toggled();
@@ -390,7 +392,7 @@ impl EditorView {
                     .state
                     .as_ref()
                     .and_then(|s| s.project.track(track))
-                    .map(|t| crate::theme::clip_fill(t.color(), target, false)),
+                    .map(|t| crate::theme::clip_fill(active_theme, t.color(), target, false)),
                 checked: false,
                 action: EditorContextAction::ClipFlavor {
                     generation: self.project_generation,

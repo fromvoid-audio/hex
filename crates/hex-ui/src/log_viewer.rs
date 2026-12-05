@@ -128,13 +128,14 @@ impl Viewer {
 
     fn new(path: PathBuf, cx: &mut Context<Self>) -> Self {
         let query = cx.new(|cx| {
+            let active_theme = theme::ActiveTheme::get(cx);
             TextInput::new(
                 cx,
                 TextInputConfig {
                     id: "log-search".into(),
                     kind: TextInputKind::Search,
-                    style: theme::control_style(),
-                    action_style: theme::action_style(),
+                    style: theme::control_style(active_theme),
+                    action_style: theme::action_style(active_theme),
                     font_family: theme::FONT_FAMILY.into(),
                     placeholder: theme::text("search logs"),
                     clear_name: theme::text("clear search"),
@@ -498,6 +499,7 @@ fn level_badge(line: &LogLine) -> (&'static str, hex_project::ElementColor) {
 
 impl Render for Viewer {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let active_theme = theme::ActiveTheme::get(cx);
         let snapshot = self.snapshot.clone();
         let rows = self.rows.clone();
         let selection = self
@@ -522,21 +524,21 @@ impl Render for Viewer {
                         let selected = selection
                             .as_ref()
                             .is_some_and(|range| range.contains(&index));
-                        let background = theme::color(if selected {
+                        let background = active_theme.color(if selected {
                             theme::PaletteRole::Hover
                         } else {
                             theme::PaletteRole::Background
                         });
                         let foreground = theme::readable_text(
                             background,
-                            theme::color(theme::PaletteRole::Text),
+                            active_theme.color(theme::PaletteRole::Text),
                         );
                         let secondary = theme::readable_text(
                             background,
-                            theme::color(theme::PaletteRole::Muted),
+                            active_theme.color(theme::PaletteRole::Muted),
                         );
                         let (level, color) = level_badge(line);
-                        let badge = theme::element_colors(color);
+                        let badge = theme::element_colors(active_theme, color);
                         let category: String = line
                             .event
                             .as_ref()
@@ -651,8 +653,8 @@ impl Render for Viewer {
             )
             .font_family(theme::FONT_FAMILY)
             .text_size(px(11.0))
-            .text_color(rgb(theme::color(theme::PaletteRole::Text)))
-            .bg(rgb(theme::color(theme::PaletteRole::Background)))
+            .text_color(rgb(active_theme.color(theme::PaletteRole::Text)))
+            .bg(rgb(active_theme.color(theme::PaletteRole::Background)))
             .child(
                 div()
                     .relative()
@@ -667,23 +669,23 @@ impl Render for Viewer {
                     ))
                     .child(theme::text("diagnostic log · utc"))
                     .child(
-                        control("previous session")
+                        control(active_theme, "previous session")
                             .when(cfg!(target_os = "windows"), |btn| btn.occlude())
                             .on_click(cx.listener(|view, _, _, cx| view.shift_session(-1, cx))),
                     )
                     .child(
-                        control("next session")
+                        control(active_theme, "next session")
                             .when(cfg!(target_os = "windows"), |btn| btn.occlude())
                             .on_click(cx.listener(|view, _, _, cx| view.shift_session(1, cx))),
                     )
                     .child(div().flex_1().overflow_hidden().child(session))
                     .child(
-                        control("refresh")
+                        control(active_theme, "refresh")
                             .when(cfg!(target_os = "windows"), |btn| btn.occlude())
                             .on_click(cx.listener(|view, _, _, cx| view.reload(cx))),
                     )
                     .child(
-                        control("report...")
+                        control(active_theme, "report...")
                             .when(cfg!(target_os = "windows"), |btn| btn.occlude())
                             .debug_selector(|| "log-report".into())
                             .on_click(cx.listener(|view, _, _, cx| {
@@ -694,7 +696,11 @@ impl Render for Viewer {
                             })),
                     )
                     .children(crate::window_chrome::windows_caption_controls(
-                        window, 34.0, None, None,
+                        active_theme,
+                        window,
+                        34.0,
+                        None,
+                        None,
                     )),
             )
             .child(
@@ -705,7 +711,7 @@ impl Render for Viewer {
                     .items_center()
                     .gap(px(6.0))
                     .child(
-                        control(&format!("level: {}", LEVELS[self.level].0))
+                        control(active_theme, &format!("level: {}", LEVELS[self.level].0))
                             .debug_selector(|| "log-level-filter".into())
                             .on_click(cx.listener(|view, _, _, cx| {
                                 view.level = (view.level + 1) % LEVELS.len();
@@ -713,31 +719,35 @@ impl Render for Viewer {
                             })),
                     )
                     .child(
-                        control(&format!("category: {}", CATEGORIES[self.category])).on_click(
-                            cx.listener(|view, _, _, cx| {
-                                view.category = (view.category + 1) % CATEGORIES.len();
-                                view.filter(cx);
-                            }),
-                        ),
-                    )
-                    .child(control(WINDOWS[self.window].0).on_click(cx.listener(
-                        |view, _, _, cx| {
-                            view.window = (view.window + 1) % WINDOWS.len();
+                        control(
+                            active_theme,
+                            &format!("category: {}", CATEGORIES[self.category]),
+                        )
+                        .on_click(cx.listener(|view, _, _, cx| {
+                            view.category = (view.category + 1) % CATEGORIES.len();
                             view.filter(cx);
-                        },
-                    )))
+                        })),
+                    )
+                    .child(
+                        control(active_theme, WINDOWS[self.window].0).on_click(cx.listener(
+                            |view, _, _, cx| {
+                                view.window = (view.window + 1) % WINDOWS.len();
+                                view.filter(cx);
+                            },
+                        )),
+                    )
                     .child(div().w(px(250.0)).child(self.query.clone()))
                     .child(
-                        control("copy selection")
+                        control(active_theme, "copy selection")
                             .on_click(cx.listener(|view, _, _, cx| view.copy_selection(cx))),
                     )
                     .child(
-                        control("copy all")
+                        control(active_theme, "copy all")
                             .debug_selector(|| "log-copy-all".into())
                             .on_click(cx.listener(|view, _, _, cx| view.copy_all(cx))),
                     )
                     .child(
-                        control("bottom")
+                        control(active_theme, "bottom")
                             .debug_selector(|| "log-bottom".into())
                             .on_click(cx.listener(|view, _, _, cx| {
                                 if !view.rows.is_empty() {
@@ -758,11 +768,11 @@ impl Render for Viewer {
                     .items_center()
                     .gap(px(6.0))
                     .child(
-                        control("older lines")
+                        control(active_theme, "older lines")
                             .on_click(cx.listener(|view, _, _, cx| view.shift_page(true, cx))),
                     )
                     .child(
-                        control("newer lines")
+                        control(active_theme, "newer lines")
                             .on_click(cx.listener(|view, _, _, cx| view.shift_page(false, cx))),
                     )
                     .child(theme::text(format!(
@@ -785,7 +795,7 @@ impl Render for Viewer {
                     .px(px(8.0))
                     .overflow_y_scroll()
                     .border_t_1()
-                    .border_color(rgb(theme::color(theme::PaletteRole::Border)))
+                    .border_color(rgb(active_theme.color(theme::PaletteRole::Border)))
                     .child(detail),
             )
             .child(
@@ -793,14 +803,14 @@ impl Render for Viewer {
                     .h(px(28.0))
                     .px(px(8.0))
                     .overflow_hidden()
-                    .text_color(rgb(theme::color(theme::PaletteRole::Muted)))
+                    .text_color(rgb(active_theme.color(theme::PaletteRole::Muted)))
                     .child(status),
             )
     }
 }
 
-fn control(label: &str) -> gpui::Stateful<gpui::Div> {
-    hex_widgets::action(theme::text(label), theme::action_style())
+fn control(active_theme: theme::ActiveTheme, label: &str) -> gpui::Stateful<gpui::Div> {
+    hex_widgets::action(theme::text(label), theme::action_style(active_theme))
         .id(gpui::SharedString::from(label.to_owned()))
         .h(px(22.0))
         .px(px(7.0))

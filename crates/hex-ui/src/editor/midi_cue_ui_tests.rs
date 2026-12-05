@@ -11,7 +11,8 @@ use std::{sync::atomic::Ordering::Acquire, time::Instant};
 fn assert_playhead(visual: &mut VisualTestContext, fraction: f32) {
     let bounds = visual.debug_bounds("midi-note-roll").unwrap();
     let scale = gpui::ScaledPixels::from(visual.update(|window, _| window.scale_factor()));
-    let color: gpui::Background = rgb(theme::color(theme::PaletteRole::Secondary)).into();
+    let color: gpui::Background =
+        rgb(theme::color_in(&*visual, theme::PaletteRole::Secondary)).into();
     let x = f32::from(bounds.origin.x) + 1.0 + (f32::from(bounds.size.width) - 2.0) * fraction;
     let all = visual.rendered_filled_quads("midi-note-roll");
     let secondary: Vec<_> = all

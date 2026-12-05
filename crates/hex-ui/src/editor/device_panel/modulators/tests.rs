@@ -138,8 +138,10 @@ fn added_sources_receive_distinct_canonical_colors_and_effective_feedback_matche
             },
         ))
         .unwrap();
+    let active_theme = theme::ActiveTheme::default();
     let bank = editor.project().device(device).unwrap().modulation();
-    let eff = effective_parameter_modulation(bank, GAIN).expect("macro effective feedback");
+    let eff =
+        effective_parameter_modulation(active_theme, bank, GAIN).expect("macro effective feedback");
     assert!(
         (eff.static_delta - 0.2).abs() < 1e-5,
         "got {}",
@@ -149,7 +151,7 @@ fn added_sources_receive_distinct_canonical_colors_and_effective_feedback_matche
     assert_eq!(eff.active_routes, 1);
     assert_eq!(
         eff.accent_color,
-        theme::element_colors(sources[0].color).accent
+        theme::element_colors(active_theme, sources[0].color).accent
     );
 
     // Also map LFO with -0.30 depth => dynamic_span = 0.30, static_delta preserved.
@@ -172,7 +174,8 @@ fn added_sources_receive_distinct_canonical_colors_and_effective_feedback_matche
         ))
         .unwrap();
     let bank = editor.project().device(device).unwrap().modulation();
-    let eff = effective_parameter_modulation(bank, GAIN).expect("combined effective feedback");
+    let eff = effective_parameter_modulation(active_theme, bank, GAIN)
+        .expect("combined effective feedback");
     assert!((eff.static_delta - 0.2).abs() < 1e-5);
     assert!((eff.dynamic_span - 0.3).abs() < 1e-5);
     assert_eq!(eff.active_routes, 2);
@@ -187,5 +190,5 @@ fn added_sources_receive_distinct_canonical_colors_and_effective_feedback_matche
             .unwrap();
     }
     let bank = editor.project().device(device).unwrap().modulation();
-    assert!(effective_parameter_modulation(bank, GAIN).is_none());
+    assert!(effective_parameter_modulation(active_theme, bank, GAIN).is_none());
 }

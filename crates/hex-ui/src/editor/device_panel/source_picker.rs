@@ -622,6 +622,7 @@ pub(super) fn button(
         .get_or_insert_with(|| cx.focus_handle().tab_index(0))
         .clone()
         .tab_stop(available);
+    let active_theme = theme::ActiveTheme::get(cx);
     let bounds = Rc::clone(&view.device_panel.source_picker.bounds);
     let measured = Rc::clone(&bounds);
     let focused = window.is_some_and(|window| focus.is_focused(window));
@@ -637,11 +638,22 @@ pub(super) fn button(
         .px(px(4.0))
         .text_xs()
         .when(focused, |style| {
-            style.bg(rgb(theme::color(theme::PaletteRole::Hover)))
+            style.bg(rgb(theme::color_in(
+                active_theme,
+                theme::PaletteRole::Hover,
+            )))
         })
-        .text_color(rgb(theme::color(theme::PaletteRole::SecondaryText)))
+        .text_color(rgb(theme::color_in(
+            active_theme,
+            theme::PaletteRole::SecondaryText,
+        )))
         .when(available, |style| {
-            style.hover(|style| style.bg(rgb(theme::color(theme::PaletteRole::Raised))))
+            style.hover(move |style| {
+                style.bg(rgb(theme::color_in(
+                    active_theme,
+                    theme::PaletteRole::Raised,
+                )))
+            })
         })
         .children(summary)
         .when(!bound, |style| {

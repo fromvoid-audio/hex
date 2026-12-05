@@ -21,6 +21,7 @@ pub(super) fn add_event_elements(
     frame: &RenderFrame<'_>,
     cx: &mut Context<EditorView>,
 ) -> Option<Stateful<Div>> {
+    let active_theme = theme::ActiveTheme::get(cx);
     let source = frame.state.waveforms.get(&frame.clip.asset());
     // Structural edits retain their existing prepared/placement previews. The
     // amplitude path consumes this pane's same resolved events and receipt.
@@ -108,12 +109,12 @@ pub(super) fn add_event_elements(
             .w(relative(width_fraction))
             .overflow_hidden()
             .border_1()
-            .border_color(rgb(theme::color(if selected {
+            .border_color(rgb(active_theme.color(if selected {
                 theme::PaletteRole::Secondary
             } else {
                 theme::PaletteRole::Border
             })))
-            .bg(rgb(theme::color(theme::PaletteRole::Clip)))
+            .bg(rgb(active_theme.color(theme::PaletteRole::Clip)))
             .opacity(if event.active { 1.0 } else { 0.5 })
             .cursor(gpui::CursorStyle::Arrow)
             .on_mouse_move(
@@ -304,7 +305,7 @@ pub(super) fn add_event_elements(
                 .top_0()
                 .left(px(3.0))
                 .text_xs()
-                .text_color(rgb(theme::color(if event.active {
+                .text_color(rgb(active_theme.color(if event.active {
                     theme::PaletteRole::Text
                 } else {
                     theme::PaletteRole::Muted
@@ -376,7 +377,7 @@ pub(super) fn add_event_elements(
                     .top(px(5.0))
                     .right(px(7.0))
                     .text_xs()
-                    .bg(rgb(theme::color(theme::PaletteRole::Surface)))
+                    .bg(rgb(active_theme.color(theme::PaletteRole::Surface)))
                     .child(theme::text(format!(
                         "{:+.1} db",
                         f64::from(display_gain.millidb()) / 1000.0
@@ -400,8 +401,8 @@ pub(super) fn add_event_elements(
                     .when(view.interaction.option_held, |style| {
                         style
                             .cursor(gpui::CursorStyle::ResizeUpDown)
-                            .hover(|style| {
-                                style.bg(rgb(theme::color(theme::PaletteRole::Secondary)))
+                            .hover(move |style| {
+                                style.bg(rgb(active_theme.color(theme::PaletteRole::Secondary)))
                             })
                     })
                     .when(!showing_gain_value, |style| {

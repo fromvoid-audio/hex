@@ -161,6 +161,7 @@ impl EditorView {
             cancel_focus.focus(window);
             confirmation.focused_once = true;
         }
+        let active_theme = theme::ActiveTheme::get(cx);
         let actions = [false, true].map(|proceed| {
             let (label, id, focus) = if proceed {
                 (
@@ -171,19 +172,19 @@ impl EditorView {
             } else {
                 ("cancel", "device-insert-confirmation-cancel", &cancel_focus)
             };
-            hex_widgets::action(theme::text(label), theme::action_style())
+            hex_widgets::action(theme::text(label), theme::action_style(active_theme))
                 .id(id)
                 .debug_selector(move || id.into())
                 .h(px(24.0))
                 .px_3()
                 .border_1()
-                .border_color(rgb(theme::color(theme::PaletteRole::Border)))
+                .border_color(rgb(active_theme.color(theme::PaletteRole::Border)))
                 .track_focus(focus)
                 .key_context("hex_plugin_proposal")
-                .focus(|style| {
+                .focus(move |style| {
                     style
                         .border_1()
-                        .border_color(rgb(theme::color(theme::PaletteRole::Text)))
+                        .border_color(rgb(active_theme.color(theme::PaletteRole::Text)))
                 })
                 .on_click(cx.listener(move |view, _, window, cx| {
                     view.answer_device_confirmation(submission, proceed, window, cx);
@@ -205,9 +206,9 @@ impl EditorView {
             .flex()
             .flex_col()
             .gap(px(10.0))
-            .bg(rgb(theme::color(theme::PaletteRole::Raised)))
+            .bg(rgb(active_theme.color(theme::PaletteRole::Raised)))
             .border_1()
-            .border_color(rgb(theme::color(theme::PaletteRole::Border)))
+            .border_color(rgb(active_theme.color(theme::PaletteRole::Border)))
             .text_xs()
             .child(
                 div()
@@ -217,7 +218,7 @@ impl EditorView {
             )
             .child(
                 div()
-                    .text_color(rgb(theme::color(theme::PaletteRole::Muted)))
+                    .text_color(rgb(active_theme.color(theme::PaletteRole::Muted)))
                     .child(theme::text(
                         "proceeding will noticeably interrupt playback: audio fades briefly \
                          and resumes from the same position, and held notes or effect tails \
@@ -243,7 +244,7 @@ impl EditorView {
                 .items_center()
                 .justify_center()
                 .p_4()
-                .bg(theme::modal_backdrop())
+                .bg(theme::modal_backdrop(active_theme))
                 .track_focus(&modal_focus)
                 .key_context("hex_device_confirmation")
                 .on_action(

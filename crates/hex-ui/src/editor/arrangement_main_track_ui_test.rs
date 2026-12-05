@@ -968,7 +968,7 @@ fn clips_and_main_sections_share_grid_endpoints_through_fractional_pan_and_resiz
                 assert_eq!(section_edge.left(), grid.left());
             }
             if tail == 48 {
-                let inks = editor.read_with(&visual, |view, _| {
+                let inks = editor.read_with(&visual, |view, cx| {
                     let project = &view.state.as_ref().unwrap().project;
                     let a = project.clip(audio).unwrap();
                     let m = project.midi_clip(midi).unwrap();
@@ -978,7 +978,8 @@ fn clips_and_main_sections_share_grid_endpoints_through_fractional_pan_and_resiz
                         (midi, tracks[1].color(), m.flavor(), m.active()),
                     ]
                     .map(|(id, color, flavor, active)| {
-                        let header = crate::theme::clip_activity_fill(color, flavor, false, active);
+                        let header =
+                            crate::theme::clip_activity_fill(cx, color, flavor, false, active);
                         crate::theme::arrangement_clip_body_fill(header, view.clip_is_selected(id))
                     })
                 });

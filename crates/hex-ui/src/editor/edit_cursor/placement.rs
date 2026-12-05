@@ -247,12 +247,21 @@ impl EditorView {
     }
 
     #[cfg(all(test, feature = "ui-test-support"))]
-    pub(in crate::editor) fn tick_edit_cursor(&mut self, now: Instant) -> bool {
-        let tick = self.tick_edit_cursor_detailed(now);
+    pub(in crate::editor) fn tick_edit_cursor(
+        &mut self,
+        now: Instant,
+        theme: impl crate::theme::ThemeSource,
+    ) -> bool {
+        let tick = self.tick_edit_cursor_detailed(now, theme);
         tick.structural_changed || tick.pulse_changed
     }
 
-    pub(in crate::editor) fn tick_edit_cursor_detailed(&mut self, now: Instant) -> EditCursorTick {
+    pub(in crate::editor) fn tick_edit_cursor_detailed(
+        &mut self,
+        now: Instant,
+        theme: impl crate::theme::ThemeSource,
+    ) -> EditCursorTick {
+        let active_theme = theme.active_theme();
         let mut structural_changed = false;
         if self
             .interaction
@@ -290,7 +299,7 @@ impl EditorView {
                 .interaction
                 .locked_play_start
                 .as_mut()
-                .is_some_and(|locked| locked.pulse_locked_marker(now));
+                .is_some_and(|locked| locked.pulse_locked_marker(now, active_theme));
         if self.interaction.time_selection_project_scope
             && let Some(state) = &self.state
         {
@@ -363,7 +372,7 @@ impl EditorView {
                 .interaction
                 .edit_cursor
                 .as_mut()
-                .is_some_and(|cursor| cursor.pulse(now));
+                .is_some_and(|cursor| cursor.pulse(now, active_theme));
         EditCursorTick {
             structural_changed,
             pulse_changed: lock_pulse_changed || point_pulse_changed,

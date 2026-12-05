@@ -285,17 +285,21 @@ impl EditorView {
         }
     }
     pub(super) fn tuning_library_panel(&self, cx: &mut Context<Self>) -> Div {
-        let mut panel = tuning_section("local presets · eight slots");
+        let active_theme = theme::ActiveTheme::get(cx);
+        let mut panel = tuning_section(active_theme, "local presets · eight slots");
         let mut tuning_slots = div().flex().gap_1();
         for number in 1..=8 {
             tuning_slots = tuning_slots.child(
-                button(format!("{number}"), self.settings.tuning.slot == number).on_click(
-                    cx.listener(move |view, _, _, cx| {
-                        view.settings.tuning.slot = number;
-                        view.settings.tuning.name = None;
-                        cx.notify();
-                    }),
-                ),
+                button(
+                    active_theme,
+                    format!("{number}"),
+                    self.settings.tuning.slot == number,
+                )
+                .on_click(cx.listener(move |view, _, _, cx| {
+                    view.settings.tuning.slot = number;
+                    view.settings.tuning.name = None;
+                    cx.notify();
+                })),
             );
         }
         panel = panel.child(tuning_slots);
@@ -324,8 +328,8 @@ impl EditorView {
                 .flex()
                 .flex_wrap()
                 .gap_1()
-                .child(
-                    button("load", false).on_click(cx.listener(|view, _, _, cx| {
+                .child(button(active_theme, "load", false).on_click(cx.listener(
+                    |view, _, _, cx| {
                         view.request_tuning_library(
                             Operation::Load {
                                 slot: view.settings.tuning.slot,
@@ -333,10 +337,10 @@ impl EditorView {
                             None,
                         );
                         cx.notify();
-                    })),
-                )
-                .child(
-                    button("save", false).on_click(cx.listener(|view, _, _, cx| {
+                    },
+                )))
+                .child(button(active_theme, "save", false).on_click(cx.listener(
+                    |view, _, _, cx| {
                         view.request_tuning_library(
                             Operation::Save {
                                 slot: view.settings.tuning.slot,
@@ -345,28 +349,30 @@ impl EditorView {
                             None,
                         );
                         cx.notify();
-                    })),
-                )
-                .child(button("rename", false).on_click(
+                    },
+                )))
+                .child(button(active_theme, "rename", false).on_click(
                     cx.listener(|view, _, window, cx| view.begin_tuning_name(window, cx)),
                 ))
                 .child(
-                    button("duplicate", false).on_click(cx.listener(|view, _, _, cx| {
-                        view.request_tuning_library(
-                            Operation::Duplicate {
-                                slot: view.settings.tuning.slot,
-                            },
-                            None,
-                        );
-                        cx.notify();
-                    })),
+                    button(active_theme, "duplicate", false).on_click(cx.listener(
+                        |view, _, _, cx| {
+                            view.request_tuning_library(
+                                Operation::Duplicate {
+                                    slot: view.settings.tuning.slot,
+                                },
+                                None,
+                            );
+                            cx.notify();
+                        },
+                    )),
                 )
                 .child(
-                    button("import", false)
+                    button(active_theme, "import", false)
                         .on_click(cx.listener(|view, _, _, cx| view.tuning_file_dialog(false, cx))),
                 )
                 .child(
-                    button("export", false)
+                    button(active_theme, "export", false)
                         .on_click(cx.listener(|view, _, _, cx| view.tuning_file_dialog(true, cx))),
                 ),
         );

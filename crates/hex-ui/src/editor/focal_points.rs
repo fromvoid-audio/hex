@@ -122,14 +122,20 @@ impl FocalDeleteState {
     }
 }
 
-pub(super) fn focal_color() -> u32 {
-    theme::color(theme::PaletteRole::Secondary)
+pub(super) fn focal_color(theme: impl theme::ThemeSource) -> u32 {
+    theme::color_in(theme, theme::PaletteRole::Secondary)
 }
 
-pub(super) fn mark_type_accent(project: &hex_project::Project, mark_type: MarkTypeId) -> u32 {
-    project
-        .mark_type(mark_type)
-        .map_or_else(focal_color, |mt| theme::element_colors(mt.color()).accent)
+pub(super) fn mark_type_accent(
+    theme: impl theme::ThemeSource,
+    project: &hex_project::Project,
+    mark_type: MarkTypeId,
+) -> u32 {
+    let active_theme = theme.active_theme();
+    project.mark_type(mark_type).map_or_else(
+        || focal_color(active_theme),
+        |mt| theme::element_colors(active_theme, mt.color()).accent,
+    )
 }
 
 pub(super) fn focal_hover_color(accent: u32) -> u32 {
@@ -227,7 +233,7 @@ impl EditorView {
                 self.set_track_marks_visible(true, cx);
             }
             self.interaction.focal_delete.brush_active = true;
-            let (_, _, name) = self.active_brush_visual();
+            let (_, _, name) = self.active_brush_visual(&*cx);
             self.status = format!("mark brush: {name} · drag to paint · hold ' to pick");
         } else {
             self.interaction.focal_delete.brush_active = false;
@@ -237,29 +243,34 @@ impl EditorView {
         cx.notify();
     }
 
-    pub(super) fn active_brush_visual(&self) -> (FocalMarkTarget, u32, String) {
+    pub(super) fn active_brush_visual(
+        &self,
+        theme: impl theme::ThemeSource,
+    ) -> (FocalMarkTarget, u32, String) {
+        let active_theme = theme.active_theme();
         let items = self.mark_menu_items();
         let index = self.active_mark_menu_index(&items);
         if let Some(entry) = items.get(index) {
             return (
                 entry.target,
-                theme::element_colors(entry.color).accent,
+                theme::element_colors(active_theme, entry.color).accent,
                 entry.name.clone(),
             );
         }
         let target = self.default_focal_mark_target();
-        (target, focal_color(), String::new())
+        (target, focal_color(active_theme), String::new())
     }
 
     /// Toolbar toggle button to show or hide all visual track marks (left-click),
     /// open the mark-type editor modal (right-click), and indicate active brush mode.
     pub(super) fn track_marks_toggle(&mut self, cx: &mut Context<Self>) -> gpui::Stateful<Div> {
+        let active_theme = theme::ActiveTheme::get(cx);
         if self.interaction.focal_delete.marks_toggle.is_none() {
             let Ok(config) = ToggleConfig::new(
                 "track-marks-toggle",
                 theme::text("'"),
                 self.interaction.focal_delete.show_marks,
-                theme::control_style(),
+                theme::control_style(active_theme),
             ) else {
                 return div().id("track-marks-toolbar-group");
             };
@@ -278,7 +289,7 @@ impl EditorView {
         if let Some(toggle) = &self.interaction.focal_delete.marks_toggle {
             toggle.update(cx, |toggle, cx| {
                 toggle.set_checked(self.interaction.focal_delete.show_marks, cx);
-                let _ = toggle.set_external_style(theme::control_style(), cx);
+                let _ = toggle.set_external_style(theme::control_style(active_theme), cx);
             });
         }
         let tooltip_label = if self.interaction.focal_delete.show_marks {
@@ -287,7 +298,7 @@ impl EditorView {
             "show track marks · ' brush · hold ' pick · right-click edit"
         };
         let brush_mode = self.is_mark_brush_mode();
-        let (_, brush_accent, brush_name) = self.active_brush_visual();
+        let (_, brush_accent, brush_name) = self.active_brush_visual(active_theme);
         let toggle_button = div()
             .id("track-marks-control")
             .debug_selector(|| "track-marks-control".into())
@@ -319,7 +330,7 @@ impl EditorView {
             .on_click(|_, _, cx| cx.stop_propagation());
 
         let brush_pill = brush_mode.then(|| {
-            let text_color = theme::color(theme::PaletteRole::Text);
+            let text_color = theme::color_in(active_theme, theme::PaletteRole::Text);
             div()
                 .id("track-marks-brush-pill")
                 .debug_selector(|| "track-marks-brush-pill".into())
@@ -394,7 +405,7 @@ impl EditorView {
             self.cancel_focal_brush();
             self.interaction.focal_delete.hovered = None;
         }
-        let active = self.active_focal_tracks();
+        let active = self.active_focal_tracks(&*cx);
         let focal_entity = self.audio_pub.playback_subviews.focal_headers.clone();
         focal_entity.update(cx, |view, cx| {
             if view.sync(active) {
@@ -430,7 +441,11 @@ impl EditorView {
 
     /// Active marked tracks and their resolved RGB accent colors at
     /// [`Self::focal_reference_frame`]. Empty when track marks are hidden.
-    pub(super) fn active_focal_tracks(&self) -> BTreeMap<TrackId, u32> {
+    pub(super) fn active_focal_tracks(
+        &self,
+        theme: impl theme::ThemeSource,
+    ) -> BTreeMap<TrackId, u32> {
+        let active_theme = theme.active_theme();
         if !self.interaction.focal_delete.show_marks {
             return BTreeMap::new();
         }
@@ -449,12 +464,19 @@ impl EditorView {
             .iter()
             .filter_map(|track| {
                 let mark_type = track.focal_mark_at(beat)?;
-                Some((track.id(), mark_type_accent(&state.project, mark_type)))
+                Some((
+                    track.id(),
+                    mark_type_accent(active_theme, &state.project, mark_type),
+                ))
             })
             .collect()
     }
 
-    pub(super) fn current_track_focal_color(&self, track_id: TrackId) -> Option<u32> {
+    pub(super) fn current_track_focal_color(
+        &self,
+        track_id: TrackId,
+        theme: impl theme::ThemeSource,
+    ) -> Option<u32> {
         if !self.interaction.focal_delete.show_marks {
             return None;
         }
@@ -466,7 +488,7 @@ impl EditorView {
         let frame = self.focal_reference_frame()?;
         let beat = state.project.tempo_map().frame_to_beat(frame).ok()?;
         let mark_type = track.focal_mark_at(beat)?;
-        Some(mark_type_accent(&state.project, mark_type))
+        Some(mark_type_accent(theme, &state.project, mark_type))
     }
 
     fn default_focal_mark_target(&self) -> FocalMarkTarget {
@@ -784,7 +806,9 @@ impl EditorView {
         track: &Track,
         viewport: Viewport,
         scale_factor: f32,
+        theme: impl theme::ThemeSource,
     ) -> Vec<AnyElement> {
+        let active_theme = theme.active_theme();
         if !self.interaction.focal_delete.show_marks {
             return Vec::new();
         }
@@ -808,7 +832,7 @@ impl EditorView {
         };
         let track_id = track.id();
         let hairline = 1.0 / scale_factor.max(1.0);
-        let label_bg = theme::color(theme::PaletteRole::Background);
+        let label_bg = theme::color_in(active_theme, theme::PaletteRole::Background);
 
         let mut overlays = Vec::new();
         for (index, &range) in ranges.iter().enumerate() {
@@ -831,8 +855,10 @@ impl EditorView {
             let show_left_edge = start_frame >= viewport.start;
             let show_right_edge = end_frame <= viewport_end;
             let mark_type = state.project.mark_type(range.mark_type());
-            let accent =
-                mark_type.map_or_else(focal_color, |mt| theme::element_colors(mt.color()).accent);
+            let accent = mark_type.map_or_else(
+                || focal_color(active_theme),
+                |mt| theme::element_colors(active_theme, mt.color()).accent,
+            );
             let hover_accent = focal_hover_color(accent);
             let is_hovered = hovered_range == Some(range);
             let line_color = if is_hovered { hover_accent } else { accent };
@@ -945,28 +971,22 @@ mod unit_tests {
     use super::*;
     use hex_preferences::{RgbColor, ThemePreferences};
 
-    struct RestoreTheme(ThemePreferences);
-
-    impl Drop for RestoreTheme {
-        fn drop(&mut self) {
-            theme::apply_preferences(self.0);
-        }
-    }
-
     #[test]
     fn focal_color_tracks_theme_secondary_color() {
-        let _restore = RestoreTheme(theme::preferences());
         let defaults = ThemePreferences::default();
-        theme::apply_preferences(defaults);
-        assert_eq!(focal_color(), defaults.secondary.packed());
-        assert_eq!(focal_color(), theme::color(theme::PaletteRole::Secondary));
+        let default_theme = theme::ActiveTheme::from_preferences(defaults);
+        assert_eq!(focal_color(default_theme), defaults.secondary.packed());
+        assert_eq!(
+            focal_color(default_theme),
+            theme::color_in(default_theme, theme::PaletteRole::Secondary)
+        );
 
         let custom = ThemePreferences {
             secondary: RgbColor::new(0x61, 0xdf, 0xd5),
             ..defaults
         };
-        theme::apply_preferences(custom);
-        assert_eq!(focal_color(), 0x61dfd5);
+        let custom_theme = theme::ActiveTheme::from_preferences(custom);
+        assert_eq!(focal_color(custom_theme), 0x61dfd5);
     }
 
     #[test]

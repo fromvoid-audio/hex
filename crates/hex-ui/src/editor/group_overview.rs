@@ -18,7 +18,7 @@ pub(super) fn view(view: &EditorView, state: &ViewState, track: &Track, viewport
         state.revision,
         &state.project,
     );
-    let color = theme::section_colors(track.color(), false, false).0;
+    let track_color = track.color();
     let track = track.id();
     let populated = data
         .get(&track)
@@ -35,7 +35,9 @@ pub(super) fn view(view: &EditorView, state: &ViewState, track: &Track, viewport
         .children(populated.then(|| {
             canvas(
                 |_, _, _| (),
-                move |bounds, _, window, _| {
+                move |bounds, _, window, cx| {
+                    let active_theme = theme::ActiveTheme::get(cx);
+                    let color = theme::section_colors(active_theme, track_color, false, false).0;
                     let Some(group) = data.get(&track) else {
                         return;
                     };
@@ -88,7 +90,10 @@ pub(super) fn view(view: &EditorView, state: &ViewState, track: &Track, viewport
                         .min((available / (2.0 * pixel)).floor() as usize)
                         .max(1);
                     let row_height = available / slots as f32;
-                    let ink = rgb(theme::color(theme::PaletteRole::Background));
+                    let ink = rgb(theme::color_in(
+                        active_theme,
+                        theme::PaletteRole::Background,
+                    ));
                     for (index, row) in group.rows.iter().enumerate() {
                         let y = inset + (index * slots / group.rows.len()) as f32 * row_height;
                         let h = (row_height - pixel).max(pixel).min(height - inset - y);
@@ -183,12 +188,12 @@ mod tests {
                 name: "rhythm".into(),
             }),
         );
-        let (group, color, clips, original) = view.read_with(&visual, |v, _| {
+        let (group, color, clips, original) = view.read_with(&visual, |v, cx| {
             let project = &v.state.as_ref().unwrap().project;
             let track = &project.tracks()[0];
             (
                 track.id(),
-                theme::section_colors(track.color(), false, false).0,
+                theme::section_colors(cx, track.color(), false, false).0,
                 ids.iter()
                     .map(|id| project.track(*id).unwrap().midi_clips()[0].id())
                     .collect::<Vec<_>>(),
@@ -255,7 +260,7 @@ mod tests {
                         < 0.05
                 );
                 let ink: gpui::Background =
-                    rgb(theme::color(theme::PaletteRole::Background)).into();
+                    rgb(theme::color_in(&visual, theme::PaletteRole::Background)).into();
                 assert_eq!(
                     visual
                         .rendered_filled_quads(selector)

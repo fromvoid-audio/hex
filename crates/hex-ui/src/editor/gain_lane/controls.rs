@@ -37,7 +37,7 @@ pub(super) fn numeric(view: &mut EditorView, cx: &mut Context<EditorView>) -> Di
                     NumericControlKind::HorizontalSlider,
                     spec,
                     value,
-                    theme::control_style(),
+                    theme::control_style(&*cx),
                 )
             });
         let config = match config {

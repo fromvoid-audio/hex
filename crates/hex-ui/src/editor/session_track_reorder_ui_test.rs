@@ -75,8 +75,9 @@ fn nested_session_headers_show_ordered_ancestor_bands(cx: &mut TestAppContext) {
     let h = header(&mut visual, ids[0]);
     for track in [ids[0], inner, outer] {
         let selector = Box::leak(format!("session-track-{}", track.value()).into_boxed_str());
-        let expected = editor.read_with(&visual, |view, _| {
+        let expected = editor.read_with(&visual, |view, cx| {
             super::theme::element_colors(
+                cx,
                 view.state
                     .as_ref()
                     .unwrap()

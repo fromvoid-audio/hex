@@ -519,7 +519,7 @@ impl EditorView {
 
     pub(super) fn live_mode_settings_row(&self, cx: &mut Context<Self>) -> Div {
         let state = &self.settings.playback;
-        let style = super::device_panel::control_style();
+        let style = super::device_panel::control_style(&*cx);
         let enabled = !state.loading && !state.saving && state.writable;
         let label = if state.loading {
             "live mode · loading…"
@@ -573,7 +573,7 @@ impl EditorView {
 
     pub(super) fn automation_record_settings_row(&self, cx: &mut Context<Self>) -> Div {
         let state = &self.settings.playback;
-        let style = super::device_panel::control_style();
+        let style = super::device_panel::control_style(&*cx);
         let enabled = !state.loading && !state.saving && state.writable;
         let label = if state.loading {
             "automation record with record · loading…"
@@ -618,7 +618,7 @@ impl EditorView {
 
     pub(super) fn start_playback_on_record_settings_row(&self, cx: &mut Context<Self>) -> Div {
         let state = &self.settings.playback;
-        let style = super::device_panel::control_style();
+        let style = super::device_panel::control_style(&*cx);
         let enabled = !state.loading && !state.saving && state.writable;
         let label = if state.loading {
             "start playback on record · loading…"

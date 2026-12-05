@@ -224,6 +224,7 @@ impl EditorView {
             }
             return Some(
                 button(
+                    &*cx,
                     "prepare drag",
                     "prepare the selected range to drag",
                     ("prepare-take-drag", 0),
@@ -234,6 +235,7 @@ impl EditorView {
         let entity = cx.entity();
         Some(
             button(
+                &*cx,
                 "drag range",
                 "drag this exact range to arrangement or session",
                 ("take-excerpt-drag", 0),

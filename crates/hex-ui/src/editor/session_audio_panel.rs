@@ -61,15 +61,16 @@ pub(super) fn view(view: &mut EditorView, cx: &mut Context<EditorView>) -> Optio
         .px(px(6.0))
         .debug_selector(|| "session-audio-source-panel".into())
         .border_t_1()
-        .border_color(rgb(theme::color(theme::PaletteRole::Border)))
-        .bg(rgb(theme::color(theme::PaletteRole::Raised)))
+        .border_color(rgb(theme::color_in(&*cx, theme::PaletteRole::Border)))
+        .bg(rgb(theme::color_in(&*cx, theme::PaletteRole::Raised)))
         .text_xs();
+    let active_theme = theme::ActiveTheme::get(cx);
     row = row.child(
         div()
             .w(px(100.0))
             .flex_shrink_0()
             .truncate()
-            .text_color(rgb(theme::color(theme::PaletteRole::Text)))
+            .text_color(rgb(theme::color_in(active_theme, theme::PaletteRole::Text)))
             .child(theme::text(name)),
     );
     row = row
@@ -114,7 +115,10 @@ pub(super) fn view(view: &mut EditorView, cx: &mut Context<EditorView>) -> Optio
                 .w(px(72.0))
                 .flex_shrink_0()
                 .truncate()
-                .text_color(rgb(theme::color(theme::PaletteRole::Muted)))
+                .text_color(rgb(theme::color_in(
+                    active_theme,
+                    theme::PaletteRole::Muted,
+                )))
                 .debug_selector(|| "session-audio-source-readout".into())
                 .id(("session-audio-source-readout", id.value()))
                 .tooltip(move |_, cx| {
@@ -167,7 +171,10 @@ pub(super) fn view(view: &mut EditorView, cx: &mut Context<EditorView>) -> Optio
         .child(gain_adjust_button(cx, captured, gain, -1, edit_pending))
         .child(
             div()
-                .text_color(rgb(theme::color(theme::PaletteRole::Muted)))
+                .text_color(rgb(theme::color_in(
+                    active_theme,
+                    theme::PaletteRole::Muted,
+                )))
                 .child(theme::text(format!(
                     "gain {:+.1} db",
                     f64::from(gain.millidb()) / 1_000.0
@@ -196,7 +203,10 @@ pub(super) fn view(view: &mut EditorView, cx: &mut Context<EditorView>) -> Optio
         }
         row = row.child(
             div()
-                .text_color(rgb(theme::color(theme::PaletteRole::Muted)))
+                .text_color(rgb(theme::color_in(
+                    active_theme,
+                    theme::PaletteRole::Muted,
+                )))
                 .debug_selector(|| "session-audio-loop-readout".into())
                 .child(theme::text(format!("{}–{}", range.start(), range.end()))),
         );
@@ -229,13 +239,16 @@ pub(super) fn view(view: &mut EditorView, cx: &mut Context<EditorView>) -> Optio
                         .h(px(
                             ((amplitude * linear_gain).clamp(0.0, 1.0) * 20.0).max(1.0)
                         ))
-                        .bg(rgb(theme::color(theme::PaletteRole::Waveform))),
+                        .bg(rgb(theme::color_in(
+                            active_theme,
+                            theme::PaletteRole::Waveform,
+                        ))),
                 ),
             );
         }
         if view.uses_sibling_playback_overlay() {
             let slots = std::rc::Rc::clone(&view.audio_pub.playback_subviews.slots);
-            let color = theme::color(theme::PaletteRole::Secondary);
+            let color = theme::color_in(active_theme, theme::PaletteRole::Secondary);
             bars = bars.child(
                 gpui::canvas(
                     move |bounds, window, _| {
@@ -264,7 +277,10 @@ pub(super) fn view(view: &mut EditorView, cx: &mut Context<EditorView>) -> Optio
                     .bottom_0()
                     .left(relative(fraction))
                     .w(px(1.0))
-                    .bg(rgb(theme::color(theme::PaletteRole::Secondary))),
+                    .bg(rgb(theme::color_in(
+                        active_theme,
+                        theme::PaletteRole::Secondary,
+                    ))),
             );
         }
         row = row.child(bars);
@@ -348,15 +364,19 @@ fn session_audio_loop_button(
         Some(SourceEdge::EndEarlier) => "session-audio-loop-end-earlier",
         Some(SourceEdge::EndLater) => "session-audio-loop-end-later",
     };
-    hex_widgets::action(theme::text(label), theme::action_style())
+    let active_theme = theme::ActiveTheme::get(cx);
+    hex_widgets::action(theme::text(label), theme::action_style(active_theme))
         .id((selector, window.clip.value()))
         .size(px(18.0))
         .debug_selector(move || selector.into())
-        .text_color(rgb(theme::color(if range.is_some() {
-            theme::PaletteRole::Primary
-        } else {
-            theme::PaletteRole::Muted
-        })))
+        .text_color(rgb(theme::color_in(
+            active_theme,
+            if range.is_some() {
+                theme::PaletteRole::Primary
+            } else {
+                theme::PaletteRole::Muted
+            },
+        )))
         .tooltip(move |_, cx| {
             let description = match edge.map(|(edge, _)| edge) {
                 None => "toggle audio loop; enabling repeats the source window",
@@ -430,7 +450,7 @@ fn gain_adjust_button(
 ) -> Stateful<Div> {
     hex_widgets::action(
         theme::text(if direction < 0 { "−" } else { "+" }),
-        theme::action_style(),
+        theme::action_style(&*cx),
     )
     .id(ElementId::Name(
         format!("session-audio-gain-{}-{direction}", window.clip.value()).into(),
@@ -518,15 +538,16 @@ fn source_adjust_button(
         SourceEdge::EndEarlier => "end-earlier",
         SourceEdge::EndLater => "end-later",
     };
-    hex_widgets::action(theme::text(glyph), theme::action_style())
+    let active_theme = theme::ActiveTheme::get(cx);
+    hex_widgets::action(theme::text(glyph), theme::action_style(active_theme))
         .id(ElementId::Name(
             format!("session-audio-source-control-{}-{control_id}", clip.value()).into(),
         ))
         .size(px(18.0))
         .text_color(rgb(if edit_pending {
-            theme::color(theme::PaletteRole::Muted)
+            theme::color_in(active_theme, theme::PaletteRole::Muted)
         } else {
-            theme::color(theme::PaletteRole::Secondary)
+            theme::color_in(active_theme, theme::PaletteRole::Secondary)
         }))
         .tooltip(move |_, cx| {
             let description = tooltip.clone();

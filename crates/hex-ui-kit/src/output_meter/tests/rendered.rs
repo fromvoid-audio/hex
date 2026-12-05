@@ -5,8 +5,8 @@ struct Fixture {
     input: MeterInput,
 }
 impl Render for Fixture {
-    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-        let control = super::super::render(self.input);
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let control = super::super::render(&*cx, self.input);
         div()
             .size_full()
             .font_family(theme::FONT_FAMILY)
@@ -53,7 +53,6 @@ fn change(fixture: &Entity<Fixture>, visual: &mut VisualTestContext, input: Mete
 
 #[gpui::test]
 fn output_meter_uses_shared_level_colors_and_click_clear_clipping_caps(cx: &mut TestAppContext) {
-    let _restore = RestoreTheme(theme::preferences());
     let window = cx.add_window(|_, _| Fixture {
         input: MeterInput::Offline,
     });
@@ -68,9 +67,11 @@ fn output_meter_uses_shared_level_colors_and_click_clear_clipping_caps(cx: &mut 
             secondary: hex_preferences::RgbColor::new(20, 120, 70),
         },
     ] {
-        theme::apply_preferences(preferences);
-        let signal = theme::color(theme::PaletteRole::Secondary);
-        let warning = theme::color(theme::PaletteRole::Primary);
+        visual
+            .cx
+            .update(|cx| theme::apply_preferences_in(cx, preferences));
+        let signal = theme::color_in(&visual, theme::PaletteRole::Secondary);
+        let warning = theme::color_in(&visual, theme::PaletteRole::Primary);
         for (amplitude, color, above) in [
             (0.1, signal, false),
             (

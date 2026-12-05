@@ -38,7 +38,7 @@ pub(in crate::editor) fn target_overlay(
     {
         return None;
     }
-    let accent_color = source_accent_color(bank, source.source);
+    let accent_color = source_accent_color(&*cx, bank, source.source);
     let target = target_drag::Target {
         device,
         source,
@@ -89,7 +89,7 @@ pub(in crate::editor) fn vst3_target_overlay(
     if assigned.is_none() && bank.routes().len() >= hex_project::MAX_MODULATION_ROUTES_PER_DEVICE {
         return None;
     }
-    let accent_color = source_accent_color(bank, source.source);
+    let accent_color = source_accent_color(&*cx, bank, source.source);
     Some(mapped_target_overlay(
         view,
         cx,
@@ -145,7 +145,7 @@ pub(in crate::editor) fn mapped_target_overlay(
                 .right_0()
                 .px(px(2.0))
                 .text_size(px(9.0))
-                .bg(rgb(theme::color(theme::PaletteRole::Background)))
+                .bg(rgb(theme::color_in(&*cx, theme::PaletteRole::Background)))
                 .text_color(rgb(accent_color))
                 .debug_selector(move || selector.clone())
                 .child(theme::text(label))
@@ -153,13 +153,18 @@ pub(in crate::editor) fn mapped_target_overlay(
     target_drag::attach(view, cx, control, target, assigned, revision).into_any_element()
 }
 
-pub(super) fn source_accent_color(bank: &DeviceModulation, source_id: ModulationSourceId) -> u32 {
+pub(super) fn source_accent_color(
+    theme: impl theme::ThemeSource,
+    bank: &DeviceModulation,
+    source_id: ModulationSourceId,
+) -> u32 {
+    let active_theme = theme.active_theme();
     bank.sources()
         .iter()
         .find(|slot| slot.id == source_id)
         .map_or_else(
-            || theme::color(theme::PaletteRole::Primary),
-            |slot| theme::element_colors(slot.color).accent,
+            || theme::color_in(active_theme, theme::PaletteRole::Primary),
+            |slot| theme::element_colors(active_theme, slot.color).accent,
         )
 }
 
@@ -230,9 +235,11 @@ pub(super) fn route_static_contribution(
 /// Evaluate canonical effective modulation feedback for a native parameter target
 /// using the exact range-contribution law shared with `hex-lattice`.
 pub(super) fn effective_parameter_modulation(
+    theme: impl theme::ThemeSource,
     bank: &DeviceModulation,
     parameter: ParameterId,
 ) -> Option<EffectiveParameterModulation> {
+    let active_theme = theme.active_theme();
     let mut static_delta = 0.0_f64;
     let mut dynamic_span = 0.0_f64;
     let mut accent_color = None;
@@ -260,7 +267,7 @@ pub(super) fn effective_parameter_modulation(
         }
         active_routes += 1;
         if accent_color.is_none() {
-            accent_color = Some(theme::element_colors(source.color).accent);
+            accent_color = Some(theme::element_colors(active_theme, source.color).accent);
         }
         if let Some(delta) = route_static_contribution(source, route) {
             static_delta += f64::from(delta);
@@ -275,17 +282,20 @@ pub(super) fn effective_parameter_modulation(
     Some(EffectiveParameterModulation {
         static_delta: static_delta.clamp(-1.0, 1.0) as f32,
         dynamic_span: dynamic_span.clamp(0.0, 1.0) as f32,
-        accent_color: accent_color.unwrap_or_else(|| theme::color(theme::PaletteRole::Primary)),
+        accent_color: accent_color
+            .unwrap_or_else(|| theme::color_in(active_theme, theme::PaletteRole::Primary)),
         active_routes,
     })
 }
 
 /// Non-interactive effective-value modulation indicator painted on mapped parameters.
 pub(in crate::editor) fn modulation_feedback_overlay(
+    theme: impl theme::ThemeSource,
     view: &EditorView,
     device: DeviceId,
     parameter: &NativeDeviceParameterView,
 ) -> Option<AnyElement> {
+    let active_theme = theme.active_theme();
     if !parameter.enabled
         || !parameter
             .semantics
@@ -295,7 +305,7 @@ pub(in crate::editor) fn modulation_feedback_overlay(
     }
     let state = view.state.as_ref()?;
     let bank = state.project.device(device)?.modulation();
-    let effective = effective_parameter_modulation(bank, parameter.descriptor.id)?;
+    let effective = effective_parameter_modulation(active_theme, bank, parameter.descriptor.id)?;
     let selector = format!(
         "param-mod-effective-{}-{}-{}",
         device.value(),
@@ -315,7 +325,10 @@ pub(in crate::editor) fn modulation_feedback_overlay(
             .right_0()
             .bottom_0()
             .h(px(2.0))
-            .bg(rgb(theme::color(theme::PaletteRole::Border)))
+            .bg(rgb(theme::color_in(
+                active_theme,
+                theme::PaletteRole::Border,
+            )))
             .child(
                 div()
                     .h_full()
@@ -335,15 +348,19 @@ pub(in crate::editor) fn mapping_button(
     route: Option<&DeviceModulationRoute>,
     revision: u64,
 ) -> Stateful<Div> {
+    let active_theme = theme::ActiveTheme::get(cx);
     let depth = target_drag::displayed_depth(view, target, route);
-    let control = hex_widgets::action(label, theme::action_style())
+    let control = hex_widgets::action(label, theme::action_style(active_theme))
         .id(ElementId::Name(selector.clone().into()))
         .debug_selector(move || selector.clone())
         .relative()
         .px(px(3.0))
         .h(px(15.0))
         .gap(px(3.0))
-        .border_color(rgb(theme::color(theme::PaletteRole::Primary)))
+        .border_color(rgb(theme::color_in(
+            active_theme,
+            theme::PaletteRole::Primary,
+        )))
         .child(
             div()
                 .min_w(px(30.0))
@@ -404,8 +421,12 @@ pub(in crate::editor) fn unipolar_range() -> Result<ModulationRange, Invalid> {
     })
 }
 
-pub(in crate::editor) fn action(key: String, label: SharedString) -> Stateful<Div> {
-    hex_widgets::action(label, theme::action_style())
+pub(in crate::editor) fn action(
+    theme: impl theme::ThemeSource,
+    key: String,
+    label: SharedString,
+) -> Stateful<Div> {
+    hex_widgets::action(label, theme::action_style(theme))
         .id(ElementId::Name(key.clone().into()))
         .debug_selector(move || key.clone())
         .px(px(3.0))

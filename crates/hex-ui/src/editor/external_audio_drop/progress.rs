@@ -435,7 +435,13 @@ impl EditorView {
         })
     }
 
-    pub(in crate::editor) fn import_header(&self, row: usize, width: f32) -> Div {
+    pub(in crate::editor) fn import_header(
+        &self,
+        row: usize,
+        width: f32,
+        theme: impl theme::ThemeSource,
+    ) -> Div {
+        let active_theme = theme.active_theme();
         let display = self.active_import();
         let label = match (display, self.persistence.audio_batch_progress) {
             (_, Some(p)) if p.cancellation_requested => "canceling…",
@@ -451,8 +457,8 @@ impl EditorView {
             .w(px(width))
             .flex_shrink_0()
             .h_full()
-            .bg(rgb(theme::color(Color::Raised)))
-            .text_color(rgb(theme::color(Color::Muted)))
+            .bg(rgb(theme::color_in(active_theme, Color::Raised)))
+            .text_color(rgb(theme::color_in(active_theme, Color::Muted)))
             .text_xs()
             .px_2()
             .overflow_hidden()
@@ -467,6 +473,7 @@ impl EditorView {
         range: std::ops::Range<usize>,
         viewport: crate::editor::viewport::Viewport,
         width: f64,
+        active_theme: theme::ActiveTheme,
     ) -> Vec<Div> {
         let amplitude_scale = self
             .timeline_caches
@@ -507,6 +514,7 @@ impl EditorView {
                     amplitude_scale,
                     vertical_zoom,
                     i,
+                    active_theme,
                 ));
             }
         }
@@ -518,6 +526,7 @@ impl EditorView {
         &self,
         track_id: hex_project::TrackId,
         viewport: crate::editor::viewport::Viewport,
+        theme: impl theme::ThemeSource,
     ) -> Vec<AnyElement> {
         let Some(d) = self.active_import() else {
             return Vec::new();
@@ -532,13 +541,25 @@ impl EditorView {
             return Vec::new();
         };
         let width = f64::from((bounds.width - self.track_header_width()).max(1.));
-        self.pending_audio_clip_elements(d, start, 0..d.names.len(), viewport, width)
-            .into_iter()
-            .map(IntoElement::into_any_element)
-            .collect()
+        self.pending_audio_clip_elements(
+            d,
+            start,
+            0..d.names.len(),
+            viewport,
+            width,
+            theme.active_theme(),
+        )
+        .into_iter()
+        .map(IntoElement::into_any_element)
+        .collect()
     }
 
-    pub(in crate::editor) fn pending_audio_row(&self, row: usize) -> Div {
+    pub(in crate::editor) fn pending_audio_row(
+        &self,
+        row: usize,
+        theme: impl theme::ThemeSource,
+    ) -> Div {
+        let active_theme = theme.active_theme();
         let header = self.track_header_width();
         let mut lane = div()
             .relative()
@@ -560,6 +581,7 @@ impl EditorView {
                 row..end,
                 viewport,
                 width,
+                active_theme,
             ));
         }
         div()
@@ -567,13 +589,14 @@ impl EditorView {
             .flex()
             .w_full()
             .h(px(crate::editor::tracks::TRACK_ROW_HEIGHT))
-            .bg(rgb(theme::color(Color::Surface)))
+            .bg(rgb(theme::color_in(active_theme, Color::Surface)))
             .border_b_1()
-            .border_color(rgb(theme::color(Color::Border)))
-            .children([lane, self.import_header(row, header)])
+            .border_color(rgb(theme::color_in(active_theme, Color::Border)))
+            .children([lane, self.import_header(row, header, active_theme)])
     }
 
     pub(in crate::editor) fn import_progress_panel(&self, cx: &mut Context<Self>) -> Option<Div> {
+        let active_theme = theme::ActiveTheme::get(cx);
         let control = self.persistence.audio_batch.as_ref()?;
         let p = self
             .persistence
@@ -601,7 +624,7 @@ impl EditorView {
             .justify_between()
             .items_center()
             .child(theme::text(format!("audio import · {phase}")));
-        let accent = rgb(theme::color(Color::Primary));
+        let accent = rgb(theme::color_in(active_theme, Color::Primary));
         let more = d.is_some_and(|display| {
             display
                 .parts
@@ -657,15 +680,15 @@ impl EditorView {
                 .gap_1()
                 .p_2()
                 .text_xs()
-                .bg(rgb(theme::color(Color::Surface)))
+                .bg(rgb(theme::color_in(active_theme, Color::Surface)))
                 .border_1()
-                .border_color(rgb(theme::color(Color::Border)))
+                .border_color(rgb(theme::color_in(active_theme, Color::Border)))
                 .children([title, div().truncate().child(theme::text(detail))])
                 .child(
                     div()
                         .w_full()
                         .h(px(4.))
-                        .bg(rgb(theme::color(Color::Border)))
+                        .bg(rgb(theme::color_in(active_theme, Color::Border)))
                         .child(
                             div()
                                 .h_full()

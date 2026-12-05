@@ -96,14 +96,15 @@ impl EditorView {
         cx: &mut Context<Self>,
         notify: bool,
     ) -> bool {
+        let active_theme = theme::ActiveTheme::get(cx);
         let label = self.diagnostics.cpu_meter.label();
         let description = self.diagnostics.cpu_meter.description();
         let fraction = self.diagnostics.cpu_meter.fraction();
         let warning = self.diagnostics.cpu_meter.warning();
         let colors = (
-            theme::color(theme::PaletteRole::Primary),
-            theme::color(theme::PaletteRole::Secondary),
-            theme::color(theme::PaletteRole::Muted),
+            active_theme.color(theme::PaletteRole::Primary),
+            active_theme.color(theme::PaletteRole::Secondary),
+            active_theme.color(theme::PaletteRole::Muted),
         );
         let entity = self.audio_pub.playback_subviews.cpu_meter.clone();
         let changed = entity.update(cx, |view, cx| {
@@ -129,7 +130,7 @@ impl EditorView {
             crate::editor::refresh::AudioFrame::meter_input,
         );
         let reading = self.tracks.meters.main_reading();
-        let palette = theme::preferences();
+        let palette = theme::preferences_in(&*cx);
         let entity = self.audio_pub.playback_subviews.output_meter.clone();
         let changed = entity.update(cx, |view, cx| {
             let changed = view.sync(meter_input, reading, palette);
@@ -149,8 +150,9 @@ impl EditorView {
         cx: &mut Context<Self>,
         notify: bool,
     ) -> bool {
+        let active_theme = theme::ActiveTheme::get(cx);
         let label = self.position_label();
-        let text_color = theme::color(theme::PaletteRole::Text);
+        let text_color = active_theme.color(theme::PaletteRole::Text);
         let readout_entity = self.audio_pub.playback_subviews.position_readout.clone();
         let readout_changed = readout_entity.update(cx, |view, cx| {
             let changed = view.sync(label, text_color);
@@ -175,7 +177,7 @@ impl EditorView {
         });
 
         let piano_beat = self.midi_playhead_source_beat();
-        let secondary_color = theme::color(theme::PaletteRole::Secondary);
+        let secondary_color = active_theme.color(theme::PaletteRole::Secondary);
         let piano_entity = self.audio_pub.playback_subviews.piano_roll_playhead.clone();
         let piano_changed = piano_entity.update(cx, |view, cx| {
             let changed = view.sync(piano_beat, secondary_color);
@@ -199,7 +201,7 @@ impl EditorView {
             changed
         });
 
-        let active_focal = self.active_focal_tracks();
+        let active_focal = self.active_focal_tracks(active_theme);
         let focal_entity = self.audio_pub.playback_subviews.focal_headers.clone();
         let focal_changed = focal_entity.update(cx, |view, cx| {
             let changed = view.sync(active_focal);
@@ -225,7 +227,7 @@ impl EditorView {
         cx: &mut Context<Self>,
         notify: bool,
     ) -> bool {
-        let palette = theme::preferences();
+        let palette = theme::preferences_in(&*cx);
         let entity = self.audio_pub.playback_subviews.live_meters.clone();
         let track_meters = &self.tracks.meters;
         let changed = entity.update(cx, |view, cx| {
@@ -249,13 +251,14 @@ impl EditorView {
         cx: &mut Context<Self>,
         notify: bool,
     ) -> bool {
-        let cursor_color = self
-            .interaction
-            .edit_cursor
-            .map_or_else(|| theme::color(theme::PaletteRole::Text), |c| c.color());
+        let active_theme = theme::ActiveTheme::get(cx);
+        let cursor_color = self.interaction.edit_cursor.map_or_else(
+            || active_theme.color(theme::PaletteRole::Text),
+            |c| c.color(active_theme),
+        );
         let locked_color = self.valid_locked_play_start().map_or_else(
-            || theme::locked_time_position_marker_color(0.0),
-            |c| c.color(),
+            || theme::locked_time_position_marker_color(active_theme, 0.0),
+            |c| c.locked_color(active_theme),
         );
         let entity = self
             .audio_pub
@@ -457,7 +460,11 @@ impl EditorView {
         entity.into_any_element()
     }
 
-    pub(in crate::editor) fn focal_header_slot_or_inline(&self, track_id: TrackId) -> AnyElement {
+    pub(in crate::editor) fn focal_header_slot_or_inline(
+        &self,
+        track_id: TrackId,
+        theme: impl theme::ThemeSource,
+    ) -> AnyElement {
         if self.uses_sibling_playback_overlay() {
             let slots = Rc::clone(&self.audio_pub.playback_subviews.slots);
             return canvas(
@@ -476,7 +483,7 @@ impl EditorView {
             .inset_0()
             .into_any_element();
         }
-        let Some(accent) = self.current_track_focal_color(track_id) else {
+        let Some(accent) = self.current_track_focal_color(track_id, theme) else {
             return div().into_any_element();
         };
         div()
@@ -488,7 +495,11 @@ impl EditorView {
             .into_any_element()
     }
 
-    pub(in crate::editor) fn meter_slot_or_inline(&self, target: MeterTarget) -> Div {
+    pub(in crate::editor) fn meter_slot_or_inline(
+        &self,
+        target: MeterTarget,
+        theme: impl theme::ThemeSource,
+    ) -> Div {
         if self.uses_sibling_playback_overlay() {
             let slots = Rc::clone(&self.audio_pub.playback_subviews.slots);
             let mut placeholder = div().relative().w(px(meter_well_width())).flex_shrink_0();
@@ -528,6 +539,7 @@ impl EditorView {
         match target {
             MeterTarget::ArrangementTrack { id, height } => {
                 crate::editor::track_meters::render_arrangement(
+                    theme,
                     id,
                     self.tracks.meters.reading(id),
                     height,
@@ -536,12 +548,14 @@ impl EditorView {
             MeterTarget::ConsoleTrack { id, height } => div()
                 .debug_selector(move || format!("console-track-meter-{}", id.value()))
                 .children([crate::editor::track_meters::render_console(
+                    theme,
                     id,
                     self.tracks.meters.reading(id),
                     height,
                 )]),
             MeterTarget::ConsoleReturn { id, height } => {
                 crate::editor::track_meters::render_console_return(
+                    theme,
                     id,
                     self.tracks.meters.return_reading(id),
                     height,
@@ -549,18 +563,22 @@ impl EditorView {
             }
             MeterTarget::ConsoleMain { height } => {
                 crate::editor::track_meters::render_console_main(
+                    theme,
                     self.tracks.meters.main_reading(),
                     height,
                 )
             }
             MeterTarget::Return { id, height } => crate::editor::track_meters::render_return(
+                theme,
                 id,
                 self.tracks.meters.return_reading(id),
                 height,
             ),
-            MeterTarget::Main { height } => {
-                crate::editor::track_meters::render_main(self.tracks.meters.main_reading(), height)
-            }
+            MeterTarget::Main { height } => crate::editor::track_meters::render_main(
+                theme,
+                self.tracks.meters.main_reading(),
+                height,
+            ),
         }
     }
 
@@ -568,6 +586,7 @@ impl EditorView {
         &self,
         target: PeakReadoutTarget,
         width: f32,
+        theme: impl theme::ThemeSource,
     ) -> Div {
         let selector = match target {
             PeakReadoutTarget::Track(id) => format!("console-track-peak-{}", id.value()),
@@ -608,8 +627,9 @@ impl EditorView {
             .max(reading.level[0])
             .max(reading.level[1]);
         let clipped = reading.clipped[0] || reading.clipped[1] || (peak.is_finite() && peak > 1.0);
-        let style = theme::control_style();
-        let colors = theme::meter_colors();
+        let active_theme = theme.active_theme();
+        let style = theme::control_style(active_theme);
+        let colors = theme::meter_colors(active_theme);
         div()
             .debug_selector(move || selector.clone())
             .w(px(width))

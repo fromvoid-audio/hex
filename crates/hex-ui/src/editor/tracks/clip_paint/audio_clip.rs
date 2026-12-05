@@ -12,9 +12,17 @@ pub(in crate::editor::tracks) struct ClipDragContentSpec<'a> {
     pub on_backdrop: bool,
 }
 
+pub(in crate::editor::tracks) struct AudioClipBodySpec<'a> {
+    pub clip: &'a Clip,
+    pub visible: std::ops::Range<u64>,
+    pub grid: Option<crate::editor::waveform::WaveformGrid>,
+    pub ink: u32,
+}
+
 impl EditorView {
     pub(in crate::editor::tracks) fn clip_drag_content(
         &self,
+        theme: impl theme::ThemeSource,
         state: &ViewState,
         spec: ClipDragContentSpec<'_>,
     ) -> Option<Div> {
@@ -43,20 +51,29 @@ impl EditorView {
                 )
             }
         };
+        let active_theme = theme.active_theme();
         let (start, end) = clone_source_window(source_range, destination, visible)?;
         let mut content = div().absolute().inset_0().overflow_hidden();
         if header_only {
-            return Some(content.child(self.clip_name_drag_header(id, name, fill, on_backdrop)));
+            return Some(content.child(self.clip_name_drag_header(
+                id,
+                name,
+                fill,
+                on_backdrop,
+                active_theme,
+            )));
         }
         match source {
             ClipPaintSource::Audio(clip) => {
                 content = content.child(clip_waveform_body(self.audio_clip_body(
+                    active_theme,
                     state,
-                    clip,
-                    start,
-                    end,
-                    None,
-                    theme::waveform_ink_for_fill(fill),
+                    AudioClipBodySpec {
+                        clip,
+                        visible: start..end,
+                        grid: None,
+                        ink: theme::waveform_ink_for_fill(fill),
+                    },
                 )));
                 let fade = if clip.audio_edit().is_some() {
                     crate::editor::waveform::projected_fade_envelope_samples(
@@ -96,7 +113,7 @@ impl EditorView {
                 ));
             }
         }
-        Some(content.child(self.clip_name_drag_header(id, name, fill, on_backdrop)))
+        Some(content.child(self.clip_name_drag_header(id, name, fill, on_backdrop, active_theme)))
     }
 
     pub(in crate::editor) fn resolve_audio_waveform_source(
@@ -281,13 +298,17 @@ impl EditorView {
 
     pub(in crate::editor::tracks) fn audio_clip_body(
         &self,
+        theme: impl theme::ThemeSource,
         state: &ViewState,
-        clip: &Clip,
-        visible_start: u64,
-        visible_end: u64,
-        grid: Option<crate::editor::waveform::WaveformGrid>,
-        ink: u32,
+        spec: AudioClipBodySpec<'_>,
     ) -> Div {
+        let AudioClipBodySpec {
+            clip,
+            visible,
+            grid,
+            ink,
+        } = spec;
+        let (visible_start, visible_end) = (visible.start, visible.end);
         if self.audio_scope_preview_active(clip.id(), state)
             && let Some(original) = state
                 .project
@@ -337,7 +358,7 @@ impl EditorView {
                 .items_center()
                 .px_1()
                 .text_xs()
-                .text_color(rgb(theme::color(theme::PaletteRole::Muted)))
+                .text_color(rgb(theme::color_in(theme, theme::PaletteRole::Muted)))
                 .child(theme::text("missing media")),
         };
         crate::editor::waveform::clip_waveform_activity(
@@ -453,9 +474,12 @@ impl EditorView {
             .project
             .track(track)
             .map_or(hex_project::ElementColor::default(), |t| t.color());
+        let active_theme = theme::ActiveTheme::get(cx);
         let active = self.displayed_clip_active(clip.id(), clip.active());
-        let header_fill = theme::clip_activity_fill(identity, clip.flavor(), false, active);
+        let header_fill =
+            theme::clip_activity_fill(active_theme, identity, clip.flavor(), false, active);
         let waveform_ink = theme::clip_waveform_ink(
+            active_theme,
             identity,
             theme::ClipWaveformBackground::Arrangement {
                 flavor: clip.flavor(),
@@ -465,6 +489,7 @@ impl EditorView {
         );
         let fill = theme::arrangement_clip_activity_body_fill(header_fill, selected, active);
         let color = theme::clip_activity_outline(
+            active_theme,
             active,
             if selected {
                 theme::PaletteRole::Primary
@@ -473,6 +498,7 @@ impl EditorView {
             },
         );
         let hover = theme::clip_activity_outline(
+            active_theme,
             active,
             if selected {
                 theme::PaletteRole::Primary
@@ -526,16 +552,25 @@ impl EditorView {
             && self.track_height(track) > crate::editor::track_layout::HEADER_ONLY_HEIGHT
         {
             content = content.children(
-                aligned_clip_grid_layer(grid, visible_start, visible_end, stroke, border)
-                    .map(|grid| grid.opacity(detail_opacity)),
+                aligned_clip_grid_layer(
+                    active_theme,
+                    grid,
+                    visible_start,
+                    visible_end,
+                    stroke,
+                    border,
+                )
+                .map(|grid| grid.opacity(detail_opacity)),
             );
             content = content.child(clip_waveform_body(self.audio_clip_body(
+                active_theme,
                 state,
-                clip,
-                visible_start,
-                visible_end,
-                self.waveform_grid(track, viewport, scale_factor),
-                waveform_ink,
+                AudioClipBodySpec {
+                    clip,
+                    visible: visible_start..visible_end,
+                    grid: self.waveform_grid(track, viewport, scale_factor),
+                    ink: waveform_ink,
+                },
             )));
         }
         // Held/acknowledged fade editing paints after every clip body. Keep the
@@ -626,8 +661,14 @@ impl EditorView {
             .child(header)
             .when(!narrow && !active_trim_preview && looping, |content| {
                 content.child(
-                    loop_handles::audio_markers(clip, &state.project, visible_start, visible_end)
-                        .opacity(detail_opacity),
+                    loop_handles::audio_markers(
+                        clip,
+                        &state.project,
+                        visible_start,
+                        visible_end,
+                        active_theme,
+                    )
+                    .opacity(detail_opacity),
                 )
             })
             .id(("clip", clip_id.value()))

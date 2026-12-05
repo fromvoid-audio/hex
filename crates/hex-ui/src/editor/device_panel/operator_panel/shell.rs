@@ -8,22 +8,23 @@ pub(super) fn performance_column(
     identity: DeviceControlIdentity,
     parameters: &[NativeDeviceParameterView],
 ) -> Stateful<Div> {
-    let mut column = hex_widgets::device_rail(crate::editor::device_panel::device_layout_style())
-        .id(ElementId::Name(
-            format!("operator-performance-column-{}", device.value()).into(),
-        ))
-        .debug_selector(move || format!("operator-performance-column-{}", device.value()))
-        .w(px(
-            crate::device_composition::VECTOR_PERFORMANCE_COLUMN_WIDTH,
-        ))
-        .flex_shrink_0()
-        .h_full()
-        .flex()
-        .flex_col()
-        .items_center()
-        .justify_between()
-        .py(px(4.0))
-        .pl(px(2.0));
+    let mut column =
+        hex_widgets::device_rail(crate::editor::device_panel::device_layout_style(&*cx))
+            .id(ElementId::Name(
+                format!("operator-performance-column-{}", device.value()).into(),
+            ))
+            .debug_selector(move || format!("operator-performance-column-{}", device.value()))
+            .w(px(
+                crate::device_composition::VECTOR_PERFORMANCE_COLUMN_WIDTH,
+            ))
+            .flex_shrink_0()
+            .h_full()
+            .flex()
+            .flex_col()
+            .items_center()
+            .justify_between()
+            .py(px(4.0))
+            .pl(px(2.0));
     let binding = OperatorBinding {
         device,
         identity,
@@ -63,6 +64,7 @@ pub(super) fn operator_row(
     operator: usize,
     armed_fm_source: Option<usize>,
 ) -> Stateful<Div> {
+    let active_theme = theme::ActiveTheme::get(cx);
     let base = operator as u32 * 3 + 1;
     let device_state = view
         .state
@@ -98,7 +100,7 @@ pub(super) fn operator_row(
         let mod_depth =
             hex_devices::device_previews::native_operator_mod_depth_from_turns(existing_turns);
         let accent = theme::oscillator_identity_color(src)
-            .unwrap_or_else(|| theme::color(theme::PaletteRole::Primary));
+            .unwrap_or_else(|| theme::color_in(active_theme, theme::PaletteRole::Primary));
         let owner = context::Owner::capture(view, device);
         let target_selector = format!("operator-fm-target-{}-{src}-{operator}", device.value());
         let depth_selector = format!("operator-fm-depth-{}-{src}-{operator}", device.value());
@@ -149,9 +151,12 @@ pub(super) fn operator_row(
                 cx.notify();
             }))
             .children(mapped.then(|| {
-                hex_widgets::device_depth_tag(theme::color(theme::PaletteRole::Background), accent)
-                    .debug_selector(move || depth_selector.clone())
-                    .child(theme::text(format!("{:+.0}%", mod_depth * 100.0)))
+                hex_widgets::device_depth_tag(
+                    theme::color_in(active_theme, theme::PaletteRole::Background),
+                    accent,
+                )
+                .debug_selector(move || depth_selector.clone())
+                .child(theme::text(format!("{:+.0}%", mod_depth * 100.0)))
             }));
         Some(overlay)
     });
@@ -186,7 +191,7 @@ pub(super) fn operator_row(
     let owner = context::Owner::capture(view, device);
     let background_focus = section_focus.clone();
     let mut row = hex_widgets::device_grouped_row(
-        crate::editor::device_panel::device_layout_style(),
+        crate::editor::device_panel::device_layout_style(active_theme),
         focused,
     )
     .on_children_prepainted(context::section_listener(
@@ -244,7 +249,10 @@ pub(super) fn operator_row(
         .path("icons/device/keyboard.svg")
         .w(px(10.0))
         .h(px(8.0))
-        .text_color(rgb(theme::color(theme::PaletteRole::Muted)))
+        .text_color(rgb(theme::color_in(
+            active_theme,
+            theme::PaletteRole::Muted,
+        )))
         .debug_selector(move || format!("operator-keytrack-icon-{}-{operator}", device.value()));
     let fm_handle = operator_fm_handle(view, cx, device, operator, fm_summary, armed_fm_source);
     row = row
@@ -292,12 +300,13 @@ fn operator_fm_handle(
     fm_summary: Option<hex_devices::device_previews::OperatorFmSummary>,
     armed_fm_source: Option<usize>,
 ) -> Stateful<Div> {
+    let active_theme = theme::ActiveTheme::get(cx);
     let owner = context::Owner::capture(view, device);
     let armed = armed_fm_source == Some(operator);
     let role = fm_summary.map_or("out", |summary| summary.row_role_label(operator));
     let accent = theme::oscillator_identity_color(operator)
-        .unwrap_or_else(|| theme::color(theme::PaletteRole::Primary));
-    let style = crate::editor::device_panel::device_layout_style();
+        .unwrap_or_else(|| theme::color_in(active_theme, theme::PaletteRole::Primary));
+    let style = crate::editor::device_panel::device_layout_style(active_theme);
     let selector = format!("operator-fm-handle-{}-{operator}", device.value());
     let role_selector = format!("operator-fm-role-{}-{operator}-{role}", device.value());
     let armed_selector = format!("operator-fm-armed-{}-{operator}", device.value());
@@ -359,7 +368,7 @@ fn operator_power(
     let focus = navigation_focus(view, cx, device, NavigationTarget::Oscillator(operator));
     hex_widgets::device_badge(
         theme::text(""),
-        theme::device_identity_style(operator, enabled, false),
+        theme::device_identity_style(&*cx, operator, enabled, false),
     )
     .id(ElementId::Name(
         format!("operator-select-{}-{operator}", device.value()).into(),

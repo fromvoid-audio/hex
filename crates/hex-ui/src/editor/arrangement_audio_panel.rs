@@ -80,10 +80,19 @@ pub(super) fn view(
     let display_gain = view.waveform_clip_gain(clip).unwrap_or(clip.gain());
     let identity = state.project.track(track)?.color();
     let active = view.displayed_clip_active(clip_id, clip.active());
-    let waveform_ink =
-        theme::clip_waveform_ink(identity, theme::ClipWaveformBackground::Source, active);
-    let event_ink =
-        theme::clip_waveform_ink(identity, theme::ClipWaveformBackground::Events, active);
+    let active_theme = theme::ActiveTheme::get(cx);
+    let waveform_ink = theme::clip_waveform_ink(
+        active_theme,
+        identity,
+        theme::ClipWaveformBackground::Source,
+        active,
+    );
+    let event_ink = theme::clip_waveform_ink(
+        active_theme,
+        identity,
+        theme::ClipWaveformBackground::Events,
+        active,
+    );
     let retained_source_count = clip
         .audio_edit()
         .and_then(|edit| edit.domain.events.as_ref())
@@ -123,9 +132,15 @@ pub(super) fn view(
         .w_full()
         .flex_shrink_0()
         .flex()
-        .bg(rgb(theme::color(theme::PaletteRole::Surface)))
+        .bg(rgb(theme::color_in(
+            active_theme,
+            theme::PaletteRole::Surface,
+        )))
         .border_t_1()
-        .border_color(rgb(theme::color(theme::PaletteRole::Border)))
+        .border_color(rgb(theme::color_in(
+            active_theme,
+            theme::PaletteRole::Border,
+        )))
         .debug_selector(|| "arrangement-audio-clip-view".into());
 
     let mut header = div()
@@ -136,14 +151,17 @@ pub(super) fn view(
         .px(px(6.0))
         .py(px(3.0))
         .border_b_1()
-        .border_color(rgb(theme::color(theme::PaletteRole::Border)))
+        .border_color(rgb(theme::color_in(
+            active_theme,
+            theme::PaletteRole::Border,
+        )))
         .child(
             div()
                 .h(px(15.0))
                 .flex_shrink_0()
                 .truncate()
                 .text_xs()
-                .text_color(rgb(theme::color(theme::PaletteRole::Text)))
+                .text_color(rgb(theme::color_in(active_theme, theme::PaletteRole::Text)))
                 .child(theme::text(title)),
         );
     let mut header_toggles = div()
@@ -185,7 +203,10 @@ pub(super) fn view(
                 .gap(px(6.0))
                 .pt(px(3.0))
                 .border_t_1()
-                .border_color(rgb(theme::color(theme::PaletteRole::Border)))
+                .border_color(rgb(theme::color_in(
+                    active_theme,
+                    theme::PaletteRole::Border,
+                )))
                 .flex_shrink_0()
                 .children([pitch, gain.flex_1().min_w_0()]),
         );
@@ -201,7 +222,10 @@ pub(super) fn view(
                 section
                     .pt(px(3.0))
                     .border_t_1()
-                    .border_color(rgb(theme::color(theme::PaletteRole::Border)))
+                    .border_color(rgb(theme::color_in(
+                        active_theme,
+                        theme::PaletteRole::Border,
+                    )))
             });
     for (field, label) in [
         (Field::Position, "pos"),
@@ -225,7 +249,10 @@ pub(super) fn view(
             div()
                 .pt(px(5.0))
                 .border_t_1()
-                .border_color(rgb(theme::color(theme::PaletteRole::Border)))
+                .border_color(rgb(theme::color_in(
+                    active_theme,
+                    theme::PaletteRole::Border,
+                )))
                 .flex_shrink_0()
                 .child(super::musical_audio_controls::view(
                     view,
@@ -244,8 +271,14 @@ pub(super) fn view(
         .flex_col()
         .h_full()
         .border_r_1()
-        .border_color(rgb(theme::color(theme::PaletteRole::Border)))
-        .bg(rgb(theme::color(theme::PaletteRole::Raised)))
+        .border_color(rgb(theme::color_in(
+            active_theme,
+            theme::PaletteRole::Border,
+        )))
+        .bg(rgb(theme::color_in(
+            active_theme,
+            theme::PaletteRole::Raised,
+        )))
         .debug_selector(|| "arrangement-audio-controls".into())
         .child(header)
         .child(body);

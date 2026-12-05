@@ -1400,17 +1400,12 @@ fn section_lower_body_paints_all_tracks_without_section_edit_even_when_focused(
 fn section_has_opaque_chamfered_fill_and_compact_header_across_palettes_and_layouts(
     cx: &mut TestAppContext,
 ) {
-    struct RestoreTheme(hex_preferences::ThemePreferences);
-    impl Drop for RestoreTheme {
-        fn drop(&mut self) {
-            theme::apply_preferences(self.0);
-        }
-    }
-    let _restore = RestoreTheme(theme::preferences());
     let (handle, editor, _) = fixture(cx);
     let mut visual = VisualTestContext::from_window(handle, cx);
     visual.run_until_parked();
-    let before = editor.read_with(cx, |view, _| view.state.as_ref().unwrap().project.clone());
+    let before = editor.read_with(&visual, |view, _| {
+        view.state.as_ref().unwrap().project.clone()
+    });
     for (width, palette) in [
         (880.0, hex_preferences::ThemePreferences::default()),
         (
@@ -1423,8 +1418,8 @@ fn section_has_opaque_chamfered_fill_and_compact_header_across_palettes_and_layo
             },
         ),
     ] {
-        theme::apply_preferences(palette);
-        editor.update(cx, |view, cx| {
+        visual.update(|_, cx| theme::apply_preferences_in(cx, palette));
+        editor.update(&mut visual, |view, cx| {
             view.viewport = Some(Viewport {
                 start: 24_000,
                 length: 240_000,
@@ -1445,7 +1440,7 @@ fn section_has_opaque_chamfered_fill_and_compact_header_across_palettes_and_layo
             "header remains a fixed compact height"
         );
         assert!(header.right() <= body.right() + px(1.0));
-        let (fill, _, _) = theme::section_colors(ElementColor::Blue, false, false);
+        let (fill, _, _) = theme::section_colors(&visual, ElementColor::Blue, false, false);
         assert_eq!(
             painted_fill(&mut visual, 0),
             Some(rgb(fill).into()),
@@ -1479,7 +1474,7 @@ fn section_has_opaque_chamfered_fill_and_compact_header_across_palettes_and_layo
             visual.run_until_parked();
             assert_eq!(visual.rendered_cursor_style(), Some(cursor));
         }
-        editor.read_with(cx, |view, _| {
+        editor.read_with(&visual, |view, _| {
             assert_eq!(view.state.as_ref().unwrap().project, before)
         });
     }

@@ -645,7 +645,7 @@ fn pulsing_edit_cursor_and_locked_play_start_do_not_rerender_editor_view_or_pin_
             track: Some(tracks[0]),
             frame: 48_000,
             generation: view.project_generation,
-            pulse_color: crate::theme::color(crate::theme::PaletteRole::Text),
+            pulse_color: crate::theme::color_in(&*cx, crate::theme::PaletteRole::Text),
             pulse_started: pulse_start,
         });
         view.interaction.time_selection = Some(crate::editor::time_selection::TimeSelection {
@@ -658,7 +658,7 @@ fn pulsing_edit_cursor_and_locked_play_start_do_not_rerender_editor_view_or_pin_
             track: None,
             frame: 96_000,
             generation: view.project_generation,
-            pulse_color: crate::theme::locked_time_position_marker_color(0.0),
+            pulse_color: crate::theme::locked_time_position_marker_color(&*cx, 0.0),
             pulse_started: pulse_start,
         });
         cx.notify();
@@ -673,10 +673,14 @@ fn pulsing_edit_cursor_and_locked_play_start_do_not_rerender_editor_view_or_pin_
         visual.debug_bounds("locked-play-start-bottom").is_some(),
         "locked bottom marker must be painted in sibling overlay"
     );
-    let rest: gpui::Background =
-        gpui::rgb(crate::theme::locked_time_position_marker_color(0.0)).into();
-    let peak: gpui::Background =
-        gpui::rgb(crate::theme::locked_time_position_marker_color(1.0)).into();
+    let rest: gpui::Background = gpui::rgb(crate::theme::locked_time_position_marker_color(
+        &visual, 0.0,
+    ))
+    .into();
+    let peak: gpui::Background = gpui::rgb(crate::theme::locked_time_position_marker_color(
+        &visual, 1.0,
+    ))
+    .into();
     assert_eq!(
         visual.rendered_path_triangles("locked-play-start-top")[0].color,
         rest
@@ -705,7 +709,7 @@ fn pulsing_edit_cursor_and_locked_play_start_do_not_rerender_editor_view_or_pin_
     for step in 1_u64..=12 {
         let now = pulse_start + Duration::from_millis(step * 100);
         let root_changed = editor.update(&mut visual, |view, cx| {
-            let cursor_tick = view.tick_edit_cursor_detailed(now);
+            let cursor_tick = view.tick_edit_cursor_detailed(now, &*cx);
             assert!(
                 !cursor_tick.structural_changed,
                 "active cursor pulse must not report a structural change"

@@ -129,6 +129,7 @@ pub(super) fn render(
     device: DeviceId,
     canonical: Option<ParameterValue>,
 ) -> Stateful<Div> {
+    let active_theme = theme::ActiveTheme::get(cx);
     let owner = context::Owner::capture(view, device);
     let selected = canonical.and_then(|value| {
         match effective_parameter_value(
@@ -157,91 +158,95 @@ pub(super) fn render(
     let icon = match selected {
         Some(choice @ 1..=11) => icon
             .debug_selector(move || format!("operator-routing-current-{}-{choice}", device.value()))
-            .child(diagram(choice as usize - 1, false)),
+            .child(diagram(active_theme, choice as usize - 1, false)),
         _ => icon
             .debug_selector(move || format!("operator-routing-current-{}-custom", device.value()))
             .flex()
             .items_center()
             .justify_center()
             .text_size(px(8.0))
-            .text_color(rgb(theme::color(theme::PaletteRole::Muted)))
+            .text_color(rgb(theme::color_in(
+                active_theme,
+                theme::PaletteRole::Muted,
+            )))
             .child(theme::text("custom")),
     };
-    let mut root = hex_widgets::device_focus_target(super::super::device_layout_style())
-        .on_children_prepainted(blur_listener(cx, device, focus.clone()))
-        .id(ElementId::Name(
-            format!("operator-preview-{}-route-link", device.value()).into(),
-        ))
-        .debug_selector(move || format!("operator-preview-{}-route-link", device.value()))
-        .track_focus(&focus)
-        .key_context(if open.is_some() {
-            "hex_operator_routing hex_operator_routing_open"
-        } else {
-            "hex_operator_routing"
-        })
-        .w(px(40.0))
-        .h(px(36.0))
-        .relative()
-        .flex()
-        .items_center()
-        .cursor(gpui::CursorStyle::PointingHand)
-        .tooltip(|_, cx| {
-            cx.new(|_| crate::editor::transport::MiniTooltip {
-                kind: crate::tooltips::Kind::control("routing presets"),
-                description: theme::text(
-                    "routing presets · enter or space · alt-enter for global settings",
-                ),
+    let mut root =
+        hex_widgets::device_focus_target(super::super::device_layout_style(active_theme))
+            .on_children_prepainted(blur_listener(cx, device, focus.clone()))
+            .id(ElementId::Name(
+                format!("operator-preview-{}-route-link", device.value()).into(),
+            ))
+            .debug_selector(move || format!("operator-preview-{}-route-link", device.value()))
+            .track_focus(&focus)
+            .key_context(if open.is_some() {
+                "hex_operator_routing hex_operator_routing_open"
+            } else {
+                "hex_operator_routing"
             })
-            .into()
-        })
-        .child(icon)
-        .on_mouse_down(
-            gpui::MouseButton::Left,
-            cx.listener(move |view, _, window, cx| {
-                cx.stop_propagation();
-                if view
-                    .device_panel
-                    .operator_previews
-                    .get(&device)
-                    .is_some_and(|s| s.routing_popup.is_some())
-                {
+            .w(px(40.0))
+            .h(px(36.0))
+            .relative()
+            .flex()
+            .items_center()
+            .cursor(gpui::CursorStyle::PointingHand)
+            .tooltip(|_, cx| {
+                cx.new(|_| crate::editor::transport::MiniTooltip {
+                    kind: crate::tooltips::Kind::control("routing presets"),
+                    description: theme::text(
+                        "routing presets · enter or space · alt-enter for global settings",
+                    ),
+                })
+                .into()
+            })
+            .child(icon)
+            .on_mouse_down(
+                gpui::MouseButton::Left,
+                cx.listener(move |view, _, window, cx| {
+                    cx.stop_propagation();
+                    if view
+                        .device_panel
+                        .operator_previews
+                        .get(&device)
+                        .is_some_and(|s| s.routing_popup.is_some())
+                    {
+                        close(view, cx, device);
+                    } else {
+                        activate(view, window, cx, device, owner);
+                    }
+                }),
+            )
+            .on_mouse_down_out(cx.listener(move |view, _, _, cx| close(view, cx, device)))
+            .on_key_down(cx.listener(move |view, event: &gpui::KeyDownEvent, _, cx| {
+                if event.keystroke.key == "tab" {
                     close(view, cx, device);
-                } else {
-                    activate(view, window, cx, device, owner);
                 }
-            }),
-        )
-        .on_mouse_down_out(cx.listener(move |view, _, _, cx| close(view, cx, device)))
-        .on_key_down(cx.listener(move |view, event: &gpui::KeyDownEvent, _, cx| {
-            if event.keystroke.key == "tab" {
+            }))
+            .on_action(cx.trace(move |view, _: &ActivateRouting, window, cx| {
+                activate(view, window, cx, device, owner);
+                cx.stop_propagation();
+            }))
+            .on_action(cx.trace(move |view, _: &RoutingSettings, _, cx| {
                 close(view, cx, device);
-            }
-        }))
-        .on_action(cx.trace(move |view, _: &ActivateRouting, window, cx| {
-            activate(view, window, cx, device, owner);
-            cx.stop_propagation();
-        }))
-        .on_action(cx.trace(move |view, _: &RoutingSettings, _, cx| {
-            close(view, cx, device);
-            if let Some(owner) = owner {
-                context::select_routing(view, cx, owner);
-            }
-            cx.stop_propagation();
-        }))
-        .on_action(cx.trace(move |view, _: &CloseRouting, _, cx| {
-            close(view, cx, device);
-            cx.stop_propagation();
-        }))
-        .on_action(cx.trace(move |view, _: &NextRouting, _, cx| {
-            step(view, cx, device, true);
-            cx.stop_propagation();
-        }))
-        .on_action(cx.trace(move |view, _: &PreviousRouting, _, cx| {
-            step(view, cx, device, false);
-            cx.stop_propagation();
-        }));
+                if let Some(owner) = owner {
+                    context::select_routing(view, cx, owner);
+                }
+                cx.stop_propagation();
+            }))
+            .on_action(cx.trace(move |view, _: &CloseRouting, _, cx| {
+                close(view, cx, device);
+                cx.stop_propagation();
+            }))
+            .on_action(cx.trace(move |view, _: &NextRouting, _, cx| {
+                step(view, cx, device, true);
+                cx.stop_propagation();
+            }))
+            .on_action(cx.trace(move |view, _: &PreviousRouting, _, cx| {
+                step(view, cx, device, false);
+                cx.stop_propagation();
+            }));
     if let Some(highlighted) = open {
-        let style = super::super::control_style();
+        let style = super::super::control_style(active_theme);
         let mut popup = div()
             .id(ElementId::Name(
                 format!("operator-routing-popup-{}", device.value()).into(),
@@ -263,7 +268,7 @@ pub(super) fn render(
                 let active = selected == Some(index as u32 + 1);
                 let field = hex_widgets::device_segment(
                     theme::text(""),
-                    theme::device_segment_style(active),
+                    theme::device_segment_style(active_theme, active),
                 )
                 .id(ElementId::Name(
                     format!("operator-routing-option-{}-{index}", device.value()).into(),
@@ -282,7 +287,7 @@ pub(super) fn render(
                     style.border
                 }))
                 .cursor(gpui::CursorStyle::PointingHand)
-                .child(diagram(index, active))
+                .child(diagram(active_theme, index, active))
                 .tooltip(move |_, cx| {
                     cx.new(|_| crate::editor::transport::MiniTooltip {
                         kind: crate::tooltips::Kind::Identification,

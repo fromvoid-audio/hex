@@ -278,7 +278,7 @@ pub(super) fn rail(view: &mut EditorView, cx: &Context<EditorView>) -> Div {
     // could change its scroll extent, padding, order or drop geometry.
     // The shared track/Return/Main rail is recessed behind neutral device panels.
     let rail = div()
-        .bg(rgb(theme::color(theme::PaletteRole::Border)))
+        .bg(rgb(theme::color_in(cx, theme::PaletteRole::Border)))
         .on_children_prepainted(move |_, _, cx| {
             let measured = f32::from(scroll.bounds().size.width);
             let resized =

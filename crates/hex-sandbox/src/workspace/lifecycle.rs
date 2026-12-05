@@ -3,12 +3,17 @@ use super::*;
 
 impl Workspace {
     #[cfg(all(test, feature = "ui-test-support"))]
-    pub fn prepare(kind: Kind) -> Result<Prepared, String> {
-        Self::prepare_scoped(kind, "")
+    pub fn prepare(kind: Kind, active_theme: impl theme::ThemeSource) -> Result<Prepared, String> {
+        Self::prepare_scoped(kind, "", active_theme)
     }
-    pub fn prepare_scoped(kind: Kind, prefix: &str) -> Result<Prepared, String> {
+    pub fn prepare_scoped(
+        kind: Kind,
+        prefix: &str,
+        active_theme: impl theme::ThemeSource,
+    ) -> Result<Prepared, String> {
+        let active_theme = active_theme.active_theme();
         let id = |name: &str| format!("{prefix}{name}");
-        let style = theme::control_style();
+        let style = theme::control_style(active_theme);
         let calibrated_meter = matches!(kind, Kind::MeterIndicator(_));
         let spec = if calibrated_meter {
             NumericSpec::new(-60.0, 6.0, -24.0, NumericScale::Linear, 1, Some("dbfs"))
@@ -64,7 +69,7 @@ impl Workspace {
                 id: id("workspace-text").into(),
                 kind: text_kind,
                 style,
-                action_style: theme::action_style(),
+                action_style: theme::action_style(active_theme),
                 font_family: theme::FONT_FAMILY.into(),
                 placeholder: theme::text("type a local query"),
                 clear_name: theme::text("clear local query"),
@@ -152,9 +157,10 @@ impl Workspace {
         cx.notify();
     }
     pub fn restyle(&mut self, cx: &mut Context<Self>) -> Result<(), String> {
-        let style = theme::control_style();
+        let active_theme = theme::ActiveTheme::get(cx);
+        let style = theme::control_style(active_theme);
         self.text.update(cx, |t, cx| {
-            t.set_external_style(style, theme::action_style(), cx)
+            t.set_external_style(style, theme::action_style(active_theme), cx)
         })?;
         self.selector
             .update(cx, |s, cx| s.set_external_style(style, cx))?;

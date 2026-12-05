@@ -183,6 +183,7 @@ pub(in crate::editor) fn bottom_bar(
     let entity = cx.entity();
     let scroll = view.device_panel.navigation.scroll.clone();
     let selected = view.device_panel.selected_device;
+    let active_theme = theme::ActiveTheme::get(cx);
     let overview = div()
         .id("device-chain-overview")
         .debug_selector(|| "device-chain-overview".into())
@@ -190,7 +191,10 @@ pub(in crate::editor) fn bottom_bar(
         .min_w(px(24.0))
         .h(px(16.0))
         .relative()
-        .bg(rgb(theme::color(theme::PaletteRole::Background)))
+        .bg(rgb(theme::color_in(
+            active_theme,
+            theme::PaletteRole::Background,
+        )))
         .cursor(gpui::CursorStyle::PointingHand)
         .tooltip(|_, cx| {
             cx.new(|_| super::super::transport::MiniTooltip {
@@ -225,11 +229,14 @@ pub(in crate::editor) fn bottom_bar(
                         let miniature_width = (card_width / total * width - 1.0)
                             .max(1.0)
                             .min((width - left).max(0.0));
-                        let color = rgb(theme::color(if selected == Some(*id) {
-                            theme::PaletteRole::Primary
-                        } else {
-                            theme::PaletteRole::Raised
-                        }));
+                        let color = rgb(theme::color_in(
+                            active_theme,
+                            if selected == Some(*id) {
+                                theme::PaletteRole::Primary
+                            } else {
+                                theme::PaletteRole::Raised
+                            },
+                        ));
                         window.paint_quad(fill(
                             Bounds::new(
                                 point(bounds.origin.x + px(left), bounds.origin.y + px(2.0)),
@@ -242,7 +249,7 @@ pub(in crate::editor) fn bottom_bar(
                                 point(bounds.origin.x + px(left), bounds.origin.y + px(2.0)),
                                 size(px(miniature_width), px(3.0)),
                             ),
-                            rgb(theme::color(theme::PaletteRole::Muted)),
+                            rgb(theme::color_in(active_theme, theme::PaletteRole::Muted)),
                         ));
                         x += card_width + DEVICE_CHAIN_PADDING;
                     }
@@ -260,7 +267,7 @@ pub(in crate::editor) fn bottom_bar(
                                     point(bounds.origin.x + px(x), bounds.origin.y + px(y)),
                                     size(px(w), px(h)),
                                 ),
-                                rgb(theme::color(theme::PaletteRole::Text)),
+                                rgb(theme::color_in(active_theme, theme::PaletteRole::Text)),
                             ));
                         }
                     }

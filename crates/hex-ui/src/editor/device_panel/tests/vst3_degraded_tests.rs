@@ -107,6 +107,7 @@ fn only_the_current_documents_degraded_vst3_devices_show_the_marker(cx: &mut Tes
     });
     assert!(trace(&mut visual).contains("vst3_panel=pending vst3_wait=AppliedGraphMissing"));
     let button = selector("editor", healthy);
+    let active_theme = visual.update(|_, app| theme::ActiveTheme::get(app));
     let button_color = |open| {
         let role = if open {
             theme::DeviceActionRole::Enabled
@@ -114,7 +115,7 @@ fn only_the_current_documents_degraded_vst3_devices_show_the_marker(cx: &mut Tes
             theme::DeviceActionRole::Normal
         };
         gpui::Background::from(gpui::rgb(
-            theme::device_header_action_style(false, role).background,
+            theme::device_header_action_style(active_theme, false, role).background,
         ))
     };
     assert_eq!(

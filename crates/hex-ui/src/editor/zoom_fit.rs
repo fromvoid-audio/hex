@@ -435,6 +435,7 @@ impl EditorView {
         let generation = self.project_generation;
         let clip = self.detail_clip_id();
         super::waveform::button(
+            &*cx,
             if back { "↶" } else { "⤢" },
             if back {
                 "zoom back · z"

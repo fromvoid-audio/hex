@@ -35,6 +35,7 @@ impl Fixture {
         if entry.composition == CompositionKind::Eq {
             return eq::fixture(cx);
         }
+        let active_theme = theme::ActiveTheme::get(cx);
         let (numbers, toggles, selectors) = entry.counts();
         let generic = entry.composition == CompositionKind::GenericWrapped;
         let mut numeric = Vec::new();
@@ -118,7 +119,7 @@ impl Fixture {
                 appearance,
                 spec,
                 value,
-                theme::device_style(role),
+                theme::device_style(active_theme, role),
             )
             .map_err(|error| error.to_string())?;
             let entity = cx.new(|cx| {
@@ -139,7 +140,7 @@ impl Fixture {
                 format!("fixture-{}-toggle-{index}", entry.key),
                 theme::text("on"),
                 true,
-                theme::device_style(theme::DeviceStyleRole::Control),
+                theme::device_style(active_theme, theme::DeviceStyleRole::Control),
             )
             .map_err(str::to_owned)?
             .with_appearance(if generic {
@@ -167,7 +168,7 @@ impl Fixture {
                             .map(|index| theme::text(format!("extra choice {index}"))),
                     ),
                 0,
-                theme::device_style(theme::DeviceStyleRole::Control),
+                theme::device_style(active_theme, theme::DeviceStyleRole::Control),
             )
             .map_err(str::to_owned)?
             .with_appearance(if generic {
@@ -185,7 +186,7 @@ impl Fixture {
             ResponseGraph::new(
                 cx,
                 format!("fixture-{}-graph", entry.key),
-                theme::device_style(theme::DeviceStyleRole::Display),
+                theme::device_style(active_theme, theme::DeviceStyleRole::Display),
             )
         });
         Ok(Self {
@@ -201,18 +202,22 @@ impl Fixture {
     }
 
     pub(in crate::gallery) fn sync(&self, disabled: bool, cx: &mut Context<Gallery>) {
+        let active_theme = theme::ActiveTheme::get(cx);
         let is_eq = self.key == EQ_KEY;
         let has_node = !is_eq || eq::has_selected(self);
         for (index, number) in self.numbers.iter().enumerate() {
             number.entity.update(cx, |control, cx| {
-                let _ = control.set_external_style(theme::device_style(number.role), cx);
+                let _ =
+                    control.set_external_style(theme::device_style(active_theme, number.role), cx);
                 control.set_enabled(!disabled && (has_node || index == 0), cx);
             });
         }
         for (index, entity) in self.toggles.iter().enumerate() {
             entity.update(cx, |control, cx| {
-                let _ = control
-                    .set_external_style(theme::device_style(theme::DeviceStyleRole::Control), cx);
+                let _ = control.set_external_style(
+                    theme::device_style(active_theme, theme::DeviceStyleRole::Control),
+                    cx,
+                );
                 control.set_enabled(
                     !disabled
                         && (has_node || index != 0)
@@ -223,8 +228,10 @@ impl Fixture {
         }
         for (index, entity) in self.selectors.iter().enumerate() {
             entity.update(cx, |control, cx| {
-                let _ = control
-                    .set_external_style(theme::device_style(theme::DeviceStyleRole::Control), cx);
+                let _ = control.set_external_style(
+                    theme::device_style(active_theme, theme::DeviceStyleRole::Control),
+                    cx,
+                );
                 control.set_enabled(!disabled && (has_node || index == 0), cx);
             });
         }
@@ -254,7 +261,7 @@ impl Fixture {
                     analyzer_peak: None,
                     nodes: Vec::new(),
                 },
-                theme::device_style(theme::DeviceStyleRole::Display),
+                theme::device_style(active_theme, theme::DeviceStyleRole::Display),
                 cx,
             );
         });

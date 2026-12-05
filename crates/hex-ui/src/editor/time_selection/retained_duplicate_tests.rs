@@ -12,8 +12,8 @@ fn pump(editor: &Entity<EditorView>, visual: &mut VisualTestContext) {
     let until = crate::test_wait::hang_deadline();
     loop {
         let done = editor.update(&mut *visual, |view, cx| {
-            let changed =
-                view.tick(cx) | view.tick_edit_cursor(Instant::now() + Duration::from_millis(16));
+            let changed = view.tick(cx)
+                | view.tick_edit_cursor(Instant::now() + Duration::from_millis(16), &*cx);
             if changed {
                 cx.notify();
             }
@@ -29,7 +29,7 @@ fn pump(editor: &Entity<EditorView>, visual: &mut VisualTestContext) {
     for _ in 0..8 {
         editor.update(&mut *visual, |view, cx| {
             let _ = view.tick(cx);
-            let _ = view.tick_edit_cursor(Instant::now() + Duration::from_millis(16));
+            let _ = view.tick_edit_cursor(Instant::now() + Duration::from_millis(16), &*cx);
             cx.notify();
         });
         visual.run_until_parked();

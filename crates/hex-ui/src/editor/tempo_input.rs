@@ -102,7 +102,7 @@ impl EditorView {
                     NumericControlKind::HorizontalSlider,
                     spec,
                     value,
-                    theme::control_style(),
+                    theme::control_style(&*cx),
                 )
             });
             let Ok(config) = config else { return div() };

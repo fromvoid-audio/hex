@@ -2462,7 +2462,7 @@ fn clicking_a_device_meter_clears_its_held_overload_line(cx: &mut TestAppContext
         Box::leak(format!("device-{}-output-meter", device.value()).into_boxed_str());
     let left_peak = Box::leak(format!("{meter_selector}-left-peak").into_boxed_str());
     let right_peak = Box::leak(format!("{meter_selector}-right-peak").into_boxed_str());
-    let clipping = Some(gpui::rgb(crate::theme::meter_colors().clipping).into());
+    let clipping = Some(gpui::rgb(crate::theme::meter_colors(&visual).clipping).into());
 
     meter.observe_output(&[[1.5, 0.5]]);
     repaint(&mut visual);

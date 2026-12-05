@@ -287,52 +287,86 @@ impl EditorView {
     }
 }
 
-pub(super) fn render_arrangement(track: TrackId, reading: MeterReading, row_height: f32) -> Div {
-    render_arrangement_bars(track, reading, row_height).mt(px(2.0))
+pub(super) fn render_arrangement(
+    theme: impl theme::ThemeSource,
+    track: TrackId,
+    reading: MeterReading,
+    row_height: f32,
+) -> Div {
+    render_arrangement_bars(theme, track, reading, row_height).mt(px(2.0))
 }
 
 pub(super) fn render_arrangement_bars(
+    theme: impl theme::ThemeSource,
     track: TrackId,
     reading: MeterReading,
     row_height: f32,
 ) -> Div {
     render_meter(
+        theme,
         format!("track-output-meter-{}", track.value()),
         reading,
         row_height - 6.0,
     )
 }
 
-pub(super) fn render_console(track: TrackId, reading: MeterReading, height: f32) -> Div {
+pub(super) fn render_console(
+    theme: impl theme::ThemeSource,
+    track: TrackId,
+    reading: MeterReading,
+    height: f32,
+) -> Div {
     render_meter(
+        theme,
         format!("track-output-meter-{}", track.value()),
         reading,
         height.max(10.0),
     )
 }
 
-pub(super) fn render_console_return(id: ReturnId, reading: MeterReading, height: f32) -> Div {
+pub(super) fn render_console_return(
+    theme: impl theme::ThemeSource,
+    id: ReturnId,
+    reading: MeterReading,
+    height: f32,
+) -> Div {
     render_meter(
+        theme,
         format!("return-output-meter-{}", id.value()),
         reading,
         height.max(10.0),
     )
 }
 
-pub(super) fn render_console_main(reading: MeterReading, height: f32) -> Div {
-    render_meter("main-output-meter".into(), reading, height.max(10.0))
+pub(super) fn render_console_main(
+    theme: impl theme::ThemeSource,
+    reading: MeterReading,
+    height: f32,
+) -> Div {
+    render_meter(theme, "main-output-meter".into(), reading, height.max(10.0))
 }
 
-pub(super) fn render_return(id: ReturnId, reading: MeterReading, height: f32) -> Div {
+pub(super) fn render_return(
+    theme: impl theme::ThemeSource,
+    id: ReturnId,
+    reading: MeterReading,
+    height: f32,
+) -> Div {
     render_meter(
+        theme,
         format!("return-output-meter-{}", id.value()),
         reading,
         compact_meter_height(height),
     )
 }
 
-pub(super) fn render_main(reading: MeterReading, height: f32) -> Div {
+pub(super) fn render_main(
+    theme: impl theme::ThemeSource,
+    reading: MeterReading,
+    height: f32,
+) -> Div {
     render_meter(
+        theme,
         "main-output-meter".into(),
         reading,
         (height - 6.0).max(10.0),
@@ -343,9 +377,15 @@ fn compact_meter_height(height: f32) -> f32 {
     (height - 8.0).clamp(10.0, 42.0)
 }
 
-fn render_meter(id: String, reading: MeterReading, height: f32) -> Div {
-    let style = theme::track_meter_style();
-    let colors = theme::meter_colors();
+fn render_meter(
+    theme: impl theme::ThemeSource,
+    id: String,
+    reading: MeterReading,
+    height: f32,
+) -> Div {
+    let theme = theme.active_theme();
+    let style = theme::track_meter_style(theme);
+    let colors = theme::meter_colors(theme);
     let peaks = reading.level;
     let description = format!(
         "output peak l {} · r {} · scale −70 to +6 dbfs · marks at 0 and +3 dbfs",
@@ -440,8 +480,9 @@ mod tests {
             height: f32,
         }
         impl Render for Fixture {
-            fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
                 div().size_full().child(render_meter(
+                    &*cx,
                     "scale-probe".into(),
                     MeterReading::from_peaks(self.peak),
                     compact_meter_height(self.height),

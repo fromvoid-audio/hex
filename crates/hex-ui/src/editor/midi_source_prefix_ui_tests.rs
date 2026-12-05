@@ -8,8 +8,16 @@ fn grid_lines(visual: &mut gpui::VisualTestContext) -> Vec<(i32, usize)> {
     let roll = visual.debug_bounds("midi-note-roll").unwrap();
     let scale = gpui::ScaledPixels::from(visual.update(|window, _| window.scale_factor()));
     let colors: [gpui::Background; 2] = [
-        gpui::rgb(crate::theme::color(crate::theme::PaletteRole::Grid)).into(),
-        gpui::rgb(crate::theme::color(crate::theme::PaletteRole::Border)).into(),
+        gpui::rgb(crate::theme::color_in(
+            &*visual,
+            crate::theme::PaletteRole::Grid,
+        ))
+        .into(),
+        gpui::rgb(crate::theme::color_in(
+            &*visual,
+            crate::theme::PaletteRole::Border,
+        ))
+        .into(),
     ];
     let mut lines = visual
         .rendered_filled_quads("midi-note-roll")

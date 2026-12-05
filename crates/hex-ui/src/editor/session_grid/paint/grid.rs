@@ -104,6 +104,7 @@ impl EditorView {
             stroke: 1.0 / window.scale_factor().max(1.0),
             return_width,
         };
+        let active_theme = theme::ActiveTheme::get(cx);
         let header = div()
             .relative()
             .w_full()
@@ -111,7 +112,10 @@ impl EditorView {
             .flex_shrink_0()
             .flex()
             .border_b_1()
-            .border_color(rgb(theme::color(theme::PaletteRole::Border)))
+            .border_color(rgb(theme::color_in(
+                active_theme,
+                theme::PaletteRole::Border,
+            )))
             .children(
                 page.displayed_columns()
                     .enumerate()
@@ -130,11 +134,15 @@ impl EditorView {
                             }
                             Err(TrackProposal::AudioImport(row)) => {
                                 return self
-                                    .import_header(row, TRACK_COLUMN_WIDTH)
+                                    .import_header(row, TRACK_COLUMN_WIDTH, active_theme)
                                     .id(("pending-import", row));
                             }
                             Err(TrackProposal::Empty(id)) => {
-                                return self.proposed_session_empty_track(id, TRACK_COLUMN_WIDTH);
+                                return self.proposed_session_empty_track(
+                                    active_theme,
+                                    id,
+                                    TRACK_COLUMN_WIDTH,
+                                );
                             }
                         };
                         let track_id = track.id();
@@ -161,7 +169,7 @@ impl EditorView {
                                             ancestor.value()
                                         )
                                     })
-                                    .bg(rgb(theme::element_colors(color).accent))
+                                    .bg(rgb(theme::element_colors(active_theme, color).accent))
                             })
                             .collect::<Vec<_>>();
                         let header_focus = self.track_header_focus(track_id, cx);
@@ -205,7 +213,10 @@ impl EditorView {
                                     .absolute()
                                     .inset_0()
                                     .border_1()
-                                    .border_color(rgb(theme::color(theme::PaletteRole::Primary)))
+                                    .border_color(rgb(theme::color_in(
+                                        active_theme,
+                                        theme::PaletteRole::Primary,
+                                    )))
                                     .debug_selector(move || {
                                         format!("selected-console-track-{}", track_id.value())
                                     })
@@ -221,7 +232,9 @@ impl EditorView {
                                     .debug_selector(move || {
                                         format!("session-track-color-strip-{}", track_id.value())
                                     })
-                                    .bg(rgb(theme::element_colors(track.color()).accent)),
+                                    .bg(rgb(
+                                        theme::element_colors(active_theme, track.color()).accent
+                                    )),
                             )
                             .on_mouse_down(
                                 gpui::MouseButton::Right,
@@ -248,11 +261,19 @@ impl EditorView {
                             .flex()
                             .items_center()
                             .border_l_1()
-                            .border_color(rgb(theme::color(theme::PaletteRole::Border)))
-                            .bg(rgb(theme::element_colors(track.color()).accent))
+                            .border_color(rgb(theme::color_in(
+                                active_theme,
+                                theme::PaletteRole::Border,
+                            )))
+                            .bg(rgb(
+                                theme::element_colors(active_theme, track.color()).accent
+                            ))
                             .text_size(px(11.0))
                             .line_height(px(14.0))
-                            .text_color(rgb(theme::color(theme::PaletteRole::ClipText)))
+                            .text_color(rgb(theme::color_in(
+                                active_theme,
+                                theme::PaletteRole::ClipText,
+                            )))
                             .child(
                                 div()
                                     .min_w_0()
@@ -329,20 +350,23 @@ impl EditorView {
                                         hex_session::service::text::verbatim(track.name()),
                                     )))
                                     .children(self.track_performance_indicator(
+                                        active_theme,
                                         hex_engine::OutputCaptureId::Track(track_id),
                                     ))
                                     .children(self.track_latency_indicator(
+                                        active_theme,
                                         crate::editor::track_latency::Owner::Track(track_id),
                                     ))
                                     .children(self.track_tags_header(track, cx)),
                             )
                             .children(self.route_marker_for_track(
+                                active_theme,
                                 track.id().value(),
                                 route_snapshot,
                                 routes_ready,
                                 transport_playing,
                             ))
-                            .children([self.focal_header_slot_or_inline(track_id)]);
+                            .children([self.focal_header_slot_or_inline(track_id, active_theme)]);
                         let header = self.device_drop_header(track_id, header, cx);
                         header.child(self.console_column_edge(
                             Some(track_id),

@@ -110,6 +110,7 @@ impl EditorView {
             fields.push(Field::Hz(i));
             fields.push(Field::Cents(i));
         }
+        let active_theme = theme::ActiveTheme::get(cx);
         for field in fields {
             let Ok((spec, value, label)) = field.spec(value, self.settings.tuning.reach) else {
                 continue;
@@ -117,7 +118,7 @@ impl EditorView {
             if let Some(control) = self.settings.tuning.controls.get(&field) {
                 control.entity.update(cx, |input, cx| {
                     let _ = input.set_external_value(value, cx);
-                    let _ = input.set_external_style(theme::control_style(), cx);
+                    let _ = input.set_external_style(theme::control_style(active_theme), cx);
                 });
                 continue;
             }
@@ -127,7 +128,7 @@ impl EditorView {
                 NumericControlKind::HorizontalSlider,
                 spec,
                 value,
-                theme::control_style(),
+                theme::control_style(active_theme),
             );
             let Ok(config) = config else { continue };
             let appearance = if matches!(

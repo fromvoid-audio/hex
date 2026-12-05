@@ -330,7 +330,7 @@ pub(super) fn cursor_action(
     };
     hex_widgets::action(
         theme::text(if start { "[←" } else { "→]" }),
-        theme::action_style(),
+        theme::action_style(&*cx),
     )
     .id(selector)
     .debug_selector(move || selector.into())

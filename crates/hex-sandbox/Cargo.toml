@@ -6,7 +6,7 @@ rust-version.workspace = true
 publish.workspace = true
 
 [features]
-ui-test-support = ["gpui/test-support"]
+ui-test-support = ["gpui/test-support", "hex-ui-kit/ui-test-support"]
 
 [dependencies]
 gpui = { version = "=0.2.2", default-features = false, features = ["font-kit", "macos-blade", "windows-manifest"] }

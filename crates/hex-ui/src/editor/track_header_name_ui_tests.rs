@@ -27,8 +27,9 @@ fn blank(visual: &mut VisualTestContext, track: TrackId) -> gpui::Point<Pixels> 
     point(area.right() - px(6.), area.bottom() - px(4.))
 }
 fn assert_color(visual: &mut VisualTestContext, editor: &Entity<EditorView>, track: TrackId) {
-    let expected = editor.read_with(visual, |v, _| {
+    let expected = editor.read_with(visual, |v, cx| {
         let c = theme::element_colors(
+            cx,
             v.state
                 .as_ref()
                 .unwrap()
@@ -118,7 +119,7 @@ fn colored_name_column_fills_compact_and_expanded_headers(cx: &mut TestAppContex
                     theme::PaletteRole::Hover
                 ]
                 .iter()
-                .any(|role| header_fill == gpui::rgb(theme::color(*role)).into())
+                .any(|role| header_fill == gpui::rgb(theme::color_in(&visual, *role)).into())
             );
         }
     }

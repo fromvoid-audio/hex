@@ -32,7 +32,8 @@ fn assert_lines(
 ) {
     let bounds = visual.debug_bounds("midi-note-roll").unwrap();
     let scale = gpui::ScaledPixels::from(visual.update(|window, _| window.scale_factor()));
-    let color: gpui::Background = rgb(theme::color(theme::PaletteRole::Primary)).into();
+    let color: gpui::Background =
+        rgb(theme::color_in(&*visual, theme::PaletteRole::Primary)).into();
     let lines: Vec<_> = visual
         .rendered_filled_quads("midi-note-roll")
         .into_iter()

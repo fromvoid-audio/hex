@@ -253,8 +253,11 @@ fn creation_floors_onset_and_free_preview_commits_one_pixel_at_both_zooms(cx: &m
                 );
                 note
             });
-            let primary: gpui::Background =
-                gpui::rgb(crate::theme::color(crate::theme::PaletteRole::Primary)).into();
+            let primary: gpui::Background = gpui::rgb(crate::theme::color_in(
+                &visual,
+                crate::theme::PaletteRole::Primary,
+            ))
+            .into();
             assert!(
                 visual
                     .rendered_filled_quads("midi-note-roll")
@@ -433,7 +436,7 @@ fn idle_hover_selected_note_paint_are_distinct_on_completed_frames(cx: &mut Test
     visual.run_until_parked();
     let scale = gpui::ScaledPixels::from(visual.update(|window, _| window.scale_factor()));
     let count = |visual: &mut gpui::VisualTestContext, role, stroke: f32| {
-        let color = gpui::Hsla::from(gpui::rgb(crate::theme::color(role)));
+        let color = gpui::Hsla::from(gpui::rgb(crate::theme::color_in(&*visual, role)));
         visual
             .rendered_quad_borders_at(at)
             .iter()

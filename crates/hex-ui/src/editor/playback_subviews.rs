@@ -315,26 +315,41 @@ pub(super) struct PlaybackSubviews {
 
 impl PlaybackSubviews {
     pub(super) fn new(editor: WeakEntity<EditorView>, cx: &mut Context<EditorView>) -> Self {
+        let active_theme = theme::ActiveTheme::get(cx);
         let slots = Rc::new(RefCell::new(PlaybackOverlaySlots::default()));
         let use_sibling_overlay = Rc::new(Cell::new(false));
         let cache_editor_view = Rc::new(Cell::new(false));
-        let position_readout = cx
-            .new(|_| TransportReadoutView::new(Rc::clone(&slots), Rc::clone(&use_sibling_overlay)));
+        let position_readout = cx.new(|_| {
+            TransportReadoutView::new(
+                Rc::clone(&slots),
+                Rc::clone(&use_sibling_overlay),
+                active_theme,
+            )
+        });
         let cpu_meter = cx.new(|_| {
             CpuMeterView::new(
                 editor.clone(),
                 Rc::clone(&slots),
                 Rc::clone(&use_sibling_overlay),
+                active_theme,
             )
         });
-        let output_meter =
-            cx.new(|_| OutputMeterView::new(Rc::clone(&slots), Rc::clone(&use_sibling_overlay)));
-        let arrangement_edit_cursor = cx.new(|_| ArrangementEditCursorView::new(Rc::clone(&slots)));
-        let arrangement_playhead = cx.new(|_| ArrangementPlayheadView::new(Rc::clone(&slots)));
-        let piano_roll_playhead = cx.new(|_| PianoRollPlayheadView::new(Rc::clone(&slots)));
+        let output_meter = cx.new(|_| {
+            OutputMeterView::new(
+                Rc::clone(&slots),
+                Rc::clone(&use_sibling_overlay),
+                active_theme,
+            )
+        });
+        let arrangement_edit_cursor =
+            cx.new(|_| ArrangementEditCursorView::new(Rc::clone(&slots), active_theme));
+        let arrangement_playhead =
+            cx.new(|_| ArrangementPlayheadView::new(Rc::clone(&slots), active_theme));
+        let piano_roll_playhead =
+            cx.new(|_| PianoRollPlayheadView::new(Rc::clone(&slots), active_theme));
         let audio_detail_playhead = cx.new(|_| AudioDetailPlayheadView::new(Rc::clone(&slots)));
         let focal_headers = cx.new(|_| FocalHeadersView::new(Rc::clone(&slots)));
-        let live_meters = cx.new(|_| LiveMetersView::new(Rc::clone(&slots)));
+        let live_meters = cx.new(|_| LiveMetersView::new(Rc::clone(&slots), active_theme));
         let device_overlays_focus = cx.focus_handle();
         let device_overlays = cx.new(|_| {
             DeviceOverlaysView::new(editor, Rc::clone(&slots), device_overlays_focus.clone())

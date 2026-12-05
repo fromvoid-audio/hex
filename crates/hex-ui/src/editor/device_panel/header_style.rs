@@ -3,18 +3,22 @@ use super::source_summary;
 use crate::theme;
 use gpui::{Bounds, Div, Pixels, div, prelude::*, rgb};
 
-pub(super) fn title_label(title: String, warning: bool) -> Div {
-    let preferred = theme::color(if warning {
-        theme::PaletteRole::Primary
-    } else {
-        theme::PaletteRole::Muted
-    });
+pub(super) fn title_label(theme: impl theme::ThemeSource, title: String, warning: bool) -> Div {
+    let active_theme = theme.active_theme();
+    let preferred = theme::color_in(
+        active_theme,
+        if warning {
+            theme::PaletteRole::Primary
+        } else {
+            theme::PaletteRole::Muted
+        },
+    );
     div()
         .flex_1()
         .min_w_0()
         .truncate()
         .text_color(rgb(theme::readable_text(
-            theme::color(theme::PaletteRole::Surface),
+            theme::color_in(active_theme, theme::PaletteRole::Surface),
             preferred,
         )))
         .child(theme::text(title))
@@ -26,8 +30,12 @@ pub(super) fn retained_source_path_label(track: &hex_project::Track) -> Option<&
         .then_some("source path · printed audio bypasses")
 }
 
-pub(super) fn retained_source_path_badge(label: &'static str) -> Div {
-    let background = theme::color(theme::PaletteRole::Surface);
+pub(super) fn retained_source_path_badge(
+    theme: impl theme::ThemeSource,
+    label: &'static str,
+) -> Div {
+    let active_theme = theme.active_theme();
+    let background = theme::color_in(active_theme, theme::PaletteRole::Surface);
     div()
         .debug_selector(|| "retained-source-path".into())
         .flex_shrink()
@@ -35,7 +43,7 @@ pub(super) fn retained_source_path_badge(label: &'static str) -> Div {
         .truncate()
         .text_color(rgb(theme::readable_text(
             background,
-            theme::color(theme::PaletteRole::SecondaryText),
+            theme::color_in(active_theme, theme::PaletteRole::SecondaryText),
         )))
         .child(theme::text(label))
 }
@@ -67,13 +75,6 @@ mod tests {
     use super::*;
     use gpui::px;
     use hex_project::{Command, Created, Editor, Project};
-
-    struct RestoreTheme(hex_preferences::ThemePreferences);
-    impl Drop for RestoreTheme {
-        fn drop(&mut self) {
-            theme::apply_preferences(self.0);
-        }
-    }
 
     fn luminance(color: gpui::Rgba) -> f32 {
         let linear = |c: f32| {
@@ -133,7 +134,6 @@ mod tests {
 
     #[test]
     fn device_panel_title_render_style_meets_text_contrast_without_changing_palette() {
-        let _restore = RestoreTheme(theme::preferences());
         let colors = hex_preferences::ThemePreferences {
             background: hex_preferences::RgbColor::new(48, 48, 48),
             primary: hex_preferences::RgbColor::new(121, 121, 121),
@@ -144,12 +144,16 @@ mod tests {
             theme::colors_are_legible(colors),
             "valid existing palette policy"
         );
-        theme::apply_preferences(colors);
+        let active_theme = theme::ActiveTheme::from_preferences(colors);
         for warning in [false, true] {
             // Inspect the actual Div style supplied to both rendered owner headers.
-            let mut label = title_label("finish the active device value first".into(), warning);
+            let mut label = title_label(
+                active_theme,
+                "finish the active device value first".into(),
+                warning,
+            );
             let foreground = label.text_style().as_ref().unwrap().color.unwrap().to_rgb();
-            let background = rgb(theme::color(theme::PaletteRole::Surface));
+            let background = rgb(theme::color_in(active_theme, theme::PaletteRole::Surface));
             let first = luminance(foreground);
             let second = luminance(background);
             let contrast = (first.max(second) + 0.05) / (first.min(second) + 0.05);
@@ -157,7 +161,7 @@ mod tests {
                 contrast >= 4.5,
                 "warning={warning}, actual rendered title contrast={contrast}"
             );
-            assert_eq!(theme::preferences(), colors);
+            assert_eq!(theme::preferences_in(active_theme), colors);
         }
     }
 
@@ -189,9 +193,10 @@ mod tests {
         assert_eq!(label, "source path · printed audio bypasses");
         assert_eq!(retained.instrument().unwrap().id(), instrument);
         assert_eq!(retained.source_id(), source);
-        let mut badge = retained_source_path_badge(label);
+        let active_theme = theme::ActiveTheme::default();
+        let mut badge = retained_source_path_badge(active_theme, label);
         let foreground = badge.text_style().as_ref().unwrap().color.unwrap().to_rgb();
-        let background = rgb(theme::color(theme::PaletteRole::Surface));
+        let background = rgb(theme::color_in(active_theme, theme::PaletteRole::Surface));
         let first = luminance(foreground);
         let second = luminance(background);
         assert!((first.max(second) + 0.05) / (first.min(second) + 0.05) >= 4.5);

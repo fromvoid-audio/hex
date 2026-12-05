@@ -125,8 +125,11 @@ fn browser_divider_paint_padding_and_line_both_resize_with_thin_hover_and_drag(
 ) {
     let (handle, editor, _directory) = fixture(cx);
     let visual = &mut VisualTestContext::from_window(handle, cx);
-    let secondary: gpui::Background =
-        gpui::rgb(crate::theme::color(crate::theme::PaletteRole::Secondary)).into();
+    let secondary: gpui::Background = gpui::rgb(crate::theme::color_in(
+        &*visual,
+        crate::theme::PaletteRole::Secondary,
+    ))
+    .into();
     for open in [false, true] {
         if open {
             let toggle = visual.debug_bounds("browser-control-⋮").unwrap();

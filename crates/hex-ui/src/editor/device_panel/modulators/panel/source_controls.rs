@@ -59,7 +59,7 @@ impl PanelRowCtx<'_> {
         let generation = self.generation;
         let revision = self.revision;
         let id = self.device_id;
-        action(key, label).on_click(cx.listener(move |view, _, _, cx| {
+        action(&*cx, key, label).on_click(cx.listener(move |view, _, _, cx| {
             cx.stop_propagation();
             submit(view, generation, revision, id, edit);
             cx.notify();
@@ -75,7 +75,7 @@ impl PanelRowCtx<'_> {
         let mapping = self.selected == Some(source);
         let generation = self.generation;
         let id = self.device_id;
-        action(key, theme::text(if mapping { "done" } else { "map" })).on_click(cx.listener(
+        action(&*cx, key, theme::text(if mapping { "done" } else { "map" })).on_click(cx.listener(
             move |view, _, _, cx| {
                 cx.stop_propagation();
                 if view.project_generation != generation {
@@ -343,6 +343,7 @@ fn append_note_snapshots_controls(
     let mapping_active = view.device_panel.note_snapshot_mapping == Some((device_id, source_id));
     row = row.child(
         action(
+            &*cx,
             source_key("map-notes"),
             theme::text(if mapping_active {
                 "done mapping"

@@ -96,8 +96,11 @@ fn note_activation_and_copy_keep_inactive_source_notes(cx: &mut TestAppContext) 
     let scale = visual.update(|window, _| window.scale_factor());
     let x = f64::from(f32::from(center.x) * scale);
     let y = f64::from(f32::from(center.y) * scale);
-    let muted: gpui::Background =
-        gpui::rgb(crate::theme::color(crate::theme::PaletteRole::Muted)).into();
+    let muted: gpui::Background = gpui::rgb(crate::theme::color_in(
+        &visual,
+        crate::theme::PaletteRole::Muted,
+    ))
+    .into();
     assert!(
         visual
             .rendered_filled_quads("midi-note-roll")
@@ -518,8 +521,11 @@ fn copy_collision_keeps_left_prefix_and_focus_or_real_revision_cancels_preview(
     let scale = gpui::ScaledPixels::from(visual.update(|window, _| window.scale_factor()));
     let prefix_left = f32::from(roll.origin.x + px(1.0) + (roll.size.width - px(2.0)) / 8.0);
     let prefix_width = f32::from((roll.size.width - px(2.0)) / 4.0);
-    let primary: gpui::Background =
-        gpui::rgb(crate::theme::color(crate::theme::PaletteRole::Primary)).into();
+    let primary: gpui::Background = gpui::rgb(crate::theme::color_in(
+        &visual,
+        crate::theme::PaletteRole::Primary,
+    ))
+    .into();
     assert!(
         visual
             .rendered_filled_quads("midi-note-roll")

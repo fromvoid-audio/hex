@@ -39,8 +39,10 @@ fn marker_at(visual: &mut VisualTestContext, fraction: f32) -> gpui::Point<gpui:
 fn assert_marker(visual: &mut VisualTestContext, fraction: f32) {
     let bounds = content_bounds(visual, "midi-source-ruler");
     let scale = gpui::ScaledPixels::from(visual.update(|window, _| window.scale_factor()));
-    let primary: gpui::Background = rgb(theme::color(theme::PaletteRole::Primary)).into();
-    let highlighted: gpui::Background = rgb(theme::color(theme::PaletteRole::Text)).into();
+    let primary: gpui::Background =
+        rgb(theme::color_in(&*visual, theme::PaletteRole::Primary)).into();
+    let highlighted: gpui::Background =
+        rgb(theme::color_in(&*visual, theme::PaletteRole::Text)).into();
     let quads: Vec<_> = visual
         .rendered_filled_quads("midi-source-ruler")
         .into_iter()
@@ -588,7 +590,7 @@ fn saved_start_marker_lights_up_only_at_its_grab_target_without_editing(cx: &mut
     let marker = marker_at(&mut visual, 0.0);
     visual.simulate_mouse_move(marker, None, Modifiers::default());
     visual.run_until_parked();
-    let text: gpui::Background = rgb(theme::color(theme::PaletteRole::Text)).into();
+    let text: gpui::Background = rgb(theme::color_in(&visual, theme::PaletteRole::Text)).into();
     let scale = gpui::ScaledPixels::from(visual.update(|window, _| window.scale_factor()));
     assert!(
         visual
@@ -664,8 +666,10 @@ fn midi_play_start_realigns_roll_grid_and_snapping_through_delayed_ack_and_histo
     let roll_grid = |visual: &mut VisualTestContext| -> Vec<(f32, bool)> {
         let roll = visual.debug_bounds("midi-note-roll").unwrap();
         let scale = gpui::ScaledPixels::from(visual.update(|window, _| window.scale_factor()));
-        let grid_color: gpui::Background = rgb(theme::color(theme::PaletteRole::Grid)).into();
-        let accent_color: gpui::Background = rgb(theme::color(theme::PaletteRole::Border)).into();
+        let grid_color: gpui::Background =
+            rgb(theme::color_in(&*visual, theme::PaletteRole::Grid)).into();
+        let accent_color: gpui::Background =
+            rgb(theme::color_in(&*visual, theme::PaletteRole::Border)).into();
         let mut lines: Vec<(f32, bool)> = visual
             .rendered_filled_quads("midi-note-roll")
             .into_iter()

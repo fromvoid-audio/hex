@@ -261,7 +261,7 @@ fn clip_titles_paint_inherited_flavor_colors_through_selection_and_recolor(
                 let actual = visual
                     .rendered_background(header)
                     .expect("actual completed title quad");
-                let expected = theme::clip_fill(color, flavor, false);
+                let expected = theme::clip_fill(&visual, color, flavor, false);
                 assert_eq!(
                     actual,
                     gpui::Background::from(gpui::rgb(expected)),
@@ -269,7 +269,10 @@ fn clip_titles_paint_inherited_flavor_colors_through_selection_and_recolor(
                 );
                 assert_ne!(
                     actual,
-                    gpui::Background::from(gpui::rgb(theme::color(theme::PaletteRole::Raised))),
+                    gpui::Background::from(gpui::rgb(theme::color_in(
+                        &visual,
+                        theme::PaletteRole::Raised
+                    ))),
                     "title retains inherited hue"
                 );
                 assert_eq!(
@@ -290,7 +293,10 @@ fn clip_titles_paint_inherited_flavor_colors_through_selection_and_recolor(
                 assert_eq!(divider_widths.top, gpui::ScaledPixels::default());
                 assert_eq!(divider_widths.left, gpui::ScaledPixels::default());
                 assert_eq!(divider_widths.right, gpui::ScaledPixels::default());
-                let ink = theme::readable_text(expected, theme::color(theme::PaletteRole::Text));
+                let ink = theme::readable_text(
+                    expected,
+                    theme::color_in(&visual, theme::PaletteRole::Text),
+                );
                 assert_eq!(divider_color, gpui::rgba((ink << 8) | 0x70).into());
                 assert_eq!(
                     visual.debug_bounds(header).unwrap(),
@@ -305,9 +311,9 @@ fn clip_titles_paint_inherited_flavor_colors_through_selection_and_recolor(
                 assert_eq!(
                     visual.rendered_border(selector(prefix, clip)).unwrap().0,
                     gpui::Hsla::from(gpui::rgb(if select {
-                        theme::color(theme::PaletteRole::Primary)
+                        theme::color_in(&visual, theme::PaletteRole::Primary)
                     } else {
-                        theme::color(theme::PaletteRole::ClipOutline)
+                        theme::color_in(&visual, theme::PaletteRole::ClipOutline)
                     })),
                     "selection outline remains independent"
                 );
@@ -358,7 +364,7 @@ fn clip_titles_paint_inherited_flavor_colors_through_selection_and_recolor(
             (f.audio, ClipFlavor::Muted, "clip-visual"),
             (f.midi, ClipFlavor::Accent, "midi-clip-visual"),
         ] {
-            let header = theme::clip_fill(ElementColor::Rose, flavor, false);
+            let header = theme::clip_fill(&visual, ElementColor::Rose, flavor, false);
             let body = theme::arrangement_clip_body_fill(header, selected);
             let outer = visual.debug_bounds(selector(prefix, clip)).unwrap();
             assert!(f32::from(outer.size.height) <= super::super::track_layout::HEADER_ONLY_HEIGHT);
@@ -509,7 +515,9 @@ fn console_audio_midi_flavors_follow_shared_fill_and_history_without_geometry_ch
                     visual.run_until_parked();
                     assert_eq!(
                         visual.rendered_background(surface).unwrap(),
-                        gpui::Background::from(gpui::rgb(theme::clip_fill(hue, flavor, selected)))
+                        gpui::Background::from(gpui::rgb(theme::clip_fill(
+                            &visual, hue, flavor, selected
+                        )))
                     );
                     assert_eq!(visual.debug_bounds(cell).unwrap(), bounds);
                 }
@@ -543,6 +551,7 @@ fn console_audio_midi_flavors_follow_shared_fill_and_history_without_geometry_ch
                 assert_eq!(
                     visual.rendered_background(surface).unwrap(),
                     gpui::Background::from(gpui::rgb(theme::clip_fill(
+                        &visual,
                         hue,
                         flavor.toggled(),
                         selected
@@ -559,9 +568,10 @@ fn console_audio_midi_flavors_follow_shared_fill_and_history_without_geometry_ch
             ))));
         });
         pump(&f.editor, &mut visual);
-        let inactive_fill = f.editor.read_with(&visual, |v, _| {
+        let inactive_fill = f.editor.read_with(&visual, |v, cx| {
             let project = &v.state.as_ref().unwrap().project;
             theme::clip_activity_fill(
+                cx,
                 project.track(f.track).unwrap().color(),
                 project.clip_flavor(clip).unwrap(),
                 v.session_grid.selected_cell == Some((f.track, scene)),
@@ -599,7 +609,7 @@ fn console_audio_midi_flavors_follow_shared_fill_and_history_without_geometry_ch
             });
             assert_eq!(
                 visual.rendered_background(cell),
-                Some(gpui::rgb(theme::color(role)).into())
+                Some(gpui::rgb(theme::color_in(&visual, role)).into())
             );
             assert_eq!(visual.debug_bounds(cell).unwrap(), bounds);
         }
@@ -651,6 +661,7 @@ fn disabled_audio_and_midi_clips_paint_neutral_bodies_and_titles_and_restore_col
             (f.midi, ClipFlavor::Accent, "midi-clip-visual"),
         ] {
             let expected: gpui::Background = gpui::rgb(theme::clip_activity_fill(
+                &visual,
                 ElementColor::Cyan,
                 flavor,
                 false,
@@ -685,8 +696,13 @@ fn disabled_audio_and_midi_clips_paint_neutral_bodies_and_titles_and_restore_col
                     .colors
                     .waveform
             });
-            let fill =
-                theme::clip_activity_fill(ElementColor::Cyan, ClipFlavor::Muted, false, false);
+            let fill = theme::clip_activity_fill(
+                &visual,
+                ElementColor::Cyan,
+                ClipFlavor::Muted,
+                false,
+                false,
+            );
             assert_eq!(ink >> 16, ink & 0xff);
             assert_eq!(ink >> 16, (ink >> 8) & 0xff);
             assert!(theme::contrast_ratio(ink, fill) < 3.0);
@@ -707,6 +723,7 @@ fn disabled_audio_and_midi_clips_paint_neutral_bodies_and_titles_and_restore_col
                 assert_eq!(
                     outline,
                     gpui::Hsla::from(gpui::rgb(theme::clip_activity_outline(
+                        &visual,
                         false,
                         theme::PaletteRole::Primary
                     )))

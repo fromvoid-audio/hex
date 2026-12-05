@@ -34,10 +34,10 @@ pub(super) fn waveform_cycle(choice: u32) -> Result<[[f32; 2]; 256], hex_engine:
         })
 }
 
-pub(super) fn detail_caption(label: &'static str) -> Div {
+pub(super) fn detail_caption(theme: impl theme::ThemeSource, label: &'static str) -> Div {
     hex_widgets::device_inline_caption(
         theme::text(label),
-        crate::editor::device_panel::control_style(),
+        crate::editor::device_panel::control_style(theme),
     )
     .h(px(7.0))
     .text_size(px(7.0))
@@ -46,6 +46,7 @@ pub(super) fn detail_caption(label: &'static str) -> Div {
 }
 
 pub(super) fn detail_field(
+    theme: impl theme::ThemeSource,
     device: DeviceId,
     parameter: ParameterId,
     label: &'static str,
@@ -65,7 +66,7 @@ pub(super) fn detail_field(
         .flex_col()
         .overflow_hidden()
         .child(
-            detail_caption(label)
+            detail_caption(theme, label)
                 .id(ElementId::Name(caption_selector.clone().into()))
                 .debug_selector(move || caption_selector.clone()),
         )
@@ -154,7 +155,7 @@ pub(super) fn compact_control_with_codec(
             .w(px(FIELD_WIDTH))
             .h(px(14.0))
             .text_size(px(7.0))
-            .text_color(rgb(theme::color(theme::PaletteRole::Muted)))
+            .text_color(rgb(theme::color_in(&*cx, theme::PaletteRole::Muted)))
             .child(theme::text("n/a"));
     };
     parameter_control_with_presentation(
@@ -188,13 +189,15 @@ pub(super) fn value(
     ))
 }
 
-pub(in crate::editor::device_panel) fn display_style() -> hex_widgets::ControlStyle {
-    theme::device_style(theme::DeviceStyleRole::Display)
+pub(in crate::editor::device_panel) fn display_style(
+    theme: impl theme::ThemeSource,
+) -> hex_widgets::ControlStyle {
+    theme::device_style(theme, theme::DeviceStyleRole::Display)
 }
 
-pub(super) fn section_title(label: impl AsRef<str>) -> Div {
+pub(super) fn section_title(theme: impl theme::ThemeSource, label: impl AsRef<str>) -> Div {
     hex_widgets::device_inline_caption(
         theme::text(label),
-        crate::editor::device_panel::control_style(),
+        crate::editor::device_panel::control_style(theme),
     )
 }

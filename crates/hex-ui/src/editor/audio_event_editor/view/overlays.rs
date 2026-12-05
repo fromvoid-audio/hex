@@ -17,6 +17,7 @@ pub(super) fn add_grid_and_ruler(
     mut body: Stateful<Div>,
     view: &EditorView,
     frame: &RenderFrame<'_>,
+    active_theme: theme::ActiveTheme,
 ) -> Option<(Stateful<Div>, GridLines)> {
     let grid = musical_time::grid_lines(
         &frame.state.project,
@@ -40,7 +41,7 @@ pub(super) fn add_grid_and_ruler(
                 .bottom_0()
                 .left(relative(x))
                 .w(px(1.0))
-                .bg(rgb(theme::color(theme::PaletteRole::Grid))),
+                .bg(rgb(active_theme.color(theme::PaletteRole::Grid))),
         );
     }
     for line in &negative_grid {
@@ -52,10 +53,10 @@ pub(super) fn add_grid_and_ruler(
                 .bottom_0()
                 .left(relative(x))
                 .w(px(if line.bar_start { 1.5 } else { 1.0 }))
-                .bg(rgb(theme::color(theme::PaletteRole::Grid))),
+                .bg(rgb(active_theme.color(theme::PaletteRole::Grid))),
         );
     }
-    let mut ruler = timeline_strip::ruler_surface()
+    let mut ruler = timeline_strip::ruler_surface(active_theme)
         .debug_selector(|| "audio-events-time-ruler".into())
         .absolute()
         .top_0()
@@ -69,6 +70,7 @@ pub(super) fn add_grid_and_ruler(
     ) {
         let x = frame.project_window.fraction(i128::from(tick.frame))? as f32;
         ruler = ruler.children(timeline_strip::ruler_tick(
+            active_theme,
             x,
             tick.label,
             tick.bar_start,
@@ -83,6 +85,7 @@ pub(super) fn add_grid_and_ruler(
     ) {
         let x = frame.project_window.fraction(tick.frame)? as f32;
         ruler = ruler.children(timeline_strip::ruler_tick(
+            active_theme,
             x,
             tick.label,
             tick.bar_start,
@@ -109,9 +112,11 @@ pub(super) fn add_foreground_overlays(
     render_window: &gpui::Window,
     cx: &mut Context<EditorView>,
 ) -> Option<Stateful<Div>> {
+    let active_theme = theme::ActiveTheme::get(cx);
     // One bounded grid above the opaque event bodies, using the same light
     // painter as Arrangement. It has no hit handlers and retains edge cursors.
     if let Some(grid) = tracks::clip_grid_layer(
+        active_theme,
         &grid_lines.grid,
         frame.viewport.start,
         frame.viewport.end()?,
@@ -140,7 +145,7 @@ pub(super) fn add_foreground_overlays(
                 .bottom(px(3.0))
                 .left(relative(x))
                 .w(px(if line.bar_start { 1.5 } else { 1.0 }))
-                .bg(rgb(theme::color(theme::PaletteRole::Grid))),
+                .bg(rgb(active_theme.color(theme::PaletteRole::Grid))),
         );
     }
     let bounds_content = content_bounds(frame.root);
@@ -156,7 +161,7 @@ pub(super) fn add_foreground_overlays(
                     .bottom(px(3.0))
                     .left(relative(frame.frame_to_x(a)))
                     .w(relative((b - a) as f32 / frame.local.length.max(1) as f32))
-                    .bg(rgb(theme::color(theme::PaletteRole::Secondary)))
+                    .bg(rgb(active_theme.color(theme::PaletteRole::Secondary)))
                     .opacity(0.72),
             );
         }
@@ -195,7 +200,7 @@ pub(super) fn add_foreground_overlays(
                     .bottom_0()
                     .left(relative(frame.frame_to_x(a)))
                     .w(relative((b - a) as f32 / frame.local.length.max(1) as f32))
-                    .bg(rgb(theme::time_selection_fill()))
+                    .bg(rgb(theme::time_selection_fill(active_theme)))
                     .opacity(theme::TIME_SELECTION_OPACITY)
                     .child(
                         div()
@@ -207,7 +212,9 @@ pub(super) fn add_foreground_overlays(
                             .h(relative(RANGE_HANDLE_FRACTION))
                             .debug_selector(|| "audio-event-range-handle".into())
                             .cursor(gpui::CursorStyle::OpenHand)
-                            .hover(|style| style.bg(rgb(theme::color(theme::PaletteRole::Text)))),
+                            .hover(move |style| {
+                                style.bg(rgb(active_theme.color(theme::PaletteRole::Text)))
+                            }),
                     ),
             );
         }
@@ -232,7 +239,7 @@ pub(super) fn add_foreground_overlays(
                 .bottom_0()
                 .left(relative(frame.frame_to_x(cursor)))
                 .w(px(1.0))
-                .bg(rgb(theme::color(theme::PaletteRole::Primary))),
+                .bg(rgb(active_theme.color(theme::PaletteRole::Primary))),
         );
     }
     body = body.children(view.audio_play_start_marker(
@@ -244,7 +251,7 @@ pub(super) fn add_foreground_overlays(
     ));
     if view.uses_sibling_playback_overlay() {
         let slots = Rc::clone(&view.audio_pub.playback_subviews.slots);
-        let color = theme::color(theme::PaletteRole::Secondary);
+        let color = active_theme.color(theme::PaletteRole::Secondary);
         body = body.child(
             canvas(
                 move |bounds, window, _| {
@@ -278,7 +285,7 @@ pub(super) fn add_foreground_overlays(
                 .bottom_0()
                 .left(relative(frame.frame_to_x(position)))
                 .w(px(1.0))
-                .bg(rgb(theme::color(theme::PaletteRole::Secondary))),
+                .bg(rgb(active_theme.color(theme::PaletteRole::Secondary))),
         );
     }
     let entity = cx.entity();

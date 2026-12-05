@@ -101,7 +101,8 @@ impl EditorView {
             payload.project_asset = Some(row.asset);
             Some(payload)
         });
-        let row = result_row(selected)
+        let active_theme = theme::ActiveTheme::get(cx);
+        let row = result_row(active_theme, selected)
             .id(("browser-project-sample", row.asset.value()))
             .debug_selector(move || format!("browser-project-sample-{index}"))
             .cursor_pointer()
@@ -122,6 +123,7 @@ impl EditorView {
                 }),
             )
             .child(result_label(
+                active_theme,
                 hex_session::service::text::verbatim(&row.name),
                 selected,
                 theme::PaletteRole::Text,
@@ -175,10 +177,11 @@ impl EditorView {
         } else {
             None
         };
+        let active_theme = theme::ActiveTheme::get(cx);
         let selected = self.browser.results_focused && self.browser.selected_index == index;
         let click_path = path.clone();
         let click_kind = entry.kind;
-        let mut row = result_row(selected)
+        let mut row = result_row(active_theme, selected)
             .id(gpui::SharedString::from(tree::row_id(&path)))
             .debug_selector(|| format!("browser-entry-{index}"))
             .on_mouse_down(
@@ -287,13 +290,21 @@ impl EditorView {
             .items_center()
             .text_size(px(10.0))
             .line_height(px(ROW_HEIGHT))
-            .text_color(rgb(selection_ink(selected, theme::PaletteRole::Muted)))
+            .text_color(rgb(selection_ink(
+                active_theme,
+                selected,
+                theme::PaletteRole::Muted,
+            )))
             .children(disclosure.map(theme::text))
             .children(icon.map(|path| {
                 gpui::svg()
                     .path(path)
                     .size(px(14.0))
-                    .text_color(rgb(selection_ink(selected, theme::PaletteRole::Muted)))
+                    .text_color(rgb(selection_ink(
+                        active_theme,
+                        selected,
+                        theme::PaletteRole::Muted,
+                    )))
             }));
         if icon.is_some() && entry.kind != EntryKind::Directory {
             control = control.debug_selector(move || format!("browser-file-icon-{index}"));
@@ -323,6 +334,7 @@ impl EditorView {
             .child(control)
             .child(
                 result_label(
+                    active_theme,
                     hex_session::service::text::verbatim(entry.name),
                     selected,
                     theme::PaletteRole::Text,
@@ -354,8 +366,9 @@ impl EditorView {
             return_destination: Rc::new(Cell::new(None)),
         });
         let label_id = format!("browser-device-label-{class_label}-{debug_type}");
+        let active_theme = theme::ActiveTheme::get(cx);
         let selected = self.browser.results_focused && self.browser.selected_index == index;
-        let row = result_row(selected)
+        let row = result_row(active_theme, selected)
             .id(gpui::SharedString::from(format!(
                 "browser-device-{class_label}-{debug_type}"
             )))
@@ -402,6 +415,7 @@ impl EditorView {
                     .text_size(px(10.0))
                     .line_height(px(ROW_HEIGHT))
                     .text_color(rgb(selection_ink(
+                        active_theme,
                         selected,
                         theme::PaletteRole::SecondaryText,
                     )))
@@ -414,7 +428,7 @@ impl EditorView {
                     )),
             )
             .child(
-                result_label(name, selected, theme::PaletteRole::Text)
+                result_label(active_theme, name, selected, theme::PaletteRole::Text)
                     .debug_selector(move || label_id.clone()),
             );
         Self::with_browser_device_drag(row, payload, cx)

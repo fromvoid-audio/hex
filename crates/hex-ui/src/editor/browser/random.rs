@@ -222,9 +222,11 @@ impl EditorView {
         // Draw the die, so its pips do not depend on font glyph coverage.
         let icon = canvas(
             |bounds, _, _| bounds,
-            |_, bounds: Bounds<Pixels>, window: &mut Window, _| {
-                let background = theme::color(theme::PaletteRole::Surface);
-                let ink = theme::readable_text(background, theme::color(theme::PaletteRole::Muted));
+            |_, bounds: Bounds<Pixels>, window: &mut Window, cx| {
+                let active_theme = theme::ActiveTheme::get(cx);
+                let background = active_theme.color(theme::PaletteRole::Surface);
+                let ink =
+                    theme::readable_text(background, active_theme.color(theme::PaletteRole::Muted));
                 let face = Bounds::new(
                     bounds.origin + point(px(1.0), px(1.0)),
                     size(px(12.0), px(12.0)),
@@ -238,7 +240,7 @@ impl EditorView {
             },
         )
         .size(px(14.0));
-        hex_widgets::action_surface(theme::action_style())
+        hex_widgets::action_surface(theme::action_style(&*cx))
             .rounded_full()
             .child(icon)
             .id("browser-random-sample")

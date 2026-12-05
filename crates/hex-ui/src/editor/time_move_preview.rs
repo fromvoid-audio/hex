@@ -88,7 +88,9 @@ pub(super) fn passive_audio_fragment(
     waveform: Option<&std::sync::Arc<hex_session::CachedWaveform>>,
     cache: std::rc::Rc<super::waveform_geometry::WaveformViewCache>,
     selector: String,
+    theme: impl theme::ThemeSource,
 ) -> Option<Div> {
+    let active_theme = theme.active_theme();
     let PassiveFragmentLane {
         lane_width,
         scale,
@@ -109,7 +111,8 @@ pub(super) fn passive_audio_fragment(
     let pixel_width = super::trim::rendered_clip_width(lane_width, width);
     let has_border = hex_widgets::rectangle_border_width(pixel_width) > 0.0;
     let stroke = 1.0 / scale.max(1.0);
-    let color = theme::clip_activity_outline(clip.active(), theme::PaletteRole::ClipOutline);
+    let color =
+        theme::clip_activity_outline(active_theme, clip.active(), theme::PaletteRole::ClipOutline);
     let detail_opacity = theme::clip_detail_opacity(clip.active());
     let header_selector = format!("{selector}-name");
     let mut content = hex_widgets::rectangle_surface(left as f32, width as f32, pixel_width)
@@ -127,7 +130,7 @@ pub(super) fn passive_audio_fragment(
         });
     if !header_only {
         content = content.children(
-            aligned_clip_grid_layer(grid, start, stop, stroke, has_border)
+            aligned_clip_grid_layer(active_theme, grid, start, stop, stroke, has_border)
                 .map(|grid| grid.opacity(detail_opacity)),
         );
         let body = if let Some(waveform) = waveform {
@@ -147,13 +150,16 @@ pub(super) fn passive_audio_fragment(
                 .items_center()
                 .px_1()
                 .text_xs()
-                .text_color(rgb(theme::color(theme::PaletteRole::Muted)))
+                .text_color(rgb(theme::color_in(
+                    active_theme,
+                    theme::PaletteRole::Muted,
+                )))
                 .child(theme::text("missing media"))
         };
         content = content.child(super::tracks::clip_waveform_body(body));
     }
     content = content.child(
-        super::clip_name::passive_name_header(clip.name(), fill, has_border)
+        super::clip_name::passive_name_header(active_theme, clip.name(), fill, has_border)
             .debug_selector(move || header_selector.clone()),
     );
     Some(if has_border {
@@ -201,7 +207,9 @@ pub(super) fn passive_midi_fragment(
     clip: PassiveMidiClip<'_>,
     notes: impl FnOnce(u64, u64, u64) -> (Vec<(f32, f32, u8)>, super::midi_thumbnail::PitchFit),
     selector: String,
+    theme: impl theme::ThemeSource,
 ) -> Option<Div> {
+    let active_theme = theme.active_theme();
     let PassiveFragmentLane {
         lane_width,
         scale,
@@ -228,7 +236,7 @@ pub(super) fn passive_midi_fragment(
     let pixel_width = super::trim::rendered_clip_width(lane_width, width);
     let has_border = hex_widgets::rectangle_border_width(pixel_width) > 0.0;
     let stroke = 1.0 / scale.max(1.0);
-    let color = theme::clip_activity_outline(active, theme::PaletteRole::ClipOutline);
+    let color = theme::clip_activity_outline(active_theme, active, theme::PaletteRole::ClipOutline);
     let detail_opacity = theme::clip_detail_opacity(active);
     let notes_selector = format!("{selector}-notes-{}", clip_id.value());
     let header_selector = format!("{selector}-name-{}", clip_id.value());
@@ -247,8 +255,15 @@ pub(super) fn passive_midi_fragment(
         });
     if !header_only {
         content = content.children(
-            aligned_clip_grid_layer(grid, visible_start, visible_end, stroke, has_border)
-                .map(|grid| grid.opacity(detail_opacity)),
+            aligned_clip_grid_layer(
+                active_theme,
+                grid,
+                visible_start,
+                visible_end,
+                stroke,
+                has_border,
+            )
+            .map(|grid| grid.opacity(detail_opacity)),
         );
         // The visible destination maps frame-for-frame onto canonical source
         // frames; shapes are fractions of that window, so they land unchanged.
@@ -274,7 +289,7 @@ pub(super) fn passive_midi_fragment(
         }
     }
     content = content.child(
-        super::clip_name::passive_name_header(name, fill, has_border)
+        super::clip_name::passive_name_header(active_theme, name, fill, has_border)
             .debug_selector(move || header_selector.clone()),
     );
     Some(if has_border {
@@ -329,7 +344,11 @@ mod visual_tests {
         mapped: Rc<Cell<Option<(u64, u64)>>>,
     }
     impl Render for Fragments {
-        fn render(&mut self, window: &mut Window, _: &mut Context<Self>) -> impl gpui::IntoElement {
+        fn render(
+            &mut self,
+            window: &mut Window,
+            cx: &mut Context<Self>,
+        ) -> impl gpui::IntoElement {
             let length = if self.cropped { 48_000 } else { 192_000 };
             let viewport = Viewport { start: 0, length };
             let scale = window.scale_factor();
@@ -358,6 +377,7 @@ mod visual_tests {
                             None,
                             Rc::new(Default::default()),
                             "fragment-audio".into(),
+                            &*cx,
                         )),
                 )
                 .child(
@@ -390,6 +410,7 @@ mod visual_tests {
                                 )
                             },
                             "fragment-midi".into(),
+                            &*cx,
                         )),
                 )
         }

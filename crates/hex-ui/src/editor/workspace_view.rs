@@ -7,7 +7,11 @@ use hex_widgets::{SplitterAxis, SplitterHandleConfig, SplitterInput};
 pub(super) const PANEL_GUTTER: f32 = 3.0;
 
 /// The gap itself owns input when its adjacent panel supports resizing.
-fn panel_gutter(splitter: Option<(&'static str, SplitterInput<EditorView>)>) -> Div {
+fn panel_gutter(
+    theme: impl theme::ThemeSource,
+    splitter: Option<(&'static str, SplitterInput<EditorView>)>,
+) -> Div {
+    let gutter_fill = theme::workspace_gutter_fill(theme);
     div()
         .h(px(PANEL_GUTTER))
         .flex_shrink_0()
@@ -15,10 +19,7 @@ fn panel_gutter(splitter: Option<(&'static str, SplitterInput<EditorView>)>) -> 
             input
                 .handle(
                     id.into(),
-                    SplitterHandleConfig::thin(
-                        SplitterAxis::Vertical,
-                        theme::workspace_gutter_fill(),
-                    ),
+                    SplitterHandleConfig::thin(SplitterAxis::Vertical, gutter_fill),
                 )
                 .h_full()
         }))
@@ -63,7 +64,9 @@ impl EditorView {
         } else {
             self.surfaces.clip_detail.clone().into_any_element()
         };
+        let active_theme = theme::ActiveTheme::get(cx);
         let spectrum_gutter = panel_gutter(
+            active_theme,
             self.project_spectrum_full_plot_visible(window, chrome)
                 .then(|| {
                     (
@@ -74,6 +77,7 @@ impl EditorView {
         );
         let detail_gutter = self.audio_detail.clip_view_open.then(|| {
             panel_gutter(
+                active_theme,
                 (!self.device_panel.active)
                     .then(|| ("clip-detail-resize", self.clip_detail_splitter_input(cx))),
             )
@@ -101,7 +105,7 @@ impl EditorView {
             .min_h_0()
             .flex()
             .flex_col()
-            .bg(rgb(theme::workspace_gutter_fill()))
+            .bg(rgb(theme::workspace_gutter_fill(active_theme)))
             .child(content)
             .child(spectrum_gutter)
             .child(lower_row)

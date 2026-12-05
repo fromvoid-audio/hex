@@ -17,6 +17,7 @@ impl EditorView {
         clip_editor_start: Option<u64>,
         cx: &mut Context<Self>,
     ) -> Div {
+        let active_theme = theme::ActiveTheme::get(cx);
         let viewport = self.visible_viewport(state.timeline_frames);
         let elapsed = div()
             .debug_selector(|| "arrangement-elapsed-row".into())
@@ -24,7 +25,10 @@ impl EditorView {
             .h(relative(0.5))
             .flex_shrink_0()
             .border_b_1()
-            .border_color(rgb(theme::color(theme::PaletteRole::Border)))
+            .border_color(rgb(theme::color_in(
+                active_theme,
+                theme::PaletteRole::Border,
+            )))
             .children(
                 crate::editor::elapsed_time::ruler_ticks(
                     state.project.sample_rate(),
@@ -34,15 +38,20 @@ impl EditorView {
                 .into_iter()
                 .filter_map(|tick| {
                     let x = viewport.fraction(tick.frame)?;
-                    crate::editor::timeline_strip::ruler_tick(x, tick.label, false, false, false)
-                        .map(|tick_view| {
-                            tick_view
-                                .pb_0()
-                                .line_height(px(10.0))
-                                .debug_selector(move || {
-                                    format!("elapsed-ruler-tick-{}", tick.frame)
-                                })
-                        })
+                    crate::editor::timeline_strip::ruler_tick(
+                        active_theme,
+                        x,
+                        tick.label,
+                        false,
+                        false,
+                        false,
+                    )
+                    .map(|tick_view| {
+                        tick_view
+                            .pb_0()
+                            .line_height(px(10.0))
+                            .debug_selector(move || format!("elapsed-ruler-tick-{}", tick.frame))
+                    })
                 }),
             );
         let beats = div()
@@ -56,6 +65,7 @@ impl EditorView {
                     .filter_map(|tick| {
                         let x = viewport.fraction(tick.frame)?;
                         crate::editor::timeline_strip::ruler_tick(
+                            active_theme,
                             x,
                             tick.label,
                             tick.bar_start,
@@ -275,6 +285,7 @@ impl EditorView {
             .children(self.timeline_cursor_hover_overlay(
                 crate::editor::edit_cursor::TimelineHoverSurface::Ruler,
                 viewport,
+                active_theme,
             ))
             .children(self.edit_cursor_markers(
                 viewport,
@@ -283,7 +294,7 @@ impl EditorView {
                 clip_editor_start,
                 cx,
             ));
-        crate::editor::timeline_strip::ruler_surface()
+        crate::editor::timeline_strip::ruler_surface(active_theme)
             .debug_selector(|| "arrangement-time-ruler".into())
             .flex()
             .items_center()
@@ -310,6 +321,7 @@ pub(super) fn vertical_timeline_guide(
 }
 
 pub(super) fn loop_guides(
+    theme: impl theme::ThemeSource,
     state: &ViewState,
     view: &EditorView,
     viewport: Viewport,
@@ -326,11 +338,14 @@ pub(super) fn loop_guides(
         && let Some(end) = viewport.end()
         && viewport.length > 0
     {
-        let color = theme::color(if region.enabled() {
-            theme::PaletteRole::Text
-        } else {
-            theme::PaletteRole::Muted
-        });
+        let color = theme::color_in(
+            theme,
+            if region.enabled() {
+                theme::PaletteRole::Text
+            } else {
+                theme::PaletteRole::Muted
+            },
+        );
         for (frame, name) in [
             (region.start(), "loop-guide-start"),
             (region.end(), "loop-guide-end"),
@@ -360,7 +375,8 @@ fn paint_timeline_grid_canvas(
     let stroke = 1.0 / scale.max(1.0);
     canvas(
         |_, _, _| (),
-        move |bounds, _, window, _| {
+        move |bounds, _, window, cx| {
+            let active_theme = theme::ActiveTheme::get(cx);
             let Some(viewport_end) = viewport.end() else {
                 return;
             };
@@ -390,7 +406,7 @@ fn paint_timeline_grid_canvas(
                     if !rect.is_empty() {
                         window.paint_quad(gpui::fill(
                             rect,
-                            rgb(theme::time_grid_band_color(band.alternate)),
+                            rgb(theme::time_grid_band_color(active_theme, band.alternate)),
                         ));
                     }
                     #[cfg(feature = "ui-test-support")]
@@ -414,9 +430,11 @@ fn paint_timeline_grid_canvas(
                         gpui::size(px((right_px - left_px).max(0.0)), bounds.size.height),
                     );
                     if !rect.is_empty() {
-                        let fill =
-                            gpui::Hsla::from(rgb(theme::section_focus_background_tint(tint.color)))
-                                .alpha(theme::SECTION_FOCUS_BACKGROUND_TINT_OPACITY);
+                        let fill = gpui::Hsla::from(rgb(theme::section_focus_background_tint(
+                            active_theme,
+                            tint.color,
+                        )))
+                        .alpha(theme::SECTION_FOCUS_BACKGROUND_TINT_OPACITY);
                         window.paint_quad(gpui::fill(rect, fill));
                         #[cfg(feature = "ui-test-support")]
                         window.record_debug_bounds(
@@ -425,8 +443,14 @@ fn paint_timeline_grid_canvas(
                         );
                     }
                 }
-                let primary = gpui::Hsla::from(rgb(theme::color(theme::PaletteRole::Primary)));
-                let border = gpui::Hsla::from(rgb(theme::color(theme::PaletteRole::Border)));
+                let primary = gpui::Hsla::from(rgb(theme::color_in(
+                    active_theme,
+                    theme::PaletteRole::Primary,
+                )));
+                let border = gpui::Hsla::from(rgb(theme::color_in(
+                    active_theme,
+                    theme::PaletteRole::Border,
+                )));
                 for line in lines.iter() {
                     let Some(offset) = line.frame.checked_sub(viewport.start) else {
                         continue;

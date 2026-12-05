@@ -45,11 +45,15 @@ impl ModelInput {
     }
 }
 
-fn envelope_accents(view: &EditorView, key: GraphKey) -> [Option<u32>; 4] {
+fn envelope_accents(
+    theme: impl theme::ThemeSource,
+    view: &EditorView,
+    key: GraphKey,
+) -> [Option<u32>; 4] {
     let base = 33 + key.operator as u32 * 6;
     let device = automation_tint::native_device(view, key.device, NativeDeviceClass::Instrument);
     [&[0][..], &[1, 3], &[2, 4], &[5]].map(|fields| {
-        automation_tint::graph_accent(device, fields.iter().map(|field| id(base + field)))
+        automation_tint::graph_accent(&theme, device, fields.iter().map(|field| id(base + field)))
     })
 }
 
@@ -74,12 +78,13 @@ pub(super) fn graph(
     values: [f32; 6],
     parameters: &[NativeDeviceParameterView],
 ) -> Stateful<Div> {
+    let active_theme = theme::ActiveTheme::get(cx);
     let key = GraphKey { device, operator };
     view.device_panel
         .operator_envelope_graphs
         .entry(key)
         .or_insert_with(|| {
-            let style = super::display_style();
+            let style = super::display_style(active_theme);
             let entity = cx.new(|graph_cx| {
                 let mut graph = ResponseGraph::new(
                     graph_cx,
@@ -110,8 +115,8 @@ pub(super) fn graph(
     let input = ModelInput {
         values,
         selected,
-        accents: envelope_accents(view, key),
-        style: super::display_style(),
+        accents: envelope_accents(active_theme, view, key),
+        style: super::display_style(active_theme),
     };
     let others: [usize; 3] =
         std::array::from_fn(|index| if index < operator { index } else { index + 1 });
@@ -448,13 +453,14 @@ fn update_drag_display(
             });
         }
     }
-    let accents = envelope_accents(view, key);
+    let active_theme = theme::ActiveTheme::get(cx);
+    let accents = envelope_accents(active_theme, view, key);
     if let Some(control) = view.device_panel.operator_envelope_graphs.get_mut(&key) {
         let input = ModelInput {
             values,
             selected: control.selected_node,
             accents,
-            style: super::display_style(),
+            style: super::display_style(active_theme),
         };
         if control.model_input != Some(input) {
             let model = input.model();

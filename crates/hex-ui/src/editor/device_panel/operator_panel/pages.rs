@@ -86,7 +86,7 @@ fn page_tab(
             label
         }),
         page == active,
-        display_style(),
+        display_style(&*cx),
     )
     .w(px(90.0))
     .h(px(16.0))
@@ -184,6 +184,7 @@ fn envelope_fields(
     operator: usize,
 ) -> Div {
     use crate::editor::device_panel::numeric_display::NumericDisplayCodec as Codec;
+    let active_theme = theme::ActiveTheme::get(cx);
     let base = 33 + operator as u32 * 6;
     let companion = 357 + operator as u32 * 8;
     let labels = ["initial", "peak", "sustain", "attack", "decay", "release"];
@@ -221,6 +222,7 @@ fn envelope_fields(
                 },
             );
             row = row.child(detail_field(
+                active_theme,
                 device,
                 parameter,
                 labels[field],
@@ -239,7 +241,14 @@ fn envelope_fields(
                 codec: Some(Codec::Percent),
             },
         );
-        fields = fields.child(row.child(detail_field(device, id(extra), label, 46.0, control)));
+        fields = fields.child(row.child(detail_field(
+            active_theme,
+            device,
+            id(extra),
+            label,
+            46.0,
+            control,
+        )));
     }
     let loop_mode = compact_control(
         view,
@@ -277,6 +286,7 @@ fn envelope_fields(
         .flex()
         .gap(px(4.0))
         .child(detail_field(
+            active_theme,
             device,
             id(companion + 5),
             "loop",
@@ -292,7 +302,14 @@ fn envelope_fields(
             presentation,
             ControlText { label: None, codec },
         );
-        loop_cell = loop_cell.child(detail_field(device, id(parameter), label, 44.0, control));
+        loop_cell = loop_cell.child(detail_field(
+            active_theme,
+            device,
+            id(parameter),
+            label,
+            44.0,
+            control,
+        ));
     }
     let key = compact_control_with_codec(
         view,
@@ -312,7 +329,14 @@ fn envelope_fields(
         .flex()
         .gap(px(4.0))
         .child(loop_cell)
-        .child(detail_field(device, id(companion + 4), "key", 46.0, key));
+        .child(detail_field(
+            active_theme,
+            device,
+            id(companion + 4),
+            "key",
+            46.0,
+            key,
+        ));
     fields.child(row)
 }
 
@@ -361,7 +385,7 @@ pub(in crate::editor::device_panel) fn lfo_summary(
     let owner = context::Owner::capture(view, device);
     let background_focus = focus.clone();
     let mut row = hex_widgets::device_grouped_row(
-        crate::editor::device_panel::device_layout_style(),
+        crate::editor::device_panel::device_layout_style(&*cx),
         focused,
     )
     .on_children_prepainted(context::section_listener(view, cx, device, section))
@@ -462,6 +486,7 @@ pub(super) fn filter_detail(
     identity: DeviceControlIdentity,
     parameters: &[NativeDeviceParameterView],
 ) -> Stateful<Div> {
+    let active_theme = theme::ActiveTheme::get(cx);
     let graph = filter_response::graph(view, cx, device, parameters);
     let mut row = div()
         .w_full()
@@ -491,7 +516,14 @@ pub(super) fn filter_detail(
             },
             None,
         );
-        row = row.child(detail_field(device, id(parameter), label, width, control));
+        row = row.child(detail_field(
+            active_theme,
+            device,
+            id(parameter),
+            label,
+            width,
+            control,
+        ));
     }
     div()
         .w_full()
@@ -521,7 +553,7 @@ pub(in crate::editor::device_panel) fn filter_summary(
     let owner = context::Owner::capture(view, device);
     let background_focus = focus.clone();
     let mut row = hex_widgets::device_grouped_row(
-        crate::editor::device_panel::device_layout_style(),
+        crate::editor::device_panel::device_layout_style(&*cx),
         focused,
     )
     .on_children_prepainted(context::section_listener(view, cx, device, section))

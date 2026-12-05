@@ -20,14 +20,6 @@ impl TestDirectory {
     }
 }
 
-struct RestoreTheme(ThemePreferences);
-
-impl Drop for RestoreTheme {
-    fn drop(&mut self) {
-        theme::apply_preferences(self.0);
-    }
-}
-
 fn editor_fixture(
     cx: &mut TestAppContext,
     directory: &TestDirectory,
@@ -99,7 +91,6 @@ fn click_bounds(visual: &mut VisualTestContext, selector: &'static str) {
 
 #[gpui::test]
 fn sample_rate_selector_cancel_and_apply_use_the_current_project(cx: &mut TestAppContext) {
-    let _restore = RestoreTheme(theme::preferences());
     let directory = TestDirectory::new();
     let (handle, editor) = editor_fixture(cx, &directory);
     let mut visual = VisualTestContext::from_window(handle, cx);
@@ -153,8 +144,7 @@ fn sample_rate_selector_cancel_and_apply_use_the_current_project(cx: &mut TestAp
 
 #[gpui::test]
 fn settings_preview_cancel_restores_palette_and_editor_focus(cx: &mut TestAppContext) {
-    let _restore = RestoreTheme(theme::preferences());
-    theme::apply_preferences(ThemePreferences::default());
+    cx.update(|cx| theme::apply_preferences_in(cx, ThemePreferences::default()));
     let directory = TestDirectory::new();
     let (handle, editor) = editor_fixture(cx, &directory);
     let mut visual = VisualTestContext::from_window(handle, cx);
@@ -176,9 +166,9 @@ fn settings_preview_cancel_restores_palette_and_editor_focus(cx: &mut TestAppCon
     visual.simulate_mouse_move(end, MouseButton::Left, Modifiers::default());
     visual.simulate_mouse_up(end, MouseButton::Left, Modifiers::default());
     visual.run_until_parked();
-    editor.read_with(cx, |view, _| {
+    editor.read_with(cx, |view, cx| {
         assert_ne!(view.settings.theme.draft.primary.red, 0xf0);
-        assert_ne!(theme::preferences(), ThemePreferences::default());
+        assert_ne!(theme::preferences_in(cx), ThemePreferences::default());
     });
 
     let draft = editor.read_with(cx, |view, _| view.settings.theme.draft);
@@ -192,7 +182,7 @@ fn settings_preview_cancel_restores_palette_and_editor_focus(cx: &mut TestAppCon
     visual.simulate_keystrokes("escape");
     visual.run_until_parked();
     assert!(!editor.read_with(cx, |view, _| view.settings.theme.open));
-    assert_eq!(theme::preferences(), ThemePreferences::default());
+    assert_eq!(theme::preferences_in(&*cx), ThemePreferences::default());
     let focused = cx
         .update_window(handle, |_, window, cx| {
             editor.read_with(cx, |view, _| view.focus.is_focused(window))
@@ -203,8 +193,7 @@ fn settings_preview_cancel_restores_palette_and_editor_focus(cx: &mut TestAppCon
 
 #[gpui::test]
 fn valid_theme_save_persists_and_returns_focus_to_editor(cx: &mut TestAppContext) {
-    let _restore = RestoreTheme(theme::preferences());
-    theme::apply_preferences(ThemePreferences::default());
+    cx.update(|cx| theme::apply_preferences_in(cx, ThemePreferences::default()));
     let directory = TestDirectory::new();
     let (handle, editor) = editor_fixture(cx, &directory);
     let mut visual = VisualTestContext::from_window(handle, cx);
@@ -270,9 +259,8 @@ fn settings_modal_blocks_the_underlying_ruler(cx: &mut TestAppContext) {
 fn selected_role_picker_drag_updates_hsb_rgb_preview_and_saved_preferences(
     cx: &mut TestAppContext,
 ) {
-    let _restore = RestoreTheme(theme::preferences());
     let defaults = ThemePreferences::default();
-    theme::apply_preferences(defaults);
+    cx.update(|cx| theme::apply_preferences_in(cx, defaults));
     let directory = TestDirectory::new();
     let (handle, editor) = editor_fixture(cx, &directory);
     let mut visual = VisualTestContext::from_window(handle, cx);
@@ -365,10 +353,10 @@ fn selected_role_picker_drag_updates_hsb_rgb_preview_and_saved_preferences(
     visual.simulate_mouse_up(outside, MouseButton::Left, Modifiers::default());
     visual.run_until_parked();
 
-    editor.read_with(cx, |view, _| {
+    editor.read_with(cx, |view, cx| {
         let changed = view.settings.theme.draft.secondary;
         assert_ne!(changed, defaults.secondary);
-        assert_eq!(theme::preferences().secondary, changed);
+        assert_eq!(theme::preferences_in(cx).secondary, changed);
         let hsv = view.selected_hsv();
         assert_eq!(hsv.saturation, 100.0);
         assert_eq!(hsv.value, 100.0);
@@ -388,9 +376,9 @@ fn selected_role_picker_drag_updates_hsb_rgb_preview_and_saved_preferences(
 
     click_bounds(&mut visual, "reset theme colors");
     visual.run_until_parked();
-    editor.read_with(cx, |view, _| {
+    editor.read_with(cx, |view, cx| {
         assert_eq!(view.settings.theme.draft, defaults);
-        assert_eq!(theme::preferences(), defaults);
+        assert_eq!(theme::preferences_in(cx), defaults);
     });
 
     let hue_value = visual
@@ -420,13 +408,12 @@ fn selected_role_picker_drag_updates_hsb_rgb_preview_and_saved_preferences(
     visual.run_until_parked();
     let reloaded = hex_preferences::load_theme_preferences(&directory.0.join("theme.json"))
         .expect("saved palette reloads");
-    assert_eq!(reloaded.secondary, theme::preferences().secondary);
+    assert_eq!(reloaded.secondary, theme::preferences_in(&*cx).secondary);
 }
 
 #[gpui::test]
 fn changing_picker_role_with_equal_rgb_retires_the_old_pointer(cx: &mut TestAppContext) {
-    let _restore = RestoreTheme(theme::preferences());
-    theme::apply_preferences(ThemePreferences::default());
+    cx.update(|cx| theme::apply_preferences_in(cx, ThemePreferences::default()));
     let directory = TestDirectory::new();
     let (handle, editor) = editor_fixture(cx, &directory);
     let mut visual = VisualTestContext::from_window(handle, cx);
@@ -464,9 +451,8 @@ fn changing_picker_role_with_equal_rgb_retires_the_old_pointer(cx: &mut TestAppC
 
 #[gpui::test]
 fn picker_contrast_error_keeps_last_legible_preview_until_cancel(cx: &mut TestAppContext) {
-    let _restore = RestoreTheme(theme::preferences());
     let defaults = ThemePreferences::default();
-    theme::apply_preferences(defaults);
+    cx.update(|cx| theme::apply_preferences_in(cx, defaults));
     let directory = TestDirectory::new();
     let (handle, editor) = editor_fixture(cx, &directory);
     let mut visual = VisualTestContext::from_window(handle, cx);
@@ -492,9 +478,9 @@ fn picker_contrast_error_keeps_last_legible_preview_until_cancel(cx: &mut TestAp
         });
     });
     visual.run_until_parked();
-    editor.read_with(cx, |view, _| {
+    editor.read_with(cx, |view, cx| {
         assert_eq!(view.settings.theme.draft.text, defaults.background);
-        assert_eq!(theme::preferences(), defaults);
+        assert_eq!(theme::preferences_in(cx), defaults);
         assert!(
             view.settings
                 .theme
@@ -506,13 +492,12 @@ fn picker_contrast_error_keeps_last_legible_preview_until_cancel(cx: &mut TestAp
     assert!(visual.debug_bounds("theme settings status").is_some());
     visual.simulate_keystrokes("escape");
     visual.run_until_parked();
-    assert_eq!(theme::preferences(), defaults);
+    assert_eq!(theme::preferences_in(&*cx), defaults);
 }
 
 #[gpui::test]
 fn window_close_is_refused_while_theme_preferences_are_saving(cx: &mut TestAppContext) {
-    let _restore = RestoreTheme(theme::preferences());
-    theme::apply_preferences(ThemePreferences::default());
+    cx.update(|cx| theme::apply_preferences_in(cx, ThemePreferences::default()));
     let directory = TestDirectory::new();
     let (handle, editor) = editor_fixture(cx, &directory);
     let mut visual = VisualTestContext::from_window(handle, cx);
@@ -543,8 +528,7 @@ fn window_close_is_refused_while_theme_preferences_are_saving(cx: &mut TestAppCo
 
 #[gpui::test]
 fn failed_theme_save_keeps_the_editable_preview_and_error_visible(cx: &mut TestAppContext) {
-    let _restore = RestoreTheme(theme::preferences());
-    theme::apply_preferences(ThemePreferences::default());
+    cx.update(|cx| theme::apply_preferences_in(cx, ThemePreferences::default()));
     let directory = TestDirectory::new();
     let (handle, editor) = editor_fixture(cx, &directory);
     let mut visual = VisualTestContext::from_window(handle, cx);
@@ -577,9 +561,8 @@ fn failed_theme_save_keeps_the_editable_preview_and_error_visible(cx: &mut TestA
 
 #[gpui::test]
 fn contrast_invalid_saved_palette_is_preserved_but_not_applied(cx: &mut TestAppContext) {
-    let _restore = RestoreTheme(theme::preferences());
     let initial = ThemePreferences::default();
-    theme::apply_preferences(initial);
+    cx.update(|cx| theme::apply_preferences_in(cx, initial));
     let directory = TestDirectory::new();
     let mut invalid = initial;
     invalid.text = invalid.background;
@@ -590,7 +573,7 @@ fn contrast_invalid_saved_palette_is_preserved_but_not_applied(cx: &mut TestAppC
     let mut visual = VisualTestContext::from_window(handle, cx);
     visual.run_until_parked();
 
-    assert_eq!(theme::preferences(), initial);
+    assert_eq!(theme::preferences_in(&visual), initial);
     visual.simulate_keystrokes("cmd-,");
     visual.run_until_parked();
     editor.read_with(cx, |view, _| {
@@ -634,8 +617,7 @@ fn auto_warp_setting_click_persists_reloads_and_save_refusal_keeps_active_policy
             }
         })
     }
-    let _restore = RestoreTheme(theme::preferences());
-    theme::apply_preferences(ThemePreferences::default());
+    cx.update(|cx| theme::apply_preferences_in(cx, ThemePreferences::default()));
     let directory = TestDirectory::new();
     let path = directory.0.join("audio-import.json");
     let (handle, editor) = editor_fixture(cx, &directory);
@@ -706,7 +688,6 @@ fn vst3_space_setting_defaults_on_and_reopens_with_the_saved_choice(cx: &mut Tes
         }
     }
 
-    let _restore = RestoreTheme(theme::preferences());
     let directory = TestDirectory::new();
     let path = directory.0.join("vst3-editor.json");
     let (handle, editor) = editor_fixture(cx, &directory);
@@ -739,7 +720,6 @@ fn vst3_space_setting_defaults_on_and_reopens_with_the_saved_choice(cx: &mut Tes
 #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
 #[gpui::test]
 fn window_close_waits_for_vst3_space_setting_save(cx: &mut TestAppContext) {
-    let _restore = RestoreTheme(theme::preferences());
     let directory = TestDirectory::new();
     let (handle, editor) = editor_fixture(cx, &directory);
     cx.update_window(handle, |_, window, cx| {

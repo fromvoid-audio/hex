@@ -88,10 +88,10 @@ pub(super) fn handle_shape(
     knot_offset_y: f32,
     state: theme::FadeHandleState,
 ) -> impl gpui::IntoElement {
-    let style = theme::fade_handle_style(state);
     canvas(
         |_, _, _| (),
-        move |bounds, _, window, _| {
+        move |bounds, _, window, cx| {
+            let style = theme::fade_handle_style(cx, state);
             let vertices = marker_vertices(bounds, handle, knot_offset_x, knot_offset_y);
             for fill in [true, false] {
                 let mut path = if fill {

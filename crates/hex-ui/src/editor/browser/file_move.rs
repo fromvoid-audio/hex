@@ -10,11 +10,11 @@ pub(super) struct FileDrag {
 }
 
 impl gpui::Render for FileDrag {
-    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let name = self.path.file_name().unwrap_or_default().to_string_lossy();
         div()
             .px_1()
-            .bg(rgb(theme::color(theme::PaletteRole::Surface)))
+            .bg(rgb(theme::color_in(cx, theme::PaletteRole::Surface)))
             .child(theme::text(drag_source_caption(EntryKind::Project, &name)))
     }
 }
@@ -54,11 +54,11 @@ impl EditorView {
                 && generation == Some(view.browser.scan_generation())
                 && source.parent() != Some(target.as_path())
         })
-        .drag_over::<FileDrag>(|style, _, _, _| {
-            style.bg(rgb(theme::color(theme::PaletteRole::Hover)))
+        .drag_over::<FileDrag>(|style, _, _, cx| {
+            style.bg(rgb(theme::color_in(cx, theme::PaletteRole::Hover)))
         })
-        .drag_over::<drag::BrowserAudioDrag>(|style, _, _, _| {
-            style.bg(rgb(theme::color(theme::PaletteRole::Hover)))
+        .drag_over::<drag::BrowserAudioDrag>(|style, _, _, cx| {
+            style.bg(rgb(theme::color_in(cx, theme::PaletteRole::Hover)))
         })
         .on_drop(
             cx.listener(move |view, audio: &drag::BrowserAudioDrag, _, cx| {

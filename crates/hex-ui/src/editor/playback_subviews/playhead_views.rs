@@ -11,10 +11,13 @@ pub(in crate::editor) struct ArrangementPlayheadView {
 }
 
 impl ArrangementPlayheadView {
-    pub(super) fn new(slots: Rc<RefCell<PlaybackOverlaySlots>>) -> Self {
+    pub(super) fn new(
+        slots: Rc<RefCell<PlaybackOverlaySlots>>,
+        theme: impl theme::ThemeSource,
+    ) -> Self {
         Self {
             position: None,
-            color: theme::color(theme::PaletteRole::Text),
+            color: theme::color_in(theme, theme::PaletteRole::Text),
             slots,
             #[cfg(all(test, feature = "ui-test-support"))]
             render_count: 0,
@@ -96,10 +99,13 @@ pub(in crate::editor) struct PianoRollPlayheadView {
 }
 
 impl PianoRollPlayheadView {
-    pub(super) fn new(slots: Rc<RefCell<PlaybackOverlaySlots>>) -> Self {
+    pub(super) fn new(
+        slots: Rc<RefCell<PlaybackOverlaySlots>>,
+        theme: impl theme::ThemeSource,
+    ) -> Self {
         Self {
             playhead_beat: None,
-            color: theme::color(theme::PaletteRole::Secondary),
+            color: theme::color_in(theme, theme::PaletteRole::Secondary),
             slots,
             #[cfg(all(test, feature = "ui-test-support"))]
             render_count: 0,
@@ -275,10 +281,14 @@ pub(in crate::editor) struct ArrangementEditCursorView {
 }
 
 impl ArrangementEditCursorView {
-    pub(super) fn new(slots: Rc<RefCell<PlaybackOverlaySlots>>) -> Self {
+    pub(super) fn new(
+        slots: Rc<RefCell<PlaybackOverlaySlots>>,
+        theme: impl theme::ThemeSource,
+    ) -> Self {
+        let active_theme = theme.active_theme();
         Self {
-            cursor_color: theme::color(theme::PaletteRole::Text),
-            locked_color: theme::locked_time_position_marker_color(0.0),
+            cursor_color: active_theme.color(theme::PaletteRole::Text),
+            locked_color: theme::locked_time_position_marker_color(active_theme, 0.0),
             slots,
             #[cfg(all(test, feature = "ui-test-support"))]
             render_count: 0,

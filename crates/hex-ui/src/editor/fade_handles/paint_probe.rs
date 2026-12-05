@@ -36,7 +36,7 @@ pub(in crate::editor) fn assert_style(
 ) {
     assert_eq!(
         painted_style(visual, selector),
-        theme::fade_handle_style(state),
+        theme::fade_handle_style(&*visual, state),
         "{selector}: {state:?}"
     );
 }
@@ -44,7 +44,7 @@ pub(in crate::editor) fn assert_style(
 pub(in crate::editor) fn assert_not_active(visual: &mut VisualTestContext, selector: &'static str) {
     assert_ne!(
         painted_style(visual, selector),
-        theme::fade_handle_style(FadeHandleState::Active),
+        theme::fade_handle_style(&*visual, FadeHandleState::Active),
         "{selector}: capture retired with terminal"
     );
 }

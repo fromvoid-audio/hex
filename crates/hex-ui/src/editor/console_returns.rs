@@ -170,6 +170,7 @@ impl EditorView {
         if !page.paged() {
             return None;
         }
+        let active_theme = theme::ActiveTheme::get(cx);
         let mut row = div().flex().items_center().gap(px(2.0));
         for (previous, glyph, title, selector, destination, enabled) in [
             (
@@ -191,7 +192,7 @@ impl EditorView {
         ] {
             let captured = page.clone();
             row = row.child(
-                button(glyph, title, (selector, 0))
+                button(active_theme, glyph, title, (selector, 0))
                     .size(px(18.0))
                     .opacity(if enabled { 1.0 } else { 0.4 })
                     .debug_selector(move || {
@@ -235,9 +236,10 @@ impl EditorView {
             self.console_mixer_shows_sends_with(mixer_show_sends, page.range.len(), cx);
         let fader_height = self.console_mixer_fader_height();
         let meter_height = hex_ui_model::console_mixer_layout::meter_travel_height(fader_height);
-        let border = theme::control_style().border;
-        let surface = theme::color(theme::PaletteRole::Surface);
-        let muted_color = theme::color(theme::PaletteRole::Muted);
+        let active_theme = theme::ActiveTheme::get(cx);
+        let border = theme::control_style(active_theme).border;
+        let surface = theme::color_in(active_theme, theme::PaletteRole::Surface);
+        let muted_color = theme::color_in(active_theme, theme::PaletteRole::Muted);
         let mut columns = div().flex_1().min_h_0().flex();
         for (offset, track) in state
             .project
@@ -269,11 +271,14 @@ impl EditorView {
                 .text_size(px(11.0))
                 .border_b_1()
                 .border_color(rgb(border))
-                .bg(rgb(theme::color(if selected {
-                    theme::PaletteRole::Raised
-                } else {
-                    theme::PaletteRole::Surface
-                })))
+                .bg(rgb(theme::color_in(
+                    active_theme,
+                    if selected {
+                        theme::PaletteRole::Raised
+                    } else {
+                        theme::PaletteRole::Surface
+                    },
+                )))
                 .tooltip(|_, cx| {
                     cx.new(|_| super::transport::MiniTooltip {
                         kind: crate::tooltips::Kind::Identification,
@@ -306,7 +311,7 @@ impl EditorView {
                     }),
                 );
             let muted = track.muted();
-            let (fill, text) = super::track_gain::activator_colors(!muted);
+            let (fill, text) = super::track_gain::activator_colors(active_theme, !muted);
             let captured = page.clone();
             let mute = toggle_button_with_style(
                 "",
@@ -316,7 +321,7 @@ impl EditorView {
                     "deactivate return"
                 },
                 ("console-return-mute", id.value()),
-                theme::action_style().with_state_colors(fill, text),
+                theme::action_style(active_theme).with_state_colors(fill, text),
             )
             .debug_selector(move || format!("console-return-mute-{}", id.value()))
             .w(px(22.0))
@@ -346,6 +351,7 @@ impl EditorView {
             let peak = self.peak_readout_slot_or_inline(
                 super::playback_subviews::PeakReadoutTarget::Return(id),
                 24.0,
+                active_theme,
             );
             let left_col = div()
                 .w(px(24.0))
@@ -389,8 +395,13 @@ impl EditorView {
                                 id,
                                 height: meter_height,
                             },
+                            active_theme,
                         ))
-                        .child(super::console_mixer::db_scale_ruler(meter_height, 14.0)),
+                        .child(super::console_mixer::db_scale_ruler(
+                            active_theme,
+                            meter_height,
+                            14.0,
+                        )),
                 );
             let mixer = div()
                 .debug_selector(move || format!("console-return-mixer-{}", id.value()))
@@ -423,7 +434,10 @@ impl EditorView {
                             hex_ui_model::console_mixer_layout::BOTTOM_COLOR_BAR_HEIGHT,
                         ))
                         .flex_shrink_0()
-                        .bg(rgb(theme::color(theme::PaletteRole::Secondary))),
+                        .bg(rgb(theme::color_in(
+                            active_theme,
+                            theme::PaletteRole::Secondary,
+                        ))),
                 );
             let mut col = div()
                 .debug_selector(move || format!("console-return-column-{}", id.value()))
@@ -495,7 +509,10 @@ impl EditorView {
                 .w(px(page.width()))
                 .flex()
                 .flex_col()
-                .bg(rgb(theme::color(theme::PaletteRole::Background)))
+                .bg(rgb(theme::color_in(
+                    active_theme,
+                    theme::PaletteRole::Background,
+                )))
                 .child(columns),
         )
     }
@@ -804,7 +821,7 @@ mod ui_tests {
         visual.run_until_parked();
         assert_eq!(
             visual.rendered_background(selector("sample-arm-return", id, "")),
-            Some(rgb(theme::color(theme::PaletteRole::Recording)).into())
+            Some(rgb(theme::color_in(&visual, theme::PaletteRole::Recording)).into())
         );
         // The Return bank must not become a regular-track insertion or group
         // destination, even while the existing global reorder capture is held.

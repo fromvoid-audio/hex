@@ -346,16 +346,8 @@ fn publish_snapshot(view: &mut EditorView, project: Arc<hex_project::Project>, r
     }));
 }
 
-struct RestoreTheme(hex_preferences::ThemePreferences);
-impl Drop for RestoreTheme {
-    fn drop(&mut self) {
-        theme::apply_preferences(self.0);
-    }
-}
-
 #[gpui::test]
 fn palette_grid_and_resize_invalidate_content_with_current_geometry(cx: &mut TestAppContext) {
-    let _restore = RestoreTheme(theme::preferences());
     let (project, source, _, clip) = super::super::clip_drag_ui_test::audio_project();
     let (handle, editor) =
         super::super::clip_drag_ui_test::editor_window(cx, project, Arc::default());
@@ -368,10 +360,10 @@ fn palette_grid_and_resize_invalidate_content_with_current_geometry(cx: &mut Tes
     };
     let original = content();
     let original_epoch = original.read_with(cx, |content, _| content.epoch);
-    let mut palette = theme::preferences();
+    let mut palette = theme::preferences_in(&visual);
     palette.background = hex_preferences::RgbColor::new(23, 31, 47);
-    theme::apply_preferences(palette);
     visual.update(|window, cx| {
+        theme::apply_preferences_in(cx, palette);
         editor.update(cx, |_, cx| cx.notify());
         window.draw(cx).clear();
     });
@@ -395,6 +387,7 @@ fn palette_grid_and_resize_invalidate_content_with_current_geometry(cx: &mut Tes
         visual.rendered_background(selector),
         Some(
             gpui::rgb(theme::clip_fill(
+                &visual,
                 editor.read_with(cx, |view, _| view
                     .state
                     .as_ref()
@@ -910,6 +903,7 @@ fn changed_key_paints_current_content_in_same_draw_then_reuses(cx: &mut TestAppC
         Some(
             gpui::rgb(theme::arrangement_clip_body_fill(
                 theme::clip_fill(
+                    &visual,
                     editor.read_with(cx, |view, _| view
                         .state
                         .as_ref()
@@ -1163,7 +1157,15 @@ fn track_color_repaints_inherited_clips_while_flavor_stays_independent(cx: &mut 
             let selector = Box::leak(format!("clip-visual-{}", clip.id().value()).into_boxed_str());
             assert_eq!(
                 visual.rendered_background(selector),
-                Some(gpui::rgb(theme::clip_fill(owner.color(), clip.flavor(), false)).into())
+                Some(
+                    gpui::rgb(theme::clip_fill(
+                        &visual,
+                        owner.color(),
+                        clip.flavor(),
+                        false
+                    ))
+                    .into()
+                )
             );
         }
     }
@@ -1191,7 +1193,7 @@ fn deep_element_id_paths_keep_distinct_click_state_and_focus_across_repaints(
                     .track_focus(&self.focus[index])
                     .w(px(160.0))
                     .h(px(40.0))
-                    .bg(rgb(theme::color(theme::PaletteRole::Grid)))
+                    .bg(rgb(theme::color_in(&*cx, theme::PaletteRole::Grid)))
                     .on_click(cx.listener(move |view, _, window, cx| {
                         view.counts[index] += 1;
                         view.focus[index].focus(window);

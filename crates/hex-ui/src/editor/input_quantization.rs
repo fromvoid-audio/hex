@@ -57,7 +57,7 @@ impl EditorView {
     pub(super) fn input_quantization_control(&self, cx: &mut Context<Self>) -> gpui::Stateful<Div> {
         hex_widgets::action(
             theme::text(format!("in {} ▾", self.recording.input_quantization.label())),
-            theme::action_style(),
+            theme::action_style(&*cx),
         )
         .id("input-quantization")
         .debug_selector(|| "input-quantization".into())

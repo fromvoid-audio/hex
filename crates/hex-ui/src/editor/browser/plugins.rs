@@ -410,7 +410,10 @@ impl EditorView {
         }
     }
 
-    pub(super) fn browser_plugin_heading(group: PluginGroup) -> gpui::Stateful<Div> {
+    pub(super) fn browser_plugin_heading(
+        active_theme: theme::ActiveTheme,
+        group: PluginGroup,
+    ) -> gpui::Stateful<Div> {
         let label = group.label();
         div()
             .id(("browser-vst3-group", group as usize))
@@ -422,10 +425,11 @@ impl EditorView {
             .items_center()
             .text_size(px(10.0))
             .line_height(px(ROW_HEIGHT))
-            .text_color(rgb(theme::color(theme::PaletteRole::Muted)))
+            .text_color(rgb(active_theme.color(theme::PaletteRole::Muted)))
             .child(theme::text(label))
     }
     pub(super) fn plugin_controls(&self, cx: &mut Context<Self>) -> Div {
+        let active_theme = theme::ActiveTheme::get(cx);
         let state = &self.browser.plugins;
         let sources = self.browser.source_preferences.vst3_scan_sources();
         let has_source = sources.system
@@ -450,7 +454,7 @@ impl EditorView {
                     cx,
                 )
             })
-            .text_color(rgb(theme::color(if can_scan || state.busy {
+            .text_color(rgb(active_theme.color(if can_scan || state.busy {
                 theme::PaletteRole::Text
             } else {
                 theme::PaletteRole::Muted
@@ -509,7 +513,7 @@ impl EditorView {
             .child(
                 div()
                     .text_xs()
-                    .text_color(rgb(theme::color(theme::PaletteRole::Muted)))
+                    .text_color(rgb(active_theme.color(theme::PaletteRole::Muted)))
                     .child(theme::text(if state.loading {
                         "loading plugin catalog…"
                     } else if !has_source && !state.busy {
@@ -847,8 +851,9 @@ impl EditorView {
             hex_session::service::text::verbatim(row.module.display()),
             row.status
         );
+        let active_theme = theme::ActiveTheme::get(cx);
         let selected = self.browser.results_focused && self.browser.selected_index == index;
-        let row = result_row(selected)
+        let row = result_row(active_theme, selected)
             .id(("browser-vst3", index))
             .debug_selector(move || format!("browser-vst3-row-{index}"))
             .tooltip(move |_, cx| layout::browser_label_tooltip(&tooltip, cx))
@@ -872,6 +877,7 @@ impl EditorView {
             )
             .child(
                 result_label(
+                    active_theme,
                     hex_session::service::text::verbatim(&row.name),
                     selected,
                     theme::PaletteRole::Text,
@@ -879,8 +885,13 @@ impl EditorView {
                 .debug_selector(move || format!("browser-vst3-name-{index}")),
             )
             .child(
-                result_label(row.status, selected, theme::PaletteRole::Muted)
-                    .debug_selector(move || format!("browser-vst3-status-{index}")),
+                result_label(
+                    active_theme,
+                    row.status,
+                    selected,
+                    theme::PaletteRole::Muted,
+                )
+                .debug_selector(move || format!("browser-vst3-status-{index}")),
             );
         Self::with_browser_device_drag(row, payload, cx)
     }

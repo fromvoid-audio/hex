@@ -7,6 +7,7 @@ pub(in crate::editor) fn render_midi_processor(
     cx: &mut Context<EditorView>,
     device: &hex_project::Device,
 ) -> Stateful<Div> {
+    let active_theme = theme::ActiveTheme::get(cx);
     let device_id = device.id();
     let selected = view.device_panel.is_selected(device_id);
     let device_view = view
@@ -71,16 +72,17 @@ pub(in crate::editor) fn render_midi_processor(
                     NativeDeviceClass::MidiProcessor,
                     theme::text(device_view.name.clone()),
                 ),
-                theme::device_frame_style(selected),
+                theme::device_frame_style(active_theme, selected),
                 leading,
                 header_actions,
                 body,
             )
         }
         Err(error) => {
-            let body = crate::device_composition::unsupported_body(theme::text(format!(
-                "unsupported midi processor state · {error}"
-            )))
+            let body = crate::device_composition::unsupported_body(
+                active_theme,
+                theme::text(format!("unsupported midi processor state · {error}")),
+            )
             .id(ElementId::Name(
                 format!("device-body-{}", device_id.value()).into(),
             ))
@@ -94,7 +96,7 @@ pub(in crate::editor) fn render_midi_processor(
             );
             device_frame(
                 device_drag_title(view, cx, device, NativeDeviceClass::MidiProcessor, title),
-                theme::device_frame_style(selected),
+                theme::device_frame_style(active_theme, selected),
                 leading,
                 header_actions,
                 body,
@@ -137,6 +139,7 @@ pub(in crate::editor) fn render_effect(
     track: TrackId,
     device: &hex_project::Device,
 ) -> Stateful<Div> {
+    let active_theme = theme::ActiveTheme::get(cx);
     let device_id = device.id();
     let selected = view.device_panel.is_selected(device_id);
     let device_view = view
@@ -189,7 +192,7 @@ pub(in crate::editor) fn render_effect(
                     NativeDeviceClass::Effect,
                     view.vst3_device_title(device),
                 ),
-                theme::device_frame_style(selected),
+                theme::device_frame_style(active_theme, selected),
                 leading,
                 header_actions,
                 body,
@@ -291,7 +294,7 @@ pub(in crate::editor) fn render_effect(
                     NativeDeviceClass::Effect,
                     theme::text(device_view.name.clone()),
                 ),
-                theme::device_frame_style(selected),
+                theme::device_frame_style(active_theme, selected),
                 leading,
                 header_actions,
                 body,
@@ -300,9 +303,10 @@ pub(in crate::editor) fn render_effect(
             )
         }
         Err(error) => {
-            let body = crate::device_composition::unsupported_body(theme::text(format!(
-                "unsupported device state · {error}"
-            )))
+            let body = crate::device_composition::unsupported_body(
+                active_theme,
+                theme::text(format!("unsupported device state · {error}")),
+            )
             .id(ElementId::Name(
                 format!("device-body-{}", device_id.value()).into(),
             ))
@@ -316,7 +320,7 @@ pub(in crate::editor) fn render_effect(
             );
             device_frame(
                 device_drag_title(view, cx, device, NativeDeviceClass::Effect, title),
-                theme::device_frame_style(selected),
+                theme::device_frame_style(active_theme, selected),
                 leading,
                 header_actions,
                 body,
@@ -340,7 +344,7 @@ pub(in crate::editor) fn render_effect(
         .state
         .as_ref()
         .map_or(0, |state| nested::depth(&state.project, device_id));
-    let marker = nested::membership_marker(device, nest_depth);
+    let marker = nested::membership_marker(active_theme, device, nest_depth);
     let rendered = div()
         .relative()
         .min_w(px(card_width - device_meter::WIDTH))

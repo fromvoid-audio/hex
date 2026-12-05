@@ -20,11 +20,12 @@ use windows::store_visible_window;
 pub(super) use windows::visible_lane_window;
 
 fn lane_button(
+    theme: impl theme::ThemeSource,
     label: &'static str,
     tooltip: &'static str,
     id: SharedString,
 ) -> gpui::Stateful<Div> {
-    hex_widgets::action(theme::text(label), theme::action_style())
+    hex_widgets::action(theme::text(label), theme::action_style(theme))
         .id(id)
         .tooltip(move |_, cx| {
             cx.new(|_| super::super::transport::MiniTooltip {
@@ -70,6 +71,7 @@ pub(in crate::editor) fn rows(
     if !view.tracks.automation_view.enabled {
         return div();
     }
+    let active_theme = theme::ActiveTheme::get(cx);
     let count = view
         .tracks
         .automation_view
@@ -188,7 +190,10 @@ pub(in crate::editor) fn rows(
             .px(px(3.0))
             .text_xs()
             .border_l_1()
-            .border_color(rgb(theme::color(theme::PaletteRole::Border)))
+            .border_color(rgb(theme::color_in(
+                active_theme,
+                theme::PaletteRole::Border,
+            )))
             .child(div().truncate().h(px(22.0)).child(theme::text(name)))
             .child(
                 div()
@@ -196,6 +201,7 @@ pub(in crate::editor) fn rows(
                     .gap(px(2.0))
                     .child(
                         lane_button(
+                            active_theme,
                             "…",
                             "automation lane options",
                             gpui::SharedString::from(format!(
@@ -214,6 +220,7 @@ pub(in crate::editor) fn rows(
                     )
                     .child(
                         lane_button(
+                            active_theme,
                             "×",
                             "hide lane · keep automation",
                             gpui::SharedString::from(format!(
@@ -240,8 +247,14 @@ pub(in crate::editor) fn rows(
                     format!("automation-lane-{}-{}", target.device.value(), target.key())
                 })
                 .border_t_1()
-                .border_color(rgb(theme::color(theme::PaletteRole::Border)))
-                .bg(rgb(theme::color(theme::PaletteRole::Surface)))
+                .border_color(rgb(theme::color_in(
+                    active_theme,
+                    theme::PaletteRole::Border,
+                )))
+                .bg(rgb(theme::color_in(
+                    active_theme,
+                    theme::PaletteRole::Surface,
+                )))
                 .child(plot(view, state, entry, viewport, false, cx))
                 .child(header),
         );

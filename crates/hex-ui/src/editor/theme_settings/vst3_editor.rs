@@ -106,7 +106,7 @@ impl EditorView {
     }
 
     pub(super) fn vst3_editor_settings_row(&mut self, cx: &mut Context<Self>) -> Div {
-        let style = theme::control_style();
+        let style = theme::control_style(&*cx);
         let state = &mut self.settings.theme.vst3_editor;
         let checked = state
             .preferences

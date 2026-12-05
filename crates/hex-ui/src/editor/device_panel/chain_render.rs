@@ -36,7 +36,7 @@ pub(in crate::editor) fn view(
         cancel_sampler_boundary(view);
     }
     let Some(state) = view.state.as_ref().cloned() else {
-        return empty_panel("project is still loading");
+        return empty_panel(&*cx, "project is still loading");
     };
     let inventory_is_current = view
         .device_panel
@@ -116,7 +116,7 @@ pub(in crate::editor) fn view(
                 if view.device_panel.gesture.snapshot().is_some() {
                     let _ = view.cancel_device_gesture();
                     view.device_panel.message = Some("canceling removed device edit".into());
-                    return empty_panel("canceling removed device edit");
+                    return empty_panel(&*cx, "canceling removed device edit");
                 }
             } else if !finalize_controls(view, cx) {
                 view.device_panel.message = Some("finish the active device value first".into());
@@ -135,7 +135,7 @@ pub(in crate::editor) fn view(
         Some(owner) => render_owner(view, hovered_meter, window, cx, &state, owner),
         None => {
             let manager = source_manager::button(view, window.as_deref(), cx);
-            empty_panel("select a track or return to view devices")
+            empty_panel(&*cx, "select a track or return to view devices")
                 .children(std::iter::once(manager))
                 .on_drop(crate::editor::sampler_load::track_drop_listener(
                     cx,
@@ -186,18 +186,22 @@ pub(in crate::editor) fn render_owner(
     }
 }
 
-pub(in crate::editor) fn menu_message(message: &str) -> Div {
+pub(in crate::editor) fn menu_message(theme: impl theme::ThemeSource, message: &str) -> Div {
     div()
         .h(px(18.0))
         .flex()
         .items_center()
         .px(px(4.0))
         .text_xs()
-        .text_color(rgb(theme::color(theme::PaletteRole::Muted)))
+        .text_color(rgb(theme::color_in(theme, theme::PaletteRole::Muted)))
         .child(theme::text(message))
 }
 
-pub(in crate::editor) fn empty_panel(message: &str) -> Stateful<Div> {
+pub(in crate::editor) fn empty_panel(
+    theme: impl theme::ThemeSource,
+    message: &str,
+) -> Stateful<Div> {
+    let active_theme = theme.active_theme();
     div()
         .id("device-panel-empty")
         .debug_selector(|| "device-panel-empty".into())
@@ -207,9 +211,15 @@ pub(in crate::editor) fn empty_panel(message: &str) -> Stateful<Div> {
         .flex()
         .items_center()
         .px(px(8.0))
-        .bg(rgb(theme::color(theme::PaletteRole::Surface)))
+        .bg(rgb(theme::color_in(
+            active_theme,
+            theme::PaletteRole::Surface,
+        )))
         .text_xs()
-        .text_color(rgb(theme::color(theme::PaletteRole::Muted)))
+        .text_color(rgb(theme::color_in(
+            active_theme,
+            theme::PaletteRole::Muted,
+        )))
         .child(theme::text(message))
 }
 

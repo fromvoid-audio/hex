@@ -251,7 +251,7 @@ pub(super) fn slot_interactive_overlay(
         .clone();
     let click_focus = focus.clone();
     let selector = format!("host-slot-action-{slot_id}");
-    let focus_marker = theme::device_style(theme::DeviceStyleRole::Control).focus_marker;
+    let focus_marker = theme::device_style(&*cx, theme::DeviceStyleRole::Control).focus_marker;
     let output = MappingOutput::main(source_id);
     div()
         .id(ElementId::Name(selector.clone().into()))

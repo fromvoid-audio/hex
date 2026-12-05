@@ -47,7 +47,8 @@ fn held(v: &EditorView, velocity: bool) -> bool {
 }
 fn selected_handles(visual: &mut VisualTestContext) -> usize {
     let scale = gpui::ScaledPixels::from(visual.update(|w, _| w.scale_factor()));
-    let primary: gpui::Background = rgb(theme::color(theme::PaletteRole::Primary)).into();
+    let primary: gpui::Background =
+        rgb(theme::color_in(&*visual, theme::PaletteRole::Primary)).into();
     visual
         .rendered_filled_quads("midi-velocity-lane")
         .iter()

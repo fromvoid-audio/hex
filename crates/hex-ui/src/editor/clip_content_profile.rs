@@ -15,12 +15,10 @@ mod navigation;
 
 struct Scratch {
     path: PathBuf,
-    palette: hex_preferences::ThemePreferences,
     created: bool,
 }
 impl Drop for Scratch {
     fn drop(&mut self) {
-        theme::apply_preferences(self.palette);
         if self.created {
             let _ = std::fs::remove_dir_all(&self.path);
         }
@@ -63,12 +61,11 @@ fn headless_time_selection_framework_profile(cx: &mut TestAppContext) {
     assert!(path.is_file(), "existing 100-track fixture required");
     let mut scratch = Scratch {
         path: crate::test_temp::unique_path("hex-selection-framework"),
-        palette: theme::preferences(),
         created: false,
     };
     std::fs::create_dir(&scratch.path).expect("create isolated profile settings");
     scratch.created = true;
-    theme::apply_preferences(hex_preferences::ThemePreferences::default());
+    cx.update(|cx| theme::apply_preferences_in(cx, hex_preferences::ThemePreferences::default()));
     // TestPlatform uses NoopTextSystem: no native font registration/shaping or
     // rasterization. This explicit diagnostic setup matches ordinary UI tests;
     // production startup still requires the bundled font without a fallback.

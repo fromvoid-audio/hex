@@ -10,6 +10,7 @@ pub(super) fn voices(
     device: DeviceId,
     device_view: &NativeDeviceView,
 ) -> Stateful<Div> {
+    let active_theme = theme::ActiveTheme::get(cx);
     let identity = DeviceControlIdentity {
         class: NativeDeviceClass::Instrument,
         type_id: device_view.type_id,
@@ -60,7 +61,7 @@ pub(super) fn voices(
         .flex()
         .items_center()
         .gap(px(3.0))
-        .child(detail_caption("voices").w(px(36.0)))
+        .child(detail_caption(active_theme, "voices").w(px(36.0)))
         .child(voices)
         .child(glide_enabled)
         .child(glide_time)
@@ -73,6 +74,7 @@ pub(super) fn controls(
     identity: DeviceControlIdentity,
     parameters: &[NativeDeviceParameterView],
 ) -> Div {
+    let active_theme = theme::ActiveTheme::get(cx);
     let mut row = div()
         .w_full()
         .h(px(29.0))
@@ -110,7 +112,7 @@ pub(super) fn controls(
                 .flex()
                 .flex_col()
                 .gap(px(3.0))
-                .child(detail_caption(label))
+                .child(detail_caption(active_theme, label))
                 .child(control.w_full()),
         );
     }
@@ -125,6 +127,7 @@ pub(super) fn expression_routing(
     parameters: &[NativeDeviceParameterView],
 ) -> Div {
     const WIDTHS: [f32; 5] = [70.0, 78.0, 46.0, 78.0, 46.0];
+    let active_theme = theme::ActiveTheme::get(cx);
     let binding = OperatorBinding {
         device,
         identity,
@@ -163,7 +166,7 @@ pub(super) fn expression_routing(
         .skip(1)
     {
         header = header.child(
-            detail_caption(label)
+            detail_caption(active_theme, label)
                 .w(px(WIDTHS[column]))
                 .debug_selector(move || format!("operator-routing-column-{column}")),
         );
@@ -186,18 +189,17 @@ pub(super) fn expression_routing(
             .flex()
             .items_center()
             .gap(px(2.0))
-            .child(detail_caption(source).w(px(WIDTHS[0])));
+            .child(detail_caption(active_theme, source).w(px(WIDTHS[0])));
         for column in 0..4 {
             let parameter = 620 + row as u32 * 4 + column;
             let field = if parameter == 626 || parameter == 634 {
                 // Fixed assignments are descriptive labels, not one-item menus.
                 div()
                     .w(px(WIDTHS[column as usize + 1]))
-                    .child(section_title(if parameter == 626 {
-                        "time"
-                    } else {
-                        "pitch"
-                    }))
+                    .child(section_title(
+                        active_theme,
+                        if parameter == 626 { "time" } else { "pitch" },
+                    ))
             } else {
                 compact_control(
                     view,

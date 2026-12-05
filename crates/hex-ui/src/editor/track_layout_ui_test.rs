@@ -282,7 +282,7 @@ fn tall_track_header_keeps_controls_at_default_offset_and_extends_plate_and_mete
         ]
         .iter()
         .any(|role| visual.rendered_background(header_selector)
-            == Some(gpui::rgb(super::super::theme::color(*role)).into()))
+            == Some(gpui::rgb(super::super::theme::color_in(&visual, *role)).into()))
     );
     let other_name = bounds(&mut visual, "track-name", tracks[1]).center();
     visual.simulate_click(other_name, Modifiers::default());
@@ -301,7 +301,7 @@ fn tall_track_header_keeps_controls_at_default_offset_and_extends_plate_and_mete
         ]
         .iter()
         .any(|role| visual.rendered_background(header_selector)
-            == Some(gpui::rgb(super::super::theme::color(*role)).into()))
+            == Some(gpui::rgb(super::super::theme::color_in(&visual, *role)).into()))
     );
     // A narrow header must still leave a readable label beside the mixer.
     let width_handle = bounds(&mut visual, "track-width-resize", track).center();

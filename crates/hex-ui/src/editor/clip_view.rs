@@ -33,6 +33,7 @@ impl EditorView {
 
     /// One shared picker in the status bar, leaving the editor surface for content.
     pub(super) fn clip_detail_controls(&mut self, cx: &mut Context<Self>) -> gpui::Stateful<Div> {
+        let active_theme = theme::ActiveTheme::get(cx);
         let open = self.audio_detail.clip_view_open;
         let mut row = div()
             .id("clip-view-toggle-row")
@@ -54,11 +55,16 @@ impl EditorView {
                 .flex()
                 .items_center()
                 .text_color(rgb(if self.device_panel.active {
-                    theme::color(theme::PaletteRole::Muted)
+                    theme::color_in(active_theme, theme::PaletteRole::Muted)
                 } else {
-                    theme::color(theme::PaletteRole::Secondary)
+                    theme::color_in(active_theme, theme::PaletteRole::Secondary)
                 }))
-                .hover(|style| style.bg(rgb(theme::color(theme::PaletteRole::Raised))))
+                .hover(move |style| {
+                    style.bg(rgb(theme::color_in(
+                        active_theme,
+                        theme::PaletteRole::Raised,
+                    )))
+                })
                 .cursor(gpui::CursorStyle::PointingHand)
                 .child(theme::text("clip"))
                 .on_click(cx.listener(|view, _, window, cx| {
@@ -78,11 +84,16 @@ impl EditorView {
                 .flex()
                 .items_center()
                 .text_color(rgb(if self.device_panel.active {
-                    theme::color(theme::PaletteRole::SecondaryText)
+                    theme::color_in(active_theme, theme::PaletteRole::SecondaryText)
                 } else {
-                    theme::color(theme::PaletteRole::Muted)
+                    theme::color_in(active_theme, theme::PaletteRole::Muted)
                 }))
-                .hover(|style| style.bg(rgb(theme::color(theme::PaletteRole::Raised))))
+                .hover(move |style| {
+                    style.bg(rgb(theme::color_in(
+                        active_theme,
+                        theme::PaletteRole::Raised,
+                    )))
+                })
                 .cursor(gpui::CursorStyle::PointingHand)
                 .child(theme::text("devices"))
                 .on_click(cx.listener(|view, _, window, cx| {
@@ -109,8 +120,16 @@ impl EditorView {
                         .flex()
                         .items_center()
                         .justify_center()
-                        .text_color(rgb(theme::color(theme::PaletteRole::SecondaryText)))
-                        .hover(|style| style.bg(rgb(theme::color(theme::PaletteRole::Raised))))
+                        .text_color(rgb(theme::color_in(
+                            active_theme,
+                            theme::PaletteRole::SecondaryText,
+                        )))
+                        .hover(move |style| {
+                            style.bg(rgb(theme::color_in(
+                                active_theme,
+                                theme::PaletteRole::Raised,
+                            )))
+                        })
                         .debug_selector(|| "clip-view-toggle".into())
                         .tooltip(move |_, cx| {
                             cx.new(|_| super::transport::MiniTooltip {
@@ -364,6 +383,7 @@ impl EditorView {
         window: &mut gpui::Window,
         cx: &mut Context<Self>,
     ) -> Div {
+        let active_theme = theme::ActiveTheme::get(cx);
         let detail = if plan.open {
             if device_panel {
                 let mut fallback_hover = None;
@@ -391,7 +411,10 @@ impl EditorView {
             .flex_shrink_0()
             .flex()
             .flex_col()
-            .bg(rgb(theme::color(theme::PaletteRole::Surface)))
+            .bg(rgb(theme::color_in(
+                active_theme,
+                theme::PaletteRole::Surface,
+            )))
             .debug_selector(|| "clip-view".into());
         if plan.open {
             if let Some(detail) = detail {
@@ -427,7 +450,10 @@ impl EditorView {
                         .flex()
                         .items_center()
                         .text_xs()
-                        .text_color(rgb(theme::color(theme::PaletteRole::Muted)))
+                        .text_color(rgb(theme::color_in(
+                            active_theme,
+                            theme::PaletteRole::Muted,
+                        )))
                         .child(theme::text("no clip selected"))
                         .debug_selector(|| "clip-detail-empty".into()),
                 );

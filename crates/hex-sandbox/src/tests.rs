@@ -1,18 +1,12 @@
 use super::*;
 use gpui::{Entity, Focusable, Modifiers, MouseButton, TestAppContext, VisualTestContext, size};
 
-struct RestoreTheme(hex_preferences::ThemePreferences);
-impl Drop for RestoreTheme {
-    fn drop(&mut self) {
-        theme::apply_preferences(self.0);
-    }
-}
 fn selector(value: String) -> &'static str {
     Box::leak(value.into_boxed_str())
 }
 fn open(cx: &mut TestAppContext, key: &str) -> (gpui::AnyWindowHandle, Entity<Gallery>) {
     cx.update(hex_widgets::bind_numeric_control_keys);
-    theme::apply_preferences(hex_preferences::ThemePreferences::default());
+    cx.update(|cx| theme::apply_preferences_in(cx, hex_preferences::ThemePreferences::default()));
     let key = key.to_owned();
     let handle = cx.add_window(move |_, cx| {
         let mut view = Gallery::new(cx);
@@ -44,7 +38,6 @@ fn number_id(key: &str, index: usize, suffix: &str) -> &'static str {
 fn catalog_fixture_track_return_labels_reuse_production_geometry_in_bounded_viewports(
     cx: &mut TestAppContext,
 ) {
-    let _restore = RestoreTheme(theme::preferences());
     let (handle, view) = open(cx, "utility");
     let mut visual = VisualTestContext::from_window(handle, cx);
     let entries = view.read_with(cx, |view, _| view.entries.clone());
@@ -99,6 +92,7 @@ fn catalog_fixture_track_return_labels_reuse_production_geometry_in_bounded_view
             assert_eq!(
                 visual.rendered_background("device-frame-header"),
                 Some(gpui::Background::from(rgb(theme::device_style(
+                    &visual,
                     theme::DeviceStyleRole::Layout
                 )
                 .surface)))
@@ -164,7 +158,6 @@ fn catalog_fixture_track_return_labels_reuse_production_geometry_in_bounded_view
 fn selection_focus_hover_and_bypass_preserve_body_paint_and_real_control_footprints(
     cx: &mut TestAppContext,
 ) {
-    let _restore = RestoreTheme(theme::preferences());
     let (handle, view) = open(cx, "utility");
     let mut visual = VisualTestContext::from_window(handle, cx);
     visual.update(|window, _| window.activate_window());
@@ -184,6 +177,7 @@ fn selection_focus_hover_and_bypass_preserve_body_paint_and_real_control_footpri
     assert_eq!(
         visual.rendered_background("device-frame-header"),
         Some(gpui::Background::from(rgb(theme::device_style(
+            &visual,
             theme::DeviceStyleRole::Layout
         )
         .surface)))
@@ -209,7 +203,8 @@ fn selection_focus_hover_and_bypass_preserve_body_paint_and_real_control_footpri
     assert_eq!(
         visual.rendered_background("fixture-header-bypass-indicator"),
         Some(gpui::Background::from(
-            gpui::Hsla::from(rgb(theme::color(theme::PaletteRole::Border))).opacity(0.8)
+            gpui::Hsla::from(rgb(theme::color_in(&visual, theme::PaletteRole::Border)))
+                .opacity(0.8)
         ))
     );
 }
@@ -290,7 +285,6 @@ fn header_power_toggle_keeps_owner_state_when_disabled_and_has_a_full_hit_target
 fn long_active_numeric_draft_keeps_entity_focus_bounds_and_text_across_theme_selection(
     cx: &mut TestAppContext,
 ) {
-    let _restore = RestoreTheme(theme::preferences());
     let (handle, view) = open(cx, "utility");
     let mut visual = VisualTestContext::from_window(handle, cx);
     visual.update(|window, _| window.activate_window());
@@ -326,7 +320,8 @@ fn long_active_numeric_draft_keeps_entity_focus_bounds_and_text_across_theme_sel
     );
     assert_eq!(
         visual.rendered_background(number_id("utility", 0, "-value")),
-        Some(gpui::Background::from(rgb(theme::color(
+        Some(gpui::Background::from(rgb(theme::color_in(
+            &visual,
             theme::PaletteRole::Background
         ))))
     );
@@ -342,7 +337,6 @@ fn long_active_numeric_draft_keeps_entity_focus_bounds_and_text_across_theme_sel
 fn selector_popup_is_real_retained_foreground_and_theme_refresh_keeps_focus(
     cx: &mut TestAppContext,
 ) {
-    let _restore = RestoreTheme(theme::preferences());
     let (handle, view) = open(cx, "saturator");
     let mut visual = VisualTestContext::from_window(handle, cx);
     visual.simulate_resize(size(px(960.0), px(660.0)));
@@ -373,6 +367,7 @@ fn selector_popup_is_real_retained_foreground_and_theme_refresh_keeps_focus(
     assert_eq!(
         visual.rendered_background("fixture-saturator-selector-0-popup"),
         Some(gpui::Background::from(rgb(theme::device_style(
+            &visual,
             theme::DeviceStyleRole::Control
         )
         .surface)))
@@ -409,7 +404,6 @@ fn selector_popup_is_real_retained_foreground_and_theme_refresh_keeps_focus(
 fn disabled_controls_refuse_input_without_losing_selection_geometry_or_local_state(
     cx: &mut TestAppContext,
 ) {
-    let _restore = RestoreTheme(theme::preferences());
     let (handle, view) = open(cx, "utility");
     let mut visual = VisualTestContext::from_window(handle, cx);
     visual.update(|window, _| window.activate_window());
@@ -439,7 +433,6 @@ fn disabled_controls_refuse_input_without_losing_selection_geometry_or_local_sta
 fn production_vector_tabs_keep_one_page_and_stable_graph_slots_through_mixed_input(
     cx: &mut TestAppContext,
 ) {
-    let _restore = RestoreTheme(theme::preferences());
     let (handle, view) = open(cx, VECTOR_KEY);
     let mut visual = VisualTestContext::from_window(handle, cx);
     visual.update(|window, _| window.activate_window());
@@ -466,7 +459,6 @@ fn production_vector_tabs_keep_one_page_and_stable_graph_slots_through_mixed_inp
 fn vector_section_focus_is_independent_and_invalid_drafts_refuse_tab_without_resetting_header(
     cx: &mut TestAppContext,
 ) {
-    let _restore = RestoreTheme(theme::preferences());
     let (handle, view) = open(cx, VECTOR_KEY);
     let mut visual = VisualTestContext::from_window(handle, cx);
     visual.update(|window, _| window.activate_window());
@@ -486,6 +478,7 @@ fn vector_section_focus_is_independent_and_invalid_drafts_refuse_tab_without_res
     assert_eq!(
         visual.rendered_background("fixture-shell-row-0"),
         Some(gpui::Background::from(rgb(theme::device_style(
+            &visual,
             theme::DeviceStyleRole::Layout
         )
         .surface)))
@@ -523,6 +516,7 @@ fn vector_section_focus_is_independent_and_invalid_drafts_refuse_tab_without_res
     assert_eq!(
         visual.rendered_background("fixture-preview-row-0"),
         Some(gpui::Background::from(rgb(theme::device_style(
+            &visual,
             theme::DeviceStyleRole::Layout
         )
         .surface)))
@@ -530,6 +524,7 @@ fn vector_section_focus_is_independent_and_invalid_drafts_refuse_tab_without_res
     assert_eq!(
         visual.rendered_background("fixture-shell-row-0"),
         Some(gpui::Background::from(rgb(theme::device_style(
+            &visual,
             theme::DeviceStyleRole::Layout
         )
         .rail)))
@@ -606,7 +601,6 @@ fn eq_catalog_uses_shared_live_geometry_controls_and_registered_response_without
 
 #[gpui::test]
 fn shared_housing_visibility_does_not_transfer_to_another_fixture(cx: &mut TestAppContext) {
-    let _restore = RestoreTheme(theme::preferences());
     let (handle, view) = open(cx, "utility");
     let mut visual = VisualTestContext::from_window(handle, cx);
     visual.simulate_resize(size(px(760.0), px(660.0)));
@@ -624,7 +618,6 @@ fn shared_housing_visibility_does_not_transfer_to_another_fixture(cx: &mut TestA
 fn sandbox_horizontal_macro_and_modulator_panels_expand_with_square_slots_and_rings(
     cx: &mut TestAppContext,
 ) {
-    let _restore = RestoreTheme(theme::preferences());
     let (handle, _view) = open(cx, "eq8");
     let mut visual = VisualTestContext::from_window(handle, cx);
     visual.simulate_resize(size(px(1100.0), px(660.0)));

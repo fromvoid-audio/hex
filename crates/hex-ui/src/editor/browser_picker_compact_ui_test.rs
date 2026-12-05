@@ -56,8 +56,11 @@ fn browser_picker_compact_rows_share_blue_selection_and_readable_ink(cx: &mut Te
         "browser-collection-1",
         "browser-collection-2",
     ];
-    let fill = theme::color(theme::PaletteRole::Secondary);
-    let ink = theme::readable_text(fill, theme::color(theme::PaletteRole::Background));
+    let fill = theme::color_in(&*visual, theme::PaletteRole::Secondary);
+    let ink = theme::readable_text(
+        fill,
+        theme::color_in(&*visual, theme::PaletteRole::Background),
+    );
     for width in [124.0, 23.0] {
         resize(visual, width);
         for row in rows {
@@ -468,8 +471,9 @@ fn help_toggle_preserves_collapsed_source_identification_query_focus_and_changel
     visual.run_until_parked();
     assert_eq!(
         visual.rendered_background("open-changelog"),
-        Some(gpui::Background::from(gpui::rgb(crate::theme::color(
-            crate::theme::PaletteRole::Hover
+        Some(gpui::Background::from(gpui::rgb(crate::theme::color_in(
+            &*visual,
+            crate::theme::PaletteRole::Hover,
         )))),
         "previous tab stop is changelog"
     );

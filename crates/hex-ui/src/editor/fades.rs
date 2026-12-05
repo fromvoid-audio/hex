@@ -20,6 +20,7 @@ impl EditorView {
         state: &ViewState,
         cx: &mut Context<Self>,
     ) -> Option<Div> {
+        let active_theme = theme::ActiveTheme::get(cx);
         let (_, clip_id, _, duration, ..) = self.detail_audio_clip_data()?;
         let clip = state.project.clip(clip_id)?;
         let fade = clip.retained_fade();
@@ -43,6 +44,7 @@ impl EditorView {
         controls = controls
             .child(
                 button(
+                    active_theme,
                     "−",
                     "shorten fade in by 5 ms",
                     ("fade-in-down", clip_id.value()),
@@ -54,6 +56,7 @@ impl EditorView {
             )
             .child(
                 button(
+                    active_theme,
                     "+",
                     "lengthen fade in by 5 ms",
                     ("fade-in-up", clip_id.value()),
@@ -71,7 +74,7 @@ impl EditorView {
                     .min_w_0()
                     .flex_shrink_0()
                     .truncate()
-                    .text_color(rgb(theme::color(theme::PaletteRole::Text)))
+                    .text_color(rgb(theme::color_in(active_theme, theme::PaletteRole::Text)))
                     .tooltip(move |_, cx| {
                         cx.new(|_| ClipTooltip {
                             kind: crate::tooltips::Kind::Identification,
@@ -87,6 +90,7 @@ impl EditorView {
             )
             .child(
                 button(
+                    active_theme,
                     "−",
                     "shorten fade out by 5 ms",
                     ("fade-out-down", clip_id.value()),
@@ -98,6 +102,7 @@ impl EditorView {
             )
             .child(
                 button(
+                    active_theme,
                     "+",
                     "lengthen fade out by 5 ms",
                     ("fade-out-up", clip_id.value()),
@@ -114,7 +119,7 @@ impl EditorView {
                     .min_w_0()
                     .flex_shrink_0()
                     .truncate()
-                    .text_color(rgb(theme::color(theme::PaletteRole::Text)))
+                    .text_color(rgb(theme::color_in(active_theme, theme::PaletteRole::Text)))
                     .tooltip(move |_, cx| {
                         cx.new(|_| ClipTooltip {
                             kind: crate::tooltips::Kind::Identification,
@@ -129,18 +134,23 @@ impl EditorView {
                     .child(theme::text(format!("↘ {}", compact_fade_time(fade_out_ms)))),
             )
             .child(
-                button("×", "reset clip fades", ("fade-reset", clip_id.value()))
-                    .debug_selector(|| "fade-reset".into())
-                    .on_click(cx.listener(|view, _, _, cx| {
-                        view.reset_selected_fades();
-                        cx.notify();
-                    })),
+                button(
+                    active_theme,
+                    "×",
+                    "reset clip fades",
+                    ("fade-reset", clip_id.value()),
+                )
+                .debug_selector(|| "fade-reset".into())
+                .on_click(cx.listener(|view, _, _, cx| {
+                    view.reset_selected_fades();
+                    cx.notify();
+                })),
             );
         if inherited {
             controls = controls.child(
                 div()
                     .id(("fade-inherited", clip_id.value()))
-                    .text_color(rgb(theme::color(theme::PaletteRole::Muted)))
+                    .text_color(rgb(theme::color_in(active_theme, theme::PaletteRole::Muted)))
                     .debug_selector(||"retained-fade-disclosure".into())
                     .tooltip(|_, cx| {
                         cx.new(|_| ClipTooltip { kind: crate::tooltips::Kind::control("retained fades"),

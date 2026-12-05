@@ -878,6 +878,7 @@ impl EditorView {
     }
 
     pub(super) fn sample_filters(&self, cx: &mut Context<Self>) -> Div {
+        let active_theme = theme::ActiveTheme::get(cx);
         let control = self.browser_random_button(cx);
         let mut content = div().flex().flex_col().flex_shrink_0().child(
             div()
@@ -892,7 +893,7 @@ impl EditorView {
                         .min_w_0()
                         .truncate()
                         .text_xs()
-                        .text_color(rgb(theme::color(theme::PaletteRole::Muted)))
+                        .text_color(rgb(active_theme.color(theme::PaletteRole::Muted)))
                         .child(theme::text(self.sample_results_count_text(cx))),
                 )
                 .child(self.browser_icon(
@@ -935,7 +936,7 @@ impl EditorView {
                     .px_1()
                     .cursor_pointer()
                     .text_xs()
-                    .text_color(rgb(theme::color(if active {
+                    .text_color(rgb(active_theme.color(if active {
                         theme::PaletteRole::Secondary
                     } else {
                         theme::PaletteRole::Muted
@@ -1001,7 +1002,7 @@ impl EditorView {
                 div()
                     .px_1()
                     .text_xs()
-                    .text_color(rgb(theme::color(theme::PaletteRole::Muted)))
+                    .text_color(rgb(active_theme.color(theme::PaletteRole::Muted)))
                     .child(theme::text(status)),
             );
         }
@@ -1069,6 +1070,7 @@ impl EditorView {
         spec: PermissionCardSpec,
         cx: &mut Context<Self>,
     ) -> Div {
+        let active_theme = theme::ActiveTheme::get(cx);
         let PermissionCardSpec {
             card_selector,
             open_settings_id,
@@ -1083,7 +1085,7 @@ impl EditorView {
                 .flex_1()
                 .min_w_0()
                 .text_xs()
-                .text_color(rgb(theme::color(theme::PaletteRole::Text)))
+                .text_color(rgb(active_theme.color(theme::PaletteRole::Text)))
                 .child(theme::text(headline)),
         );
         if let Some(dismiss_id) = dismiss_id {
@@ -1099,11 +1101,11 @@ impl EditorView {
                     .justify_center()
                     .cursor_pointer()
                     .text_xs()
-                    .text_color(rgb(theme::color(theme::PaletteRole::Muted)))
-                    .hover(|style| {
+                    .text_color(rgb(active_theme.color(theme::PaletteRole::Muted)))
+                    .hover(move |style| {
                         style
-                            .bg(rgb(theme::color(theme::PaletteRole::Hover)))
-                            .text_color(rgb(theme::color(theme::PaletteRole::Text)))
+                            .bg(rgb(active_theme.color(theme::PaletteRole::Hover)))
+                            .text_color(rgb(active_theme.color(theme::PaletteRole::Text)))
                     })
                     .on_mouse_down(
                         MouseButton::Left,
@@ -1127,12 +1129,14 @@ impl EditorView {
                     .flex()
                     .items_center()
                     .cursor_pointer()
-                    .bg(rgb(theme::color(theme::PaletteRole::Surface)))
-                    .hover(|style| style.bg(rgb(theme::color(theme::PaletteRole::Hover))))
+                    .bg(rgb(active_theme.color(theme::PaletteRole::Surface)))
+                    .hover(move |style| {
+                        style.bg(rgb(active_theme.color(theme::PaletteRole::Hover)))
+                    })
                     .border_1()
-                    .border_color(rgb(theme::color(theme::PaletteRole::Border)))
+                    .border_color(rgb(active_theme.color(theme::PaletteRole::Border)))
                     .text_xs()
-                    .text_color(rgb(theme::color(theme::PaletteRole::Secondary)))
+                    .text_color(rgb(active_theme.color(theme::PaletteRole::Secondary)))
                     .on_mouse_down(
                         MouseButton::Left,
                         cx.listener(|view, _, _, cx| {
@@ -1154,12 +1158,12 @@ impl EditorView {
                 .flex()
                 .items_center()
                 .cursor_pointer()
-                .bg(rgb(theme::color(theme::PaletteRole::Surface)))
-                .hover(|style| style.bg(rgb(theme::color(theme::PaletteRole::Hover))))
+                .bg(rgb(active_theme.color(theme::PaletteRole::Surface)))
+                .hover(move |style| style.bg(rgb(active_theme.color(theme::PaletteRole::Hover))))
                 .border_1()
-                .border_color(rgb(theme::color(theme::PaletteRole::Border)))
+                .border_color(rgb(active_theme.color(theme::PaletteRole::Border)))
                 .text_xs()
-                .text_color(rgb(theme::color(theme::PaletteRole::Text)))
+                .text_color(rgb(active_theme.color(theme::PaletteRole::Text)))
                 .on_mouse_down(
                     MouseButton::Left,
                     cx.listener(move |view, _, _, cx| {
@@ -1174,9 +1178,9 @@ impl EditorView {
             .my_1()
             .p_2()
             .rounded(px(4.0))
-            .bg(rgb(theme::color(theme::PaletteRole::Raised)))
+            .bg(rgb(active_theme.color(theme::PaletteRole::Raised)))
             .border_1()
-            .border_color(rgb(theme::color(theme::PaletteRole::Border)))
+            .border_color(rgb(active_theme.color(theme::PaletteRole::Border)))
             .flex()
             .flex_col()
             .gap_1()
@@ -1184,7 +1188,7 @@ impl EditorView {
             .child(
                 div()
                     .text_xs()
-                    .text_color(rgb(theme::color(theme::PaletteRole::Muted)))
+                    .text_color(rgb(active_theme.color(theme::PaletteRole::Muted)))
                     .child(theme::text(detail)),
             )
             .child(actions)

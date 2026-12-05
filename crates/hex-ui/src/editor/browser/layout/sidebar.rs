@@ -4,6 +4,7 @@ use super::*;
 // Disabled controls reserve the requested widgets without implying saved tags/collections.
 impl EditorView {
     fn browser_history_arrow(&self, forward: bool, cx: &mut Context<Self>) -> gpui::Stateful<Div> {
+        let active_theme = theme::ActiveTheme::get(cx);
         let enabled = if forward {
             self.browser.history.can_forward()
         } else {
@@ -16,7 +17,7 @@ impl EditorView {
         };
         hex_widgets::action(
             theme::text(if forward { "›" } else { "‹" }),
-            theme::action_style(),
+            theme::action_style(active_theme),
         )
         .id(selector)
         .debug_selector(move || selector.to_owned())
@@ -26,7 +27,7 @@ impl EditorView {
         .when(enabled, |button| {
             button
                 .cursor_pointer()
-                .text_color(rgb(theme::color(theme::PaletteRole::Text)))
+                .text_color(rgb(active_theme.color(theme::PaletteRole::Text)))
         })
         .tooltip(move |_, cx| {
             cx.new(|_| crate::editor::transport::MiniTooltip {
@@ -51,7 +52,8 @@ impl EditorView {
     }
 
     pub(in crate::editor::browser) fn browser_toolbar(&self, cx: &mut Context<Self>) -> Div {
-        browser_divider()
+        let active_theme = theme::ActiveTheme::get(cx);
+        browser_divider(active_theme)
             .h(px(24.0))
             .flex_shrink_0()
             .flex()
@@ -98,7 +100,7 @@ impl EditorView {
                 .debug_selector(|| "browser-insert-grid".to_owned())
                 .when(
                     self.recording.input_quantization != hex_project::InputQuantization::Off,
-                    |button| button.text_color(rgb(theme::color(theme::PaletteRole::Primary))),
+                    |button| button.text_color(rgb(active_theme.color(theme::PaletteRole::Primary))),
                 ),
             )
             .child(self.browser_icon(
@@ -136,7 +138,7 @@ impl EditorView {
     fn browser_reveal_button(&self, cx: &mut Context<Self>) -> gpui::Stateful<Div> {
         let target = self.browser_selected_sample(cx);
         let enabled = target.is_some();
-        hex_widgets::action(theme::text("◎"), theme::action_style())
+        hex_widgets::action(theme::text("◎"), theme::action_style(&*cx))
             .id("browser-reveal-sample")
             .debug_selector(|| "browser-reveal-sample".to_owned())
             .w(px(22.0))
@@ -227,53 +229,57 @@ impl EditorView {
     }
 
     fn browser_collections(&self, compact: bool, cx: &mut Context<Self>) -> gpui::Stateful<Div> {
+        let active_theme = theme::ActiveTheme::get(cx);
         let editing = self.browser.layout.collections_editing;
-        let heading = picker_group_heading("collections", compact).when(!compact, |row| {
-            row.child(
-                div()
-                    .id("browser-collections-edit")
-                    .debug_selector(|| "browser-collections-edit".into())
-                    .absolute()
-                    .right_1()
-                    .top_0()
-                    .bottom_0()
-                    .flex()
-                    .items_center()
-                    .px_1()
-                    .cursor_pointer()
-                    .text_size(px(10.0))
-                    .text_color(rgb(theme::color(if editing {
-                        theme::PaletteRole::Primary
-                    } else {
-                        theme::PaletteRole::Muted
-                    })))
-                    .hover(|style| style.text_color(rgb(theme::color(theme::PaletteRole::Text))))
-                    .tooltip(move |_, cx| {
-                        browser_label_tooltip(
-                            if editing {
-                                "finish editing collections"
-                            } else {
-                                "edit collections · enable, disable, or rename up to 8"
-                            },
-                            cx,
+        let heading =
+            picker_group_heading(active_theme, "collections", compact).when(!compact, |row| {
+                row.child(
+                    div()
+                        .id("browser-collections-edit")
+                        .debug_selector(|| "browser-collections-edit".into())
+                        .absolute()
+                        .right_1()
+                        .top_0()
+                        .bottom_0()
+                        .flex()
+                        .items_center()
+                        .px_1()
+                        .cursor_pointer()
+                        .text_size(px(10.0))
+                        .text_color(rgb(active_theme.color(if editing {
+                            theme::PaletteRole::Primary
+                        } else {
+                            theme::PaletteRole::Muted
+                        })))
+                        .hover(move |style| {
+                            style.text_color(rgb(active_theme.color(theme::PaletteRole::Text)))
+                        })
+                        .tooltip(move |_, cx| {
+                            browser_label_tooltip(
+                                if editing {
+                                    "finish editing collections"
+                                } else {
+                                    "edit collections · enable, disable, or rename up to 8"
+                                },
+                                cx,
+                            )
+                        })
+                        .on_mouse_down(
+                            MouseButton::Left,
+                            cx.listener(|view, _, window, cx| {
+                                window.prevent_default();
+                                cx.stop_propagation();
+                                view.browser.layout.collections_editing =
+                                    !view.browser.layout.collections_editing;
+                                if !view.browser.layout.collections_editing {
+                                    view.browser.layout.collection_rename_input = None;
+                                }
+                                cx.notify();
+                            }),
                         )
-                    })
-                    .on_mouse_down(
-                        MouseButton::Left,
-                        cx.listener(|view, _, window, cx| {
-                            window.prevent_default();
-                            cx.stop_propagation();
-                            view.browser.layout.collections_editing =
-                                !view.browser.layout.collections_editing;
-                            if !view.browser.layout.collections_editing {
-                                view.browser.layout.collection_rename_input = None;
-                            }
-                            cx.notify();
-                        }),
-                    )
-                    .child(theme::text(if editing { "done" } else { "edit" })),
-            )
-        });
+                        .child(theme::text(if editing { "done" } else { "edit" })),
+                )
+            });
         let mut collections = div()
             .id("browser-collections")
             .debug_selector(|| "browser-collections".into())
@@ -301,7 +307,7 @@ impl EditorView {
                 let swatch = div()
                     .size(px(8.0))
                     .flex_shrink_0()
-                    .bg(rgb(theme::element_colors(color).accent))
+                    .bg(rgb(theme::element_colors(active_theme, color).accent))
                     .when(!enabled, |dot| dot.opacity(0.4))
                     .debug_selector(move || format!("browser-picker-glyph-collection-{index}"));
                 let toggle = div()
@@ -315,7 +321,7 @@ impl EditorView {
                     .justify_center()
                     .cursor_pointer()
                     .text_xs()
-                    .text_color(rgb(theme::color(if enabled {
+                    .text_color(rgb(active_theme.color(if enabled {
                         theme::PaletteRole::Primary
                     } else {
                         theme::PaletteRole::Muted
@@ -351,7 +357,7 @@ impl EditorView {
 
                 if let Some(field) = self.collection_rename_field(&name, cx) {
                     collections = collections.child(
-                        picker_row(false, false)
+                        picker_row(active_theme, false, false)
                             .id(("browser-collection", index))
                             .debug_selector(move || format!("browser-collection-{index}"))
                             .px_1()
@@ -364,7 +370,7 @@ impl EditorView {
 
                 let rename_target = menu_target.clone();
                 collections = collections.child(
-                    picker_row(false, !enabled)
+                    picker_row(active_theme, false, !enabled)
                         .id(("browser-collection", index))
                         .debug_selector(move || format!("browser-collection-{index}"))
                         .px_1()
@@ -413,7 +419,7 @@ impl EditorView {
                                 )
                                 .child(
                                     picker_label(name)
-                                        .text_color(rgb(theme::color(if enabled {
+                                        .text_color(rgb(active_theme.color(if enabled {
                                             theme::PaletteRole::Text
                                         } else {
                                             theme::PaletteRole::Muted
@@ -436,7 +442,7 @@ impl EditorView {
                 let create_name = slot_name.clone();
                 let tooltip_name = slot_name.clone();
                 collections = collections.child(
-                    picker_row(false, true)
+                    picker_row(active_theme, false, true)
                         .id(("browser-collection-preset", slot_offset))
                         .debug_selector(move || format!("browser-collection-preset-{slot_offset}"))
                         .px_1()
@@ -466,7 +472,7 @@ impl EditorView {
                                 .items_center()
                                 .justify_center()
                                 .text_xs()
-                                .text_color(rgb(theme::color(theme::PaletteRole::Muted)))
+                                .text_color(rgb(active_theme.color(theme::PaletteRole::Muted)))
                                 .child(theme::text("☐")),
                         )
                         .child(
@@ -474,11 +480,11 @@ impl EditorView {
                                 .size(px(8.0))
                                 .flex_shrink_0()
                                 .opacity(0.45)
-                                .bg(rgb(theme::element_colors(slot_color).accent)),
+                                .bg(rgb(theme::element_colors(active_theme, slot_color).accent)),
                         )
                         .child(
                             picker_label(slot_name)
-                                .text_color(rgb(theme::color(theme::PaletteRole::Muted))),
+                                .text_color(rgb(active_theme.color(theme::PaletteRole::Muted))),
                         ),
                 );
             }
@@ -501,12 +507,12 @@ impl EditorView {
             let icon = picker_icon(
                 div()
                     .size(px(8.0))
-                    .bg(rgb(theme::element_colors(color).accent))
+                    .bg(rgb(theme::element_colors(active_theme, color).accent))
                     .debug_selector(move || format!("browser-picker-glyph-collection-{index}")),
             );
             if let Some(field) = self.collection_rename_field(&name, cx) {
                 collections = collections.child(
-                    picker_row(active, false)
+                    picker_row(active_theme, active, false)
                         .id(("browser-collection", index))
                         .debug_selector(move || format!("browser-collection-{index}"))
                         .child(icon)
@@ -514,7 +520,7 @@ impl EditorView {
                 );
                 continue;
             }
-            let accent = theme::element_colors(color).accent;
+            let accent = theme::element_colors(active_theme, color).accent;
             let drop_entity = cx.entity();
             let tooltip_entity = drop_entity.clone();
             let drop_target = menu_target.clone();
@@ -522,7 +528,7 @@ impl EditorView {
             let drop_name_audio = name.clone();
             let drop_name_device = name.clone();
             collections = collections.child(
-                picker_row(active, false)
+                picker_row(active_theme, active, false)
                     .id(("browser-collection", index))
                     .debug_selector(move || format!("browser-collection-{index}"))
                     .tooltip(move |_, cx| {
@@ -556,15 +562,15 @@ impl EditorView {
                         }
                         false
                     })
-                    .drag_over::<drag::BrowserAudioDrag>(move |style, _, _, _| {
+                    .drag_over::<drag::BrowserAudioDrag>(move |style, _, _, cx| {
                         style
-                            .bg(rgb(theme::color(theme::PaletteRole::Hover)))
+                            .bg(rgb(theme::color_in(cx, theme::PaletteRole::Hover)))
                             .border_1()
                             .border_color(rgb(accent))
                     })
-                    .drag_over::<drag::NativeDeviceDrag>(move |style, _, _, _| {
+                    .drag_over::<drag::NativeDeviceDrag>(move |style, _, _, cx| {
                         style
-                            .bg(rgb(theme::color(theme::PaletteRole::Hover)))
+                            .bg(rgb(theme::color_in(cx, theme::PaletteRole::Hover)))
                             .border_1()
                             .border_color(rgb(accent))
                     })
@@ -656,6 +662,7 @@ impl EditorView {
         width: f32,
         cx: &mut Context<Self>,
     ) -> gpui::Stateful<Div> {
+        let active_theme = theme::ActiveTheme::get(cx);
         let width = self.browser.layout.sidebar_width(width);
         let compact = width == PICKER_MIN_WIDTH;
         let mut sidebar = div()
@@ -667,7 +674,7 @@ impl EditorView {
             .overflow_y_scroll()
             .flex()
             .flex_col()
-            .child(picker_group_heading("library", compact));
+            .child(picker_group_heading(active_theme, "library", compact));
         for index in self.browser.layout.section_order {
             let (section, name) = SECTIONS[index].clone();
             if !self.browser.layout.visible[index] {
@@ -677,13 +684,13 @@ impl EditorView {
             let icon = picker_icon(
                 browser_vector_icon_colored(
                     self.browser.layout.section_icon_path(index),
-                    picker_ink(active, false),
+                    picker_ink(active_theme, active, false),
                 )
                 .debug_selector(move || format!("browser-picker-glyph-section-{index}")),
             );
             sidebar =
                 sidebar.child(
-                    picker_row(active, false)
+                    picker_row(active_theme, active, false)
                         .id(("browser-section", index))
                         .debug_selector(move || format!("browser-section-{name}"))
                         .tooltip(move |_, cx| browser_label_tooltip(name, cx))
@@ -729,7 +736,7 @@ impl EditorView {
         ));
         if self.browser.layout.settings_visible {
             sidebar = sidebar.children([self.plugin_scan_settings(cx)]);
-            sidebar = sidebar.child(picker_group_heading("sections", compact));
+            sidebar = sidebar.child(picker_group_heading(active_theme, "sections", compact));
             let section_order = self.browser.layout.section_order;
             for (order_pos, index) in section_order.into_iter().enumerate() {
                 let (_, name) = SECTIONS[index];
@@ -863,6 +870,7 @@ impl EditorView {
                                     }),
                                 )
                                 .child(browser_vector_icon(
+                                    active_theme,
                                     self.browser.layout.section_icon_path(index),
                                 )),
                         ),
@@ -909,13 +917,13 @@ impl EditorView {
         let active = self.browser.section == BrowserSection::ProjectSamples;
         let icon = picker_icon(browser_vector_icon_colored(
             ICONS[0],
-            picker_ink(active, false),
+            picker_ink(active_theme, active, false),
         ));
         let sources = sidebar
             .child(self.browser_places(compact, cx))
-            .child(picker_group_heading("project", compact))
+            .child(picker_group_heading(active_theme, "project", compact))
             .child(
-                picker_row(active, false)
+                picker_row(active_theme, active, false)
                     .id("browser-project-samples")
                     .debug_selector(|| "browser-project-samples".to_owned())
                     .tooltip(|_, cx| browser_label_tooltip("project samples", cx))
@@ -941,12 +949,13 @@ impl EditorView {
             .flex()
             .flex_col()
             .border_r_1()
-            .border_color(rgb(theme::color(theme::PaletteRole::Border)))
+            .border_color(rgb(active_theme.color(theme::PaletteRole::Border)))
             .child(sources)
             .child(self.browser_collections(compact, cx))
     }
 
     fn browser_places(&self, compact: bool, cx: &mut Context<Self>) -> gpui::Stateful<Div> {
+        let active_theme = theme::ActiveTheme::get(cx);
         let drop_entity = cx.entity();
         let mut places = div()
             .id("browser-places-drop")
@@ -967,17 +976,24 @@ impl EditorView {
                                 || view.browser.places.len() < PLACE_CAPACITY)
                     })
             })
-            .drag_over::<folder_places::FolderDrag>(|style, _, _, _| {
+            .drag_over::<folder_places::FolderDrag>(|style, _, _, cx| {
+                let active_theme = theme::ActiveTheme::get(cx);
                 style
-                    .bg(rgb(theme::color(theme::PaletteRole::Hover)))
-                    .border_color(rgb(theme::color(theme::PaletteRole::Secondary)))
+                    .bg(rgb(theme::color_in(
+                        active_theme,
+                        theme::PaletteRole::Hover,
+                    )))
+                    .border_color(rgb(theme::color_in(
+                        active_theme,
+                        theme::PaletteRole::Secondary,
+                    )))
             })
             .on_drop(
                 cx.listener(|view, drag: &folder_places::FolderDrag, _, cx| {
                     view.bookmark_browser_folder(drag, cx);
                 }),
             )
-            .child(picker_group_heading("places", compact));
+            .child(picker_group_heading(active_theme, "places", compact));
         for (index, place) in self.browser.places.iter().take(PLACE_CAPACITY).enumerate() {
             if !self.browser_place_visible(place) {
                 continue;
@@ -1002,12 +1018,12 @@ impl EditorView {
             let icon = picker_icon(
                 browser_vector_icon_colored(
                     self.browser_place_icon_path(place),
-                    picker_ink(active, missing),
+                    picker_ink(active_theme, active, missing),
                 )
                 .debug_selector(move || format!("browser-picker-glyph-place-{index}")),
             );
             places = places.child(
-                picker_row(active, missing)
+                picker_row(active_theme, active, missing)
                     .relative()
                     .id(("browser-place", index))
                     .debug_selector(move || format!("browser-place-{index}"))
@@ -1069,7 +1085,7 @@ impl EditorView {
         if let Some(status) = &self.browser.places_status {
             let tooltip = status.clone();
             places = places.child(
-                picker_heading(status)
+                picker_heading(active_theme, status)
                     .id("browser-places-status")
                     .debug_selector(|| "browser-places-status".into())
                     .whitespace_nowrap()
@@ -1085,6 +1101,7 @@ impl EditorView {
         width: f32,
         cx: &mut Context<Self>,
     ) -> gpui::Stateful<Div> {
+        let active_theme = theme::ActiveTheme::get(cx);
         let entity = cx.entity();
         let sidebar_width = self.browser.layout.sidebar_width(width);
         div()
@@ -1097,6 +1114,7 @@ impl EditorView {
             .relative()
             .group("browser-sidebar-resize")
             .child(resize_divider_line(
+                active_theme,
                 "browser-sidebar-resize",
                 "browser-sidebar-resize-line",
                 self.browser.layout.sidebar_drag.is_some(),

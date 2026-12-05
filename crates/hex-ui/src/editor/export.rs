@@ -434,6 +434,7 @@ impl EditorView {
             (progress.processed_frames.min(progress.total_frames) as f64
                 / progress.total_frames as f64) as f32
         });
+        let active_theme = theme::ActiveTheme::get(cx);
         Some(
             div()
                 .id("export-status-progress")
@@ -443,7 +444,7 @@ impl EditorView {
                 .flex()
                 .items_center()
                 .gap_2()
-                .text_color(rgb(theme::color(PaletteRole::Muted)))
+                .text_color(rgb(active_theme.color(PaletteRole::Muted)))
                 .child(
                     div()
                         .debug_selector(|| "export-progress-track".into())
@@ -451,13 +452,13 @@ impl EditorView {
                         .min_w(px(24.0))
                         .h(px(4.0))
                         .overflow_hidden()
-                        .bg(rgb(theme::color(PaletteRole::Border)))
+                        .bg(rgb(active_theme.color(PaletteRole::Border)))
                         .children(fraction.map(|fraction| {
                             div()
                                 .debug_selector(|| "export-progress-fill".into())
                                 .w(relative(fraction))
                                 .h_full()
-                                .bg(rgb(theme::color(PaletteRole::Primary)))
+                                .bg(rgb(active_theme.color(PaletteRole::Primary)))
                         })),
                 )
                 .child(div().min_w(px(0.0)).truncate().child(theme::text(label)))
@@ -469,7 +470,7 @@ impl EditorView {
                             .flex_shrink_0()
                             .px_1()
                             .cursor_pointer()
-                            .text_color(rgb(theme::color(PaletteRole::Primary)))
+                            .text_color(rgb(active_theme.color(PaletteRole::Primary)))
                             .child(theme::text("cancel"))
                             .on_click(cx.listener(|view, _, _, cx| view.cancel_export(cx))),
                     )

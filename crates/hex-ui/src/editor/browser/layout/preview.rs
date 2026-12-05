@@ -52,6 +52,7 @@ impl EditorView {
         audition_gain: f32,
         cx: &mut Context<Self>,
     ) -> Div {
+        let active_theme = theme::ActiveTheme::get(cx);
         let target_path = self.browser_tag_target_sample(cx);
         let assigned_tags: Vec<String> = target_path
             .as_deref()
@@ -118,11 +119,11 @@ impl EditorView {
                     .cursor_pointer()
                     .px_1()
                     .rounded(px(2.0))
-                    .bg(rgb(theme::color(theme::PaletteRole::Raised)))
+                    .bg(rgb(active_theme.color(theme::PaletteRole::Raised)))
                     .border_1()
-                    .border_color(rgb(theme::color(theme::PaletteRole::Border)))
+                    .border_color(rgb(active_theme.color(theme::PaletteRole::Border)))
                     .text_xs()
-                    .text_color(rgb(theme::color(theme::PaletteRole::Text)))
+                    .text_color(rgb(active_theme.color(theme::PaletteRole::Text)))
                     .on_mouse_down(
                         MouseButton::Left,
                         cx.listener(move |view, _, window, cx| {
@@ -208,11 +209,11 @@ impl EditorView {
                     .flex_shrink_0()
                     .px_1()
                     .rounded(px(2.0))
-                    .bg(rgb(theme::color(theme::PaletteRole::Background)))
+                    .bg(rgb(active_theme.color(theme::PaletteRole::Background)))
                     .border_1()
-                    .border_color(rgb(theme::color(theme::PaletteRole::Border)))
+                    .border_color(rgb(active_theme.color(theme::PaletteRole::Border)))
                     .text_xs()
-                    .text_color(rgb(theme::color(if can_add {
+                    .text_color(rgb(active_theme.color(if can_add {
                         theme::PaletteRole::Text
                     } else {
                         theme::PaletteRole::Muted
@@ -240,11 +241,12 @@ impl EditorView {
         }
         if let Some(ref err) = self.browser.layout.mini_tag_error {
             chips = chips.child(
-                browser_caption(err).text_color(rgb(theme::color(theme::PaletteRole::Primary))),
+                browser_caption(err)
+                    .text_color(rgb(active_theme.color(theme::PaletteRole::Primary))),
             );
         }
 
-        browser_divider()
+        browser_divider(active_theme)
             .h(px(mini_height + 24.0))
             .flex_shrink_0()
             .min_w_0()
@@ -254,7 +256,7 @@ impl EditorView {
             .border_t_1()
             .debug_selector(|| "browser-selection-preview".to_owned())
             .child(
-                browser_divider()
+                browser_divider(active_theme)
                     .relative()
                     .h(px(mini_height))
                     .flex_shrink_0()

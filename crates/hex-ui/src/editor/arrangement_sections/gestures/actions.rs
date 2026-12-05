@@ -568,12 +568,13 @@ impl EditorView {
                 },
             );
         }
+        let active_theme = theme::ActiveTheme::get(cx);
         items.extend(
             ElementColor::TRACK_CHOICES
                 .into_iter()
                 .map(|choice| MenuItem {
                     label: choice.key(),
-                    swatch: Some(theme::element_colors(choice).accent),
+                    swatch: Some(theme::element_colors(active_theme, choice).accent),
                     checked: choice == color,
                     action: make(MenuKind::Color(choice)),
                 }),

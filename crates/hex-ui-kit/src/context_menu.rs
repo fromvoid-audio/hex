@@ -101,6 +101,7 @@ pub fn popup_with_item_state<T: 'static, A: Clone + 'static>(
     presentation: ItemPresentation<A>,
 ) -> Div {
     let (label_for, enabled_for) = presentation;
+    let active_theme = theme::ActiveTheme::get(cx);
     let grid = menu.icon_grid.as_ref();
     let (width, height) = if grid.is_some() {
         (
@@ -133,8 +134,8 @@ pub fn popup_with_item_state<T: 'static, A: Clone + 'static>(
         .track_scroll(&menu.scroll)
         .py(px(2.0))
         .border_1()
-        .border_color(rgb(theme::color(theme::PaletteRole::Muted)))
-        .bg(rgb(theme::color(theme::PaletteRole::Surface)))
+        .border_color(rgb(active_theme.color(theme::PaletteRole::Muted)))
+        .bg(rgb(active_theme.color(theme::PaletteRole::Surface)))
         .text_xs()
         .shadow(vec![BoxShadow {
             color: hsla(0.0, 0.0, 0.0, 0.5),
@@ -157,9 +158,9 @@ pub fn popup_with_item_state<T: 'static, A: Clone + 'static>(
             .and_then(|icons| index.checked_sub(1).and_then(|index| icons.get(index)))
             .copied();
         let row = hex_widgets::action_surface(hex_widgets::ActionStyle {
-            background: theme::color(theme::PaletteRole::Surface),
-            text: theme::color(theme::PaletteRole::Text),
-            hover_background: theme::color(theme::PaletteRole::PrimaryDark),
+            background: active_theme.color(theme::PaletteRole::Surface),
+            text: active_theme.color(theme::PaletteRole::Text),
+            hover_background: active_theme.color(theme::PaletteRole::PrimaryDark),
             hover_text: None,
         })
         .justify_start()
@@ -183,7 +184,7 @@ pub fn popup_with_item_state<T: 'static, A: Clone + 'static>(
             row.w(px(ICON_CELL))
                 .justify_center()
                 .border_1()
-                .border_color(rgb(theme::color(if item.checked {
+                .border_color(rgb(active_theme.color(if item.checked {
                     theme::PaletteRole::Primary
                 } else {
                     theme::PaletteRole::Surface
@@ -201,9 +202,9 @@ pub fn popup_with_item_state<T: 'static, A: Clone + 'static>(
         .when(enabled, |row| row.cursor_pointer())
         .when(!enabled, |row| row.opacity(0.45))
         .bg(rgb(if menu.selected == index {
-            theme::color(theme::PaletteRole::Hover)
+            active_theme.color(theme::PaletteRole::Hover)
         } else {
-            theme::color(theme::PaletteRole::Surface)
+            active_theme.color(theme::PaletteRole::Surface)
         }))
         .children(item.swatch.map(|color| {
             div()
@@ -212,14 +213,14 @@ pub fn popup_with_item_state<T: 'static, A: Clone + 'static>(
                 .h(px(12.0))
                 .mr(px(8.0))
                 .border_1()
-                .border_color(rgb(theme::color(theme::PaletteRole::Muted)))
+                .border_color(rgb(active_theme.color(theme::PaletteRole::Muted)))
                 .bg(rgb(color))
         }))
         .children(glyph.map(|path| {
             gpui::svg()
                 .path(path)
                 .size(px(14.0))
-                .text_color(rgb(theme::color(theme::PaletteRole::Text)))
+                .text_color(rgb(active_theme.color(theme::PaletteRole::Text)))
         }))
         .children(glyph.is_none().then(|| {
             div()
@@ -254,7 +255,7 @@ pub fn popup_with_item_state<T: 'static, A: Clone + 'static>(
                 .w_full()
                 .p(px(3.0))
                 .border_t_1()
-                .border_color(rgb(theme::color(theme::PaletteRole::Muted)))
+                .border_color(rgb(active_theme.color(theme::PaletteRole::Muted)))
                 .flex()
                 .flex_wrap()
                 .children(cells),
@@ -333,16 +334,17 @@ struct MenuTooltip {
     label: gpui::SharedString,
 }
 impl gpui::Render for MenuTooltip {
-    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let active_theme = theme::ActiveTheme::get(cx);
         div()
             .px_2()
             .py_1()
             .border_1()
-            .border_color(rgb(theme::color(theme::PaletteRole::Border)))
-            .bg(rgb(theme::color(theme::PaletteRole::Raised)))
+            .border_color(rgb(active_theme.color(theme::PaletteRole::Border)))
+            .bg(rgb(active_theme.color(theme::PaletteRole::Raised)))
             .font_family(theme::FONT_FAMILY)
             .text_xs()
-            .text_color(rgb(theme::color(theme::PaletteRole::Text)))
+            .text_color(rgb(active_theme.color(theme::PaletteRole::Text)))
             .child(theme::text(&self.label))
     }
 }

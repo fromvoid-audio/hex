@@ -6,20 +6,25 @@ use gpui::{Div, ElementId, PathBuilder, Stateful, canvas, div, point, prelude::*
 pub(super) const NAME_HEIGHT: f32 = 18.0;
 
 pub(super) fn surface(
+    theme: impl theme::ThemeSource,
     id: impl Into<ElementId>,
     width: f32,
     height: f32,
     selected: bool,
     fill: Option<u32>,
 ) -> Stateful<Div> {
+    let theme = theme.active_theme();
     let background = fill.unwrap_or_else(|| {
-        theme::color(if selected {
-            theme::PaletteRole::Raised
-        } else {
-            theme::PaletteRole::Surface
-        })
+        theme::color_in(
+            theme,
+            if selected {
+                theme::PaletteRole::Raised
+            } else {
+                theme::PaletteRole::Surface
+            },
+        )
     });
-    let hover = fill.unwrap_or_else(|| theme::color(theme::PaletteRole::Hover));
+    let hover = fill.unwrap_or_else(|| theme::color_in(theme, theme::PaletteRole::Hover));
     div()
         .id(id.into())
         .w(px(width))
@@ -33,12 +38,12 @@ pub(super) fn surface(
         .px_1()
         .border_l_2()
         .border_b_1()
-        .border_color(rgb(theme::color(theme::PaletteRole::Border)))
+        .border_color(rgb(theme::color_in(theme, theme::PaletteRole::Border)))
         .bg(rgb(background))
         .hover(move |style| style.bg(rgb(hover)))
 }
 
-pub(super) fn name() -> Div {
+pub(super) fn name(theme: impl theme::ThemeSource) -> Div {
     div()
         .w_full()
         .flex_shrink_0()
@@ -47,7 +52,7 @@ pub(super) fn name() -> Div {
         .cursor_pointer()
         .truncate()
         .text_xs()
-        .text_color(rgb(theme::color(theme::PaletteRole::Text)))
+        .text_color(rgb(theme::color_in(theme, theme::PaletteRole::Text)))
 }
 
 /// The name column fills its cell with the track color.
@@ -62,7 +67,6 @@ pub(super) fn name_plate(selector: String, color: u32) -> Div {
 /// Compact selection inset: its left edge is taller than its right edge.
 /// Groups reserve this space even when unselected to keep the fold control stable.
 pub(super) fn selection_marker(selector: String, visible: bool) -> Div {
-    let fill = theme::control_style().rail;
     div()
         .w(px(4.5))
         .h(px(15.0))
@@ -72,7 +76,8 @@ pub(super) fn selection_marker(selector: String, visible: bool) -> Div {
         .children(visible.then(|| {
             canvas(
                 |_, _, _| (),
-                move |bounds, _, window, _| {
+                move |bounds, _, window, cx| {
+                    let fill = theme::control_style(cx).rail;
                     let at = |x, y| bounds.origin + point(px(x), px(y));
                     let mut path = PathBuilder::fill();
                     path.move_to(at(0.0, 1.3));
@@ -93,7 +98,7 @@ pub(super) fn selection_marker(selector: String, visible: bool) -> Div {
         }))
 }
 
-pub(super) fn selection_outline(selector: String) -> Div {
+pub(super) fn selection_outline(theme: impl theme::ThemeSource, selector: String) -> Div {
     div()
         .absolute()
         // Account for the surface's existing left/bottom layout borders.
@@ -103,5 +108,5 @@ pub(super) fn selection_outline(selector: String) -> Div {
         .bottom_0()
         .border_1()
         .debug_selector(move || selector.clone())
-        .border_color(rgb(theme::color(theme::PaletteRole::Primary)))
+        .border_color(rgb(theme::color_in(theme, theme::PaletteRole::Primary)))
 }

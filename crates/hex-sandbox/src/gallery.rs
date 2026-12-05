@@ -203,7 +203,8 @@ impl Gallery {
     }
 
     pub(super) fn restyle(&mut self, cx: &mut Context<Self>) {
-        self.alternate = theme::preferences_in(cx) != hex_preferences::ThemePreferences::default();
+        self.alternate =
+            theme::preferences_in(&*cx) != hex_preferences::ThemePreferences::default();
         for fixture in self.fixtures.values() {
             fixture.sync(self.disabled, cx);
         }
@@ -250,13 +251,21 @@ impl Gallery {
         cx.notify();
     }
 
-    fn button(&self, id: &'static str, label: &str) -> gpui::Stateful<Div> {
-        hex_widgets::device_action(theme::text(label), theme::device_segment_style(false))
-            .id(id)
-            .debug_selector(move || id.into())
-            .w(px(112.0))
-            .h(px(22.0))
-            .cursor_pointer()
+    fn button(
+        &self,
+        active_theme: theme::ActiveTheme,
+        id: &'static str,
+        label: &str,
+    ) -> gpui::Stateful<Div> {
+        hex_widgets::device_action(
+            theme::text(label),
+            theme::device_segment_style(active_theme, false),
+        )
+        .id(id)
+        .debug_selector(move || id.into())
+        .w(px(112.0))
+        .h(px(22.0))
+        .cursor_pointer()
     }
 }
 
@@ -273,6 +282,7 @@ impl Render for Gallery {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.ensure_fixture(cx);
         self.observe_vector_focus(window, cx);
+        let active_theme = theme::ActiveTheme::get(cx);
         let mut navigation = div()
             .id("gallery-navigation")
             .w(px(172.0))
@@ -289,7 +299,10 @@ impl Render for Gallery {
                 navigation = navigation.child(
                     div()
                         .pt(px(if index == 0 { 0.0 } else { 4.0 }))
-                        .text_color(rgb(theme::color(theme::PaletteRole::Muted)))
+                        .text_color(rgb(theme::color_in(
+                            active_theme,
+                            theme::PaletteRole::Muted,
+                        )))
                         .child(theme::text(entry.category.section_heading())),
                 );
             }
@@ -297,7 +310,7 @@ impl Render for Gallery {
             navigation = navigation.child(
                 hex_widgets::device_segment(
                     theme::text(entry.label.as_str()),
-                    theme::device_segment_style(index == self.selected_index),
+                    theme::device_segment_style(active_theme, index == self.selected_index),
                 )
                 .id(gpui::ElementId::Name(key.clone().into()))
                 .debug_selector(move || key.clone())
@@ -320,6 +333,7 @@ impl Render for Gallery {
             .gap(px(4.0))
             .child(
                 self.button(
+                    active_theme,
                     "select-sample",
                     if self.selected {
                         "clear selection"
@@ -336,6 +350,7 @@ impl Render for Gallery {
             )
             .child(
                 self.button(
+                    active_theme,
                     "disable-sample",
                     if self.disabled {
                         "enable controls"
@@ -350,6 +365,7 @@ impl Render for Gallery {
             )
             .child(
                 self.button(
+                    active_theme,
                     "bypass-sample",
                     if self.bypassed {
                         "enable fixture"
@@ -366,6 +382,7 @@ impl Render for Gallery {
             )
             .child(
                 self.button(
+                    active_theme,
                     "theme-sample",
                     if self.alternate {
                         "default theme"
@@ -376,16 +393,17 @@ impl Render for Gallery {
                 .on_click(cx.listener(|view, _, _, cx| view.set_alternate(!view.alternate, cx))),
             )
             .when(is_effect, |controls| {
-                controls.child(self.button("owner-sample", self.owner.label()).on_click(
-                    cx.listener(|view, _, _, cx| {
-                        view.owner = if view.owner == Owner::Track {
-                            Owner::Return
-                        } else {
-                            Owner::Track
-                        };
-                        cx.notify();
-                    }),
-                ))
+                controls.child(
+                    self.button(active_theme, "owner-sample", self.owner.label())
+                        .on_click(cx.listener(|view, _, _, cx| {
+                            view.owner = if view.owner == Owner::Track {
+                                Owner::Return
+                            } else {
+                                Owner::Track
+                            };
+                            cx.notify();
+                        })),
+                )
             });
         let status = self.error.clone().unwrap_or_else(|| {
             let state_label = if self.disabled {
@@ -419,10 +437,13 @@ impl Render for Gallery {
             .flex_col()
             .p(px(8.0))
             .gap(px(8.0))
-            .bg(rgb(theme::color(theme::PaletteRole::Background)))
+            .bg(rgb(theme::color_in(
+                active_theme,
+                theme::PaletteRole::Background,
+            )))
             .font_family(theme::FONT_FAMILY)
             .text_size(px(10.0))
-            .text_color(rgb(theme::color(theme::PaletteRole::Text)))
+            .text_color(rgb(theme::color_in(active_theme, theme::PaletteRole::Text)))
             .on_key_down(cx.listener(Self::key_down))
             .child(
                 div()

@@ -287,7 +287,7 @@ fn graph_entity(
     response: Result<OverdriveFilterResponse, String>,
     device_view: &NativeDeviceView,
 ) -> Div {
-    let style = theme::device_style(theme::DeviceStyleRole::Display);
+    let style = theme::device_style(&*cx, theme::DeviceStyleRole::Display);
     let mut container = div()
         .debug_selector(move || format!("overdrive-filter-{}", device.value()))
         .w_full()
@@ -360,6 +360,7 @@ pub(super) fn render_body(
     state: &NativeDeviceState,
     device_view: &NativeDeviceView,
 ) -> Stateful<Div> {
+    let active_theme = theme::ActiveTheme::get(cx);
     let response = preview(view, device, state, device_view);
     let graph = graph_entity(view, cx, device, response, device_view);
     let identity = DeviceControlIdentity {
@@ -393,7 +394,7 @@ pub(super) fn render_body(
             })
             .unwrap_or_else(|| div().child(theme::text("unsupported")))
     };
-    let toolbar = crate::device_composition::control_row()
+    let toolbar = crate::device_composition::control_row(active_theme)
         .h(px(22.0))
         .flex_shrink_0()
         .justify_between()
@@ -412,7 +413,7 @@ pub(super) fn render_body(
         .flex()
         .flex_col()
         .gap(px(3.0))
-        .child(crate::device_composition::plot(graph))
+        .child(crate::device_composition::plot(active_theme, graph))
         .child(toolbar);
     let top_dials = div()
         .flex()
@@ -431,6 +432,7 @@ pub(super) fn render_body(
         ))
         .child(control(WET, ControlPresentation::MicroDial, Some("mix")));
     let right = crate::device_composition::dense_rail(
+        active_theme,
         crate::device_composition::rail_column()
             .justify_center()
             .gap(px(6.0))
@@ -439,7 +441,7 @@ pub(super) fn render_body(
     )
     .w(px(DIAL_RAIL_WIDTH))
     .flex_shrink_0();
-    crate::device_composition::split_body(left, right)
+    crate::device_composition::split_body(active_theme, left, right)
         .py(px(3.0))
         .id(ElementId::Name(
             format!("device-body-{}", device.value()).into(),

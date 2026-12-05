@@ -49,7 +49,8 @@ fn audio_event_lower_body_paints_and_repaints_while_upper_rail_moves_range(
             assert_eq!(
                 fill,
                 Some(
-                    gpui::Hsla::from(gpui::rgb(crate::theme::color(
+                    gpui::Hsla::from(gpui::rgb(crate::theme::color_in(
+                        &visual,
                         crate::theme::PaletteRole::Text
                     )))
                     .opacity(crate::theme::TIME_SELECTION_OPACITY)

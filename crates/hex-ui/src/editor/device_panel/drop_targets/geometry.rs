@@ -2,7 +2,8 @@
 use super::*;
 
 // The panel appends at the tail or replaces the existing instrument in place.
-pub(in crate::editor) fn sample_insertion_marker() -> Div {
+pub(in crate::editor) fn sample_insertion_marker(theme: impl theme::ThemeSource) -> Div {
+    let active_theme = theme.active_theme();
     div()
         .absolute()
         .left_0()
@@ -11,8 +12,11 @@ pub(in crate::editor) fn sample_insertion_marker() -> Div {
         .h(px(DEVICE_FRAME_HEIGHT - DEVICE_CHAIN_PADDING))
         // GPUI applies drag styles only to elements with a hitbox.
         .group("sampler-drop-insertion")
-        .group_drag_over::<drag::BrowserAudioDrag>("sampler-drop-panel", |style| {
-            style.bg(rgb(theme::color(theme::PaletteRole::Secondary)))
+        .group_drag_over::<drag::BrowserAudioDrag>("sampler-drop-panel", move |style| {
+            style.bg(rgb(theme::color_in(
+                active_theme,
+                theme::PaletteRole::Secondary,
+            )))
         })
 }
 
@@ -77,10 +81,12 @@ pub(in crate::editor) const REPLACE_PAD_HEIGHT: f32 = 22.0;
 pub(in crate::editor) const REPLACE_PAD_TOP: f32 = 6.0;
 
 pub(in crate::editor) fn with_replace_pad(
+    theme: impl theme::ThemeSource,
     card: Stateful<Div>,
     selector: impl FnOnce() -> String + 'static,
     selected: bool,
 ) -> Stateful<Div> {
+    let active_theme = theme.active_theme();
     card.child(
         div()
             .absolute()
@@ -98,17 +104,23 @@ pub(in crate::editor) fn with_replace_pad(
                     .items_center()
                     .justify_center()
                     .border_1()
-                    .border_color(rgb(theme::color(if selected {
-                        theme::PaletteRole::Secondary
-                    } else {
-                        theme::PaletteRole::Border
-                    })))
-                    .bg(rgb(theme::color(if selected {
-                        theme::PaletteRole::Hover
-                    } else {
-                        theme::PaletteRole::Surface
-                    })))
-                    .text_color(rgb(theme::color(theme::PaletteRole::Text)))
+                    .border_color(rgb(theme::color_in(
+                        active_theme,
+                        if selected {
+                            theme::PaletteRole::Secondary
+                        } else {
+                            theme::PaletteRole::Border
+                        },
+                    )))
+                    .bg(rgb(theme::color_in(
+                        active_theme,
+                        if selected {
+                            theme::PaletteRole::Hover
+                        } else {
+                            theme::PaletteRole::Surface
+                        },
+                    )))
+                    .text_color(rgb(theme::color_in(active_theme, theme::PaletteRole::Text)))
                     .child(theme::text("replace")),
             ),
     )

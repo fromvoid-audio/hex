@@ -78,6 +78,7 @@ pub(super) fn render_body(
     model: &hex_project::Device,
     device_view: &NativeDeviceView,
 ) -> Stateful<Div> {
+    let active_theme = theme::ActiveTheme::get(cx);
     let device = model.id();
     let mode = view
         .device_panel
@@ -185,6 +186,7 @@ pub(super) fn render_body(
             .child(control)
     };
     let rail = crate::device_composition::dense_rail(
+        active_theme,
         crate::device_composition::rail_column()
             .w(px(64.0))
             .flex_shrink_0()
@@ -217,7 +219,10 @@ pub(super) fn render_body(
                     .h(px(10.0))
                     .flex_shrink_0()
                     .text_size(px(7.0))
-                    .text_color(rgb(theme::color(theme::PaletteRole::Muted)))
+                    .text_color(rgb(theme::color_in(
+                        active_theme,
+                        theme::PaletteRole::Muted,
+                    )))
                     .debug_selector(move || {
                         format!("compressor-{mode_name}-detector-{}", device.value())
                     })
@@ -238,7 +243,8 @@ pub(super) fn render_body(
         )
         .children(sidechain)
         .child(tabs);
-    let main = crate::device_composition::plot_column(toolbar, graph, footer).text_size(px(8.0));
+    let main = crate::device_composition::plot_column(active_theme, toolbar, graph, footer)
+        .text_size(px(8.0));
     let row = |label: &str, ctrl: Div| {
         div()
             .h(px(16.0))
@@ -269,6 +275,7 @@ pub(super) fn render_body(
         .child(row("freq", sc_eq_freq))
         .child(row("q", sc_eq_q));
     let extras = crate::device_composition::dense_rail(
+        active_theme,
         div()
             .flex()
             .flex_row()
@@ -278,7 +285,7 @@ pub(super) fn render_body(
     )
     .w(px(192.0))
     .flex_shrink_0();
-    crate::device_composition::split_body(rail, main)
+    crate::device_composition::split_body(active_theme, rail, main)
         .child(extras)
         .id(ElementId::Name(
             format!("device-body-{}", device.value()).into(),

@@ -10,6 +10,7 @@ pub(super) fn toolbar(
     preview: &hex_project::AudioEvents,
     cx: &mut Context<EditorView>,
 ) -> Div {
+    let active_theme = theme::ActiveTheme::get(cx);
     let retained = view
         .audio_detail
         .event
@@ -39,6 +40,7 @@ pub(super) fn toolbar(
             .gap_1()
             .child(
                 waveform::button(
+                    active_theme,
                     "src",
                     "select retained source events · / toggles activation",
                     ("audio-retained-source", 0),
@@ -66,16 +68,22 @@ pub(super) fn toolbar(
                     .items_center()
                     .gap_1()
                     .child(
-                        waveform::button("↑", "parent retained source", ("audio-retained-up", 0))
-                            .debug_selector(|| "audio-retained-up".into())
-                            .on_click(cx.listener(|view, _, window, cx| {
-                                view.audio_detail.focus.focus(window);
-                                view.event_retained_depth(false);
-                                cx.notify();
-                            })),
+                        waveform::button(
+                            active_theme,
+                            "↑",
+                            "parent retained source",
+                            ("audio-retained-up", 0),
+                        )
+                        .debug_selector(|| "audio-retained-up".into())
+                        .on_click(cx.listener(|view, _, window, cx| {
+                            view.audio_detail.focus.focus(window);
+                            view.event_retained_depth(false);
+                            cx.notify();
+                        })),
                     )
                     .child(
                         waveform::button(
+                            active_theme,
                             "‹",
                             "previous retained source event",
                             ("audio-retained-prev", 0),
@@ -87,22 +95,28 @@ pub(super) fn toolbar(
                         })),
                     )
                     .child(
-                        waveform::button("↓", "open retained source", ("audio-retained-down", 0))
-                            .debug_selector(|| "audio-retained-down".into())
-                            .on_click(cx.listener(|view, _, window, cx| {
-                                view.audio_detail.focus.focus(window);
-                                view.event_retained_depth(true);
-                                cx.notify();
-                            })),
+                        waveform::button(
+                            active_theme,
+                            "↓",
+                            "open retained source",
+                            ("audio-retained-down", 0),
+                        )
+                        .debug_selector(|| "audio-retained-down".into())
+                        .on_click(cx.listener(|view, _, window, cx| {
+                            view.audio_detail.focus.focus(window);
+                            view.event_retained_depth(true);
+                            cx.notify();
+                        })),
                     )
                     .child(
                         div()
                             .text_xs()
-                            .text_color(rgb(theme::color(theme::PaletteRole::SecondaryText)))
+                            .text_color(rgb(active_theme.color(theme::PaletteRole::SecondaryText)))
                             .child(theme::text(label.clone())),
                     )
                     .child(
                         waveform::button(
+                            active_theme,
                             "›",
                             "next retained source event",
                             ("audio-retained-next", 0),
@@ -123,7 +137,7 @@ pub(super) fn toolbar(
             .h(px(12.0))
             .mx(px(2.0))
             .flex_shrink_0()
-            .bg(rgb(theme::color(theme::PaletteRole::Border)))
+            .bg(rgb(active_theme.color(theme::PaletteRole::Border)))
     };
     div()
         .h(px(22.0))
@@ -132,16 +146,21 @@ pub(super) fn toolbar(
         .items_center()
         .gap(px(3.0))
         .child(
-            waveform::button("✂", "split audio event · e", ("audio-event-split", 0)).on_click(
-                cx.listener(|view, _, window, cx| {
-                    view.audio_detail.focus.focus(window);
-                    view.event_split();
-                    cx.notify();
-                }),
-            ),
+            waveform::button(
+                active_theme,
+                "✂",
+                "split audio event · e",
+                ("audio-event-split", 0),
+            )
+            .on_click(cx.listener(|view, _, window, cx| {
+                view.audio_detail.focus.focus(window);
+                view.event_split();
+                cx.notify();
+            })),
         )
         .child(
             waveform::button(
+                active_theme,
                 "del",
                 "delete audio event or time range",
                 ("audio-event-delete", 0),
@@ -156,6 +175,7 @@ pub(super) fn toolbar(
         .child(divider())
         .child(
             waveform::button(
+                active_theme,
                 grid.label(),
                 "event grid · cmd+4 toggle · hold cmd to invert snap",
                 ("audio-event-grid", 0),
@@ -171,6 +191,7 @@ pub(super) fn toolbar(
         .child(divider())
         .child(
             waveform::button(
+                active_theme,
                 "−",
                 "zoom out audio events · cmd+minus",
                 ("audio-event-zoom-out", 0),
@@ -183,6 +204,7 @@ pub(super) fn toolbar(
         )
         .child(
             waveform::button(
+                active_theme,
                 "+",
                 "zoom audio events · cmd+plus",
                 ("audio-event-zoom-in", 0),
@@ -204,7 +226,7 @@ pub(super) fn toolbar(
                 .pl(px(4.0))
                 .truncate()
                 .text_xs()
-                .text_color(rgb(theme::color(theme::PaletteRole::Muted)))
+                .text_color(rgb(active_theme.color(theme::PaletteRole::Muted)))
                 .child(theme::text(
                     "drag ruler: select · drag event: move · cmd: free",
                 )),

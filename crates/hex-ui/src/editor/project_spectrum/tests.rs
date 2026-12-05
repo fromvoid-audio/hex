@@ -75,7 +75,7 @@ fn project_spectrum_layers_preserve_all_members_colors_and_clear_replaced_contex
         let project = model.project().clone();
         let (handle, editor) = editor_window(cx, project.clone(), Arc::default());
         let _visual = VisualTestContext::from_window(handle, cx);
-        editor.update(cx, |view, _| {
+        editor.update(cx, |view, cx| {
             let ids: Vec<_> = project.tracks().iter().map(|t| t.id()).collect();
             if let Some(first) = ids.first() {
                 view.tracks.selection.select(&project, *first, false, false);
@@ -85,13 +85,13 @@ fn project_spectrum_layers_preserve_all_members_colors_and_clear_replaced_contex
             }
             let now = Instant::now();
             view.device_panel.project_spectrum.result = Some(result(view, now));
-            let layers = view.project_spectrum_layers(now);
+            let layers = view.project_spectrum_layers(now, &*cx);
             assert_eq!(
                 layers.len(),
                 count + 1,
                 "no selection cap or selected-track sum"
             );
-            let repeated = view.project_spectrum_layers(now);
+            let repeated = view.project_spectrum_layers(now, &*cx);
             assert!(
                 std::ptr::eq(layers.as_ptr(), repeated.as_ptr()),
                 "steady repaint shares every layer and point allocation"
@@ -102,14 +102,14 @@ fn project_spectrum_layers_preserve_all_members_colors_and_clear_replaced_contex
                 .as_mut()
                 .unwrap()
                 .processed_at += Duration::from_nanos(1);
-            let updated = view.project_spectrum_layers(now);
+            let updated = view.project_spectrum_layers(now, &*cx);
             assert!(
                 !std::ptr::eq(layers.as_ptr(), updated.as_ptr()),
                 "a new result invalidates shared render data"
             );
             let layers = updated;
             publish(view, project.clone());
-            let unrelated = view.project_spectrum_layers(now);
+            let unrelated = view.project_spectrum_layers(now, &*cx);
             assert!(
                 std::ptr::eq(layers.as_ptr(), unrelated.as_ptr()),
                 "unchanged colors preserve points across canonical revisions"
@@ -124,7 +124,7 @@ fn project_spectrum_layers_preserve_all_members_colors_and_clear_replaced_contex
             for (index, track) in project.tracks().iter().enumerate() {
                 assert_eq!(
                     layers[index].color,
-                    theme::element_colors(track.color()).accent
+                    theme::element_colors(&*cx, track.color()).accent
                 );
                 let expected =
                     ((-6.0 - (index + 1) as f32 * 0.25 - min_db) / span_db).clamp(0.0, 1.0);
@@ -146,7 +146,7 @@ fn project_spectrum_layers_preserve_all_members_colors_and_clear_replaced_contex
                     .unwrap();
                 assert_eq!(changed.project().tracks()[0].color(), ElementColor::Orange);
                 publish(view, changed.project().clone());
-                let unchanged = view.project_spectrum_layers(now);
+                let unchanged = view.project_spectrum_layers(now, &*cx);
                 assert!(
                     std::ptr::eq(layers.as_ptr(), unchanged.as_ptr()),
                     "setting the authored color again preserves cached layers"
@@ -162,13 +162,16 @@ fn project_spectrum_layers_preserve_all_members_colors_and_clear_replaced_contex
                         .unwrap();
                     assert_eq!(changed.project().tracks()[0].color(), color);
                     publish(view, changed.project().clone());
-                    let recolored = view.project_spectrum_layers(now);
+                    let recolored = view.project_spectrum_layers(now, &*cx);
                     assert_eq!(recolored.len(), count + 1);
                     assert!(
                         !std::ptr::eq(previous.as_ptr(), recolored.as_ptr()),
                         "color change invalidates cache"
                     );
-                    assert_eq!(recolored[0].color, theme::element_colors(color).accent);
+                    assert_eq!(
+                        recolored[0].color,
+                        theme::element_colors(&*cx, color).accent
+                    );
                     assert_eq!(
                         recolored[0].points, layers[0].points,
                         "color change does not reset or change signal data"
@@ -182,7 +185,7 @@ fn project_spectrum_layers_preserve_all_members_colors_and_clear_replaced_contex
                     .unwrap();
                 publish(view, changed.project().clone());
                 assert!(
-                    view.project_spectrum_layers(now).is_empty(),
+                    view.project_spectrum_layers(now, &*cx).is_empty(),
                     "removed IDs clear synchronously"
                 );
             }
@@ -197,19 +200,20 @@ fn project_spectrum_layers_preserve_all_members_colors_and_clear_replaced_contex
                         .unwrap()
                         .selection
                         .stale_after()
-                        + Duration::from_millis(1)
+                        + Duration::from_millis(1),
+                    &*cx,
                 )
                 .is_empty()
             );
             view.device_panel.project_spectrum.output_identity = Some(123);
             assert!(
-                view.project_spectrum_layers(now).is_empty(),
+                view.project_spectrum_layers(now, &*cx).is_empty(),
                 "closed/replaced output clears even with reused project IDs"
             );
             view.device_panel.project_spectrum.output_identity = None;
             view.project_generation += 1;
             assert!(
-                view.project_spectrum_layers(now).is_empty(),
+                view.project_spectrum_layers(now, &*cx).is_empty(),
                 "project replacement clears reused IDs"
             );
         });
@@ -649,7 +653,7 @@ fn project_spectrum_display_controls_freeze_max_hold_and_crosshair_work_without_
             view.device_panel.project_spectrum.options.smoothing,
             SmoothingPreset::Human
         );
-        let base = view.project_spectrum_layers(now);
+        let base = view.project_spectrum_layers(now, &*cx);
         assert_eq!(base.len(), 1);
         assert!((base[0].points[96][1] - 60.0 / 78.0).abs() < 1e-5);
 
@@ -659,7 +663,7 @@ fn project_spectrum_display_controls_freeze_max_hold_and_crosshair_work_without_
             view.device_panel.project_spectrum.options.range,
             RangePreset::Wide96
         );
-        let wide = view.project_spectrum_layers(now);
+        let wide = view.project_spectrum_layers(now, &*cx);
         assert!((wide[0].points[96][1] - 84.0 / 96.0).abs() < 1e-5);
 
         // Cycling slope to Steep (6 dB/oct) lifts high frequencies relative to 1 kHz.
@@ -669,7 +673,7 @@ fn project_spectrum_display_controls_freeze_max_hold_and_crosshair_work_without_
             view.device_panel.project_spectrum.options.slope,
             SlopePreset::Steep
         );
-        let steep = view.project_spectrum_layers(now);
+        let steep = view.project_spectrum_layers(now, &*cx);
         assert!(steep[0].points.last().unwrap()[1] > prism_hi);
 
         // Cycling smoothing through Fine (1/12), 1/6, 1/3, and back to ERB stays
@@ -685,7 +689,7 @@ fn project_spectrum_display_controls_freeze_max_hold_and_crosshair_work_without_
                 view.device_panel.project_spectrum.options.smoothing,
                 expected
             );
-            let smoothed = view.project_spectrum_layers(now);
+            let smoothed = view.project_spectrum_layers(now, &*cx);
             if expected == SmoothingPreset::Fine {
                 assert_eq!(
                     smoothed[0].points[0][1], 0.0,
@@ -725,7 +729,10 @@ fn project_spectrum_display_controls_freeze_max_hold_and_crosshair_work_without_
             view.device_panel.project_spectrum.options.peak_mode,
             PeakMode::Hold
         );
-        let held_peak_y = view.project_spectrum_layers(now)[0].peak.as_ref().unwrap()[96][1];
+        let held_peak_y = view.project_spectrum_layers(now, &*cx)[0]
+            .peak
+            .as_ref()
+            .unwrap()[96][1];
         let mut quieter = hex_audio::spectrum::SpectrumFrame::silent(48_000);
         quieter.bins_dbfs = [-48.0; hex_audio::spectrum::SPECTRUM_BANDS];
         quieter.peak_dbfs = [-48.0; hex_audio::spectrum::SPECTRUM_BANDS];
@@ -735,13 +742,19 @@ fn project_spectrum_display_controls_freeze_max_hold_and_crosshair_work_without_
             res.processed_at += Duration::from_millis(1);
         }
         view.device_panel.project_spectrum.plot_cache = None;
-        let still_held_y = view.project_spectrum_layers(now)[0].peak.as_ref().unwrap()[96][1];
+        let still_held_y = view.project_spectrum_layers(now, &*cx)[0]
+            .peak
+            .as_ref()
+            .unwrap()[96][1];
         assert!(
             (still_held_y - held_peak_y).abs() < 1e-5,
             "max-hold peak survives quieter frames"
         );
         view.reset_project_spectrum_peaks(cx);
-        let reset_y = view.project_spectrum_layers(now)[0].peak.as_ref().unwrap()[96][1];
+        let reset_y = view.project_spectrum_layers(now, &*cx)[0]
+            .peak
+            .as_ref()
+            .unwrap()[96][1];
         assert!(
             reset_y < still_held_y,
             "reset clears retained max-hold peak"
@@ -753,18 +766,18 @@ fn project_spectrum_display_controls_freeze_max_hold_and_crosshair_work_without_
             view.device_panel.project_spectrum.options.peak_mode,
             PeakMode::Off
         );
-        assert!(view.project_spectrum_layers(now)[0].peak.is_none());
+        assert!(view.project_spectrum_layers(now, &*cx)[0].peak.is_none());
 
         // Freeze preserves snapshot past stale_after().
         view.toggle_project_spectrum_freeze(cx);
         assert!(view.device_panel.project_spectrum.options.frozen);
         let stale_time = now + Duration::from_secs(5);
         assert!(
-            !view.project_spectrum_layers(stale_time).is_empty(),
+            !view.project_spectrum_layers(stale_time, &*cx).is_empty(),
             "frozen snapshot stays visible after live freshness window expires"
         );
         view.toggle_project_spectrum_freeze(cx);
-        assert!(view.project_spectrum_layers(stale_time).is_empty());
+        assert!(view.project_spectrum_layers(stale_time, &*cx).is_empty());
     });
 
     // Hovering inside the plot paints a live crosshair readout on the isolated canvas.
