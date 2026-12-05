@@ -103,8 +103,7 @@ fn return_removal_with_native_latency_retains_pass_floor_until_stop() {
     assert_eq!(
         callback
             .custody
-            .active
-            .as_ref()
+            .active()
             .and_then(ActivePublication::current)
             .and_then(|active| active.playback.main_output_latency_frames()),
         Some(latency)
@@ -114,8 +113,7 @@ fn return_removal_with_native_latency_retains_pass_floor_until_stop() {
     assert_eq!(
         callback
             .custody
-            .active
-            .as_ref()
+            .active()
             .and_then(ActivePublication::current)
             .and_then(|active| active.playback.main_output_latency_frames()),
         Some(0)

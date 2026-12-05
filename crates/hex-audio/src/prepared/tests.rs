@@ -1187,7 +1187,7 @@ fn source_bound_start_fences(note_chase: hex_engine::NoteChase) {
     // Inspect the actual borrowed consumer slot without removing it: a
     // cursor-only oracle would miss an endpoint that discarded the choice.
     data.owner_mut().unwrap().run(|callback, _| {
-        let queued = callback.transport.commands.peek().unwrap();
+        let queued = callback.transport.commands().peek().unwrap();
         assert_eq!(queued.ticket, ticket);
         assert_eq!(
             queued.action,

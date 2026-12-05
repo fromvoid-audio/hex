@@ -5,27 +5,23 @@ impl Callback {
     pub(in crate::prepared) fn begin_project_spectrum(&mut self, frames: usize) {
         let selection = self
             .transport
-            .status
+            .status()
             .project_spectrum
             .read()
             .filter(|s| s.active);
-        let active = self
-            .custody
-            .active
-            .as_ref()
-            .and_then(ActivePublication::current);
+        let active = self.custody.active().and_then(ActivePublication::current);
+        let rate = self.transport.rate();
         let Some(project) = self
             .capture
-            .spectrum_capture
-            .as_mut()
+            .spectrum_capture_mut()
             .and_then(|c| c.project.as_mut())
         else {
             return;
         };
         let valid = match (selection, active) {
             (Some(selection), Some(active))
-                if selection.sample_rate_hz == self.transport.rate
-                    && active.playback.sample_rate() == self.transport.rate
+                if selection.sample_rate_hz == rate
+                    && active.playback.sample_rate() == rate
                     && active.control_context_generation == selection.generation
                     && active.revision >= selection.activation_floor =>
             {
@@ -51,28 +47,23 @@ impl Callback {
     ) -> Option<crate::spectrum_worker::CaptureOutcome> {
         let selection = self
             .capture
-            .spectrum_capture
-            .as_ref()
+            .spectrum_capture()
             .and_then(|c| c.project.as_ref())
             .and_then(|p| p.selection())?;
-        let active = self
-            .custody
-            .active
-            .as_ref()
-            .and_then(ActivePublication::current);
+        let active = self.custody.active().and_then(ActivePublication::current);
         let revision = active.as_ref().map_or(0, |active| active.revision);
+        let rate = self.transport.rate();
         let valid = output_valid
-            && !self.transport.status.closing.load(Acquire)
-            && self.transport.status.project_spectrum.token() == selection.token
-            && selection.sample_rate_hz == self.transport.rate
+            && !self.transport.status().closing.load(Acquire)
+            && self.transport.status().project_spectrum.token() == selection.token
+            && selection.sample_rate_hz == rate
             && active.is_some_and(|active| {
                 active.control_context_generation == selection.generation
-                    && active.playback.sample_rate() == self.transport.rate
+                    && active.playback.sample_rate() == rate
                     && active.revision >= selection.activation_floor
             });
         self.capture
-            .spectrum_capture
-            .as_mut()?
+            .spectrum_capture_mut()?
             .project
             .as_mut()?
             .finish(captured_at, revision, valid)
@@ -110,12 +101,11 @@ impl Callback {
         if let Some(clock) = &mut clock {
             clock.graph_latency_frames = self
                 .custody
-                .active
-                .as_ref()
+                .active()
                 .and_then(ActivePublication::current)
                 .and_then(|active| active.playback.main_output_latency_frames());
         }
-        self.capture.sample_recording.set_output_clock(clock);
+        self.capture.sample_recording_mut().set_output_clock(clock);
     }
 
     pub(crate) fn finish_sample_recording(&mut self, output_valid: bool) {
@@ -123,17 +113,16 @@ impl Callback {
         if output_valid
             && self
                 .capture
-                .sample_recording
+                .sample_recording()
                 .selection()
                 .is_some_and(|layout| {
-                    self.transport.status.closing.load(Acquire)
+                    self.transport.status().closing.load(Acquire)
                         || layout
                             .expected_source
                             .is_some_and(|source| Some(source) != recording_source)
                         || self
                             .custody
-                            .active
-                            .as_ref()
+                            .active()
                             .and_then(ActivePublication::current)
                             .is_none_or(|active| {
                                 active.control_context_generation != layout.generation
@@ -142,11 +131,11 @@ impl Callback {
                 })
         {
             self.capture
-                .sample_recording
+                .sample_recording_mut()
                 .end(crate::sample_recording::End::SourceChanged);
             return;
         }
-        self.capture.sample_recording.finish(output_valid);
+        self.capture.sample_recording_mut().finish(output_valid);
     }
     pub(in crate::prepared) fn finish_eq_spectrum(
         &mut self,
@@ -155,8 +144,7 @@ impl Callback {
     ) -> Option<crate::spectrum_worker::CaptureOutcome> {
         let active = self
             .custody
-            .active
-            .as_ref()
+            .active()
             .and_then(ActivePublication::current)
             .map(|active| {
                 (
@@ -165,27 +153,28 @@ impl Callback {
                     active.playback.sample_rate(),
                 )
             });
+        let rate = self.transport.rate();
+        let (spectrum_stages, spectrum_target, spectrum_capture) =
+            self.capture.spectrum_parts_mut();
         let mut first = None;
-        for (slot, stage) in self.capture.spectrum_stages.iter() {
+        for (slot, stage) in spectrum_stages.iter() {
             let Some(target) = stage.target else {
                 continue;
             };
             let valid = output_valid
                 && stage.complete()
-                && self
-                    .capture
-                    .spectrum_target
+                && spectrum_target
                     .current_targets()
                     .and_then(|targets| targets.get(slot))
                     == Some(target)
-                && self.capture.spectrum_target.current_epoch() == stage.epoch
-                && active.is_some_and(|(generation, revision, rate)| {
+                && spectrum_target.current_epoch() == stage.epoch
+                && active.is_some_and(|(generation, revision, active_rate)| {
                     generation == target.project_generation
                         && revision >= target.activation_floor
-                        && rate == target.sample_rate_hz
+                        && active_rate == target.sample_rate_hz
                 })
-                && target.sample_rate_hz == self.transport.rate;
-            let outcome = self.capture.spectrum_capture.as_mut().map(|capture| {
+                && target.sample_rate_hz == rate;
+            let outcome = spectrum_capture.as_mut().map(|capture| {
                 if valid {
                     capture.submit_pair_for_slot_at(
                         slot,
@@ -207,7 +196,7 @@ impl Callback {
                 first = outcome;
             }
         }
-        self.capture.spectrum_stages.clear();
+        spectrum_stages.clear();
         first
     }
 
@@ -246,19 +235,19 @@ impl Callback {
         self.abort_transport_inputs(reason);
         let prior_epoch =
             self.transport
-                .status
+                .status()
                 .transport_epoch
                 .fetch_update(AcqRel, Acquire, |epoch| epoch.checked_add(1));
         if matches!(reason, crate::gain_recording::AbortReason::OutputFailed) {
             self.transport
-                .status
+                .status()
                 .last_output_fault_epoch
                 .store(prior_epoch.unwrap_or_else(|epoch| epoch), Release);
         }
         if prior_epoch.is_err() {
             self.reject_paused_monitors(input_monitor::MonitorStatus::Stopped);
             self.transport
-                .status
+                .status()
                 .gain_recording_fault
                 .store(true, Release);
         }
@@ -273,10 +262,10 @@ impl Callback {
     ) {
         if matches!(reason, crate::gain_recording::AbortReason::TransportChanged) {
             self.capture
-                .sample_recording
+                .sample_recording_mut()
                 .end_bound_for_transport_change();
         }
-        self.capture.gain_recording.abort(reason);
+        self.capture.gain_recording_mut().abort(reason);
         self.invalidate_native_parameter_input(match reason {
             crate::gain_recording::AbortReason::SourceChanged => {
                 crate::native_parameter_input::AbortReason::SourceChanged
@@ -296,8 +285,7 @@ impl Callback {
         });
         if let Some(mut active) = self
             .custody
-            .active
-            .as_mut()
+            .active_mut()
             .and_then(ActivePublication::current_mut)
         {
             active.playback.clear_gain_recording_override();
@@ -307,11 +295,10 @@ impl Callback {
         &mut self,
         reason: crate::native_parameter_input::AbortReason,
     ) {
-        self.plugins.native_parameter_input.abort(reason);
+        self.plugins.native_parameter_input_mut().abort(reason);
         if let Some(mut active) = self
             .custody
-            .active
-            .as_mut()
+            .active_mut()
             .and_then(ActivePublication::current_mut)
         {
             active.playback.invalidate_native_parameter_input();
@@ -319,17 +306,16 @@ impl Callback {
     }
     pub(in crate::prepared) fn prepare_native_parameter_quantum(&mut self) {
         use crate::native_parameter_input::AbortReason;
-        let source = self.transport.status.recording_source();
-        let transport_epoch = self.transport.status.transport_epoch.load(Acquire);
-        let unsupported_output = self.plugins.output_transport.is_some();
-        let status = &self.transport.status;
+        let source = self.transport.status().recording_source();
+        let transport_epoch = self.transport.status().transport_epoch.load(Acquire);
+        let unsupported_output = self.plugins.output_transport().is_some();
+        let status = self.transport.status();
         let active = self
             .custody
-            .active
-            .as_mut()
+            .active_mut()
             .and_then(ActivePublication::current_mut);
-        let had_input = self.plugins.native_parameter_input.has_input();
-        let live = self.plugins.native_parameter_input.prepare(|target| {
+        let had_input = self.plugins.native_parameter_input().has_input();
+        let live = self.plugins.native_parameter_input_mut().prepare(|target| {
             if status.render_fault.load(Acquire)
                 || target.transport_epoch <= status.last_output_fault_epoch.load(Acquire)
             {
@@ -360,7 +346,7 @@ impl Callback {
             if let Some(operation) = live {
                 let target = self
                     .plugins
-                    .native_parameter_input
+                    .native_parameter_input()
                     .owner()
                     .map(|owner| owner.input);
                 let applied = match target {
@@ -371,7 +357,7 @@ impl Callback {
                 };
                 if applied.is_err() {
                     self.plugins
-                        .native_parameter_input
+                        .native_parameter_input_mut()
                         .abort(AbortReason::TargetUnavailable);
                     active.playback.invalidate_native_parameter_input();
                 }
@@ -386,21 +372,22 @@ impl Callback {
         use crate::native_parameter_input::AbortReason;
         let invalidated = self
             .plugins
-            .native_parameter_input
+            .native_parameter_input()
             .owner()
             .and_then(|target| {
-                if self.transport.status.closing.load(Acquire)
+                if self.transport.status().closing.load(Acquire)
                     || self
                         .transport
-                        .status
+                        .status()
                         .native_parameter_input_revoked(target.gesture_serial)
                 {
                     Some(AbortReason::Cancelled)
-                } else if self.transport.status.pending_stop_marker.load(Acquire) != 0
-                    || self.transport.status.transport_epoch.load(Acquire) != target.transport_epoch
+                } else if self.transport.status().pending_stop_marker.load(Acquire) != 0
+                    || self.transport.status().transport_epoch.load(Acquire)
+                        != target.transport_epoch
                 {
                     Some(AbortReason::TransportChanged)
-                } else if self.transport.status.recording_source() != Some(target.source) {
+                } else if self.transport.status().recording_source() != Some(target.source) {
                     Some(AbortReason::SourceChanged)
                 } else {
                     None
@@ -412,17 +399,16 @@ impl Callback {
         }
         let cancelled = self
             .plugins
-            .native_parameter_input
+            .native_parameter_input()
             .owner()
             .is_some_and(|target| {
                 self.transport
-                    .status
+                    .status()
                     .native_parameter_input_revoked(target.gesture_serial)
             });
         let mut active = self
             .custody
-            .active
-            .as_mut()
+            .active_mut()
             .and_then(ActivePublication::current_mut);
         let application = active
             .as_mut()
@@ -430,13 +416,15 @@ impl Callback {
         let end = active
             .as_ref()
             .map_or(0, |active| active.playback.performance_frame());
-        let had_input = self.plugins.native_parameter_input.has_input();
-        let cleared =
-            self.plugins
-                .native_parameter_input
-                .finish_quantum(application, end, valid, cancelled);
+        let had_input = self.plugins.native_parameter_input().has_input();
+        let cleared = self.plugins.native_parameter_input_mut().finish_quantum(
+            application,
+            end,
+            valid,
+            cancelled,
+        );
         if had_input
-            && !self.plugins.native_parameter_input.has_input()
+            && !self.plugins.native_parameter_input().has_input()
             && let Some(active) = &mut active
         {
             if cleared {
@@ -445,23 +433,22 @@ impl Callback {
                 active.playback.invalidate_native_parameter_input();
             }
         }
-        if self.plugins.native_parameter_input.receipt_fault {
+        if self.plugins.native_parameter_input().receipt_fault {
             self.transport
-                .status
+                .status()
                 .native_parameter_input_fault
                 .store(true, Release);
         }
     }
     pub(in crate::prepared) fn prepare_gain_recording_quantum(&mut self) {
         use crate::gain_recording::{AbortReason, Clock};
-        let transport_epoch = self.transport.status.transport_epoch.load(Acquire);
-        let status = &self.transport.status;
+        let transport_epoch = self.transport.status().transport_epoch.load(Acquire);
+        let status = self.transport.status();
         let active = self
             .custody
-            .active
-            .as_mut()
+            .active_mut()
             .and_then(ActivePublication::current_mut);
-        let live = self.capture.gain_recording.prepare(|target| {
+        let live = self.capture.gain_recording_mut().prepare(|target| {
             if status.render_fault.load(Acquire)
                 || target.transport_epoch <= status.last_output_fault_epoch.load(Acquire)
             {
@@ -493,7 +480,7 @@ impl Callback {
         {
             active.playback.clear_gain_recording_override();
             self.capture
-                .gain_recording
+                .gain_recording_mut()
                 .abort(AbortReason::SourceChanged);
         }
     }
@@ -503,24 +490,22 @@ impl Callback {
         if !output_valid
             && let Some(mut active) = self
                 .custody
-                .active
-                .as_mut()
+                .active_mut()
                 .and_then(ActivePublication::current_mut)
         {
             active.playback.clear_gain_recording_override();
         }
         let end = self
             .custody
-            .active
-            .as_ref()
+            .active()
             .and_then(ActivePublication::current)
             .map_or(0, |active| active.playback.performance_frame());
         self.capture
-            .gain_recording
+            .gain_recording_mut()
             .finish_quantum(end, output_valid);
-        if self.capture.gain_recording.receipt_fault {
+        if self.capture.gain_recording().receipt_fault {
             self.transport
-                .status
+                .status()
                 .gain_recording_fault
                 .store(true, Release);
         }
@@ -531,20 +516,18 @@ impl Callback {
     /// control generation, and transport epoch. Zero callback allocation; any
     /// overflow is latched on `Status` without perturbing audio.
     pub(in crate::prepared) fn flush_session_route_transitions(&mut self) {
-        if self.transport.status.closing.load(Acquire)
-            || self.transport.status.device_fault.load(Acquire)
-            || self.transport.status.render_fault.load(Acquire)
+        if self.transport.status().closing.load(Acquire)
+            || self.transport.status().device_fault.load(Acquire)
+            || self.transport.status().render_fault.load(Acquire)
         {
             return;
         }
-        let output_identity = self.custody.candidate_root.root_id();
-        let transport_epoch = self.transport.status.transport_epoch.load(Acquire);
-        let status = &self.transport.status;
-        let producer = &mut self.transport.route_transitions;
+        let output_identity = self.custody.candidate_root().root_id();
+        let transport_epoch = self.transport.status().transport_epoch.load(Acquire);
+        let (status, producer) = self.transport.status_and_route_transitions_mut();
         let Some(mut active) = self
             .custody
-            .active
-            .as_mut()
+            .active_mut()
             .and_then(ActivePublication::current_mut)
         else {
             return;
@@ -572,29 +555,24 @@ impl Callback {
     }
 
     pub(in crate::prepared) fn publish_active_routes(&mut self, force: bool) {
-        let Some(active) = self
-            .custody
-            .active
-            .as_ref()
-            .and_then(ActivePublication::current)
-        else {
+        let Some(active) = self.custody.active().and_then(ActivePublication::current) else {
             return;
         };
         let revision = active.revision;
         let playback = &active.playback;
         let generation = playback.session_route_state_generation();
         let key = (revision, generation, playback.session_clock_anchor());
-        if !force && self.custody.published_route_key == Some(key) {
+        if !force && self.custody.published_route_key() == Some(key) {
             return;
         }
 
         self.transport
-            .status
+            .status()
             .sampler_console
             .store(playback.sampler_console_available(), Release);
         let capability = playback.session_capability_status();
         self.transport
-            .status
+            .status()
             .session_capability
             .store(capability as u32, Relaxed);
         let count = if capability == SessionCapabilityStatus::Available {
@@ -602,7 +580,7 @@ impl Callback {
         } else {
             0
         };
-        self.transport.status.begin_route_snapshot();
+        self.transport.status().begin_route_snapshot();
         for index in 0..MAX_TRACKS {
             #[cfg(test)]
             {
@@ -611,15 +589,15 @@ impl Callback {
             }
             if index < count {
                 if let Some(route) = playback.session_route_status(index) {
-                    self.transport.status.publish_route_slot(index, route);
-                } else if let Some(slot) = self.transport.status.route_slots.get(index) {
+                    self.transport.status().publish_route_slot(index, route);
+                } else if let Some(slot) = self.transport.status().route_slots.get(index) {
                     slot.clear();
                 }
-            } else if let Some(slot) = self.transport.status.route_slots.get(index) {
+            } else if let Some(slot) = self.transport.status().route_slots.get(index) {
                 slot.clear();
             }
         }
-        self.transport.status.publish_route_header(
+        self.transport.status().publish_route_header(
             revision,
             count,
             capability,
@@ -627,14 +605,13 @@ impl Callback {
             playback.performance_frame(),
             playback.session_clock_anchor(),
         );
-        self.transport.status.end_route_snapshot();
-        self.custody.published_route_key = Some(key);
+        self.transport.status().end_route_snapshot();
+        self.custody.set_published_route_key(Some(key));
     }
     pub(in crate::prepared) fn publish_transport(&self) {
         let observation =
             self.custody
-                .active
-                .as_ref()
+                .active()
                 .and_then(ActivePublication::current)
                 .and_then(|active| {
                     active.playback.transport().map(
@@ -643,7 +620,7 @@ impl Callback {
                             control_generation: active.control_context_generation,
                             consumed_command_ticket: self
                                 .transport
-                                .status
+                                .status()
                                 .consumed_command
                                 .load(Acquire),
                             arrangement_frame: position,
@@ -654,23 +631,22 @@ impl Callback {
                     )
                 });
         self.transport
-            .status
+            .status()
             .transport_observation
             .publish(observation);
         self.transport
-            .status
+            .status()
             .recording_source
             .publish(self.recording_source());
         #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
         let native_revision = self
             .plugins
-            .native_sources
+            .native_sources()
             .ordinary_runtime_requires_sources()
             .then(|| {
                 self.custody
-                    .active
-                    .as_ref()
-                    .and_then(ActivePublication::legacy)
+                    .active()
+                    .and_then(ActivePublication::ordinary)
                     .map(|active| active.revision)
             })
             .flatten()
@@ -678,13 +654,12 @@ impl Callback {
         #[cfg(not(all(target_os = "macos", target_arch = "aarch64")))]
         let native_revision = 0;
         self.transport
-            .status
+            .status()
             .ordinary_native_revision
             .store(native_revision, Release);
         let ready =
             self.custody
-                .active
-                .as_ref()
+                .active()
                 .and_then(ActivePublication::current)
                 .is_some_and(|active| {
                     active.playback.playing()
@@ -693,34 +668,29 @@ impl Callback {
                         })
                 });
         self.transport
-            .status
+            .status()
             .gain_recording_ready
             .store(ready, Release);
-        if let Some(active) = self
-            .custody
-            .active
-            .as_ref()
-            .and_then(ActivePublication::current)
-        {
+        if let Some(active) = self.custody.active().and_then(ActivePublication::current) {
             let position = active.playback.position();
-            self.transport.status.position.store(position, Relaxed);
+            self.transport.status().position.store(position, Relaxed);
             self.publish_audible_position();
-            if !self.transport.recovery_position_frozen {
+            if !self.transport.recovery_position_frozen() {
                 self.transport
-                    .status
+                    .status()
                     .recovery_position
                     .store(position, Relaxed);
             }
             self.transport
-                .status
+                .status()
                 .performance_frame
                 .store(active.playback.performance_frame(), Relaxed);
             self.transport
-                .status
+                .status()
                 .playing
                 .store(active.playback.playing(), Relaxed);
             self.transport
-                .status
+                .status()
                 .metronome_enabled
                 .store(active.playback.metronome_enabled(), Relaxed);
         }

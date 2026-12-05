@@ -425,118 +425,98 @@ impl PublicationControl {
 }
 impl Callback {
     pub(super) fn acknowledge_sampler_edit(&self) {
+        let status = self.transport.status();
         // Pin the operation before selecting its runtime witness. An ACK from
         // one kind of edit must not acknowledge a later gate on the same source.
-        let operation = self.transport.status.sampler_edit.gate();
+        let operation = status.sampler_edit.gate();
         if operation & 1 == 0 {
             return;
         }
         #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
-        if self
-            .transport
-            .status
-            .sampler_edit
-            .native_epoch
-            .load(Acquire)
-        {
+        if status.sampler_edit.native_epoch.load(Acquire) {
             let source = self.current_native_epoch_fence_source();
             // Pin the transport at this operation's first callback witness.
             // A later Stop must not refresh an already acknowledged fence.
-            if self.transport.status.sampler_edit.ack.load(SeqCst) != operation {
-                self.transport
-                    .status
+            if status.sampler_edit.ack.load(SeqCst) != operation {
+                status
                     .sampler_edit
                     .ready_transport_epoch
-                    .store(self.transport.status.transport_epoch.load(Acquire), SeqCst);
+                    .store(status.transport_epoch.load(Acquire), SeqCst);
             }
-            let playing = match self.custody.active.as_ref() {
+            let playing = match self.custody.active() {
                 Some(ActivePublication::Eligible(active)) => active
                     .runtime()
                     .and_then(|runtime| runtime.status())
                     .map(|status| status.playing),
-                Some(ActivePublication::Legacy(active)) => Some(active.playback.playing()),
+                Some(ActivePublication::Ordinary(active)) => Some(active.playback.playing()),
                 _ => None,
             };
-            self.transport.status.sampler_edit.acknowledge(
+            status.sampler_edit.acknowledge(
                 operation,
                 source,
                 playing.unwrap_or(true),
                 0,
                 source.is_none()
                     || playing.is_none()
-                    || self.transport.status.closing.load(Acquire)
-                    || self.transport.status.device_fault.load(Acquire)
-                    || self.transport.status.render_fault.load(Acquire),
-                self.transport.status.consumed_command.load(Acquire),
+                    || status.closing.load(Acquire)
+                    || status.device_fault.load(Acquire)
+                    || status.render_fault.load(Acquire),
+                status.consumed_command.load(Acquire),
             );
             return;
         }
-        if self.transport.status.sampler_edit.resident.load(Acquire) {
-            let active = self
-                .custody
-                .active
-                .as_ref()
-                .and_then(ActivePublication::legacy);
+        if status.sampler_edit.resident.load(Acquire) {
+            let active = self.custody.active().and_then(ActivePublication::ordinary);
             let source =
                 active
                     .filter(|a| a.explicit_control_context)
                     .map(|a| AppliedAudioSource {
-                        output_identity: self.custody.candidate_root.root_id(),
+                        output_identity: self.custody.candidate_root().root_id(),
                         audio_revision: a.revision,
                         context: hex_engine::AudioSourceContext {
                             project_generation: a.control_context_generation,
                             editor_revision: 0,
                         },
                     });
-            if self.transport.status.sampler_edit.ack.load(SeqCst) != operation {
+            if status.sampler_edit.ack.load(SeqCst) != operation {
                 let region = active.and_then(|a| a.playback.section_loop());
-                self.transport
-                    .status
+                status
                     .sampler_edit
                     .loop_start
                     .store(region.map_or(0, |r| r.start()), SeqCst);
-                self.transport
-                    .status
+                status
                     .sampler_edit
                     .loop_end
                     .store(region.map_or(0, |r| r.end()), SeqCst);
-                self.transport
-                    .status
+                status
                     .sampler_edit
                     .position
                     .store(active.map_or(0, |a| a.playback.position()), SeqCst);
-                self.transport
-                    .status
+                status
                     .sampler_edit
                     .ready_transport_epoch
-                    .store(self.transport.status.transport_epoch.load(Acquire), SeqCst);
+                    .store(status.transport_epoch.load(Acquire), SeqCst);
             }
-            self.transport.status.sampler_edit.acknowledge(
+            status.sampler_edit.acknowledge(
                 operation,
                 source,
                 active.is_none_or(|a| a.playback.playing()),
                 0,
                 active.is_none()
-                    || self.transport.status.closing.load(Acquire)
-                    || self.transport.status.device_fault.load(Acquire)
-                    || self.transport.status.render_fault.load(Acquire),
-                self.transport.status.consumed_command.load(Acquire),
+                    || status.closing.load(Acquire)
+                    || status.device_fault.load(Acquire)
+                    || status.render_fault.load(Acquire),
+                status.consumed_command.load(Acquire),
             );
             return;
         }
-        let active = match self.custody.active.as_ref() {
+        let active = match self.custody.active() {
             Some(ActivePublication::Eligible(a)) => Some(a),
             _ => None,
         };
         let source = active.and_then(|a| a.applied_audio_source());
-        let status = active.and_then(|a| a.runtime()).and_then(|r| {
-            if self
-                .transport
-                .status
-                .sampler_edit
-                .native_epoch
-                .load(Acquire)
-            {
+        let edit_status = active.and_then(|a| a.runtime()).and_then(|r| {
+            if status.sampler_edit.native_epoch.load(Acquire) {
                 // Native effects need the real runtime Stop witness; they do
                 // not require a sampler source collection to exist.
                 r.status().map(|status| (status, 0))
@@ -544,16 +524,16 @@ impl Callback {
                 r.current_sampler_edit_status()
             }
         });
-        self.transport.status.sampler_edit.acknowledge(
+        status.sampler_edit.acknowledge(
             operation,
             source,
-            status.is_none_or(|s| s.0.playing),
-            status.map_or(0, |s| s.1),
-            status.is_none()
-                || self.transport.status.closing.load(Acquire)
-                || self.transport.status.device_fault.load(Acquire)
-                || self.transport.status.render_fault.load(Acquire),
-            self.transport.status.consumed_command.load(Acquire),
+            edit_status.is_none_or(|s| s.0.playing),
+            edit_status.map_or(0, |s| s.1),
+            edit_status.is_none()
+                || status.closing.load(Acquire)
+                || status.device_fault.load(Acquire)
+                || status.render_fault.load(Acquire),
+            status.consumed_command.load(Acquire),
         );
     }
 }
@@ -585,7 +565,7 @@ mod tests {
     #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
     fn aborted_native_gate_releases_recording_and_publication_admission_on_control() {
         let (_control, callback) = channel(48_000).unwrap();
-        let status = &callback.transport.status;
+        let status = callback.transport.status();
         assert!(status.publication_pending.reserve_native_epoch());
         let fence = &status.sampler_edit;
         let token = fence.begin_source(source(), 0, false, false, true).unwrap();
@@ -617,7 +597,7 @@ mod tests {
     #[test]
     fn consumed_stop_marker_already_interrupts_the_ready_fence() {
         let (control, callback) = channel(48_000).unwrap();
-        let fence = &callback.transport.status.sampler_edit;
+        let fence = &callback.transport.status().sampler_edit;
         let first = fence.begin_source(source(), 0, false, false, true).unwrap();
         fence.acknowledge(first.operation, Some(source()), false, 0, false, 0);
         assert_eq!(fence.state(first), StoppedEditFenceState::Ready);
@@ -670,7 +650,7 @@ mod tests {
     fn pending_fence_can_acknowledge_after_an_already_queued_stop() {
         let (control, callback) = channel(48_000).unwrap();
         control.stop();
-        let fence = &callback.transport.status.sampler_edit;
+        let fence = &callback.transport.status().sampler_edit;
         let token = fence.begin_source(source(), 0, false, false, true).unwrap();
         assert_eq!(fence.state(token), StoppedEditFenceState::Pending);
         assert_ne!(callback.take_stop_marker(), 0);

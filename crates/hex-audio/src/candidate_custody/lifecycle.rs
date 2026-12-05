@@ -89,7 +89,7 @@ impl CandidateRoot {
                         return false;
                     }
                 }
-                crate::prepared::ReturnedPublication::Legacy(mut value) => {
+                crate::prepared::ReturnedPublication::Ordinary(mut value) => {
                     value.release_streams_on_control(self);
                     returns.pending = true;
                     if let Err(payload) = catch_unwind(AssertUnwindSafe(|| drop(value))) {

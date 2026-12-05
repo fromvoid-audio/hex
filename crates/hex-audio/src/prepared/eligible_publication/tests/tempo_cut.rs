@@ -182,7 +182,7 @@ fn verify_cut(outcome: Outcome) {
             let mut protected = false;
             data.owner_mut().unwrap().run(|callback, _| {
                 protected = callback.deferred_eligible().is_some_and(|next| {
-                    next.test_tempo_window_protected(&callback.custody.domain_pages)
+                    next.test_tempo_window_protected(callback.custody.domain_pages())
                 });
             });
             if protected {

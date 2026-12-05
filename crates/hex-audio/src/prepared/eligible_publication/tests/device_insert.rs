@@ -267,7 +267,7 @@ fn check_outgoing_cold_file(case: ColdFile) {
                 if fail_read
                     && let Some(pages) = callback
                         .custody
-                        .domain_pages
+                        .domain_pages_mut()
                         .iter_mut()
                         .flatten()
                         .find_map(|pages| pages.test_page_loan(domain))
@@ -276,18 +276,17 @@ fn check_outgoing_cold_file(case: ColdFile) {
                 }
                 if project_fade {
                     let revision = callback.recording_source().unwrap().audio_revision;
-                    let mut active = callback
-                        .custody
-                        .active
-                        .as_mut()
+                    let (active_slot, domain_pages) =
+                        callback.custody.active_and_domain_pages_mut();
+                    let mut active = active_slot
                         .and_then(ActivePublication::stream_view)
                         .unwrap();
                     if let Some(pins) = active
-                        .reserve_outgoing_fade(&mut callback.custody.domain_pages, 128, revision)
+                        .reserve_outgoing_fade(domain_pages, 128, revision)
                         .unwrap()
                     {
                         held = true;
-                        pins.release(&mut callback.custody.domain_pages);
+                        pins.release(domain_pages);
                     }
                 }
                 if render {
@@ -296,7 +295,7 @@ fn check_outgoing_cold_file(case: ColdFile) {
                 if launch_clip.is_some() {
                     let loan = callback
                         .custody
-                        .domain_pages
+                        .domain_pages_mut()
                         .iter_mut()
                         .flatten()
                         .find_map(|pages| pages.test_page_loan(domain))
@@ -657,13 +656,13 @@ fn check_insert(insert: Insert) {
             data.owner_mut().unwrap().run(|callback, _| {
                 callback.begin_block();
                 callback.render(&mut pcm).unwrap();
-                if callback.custody.device_insert_fade_pins.is_some() {
+                if callback.custody.device_insert_fade_pins().is_some() {
                     let current = callback
                         .reserve_current_stream_window(pcm.len())
                         .expect("the old fade must coexist with a current window")
                         .expect("page-backed predecessor");
                     assert!(current.complete());
-                    current.release(&mut callback.custody.domain_pages);
+                    current.release(callback.custody.domain_pages_mut());
                 }
             });
         });
@@ -862,7 +861,7 @@ fn check_insert(insert: Insert) {
     assert_eq!(control.status.applied_audio_source(), Some(expected_source));
     assert_eq!(control.status.playing.load(Acquire), !stop);
     data.owner_mut().unwrap().run(|callback, _| {
-        assert!(callback.custody.device_insert_fade_pins.is_none());
+        assert!(callback.custody.device_insert_fade_pins().is_none());
     });
     crate::lifecycle::test_dispose_backend(
         &mut Some(()),

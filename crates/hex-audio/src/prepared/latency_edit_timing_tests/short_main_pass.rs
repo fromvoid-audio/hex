@@ -304,8 +304,7 @@ fn multi_track_multi_device_main_and_return_latency_floor_retains_until_stop() {
     let latency = |callback: &Callback| {
         callback
             .custody
-            .active
-            .as_ref()
+            .active()
             .and_then(ActivePublication::current)
             .and_then(|active| active.playback.main_output_latency_frames())
     };
@@ -399,8 +398,7 @@ fn terminal_inline_stage(
     let latency = |callback: &Callback| {
         callback
             .custody
-            .active
-            .as_ref()
+            .active()
             .and_then(ActivePublication::current)
             .and_then(|active| active.playback.main_output_latency_frames())
     };

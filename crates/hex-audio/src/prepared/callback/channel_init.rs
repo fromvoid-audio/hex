@@ -1,7 +1,10 @@
 //! `Callback` struct definition, storage quotes, channel constructors, and output transport setup.
 #[cfg(test)]
 use super::CallbackTestHooks;
-use super::{CaptureAndPreview, NativePluginBank, PublicationCustody, TransportAndDiagnostics};
+use super::{
+    CaptureAndPreview, CaptureAndPreviewInit, NativePluginBank, PublicationCustody,
+    TransportAndDiagnostics,
+};
 use crate::prepared::*;
 
 /// Real-time audio callback owner decomposed into cohesive sub-owners for
@@ -163,53 +166,20 @@ pub(crate) fn channel_with_interface_and_buffer(
             },
         },
         Callback {
-            custody: PublicationCustody {
-                active: None,
-                deferred: None,
-                publications: incoming,
-                retired: returning,
-                held_retirement: None,
-                candidate_root,
-                domain_pages: std::array::from_fn(|_| None),
-                terminal_disposal_pending: false,
-                published_route_key: None,
-                stream_pending_play: None,
-                stream_outcomes: [None; ACTION_OUTCOME_CAPACITY],
-                stream_outcome_count: 0,
-                transport_fade: None,
-                yield_stream_successor_once: false,
-                current_quantum_pins: None,
-                device_insert_fade_pins: None,
-                cold_device_fade: None,
-                stream_prefix: 0,
-            },
-            plugins: NativePluginBank {
+            custody: PublicationCustody::new(incoming, returning, candidate_root),
+            plugins: NativePluginBank::new(
                 #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
-                native_sources: crate::candidate_custody::NativeEndpointBank::new()
-                    .map_err(Invalid)?,
+                incoming_native_endpoints,
                 #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
-                paused_native_sources: crate::candidate_custody::NativeEndpointBank::new()
-                    .map_err(Invalid)?,
+                returning_native_endpoints,
                 #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
-                paused_monitor_host_frames: None,
-                plugin_callback_quantum: None,
-                output_transport: None,
-                output_transport_cancelled: false,
-                transport_setup_open: true,
+                callback_paused_notes,
+                callback_native_parameter_input,
+                callback_foreign_parameter_delivery,
                 #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
-                native_endpoint_loans: incoming_native_endpoints,
-                #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
-                native_endpoint_returns: returning_native_endpoints,
-                #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
-                held_native_return: None,
-                #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
-                paused_notes: callback_paused_notes,
-                native_parameter_input: callback_native_parameter_input,
-                foreign_parameter_delivery: callback_foreign_parameter_delivery,
-                #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
-                foreign_editor_delivery: callback_foreign_editor_delivery,
-            },
-            capture: CaptureAndPreview {
+                callback_foreign_editor_delivery,
+            )?,
+            capture: CaptureAndPreview::new(CaptureAndPreviewInit {
                 sample_preview: callback_preview,
                 sample_recording: callback_recording,
                 rolling_recorder: callback_rolling_recorder,
@@ -218,26 +188,15 @@ pub(crate) fn channel_with_interface_and_buffer(
                 midi_recording: callback_midi_recording,
                 spectrum_target: callback_target,
                 spectrum_capture: capture,
-                spectrum_stages: SpectrumStages::new()?,
                 processor_audition: callback_audition,
-                processor_audition_lease: None,
-                processor_audition_rejected_epoch: 0,
-            },
-            transport: TransportAndDiagnostics {
-                host_callback_entry: None,
-                diagnostics: trace_writer,
-                action_writer: None,
-                commands: events,
+            })?,
+            transport: TransportAndDiagnostics::new(
+                trace_writer,
+                events,
                 status,
-                audible_clock: audible_clock::AudibleClock::new(),
-                recovery_position_frozen: false,
-                recovery_seek_pending: None,
-                device_fault_stopped: false,
-                device_fault_fenced_in_block: false,
                 rate,
-                route_transitions: callback_route_transitions,
-                wave_pool: None,
-            },
+                callback_route_transitions,
+            ),
             #[cfg(test)]
             test_hooks: CallbackTestHooks::default(),
         },
@@ -247,14 +206,13 @@ pub(crate) fn channel_with_interface_and_buffer(
 impl Callback {
     /// Attach a control-created lock-free DSP wave worker pool before callback exposure.
     pub fn attach_worker_pool_on_control(&mut self, pool: crate::worker_pool::AudioWorkerPool) {
-        self.transport.wave_pool = Some(pool);
+        self.transport.set_wave_pool(Some(pool));
     }
 
     #[cfg(test)]
     pub(crate) fn wave_pool_waves_executed(&self) -> usize {
         self.transport
-            .wave_pool
-            .as_ref()
+            .wave_pool()
             .map_or(0, crate::worker_pool::AudioWorkerPool::waves_executed)
     }
 
@@ -262,9 +220,9 @@ impl Callback {
         &mut self,
         reason: input_monitor::MonitorStatus,
     ) {
-        self.capture.input_monitor.reject_paused(reason);
+        self.capture.input_monitor_mut().reject_paused(reason);
         #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
-        self.plugins.paused_notes.reject_paused(reason);
+        self.plugins.paused_notes_mut().reject_paused(reason);
     }
     /// Construct an original whole-output transport profile before callback
     /// exposure. This does not admit a device, graph node or native worker.
@@ -285,34 +243,33 @@ impl Callback {
         ),
         Invalid,
     > {
-        if self.plugins.output_transport.is_some()
-            || !self.plugins.transport_setup_open
-            || self.custody.active.is_some()
-            || self.capture.spectrum_capture.is_some()
-            || self.transport.status.client_exposed.load(Acquire)
-            || self.transport.status.closing.load(Acquire)
-            || epoch != self.transport.status.transport_epoch.load(Acquire)
+        if self.plugins.output_transport().is_some()
+            || !self.plugins.transport_setup_open()
+            || self.custody.active().is_some()
+            || self.capture.spectrum_capture().is_some()
+            || self.transport.status().client_exposed.load(Acquire)
+            || self.transport.status().closing.load(Acquire)
+            || epoch != self.transport.status().transport_epoch.load(Acquire)
         {
             return Err(Invalid(
                 "output transport requires an unexposed empty callback",
             ));
         }
         let binding = hex_lattice_contract::ForeignProcessorBinding {
-            root: self.custody.candidate_root.root_id(),
+            root: self.custody.candidate_root().root_id(),
             instance,
             graph: graph_revision,
             epoch,
         };
         let (control, callback, worker) = hex_plugin_host::transport::channel(binding, quantum)
             .map_err(|_| Invalid("invalid output transport configuration"))?;
-        self.plugins.output_transport = Some(Box::new(callback));
+        self.plugins.set_output_transport(Some(Box::new(callback)));
         Ok((control, worker))
     }
 
     pub(crate) fn output_transport_quantum(&self) -> Option<usize> {
         self.plugins
-            .output_transport
-            .as_ref()
+            .output_transport()
             .map(|transport| transport.quantum_frames())
     }
 
@@ -327,37 +284,35 @@ impl Callback {
     }
 
     pub(in crate::prepared) fn revoke_forwarded_output_transport(&mut self) {
-        if let Some(transport) = self.plugins.output_transport.as_mut() {
-            transport.revoke();
-            self.plugins.output_transport_cancelled = true;
-        }
+        self.plugins.revoke_forwarded_output_transport();
     }
 
     pub(crate) fn stage_output_transport(&mut self, frames: &mut [hex_engine::Frame]) -> bool {
-        if self.transport.status.closing.load(Acquire) {
+        if self.transport.status().closing.load(Acquire) {
             self.revoke_output_transport();
         }
-        if self.plugins.output_transport_cancelled {
+        if self.plugins.output_transport_cancelled() {
             frames.fill([0.0; 2]);
-            if self.transport.status.playing.load(Relaxed) {
-                if let Some(transport) = self.plugins.output_transport.as_mut() {
+            if self.transport.status().playing.load(Relaxed) {
+                if let Some(transport) = self.plugins.output_transport_mut() {
                     transport.reject(hex_plugin_host::transport::Fault::Revoked);
                 }
                 return false;
             }
             return true;
         }
-        let Some(transport) = self.plugins.output_transport.as_mut() else {
+        let has_native_param_input = self.plugins.native_parameter_input().has_input();
+        let Some(transport) = self.plugins.output_transport_mut() else {
             return true;
         };
-        if transport.binding().graph != self.transport.status.applied_revision.load(Acquire)
-            || transport.binding().epoch != self.transport.status.transport_epoch.load(Acquire)
+        if transport.binding().graph != self.transport.status().applied_revision.load(Acquire)
+            || transport.binding().epoch != self.transport.status().transport_epoch.load(Acquire)
         {
             transport.reject(hex_plugin_host::transport::Fault::Identity);
             return false;
         }
-        if self.capture.gain_recording.has_take()
-            || self.plugins.native_parameter_input.has_input()
+        if self.capture.gain_recording().has_take()
+            || has_native_param_input
             || frames.len() > hex_plugin_host::transport::MAX_FRAMES
         {
             transport.reject(hex_plugin_host::transport::Fault::Protocol);
@@ -374,7 +329,7 @@ impl Callback {
 
     pub(crate) fn finish_output_transport(&mut self, accepted: bool) -> OutputTransportDelivery {
         use OutputTransportDelivery::{Accepted, Cancelled, Refused};
-        let Some(transport) = self.plugins.output_transport.as_ref() else {
+        let Some(transport) = self.plugins.output_transport() else {
             return Accepted;
         };
         if transport
@@ -385,22 +340,22 @@ impl Callback {
         }
         // Control may cancel after staging/conversion. Recheck its real owner
         // signals at the last boundary before any request can reach the worker.
-        if self.transport.status.closing.load(Acquire) {
+        if self.transport.status().closing.load(Acquire) {
             self.revoke_output_transport();
             return Cancelled;
         }
-        if self.transport.status.pending_stop_marker.load(Acquire) != 0 {
+        if self.transport.status().pending_stop_marker.load(Acquire) != 0 {
             self.revoke_output_transport_for_stop();
             return Cancelled;
         }
-        if self.plugins.output_transport_cancelled {
-            return if self.transport.status.playing.load(Relaxed) {
+        if self.plugins.output_transport_cancelled() {
+            return if self.transport.status().playing.load(Relaxed) {
                 Refused
             } else {
                 Cancelled
             };
         }
-        match self.plugins.output_transport.as_mut() {
+        match self.plugins.output_transport_mut() {
             Some(transport) => {
                 if transport.finish(accepted).is_ok() {
                     Accepted
@@ -413,8 +368,7 @@ impl Callback {
     }
     pub(crate) fn output_transport_error(&self) -> Option<Invalid> {
         self.plugins
-            .output_transport
-            .as_ref()
+            .output_transport()
             .and_then(|transport| transport.fault())
             .map(|fault| Invalid(fault.message()))
             .or_else(|| {
@@ -427,8 +381,7 @@ impl Callback {
         &self,
     ) -> Option<Option<crate::spectrum_worker::NativeSpectrumReceipt>> {
         self.capture
-            .spectrum_capture
-            .as_ref()
+            .spectrum_capture()
             .map_or(Some(None), |capture| capture.native_receipt().map(Some))
     }
     pub(crate) fn constructor_channel_storage(
@@ -437,10 +390,10 @@ impl Callback {
         // Worker endpoints retire through the existing guards/control owner.
         // Ring custody still does not grant native graph/device admission or
         // supply the delayed delivery clocks required for real device insertion.
-        if self.plugins.output_transport.is_some() {
+        if self.plugins.output_transport().is_some() {
             return None;
         }
-        let outcome_storage = if self.transport.action_writer.is_some() {
+        let outcome_storage = if self.transport.action_writer().is_some() {
             crate::native_callback_owner::ChannelStorage {
                 data_bytes: action_outcomes::storage_bytes(),
                 shared_groups: 1,
@@ -451,41 +404,53 @@ impl Callback {
         };
         let storage = self
             .capture
-            .sample_preview
+            .sample_preview()
             .constructor_channel_storage()?
             .plus(crate::sample_recording::Control::callback_storage(
-                &self.capture.sample_recording,
+                self.capture.sample_recording(),
             )?)?
             .plus(crate::rolling_recorder::Control::callback_storage(
-                &self.capture.rolling_recorder,
+                self.capture.rolling_recorder(),
             )?)?
-            .plus(self.capture.input_monitor.constructor_channel_storage()?)?
-            .plus(self.capture.gain_recording.constructor_channel_storage()?)?
-            .plus(
-                self.plugins
-                    .native_parameter_input
-                    .constructor_channel_storage()?,
-            )?
-            .plus(
-                self.plugins
-                    .foreign_parameter_delivery
-                    .constructor_channel_storage()?,
-            )?
-            .plus(self.capture.midi_recording.constructor_channel_storage()?)?
-            .plus(
-                self.transport
-                    .route_transitions
-                    .constructor_channel_storage()?,
-            )?
-            .plus(self.capture.spectrum_target.constructor_channel_storage()?)?
+            .plus(self.capture.input_monitor().constructor_channel_storage()?)?
             .plus(
                 self.capture
-                    .processor_audition
+                    .gain_recording()
+                    .constructor_channel_storage()?,
+            )?
+            .plus(
+                self.plugins
+                    .native_parameter_input()
+                    .constructor_channel_storage()?,
+            )?
+            .plus(
+                self.plugins
+                    .foreign_parameter_delivery()
+                    .constructor_channel_storage()?,
+            )?
+            .plus(
+                self.capture
+                    .midi_recording()
+                    .constructor_channel_storage()?,
+            )?
+            .plus(
+                self.transport
+                    .route_transitions()
+                    .constructor_channel_storage()?,
+            )?
+            .plus(
+                self.capture
+                    .spectrum_target()
+                    .constructor_channel_storage()?,
+            )?
+            .plus(
+                self.capture
+                    .processor_audition()
                     .constructor_channel_storage()?,
             )?
             .plus(outcome_storage)?
             .plus(crate::native_callback_owner::ChannelStorage {
-                data_bytes: self.capture.spectrum_stages.heap_data_bytes()?,
+                data_bytes: self.capture.spectrum_stages().heap_data_bytes()?,
                 shared_groups: 0,
                 shared_handles: 0,
             })?;
@@ -493,10 +458,10 @@ impl Callback {
         let storage = storage
             .plus(
                 self.plugins
-                    .foreign_editor_delivery
+                    .foreign_editor_delivery()
                     .constructor_channel_storage()?,
             )?
-            .plus(self.plugins.paused_notes.constructor_channel_storage()?)?;
+            .plus(self.plugins.paused_notes().constructor_channel_storage()?)?;
         Some(storage)
     }
 }

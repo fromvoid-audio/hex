@@ -144,18 +144,18 @@ pub(super) struct RenderOutcome {
 #[allow(clippy::large_enum_variant)] // Stored inline on Callback so active swaps stay zero-allocation.
 pub(super) enum ActivePublication {
     Eligible(crate::candidate_custody::ActiveEligibleCandidate),
-    Legacy(Publication),
+    Ordinary(Publication),
 }
 impl ActivePublication {
-    pub(super) fn legacy(&self) -> Option<&Publication> {
+    pub(super) fn ordinary(&self) -> Option<&Publication> {
         match self {
-            Self::Legacy(value) => Some(value),
+            Self::Ordinary(value) => Some(value),
             Self::Eligible(_) => None,
         }
     }
-    pub(super) fn legacy_mut(&mut self) -> Option<&mut Publication> {
+    pub(super) fn ordinary_mut(&mut self) -> Option<&mut Publication> {
         match self {
-            Self::Legacy(value) => Some(value),
+            Self::Ordinary(value) => Some(value),
             Self::Eligible(_) => None,
         }
     }
@@ -167,13 +167,13 @@ impl ActivePublication {
 #[allow(clippy::large_enum_variant)] // Stored inline on Callback so deferred swaps stay zero-allocation.
 pub(super) enum DeferredPublication {
     Eligible(crate::candidate_custody::QueuedEligibleCandidate),
-    Legacy(Publication),
+    Ordinary(Publication),
 }
 
 impl DeferredPublication {
-    pub(super) fn legacy(&self) -> Option<&Publication> {
+    pub(super) fn ordinary(&self) -> Option<&Publication> {
         match self {
-            Self::Legacy(value) => Some(value),
+            Self::Ordinary(value) => Some(value),
             Self::Eligible(_) => None,
         }
     }
@@ -181,7 +181,7 @@ impl DeferredPublication {
     pub(super) fn eligible(&self) -> Option<&crate::candidate_custody::QueuedEligibleCandidate> {
         match self {
             Self::Eligible(value) => Some(value),
-            Self::Legacy(_) => None,
+            Self::Ordinary(_) => None,
         }
     }
 
@@ -190,13 +190,13 @@ impl DeferredPublication {
     ) -> Option<&mut crate::candidate_custody::QueuedEligibleCandidate> {
         match self {
             Self::Eligible(value) => Some(value),
-            Self::Legacy(_) => None,
+            Self::Ordinary(_) => None,
         }
     }
 
-    pub(super) fn take_legacy(slot: &mut Option<Self>) -> Option<Publication> {
-        if matches!(slot, Some(Self::Legacy(_)))
-            && let Some(Self::Legacy(value)) = slot.take()
+    pub(super) fn take_ordinary(slot: &mut Option<Self>) -> Option<Publication> {
+        if matches!(slot, Some(Self::Ordinary(_)))
+            && let Some(Self::Ordinary(value)) = slot.take()
         {
             Some(value)
         } else {
@@ -225,12 +225,12 @@ pub(super) enum QueuedPublication {
     },
     Domain(crate::candidate_custody::DomainEnvelope),
     Eligible(crate::candidate_custody::QueuedEligibleCandidate),
-    Legacy(Publication),
+    Ordinary(Publication),
 }
 pub(crate) enum ReturnedPublication {
     Domain(crate::candidate_custody::DomainEnvelope),
     Eligible(crate::candidate_custody::ReturnedEligibleCandidate),
-    Legacy(Publication),
+    Ordinary(Publication),
 }
 // A refused queue returns the same fixed 128-byte carrier unchanged. Boxing
 // the error would add a separate failure allocation and ownership container.
@@ -244,7 +244,7 @@ pub(super) fn enqueue_legacy(
     };
     // Safe rtrb API, exactly one reserved slot and std::iter::Once. Refusal
     // precedes moving the owner; no enum fallback can invent queue success.
-    chunk.fill_from_iter(std::iter::once(QueuedPublication::Legacy(value)));
+    chunk.fill_from_iter(std::iter::once(QueuedPublication::Ordinary(value)));
     Ok(())
 }
 

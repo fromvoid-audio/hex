@@ -759,9 +759,8 @@ fn ordinary_sampler_publication_keeps_migrated_a_and_b_obligations_through_resou
     assert_eq!(control.status.applied_revision.load(Acquire), c_revision);
     let installed = callback
         .custody
-        .active
-        .as_ref()
-        .and_then(ActivePublication::legacy)
+        .active()
+        .and_then(ActivePublication::ordinary)
         .unwrap();
     assert_eq!(
         (installed.control_context_generation, installed.revision),

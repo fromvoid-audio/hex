@@ -43,9 +43,8 @@ impl Callback {
         let rendering_revoked = self.native_effects_revoked();
         let Some(active) = self
             .custody
-            .active
-            .as_mut()
-            .and_then(ActivePublication::legacy_mut)
+            .active_mut()
+            .and_then(ActivePublication::ordinary_mut)
         else {
             return Ok(true);
         };
@@ -97,7 +96,7 @@ impl Callback {
         if let Some((binding, frames)) = next.playback.pending_foreign_main_pass() {
             let Some(delay) = self
                 .plugins
-                .native_sources
+                .native_sources_mut()
                 .settled_main_pass_delay(binding, frames)
                 .map_err(|_| PlaybackHandoffRejection::RuntimeFenceChanged)?
             else {
@@ -112,7 +111,7 @@ impl Callback {
             let expected_frame = active.playback.expected_foreign_pass_frame(identity);
             if !self
                 .plugins
-                .native_sources
+                .native_sources_mut()
                 .settled_return_pass(identity, binding, frames, expected_frame)
                 .map_err(|_| PlaybackHandoffRejection::RuntimeFenceChanged)?
             {
@@ -130,7 +129,7 @@ impl Callback {
             let expected_frame = active.playback.expected_foreign_pass_frame(identity);
             if !self
                 .plugins
-                .native_sources
+                .native_sources_mut()
                 .settled_return_pass(identity, binding, frames, expected_frame)
                 .map_err(|_| PlaybackHandoffRejection::RuntimeFenceChanged)?
             {
@@ -167,9 +166,8 @@ impl Callback {
         }
         let active = self
             .custody
-            .active
-            .as_mut()
-            .and_then(ActivePublication::legacy_mut)
+            .active_mut()
+            .and_then(ActivePublication::ordinary_mut)
             .ok_or(PlaybackHandoffRejection::RuntimeFenceChanged)?;
         next.playback
             .advance_planned_native_removal_from(&mut active.playback)
@@ -181,11 +179,11 @@ impl Callback {
     /// stage while waiting on an unbounded candidate. Return it for restoration.
     pub(super) fn defer_for_stream_pages(&mut self, mut next: Publication) {
         if !next.playback.native_removal_started() {
-            self.set_deferred_legacy(next);
+            self.set_deferred_ordinary(next);
             return;
         }
         if let Some(streams) = next.streams.as_mut() {
-            streams.cancel_install(&mut self.custody.domain_pages);
+            streams.cancel_install(self.custody.domain_pages_mut());
         }
         self.reject_publication(
             next.revision,
@@ -204,12 +202,11 @@ impl Callback {
             _ => false,
         };
         if can_restore
-            && !self.transport.status.closing.load(Acquire)
+            && !self.transport.status().closing.load(Acquire)
             && let Some(active) = self
                 .custody
-                .active
-                .as_mut()
-                .and_then(ActivePublication::legacy_mut)
+                .active_mut()
+                .and_then(ActivePublication::ordinary_mut)
         {
             next.playback
                 .cancel_native_removal_from(&mut active.playback);
@@ -240,8 +237,7 @@ impl Callback {
         let stale = PlaybackHandoffRejection::RuntimeFenceChanged;
         let active = self
             .custody
-            .active
-            .as_ref()
+            .active()
             .and_then(ActivePublication::current)
             .ok_or(stale)?;
         let retained_routes = receipt.map_or(fence.route_state_generation, |receipt| {
@@ -261,15 +257,16 @@ impl Callback {
         };
         if self.recording_source() != Some(predecessor)
             || Self::runtime_frontier_changed(
-                &self.transport.status,
+                self.transport.status(),
                 active.revision,
                 actual,
                 expected,
             )
-            || self.transport.status.consumed_command.load(Acquire) != fence.admitted_command_ticket
-            || self.transport.status.closing.load(Acquire)
-            || self.custody.transport_fade.is_some()
-            || self.custody.stream_pending_play.is_some()
+            || self.transport.status().consumed_command.load(Acquire)
+                != fence.admitted_command_ticket
+            || self.transport.status().closing.load(Acquire)
+            || self.custody.transport_fade().is_some()
+            || self.custody.stream_pending_play().is_some()
             || self.stream_action_pending()
         {
             return Err(stale);

@@ -17,13 +17,13 @@ impl Control {
         callback: &mut Callback,
     ) -> Result<ActionOutcomeReader, &'static str> {
         if self.action_admission.is_some()
-            || callback.transport.action_writer.is_some()
+            || callback.transport.action_writer().is_some()
             || self.command_ticket != 0
             || self.publication.revision != 0
             || self.publication.native_custody
             || self.status.split_endpoints.load(Acquire)
             || self.status.closing.load(Acquire)
-            || !callback.plugins.transport_setup_open
+            || !callback.plugins.transport_setup_open()
             || !callback.matches_native_status(&self.status)
             || !callback.belongs_to_candidate_root(&self.publication.candidate_root)
         {
@@ -32,7 +32,7 @@ impl Control {
         let (admission, writer, reader) =
             action_outcomes::channel(self.publication.candidate_root.root_id());
         self.action_admission = Some(admission);
-        callback.transport.action_writer = Some(writer);
+        callback.transport.set_action_writer(Some(writer));
         Ok(reader)
     }
 
@@ -53,14 +53,14 @@ impl Control {
         let Some(admission) = self.action_admission.take() else {
             return Err("action outcome admission unavailable");
         };
-        let Some(writer) = callback.transport.action_writer.take() else {
+        let Some(writer) = callback.transport.take_action_writer() else {
             self.action_admission = Some(admission);
             return Err("action outcome writer unavailable");
         };
         match writer.interrupt_after_quiescence(admission) {
             Ok(()) => Ok(()),
             Err((writer, admission)) => {
-                callback.transport.action_writer = Some(writer);
+                callback.transport.set_action_writer(Some(writer));
                 self.action_admission = Some(admission);
                 Err("action outcome endpoints do not match")
             }

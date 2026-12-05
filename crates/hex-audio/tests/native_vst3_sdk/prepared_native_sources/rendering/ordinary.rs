@@ -1678,7 +1678,7 @@ fn actual_ordinary_native_graph_retains_endpoint_until_its_original_graph_return
             callback.begin_block();
             assert!(matches!(
                 callback.custody.active,
-                Some(ActivePublication::Legacy(_))
+                Some(ActivePublication::Ordinary(_))
             ));
             kept_endpoint = callback.has_native_source_endpoints();
         })

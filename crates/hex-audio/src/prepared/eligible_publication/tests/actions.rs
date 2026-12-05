@@ -1339,8 +1339,7 @@ fn real_immediate_scene(
     data.owner_mut().unwrap().run(|c, _| {
         assert_eq!(
             c.custody
-                .active
-                .as_ref()
+                .active()
                 .unwrap()
                 .current()
                 .unwrap()
@@ -1373,8 +1372,7 @@ fn real_immediate_scene(
     data.owner_mut().unwrap().run(|c, _| {
         assert_eq!(
             c.custody
-                .active
-                .as_ref()
+                .active()
                 .unwrap()
                 .current()
                 .unwrap()
@@ -1592,8 +1590,7 @@ fn prewarm_pool_pressure(abandon: bool) {
     data.owner_mut().unwrap().run(|c, _| {
         due = c
             .custody
-            .active
-            .as_ref()
+            .active()
             .unwrap()
             .current()
             .unwrap()
@@ -1617,8 +1614,7 @@ fn prewarm_pool_pressure(abandon: bool) {
     data.owner_mut().unwrap().run(|c, _| {
         assert_eq!(
             c.custody
-                .active
-                .as_ref()
+                .active()
                 .unwrap()
                 .current()
                 .unwrap()
@@ -1642,8 +1638,7 @@ fn prewarm_pool_pressure(abandon: bool) {
     data.owner_mut().unwrap().run(|c, _| {
         assert!(
             c.custody
-                .active
-                .as_ref()
+                .active()
                 .unwrap()
                 .current()
                 .unwrap()
@@ -1682,11 +1677,10 @@ fn prewarm_pool_pressure(abandon: bool) {
         zero(allocation_counter::measure(|| {
             data.owner_mut().unwrap().run(|c, _| {
                 c.begin_block();
-                if let Some(ActivePublication::Eligible(active)) = c.custody.active.as_mut() {
-                    pinned = active.test_launch_prewarm_protected(
-                        &mut c.custody.domain_pages,
-                        c.custody.stream_prefix,
-                    );
+                let (active_slot, domain_pages, _, stream_prefix) =
+                    c.custody.stream_render_parts_mut();
+                if let Some(ActivePublication::Eligible(active)) = active_slot {
+                    pinned = active.test_launch_prewarm_protected(domain_pages, stream_prefix);
                 }
             })
         }));
@@ -1699,8 +1693,9 @@ fn prewarm_pool_pressure(abandon: bool) {
     if abandon {
         zero(allocation_counter::measure(|| {
             data.owner_mut().unwrap().run(|c, _| {
-                if let Some(ActivePublication::Eligible(active)) = c.custody.active.as_mut() {
-                    active.publication_replaces_prewarm(&mut c.custody.domain_pages);
+                let (active_slot, domain_pages) = c.custody.active_and_domain_pages_mut();
+                if let Some(ActivePublication::Eligible(active)) = active_slot {
+                    active.publication_replaces_prewarm(domain_pages);
                     active.publication_abandoned();
                 }
             })
@@ -1711,11 +1706,10 @@ fn prewarm_pool_pressure(abandon: bool) {
             zero(allocation_counter::measure(|| {
                 data.owner_mut().unwrap().run(|c, _| {
                     c.begin_block();
-                    if let Some(ActivePublication::Eligible(active)) = c.custody.active.as_mut() {
-                        pinned = active.test_launch_prewarm_protected(
-                            &mut c.custody.domain_pages,
-                            c.custody.stream_prefix,
-                        );
+                    let (active_slot, domain_pages, _, stream_prefix) =
+                        c.custody.stream_render_parts_mut();
+                    if let Some(ActivePublication::Eligible(active)) = active_slot {
+                        pinned = active.test_launch_prewarm_protected(domain_pages, stream_prefix);
                     }
                 })
             }));
@@ -1751,11 +1745,10 @@ fn prewarm_pool_pressure(abandon: bool) {
             // before a real old-runtime chunk has committed.
             zero(allocation_counter::measure(|| {
                 data.owner_mut().unwrap().run(|c, _| {
-                    if let Some(ActivePublication::Eligible(active)) = c.custody.active.as_mut() {
-                        assert!(!active.test_service_launch_prewarm(
-                            &mut c.custody.domain_pages,
-                            c.custody.stream_prefix
-                        ));
+                    let (active_slot, domain_pages, _, stream_prefix) =
+                        c.custody.stream_render_parts_mut();
+                    if let Some(ActivePublication::Eligible(active)) = active_slot {
+                        assert!(!active.test_service_launch_prewarm(domain_pages, stream_prefix));
                     }
                 })
             }));
@@ -1804,8 +1797,7 @@ fn prewarm_pool_pressure(abandon: bool) {
     data.owner_mut().unwrap().run(|c, _| {
         assert_eq!(
             c.custody
-                .active
-                .as_ref()
+                .active()
                 .unwrap()
                 .current()
                 .unwrap()
@@ -1828,11 +1820,10 @@ fn prewarm_pool_pressure(abandon: bool) {
         let mut pinned = false;
         zero(allocation_counter::measure(|| {
             data.owner_mut().unwrap().run(|c, _| {
-                if let Some(ActivePublication::Eligible(active)) = c.custody.active.as_mut() {
-                    pinned = active.test_launch_prewarm_protected(
-                        &mut c.custody.domain_pages,
-                        c.custody.stream_prefix,
-                    );
+                let (active_slot, domain_pages, _, stream_prefix) =
+                    c.custody.stream_render_parts_mut();
+                if let Some(ActivePublication::Eligible(active)) = active_slot {
+                    pinned = active.test_launch_prewarm_protected(domain_pages, stream_prefix);
                 }
             })
         }));
@@ -1911,8 +1902,7 @@ fn prewarm_pool_pressure(abandon: bool) {
     data.owner_mut().unwrap().run(|c, _| {
         successor_due = c
             .custody
-            .active
-            .as_ref()
+            .active()
             .unwrap()
             .current()
             .unwrap()
@@ -1953,8 +1943,7 @@ fn prewarm_pool_pressure(abandon: bool) {
     data.owner_mut().unwrap().run(|c, _| {
         assert_eq!(
             c.custody
-                .active
-                .as_ref()
+                .active()
                 .unwrap()
                 .current()
                 .unwrap()

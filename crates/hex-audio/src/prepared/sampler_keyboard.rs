@@ -279,33 +279,33 @@ impl PublicationControl {
 }
 impl Callback {
     pub(super) fn revoke_current_sampler_keyboard(&self) {
-        if let Some(ActivePublication::Eligible(active)) = self.custody.active.as_ref()
+        if let Some(ActivePublication::Eligible(active)) = self.custody.active()
             && let Some(epoch) = active
                 .runtime()
                 .and_then(|r| r.current_sampler_keyboard_epoch())
         {
             self.transport
-                .status
+                .status()
                 .sampler_keyboard
                 .cancel_on_callback(epoch);
         }
     }
 
     pub(super) fn report_sampler_keyboard_rejection(&self) {
-        if let Some(ActivePublication::Eligible(active)) = self.custody.active.as_ref()
+        if let Some(ActivePublication::Eligible(active)) = self.custody.active()
             && let Some(epoch) = active
                 .runtime()
                 .and_then(|r| r.current_sampler_keyboard_rejected_epoch())
         {
             self.transport
-                .status
+                .status()
                 .sampler_keyboard
                 .reject_on_callback(epoch);
         }
     }
 
     pub(super) fn read_sampler_keyboard(&mut self) {
-        let Some(ActivePublication::Eligible(active)) = self.custody.active.as_mut() else {
+        let Some(ActivePublication::Eligible(active)) = self.custody.active_mut() else {
             return;
         };
         let Some(applied) = active.applied_audio_source() else {
@@ -318,42 +318,29 @@ impl Callback {
         // Terminal cancellation belongs to the actual sounding epoch, not the
         // latest mailbox binding. A newer bound epoch may be fenced or torn;
         // neither may defer cancellation of the older runtime voice.
-        let terminal_cancelled = actual_epoch != 0
-            && !self
-                .transport
-                .status
-                .sampler_keyboard
-                .valid_epoch(actual_epoch);
+        let status = self.transport.status();
+        let terminal_cancelled =
+            actual_epoch != 0 && !status.sampler_keyboard.valid_epoch(actual_epoch);
         if terminal_cancelled
             && let Some(runtime) = active.runtime_mut()
             && runtime.apply_current_sampler_keyboard(None).is_err()
         {
-            self.transport
-                .status
-                .sampler_keyboard
-                .reject_on_callback(actual_epoch);
+            status.sampler_keyboard.reject_on_callback(actual_epoch);
             return;
         }
-        let Read::Frame(frame) = self.transport.status.sampler_keyboard.read(applied) else {
+        let Read::Frame(frame) = status.sampler_keyboard.read(applied) else {
             return;
         };
         if terminal_cancelled && frame.is_none() {
             return; // the same terminal reset already completed above
         }
-        if frame.is_some_and(|f| {
-            !self
-                .transport
-                .status
-                .sampler_edit
-                .permits_keyboard(f.epoch, actual_epoch)
-        }) {
+        if frame.is_some_and(|f| !status.sampler_edit.permits_keyboard(f.epoch, actual_epoch)) {
             return;
         }
         if let Some(runtime) = active.runtime_mut()
             && runtime.apply_current_sampler_keyboard(frame).is_err()
         {
-            self.transport
-                .status
+            status
                 .sampler_keyboard
                 .reject_on_callback(frame.map_or(0, |f| f.epoch));
         }

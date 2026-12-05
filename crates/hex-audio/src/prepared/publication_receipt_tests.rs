@@ -350,7 +350,7 @@ fn failed_enqueue_does_not_leave_a_cancellable_revision_or_block_next_publish() 
     let (mut control, mut callback) = channel(48_000).unwrap();
     control
         .publications
-        .push(QueuedPublication::Legacy(Publication {
+        .push(QueuedPublication::Ordinary(Publication {
             pcm_frames: 0,
             forwarded_pcm: false,
             revision: 99,
@@ -381,7 +381,7 @@ fn failed_enqueue_does_not_leave_a_cancellable_revision_or_block_next_publish() 
         control.cancel_fresh_runtime_publication(1),
         FreshRuntimeCancellationResult::UnknownRevision
     );
-    let queued = callback.custody.publications.pop().unwrap();
+    let queued = callback.custody.publications_mut().pop().unwrap();
     drop(queued);
     assert_eq!(control.publish(*rejected.playback).unwrap(), 1);
     callback.begin_block();
@@ -524,9 +524,8 @@ fn fresh_runtime_fence_rejects_stale_route_generation_independently() {
     let ticket_before = control.status.admitted_ticket.load(Acquire);
     callback
         .custody
-        .active
-        .as_mut()
-        .and_then(ActivePublication::legacy_mut)
+        .active_mut()
+        .and_then(ActivePublication::ordinary_mut)
         .unwrap()
         .playback
         .try_apply_action(hex_engine::PlaybackAction::Session(
@@ -543,9 +542,8 @@ fn fresh_runtime_fence_rejects_stale_route_generation_independently() {
     assert_ne!(
         callback
             .custody
-            .active
-            .as_ref()
-            .and_then(ActivePublication::legacy)
+            .active()
+            .and_then(ActivePublication::ordinary)
             .unwrap()
             .playback
             .session_route_state_generation(),

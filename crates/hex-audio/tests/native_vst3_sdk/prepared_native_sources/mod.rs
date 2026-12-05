@@ -444,7 +444,7 @@ fn actual_native_endpoint_moves_through_callback_and_returns_before_worker_dispo
         assert!(
             callback
                 .custody.retired
-                .push(ReturnedPublication::Legacy(Publication {
+                .push(ReturnedPublication::Ordinary(Publication {
                     pcm_frames: 0,
                     forwarded_pcm: false,
                     revision: 0,

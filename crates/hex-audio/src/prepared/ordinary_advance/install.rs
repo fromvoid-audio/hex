@@ -1,0 +1,292 @@
+//! Final installation, promotion commit, previous-graph retirement, and status publication.
+use super::super::*;
+
+pub(super) struct OrdinaryInstallContext {
+    pub(super) confirmed_insert: bool,
+    pub(super) frames: Option<usize>,
+    pub(super) monitor_handoff: Option<(AppliedAudioSource, AppliedAudioSource, u64)>,
+}
+
+pub(super) fn decide_and_commit_ordinary_promotions(
+    next: &Publication,
+    inserting: bool,
+    tempo_cut: bool,
+    promotions: Option<[Option<hex_stream::PreparedRolePromotion<'_>>; 2]>,
+    #[cfg(test)] test_hooks: &mut super::super::callback::CallbackTestHooks,
+) -> bool {
+    #[cfg(test)]
+    if matches!(
+        next.policy,
+        PublicationPolicy::InstallFreshRuntimeIfUnchanged(_)
+            | PublicationPolicy::InstallQuantizedSeekWhenReady { .. }
+    ) && let Some(barrier) = test_hooks.test_before_fresh_runtime_apply.take()
+    {
+        barrier.wait();
+        barrier.wait();
+    }
+    // Device inserts and tempo cuts decide before borrowing
+    // either graph mutably for inheritance.
+    let applying = inserting
+        || tempo_cut
+        || next
+            .fresh_runtime_cancellation
+            .as_ref()
+            .is_none_or(|cancellation| cancellation.begin_apply());
+    if !applying {
+        let _promotions = promotions;
+        return false;
+    }
+    #[cfg(test)]
+    if matches!(
+        next.policy,
+        PublicationPolicy::InstallFreshRuntimeIfUnchanged(_)
+            | PublicationPolicy::InstallQuantizedSeekWhenReady { .. }
+    ) && let Some(barrier) = test_hooks.test_after_fresh_runtime_apply_decision.take()
+    {
+        barrier.wait();
+        barrier.wait();
+    }
+    for promotion in promotions.into_iter().flatten().flatten() {
+        promotion.commit();
+    }
+    true
+}
+
+impl Callback {
+    pub(super) fn commit_ordinary_installation(
+        &mut self,
+        mut next: Publication,
+        ctx: OrdinaryInstallContext,
+    ) {
+        if let Some(streams) = next.streams.as_mut() {
+            streams.record_install();
+        }
+        let (active_slot, domain_pages) = self.custody.active_and_domain_pages_mut();
+        if let Some(mut previous) = active_slot.and_then(ActivePublication::stream_view) {
+            if let Some(mut successor) = next.stream_view()
+                && let Some(ticket) = successor.inherit_schedule_observation(&mut previous)
+            {
+                self.transport
+                    .status()
+                    .stream_invalidated_schedule
+                    .store(ticket, Release);
+            }
+            previous.clear_stream_roles(domain_pages);
+        }
+        // A fresh seek keeps its reconstructed transport and
+        // internal DSP. Retained workers still need their gate
+        // identities after the final fence/cancellation decision.
+        if matches!(
+            next.policy,
+            PublicationPolicy::InstallFreshRuntimeIfUnchanged(_)
+                | PublicationPolicy::InstallQuantizedSeekWhenReady { .. }
+        ) && let Some(previous) = self
+            .custody
+            .active_mut()
+            .and_then(ActivePublication::ordinary_mut)
+            && next.control_context_generation == previous.control_context_generation
+        {
+            next.playback
+                .inherit_metronome_for_fresh_seek(&previous.playback);
+            next.playback
+                .cut_retained_foreign_gates_for_fresh_seek(&mut previous.playback);
+        }
+        if let Some(previous) = self
+            .custody
+            .active_mut()
+            .and_then(ActivePublication::ordinary_mut)
+        {
+            next.playback.detach_rebound_inputs_from(
+                &mut previous.playback,
+                next.explicit_control_context
+                    .then_some(next.control_context_generation),
+                previous
+                    .explicit_control_context
+                    .then_some(previous.control_context_generation),
+            );
+            previous.playback.cancel_computer_keyboard();
+            previous.playback.cancel_tuning_audition();
+        }
+        if matches!(
+            next.policy,
+            PublicationPolicy::InstallUnderStoppedArrangement(_)
+        ) && self.transport.status().transport_epoch.load(Acquire)
+            != self
+                .transport
+                .status()
+                .sampler_edit
+                .ready_transport_epoch
+                .load(Acquire)
+        {
+            // Priority Stop after the ready witness wins over the
+            // prepared stopped cursor, even during graph construction.
+            next.playback.apply(PlaybackCommand::Stop);
+        }
+        let revision = next.revision;
+        // A held EQ8 selector normally follows the current pair
+        // through certified parameter retargets. If an active
+        // instrument note forces its old processor chain into a
+        // release tail, transfer only the transient selector to
+        // the matching candidate pair at this no-more-refusals
+        // point. The tail retains its ordinary filter history.
+        if let Some(target) = self
+            .capture
+            .processor_audition_lease()
+            .filter(|target| self.capture.processor_audition().current() == Some(*target))
+        {
+            let rate = self.transport.rate();
+            let previous_matches_target = self
+                .custody
+                .active()
+                .and_then(ActivePublication::ordinary)
+                .is_some_and(|active| {
+                    active.control_context_generation == target.project_generation
+                        && active.revision >= target.activation_floor
+                        && active.playback.sample_rate() == target.sample_rate_hz
+                        && active.playback.sample_rate() == rate
+                });
+            let candidate_matches_target = next.control_context_generation
+                == target.project_generation
+                && next.revision >= target.activation_floor
+                && next.playback.sample_rate() == target.sample_rate_hz
+                && next.playback.sample_rate() == rate;
+            if previous_matches_target && candidate_matches_target {
+                let _ = next.playback.transfer_processor_audition_from_release_tail(
+                    target.identity,
+                    target.selection,
+                );
+            }
+        }
+        // This is beyond every fallible handoff decision. Tail
+        // chains transferred into the candidate have no current
+        // command target, so remove transient auditions before
+        // the candidate's first callback render.
+        next.playback.cancel_retired_processor_auditions();
+        self.transport
+            .status()
+            .sampler_console
+            .store(false, Release);
+        self.transport
+            .status()
+            .session_capability
+            .store(next.playback.session_capability_status() as u32, Relaxed);
+        // Eligible ownership enters only through an explicit
+        // verified-to-ordinary handoff validated above.
+        let verified_handoff = matches!(next.policy, PublicationPolicy::HandoffFromVerified { .. });
+        if !verified_handoff
+            && matches!(self.custody.active(), Some(ActivePublication::Eligible(_)))
+        {
+            self.return_rejected_graph(next);
+            return;
+        }
+        let diagnostic_context = next.source_context;
+        #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+        let clear_empty_native_epoch =
+            matches!(next.policy, PublicationPolicy::InstallUnderNativeEpoch(_));
+        let reset_audible = verified_handoff
+            || matches!(
+                next.policy,
+                PublicationPolicy::InstallQuantizedSeekWhenReady { .. }
+            );
+        if let Some((previous, successor, epoch)) = ctx.monitor_handoff {
+            self.capture
+                .input_monitor_mut()
+                .preserve_graph_release(previous, successor, epoch);
+        }
+        if ctx.confirmed_insert {
+            next.playback.release_device_insert_cut();
+            self.release_device_insert_fade_pins();
+        }
+        let previous = self
+            .custody
+            .replace_active(ActivePublication::Ordinary(next));
+        if reset_audible {
+            self.transport.audible_clock_mut().clear();
+        }
+        self.release_current_quantum_pins();
+        // Publish actual inherited-tail requirements before the
+        // old graph can be destroyed on control and release its
+        // native references. No lock/allocation/owner drop occurs.
+        #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+        {
+            if clear_empty_native_epoch {
+                self.plugins
+                    .native_sources_mut()
+                    .clear_returned_empty_epoch();
+            }
+            self.plugins
+                .native_sources_mut()
+                .refresh_runtime_requirements(
+                    self.custody
+                        .active()
+                        .and_then(ActivePublication::ordinary)
+                        .map(|active| active.playback.as_ref()),
+                );
+        }
+        match previous {
+            Some(ActivePublication::Ordinary(previous)) => {
+                self.return_graph(previous);
+            }
+            Some(ActivePublication::Eligible(previous)) => {
+                self.return_publication(ReturnedPublication::Eligible(
+                    previous.return_handed_off_to_ordinary(),
+                ));
+            }
+            None => {}
+        }
+        self.finish_pending_stream_play();
+        if verified_handoff {
+            self.transport
+                .status()
+                .stream_buffering
+                .store(false, Release);
+        }
+        self.publish_active_routes(true);
+        self.transport.set_recovery_seek_pending(None);
+        if (verified_handoff || self.transport.recovery_position_frozen())
+            && !self.transport.status().device_fault.load(Acquire)
+        {
+            self.transport.set_recovery_position_frozen(false);
+            self.publish_transport();
+        }
+        self.transport.status().render_fault_record.clear();
+        self.transport.status().render_fault.store(false, Release);
+        self.transport
+            .status()
+            .stream_source_changed
+            .store(false, Release);
+        self.transport
+            .status()
+            .stream_read_failed
+            .store(false, Release);
+        self.transport.status().applied_source.publish(None);
+        if verified_handoff {
+            self.transport
+                .status()
+                .ordinary_owner_active
+                .store(true, Release);
+        }
+        self.transport
+            .status()
+            .applied_revision
+            .store(revision, Release);
+        self.transport
+            .status()
+            .publication_pending
+            .store(false, Release);
+        if let Some(receipt) = self
+            .custody
+            .active()
+            .and_then(ActivePublication::ordinary)
+            .and_then(|active| active.fresh_runtime_cancellation.as_ref())
+        {
+            receipt.installed();
+        }
+        self.trace_audio(
+            AudioDiagnosticKind::PublicationApplied,
+            revision,
+            diagnostic_context,
+            ctx.frames.unwrap_or(0),
+        );
+    }
+}
