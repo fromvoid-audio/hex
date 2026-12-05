@@ -59,6 +59,29 @@ pub struct PreparedOperatorNote {
     midi_velocity: u8,
 }
 
+/// Explicit note timing, integrated phases and feedback recurrence for LFO/filter tests.
+#[cfg(test)]
+#[derive(Clone, Copy)]
+pub(crate) struct OperatorLfoFrame {
+    pub(crate) age: u64,
+    pub(crate) gate: u64,
+    pub(crate) phases: [u64; OPERATORS],
+    pub(crate) feedback: [f64; OPERATORS],
+    pub(crate) previous: [f64; OPERATORS],
+}
+
+/// Per-sample oscillator amplitudes, phases, routing weights and feedback state.
+#[derive(Clone, Copy)]
+pub(crate) struct OperatorSampleFrame {
+    pub(crate) amplitudes: [f64; OPERATORS],
+    pub(crate) phases: [u64; OPERATORS],
+    pub(crate) previous: [f64; OPERATORS],
+    pub(crate) levels: [f64; OPERATORS],
+    pub(crate) carriers: [f64; OPERATORS],
+    pub(crate) feedback: [f64; OPERATORS],
+    pub(crate) has_modulation: bool,
+}
+
 impl PreparedOperatorConfiguration {
     pub fn new(
         sample_rate: u32,
@@ -418,33 +441,30 @@ impl PreparedOperatorConfiguration {
     }
 
     #[cfg(test)]
-    #[allow(clippy::too_many_arguments)] // Explicit borrowed note, integrated phase and feedback recurrence.
     pub(crate) fn sample_lfo(
         &self,
         table: &SineTable,
         note: &PreparedOperatorNote,
-        age: u64,
-        gate: u64,
-        phases: &[u64; OPERATORS],
-        feedback: [f64; OPERATORS],
-        previous: [f64; OPERATORS],
+        frame: OperatorLfoFrame,
     ) -> (f32, [f64; OPERATORS]) {
-        self.sample_lfo_with_levels(table, note, age, gate, phases, feedback, previous, None)
+        self.sample_lfo_with_levels(table, note, frame, None)
     }
 
     #[cfg(test)]
-    #[allow(clippy::too_many_arguments)] // Explicit integrated phases, recurrence and shared scalar override.
     pub(crate) fn sample_lfo_with_levels(
         &self,
         table: &SineTable,
         note: &PreparedOperatorNote,
-        age: u64,
-        gate: u64,
-        phases: &[u64; OPERATORS],
-        feedback: [f64; OPERATORS],
-        previous: [f64; OPERATORS],
+        frame: OperatorLfoFrame,
         levels: Option<[f64; OPERATORS]>,
     ) -> (f32, [f64; OPERATORS]) {
+        let OperatorLfoFrame {
+            age,
+            gate,
+            phases,
+            feedback,
+            previous,
+        } = frame;
         let mut configuration = self.configuration;
         if let Some(levels) = levels {
             configuration.levels = levels;
@@ -459,12 +479,12 @@ impl PreparedOperatorConfiguration {
         let feedback = std::array::from_fn(|i| feedback[i] * previous[i]);
         let (routed, signals) = if self.all_sine {
             configuration
-                .routed_output_with_feedback::<true>(table, 1, phases, amplitudes, feedback)
+                .routed_output_with_feedback::<true>(table, 1, &phases, amplitudes, feedback)
         } else if let Some(bank) = self.waveform_bank {
             configuration.routed_output_with_waveforms_and_feedback(
                 table,
                 bank,
-                (1, phases),
+                (1, &phases),
                 amplitudes,
                 (&self.waveforms, &unpack_caps(note.harmonic_caps)),
                 feedback,
@@ -527,23 +547,25 @@ impl PreparedOperatorConfiguration {
     // Specialize the render loop for its borrowed waveform sampler. The caller
     // computes `has_modulation` once from this immutable configuration.
     #[inline(always)]
-    #[allow(clippy::too_many_arguments)]
     pub(crate) fn sample_with_waveform_sampler(
         &self,
         note: &PreparedOperatorNote,
-        mut amplitudes: [f64; 4],
-        phases: &[u64; 4],
-        previous: [f64; 4],
-        levels: [f64; 4],
-        carriers: [f64; 4],
-        feedback: [f64; 4],
-        has_modulation: bool,
+        frame: OperatorSampleFrame,
         filter: Option<(
             &mut [crate::operator_filter::Carrier; 4],
             crate::operator_filter::Frame,
         )>,
         mut sample: impl FnMut(usize, u64, u64) -> f32,
     ) -> (f32, [f64; 4]) {
+        let OperatorSampleFrame {
+            mut amplitudes,
+            phases,
+            previous,
+            levels,
+            carriers,
+            feedback,
+            has_modulation,
+        } = frame;
         if note.amplitude_velocity_active {
             super::scale_operator_amplitudes(&mut amplitudes, note.amplitude_velocity_scales);
         }

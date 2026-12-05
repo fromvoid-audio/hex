@@ -1707,7 +1707,7 @@ fn live_track_audio_engine_render_has_no_allocations_or_frees() {
                 None,
                 None,
                 None,
-                &mut hex_lattice::RefuseForeign,
+                &mut hex_lattice::foreign::RefuseForeign,
             );
         });
         result.unwrap();
@@ -1758,7 +1758,7 @@ fn live_track_audio_playback_wrapper_has_no_allocations_or_frees() {
             None,
             None,
             None,
-            &mut hex_lattice::RefuseForeign,
+            &mut hex_lattice::foreign::RefuseForeign,
         );
     });
     result.unwrap();

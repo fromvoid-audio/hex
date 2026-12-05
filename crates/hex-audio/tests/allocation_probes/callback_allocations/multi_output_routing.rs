@@ -1,10 +1,13 @@
 use allocation_counter::measure;
 use hex_lattice::{
-    EMPTY_DEVICE_RESOURCES, MultiOutputDestinationBuffer, MultiOutputInstrumentRuntime,
-    NativeGraphEdge, NativeInstrumentEvent, NativeMultiOutputLimits, NativeMultiOutputPlan,
-    NativeMultiOutputRoute, NativeMultiOutputTopology, NativeOutputChannelLayout,
-    NativeOutputDestination, NativeOutputDestinationInfo, NativeOutputPortDescriptor,
-    NativeOutputPortId, PreparedMultiOutputRouter, StereoFrame,
+    EMPTY_DEVICE_RESOURCES, NativeInstrumentEvent, StereoFrame,
+    multi_output::MultiOutputDestinationBuffer, multi_output::MultiOutputInstrumentRuntime,
+    multi_output::NativeGraphEdge, multi_output::NativeMultiOutputLimits,
+    multi_output::NativeMultiOutputPlan, multi_output::NativeMultiOutputRoute,
+    multi_output::NativeMultiOutputTopology, multi_output::NativeOutputChannelLayout,
+    multi_output::NativeOutputDestination, multi_output::NativeOutputDestinationInfo,
+    multi_output::NativeOutputPortDescriptor, multi_output::NativeOutputPortId,
+    multi_output::PreparedMultiOutputRouter,
 };
 use std::num::NonZeroU64;
 

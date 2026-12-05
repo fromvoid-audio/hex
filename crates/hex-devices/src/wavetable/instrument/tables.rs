@@ -8,6 +8,14 @@ const MAX_PRECOMPUTED_TWO_LANE: usize = 512;
 const MAX_PRECOMPUTED_MONO_SINGLE: usize = 1024;
 
 #[derive(Clone, Copy)]
+pub(super) struct SustainRenderParams {
+    pub(super) slice: TableSampleSlice,
+    pub(super) mode: WavetableInterpolation,
+    pub(super) step: u64,
+    pub(super) scale: f64,
+}
+
+#[derive(Clone, Copy)]
 pub(super) struct TableSampleSlice {
     pub(super) base_a: usize,
     pub(super) base_b: usize,
@@ -372,17 +380,19 @@ impl<'a> DirectTables<'a> {
     }
 
     #[inline(never)]
-    #[allow(clippy::too_many_arguments)]
     pub(super) fn render_sustain_no_gain(
         &self,
-        slice: TableSampleSlice,
-        mode: WavetableInterpolation,
+        params: SustainRenderParams,
         precomputed: PrecomputedCubic<'_>,
         phase: &mut u64,
-        step: u64,
-        scale: f64,
         acc: &mut [[f64; 2]],
     ) {
+        let SustainRenderParams {
+            slice,
+            mode,
+            step,
+            scale,
+        } = params;
         let phase_scale = slice.phase_scale;
         let morph = slice.morph;
         let morphing = slice.base_a != slice.base_b && slice.morph != 0.0;

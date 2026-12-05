@@ -9,7 +9,9 @@ use hex_engine::{
     },
     patch_native_device_parameter_for_class,
 };
-use hex_lattice::{DrumRackDefinition, DrumRackPadSpec, DrumRackSpec};
+use hex_lattice::{
+    drum_rack::DrumRackDefinition, drum_rack::DrumRackPadSpec, drum_rack::DrumRackSpec,
+};
 use hex_lattice_contract::{DeviceAssetKey, DeviceAssetReference, DeviceAssetSlot, ParameterValue};
 use hex_project::{BeatTime, Command, Created, Editor, Project};
 use std::{
@@ -109,7 +111,7 @@ fn two_pad_sampler_and_subtractive_drum_rack_allocates_nothing_on_callback() {
                 choke_group: NonZeroU8::new(1),
                 gain: 0.75,
                 muted: false,
-                output_port: hex_lattice::NativeOutputPortId::MAIN_STEREO,
+                output_port: hex_lattice::multi_output::NativeOutputPortId::MAIN_STEREO,
                 state: Some(sampler_state),
             },
             DrumRackPadSpec {
@@ -121,7 +123,7 @@ fn two_pad_sampler_and_subtractive_drum_rack_allocates_nothing_on_callback() {
                 choke_group: NonZeroU8::new(1),
                 gain: 0.5,
                 muted: false,
-                output_port: hex_lattice::NativeOutputPortId::MAIN_STEREO,
+                output_port: hex_lattice::multi_output::NativeOutputPortId::MAIN_STEREO,
                 state: Some(sub),
             },
         ],
@@ -325,10 +327,12 @@ fn two_pad_sampler_and_subtractive_drum_rack_allocates_nothing_on_callback() {
 #[test]
 fn two_pad_multi_output_drum_rack_sampler_and_subtractive_allocates_nothing_on_callback() {
     use hex_lattice::{
-        DevicePreparationContext, MultiOutputDestinationBuffer, MultiOutputInstrumentRuntime,
-        NativeInstrumentEvent, NativeMultiOutputLimits, NativeMultiOutputPlan,
-        NativeMultiOutputRoute, NativeMultiOutputTopology, NativeOutputDestination,
-        NativeOutputDestinationInfo, NativeOutputPortId, PreparedMultiOutputRouter, TuningTable,
+        DevicePreparationContext, NativeInstrumentEvent, TuningTable,
+        multi_output::MultiOutputDestinationBuffer, multi_output::MultiOutputInstrumentRuntime,
+        multi_output::NativeMultiOutputLimits, multi_output::NativeMultiOutputPlan,
+        multi_output::NativeMultiOutputRoute, multi_output::NativeMultiOutputTopology,
+        multi_output::NativeOutputDestination, multi_output::NativeOutputDestinationInfo,
+        multi_output::NativeOutputPortId, multi_output::PreparedMultiOutputRouter,
     };
 
     let sub_base = default_native_device_state_for_class(

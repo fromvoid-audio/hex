@@ -825,8 +825,8 @@ mod tests {
     fn native_stream_hold_commits_only_a_full_callback_prefix() {
         use super::super::{OutputTransportDelivery, channel};
         use hex_lattice::{
-            ForeignProcessorNode, ForeignProcessors, PreparedForeignProcessor, ProcessorChainOwner,
-            ProcessorInstanceIdentity,
+            ProcessorChainOwner, ProcessorInstanceIdentity, foreign::ForeignProcessorNode,
+            foreign::ForeignProcessors, foreign::PreparedForeignProcessor,
         };
         use hex_lattice_contract::ForeignProcessorBinding as Binding;
         use hex_plugin_host::transport::channel as plugin_channel;

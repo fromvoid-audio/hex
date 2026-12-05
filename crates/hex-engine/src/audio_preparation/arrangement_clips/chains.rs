@@ -8,9 +8,9 @@ use crate::{
 };
 use hex_devices::eq::{EQ_DEFINITION, EQ_TYPE_ID, EqDefinition, PreparedEq};
 use hex_lattice::{
-    NativeDeviceDefinition, NativeDeviceRegistry, PreparedForeignProcessor,
-    PreparedProcessorFactory, PreparedRuntimeInstance, ProcessorChainOwner,
-    ProcessorInstanceIdentity, StereoMatrix,
+    NativeDeviceDefinition, NativeDeviceRegistry, PreparedProcessorFactory,
+    PreparedRuntimeInstance, ProcessorChainOwner, ProcessorInstanceIdentity, StereoMatrix,
+    foreign::PreparedForeignProcessor,
 };
 use hex_lattice_contract::NativeDeviceMetadata;
 use std::sync::Arc;

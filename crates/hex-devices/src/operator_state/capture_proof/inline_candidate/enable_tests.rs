@@ -2,8 +2,8 @@ use super::super::super::tests::{fixture, key};
 use super::super::store::Store;
 use super::*;
 use hex_lattice::{
-    AnalyticContinuation, AnalyticContinuationFormat, AnalyticContinuationId,
-    AnalyticParameterFrame,
+    analytic::AnalyticContinuation, analytic::AnalyticContinuationFormat,
+    analytic::AnalyticContinuationId, analytic::AnalyticParameterFrame,
 };
 use std::mem::size_of;
 

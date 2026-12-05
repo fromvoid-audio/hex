@@ -39,7 +39,7 @@ impl SessionPlayback {
     pub(super) fn render_stopped_main_tails(
         &mut self,
         output: &mut [Frame],
-        foreign: &mut dyn hex_lattice::ForeignProcessors,
+        foreign: &mut dyn hex_lattice::foreign::ForeignProcessors,
     ) -> Result<(), SessionPlaybackError> {
         self.return_effect_tails.begin_block();
         let clock = crate::effect_clock::ArrangementEffectClock::session(
@@ -113,7 +113,7 @@ impl SessionPlayback {
         observer: &mut Option<&mut crate::NodeSignalObserver<'_>>,
         capture: &mut Option<&mut dyn CaptureSink>,
         sources: Option<crate::native_device_resources::SamplerSourcesRef<'_>>,
-        foreign: &mut dyn hex_lattice::ForeignProcessors,
+        foreign: &mut dyn hex_lattice::foreign::ForeignProcessors,
         live_audio: Option<LiveTrackAudio<'_>>,
     ) -> Result<(), SessionPlaybackError> {
         for runtime in self.mutable_instruments.iter_mut().flatten() {
@@ -465,7 +465,7 @@ impl SessionPlayback {
                 capture,
                 &mut no_wave,
                 ForeignRenderStage {
-                    foreign: &mut hex_lattice::RefuseForeign,
+                    foreign: &mut hex_lattice::foreign::RefuseForeign,
                     external: None,
                 },
             )?;

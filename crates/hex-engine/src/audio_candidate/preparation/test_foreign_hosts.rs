@@ -14,9 +14,9 @@ impl<'a, 'definitions> AudioCandidateEffects<'a, 'definitions> {
         prepare: impl FnOnce(&AudioCandidateEffects<'_, '_>) -> Result<T, crate::Invalid>,
     ) -> Result<T, crate::Invalid> {
         use hex_lattice::{
-            DevicePreparationContext, ForeignAutomationSource, ForeignParameterCapability,
-            NativeDeviceDefinition, PreparedForeignProcessor, PreparedProcessorFactory,
-            ProcessorInstanceIdentity, StereoMatrix,
+            DevicePreparationContext, NativeDeviceDefinition, PreparedProcessorFactory,
+            ProcessorInstanceIdentity, StereoMatrix, foreign::ForeignAutomationSource,
+            foreign::ForeignParameterCapability, foreign::PreparedForeignProcessor,
         };
         use hex_lattice_contract::{
             DeviceContractError, DeviceTypeId, NativeDeviceMetadata, NativeDeviceState,
@@ -139,9 +139,9 @@ impl<'a, 'definitions> AudioCandidateEffects<'a, 'definitions> {
         prepare: impl FnOnce(&AudioCandidateEffects<'_, '_>) -> Result<T, crate::Invalid>,
     ) -> Result<T, crate::Invalid> {
         use hex_lattice::{
-            DevicePreparationContext, ForeignAutomationSource, ForeignParameterCapability,
-            NativeDeviceDefinition, PreparedForeignProcessor, PreparedProcessorFactory,
-            ProcessorInstanceIdentity, StereoMatrix,
+            DevicePreparationContext, NativeDeviceDefinition, PreparedProcessorFactory,
+            ProcessorInstanceIdentity, StereoMatrix, foreign::ForeignAutomationSource,
+            foreign::ForeignParameterCapability, foreign::PreparedForeignProcessor,
         };
         use hex_lattice_contract::{
             DeviceContractError, DeviceTypeId, NativeDeviceMetadata, NativeDeviceState,

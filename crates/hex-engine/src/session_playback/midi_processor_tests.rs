@@ -144,8 +144,8 @@ fn transpose_route_matches_shifted_pcm_oracle_across_partitions_and_same_pitch_o
         .install_track_midi_processor_on_control(track, midi_proc_id(), &transpose)
         .unwrap();
     let installed_storage = whole.accounted_runtime_storage_bytes().unwrap();
-    let processor_pair =
-        2 * hex_lattice::PreparedNativeMidiProcessor::declared_twin_bytes(&transpose);
+    let processor_pair = 2
+        * hex_lattice::midi_processor::PreparedNativeMidiProcessor::declared_twin_bytes(&transpose);
     let output_scratch = size_of::<hex_lattice::NativeInstrumentEvent>()
         * crate::mutable_instrument::MAX_MUTABLE_EVENTS_PER_QUERY;
     assert!(installed_storage > before_storage + processor_pair + output_scratch);
@@ -1640,7 +1640,7 @@ fn timed_future_midi_events_match_pcm_oracle_across_partitions_tempo_change_loop
     // Horizon refusal sanity check.
     assert!(
         PreparedTimedGateMidiProcessor::new(TimedGateDomain::BeatsQ32 {
-            delay_beats_q32: hex_lattice::FUTURE_MIDI_MAX_HORIZON_BEATS_Q32,
+            delay_beats_q32: hex_lattice::midi_processor::FUTURE_MIDI_MAX_HORIZON_BEATS_Q32,
             gate_beats_q32: 1,
         })
         .is_err()
@@ -2060,7 +2060,7 @@ fn canonical_arpeggiator_device_matches_pcm_oracle_across_partitions_tempo_and_l
 #[test]
 fn canonical_two_branch_midi_rack_matches_pcm_oracle_across_parallel_pitch_bypass_and_stop() {
     use hex_devices::midi_pitch::PitchSettings;
-    use hex_lattice::{MidiRackBranchSpec, MidiRackSpec};
+    use hex_lattice::{midi_rack::MidiRackBranchSpec, midi_rack::MidiRackSpec};
 
     // Authored C4 (60) + E4 (64) overlapping notes through a canonical two-branch MIDI Rack:
     //   Branch 0: Pitch(+4)  -> 64, 68
@@ -2248,7 +2248,7 @@ fn canonical_two_branch_midi_rack_matches_pcm_oracle_across_parallel_pitch_bypas
 fn canonical_nested_two_level_midi_rack_matches_pcm_oracle_across_overlaps_inner_bypass_removal_loop_and_undo()
  {
     use hex_devices::midi_pitch::PitchSettings;
-    use hex_lattice::{MidiRackBranchSpec, MidiRackSpec};
+    use hex_lattice::{midi_rack::MidiRackBranchSpec, midi_rack::MidiRackSpec};
 
     // Depth-2 nested MIDI Rack:
     //   Outer branch 0 -> Inner MIDI Rack:

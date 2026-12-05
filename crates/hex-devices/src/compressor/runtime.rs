@@ -1,4 +1,8 @@
 //! Compressor inline runtime state, metering, per-frame/quiescent dispatch, and trait impls.
+use super::math::GainReductionLaw;
+use super::settled::{
+    CompressCurveCoeffs, SettledAlphas, SettledLinearCoeffs, SettledLogCoeffs, SettledPeakState,
+};
 use super::*;
 
 /// Exact inline runtime recognized by the sealed constructor's storage ledger.
@@ -579,71 +583,118 @@ impl CompressorRuntime {
 
         meter.has_frames = true;
         if !is_log && !is_rms && !has_key_scale && mix == 1.0 && mode == CompressorMode::Compress {
+            let mut state = SettledPeakState {
+                energy0,
+                energy1,
+                envelope,
+                log_envelope_db,
+                auto_release_env_db,
+                gain_db,
+                reduction_db,
+                max_neg_reduction_db,
+                max_envelope,
+                max_log_envelope_db,
+            };
             process_settled_linear_peak_compress(
                 frames,
-                rms_alpha,
-                one_minus_rms,
-                attack_alpha,
-                one_minus_attack,
-                release_alpha,
-                one_minus_release,
-                auto_release_alpha,
-                one_minus_auto_release,
-                gain_alpha,
-                one_minus_gain,
-                threshold_db,
-                ratio_slope,
-                knee_db,
-                knee_half,
-                inv_two_knee,
-                effective_makeup_db,
-                linear_zero_reduction_ceiling,
-                &mut energy0,
-                &mut energy1,
-                &mut envelope,
-                &mut auto_release_env_db,
-                &mut gain_db,
-                &mut reduction_db,
-                &mut max_neg_reduction_db,
-                &mut max_envelope,
+                SettledLinearCoeffs {
+                    alphas: SettledAlphas {
+                        rms: rms_alpha,
+                        one_minus_rms,
+                        attack: attack_alpha,
+                        one_minus_attack,
+                        release: release_alpha,
+                        one_minus_release,
+                        auto_release: auto_release_alpha,
+                        one_minus_auto_release,
+                        gain: gain_alpha,
+                        one_minus_gain,
+                    },
+                    curve: CompressCurveCoeffs {
+                        threshold_db,
+                        ratio_slope,
+                        knee_db,
+                        knee_half,
+                        inv_two_knee,
+                    },
+                    effective_makeup_db,
+                    linear_zero_reduction_ceiling,
+                },
+                &mut state,
                 scratch,
             );
+            energy0 = state.energy0;
+            energy1 = state.energy1;
+            envelope = state.envelope;
+            auto_release_env_db = state.auto_release_env_db;
+            gain_db = state.gain_db;
+            reduction_db = state.reduction_db;
+            max_neg_reduction_db = state.max_neg_reduction_db;
+            max_envelope = state.max_envelope;
         } else if is_log
             && !is_rms
             && !has_key_scale
             && mix == 1.0
             && mode == CompressorMode::Compress
         {
+            let mut state = SettledPeakState {
+                energy0,
+                energy1,
+                envelope,
+                log_envelope_db,
+                auto_release_env_db,
+                gain_db,
+                reduction_db,
+                max_neg_reduction_db,
+                max_envelope,
+                max_log_envelope_db,
+            };
             process_settled_log_peak_compress(
                 frames,
-                rms_alpha,
-                one_minus_rms,
-                attack_alpha,
-                one_minus_attack,
-                release_alpha,
-                one_minus_release,
-                auto_release_alpha,
-                one_minus_auto_release,
-                gain_alpha,
-                one_minus_gain,
+                SettledLogCoeffs {
+                    alphas: SettledAlphas {
+                        rms: rms_alpha,
+                        one_minus_rms,
+                        attack: attack_alpha,
+                        one_minus_attack,
+                        release: release_alpha,
+                        one_minus_release,
+                        auto_release: auto_release_alpha,
+                        one_minus_auto_release,
+                        gain: gain_alpha,
+                        one_minus_gain,
+                    },
+                    curve: CompressCurveCoeffs {
+                        threshold_db,
+                        ratio_slope,
+                        knee_db,
+                        knee_half,
+                        inv_two_knee,
+                    },
+                    effective_makeup_db,
+                },
+                &mut state,
+                scratch,
+            );
+            energy0 = state.energy0;
+            energy1 = state.energy1;
+            envelope = state.envelope;
+            log_envelope_db = state.log_envelope_db;
+            auto_release_env_db = state.auto_release_env_db;
+            gain_db = state.gain_db;
+            reduction_db = state.reduction_db;
+            max_neg_reduction_db = state.max_neg_reduction_db;
+            max_log_envelope_db = state.max_log_envelope_db;
+        } else {
+            let reduction_law = GainReductionLaw {
                 threshold_db,
                 ratio_slope,
+                expand_slope,
                 knee_db,
                 knee_half,
                 inv_two_knee,
-                effective_makeup_db,
-                &mut energy0,
-                &mut energy1,
-                &mut envelope,
-                &mut log_envelope_db,
-                &mut auto_release_env_db,
-                &mut gain_db,
-                &mut reduction_db,
-                &mut max_neg_reduction_db,
-                &mut max_log_envelope_db,
-                scratch,
-            );
-        } else {
+                mode,
+            };
             for frame in frames {
                 let left = if frame[0].is_finite() {
                     f64::from(frame[0])
@@ -693,30 +744,12 @@ impl CompressorRuntime {
                     log_envelope_db = (log_coeff * log_envelope_db
                         + one_minus_log_coeff * detector_db)
                         .clamp(SILENCE_FLOOR_DB, 60.0);
-                    gain_reduction_db_precomputed(
-                        log_envelope_db,
-                        threshold_db,
-                        ratio_slope,
-                        expand_slope,
-                        knee_db,
-                        knee_half,
-                        inv_two_knee,
-                        mode,
-                    )
+                    gain_reduction_db_precomputed(log_envelope_db, reduction_law)
                 } else if envelope < linear_zero_reduction_ceiling {
                     0.0
                 } else {
                     let level_db = fast_db_from_linear(envelope);
-                    gain_reduction_db_precomputed(
-                        level_db,
-                        threshold_db,
-                        ratio_slope,
-                        expand_slope,
-                        knee_db,
-                        knee_half,
-                        inv_two_knee,
-                        mode,
-                    )
+                    gain_reduction_db_precomputed(level_db, reduction_law)
                 };
                 auto_release_env_db = hex_dsp::flush_quiet(
                     auto_release_alpha * auto_release_env_db

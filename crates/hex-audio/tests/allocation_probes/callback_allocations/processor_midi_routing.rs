@@ -3,8 +3,9 @@ use hex_engine::processor_midi_routing::{
     ProcessorMidiRouteTable, ProcessorMidiRouter, ProcessorMidiSource,
 };
 use hex_lattice::{
-    ForeignNote, ForeignNoteKind, ForeignOutputEvents, ForeignProcessorNode, ForeignProcessors,
-    NativeInstrumentClock, PreparedForeignProcessor, ProcessorChainOwner,
+    NativeInstrumentClock, ProcessorChainOwner, foreign::ForeignNote, foreign::ForeignNoteKind,
+    foreign::ForeignOutputEvents, foreign::ForeignProcessorNode, foreign::ForeignProcessors,
+    foreign::PreparedForeignProcessor,
 };
 use hex_lattice_contract::{DeviceContractError, DeviceTypeId, NativeDeviceState};
 use std::num::NonZeroU32;

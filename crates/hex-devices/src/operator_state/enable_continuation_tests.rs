@@ -1,6 +1,9 @@
 //! Observable provider PCM and refusal checks; no engine ownership assumptions.
 use super::super::*;
-use hex_lattice::{AnalyticContinuation, AnalyticContinuationError, AnalyticContinuationId};
+use hex_lattice::{
+    analytic::AnalyticContinuation, analytic::AnalyticContinuationError,
+    analytic::AnalyticContinuationId,
+};
 
 fn context(state: &NativeDeviceState) -> Box<dyn PreparedSharedAnalyticContext> {
     OPERATOR_METADATA

@@ -20,7 +20,7 @@ pub use hex_devices::delay;
 pub use hex_devices::eq;
 pub use hex_lattice::ProcessorAuditionSelection;
 pub use hex_lattice::ProcessorChainOwner;
-pub use hex_lattice::ValidatedPortGraph;
+pub use hex_lattice::ports::ValidatedPortGraph;
 pub use hex_lattice_contract::{DevicePortCapabilities, DevicePortDescriptor, DeviceTypeId};
 
 /// Whether a track's input monitoring mode passes live input given record arm

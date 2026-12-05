@@ -985,7 +985,7 @@ impl SessionPlayback {
 /// These tables never grow, shrink, swap ownership or allocate in handoff or
 /// rendering. Refusal/destruction of their storage belongs to control.
 fn reserve_analytic_continuations()
--> Result<Vec<Option<hex_lattice::AnalyticContinuation>>, SessionPlaybackError> {
+-> Result<Vec<Option<hex_lattice::analytic::AnalyticContinuation>>, SessionPlaybackError> {
     let mut slots = Vec::new();
     slots
         .try_reserve_exact(MAX_TRACKS)

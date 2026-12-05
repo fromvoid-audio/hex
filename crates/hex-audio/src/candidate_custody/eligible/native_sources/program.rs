@@ -273,7 +273,7 @@ mod tests {
         };
         let mut bank = super::super::endpoints::NativeEndpointBank::new().unwrap();
         assert!(bank.install(binding.root, callback).is_ok());
-        let node = hex_lattice::ForeignProcessorNode {
+        let node = hex_lattice::foreign::ForeignProcessorNode {
             owner: identity().owner(),
             device_id: identity().device_id(),
             device_type: state.type_id(),
@@ -285,7 +285,7 @@ mod tests {
             input_gain: 1.0,
             output_gain: 1.0,
         };
-        use hex_lattice::ForeignProcessors;
+        use hex_lattice::foreign::ForeignProcessors;
         let mut frames = [[0.5, -0.25]; 8];
         for (start, end, expected) in [
             (

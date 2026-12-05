@@ -50,26 +50,42 @@ fn step_envelope_no_hold_stereo(dry: [f64; 2], env_level: &mut f64, atk: f64, re
     *env_level = flush_quiet(env + (peak - env) * coeff);
 }
 
+#[derive(Clone, Copy)]
+struct EnvelopeCoeffs {
+    key_routing: u32,
+    hold_frames: u32,
+    attack_coeff: f64,
+    release_coeff: f64,
+}
+
+#[derive(Clone, Copy)]
+struct NoHoldEnvCoeffs {
+    atk: f64,
+    rel: f64,
+}
+
+#[derive(Clone, Copy)]
+struct WetDryMix {
+    mix_norm: f64,
+    dry_mix: f64,
+}
+
 #[inline(always)]
-#[allow(clippy::too_many_arguments)]
 fn step_envelope(
     l: f64,
     r: f64,
-    env_key_routing: u32,
     env_level: &mut f64,
     env_hold_remaining: &mut u32,
-    env_hold_frames: u32,
-    env_attack_coeff: f64,
-    env_release_coeff: f64,
+    coeffs: EnvelopeCoeffs,
 ) {
-    let peak = detector_peak_f64(l, r, env_key_routing);
+    let peak = detector_peak_f64(l, r, coeffs.key_routing);
     if peak > *env_level {
-        *env_level = flush_quiet(*env_level + (peak - *env_level) * env_attack_coeff);
-        *env_hold_remaining = env_hold_frames;
+        *env_level = flush_quiet(*env_level + (peak - *env_level) * coeffs.attack_coeff);
+        *env_hold_remaining = coeffs.hold_frames;
     } else if *env_hold_remaining > 0 {
         *env_hold_remaining -= 1;
     } else {
-        *env_level = flush_quiet(*env_level + (peak - *env_level) * env_release_coeff);
+        *env_level = flush_quiet(*env_level + (peak - *env_level) * coeffs.release_coeff);
     }
 }
 

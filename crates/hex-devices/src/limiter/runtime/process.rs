@@ -175,7 +175,7 @@ impl Runtime {
         parameters: &Parameters,
         att_buf: &mut [[f64; 2]; super::stage::CHUNK],
     ) {
-        use super::stage::CHUNK;
+        use super::stage::{CHUNK, StageChunkContext};
         let mut final_out = [Sample::default(); CHUNK];
         let mut final_gains = [[1.0_f64; 2]; CHUNK];
         for k in 0..n {
@@ -187,11 +187,13 @@ impl Runtime {
         }
         final_stage.process_chunk(
             stage_out,
-            n,
-            config,
-            parameters,
-            1.0,
-            true,
+            StageChunkContext {
+                config,
+                parameters,
+                n,
+                link: 1.0,
+                physical_guard: true,
+            },
             &mut final_out,
             &mut final_gains,
         );
@@ -221,7 +223,7 @@ impl Runtime {
         bypassed: bool,
         stats: &mut BlockStats,
     ) {
-        use super::stage::CHUNK;
+        use super::stage::{CHUNK, StageChunkContext, StandardLrContext};
 
         let parameters = history.parameters;
         let mid_side = config.mid_side;
@@ -235,11 +237,13 @@ impl Runtime {
         {
             history.first.process_standard_lr_block(
                 frames,
-                config,
-                &parameters,
-                history.gain,
-                history.output,
-                bypassed,
+                StandardLrContext {
+                    config,
+                    parameters: &parameters,
+                    in_gain: history.gain,
+                    out_gain: history.output,
+                    bypassed,
+                },
                 stats,
             );
             return;
@@ -292,11 +296,13 @@ impl Runtime {
 
             history.first.process_chunk(
                 &in_samples,
-                n,
-                config,
-                &parameters,
-                parameters.link,
-                false,
+                StageChunkContext {
+                    config,
+                    parameters: &parameters,
+                    n,
+                    link: parameters.link,
+                    physical_guard: false,
+                },
                 &mut stage_out,
                 &mut stage_gains,
             );

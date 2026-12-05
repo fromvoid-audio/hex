@@ -11,18 +11,17 @@ use crate::adapters::{ExternalSegment, OffsetClock, OffsetParameterValues};
 use crate::runtime_ownership::RuntimeOwnership;
 use crate::{
     DeviceMeter, ExternalParameterAutomation, ForeignConfigurationContinuation,
-    ForeignProcessorNode, ForeignProcessors, MAX_OWNED_PROCESSOR_PAIR_BYTES,
-    MAX_PROCESSOR_BANK_RUNTIME_BYTES, MAX_PROCESSOR_RUNTIME_BYTES, MAX_STATEFUL_PROCESSORS,
-    MainPassDelay, ModulationRuntime, NativeExternalAutomation, NativeExternalAutomationSet,
-    NativeInstrumentClock, NativeParameterAutomation, NativeProcessorRuntime,
-    NativeTransientApplication, NativeTransientInput, NativeTransientOperation,
-    NativeTransientProcessing, NativeTransientValue, NodeSignalPhase, OutputTail,
-    OwnedProcessorRuntime, PreparedForeignProcessor, PreparedModulationState,
-    PreparedParameterAutomation, PreparedProcessorFactory, PreparedProcessorInstance,
-    PreparedRuntimeInstance, ProcessorAuditionSelection, ProcessorChainOwner,
-    ProcessorInstanceIdentity, RefuseForeign, StereoAuxiliaryBlock, StereoFrame, StereoMatrix,
-    bypass_ramp, foreign_modulation, host_input_gain_modulation, host_output_gain_ramp,
-    matrix_ramp,
+    MAX_OWNED_PROCESSOR_PAIR_BYTES, MAX_PROCESSOR_BANK_RUNTIME_BYTES, MAX_PROCESSOR_RUNTIME_BYTES,
+    MAX_STATEFUL_PROCESSORS, MainPassDelay, ModulationRuntime, NativeExternalAutomation,
+    NativeExternalAutomationSet, NativeInstrumentClock, NativeParameterAutomation,
+    NativeProcessorRuntime, NativeTransientApplication, NativeTransientInput,
+    NativeTransientOperation, NativeTransientProcessing, NativeTransientValue, NodeSignalPhase,
+    OutputTail, OwnedProcessorRuntime, PreparedModulationState, PreparedParameterAutomation,
+    PreparedProcessorFactory, PreparedProcessorInstance, PreparedRuntimeInstance,
+    ProcessorAuditionSelection, ProcessorChainOwner, ProcessorInstanceIdentity,
+    StereoAuxiliaryBlock, StereoFrame, StereoMatrix, bypass_ramp, foreign::ForeignProcessorNode,
+    foreign::ForeignProcessors, foreign::PreparedForeignProcessor, foreign::RefuseForeign,
+    foreign_modulation, host_input_gain_modulation, host_output_gain_ramp, matrix_ramp,
 };
 use hex_lattice_contract::{DeviceContractError, DeviceTypeId, NativeDeviceState};
 use std::num::NonZeroU32;

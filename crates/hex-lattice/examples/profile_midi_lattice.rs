@@ -9,10 +9,13 @@ use std::num::NonZeroU64;
 use std::time::Instant;
 
 use hex_lattice::{
-    BoundedFutureMidiQueue, DueMidiEvent, FUTURE_MIDI_EVENT_QUEUE_CAPACITY, FutureMidiTime,
-    MIDI_RACK_MAX_ACTIVE_OCCURRENCES, MIDI_RACK_MAX_INPUT_EVENTS, MIDI_RACK_MAX_OUTPUT_EVENTS,
-    MIDI_RACK_MAX_WORK_UNITS, NativeInstrumentClock, NativeInstrumentEvent,
-    NativeMidiProcessorLimits, NativeMidiProcessorRuntimePair, PreparedMidiRack, ScheduledMidiKind,
+    NativeInstrumentClock, NativeInstrumentEvent, midi_processor::BoundedFutureMidiQueue,
+    midi_processor::DueMidiEvent, midi_processor::FUTURE_MIDI_EVENT_QUEUE_CAPACITY,
+    midi_processor::FutureMidiTime, midi_processor::NativeMidiProcessorLimits,
+    midi_processor::NativeMidiProcessorRuntimePair, midi_processor::ScheduledMidiKind,
+    midi_rack::MIDI_RACK_MAX_ACTIVE_OCCURRENCES, midi_rack::MIDI_RACK_MAX_INPUT_EVENTS,
+    midi_rack::MIDI_RACK_MAX_OUTPUT_EVENTS, midi_rack::MIDI_RACK_MAX_WORK_UNITS,
+    midi_rack::PreparedMidiRack,
 };
 
 const SAMPLE_RATE: u32 = 48_000;

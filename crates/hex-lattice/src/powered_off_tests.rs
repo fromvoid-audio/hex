@@ -1,5 +1,6 @@
 //! Resource-free Off uses the ordinary memoryless transaction.
 use super::*;
+use crate::foreign::PreparedForeignProcessor;
 
 fn node() -> PreparedRuntimeInstance {
     let kind = DeviceTypeId::from_static("hex.vst3");

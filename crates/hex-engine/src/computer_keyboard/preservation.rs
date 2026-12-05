@@ -132,7 +132,7 @@ impl ComputerKeyboardRuntime {
                 let Some((notes, len)) = Self::analytic_seeds(previous) else {
                     return false;
                 };
-                let Ok(source_id) = hex_lattice::AnalyticContinuationId::new(1) else {
+                let Ok(source_id) = hex_lattice::analytic::AnalyticContinuationId::new(1) else {
                     return false;
                 };
                 next.can_import_analytic_history(&hex_lattice::AnalyticInstrumentHistory {
@@ -176,7 +176,7 @@ impl ComputerKeyboardRuntime {
                     .ok_or(Invalid("computer keyboard source context is missing"))?;
                 let (notes, len) = Self::analytic_seeds(previous)
                     .ok_or(Invalid("computer keyboard source notes are unsupported"))?;
-                let source_id = hex_lattice::AnalyticContinuationId::new(1)
+                let source_id = hex_lattice::analytic::AnalyticContinuationId::new(1)
                     .map_err(|_| Invalid("computer keyboard source identity is invalid"))?;
                 next.import_analytic_history(&hex_lattice::AnalyticInstrumentHistory {
                     source: context,

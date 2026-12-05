@@ -9,8 +9,9 @@ use super::{
     runtime::{EMPTY_BRANCH_MAP, MidiRackRuntime},
 };
 use crate::{
-    GENERATED_OCCURRENCE_ID_BASE, MutableMidiProcessorRuntime, NativeInstrumentEvent,
-    NativeMidiProcessorDefinition, NativeMidiProcessorRegistry, PreparedNativeMidiProcessor,
+    NativeInstrumentEvent, midi_processor::GENERATED_OCCURRENCE_ID_BASE,
+    midi_processor::MutableMidiProcessorRuntime, midi_processor::NativeMidiProcessorDefinition,
+    midi_processor::NativeMidiProcessorRegistry, midi_processor::PreparedNativeMidiProcessor,
 };
 use hex_lattice_contract::{
     DeviceContractError, DeviceTypeId, NativeDeviceMetadata, NativeDeviceState,

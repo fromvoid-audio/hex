@@ -19,7 +19,7 @@ use voices::Ledger;
 mod spectrum;
 pub(super) use filter::Trajectory as FilterTrajectory;
 pub(super) use spectrum::Spectrum;
-use spectrum::{HarmonicPhaseTable, harmonic_phase_table};
+use spectrum::{HarmonicPhaseTable, SpectrumSamplePoint, SpectrumTables, harmonic_phase_table};
 const VOICES: usize = 64;
 
 #[derive(Clone)]
@@ -176,11 +176,13 @@ impl Factory {
                     envelopes[i],
                     shape,
                     std::array::from_fn(|j| f64::from(settings.fields[base + j])),
-                    self.rate,
-                    beat,
-                    running,
-                    note_hz,
-                    settings.osc_env_shape.loop_note_ratio(i),
+                    companion::MachineTiming {
+                        rate: self.rate,
+                        beat,
+                        running,
+                        note_hz,
+                        loop_note_ratio: settings.osc_env_shape.loop_note_ratio(i),
+                    },
                 )
                 .map(Some)
             });

@@ -306,7 +306,7 @@ pub enum PreparedProcessorFactory {
     Legacy(Arc<dyn PreparedNativeProcessor>),
     Owned(Arc<dyn PreparedOwnedProcessorRuntime>),
     /// Borrowed staged graph capability; never an owned rollbackable DSP facade.
-    Foreign(crate::PreparedForeignProcessor),
+    Foreign(crate::foreign::PreparedForeignProcessor),
     /// An explicitly disabled Main hosted effect. No processor or source is
     /// constructed; its saved configuration remains graph metadata only.
     PoweredOff,
@@ -456,7 +456,7 @@ pub struct PreparedRuntimeInstance {
 }
 impl PreparedRuntimeInstance {
     /// Processing facts for this prepared instance, without endpoint custody.
-    pub fn foreign_processor(&self) -> Option<crate::PreparedForeignProcessor> {
+    pub fn foreign_processor(&self) -> Option<crate::foreign::PreparedForeignProcessor> {
         match self.definition {
             Some(PreparedProcessorFactory::Foreign(processor)) => Some(processor),
             _ => None,

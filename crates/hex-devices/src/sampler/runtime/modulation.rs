@@ -1,3 +1,4 @@
+use super::super::voice::MixSpanParams;
 use super::*;
 
 pub(super) const GAIN_PAN_MASK: u16 = (1 << 0) | (1 << 1);
@@ -561,11 +562,13 @@ impl SamplerRuntime {
                     } else {
                         note.mix_span_constant_gain(
                             view.pcm,
-                            voice.age,
-                            voice.gate.unwrap_or(u64::MAX),
-                            voice.position,
-                            effective_step,
-                            midi_gain,
+                            MixSpanParams {
+                                start_age: voice.age,
+                                gate_frames: voice.gate.unwrap_or(u64::MAX),
+                                start_position: voice.position,
+                                step: effective_step,
+                                gain: midi_gain,
+                            },
                             &mut frames[offset..offset + count],
                         );
                     }

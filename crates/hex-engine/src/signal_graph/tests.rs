@@ -2655,8 +2655,9 @@ fn empty_track_edits_retain_compensated_sidechain_history() {
 #[test]
 fn vst3_sidechain_delivers_latency_compensated_key_and_main_to_foreign_endpoint() {
     use hex_lattice::{
-        DevicePreparationContext, ForeignProcessorNode, ForeignProcessors,
-        PreparedForeignProcessor, PreparedProcessorFactory, ProcessorInstanceIdentity,
+        DevicePreparationContext, PreparedProcessorFactory, ProcessorInstanceIdentity,
+        foreign::ForeignProcessorNode, foreign::ForeignProcessors,
+        foreign::PreparedForeignProcessor,
     };
     use hex_lattice_contract::VST3_DEVICE_TYPE_ID;
 
@@ -3062,7 +3063,7 @@ fn input_monitoring_in_auto_off_transition_matrix_pcm_oracle() {
                 None,
                 None,
                 None,
-                &mut hex_lattice::RefuseForeign,
+                &mut hex_lattice::foreign::RefuseForeign,
             )
             .unwrap();
         out

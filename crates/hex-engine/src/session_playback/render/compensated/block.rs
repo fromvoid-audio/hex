@@ -93,7 +93,7 @@ impl SessionPlayback {
         capture: &mut Option<&mut dyn CaptureSink>,
         wave: &mut Option<&mut dyn crate::wave_executor::WaveExecutor>,
         inputs: RenderBlockInputs<'_>,
-        foreign: &mut dyn hex_lattice::ForeignProcessors,
+        foreign: &mut dyn hex_lattice::foreign::ForeignProcessors,
         external: Option<&dyn hex_lattice::NativeExternalAutomationSet>,
         render_scratch: &mut RenderScratch,
     ) -> Result<(), SessionPlaybackError> {
@@ -342,7 +342,7 @@ impl SessionPlayback {
         stamps: IncomingStamps<'_>,
         stamp_summary: Option<IncomingStampSummary>,
         key_buf: &mut [Frame; 256],
-        foreign: &mut dyn hex_lattice::ForeignProcessors,
+        foreign: &mut dyn hex_lattice::foreign::ForeignProcessors,
         observer: &mut Option<&mut crate::NodeSignalObserver<'_>>,
         external: Option<&dyn hex_lattice::NativeExternalAutomationSet>,
     ) -> Result<(), SessionPlaybackError> {

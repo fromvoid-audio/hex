@@ -22,10 +22,12 @@ impl FilterRuntime {
         let circuit = self.base.circuit;
         let drive_lin = self.drive_lin;
         let identity_drive = circuit == 0 && (drive_lin - 1.0).abs() < 1e-6;
-        let env_key_routing = self.base.env_key_routing;
-        let env_hold_frames = self.env_hold_frames;
-        let env_attack_coeff = self.env_attack_coeff;
-        let env_release_coeff = self.env_release_coeff;
+        let env_coeffs = EnvelopeCoeffs {
+            key_routing: self.base.env_key_routing,
+            hold_frames: self.env_hold_frames,
+            attack_coeff: self.env_attack_coeff,
+            release_coeff: self.env_release_coeff,
+        };
         let envelope_depth = self.envelope_depth;
 
         let mut env_level = self.env_level;
@@ -47,12 +49,9 @@ impl FilterRuntime {
                     step_envelope(
                         dry0,
                         dry1,
-                        env_key_routing,
                         &mut env_level,
                         &mut env_hold_remaining,
-                        env_hold_frames,
-                        env_attack_coeff,
-                        env_release_coeff,
+                        env_coeffs,
                     );
                     let envelope = f64::from(env_level as f32) * envelope_depth;
                     let m = mod0.advance_toward(envelope + 0.0);
@@ -104,12 +103,9 @@ impl FilterRuntime {
                     step_envelope(
                         dry0,
                         dry1,
-                        env_key_routing,
                         &mut env_level,
                         &mut env_hold_remaining,
-                        env_hold_frames,
-                        env_attack_coeff,
-                        env_release_coeff,
+                        env_coeffs,
                     );
                     let envelope = f64::from(env_level as f32) * envelope_depth;
                     let m = mod0.advance_toward(envelope + 0.0);
@@ -174,12 +170,9 @@ impl FilterRuntime {
                     step_envelope(
                         dry0,
                         dry1,
-                        env_key_routing,
                         &mut env_level,
                         &mut env_hold_remaining,
-                        env_hold_frames,
-                        env_attack_coeff,
-                        env_release_coeff,
+                        env_coeffs,
                     );
                     let envelope = f64::from(env_level as f32) * envelope_depth;
                     let m = mod0.advance_toward(envelope + 0.0);

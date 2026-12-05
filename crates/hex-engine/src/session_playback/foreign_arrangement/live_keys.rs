@@ -6,7 +6,7 @@ use crate::computer_keyboard::{
 };
 use crate::midi_capture::{AcceptedMidiNote, CaptureStorage, MidiCaptureEvent, MidiCaptureSource};
 use crate::mutable_instrument::MutableInstrumentRuntimeError;
-use hex_lattice::{ForeignNote, ForeignNoteKind};
+use hex_lattice::{foreign::ForeignNote, foreign::ForeignNoteKind};
 use hex_project::TrackId;
 use std::{num::NonZeroU32, sync::Arc};
 

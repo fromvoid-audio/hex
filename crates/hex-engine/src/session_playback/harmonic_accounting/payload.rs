@@ -1,7 +1,8 @@
 use crate::mutable_instrument::MutableOccurrence;
 use hex_devices::{SineTable, fm4::PreparedOperatorConfiguration};
 use hex_lattice::{
-    AnalyticContinuationFormat, NativeInstrumentRuntimePair, NativeOwnedInstrumentRuntimePair,
+    NativeInstrumentRuntimePair, NativeOwnedInstrumentRuntimePair,
+    analytic::AnalyticContinuationFormat,
 };
 use hex_lattice_contract::NativeDeviceState;
 use std::mem::size_of;

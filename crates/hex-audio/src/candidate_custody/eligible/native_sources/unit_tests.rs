@@ -344,7 +344,7 @@ fn retired_native_source_cells_respect_custody_and_reclaim_across_repeated_cycle
 
 #[test]
 fn retire_displaced_instrument_on_control_marks_only_accepted_referenced_instruments() {
-    use hex_lattice::PreparedForeignProcessor;
+    use hex_lattice::foreign::PreparedForeignProcessor;
 
     let mut bank = Bank::default();
     bank.slots.resize_with(3, Slot::vacant);

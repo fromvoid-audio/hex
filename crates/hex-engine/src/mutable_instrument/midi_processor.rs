@@ -18,8 +18,9 @@ use super::{
     MAX_MUTABLE_EVENTS_PER_QUERY, MAX_SIMULTANEOUS_VOICES_PER_TRACK, MutableInstrumentRuntimeError,
 };
 use hex_lattice::{
-    NativeInstrumentClock, NativeInstrumentEvent, NativeMidiProcessorError,
-    NativeMidiProcessorLimits, NativeMidiProcessorRuntimePair, PreparedNativeMidiProcessor,
+    NativeInstrumentClock, NativeInstrumentEvent, midi_processor::NativeMidiProcessorError,
+    midi_processor::NativeMidiProcessorLimits, midi_processor::NativeMidiProcessorRuntimePair,
+    midi_processor::PreparedNativeMidiProcessor,
 };
 use std::num::NonZeroU64;
 

@@ -71,7 +71,7 @@ impl Track {
         output: &mut [Frame],
         suppressions: &[midi_template::MidiOccurrenceSuppression],
         pages: Option<&mut (impl MediaPages + ?Sized)>,
-        continuations: &[Option<hex_lattice::AnalyticContinuation>],
+        continuations: &[Option<hex_lattice::analytic::AnalyticContinuation>],
         timing: Option<&dyn prepared_tempo::MidiTempoBreaks>,
         interactive_onset_floor: Option<crate::midi_compile::InteractiveOnsetFloor>,
     ) -> Result<(), Invalid> {
@@ -150,7 +150,7 @@ impl Track {
         suppressions: &[midi_template::MidiOccurrenceSuppression],
         pages: Option<&mut P>,
         capture: &mut [Frame],
-        continuations: &[Option<hex_lattice::AnalyticContinuation>],
+        continuations: &[Option<hex_lattice::analytic::AnalyticContinuation>],
         timing: Option<&dyn prepared_tempo::MidiTempoBreaks>,
         loop_fade: Option<loop_seam::LoopEndFade>,
         interactive_onset_floor: Option<crate::midi_compile::InteractiveOnsetFloor>,

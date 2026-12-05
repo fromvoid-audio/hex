@@ -506,7 +506,7 @@ pub struct SessionPlayback {
     context_lease_plan: Vec<crate::shared_analytic::ContextLeasePlan>,
     // Fixed MAX_TRACKS slots, allocated on control and indexed by immutable
     // revision context. Actual capacities are charged in preroll accounting.
-    analytic_continuations: Vec<Option<hex_lattice::AnalyticContinuation>>,
+    analytic_continuations: Vec<Option<hex_lattice::analytic::AnalyticContinuation>>,
     // Keep the fixed large span payload out of by-value constructor temporaries.
     // Its stable Box is allocated on control and retired with this runtime.
     spans: Box<MidiSpanBuffer>,
@@ -595,7 +595,7 @@ impl SessionPlayback {
         &mut self,
         track: TrackId,
         identity: NonZeroU64,
-        prepared: &dyn hex_lattice::PreparedNativeMidiProcessor,
+        prepared: &dyn hex_lattice::midi_processor::PreparedNativeMidiProcessor,
     ) -> Result<(), SessionPlaybackError> {
         if self.clocks.playing || self.clocks.performance_frame != 0 {
             return Err(SessionPlaybackError::InvalidCommand);

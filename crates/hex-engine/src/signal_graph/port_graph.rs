@@ -1,10 +1,13 @@
 //! Typed device-port graph validation bridging canonical projects and prepared
-//! device latencies into `hex_lattice::validate_port_graph` (`#2680`).
+//! device latencies into `hex_lattice::ports::validate_port_graph` (`#2680`).
 //!
 //! Runs exclusively on control during compilation/inspection. Callback paths
 //! never allocate or invoke port-graph validation.
 use crate::{Invalid, NativeDeviceClass, Project};
-use hex_lattice::{DevicePortConnection, DevicePortNode, ValidatedPortGraph, validate_port_graph};
+use hex_lattice::{
+    ports::DevicePortConnection, ports::DevicePortNode, ports::ValidatedPortGraph,
+    ports::validate_port_graph,
+};
 use hex_lattice_contract::{
     DevicePortCapabilities, DevicePortDescriptor, DevicePortDirection, DevicePortKind,
     PORT_MAIN_AUDIO_IN, PORT_MAIN_AUDIO_OUT, PORT_MIDI_IN, PORT_MIDI_OUT, PORT_SIDECHAIN_AUDIO_IN,
@@ -278,22 +281,22 @@ pub fn validate_project_device_port_graph(
     }
 
     validate_port_graph(&nodes, &connections).map_err(|err| match err {
-        hex_lattice::DevicePortRouteError::SelfCycle
-        | hex_lattice::DevicePortRouteError::GraphCycle => {
+        hex_lattice::ports::DevicePortRouteError::SelfCycle
+        | hex_lattice::ports::DevicePortRouteError::GraphCycle => {
             Invalid("device port routing graph contains a cycle")
         }
-        hex_lattice::DevicePortRouteError::UnknownPort
-        | hex_lattice::DevicePortRouteError::IncompatibleKind
-        | hex_lattice::DevicePortRouteError::IncompatibleDirection
-        | hex_lattice::DevicePortRouteError::ChannelLayoutMismatch => {
+        hex_lattice::ports::DevicePortRouteError::UnknownPort
+        | hex_lattice::ports::DevicePortRouteError::IncompatibleKind
+        | hex_lattice::ports::DevicePortRouteError::IncompatibleDirection
+        | hex_lattice::ports::DevicePortRouteError::ChannelLayoutMismatch => {
             Invalid("device port routing connection is incompatible with declared ports")
         }
-        hex_lattice::DevicePortRouteError::DuplicateTargetInput => {
+        hex_lattice::ports::DevicePortRouteError::DuplicateTargetInput => {
             Invalid("device input port already has an assigned source")
         }
-        hex_lattice::DevicePortRouteError::DuplicateNode
-        | hex_lattice::DevicePortRouteError::InvalidNodePorts
-        | hex_lattice::DevicePortRouteError::UnknownNode => {
+        hex_lattice::ports::DevicePortRouteError::DuplicateNode
+        | hex_lattice::ports::DevicePortRouteError::InvalidNodePorts
+        | hex_lattice::ports::DevicePortRouteError::UnknownNode => {
             Invalid("device port routing graph is malformed")
         }
     })

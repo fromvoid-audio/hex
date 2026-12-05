@@ -88,7 +88,7 @@ impl From<AuthoredGate> for NativeInstrumentEvent {
     }
 }
 
-impl TryFrom<AuthoredGate> for hex_lattice::ForeignNote {
+impl TryFrom<AuthoredGate> for hex_lattice::foreign::ForeignNote {
     type Error = MutableInstrumentRuntimeError;
 
     fn try_from(gate: AuthoredGate) -> Result<Self, Self::Error> {
@@ -102,7 +102,7 @@ impl TryFrom<AuthoredGate> for hex_lattice::ForeignNote {
             channel: gate.channel,
             pitch: gate.pitch,
             value: gate.velocity,
-            kind: hex_lattice::ForeignNoteKind::gate(gate.on),
+            kind: hex_lattice::foreign::ForeignNoteKind::gate(gate.on),
             note_id: Some(id),
             is_live: false,
         })

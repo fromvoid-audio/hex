@@ -1,9 +1,9 @@
 //! Core native device/processor traits, limits and prepared instance identity types.
 use crate::{
-    DeviceMeter, DevicePreparationContext, DeviceResources, DynamicsMeter, ForeignAutomationSource,
-    NativeInstrumentClock, NativeParameterAutomation, OffsetAutomation, OffsetClock,
-    PreparedProcessorFactory, PreparedRuntimeDevice, StereoAuxiliaryBlock, StereoFrame,
-    StereoMatrix,
+    DeviceMeter, DevicePreparationContext, DeviceResources, DynamicsMeter, NativeInstrumentClock,
+    NativeParameterAutomation, OffsetAutomation, OffsetClock, PreparedProcessorFactory,
+    PreparedRuntimeDevice, StereoAuxiliaryBlock, StereoFrame, StereoMatrix,
+    foreign::ForeignAutomationSource,
 };
 use hex_lattice_contract::{
     DeviceContractError, DeviceTypeId, NativeDeviceMetadata, NativeDeviceState,

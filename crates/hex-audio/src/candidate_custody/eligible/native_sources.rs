@@ -166,7 +166,7 @@ pub enum NativeSourcePreparationProgress {
     },
     /// Actual unsplit worker/endpoint pair retained by Root, not publication.
     Effect {
-        prepared: hex_lattice::PreparedForeignProcessor,
+        prepared: hex_lattice::foreign::PreparedForeignProcessor,
     },
     Retiring,
     /// Source-owner disposal finished; the original return awaits recovery.
@@ -198,7 +198,7 @@ struct Slot {
         hex_plugin_host::protocol::Presentation,
         hex_plugin_host::protocol::PresentationPlan,
     )>,
-    processor: Option<hex_lattice::PreparedForeignProcessor>,
+    processor: Option<hex_lattice::foreign::PreparedForeignProcessor>,
     cancellation: Option<Cancellation>,
     cancellation_requested: bool,
     endpoint_loaned: bool,

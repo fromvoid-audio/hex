@@ -1,6 +1,6 @@
 //! Bound the retained automation programs used by one opening worker block.
 use super::{INCOMPATIBLE_HANDOFF, SessionPlaybackError};
-use hex_lattice::ForeignAutomation;
+use hex_lattice::foreign::ForeignAutomation;
 use hex_lattice_contract::{MAX_FOREIGN_PARAMETER_POINTS, MAX_FOREIGN_TIMING_CHANGES};
 use std::num::NonZeroU64;
 
@@ -110,7 +110,7 @@ impl Quantum {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use hex_lattice::{ForeignAutomationProgram, PreparedForeignAutomation};
+    use hex_lattice::{foreign::ForeignAutomationProgram, foreign::PreparedForeignAutomation};
     use hex_lattice_contract::{
         DeviceContractError, ForeignParameterPoint, ForeignProcessorBinding,
     };

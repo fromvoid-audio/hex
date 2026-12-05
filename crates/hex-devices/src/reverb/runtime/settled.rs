@@ -16,12 +16,17 @@ mod stage2;
 mod stage3;
 
 use delay_spans::{
-    push_span_cleaned, read_fixed_span, read_fixed_span_scaled, read_modulated_line_span,
-    read_modulated_tap_span,
+    FixedScaledTap, ModulatedLineParams, ModulatedTapParams, push_span_cleaned, read_fixed_span,
+    read_fixed_span_scaled, read_modulated_line_span, read_modulated_tap_span,
 };
-use stage1::{reverb_stage1_early_and_late, reverb_stage1_input_filters_stereo};
-use stage2::reverb_stage2_fdn_tank;
-use stage3::reverb_stage3_allpass_and_mix;
+use stage1::{
+    EarlyLateChannel, EarlyLateParams, InputFilterParams, InputFilterStates,
+    reverb_stage1_early_and_late, reverb_stage1_input_filters_stereo,
+};
+use stage2::{
+    FdnChunkWindow, FdnFeedbackState, FdnShelfCoeffs, FdnTankParams, reverb_stage2_fdn_tank,
+};
+use stage3::{Stage3MixState, Stage3Params, reverb_stage3_allpass_and_mix};
 
 /// Reusable per-block chunk scratch hoisted once at the top of
 /// `ReverbRuntime::process_settled_mature_block`, overlapping non-overlapping
@@ -120,45 +125,52 @@ impl ReverbRuntime {
     ) {
         let tank = &self.settled_tank;
         let [high_filter, low_filter] = tank.filters;
-        let excitation = tank.excitation;
-        let lo_cut = tank.lo_cut;
-        let hi_cut = tank.hi_cut;
-        let predelay = tank.predelay;
-        let late_delay_whole = tank.late_delay_whole;
-        let late_delay_frac = tank.late_delay_frac;
+        let input_filter_params = InputFilterParams {
+            excitation: tank.excitation,
+            high_filter,
+            low_filter,
+            lo_cut: tank.lo_cut,
+            hi_cut: tank.hi_cut,
+        };
         let spin_scale = tank.spin_scale;
         let spin_step = tank.spin_step;
-        let early_base = tank.early_base;
-        let early_weight_signed = tank.early_weight_signed;
+        let early_late_params = EarlyLateParams {
+            late_delay_whole: tank.late_delay_whole,
+            late_delay_frac: tank.late_delay_frac,
+            spin_scale,
+            predelay: tank.predelay,
+            early_base: tank.early_base,
+            early_weight_signed: tank.early_weight_signed,
+            static_early: tank.static_early,
+            max_in_delay: tank.max_in_delay,
+        };
         let chorus_depth = tank.chorus_depth;
         let chorus_step = tank.chorus_step;
-        let line_base = tank.line_base;
-        let rotations = tank.rotations;
-        let lo_alpha = tank.lo_alpha;
-        let one_minus_lo_alpha = tank.one_minus_lo_alpha;
-        let hi_alpha = tank.hi_alpha;
-        let one_minus_hi_alpha = tank.one_minus_hi_alpha;
-        let fb_mid = tank.fb_mid;
-        let fb_low_minus_mid = tank.fb_low_minus_mid;
-        let fb_high_ratio = tank.fb_high_ratio;
-        let fb_norm = tank.fb_norm;
-        let allpass_a = tank.allpass_a;
-        let allpass_whole = tank.allpass_whole;
-        let allpass_frac = tank.allpass_frac;
-        let reflect = tank.reflect;
-        let diffuse_gain = tank.diffuse;
-        let stereo_scale = tank.stereo;
+        let stage3_params = Stage3Params {
+            allpass_a: tank.allpass_a,
+            allpass_whole: tank.allpass_whole,
+            allpass_frac: tank.allpass_frac,
+            reflect: tank.reflect,
+            diffuse_gain: tank.diffuse,
+            stereo_scale: tank.stereo,
+            dry_gain,
+            wet,
+        };
 
         let s = &mut self.speculative;
         s.silent_frames = 0;
         let input_low = s.input_low;
         let input_high = s.input_high;
-        let mut feedback_low = s.feedback_low;
-        let mut feedback_high = s.feedback_high;
+        let mut feedback_state = FdnFeedbackState {
+            low: s.feedback_low,
+            high: s.feedback_high,
+        };
         let mut spin_phase = s.spin_phase;
         let mut chorus_phase = s.chorus_phase;
-        let mut previous = s.previous;
-        let mut next = s.next;
+        let mut stage3_state = Stage3MixState {
+            previous: s.previous,
+            next: s.next,
+        };
 
         let [in0, in1] = &mut self.inputs;
         let (mut in_cur0, mut in_cur1) = (in0.cursor, in1.cursor);
@@ -182,29 +194,46 @@ impl ReverbRuntime {
             l7.scratch_mut(),
         ];
         let line_max: [f32; 8] = std::array::from_fn(|i| (line_bufs[i].len() - 2) as f32);
+        let fdn_params = FdnTankParams {
+            chorus_depth,
+            line_base: tank.line_base,
+            line_max,
+            static_line: tank.static_line,
+            rotations: tank.rotations,
+            shelf: FdnShelfCoeffs {
+                lo_alpha: tank.lo_alpha,
+                one_minus_lo_alpha: tank.one_minus_lo_alpha,
+                hi_alpha: tank.hi_alpha,
+                one_minus_hi_alpha: tank.one_minus_hi_alpha,
+                fb_mid: tank.fb_mid,
+                fb_low_minus_mid: tank.fb_low_minus_mid,
+                fb_high_ratio: tank.fb_high_ratio,
+                fb_norm: tank.fb_norm,
+            },
+        };
 
         let [[ap00, ap01], [ap10, ap11]] = &mut self.allpasses;
-        let (mut ap_cur00, mut ap_cur01, mut ap_cur10, mut ap_cur11) =
-            (ap00.cursor, ap01.cursor, ap10.cursor, ap11.cursor);
-        let ap_buf00 = ap00.scratch_mut();
-        let ap_buf01 = ap01.scratch_mut();
-        let ap_buf10 = ap10.scratch_mut();
-        let ap_buf11 = ap11.scratch_mut();
+        let mut ap_cur = [ap00.cursor, ap01.cursor, ap10.cursor, ap11.cursor];
+        let mut ap_bufs: [&mut [f32]; 4] = [
+            ap00.scratch_mut(),
+            ap01.scratch_mut(),
+            ap10.scratch_mut(),
+            ap11.scratch_mut(),
+        ];
 
         let has_spin = spin_scale != 0.0;
         let has_chorus = chorus_depth != 0.0;
-        let static_early = tank.static_early;
-        let static_line = tank.static_line;
-        let max_in_delay = tank.max_in_delay;
         let line_max_delay = tank.line_max_delay;
         let line_min_delay = tank.line_min_delay;
 
         let scratch = &mut self.settled_scratch;
 
-        let mut low_s0 = [input_low[0][0], input_low[1][0]];
-        let mut low_s1 = [input_low[0][1], input_low[1][1]];
-        let mut high_s0 = [input_high[0][0], input_high[1][0]];
-        let mut high_s1 = [input_high[0][1], input_high[1][1]];
+        let mut input_filter_states = InputFilterStates {
+            low_s0: [input_low[0][0], input_low[1][0]],
+            low_s1: [input_low[0][1], input_low[1][1]],
+            high_s0: [input_high[0][0], input_high[1][0]],
+            high_s1: [input_high[0][1], input_high[1][1]],
+        };
 
         for chunk in frames.chunks_mut(CHUNK) {
             let n = chunk.len();
@@ -227,108 +256,61 @@ impl ReverbRuntime {
 
             reverb_stage1_input_filters_stereo(
                 chunk,
-                n,
-                excitation,
-                high_filter,
-                low_filter,
-                lo_cut,
-                hi_cut,
-                &mut low_s0,
-                &mut low_s1,
-                &mut high_s0,
-                &mut high_s1,
-                &mut scratch.clamped_in0,
-                &mut scratch.clamped_in1,
-                &mut scratch.stage_buf0,
-                &mut scratch.stage_buf1,
+                input_filter_params,
+                &mut input_filter_states,
+                scratch,
             );
 
             let neg_spin_sin_bounds = (-spin_sin_bounds.1, -spin_sin_bounds.0);
+            let ch0 = EarlyLateChannel {
+                n,
+                in_max: in_max0,
+                sin_bounds: spin_sin_bounds,
+                cos_bounds: spin_cos_bounds,
+            };
+            let ch1 = EarlyLateChannel {
+                n,
+                in_max: in_max1,
+                sin_bounds: spin_cos_bounds,
+                cos_bounds: neg_spin_sin_bounds,
+            };
             if has_spin {
                 reverb_stage1_early_and_late::<true>(
                     &scratch.stage_buf0,
-                    n,
                     in_buf0,
                     &mut in_cur0,
-                    in_max0,
-                    late_delay_whole,
-                    late_delay_frac,
-                    &scratch.lfo_sin,
-                    &scratch.lfo_cos,
-                    spin_sin_bounds,
-                    spin_cos_bounds,
-                    spin_scale,
-                    predelay,
-                    &early_base,
-                    &early_weight_signed,
-                    &static_early,
-                    max_in_delay,
-                    &mut scratch.early0,
-                    &mut scratch.late0,
+                    [&scratch.lfo_sin, &scratch.lfo_cos],
+                    ch0,
+                    &early_late_params,
+                    [&mut scratch.early0, &mut scratch.late0],
                 );
                 reverb_stage1_early_and_late::<true>(
                     &scratch.stage_buf1,
-                    n,
                     in_buf1,
                     &mut in_cur1,
-                    in_max1,
-                    late_delay_whole,
-                    late_delay_frac,
-                    &scratch.lfo_cos,
-                    &scratch.lfo_neg_sin,
-                    spin_cos_bounds,
-                    neg_spin_sin_bounds,
-                    spin_scale,
-                    predelay,
-                    &early_base,
-                    &early_weight_signed,
-                    &static_early,
-                    max_in_delay,
-                    &mut scratch.early1,
-                    &mut scratch.late1,
+                    [&scratch.lfo_cos, &scratch.lfo_neg_sin],
+                    ch1,
+                    &early_late_params,
+                    [&mut scratch.early1, &mut scratch.late1],
                 );
             } else {
                 reverb_stage1_early_and_late::<false>(
                     &scratch.stage_buf0,
-                    n,
                     in_buf0,
                     &mut in_cur0,
-                    in_max0,
-                    late_delay_whole,
-                    late_delay_frac,
-                    &scratch.lfo_sin,
-                    &scratch.lfo_cos,
-                    spin_sin_bounds,
-                    spin_cos_bounds,
-                    spin_scale,
-                    predelay,
-                    &early_base,
-                    &early_weight_signed,
-                    &static_early,
-                    max_in_delay,
-                    &mut scratch.early0,
-                    &mut scratch.late0,
+                    [&scratch.lfo_sin, &scratch.lfo_cos],
+                    ch0,
+                    &early_late_params,
+                    [&mut scratch.early0, &mut scratch.late0],
                 );
                 reverb_stage1_early_and_late::<false>(
                     &scratch.stage_buf1,
-                    n,
                     in_buf1,
                     &mut in_cur1,
-                    in_max1,
-                    late_delay_whole,
-                    late_delay_frac,
-                    &scratch.lfo_cos,
-                    &scratch.lfo_neg_sin,
-                    spin_cos_bounds,
-                    neg_spin_sin_bounds,
-                    spin_scale,
-                    predelay,
-                    &early_base,
-                    &early_weight_signed,
-                    &static_early,
-                    max_in_delay,
-                    &mut scratch.early1,
-                    &mut scratch.late1,
+                    [&scratch.lfo_cos, &scratch.lfo_neg_sin],
+                    ch1,
+                    &early_late_params,
+                    [&mut scratch.early1, &mut scratch.late1],
                 );
             }
 
@@ -351,101 +333,39 @@ impl ReverbRuntime {
 
             let can_batch_lines = (0..8)
                 .all(|i| line_min_delay[i] >= n && line_max_delay[i] + n < line_bufs[i].len());
+            let fdn_window = FdnChunkWindow {
+                n,
+                chorus_sin_bounds,
+                chorus_cos_bounds,
+                can_batch_lines,
+            };
             if has_chorus {
                 reverb_stage2_fdn_tank::<true>(
-                    n,
-                    &scratch.late0,
-                    &scratch.late1,
-                    &scratch.lfo_sin,
-                    &scratch.lfo_cos,
-                    chorus_sin_bounds,
-                    chorus_cos_bounds,
-                    chorus_depth,
-                    &line_base,
-                    &line_max,
-                    &static_line,
-                    can_batch_lines,
+                    fdn_window,
+                    &fdn_params,
                     &mut line_bufs,
                     &mut line_cur,
-                    rotations,
-                    lo_alpha,
-                    one_minus_lo_alpha,
-                    hi_alpha,
-                    one_minus_hi_alpha,
-                    &fb_mid,
-                    &fb_low_minus_mid,
-                    &fb_high_ratio,
-                    &fb_norm,
-                    &mut feedback_low,
-                    &mut feedback_high,
-                    &mut scratch.line_buf,
-                    &mut scratch.fdn_lanes0,
-                    &mut scratch.fdn_lanes1,
-                    &mut scratch.stage_buf0,
-                    &mut scratch.stage_buf1,
+                    &mut feedback_state,
+                    scratch,
                 );
             } else {
                 reverb_stage2_fdn_tank::<false>(
-                    n,
-                    &scratch.late0,
-                    &scratch.late1,
-                    &scratch.lfo_sin,
-                    &scratch.lfo_cos,
-                    chorus_sin_bounds,
-                    chorus_cos_bounds,
-                    chorus_depth,
-                    &line_base,
-                    &line_max,
-                    &static_line,
-                    can_batch_lines,
+                    fdn_window,
+                    &fdn_params,
                     &mut line_bufs,
                     &mut line_cur,
-                    rotations,
-                    lo_alpha,
-                    one_minus_lo_alpha,
-                    hi_alpha,
-                    one_minus_hi_alpha,
-                    &fb_mid,
-                    &fb_low_minus_mid,
-                    &fb_high_ratio,
-                    &fb_norm,
-                    &mut feedback_low,
-                    &mut feedback_high,
-                    &mut scratch.line_buf,
-                    &mut scratch.fdn_lanes0,
-                    &mut scratch.fdn_lanes1,
-                    &mut scratch.stage_buf0,
-                    &mut scratch.stage_buf1,
+                    &mut feedback_state,
+                    scratch,
                 );
             }
 
             reverb_stage3_allpass_and_mix(
                 chunk,
-                &scratch.clamped_in0,
-                &scratch.clamped_in1,
-                &scratch.early0,
-                &scratch.early1,
-                &mut scratch.stage_buf0,
-                &mut scratch.stage_buf1,
-                &mut scratch.late0,
-                ap_buf00,
-                &mut ap_cur00,
-                ap_buf01,
-                &mut ap_cur01,
-                ap_buf10,
-                &mut ap_cur10,
-                ap_buf11,
-                &mut ap_cur11,
-                allpass_a,
-                allpass_whole,
-                allpass_frac,
-                reflect,
-                diffuse_gain,
-                stereo_scale,
-                dry_gain,
-                wet,
-                &mut previous,
-                &mut next,
+                scratch,
+                &mut ap_bufs,
+                &mut ap_cur,
+                stage3_params,
+                &mut stage3_state,
             );
         }
 
@@ -459,19 +379,31 @@ impl ReverbRuntime {
         l5.cursor = line_cur[5];
         l6.cursor = line_cur[6];
         l7.cursor = line_cur[7];
-        ap00.cursor = ap_cur00;
-        ap01.cursor = ap_cur01;
-        ap10.cursor = ap_cur10;
-        ap11.cursor = ap_cur11;
+        ap00.cursor = ap_cur[0];
+        ap01.cursor = ap_cur[1];
+        ap10.cursor = ap_cur[2];
+        ap11.cursor = ap_cur[3];
 
-        s.input_low = [[low_s0[0], low_s1[0]], [low_s0[1], low_s1[1]]];
-        s.input_high = [[high_s0[0], high_s1[0]], [high_s0[1], high_s1[1]]];
-        s.feedback_low = feedback_low;
-        s.feedback_high = feedback_high;
+        s.input_low = [
+            [input_filter_states.low_s0[0], input_filter_states.low_s1[0]],
+            [input_filter_states.low_s0[1], input_filter_states.low_s1[1]],
+        ];
+        s.input_high = [
+            [
+                input_filter_states.high_s0[0],
+                input_filter_states.high_s1[0],
+            ],
+            [
+                input_filter_states.high_s0[1],
+                input_filter_states.high_s1[1],
+            ],
+        ];
+        s.feedback_low = feedback_state.low;
+        s.feedback_high = feedback_state.high;
         s.spin_phase = spin_phase;
         s.chorus_phase = chorus_phase;
-        s.previous = previous;
-        s.next = next;
+        s.previous = stage3_state.previous;
+        s.next = stage3_state.next;
 
         let count = frames.len();
         for ring in self.rings_mut() {

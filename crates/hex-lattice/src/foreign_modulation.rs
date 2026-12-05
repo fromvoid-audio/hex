@@ -3,10 +3,10 @@
 //! The audio host admits the actual source and capability, owns the borrowed
 //! output scratch and decides when the surrounding callback commits.
 use crate::{
-    ForeignModulationRoute, ForeignProcessorNode, ForeignProcessors, ForeignTargetModulationRoute,
-    ModulationRuntime, NativeInstrumentClock, NativeInstrumentEvent, OffsetClock,
-    PreparedModulation, PreparedModulationSource, PreparedModulationState, SourceModulationRoute,
-    StereoFrame,
+    ForeignModulationRoute, ForeignTargetModulationRoute, ModulationRuntime, NativeInstrumentClock,
+    NativeInstrumentEvent, OffsetClock, PreparedModulation, PreparedModulationSource,
+    PreparedModulationState, SourceModulationRoute, StereoFrame, foreign::ForeignProcessorNode,
+    foreign::ForeignProcessors,
 };
 use hex_lattice_contract::{DeviceContractError as Error, ForeignProcessorBinding};
 

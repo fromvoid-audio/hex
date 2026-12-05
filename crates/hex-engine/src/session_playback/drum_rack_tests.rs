@@ -2,7 +2,9 @@ use super::*;
 use crate::native_device_resources::{
     PreparedDeviceResources, ResidentDeviceAssets, ResourcePreparationError,
 };
-use hex_lattice::{DrumRackDefinition, DrumRackPadSpec, DrumRackSpec};
+use hex_lattice::{
+    drum_rack::DrumRackDefinition, drum_rack::DrumRackPadSpec, drum_rack::DrumRackSpec,
+};
 use hex_lattice_contract::{
     DeviceAssetKey, DeviceAssetReference, DeviceAssetSlot, NativeDeviceMetadata, NativeDeviceState,
     ParameterValue,
@@ -246,7 +248,7 @@ fn two_pad_sampler_and_subtractive_drum_rack_matches_exact_summed_pcm_and_choke_
                     choke_group: None,
                     gain: 0.75,
                     muted: false,
-                    output_port: hex_lattice::NativeOutputPortId::MAIN_STEREO,
+                    output_port: hex_lattice::multi_output::NativeOutputPortId::MAIN_STEREO,
                     state: Some(sampler_pad_state(asset)),
                 },
                 DrumRackPadSpec {
@@ -258,7 +260,7 @@ fn two_pad_sampler_and_subtractive_drum_rack_matches_exact_summed_pcm_and_choke_
                     choke_group: None,
                     gain: 0.5,
                     muted: false,
-                    output_port: hex_lattice::NativeOutputPortId::MAIN_STEREO,
+                    output_port: hex_lattice::multi_output::NativeOutputPortId::MAIN_STEREO,
                     state: Some(subtractive_pad_state()),
                 },
             ],
@@ -411,7 +413,7 @@ fn two_pad_sampler_and_subtractive_drum_rack_matches_exact_summed_pcm_and_choke_
                 choke_group: NonZeroU8::new(1),
                 gain: 0.75,
                 muted: false,
-                output_port: hex_lattice::NativeOutputPortId::MAIN_STEREO,
+                output_port: hex_lattice::multi_output::NativeOutputPortId::MAIN_STEREO,
                 state: Some(sampler_pad_state(asset)),
             },
             DrumRackPadSpec {
@@ -423,7 +425,7 @@ fn two_pad_sampler_and_subtractive_drum_rack_matches_exact_summed_pcm_and_choke_
                 choke_group: NonZeroU8::new(1),
                 gain: 0.5,
                 muted: false,
-                output_port: hex_lattice::NativeOutputPortId::MAIN_STEREO,
+                output_port: hex_lattice::multi_output::NativeOutputPortId::MAIN_STEREO,
                 state: Some(subtractive_pad_state()),
             },
         ],
@@ -482,7 +484,7 @@ fn live_drum_rack_pad_rename_remap_removal_undo_redo_and_snapshot_roundtrip() {
                         choke_group: None,
                         gain: 1.0,
                         muted: false,
-                        output_port: hex_lattice::NativeOutputPortId::MAIN_STEREO,
+                        output_port: hex_lattice::multi_output::NativeOutputPortId::MAIN_STEREO,
                         state: Some(sampler_pad_state(asset)),
                     },
                     DrumRackPadSpec {
@@ -494,7 +496,7 @@ fn live_drum_rack_pad_rename_remap_removal_undo_redo_and_snapshot_roundtrip() {
                         choke_group: None,
                         gain: 0.5,
                         muted: false,
-                        output_port: hex_lattice::NativeOutputPortId::MAIN_STEREO,
+                        output_port: hex_lattice::multi_output::NativeOutputPortId::MAIN_STEREO,
                         state: Some(subtractive_pad_state()),
                     },
                 ],
@@ -621,11 +623,13 @@ fn live_drum_rack_pad_rename_remap_removal_undo_redo_and_snapshot_roundtrip() {
 #[test]
 fn two_pad_multi_output_drum_rack_sampler_main_and_subtractive_aux_oracle_choke_and_migration() {
     use hex_lattice::{
-        DRUM_RACK_STATE_VERSION, DRUM_RACK_STATE_VERSION_V1, DevicePreparationContext,
-        MultiOutputDestinationBuffer, MultiOutputInstrumentRuntime, NativeInstrumentEvent,
-        NativeMultiOutputLimits, NativeMultiOutputPlan, NativeMultiOutputRoute,
-        NativeMultiOutputTopology, NativeOutputDestination, NativeOutputDestinationInfo,
-        NativeOutputPortId, PreparedMultiOutputRouter, TuningTable,
+        DevicePreparationContext, NativeInstrumentEvent, TuningTable,
+        drum_rack::DRUM_RACK_STATE_VERSION, drum_rack::DRUM_RACK_STATE_VERSION_V1,
+        multi_output::MultiOutputDestinationBuffer, multi_output::MultiOutputInstrumentRuntime,
+        multi_output::NativeMultiOutputLimits, multi_output::NativeMultiOutputPlan,
+        multi_output::NativeMultiOutputRoute, multi_output::NativeMultiOutputTopology,
+        multi_output::NativeOutputDestination, multi_output::NativeOutputDestinationInfo,
+        multi_output::NativeOutputPortId, multi_output::PreparedMultiOutputRouter,
     };
 
     let (mut editor, store, asset, source, _track_a, _track_b) =

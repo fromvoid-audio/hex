@@ -437,7 +437,7 @@ impl RuntimeMut<'_> {
         output: &mut [Frame],
         observer: Option<&mut hex_engine::NodeSignalObserver<'_>>,
         project: Option<&mut hex_engine::ProjectOutputTap<'_, '_>>,
-        foreign: Option<&mut dyn hex_lattice::ForeignProcessors>,
+        foreign: Option<&mut dyn hex_lattice::foreign::ForeignProcessors>,
         wave: Option<&mut dyn hex_engine::WaveExecutor>,
     ) -> Result<(), Invalid> {
         match (self, foreign) {
@@ -462,12 +462,12 @@ impl RuntimeMut<'_> {
         input: &[Frame],
         observer: Option<&mut hex_engine::NodeSignalObserver<'_>>,
         project: Option<&mut hex_engine::ProjectOutputTap<'_, '_>>,
-        foreign: Option<&mut dyn hex_lattice::ForeignProcessors>,
+        foreign: Option<&mut dyn hex_lattice::foreign::ForeignProcessors>,
     ) -> Result<(), Invalid> {
         let hex_engine::OutputCaptureId::Track(track) = track else {
             return Err(Invalid("input monitor target must be a track"));
         };
-        let mut refuse = hex_lattice::RefuseForeign;
+        let mut refuse = hex_lattice::foreign::RefuseForeign;
         let foreign = foreign.unwrap_or(&mut refuse);
         match self {
             Self::Legacy(p) => p.render_with_live_track_audio(

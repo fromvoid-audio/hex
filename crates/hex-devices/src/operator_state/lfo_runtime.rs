@@ -5,7 +5,7 @@ use super::{
 };
 use crate::{
     SineTable,
-    fm4::{PreparedOperatorConfiguration, PreparedOperatorNote},
+    fm4::{OperatorLfoFrame, PreparedOperatorConfiguration, PreparedOperatorNote},
 };
 use hex_lattice::{
     InstrumentHistoryRetargetPreparation, MutableInstrumentRuntime, NativeInstrumentClock,
@@ -635,6 +635,13 @@ impl<const N: usize> MutableInstrumentRuntime for Runtime<N> {
                 } else {
                     1.0
                 };
+                let lfo_frame = OperatorLfoFrame {
+                    age: voice.age,
+                    gate: voice.gate,
+                    phases: voice.phases,
+                    feedback,
+                    previous: voice.previous,
+                };
                 let (sample, previous) = if let (Some(bank), Some(filter)) = (
                     self.filter.as_deref_mut(),
                     filter_frame.filter(|frame| frame.wet() != 0.0),
@@ -642,24 +649,12 @@ impl<const N: usize> MutableInstrumentRuntime for Runtime<N> {
                     configuration.sample_filtered_carriers(
                         self.factory.table,
                         &voice.note,
-                        voice.age,
-                        voice.gate,
-                        &voice.phases,
-                        feedback,
-                        voice.previous,
+                        lfo_frame,
                         &mut bank.carriers[index],
                         filter,
                     )
                 } else {
-                    configuration.sample_lfo(
-                        self.factory.table,
-                        &voice.note,
-                        voice.age,
-                        voice.gate,
-                        &voice.phases,
-                        feedback,
-                        voice.previous,
-                    )
+                    configuration.sample_lfo(self.factory.table, &voice.note, lfo_frame)
                 };
                 let sample = super::occurrence_gain::sample(sample, voice.id, offset, gains);
                 frame[0] += sample;

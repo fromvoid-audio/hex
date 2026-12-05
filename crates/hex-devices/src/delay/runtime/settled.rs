@@ -9,6 +9,48 @@ use super::*;
 
 const CHUNK: usize = 256;
 
+#[derive(Clone, Copy)]
+struct DelayFilterState {
+    high_l: [f64; 2],
+    low_l: [f64; 2],
+    high_r: [f64; 2],
+    low_r: [f64; 2],
+}
+
+#[derive(Clone, Copy)]
+struct DelayRingCursor {
+    next: usize,
+    nonzero: usize,
+}
+
+#[derive(Clone, Copy)]
+struct DelayStepParams {
+    coeffs: filter::BandPassCoefficients,
+    feedback: f64,
+    filter_mix: f64,
+    one_minus_filter_mix: f64,
+    dry_gain: f64,
+    wet_gain: f64,
+}
+
+#[derive(Clone, Copy)]
+struct FractionalTapSpec {
+    hq: bool,
+    times: [f64; 2],
+    whole0: usize,
+    f0: f64,
+}
+
+#[derive(Clone, Copy)]
+pub(super) struct ModulatedBlockParams {
+    pub(super) block: BlockSettings,
+    pub(super) targets: automation::ControlValues,
+    pub(super) lfo_inc: f64,
+    pub(super) base_times: [f64; 2],
+    pub(super) min_time: f64,
+    pub(super) max_time: f64,
+}
+
 #[inline(always)]
 fn count_nonzero_frames(slice: &[StereoFrame]) -> usize {
     let mut count = 0_u32;
@@ -106,22 +148,13 @@ fn tdf2_unflushed_stereo(
 
 #[cold]
 #[inline(never)]
-#[allow(clippy::too_many_arguments)]
 fn run_delay_integer_linked_chunk_exact<const PING_PONG: bool, const BYPASSED: bool>(
     frames: &mut [StereoFrame],
     taps: &[StereoFrame],
     dst: &mut [StereoFrame],
     nonzero: &mut usize,
-    coeffs: &filter::BandPassCoefficients,
-    high_l: &mut [f64; 2],
-    low_l: &mut [f64; 2],
-    high_r: &mut [f64; 2],
-    low_r: &mut [f64; 2],
-    feedback: f64,
-    filter_mix: f64,
-    one_minus_filter_mix: f64,
-    dry_gain: f64,
-    wet_gain: f64,
+    filters: &mut DelayFilterState,
+    params: &DelayStepParams,
 ) {
     for ((frame, &tap_f), slot) in frames.iter_mut().zip(taps).zip(dst) {
         Runtime::settled_step::<PING_PONG, BYPASSED>(
@@ -129,16 +162,8 @@ fn run_delay_integer_linked_chunk_exact<const PING_PONG: bool, const BYPASSED: b
             [f64::from(tap_f[0]), f64::from(tap_f[1])],
             slot,
             nonzero,
-            coeffs,
-            high_l,
-            low_l,
-            high_r,
-            low_r,
-            feedback,
-            filter_mix,
-            one_minus_filter_mix,
-            dry_gain,
-            wet_gain,
+            filters,
+            params,
         );
     }
 }
@@ -154,29 +179,25 @@ fn run_delay_integer_linked_chunk_exact<const PING_PONG: bool, const BYPASSED: b
 /// states are restored and the untouched chunk replays through the exact
 /// `settled_step` fallback, preserving 0-ULP bit-for-bit parity.
 #[inline(never)]
-#[allow(clippy::too_many_arguments)]
 fn run_delay_integer_linked_span<const PING_PONG: bool, const BYPASSED: bool>(
     frames: &mut [StereoFrame],
     taps: &[StereoFrame],
     dst: &mut [StereoFrame],
     nonzero: &mut usize,
-    coeffs: &filter::BandPassCoefficients,
-    high_l_io: &mut [f64; 2],
-    low_l_io: &mut [f64; 2],
-    high_r_io: &mut [f64; 2],
-    low_r_io: &mut [f64; 2],
-    feedback: f64,
-    filter_mix: f64,
-    one_minus_filter_mix: f64,
-    dry_gain: f64,
-    wet_gain: f64,
+    filters: &mut DelayFilterState,
+    params: &DelayStepParams,
 ) {
     let total = frames.len().min(taps.len()).min(dst.len());
     if total == 0 {
         return;
     }
-    let high = coeffs.high;
-    let low = coeffs.low;
+    let high = params.coeffs.high;
+    let low = params.coeffs.low;
+    let feedback = params.feedback;
+    let filter_mix = params.filter_mix;
+    let one_minus_filter_mix = params.one_minus_filter_mix;
+    let dry_gain = params.dry_gain;
+    let wet_gain = params.wet_gain;
     let mut off = 0;
     while off < total {
         let m = (total - off).min(CHUNK);
@@ -189,30 +210,17 @@ fn run_delay_integer_linked_span<const PING_PONG: bool, const BYPASSED: bool>(
         let max_shifted = pair_max_shifted_bits(f_chunk, t_chunk);
         if max_shifted >= SHIFTED_INF {
             run_delay_integer_linked_chunk_exact::<PING_PONG, BYPASSED>(
-                f_chunk,
-                t_chunk,
-                d_chunk,
-                nonzero,
-                coeffs,
-                high_l_io,
-                low_l_io,
-                high_r_io,
-                low_r_io,
-                feedback,
-                filter_mix,
-                one_minus_filter_mix,
-                dry_gain,
-                wet_gain,
+                f_chunk, t_chunk, d_chunk, nonzero, filters, params,
             );
             off += m;
             continue;
         }
 
         let old_nz = count_nonzero_frames(d_chunk);
-        let mut hs0 = [high_l_io[0], high_r_io[0]];
-        let mut hs1 = [high_l_io[1], high_r_io[1]];
-        let mut ls0 = [low_l_io[0], low_r_io[0]];
-        let mut ls1 = [low_l_io[1], low_r_io[1]];
+        let mut hs0 = [filters.high_l[0], filters.high_r[0]];
+        let mut hs1 = [filters.high_l[1], filters.high_r[1]];
+        let mut ls0 = [filters.low_l[0], filters.low_r[0]];
+        let mut ls1 = [filters.low_l[1], filters.low_r[1]];
 
         // Software-pipeline `high` (frame `k`) and `low` (frame `k - 1`) by 1
         // sample so both independent `f64x2` TDF-II recurrences execute
@@ -268,28 +276,20 @@ fn run_delay_integer_linked_span<const PING_PONG: bool, const BYPASSED: bool>(
                 t_chunk,
                 d_chunk,
                 &mut replay_nz,
-                coeffs,
-                high_l_io,
-                low_l_io,
-                high_r_io,
-                low_r_io,
-                feedback,
-                filter_mix,
-                one_minus_filter_mix,
-                dry_gain,
-                wet_gain,
+                filters,
+                params,
             );
             let replay_new_nz = count_nonzero_frames(d_chunk);
             *nonzero = *nonzero - old_nz + replay_new_nz;
         } else {
-            high_l_io[0] = hs0[0];
-            high_r_io[0] = hs0[1];
-            high_l_io[1] = hs1[0];
-            high_r_io[1] = hs1[1];
-            low_l_io[0] = ls0[0];
-            low_r_io[0] = ls0[1];
-            low_l_io[1] = ls1[0];
-            low_r_io[1] = ls1[1];
+            filters.high_l[0] = hs0[0];
+            filters.high_r[0] = hs0[1];
+            filters.high_l[1] = hs1[0];
+            filters.high_r[1] = hs1[1];
+            filters.low_l[0] = ls0[0];
+            filters.low_r[0] = ls0[1];
+            filters.low_l[1] = ls1[0];
+            filters.low_r[1] = ls1[1];
             if !BYPASSED {
                 if max_shifted < SHIFTED_SAFE_MIX && dry_gain.abs() + wet_gain.abs() <= 4.0 {
                     for (fr, &tp) in f_chunk
@@ -317,22 +317,13 @@ fn run_delay_integer_linked_span<const PING_PONG: bool, const BYPASSED: bool>(
 
 impl Runtime {
     #[inline(always)]
-    #[allow(clippy::too_many_arguments)]
     fn settled_step<const PING_PONG: bool, const BYPASSED: bool>(
         frame: &mut StereoFrame,
         wet: [f64; 2],
         slot: &mut StereoFrame,
         nonzero: &mut usize,
-        coeffs: &filter::BandPassCoefficients,
-        high_l: &mut [f64; 2],
-        low_l: &mut [f64; 2],
-        high_r: &mut [f64; 2],
-        low_r: &mut [f64; 2],
-        feedback: f64,
-        filter_mix: f64,
-        one_minus_filter_mix: f64,
-        dry_gain: f64,
-        wet_gain: f64,
+        filters: &mut DelayFilterState,
+        params: &DelayStepParams,
     ) {
         let dry0 = if frame[0].is_finite() {
             f64::from(frame[0])
@@ -346,26 +337,41 @@ impl Runtime {
         };
         let (loop_in0, loop_in1) = if PING_PONG {
             (
-                (dry0 + dry1) * 0.5 + wet[1] * feedback,
-                0.0 + wet[0] * feedback,
+                (dry0 + dry1) * 0.5 + wet[1] * params.feedback,
+                0.0 + wet[0] * params.feedback,
             )
         } else {
-            (dry0 + wet[0] * feedback, dry1 + wet[1] * feedback)
+            (
+                dry0 + wet[0] * params.feedback,
+                dry1 + wet[1] * params.feedback,
+            )
         };
-        let mid0 = coeffs.high.process_tdf2_paired_flush(loop_in0, high_l);
-        let filt0 = coeffs.low.process_tdf2_paired_flush(mid0, low_l);
-        let mid1 = coeffs.high.process_tdf2_paired_flush(loop_in1, high_r);
-        let filt1 = coeffs.low.process_tdf2_paired_flush(mid1, low_r);
-        let v0 = finite(loop_in0 * one_minus_filter_mix + filt0 * filter_mix);
-        let v1 = finite(loop_in1 * one_minus_filter_mix + filt1 * filter_mix);
+        let mid0 = params
+            .coeffs
+            .high
+            .process_tdf2_paired_flush(loop_in0, &mut filters.high_l);
+        let filt0 = params
+            .coeffs
+            .low
+            .process_tdf2_paired_flush(mid0, &mut filters.low_l);
+        let mid1 = params
+            .coeffs
+            .high
+            .process_tdf2_paired_flush(loop_in1, &mut filters.high_r);
+        let filt1 = params
+            .coeffs
+            .low
+            .process_tdf2_paired_flush(mid1, &mut filters.low_r);
+        let v0 = finite(loop_in0 * params.one_minus_filter_mix + filt0 * params.filter_mix);
+        let v1 = finite(loop_in1 * params.one_minus_filter_mix + filt1 * params.filter_mix);
         let write = [
             if v0.abs() < 1e-12 { 0.0 } else { v0 },
             if v1.abs() < 1e-12 { 0.0 } else { v1 },
         ];
         if !BYPASSED {
             *frame = [
-                finite(dry0 * dry_gain + wet[0] * wet_gain),
-                finite(dry1 * dry_gain + wet[1] * wet_gain),
+                finite(dry0 * params.dry_gain + wet[0] * params.wet_gain),
+                finite(dry1 * params.dry_gain + wet[1] * params.wet_gain),
             ];
         }
         *nonzero -= usize::from(*slot != [0.0; 2]);
@@ -374,26 +380,16 @@ impl Runtime {
     }
 
     #[inline(never)]
-    #[allow(clippy::too_many_arguments)]
     fn run_settled_integer_linked<const PING_PONG: bool, const BYPASSED: bool>(
         frames: &mut [StereoFrame],
         ring: &mut [StereoFrame],
         whole: usize,
-        next: &mut usize,
-        nonzero: &mut usize,
-        coeffs: &filter::BandPassCoefficients,
-        high_l: &mut [f64; 2],
-        low_l: &mut [f64; 2],
-        high_r: &mut [f64; 2],
-        low_r: &mut [f64; 2],
-        feedback: f64,
-        filter_mix: f64,
-        one_minus_filter_mix: f64,
-        dry_gain: f64,
-        wet_gain: f64,
+        cursor: &mut DelayRingCursor,
+        filters: &mut DelayFilterState,
+        params: &DelayStepParams,
     ) {
         let ring_len = ring.len();
-        let mut w = *next;
+        let mut w = cursor.next;
         let mut r = if w >= whole {
             w - whole
         } else {
@@ -409,17 +405,9 @@ impl Runtime {
                     head,
                     &left[r..r + n],
                     &mut right[..n],
-                    nonzero,
-                    coeffs,
-                    high_l,
-                    low_l,
-                    high_r,
-                    low_r,
-                    feedback,
-                    filter_mix,
-                    one_minus_filter_mix,
-                    dry_gain,
-                    wet_gain,
+                    &mut cursor.nonzero,
+                    filters,
+                    params,
                 );
                 r += n;
                 w += n;
@@ -435,17 +423,9 @@ impl Runtime {
                     head,
                     &right[..n],
                     &mut left[w..w + n],
-                    nonzero,
-                    coeffs,
-                    high_l,
-                    low_l,
-                    high_r,
-                    low_r,
-                    feedback,
-                    filter_mix,
-                    one_minus_filter_mix,
-                    dry_gain,
-                    wet_gain,
+                    &mut cursor.nonzero,
+                    filters,
+                    params,
                 );
                 w += n;
                 r += n;
@@ -455,7 +435,7 @@ impl Runtime {
                 rem = tail;
             }
         }
-        *next = w;
+        cursor.next = w;
     }
 
     #[inline(always)]
@@ -535,29 +515,22 @@ impl Runtime {
     }
 
     #[inline(never)]
-    #[allow(clippy::too_many_arguments)]
     fn run_settled_fractional_or_unlinked<const PING_PONG: bool, const BYPASSED: bool>(
         frames: &mut [StereoFrame],
         ring: &mut [StereoFrame],
-        hq: bool,
-        times: [f64; 2],
-        whole0: usize,
-        f0: f64,
-        next: &mut usize,
-        nonzero: &mut usize,
-        coeffs: &filter::BandPassCoefficients,
-        high_l: &mut [f64; 2],
-        low_l: &mut [f64; 2],
-        high_r: &mut [f64; 2],
-        low_r: &mut [f64; 2],
-        feedback: f64,
-        filter_mix: f64,
-        one_minus_filter_mix: f64,
-        dry_gain: f64,
-        wet_gain: f64,
+        tap: FractionalTapSpec,
+        cursor: &mut DelayRingCursor,
+        filters: &mut DelayFilterState,
+        params: &DelayStepParams,
     ) {
+        let FractionalTapSpec {
+            hq,
+            times,
+            whole0,
+            f0,
+        } = tap;
         let ring_len = ring.len();
-        let mut w = *next;
+        let mut w = cursor.next;
         if times[0] == times[1] {
             if hq {
                 let lag0 = whole0 - 1;
@@ -572,17 +545,9 @@ impl Runtime {
                         frame,
                         wet,
                         &mut ring[w],
-                        nonzero,
-                        coeffs,
-                        high_l,
-                        low_l,
-                        high_r,
-                        low_r,
-                        feedback,
-                        filter_mix,
-                        one_minus_filter_mix,
-                        dry_gain,
-                        wet_gain,
+                        &mut cursor.nonzero,
+                        filters,
+                        params,
                     );
                     i0 += 1;
                     if i0 == ring_len {
@@ -610,17 +575,9 @@ impl Runtime {
                         frame,
                         wet,
                         &mut ring[w],
-                        nonzero,
-                        coeffs,
-                        high_l,
-                        low_l,
-                        high_r,
-                        low_r,
-                        feedback,
-                        filter_mix,
-                        one_minus_filter_mix,
-                        dry_gain,
-                        wet_gain,
+                        &mut cursor.nonzero,
+                        filters,
+                        params,
                     );
                     i1 += 1;
                     if i1 == ring_len {
@@ -668,17 +625,9 @@ impl Runtime {
                     frame,
                     [w0, w1],
                     &mut ring[w],
-                    nonzero,
-                    coeffs,
-                    high_l,
-                    low_l,
-                    high_r,
-                    low_r,
-                    feedback,
-                    filter_mix,
-                    one_minus_filter_mix,
-                    dry_gain,
-                    wet_gain,
+                    &mut cursor.nonzero,
+                    filters,
+                    params,
                 );
                 r0 += 1;
                 if r0 == ring_len {
@@ -694,7 +643,7 @@ impl Runtime {
                 }
             }
         }
-        *next = w;
+        cursor.next = w;
     }
 
     pub(super) fn process_settled_unmodulated_block(
@@ -711,16 +660,26 @@ impl Runtime {
         let clamped_inc = lfo_inc.clamp(0.0, 0.49);
         s.lfo.advance_n_clamped(clamped_inc, frames.len());
         s.filter_tick = ((s.filter_tick as usize + frames.len()) & 15) as u32;
-        let coeffs = s.filters[0].coefficients();
-        let (mut high_l, mut low_l) = s.filters[0].states();
-        let (mut high_r, mut low_r) = s.filters[1].states();
-        let feedback = s.feedback;
-        let filter_mix = s.filter_mix;
-        let one_minus_filter_mix = 1.0 - filter_mix;
-        let dry_gain = s.dry_gain;
-        let wet_gain = s.wet_gain;
-        let mut next = s.next;
-        let mut nonzero = s.nonzero;
+        let (high_l, low_l) = s.filters[0].states();
+        let (high_r, low_r) = s.filters[1].states();
+        let mut filters = DelayFilterState {
+            high_l,
+            low_l,
+            high_r,
+            low_r,
+        };
+        let params = DelayStepParams {
+            coeffs: s.filters[0].coefficients(),
+            feedback: s.feedback,
+            filter_mix: s.filter_mix,
+            one_minus_filter_mix: 1.0 - s.filter_mix,
+            dry_gain: s.dry_gain,
+            wet_gain: s.wet_gain,
+        };
+        let mut cursor = DelayRingCursor {
+            next: s.next,
+            nonzero: s.nonzero,
+        };
         let ring = self.ring.scratch_mut();
 
         let whole0 = times[0].floor() as usize;
@@ -731,160 +690,82 @@ impl Runtime {
                     frames,
                     ring,
                     whole0,
-                    &mut next,
-                    &mut nonzero,
-                    &coeffs,
-                    &mut high_l,
-                    &mut low_l,
-                    &mut high_r,
-                    &mut low_r,
-                    feedback,
-                    filter_mix,
-                    one_minus_filter_mix,
-                    dry_gain,
-                    wet_gain,
+                    &mut cursor,
+                    &mut filters,
+                    &params,
                 ),
                 (true, false) => Self::run_settled_integer_linked::<true, false>(
                     frames,
                     ring,
                     whole0,
-                    &mut next,
-                    &mut nonzero,
-                    &coeffs,
-                    &mut high_l,
-                    &mut low_l,
-                    &mut high_r,
-                    &mut low_r,
-                    feedback,
-                    filter_mix,
-                    one_minus_filter_mix,
-                    dry_gain,
-                    wet_gain,
+                    &mut cursor,
+                    &mut filters,
+                    &params,
                 ),
                 (false, true) => Self::run_settled_integer_linked::<false, true>(
                     frames,
                     ring,
                     whole0,
-                    &mut next,
-                    &mut nonzero,
-                    &coeffs,
-                    &mut high_l,
-                    &mut low_l,
-                    &mut high_r,
-                    &mut low_r,
-                    feedback,
-                    filter_mix,
-                    one_minus_filter_mix,
-                    dry_gain,
-                    wet_gain,
+                    &mut cursor,
+                    &mut filters,
+                    &params,
                 ),
                 (true, true) => Self::run_settled_integer_linked::<true, true>(
                     frames,
                     ring,
                     whole0,
-                    &mut next,
-                    &mut nonzero,
-                    &coeffs,
-                    &mut high_l,
-                    &mut low_l,
-                    &mut high_r,
-                    &mut low_r,
-                    feedback,
-                    filter_mix,
-                    one_minus_filter_mix,
-                    dry_gain,
-                    wet_gain,
+                    &mut cursor,
+                    &mut filters,
+                    &params,
                 ),
             }
         } else {
+            let tap = FractionalTapSpec {
+                hq,
+                times,
+                whole0,
+                f0,
+            };
             match (ping_pong, bypassed) {
                 (false, false) => Self::run_settled_fractional_or_unlinked::<false, false>(
                     frames,
                     ring,
-                    hq,
-                    times,
-                    whole0,
-                    f0,
-                    &mut next,
-                    &mut nonzero,
-                    &coeffs,
-                    &mut high_l,
-                    &mut low_l,
-                    &mut high_r,
-                    &mut low_r,
-                    feedback,
-                    filter_mix,
-                    one_minus_filter_mix,
-                    dry_gain,
-                    wet_gain,
+                    tap,
+                    &mut cursor,
+                    &mut filters,
+                    &params,
                 ),
                 (true, false) => Self::run_settled_fractional_or_unlinked::<true, false>(
                     frames,
                     ring,
-                    hq,
-                    times,
-                    whole0,
-                    f0,
-                    &mut next,
-                    &mut nonzero,
-                    &coeffs,
-                    &mut high_l,
-                    &mut low_l,
-                    &mut high_r,
-                    &mut low_r,
-                    feedback,
-                    filter_mix,
-                    one_minus_filter_mix,
-                    dry_gain,
-                    wet_gain,
+                    tap,
+                    &mut cursor,
+                    &mut filters,
+                    &params,
                 ),
                 (false, true) => Self::run_settled_fractional_or_unlinked::<false, true>(
                     frames,
                     ring,
-                    hq,
-                    times,
-                    whole0,
-                    f0,
-                    &mut next,
-                    &mut nonzero,
-                    &coeffs,
-                    &mut high_l,
-                    &mut low_l,
-                    &mut high_r,
-                    &mut low_r,
-                    feedback,
-                    filter_mix,
-                    one_minus_filter_mix,
-                    dry_gain,
-                    wet_gain,
+                    tap,
+                    &mut cursor,
+                    &mut filters,
+                    &params,
                 ),
                 (true, true) => Self::run_settled_fractional_or_unlinked::<true, true>(
                     frames,
                     ring,
-                    hq,
-                    times,
-                    whole0,
-                    f0,
-                    &mut next,
-                    &mut nonzero,
-                    &coeffs,
-                    &mut high_l,
-                    &mut low_l,
-                    &mut high_r,
-                    &mut low_r,
-                    feedback,
-                    filter_mix,
-                    one_minus_filter_mix,
-                    dry_gain,
-                    wet_gain,
+                    tap,
+                    &mut cursor,
+                    &mut filters,
+                    &params,
                 ),
             }
         }
 
-        s.filters[0].set_states(high_l, low_l);
-        s.filters[1].set_states(high_r, low_r);
-        s.next = next;
-        s.nonzero = nonzero;
+        s.filters[0].set_states(filters.high_l, filters.low_l);
+        s.filters[1].set_states(filters.high_r, filters.low_r);
+        s.next = cursor.next;
+        s.nonzero = cursor.nonzero;
     }
 
     #[inline(always)]
@@ -954,17 +835,19 @@ impl Runtime {
         Self::tap_linear_lane(ring, i1, lane, f)
     }
 
-    #[allow(clippy::too_many_arguments)]
     fn run_settled_modulated<const PING_PONG: bool, const LINKED: bool>(
         &mut self,
         frames: &mut [StereoFrame],
-        block: BlockSettings,
-        targets: automation::ControlValues,
-        lfo_inc: f64,
-        base_times: [f64; 2],
-        min_time: f64,
-        max_time: f64,
+        params: ModulatedBlockParams,
     ) {
+        let ModulatedBlockParams {
+            block,
+            targets,
+            lfo_inc,
+            base_times,
+            min_time,
+            max_time,
+        } = params;
         self.record_undo_span(self.speculative.next, frames.len());
         let rate = self.rate;
         let s = &mut self.speculative;
@@ -985,17 +868,25 @@ impl Runtime {
         let base_frequency = s.frequency;
         let width = s.width;
         let filter_span = 2.0_f64.powf(width * 0.5);
-        let feedback = s.feedback;
-        let filter_mix = s.filter_mix;
-        let one_minus_filter_mix = 1.0 - filter_mix;
-        let dry_gain = s.dry_gain;
-        let wet_gain = s.wet_gain;
 
         let mut lfo = s.lfo;
         let mut times = s.times;
-        let mut coeffs = s.filters[0].coefficients();
-        let (mut high_l, mut low_l) = s.filters[0].states();
-        let (mut high_r, mut low_r) = s.filters[1].states();
+        let (high_l, low_l) = s.filters[0].states();
+        let (high_r, low_r) = s.filters[1].states();
+        let mut filters = DelayFilterState {
+            high_l,
+            low_l,
+            high_r,
+            low_r,
+        };
+        let mut step_params = DelayStepParams {
+            coeffs: s.filters[0].coefficients(),
+            feedback: s.feedback,
+            filter_mix: s.filter_mix,
+            one_minus_filter_mix: 1.0 - s.filter_mix,
+            dry_gain: s.dry_gain,
+            wet_gain: s.wet_gain,
+        };
         let mut filter_tick = s.filter_tick;
         let mut tuned_frequency = s.tuned_frequency;
         let mut tuned_width = s.tuned_width;
@@ -1045,7 +936,7 @@ impl Runtime {
                         .clamp(20.0, 20000.0)
                 };
                 if frequency != tuned_frequency || width != tuned_width {
-                    coeffs = BandPass::design_with_span(frequency, filter_span, rate);
+                    step_params.coeffs = BandPass::design_with_span(frequency, filter_span, rate);
                     tuned_frequency = frequency;
                     tuned_width = width;
                 }
@@ -1056,16 +947,8 @@ impl Runtime {
                 wet,
                 &mut ring[next],
                 &mut nonzero,
-                &coeffs,
-                &mut high_l,
-                &mut low_l,
-                &mut high_r,
-                &mut low_r,
-                feedback,
-                filter_mix,
-                one_minus_filter_mix,
-                dry_gain,
-                wet_gain,
+                &mut filters,
+                &step_params,
             );
             next += 1;
             if next == ring_len {
@@ -1075,10 +958,10 @@ impl Runtime {
 
         s.lfo = lfo;
         s.times = times;
-        s.filters[0].set_coefficients(coeffs);
-        s.filters[1].set_coefficients(coeffs);
-        s.filters[0].set_states(high_l, low_l);
-        s.filters[1].set_states(high_r, low_r);
+        s.filters[0].set_coefficients(step_params.coeffs);
+        s.filters[1].set_coefficients(step_params.coeffs);
+        s.filters[0].set_states(filters.high_l, filters.low_l);
+        s.filters[1].set_states(filters.high_r, filters.low_r);
         s.filter_tick = filter_tick;
         s.tuned_frequency = tuned_frequency;
         s.tuned_width = tuned_width;
@@ -1086,32 +969,18 @@ impl Runtime {
         s.nonzero = nonzero;
     }
 
-    #[allow(clippy::too_many_arguments)]
     pub(super) fn process_settled_modulated_block(
         &mut self,
         frames: &mut [StereoFrame],
-        block: BlockSettings,
-        targets: automation::ControlValues,
-        lfo_inc: f64,
-        base_times: [f64; 2],
-        min_time: f64,
-        max_time: f64,
+        params: ModulatedBlockParams,
     ) {
-        let linked = base_times[0] == base_times[1]
+        let linked = params.base_times[0] == params.base_times[1]
             && self.speculative.times[0] == self.speculative.times[1];
-        match (targets.flags.ping_pong, linked) {
-            (false, true) => self.run_settled_modulated::<false, true>(
-                frames, block, targets, lfo_inc, base_times, min_time, max_time,
-            ),
-            (true, true) => self.run_settled_modulated::<true, true>(
-                frames, block, targets, lfo_inc, base_times, min_time, max_time,
-            ),
-            (false, false) => self.run_settled_modulated::<false, false>(
-                frames, block, targets, lfo_inc, base_times, min_time, max_time,
-            ),
-            (true, false) => self.run_settled_modulated::<true, false>(
-                frames, block, targets, lfo_inc, base_times, min_time, max_time,
-            ),
+        match (params.targets.flags.ping_pong, linked) {
+            (false, true) => self.run_settled_modulated::<false, true>(frames, params),
+            (true, true) => self.run_settled_modulated::<true, true>(frames, params),
+            (false, false) => self.run_settled_modulated::<false, false>(frames, params),
+            (true, false) => self.run_settled_modulated::<true, false>(frames, params),
         }
     }
 }

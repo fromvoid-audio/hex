@@ -1,6 +1,9 @@
 //! Shared typed controls supply canonical targets; the existing compressor
 //! alone owns detector, gain and mix smoothing. No authored curves are retained.
-use super::settled::process_settled_peak_compress_varying_threshold;
+use super::settled::{
+    SettledAlphas, SettledPeakState, SettledVaryingCoeffs,
+    process_settled_peak_compress_varying_threshold,
+};
 use super::*;
 
 fn time_alpha(milliseconds: f32, sample_rate: u32) -> f64 {
@@ -365,86 +368,65 @@ impl CompressorRuntime {
         let one_minus_auto_release = 1.0 - auto_release_alpha;
         let gain_alpha = self.gain_alpha;
         let one_minus_gain = 1.0 - gain_alpha;
-        let mut energy0 = self.energy[0];
-        let mut energy1 = self.energy[1];
-        let mut envelope = self.envelope;
-        let mut log_envelope_db = self.log_envelope_db;
-        let mut auto_release_env_db = self.auto_release_env_db;
-        let mut gain_db = self.gain_db;
-        let mut reduction_db = self.reduction_db;
-        let mut max_neg_reduction_db = f64::NEG_INFINITY;
-        let mut max_envelope = f64::NEG_INFINITY;
-        let mut max_log_envelope_db = meter.max_log_envelope_db;
+        let coeffs = SettledVaryingCoeffs {
+            alphas: SettledAlphas {
+                rms: rms_alpha,
+                one_minus_rms,
+                attack: attack_alpha,
+                one_minus_attack,
+                release: release_alpha,
+                one_minus_release,
+                auto_release: auto_release_alpha,
+                one_minus_auto_release,
+                gain: gain_alpha,
+                one_minus_gain,
+            },
+            ratio_slope,
+            knee_db,
+            effective_makeup_db,
+        };
+        let mut state = SettledPeakState {
+            energy0: self.energy[0],
+            energy1: self.energy[1],
+            envelope: self.envelope,
+            log_envelope_db: self.log_envelope_db,
+            auto_release_env_db: self.auto_release_env_db,
+            gain_db: self.gain_db,
+            reduction_db: self.reduction_db,
+            max_neg_reduction_db: f64::NEG_INFINITY,
+            max_envelope: f64::NEG_INFINITY,
+            max_log_envelope_db: meter.max_log_envelope_db,
+        };
         let mut scratch = CompressorBlockScratch::default();
         meter.has_frames = true;
         if self.settings.envelope == EnvelopeMode::Logarithmic {
             process_settled_peak_compress_varying_threshold::<true>(
                 frames,
                 &thresholds[..frames.len()],
-                rms_alpha,
-                one_minus_rms,
-                attack_alpha,
-                one_minus_attack,
-                release_alpha,
-                one_minus_release,
-                auto_release_alpha,
-                one_minus_auto_release,
-                gain_alpha,
-                one_minus_gain,
-                ratio_slope,
-                knee_db,
-                effective_makeup_db,
-                &mut energy0,
-                &mut energy1,
-                &mut envelope,
-                &mut log_envelope_db,
-                &mut auto_release_env_db,
-                &mut gain_db,
-                &mut reduction_db,
-                &mut max_neg_reduction_db,
-                &mut max_envelope,
-                &mut max_log_envelope_db,
+                coeffs,
+                &mut state,
                 &mut scratch,
             );
-            meter.max_log_envelope_db = max_log_envelope_db;
+            meter.max_log_envelope_db = state.max_log_envelope_db;
         } else {
             process_settled_peak_compress_varying_threshold::<false>(
                 frames,
                 &thresholds[..frames.len()],
-                rms_alpha,
-                one_minus_rms,
-                attack_alpha,
-                one_minus_attack,
-                release_alpha,
-                one_minus_release,
-                auto_release_alpha,
-                one_minus_auto_release,
-                gain_alpha,
-                one_minus_gain,
-                ratio_slope,
-                knee_db,
-                effective_makeup_db,
-                &mut energy0,
-                &mut energy1,
-                &mut envelope,
-                &mut log_envelope_db,
-                &mut auto_release_env_db,
-                &mut gain_db,
-                &mut reduction_db,
-                &mut max_neg_reduction_db,
-                &mut max_envelope,
-                &mut max_log_envelope_db,
+                coeffs,
+                &mut state,
                 &mut scratch,
             );
-            meter.post_input_peak = meter.post_input_peak.max(max_envelope as f32);
+            meter.post_input_peak = meter.post_input_peak.max(state.max_envelope as f32);
         }
-        meter.peak_reduction_db = meter.peak_reduction_db.max(max_neg_reduction_db as f32);
-        self.energy = [energy0, energy1];
-        self.envelope = envelope;
-        self.log_envelope_db = log_envelope_db;
-        self.auto_release_env_db = auto_release_env_db;
-        self.gain_db = gain_db;
-        self.reduction_db = reduction_db;
+        meter.peak_reduction_db = meter
+            .peak_reduction_db
+            .max(state.max_neg_reduction_db as f32);
+        self.energy = [state.energy0, state.energy1];
+        self.envelope = state.envelope;
+        self.log_envelope_db = state.log_envelope_db;
+        self.auto_release_env_db = state.auto_release_env_db;
+        self.gain_db = state.gain_db;
+        self.reduction_db = state.reduction_db;
         if let Some(&last_val) = lane_values[1..frames.len()].last() {
             self.apply_single_varying_next(resolved, varying_slot, last_val)?;
         }

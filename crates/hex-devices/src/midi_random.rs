@@ -11,8 +11,9 @@
 //! PRNG to its authored `seed` without owning any project clock.
 
 use hex_lattice::{
-    MidiProcessorOutput, MutableMidiProcessorRuntime, NativeInstrumentClock, NativeInstrumentEvent,
-    NativeMidiProcessorDefinition, NativeMidiProcessorError, PreparedNativeMidiProcessor,
+    NativeInstrumentClock, NativeInstrumentEvent, midi_processor::MidiProcessorOutput,
+    midi_processor::MutableMidiProcessorRuntime, midi_processor::NativeMidiProcessorDefinition,
+    midi_processor::NativeMidiProcessorError, midi_processor::PreparedNativeMidiProcessor,
 };
 use hex_lattice_contract::{
     DeviceContractError, DeviceTypeId, NativeDeviceMetadata, NativeDeviceState,
@@ -873,7 +874,9 @@ impl MutableMidiProcessorRuntime for RandomMidiRuntime {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use hex_lattice::{NativeMidiProcessorLimits, NativeMidiProcessorRuntimePair};
+    use hex_lattice::{
+        midi_processor::NativeMidiProcessorLimits, midi_processor::NativeMidiProcessorRuntimePair,
+    };
 
     fn test_limits() -> NativeMidiProcessorLimits {
         NativeMidiProcessorLimits {

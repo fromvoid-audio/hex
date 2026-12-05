@@ -2,9 +2,9 @@ use super::super::*;
 use crate::SineTable;
 use crate::signal_graph::tests::{Definition, fixture, state};
 use hex_lattice::{
-    DevicePreparationContext, ForeignProcessorNode, ForeignProcessors, NativeDeviceDefinition,
-    NativeDeviceRegistry, PreparedForeignProcessor, PreparedProcessorFactory, ProcessorChainOwner,
-    ProcessorInstanceIdentity, StereoMatrix,
+    DevicePreparationContext, NativeDeviceDefinition, NativeDeviceRegistry,
+    PreparedProcessorFactory, ProcessorChainOwner, ProcessorInstanceIdentity, StereoMatrix,
+    foreign::ForeignProcessorNode, foreign::ForeignProcessors, foreign::PreparedForeignProcessor,
 };
 use hex_lattice_contract::{
     DeviceContractError, DeviceTypeId, ForeignProcessorBinding, NativeDeviceMetadata,

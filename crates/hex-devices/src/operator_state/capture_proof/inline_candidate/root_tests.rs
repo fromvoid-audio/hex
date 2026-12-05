@@ -32,8 +32,9 @@ pub(super) fn catalog() -> (Catalog, Record, CachedRoots) {
         48000,
     );
     let old = record.enable.transition.unwrap();
-    let frame = hex_lattice::AnalyticParameterFrame::new(enable.key.id(), *old.start().words());
-    let transition = hex_lattice::AnalyticContinuation::new(
+    let frame =
+        hex_lattice::analytic::AnalyticParameterFrame::new(enable.key.id(), *old.start().words());
+    let transition = hex_lattice::analytic::AnalyticContinuation::new(
         enable.key.id(),
         frame,
         old.start_frame(),

@@ -1,6 +1,74 @@
 //! Fixed and modulated delay-line span read/write helpers for settled Reverb.
 use super::*;
 
+#[derive(Clone, Copy)]
+pub(super) struct FixedScaledTap {
+    pub(super) cur_start: usize,
+    pub(super) whole: usize,
+    pub(super) frac: f32,
+    pub(super) weight: f32,
+    pub(super) n: usize,
+}
+
+#[derive(Clone, Copy)]
+struct ModulatedTapWrap {
+    cur_start: usize,
+    weight: f32,
+    n: usize,
+}
+
+#[derive(Clone, Copy)]
+struct ModulatedTapVaryingParams {
+    cur_start: usize,
+    in_max: f32,
+    tap_cos: f32,
+    tap_sin: f32,
+    spin_scale: f32,
+    predelay: f32,
+    early_base: f32,
+    weight: f32,
+    n: usize,
+}
+
+#[derive(Clone, Copy)]
+pub(super) struct ModulatedTapParams {
+    pub(super) cur_start: usize,
+    pub(super) in_max: f32,
+    pub(super) sin_bounds: (f32, f32),
+    pub(super) cos_bounds: (f32, f32),
+    pub(super) tap_cos: f32,
+    pub(super) tap_sin: f32,
+    pub(super) spin_scale: f32,
+    pub(super) predelay: f32,
+    pub(super) early_base: f32,
+    pub(super) weight: f32,
+    pub(super) n: usize,
+}
+
+#[derive(Clone, Copy)]
+struct ModulatedLineVaryingParams {
+    cur_start: usize,
+    line_max: f32,
+    tap_cos: f32,
+    tap_sin: f32,
+    chorus_depth: f32,
+    line_base: f32,
+    n: usize,
+}
+
+#[derive(Clone, Copy)]
+pub(super) struct ModulatedLineParams {
+    pub(super) cur_start: usize,
+    pub(super) line_max: f32,
+    pub(super) sin_bounds: (f32, f32),
+    pub(super) cos_bounds: (f32, f32),
+    pub(super) tap_cos: f32,
+    pub(super) tap_sin: f32,
+    pub(super) chorus_depth: f32,
+    pub(super) line_base: f32,
+    pub(super) n: usize,
+}
+
 #[cold]
 #[inline(never)]
 fn read_fixed_span_wrap(
@@ -50,21 +118,16 @@ pub(super) fn read_fixed_span(
 
 #[cold]
 #[inline(never)]
-#[allow(clippy::too_many_arguments)]
 fn read_fixed_span_scaled_wrap<const INIT: bool>(
     buf: &[f32],
-    cur_start: usize,
-    whole: usize,
-    frac: f32,
-    weight: f32,
+    tap: FixedScaledTap,
     acc: &mut [f32; CHUNK],
-    n: usize,
 ) {
     let len = buf.len();
-    let n = n.min(CHUNK);
-    let mut cur = cur_start;
+    let n = tap.n.min(CHUNK);
+    let mut cur = tap.cur_start;
     for slot in &mut acc[..n] {
-        let term = read_slice_mature_precomputed(buf, cur, whole, frac) * weight;
+        let term = read_slice_mature_precomputed(buf, cur, tap.whole, tap.frac) * tap.weight;
         if INIT {
             *slot = term;
         } else {
@@ -78,34 +141,30 @@ fn read_fixed_span_scaled_wrap<const INIT: bool>(
 #[inline(always)]
 pub(super) fn read_fixed_span_scaled<const INIT: bool>(
     buf: &[f32],
-    cur_start: usize,
-    whole: usize,
-    frac: f32,
-    weight: f32,
+    tap: FixedScaledTap,
     acc: &mut [f32; CHUNK],
-    n: usize,
 ) {
     let len = buf.len();
-    let n = n.min(CHUNK);
-    let start_a = if cur_start >= whole {
-        cur_start - whole
+    let n = tap.n.min(CHUNK);
+    let start_a = if tap.cur_start >= tap.whole {
+        tap.cur_start - tap.whole
     } else {
-        cur_start + len - whole
+        tap.cur_start + len - tap.whole
     };
     if start_a >= 1 && start_a + n <= len {
         let newer = &buf[start_a..start_a + n];
         let older = &buf[start_a - 1..start_a - 1 + n];
         if INIT {
             for k in 0..n {
-                acc[k] = (newer[k] + frac * (older[k] - newer[k])) * weight;
+                acc[k] = (newer[k] + tap.frac * (older[k] - newer[k])) * tap.weight;
             }
         } else {
             for k in 0..n {
-                acc[k] += (newer[k] + frac * (older[k] - newer[k])) * weight;
+                acc[k] += (newer[k] + tap.frac * (older[k] - newer[k])) * tap.weight;
             }
         }
     } else {
-        read_fixed_span_scaled_wrap::<INIT>(buf, cur_start, whole, frac, weight, acc, n);
+        read_fixed_span_scaled_wrap::<INIT>(buf, tap, acc);
     }
 }
 
@@ -132,21 +191,19 @@ pub(super) fn push_span_cleaned(buf: &mut [f32], cursor: &mut usize, src: &[f32;
 
 #[cold]
 #[inline(never)]
-#[allow(clippy::too_many_arguments)]
 fn read_modulated_tap_wrap<const INIT: bool>(
     buf: &[f32],
-    cur_start: usize,
+    wrap: ModulatedTapWrap,
     whole: &[u32; CHUNK],
     frac: &[f32; CHUNK],
-    weight: f32,
     acc: &mut [f32; CHUNK],
-    n: usize,
 ) {
     let len = buf.len();
-    let n = n.min(CHUNK);
-    let mut cur = cur_start;
+    let n = wrap.n.min(CHUNK);
+    let mut cur = wrap.cur_start;
     for k in 0..n {
-        let term = read_slice_mature_precomputed(buf, cur, whole[k] as usize, frac[k]) * weight;
+        let term =
+            read_slice_mature_precomputed(buf, cur, whole[k] as usize, frac[k]) * wrap.weight;
         if INIT {
             acc[k] = term;
         } else {
@@ -158,22 +215,24 @@ fn read_modulated_tap_wrap<const INIT: bool>(
 }
 
 #[inline(never)]
-#[allow(clippy::too_many_arguments)]
 fn read_modulated_tap_varying<const INIT: bool>(
     buf: &[f32],
-    cur_start: usize,
-    in_max: f32,
     sin_arr: &[f32; CHUNK],
     cos_arr: &[f32; CHUNK],
-    tap_cos: f32,
-    tap_sin: f32,
-    spin_scale: f32,
-    predelay: f32,
-    early_base: f32,
-    weight: f32,
+    params: &ModulatedTapVaryingParams,
     acc: &mut [f32; CHUNK],
-    n: usize,
 ) {
+    let ModulatedTapVaryingParams {
+        cur_start,
+        in_max,
+        tap_cos,
+        tap_sin,
+        spin_scale,
+        predelay,
+        early_base,
+        weight,
+        n,
+    } = *params;
     let len = buf.len();
     let n = n.min(CHUNK);
     let mut whole = [0_u32; CHUNK];
@@ -228,7 +287,17 @@ fn read_modulated_tap_varying<const INIT: bool>(
             }
         }
     } else {
-        read_modulated_tap_wrap::<INIT>(buf, cur_start, &whole, &frac, weight, acc, n);
+        read_modulated_tap_wrap::<INIT>(
+            buf,
+            ModulatedTapWrap {
+                cur_start,
+                weight,
+                n,
+            },
+            &whole,
+            &frac,
+            acc,
+        );
     }
 }
 
@@ -241,24 +310,26 @@ fn read_modulated_tap_varying<const INIT: bool>(
 /// zero per-sample `floor()`. Crossing/wrapping chunks delegate to the outlined
 /// branchless 2-slice NEON / wrap fallback.
 #[inline(always)]
-#[allow(clippy::too_many_arguments)]
 pub(super) fn read_modulated_tap_span<const INIT: bool>(
     buf: &[f32],
-    cur_start: usize,
-    in_max: f32,
     sin_arr: &[f32; CHUNK],
     cos_arr: &[f32; CHUNK],
-    sin_bounds: (f32, f32),
-    cos_bounds: (f32, f32),
-    tap_cos: f32,
-    tap_sin: f32,
-    spin_scale: f32,
-    predelay: f32,
-    early_base: f32,
-    weight: f32,
+    params: ModulatedTapParams,
     acc: &mut [f32; CHUNK],
-    n: usize,
 ) {
+    let ModulatedTapParams {
+        cur_start,
+        in_max,
+        sin_bounds,
+        cos_bounds,
+        tap_cos,
+        tap_sin,
+        spin_scale,
+        predelay,
+        early_base,
+        weight,
+        n,
+    } = params;
     let len = buf.len();
     let n = n.min(CHUNK);
     let (s_lo, s_hi) = if tap_cos >= 0.0 {
@@ -325,8 +396,21 @@ pub(super) fn read_modulated_tap_span<const INIT: bool>(
         }
     }
     read_modulated_tap_varying::<INIT>(
-        buf, cur_start, in_max, sin_arr, cos_arr, tap_cos, tap_sin, spin_scale, predelay,
-        early_base, weight, acc, n,
+        buf,
+        sin_arr,
+        cos_arr,
+        &ModulatedTapVaryingParams {
+            cur_start,
+            in_max,
+            tap_cos,
+            tap_sin,
+            spin_scale,
+            predelay,
+            early_base,
+            weight,
+            n,
+        },
+        acc,
     );
 }
 
@@ -351,20 +435,22 @@ fn read_modulated_line_wrap(
 }
 
 #[inline(never)]
-#[allow(clippy::too_many_arguments)]
 fn read_modulated_line_varying(
     buf: &[f32],
-    cur_start: usize,
-    line_max: f32,
     chorus_sin: &[f32; CHUNK],
     chorus_cos: &[f32; CHUNK],
-    tap_cos: f32,
-    tap_sin: f32,
-    chorus_depth: f32,
-    line_base: f32,
+    params: &ModulatedLineVaryingParams,
     out: &mut [f32; CHUNK],
-    n: usize,
 ) {
+    let ModulatedLineVaryingParams {
+        cur_start,
+        line_max,
+        tap_cos,
+        tap_sin,
+        chorus_depth,
+        line_base,
+        n,
+    } = *params;
     let len = buf.len();
     let n = n.min(CHUNK);
     let mut whole = [0_u32; CHUNK];
@@ -409,22 +495,24 @@ fn read_modulated_line_varying(
 }
 
 #[inline(always)]
-#[allow(clippy::too_many_arguments)]
 pub(super) fn read_modulated_line_span(
     buf: &[f32],
-    cur_start: usize,
-    line_max: f32,
     chorus_sin: &[f32; CHUNK],
     chorus_cos: &[f32; CHUNK],
-    sin_bounds: (f32, f32),
-    cos_bounds: (f32, f32),
-    tap_cos: f32,
-    tap_sin: f32,
-    chorus_depth: f32,
-    line_base: f32,
+    params: ModulatedLineParams,
     out: &mut [f32; CHUNK],
-    n: usize,
 ) {
+    let ModulatedLineParams {
+        cur_start,
+        line_max,
+        sin_bounds,
+        cos_bounds,
+        tap_cos,
+        tap_sin,
+        chorus_depth,
+        line_base,
+        n,
+    } = params;
     let len = buf.len();
     let n = n.min(CHUNK);
     let (s_lo, s_hi) = if tap_cos >= 0.0 {
@@ -474,15 +562,17 @@ pub(super) fn read_modulated_line_span(
     }
     read_modulated_line_varying(
         buf,
-        cur_start,
-        line_max,
         chorus_sin,
         chorus_cos,
-        tap_cos,
-        tap_sin,
-        chorus_depth,
-        line_base,
+        &ModulatedLineVaryingParams {
+            cur_start,
+            line_max,
+            tap_cos,
+            tap_sin,
+            chorus_depth,
+            line_base,
+            n,
+        },
         out,
-        n,
     );
 }

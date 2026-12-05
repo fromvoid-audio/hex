@@ -1,6 +1,6 @@
 //! Control-side payload sharing; no runtime/context-owner interning.
 use super::*;
-use hex_lattice::AnalyticContinuationId;
+use hex_lattice::analytic::AnalyticContinuationId;
 
 fn context(state: &NativeDeviceState) -> Box<dyn PreparedSharedAnalyticContext> {
     OPERATOR_METADATA

@@ -71,7 +71,7 @@ impl Playback {
         monitor: &mut crate::PausedTrackMonitor,
         input: &[Frame],
         output: &mut [Frame],
-        foreign: &mut dyn hex_lattice::ForeignProcessors,
+        foreign: &mut dyn hex_lattice::foreign::ForeignProcessors,
     ) -> Result<(), Invalid> {
         monitor
             .render_with_foreign(self.paused_monitor_runtime(output)?, input, output, foreign)
@@ -89,7 +89,7 @@ impl Playback {
         monitor: &mut crate::PausedSourceMonitor,
         output: &mut [Frame],
         observer: Option<&mut crate::NodeSignalObserver<'_>>,
-        foreign: &mut dyn hex_lattice::ForeignProcessors,
+        foreign: &mut dyn hex_lattice::foreign::ForeignProcessors,
     ) -> Result<(), Invalid> {
         let settled = self.pending_transport_fade().is_none();
         let result = match self.runtime.session_mut() {
@@ -133,7 +133,7 @@ impl Playback {
         &self,
         monitor: &mut crate::PausedTrackMonitor,
         output: &mut [Frame],
-        foreign: &mut dyn hex_lattice::ForeignProcessors,
+        foreign: &mut dyn hex_lattice::foreign::ForeignProcessors,
     ) -> Result<bool, Invalid> {
         monitor
             .drain_with_foreign(self.paused_monitor_runtime(output)?, output, foreign)
@@ -166,7 +166,7 @@ impl Playback {
         pages: Option<&mut dyn MediaPages>,
         observer: Option<&mut crate::NodeSignalObserver<'_>>,
         project: Option<&mut crate::ProjectOutputTap<'_, '_>>,
-        foreign: &mut dyn hex_lattice::ForeignProcessors,
+        foreign: &mut dyn hex_lattice::foreign::ForeignProcessors,
     ) -> Result<(), Invalid> {
         self.render_live_audio(
             output, track, input, pages, observer, project, None, foreign,
@@ -183,7 +183,7 @@ impl Playback {
         mut observer: Option<&mut crate::NodeSignalObserver<'_>>,
         mut project: Option<&mut crate::ProjectOutputTap<'_, '_>>,
         sources: Option<&crate::native_device_resources::current_sampler::CurrentSamplerSources>,
-        foreign: &mut dyn hex_lattice::ForeignProcessors,
+        foreign: &mut dyn hex_lattice::foreign::ForeignProcessors,
     ) -> Result<(), Invalid> {
         let source_ref = sources.map(crate::native_device_resources::SamplerSourcesRef::Current);
         let valid = self.runtime.session().is_some_and(|runtime| {
@@ -271,7 +271,7 @@ impl Playback {
         pages: Option<&mut dyn MediaPages>,
         observer: Option<&mut crate::NodeSignalObserver<'_>>,
         project: Option<&mut crate::ProjectOutputTap<'_, '_>>,
-        foreign: &mut dyn hex_lattice::ForeignProcessors,
+        foreign: &mut dyn hex_lattice::foreign::ForeignProcessors,
     ) -> Result<(), Invalid> {
         self.render_with_foreign_processors_and_wave(
             output, pages, observer, project, foreign, None,
@@ -286,7 +286,7 @@ impl Playback {
         pages: Option<&mut dyn MediaPages>,
         observer: Option<&mut crate::NodeSignalObserver<'_>>,
         project: Option<&mut crate::ProjectOutputTap<'_, '_>>,
-        foreign: &mut dyn hex_lattice::ForeignProcessors,
+        foreign: &mut dyn hex_lattice::foreign::ForeignProcessors,
         wave: Option<&mut dyn crate::wave_executor::WaveExecutor>,
     ) -> Result<(), Invalid> {
         let mut pages = pages;
@@ -956,17 +956,17 @@ pub(super) fn with_part_offset<'a, 'observer, R>(
 /// Foreign endpoints stage one physical callback; a declicked render part
 /// reports its segments at their callback-relative offset.
 pub(super) struct ShiftedForeign<'a> {
-    pub(super) inner: &'a mut dyn hex_lattice::ForeignProcessors,
+    pub(super) inner: &'a mut dyn hex_lattice::foreign::ForeignProcessors,
     pub(super) offset: usize,
 }
 
-impl hex_lattice::ForeignProcessors for ShiftedForeign<'_> {
-    fn returns_post_trim(&self, node: hex_lattice::ForeignProcessorNode<'_>) -> bool {
+impl hex_lattice::foreign::ForeignProcessors for ShiftedForeign<'_> {
+    fn returns_post_trim(&self, node: hex_lattice::foreign::ForeignProcessorNode<'_>) -> bool {
         self.inner.returns_post_trim(node)
     }
     fn process_segment(
         &mut self,
-        node: hex_lattice::ForeignProcessorNode<'_>,
+        node: hex_lattice::foreign::ForeignProcessorNode<'_>,
         frame_offset: usize,
         frames: &mut [Frame],
         clock: Option<&dyn hex_lattice::NativeInstrumentClock>,
@@ -980,7 +980,7 @@ impl hex_lattice::ForeignProcessors for ShiftedForeign<'_> {
     }
     fn process_segment_with_parameters(
         &mut self,
-        node: hex_lattice::ForeignProcessorNode<'_>,
+        node: hex_lattice::foreign::ForeignProcessorNode<'_>,
         frame_offset: usize,
         frames: &mut [Frame],
         parameters: &[hex_lattice_contract::ForeignParameterPoint],
@@ -990,11 +990,11 @@ impl hex_lattice::ForeignProcessors for ShiftedForeign<'_> {
     }
     fn process_segment_with_notes(
         &mut self,
-        node: hex_lattice::ForeignProcessorNode<'_>,
+        node: hex_lattice::foreign::ForeignProcessorNode<'_>,
         frame_offset: usize,
         frames: &mut [Frame],
         parameters: &[hex_lattice_contract::ForeignParameterPoint],
-        notes: &[hex_lattice::ForeignNote],
+        notes: &[hex_lattice::foreign::ForeignNote],
         clock: Option<&dyn hex_lattice::NativeInstrumentClock>,
     ) -> Result<(), hex_lattice_contract::DeviceContractError> {
         self.inner.process_segment_with_notes(
@@ -1008,7 +1008,7 @@ impl hex_lattice::ForeignProcessors for ShiftedForeign<'_> {
     }
     fn process_segment_with_sidechain(
         &mut self,
-        node: hex_lattice::ForeignProcessorNode<'_>,
+        node: hex_lattice::foreign::ForeignProcessorNode<'_>,
         frame_offset: usize,
         frames: &mut [Frame],
         sidechain: &[Frame],
@@ -1026,10 +1026,10 @@ impl hex_lattice::ForeignProcessors for ShiftedForeign<'_> {
     }
     fn process_segment_with_modulation(
         &mut self,
-        node: hex_lattice::ForeignProcessorNode<'_>,
+        node: hex_lattice::foreign::ForeignProcessorNode<'_>,
         frame_offset: usize,
         frames: &mut [Frame],
-        lane: hex_lattice::ForeignModulationSamples<'_>,
+        lane: hex_lattice::foreign::ForeignModulationSamples<'_>,
         clock: Option<&dyn hex_lattice::NativeInstrumentClock>,
     ) -> Result<(), hex_lattice_contract::DeviceContractError> {
         let Some(offset) = self.offset.checked_add(frame_offset) else {
@@ -1042,11 +1042,11 @@ impl hex_lattice::ForeignProcessors for ShiftedForeign<'_> {
     }
     fn process_segment_with_modulations(
         &mut self,
-        node: hex_lattice::ForeignProcessorNode<'_>,
+        node: hex_lattice::foreign::ForeignProcessorNode<'_>,
         frame_offset: usize,
         frames: &mut [Frame],
-        lanes: &[hex_lattice::ForeignModulationSamples<'_>],
-        notes: &[hex_lattice::ForeignNote],
+        lanes: &[hex_lattice::foreign::ForeignModulationSamples<'_>],
+        notes: &[hex_lattice::foreign::ForeignNote],
         clock: Option<&dyn hex_lattice::NativeInstrumentClock>,
     ) -> Result<(), hex_lattice_contract::DeviceContractError> {
         let Some(offset) = self.offset.checked_add(frame_offset) else {
@@ -1059,12 +1059,15 @@ impl hex_lattice::ForeignProcessors for ShiftedForeign<'_> {
     }
     fn drain_output_notes(
         &mut self,
-        node: hex_lattice::ForeignProcessorNode<'_>,
-        out: &mut hex_lattice::ForeignOutputEvents,
+        node: hex_lattice::foreign::ForeignProcessorNode<'_>,
+        out: &mut hex_lattice::foreign::ForeignOutputEvents,
     ) -> Result<usize, hex_lattice_contract::DeviceContractError> {
         self.inner.drain_output_notes(node, out)
     }
-    fn committed_tail_is_drained(&self, node: hex_lattice::ForeignProcessorNode<'_>) -> bool {
+    fn committed_tail_is_drained(
+        &self,
+        node: hex_lattice::foreign::ForeignProcessorNode<'_>,
+    ) -> bool {
         self.inner.committed_tail_is_drained(node)
     }
     fn reject_callback(&mut self) {

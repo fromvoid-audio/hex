@@ -329,9 +329,10 @@ fn priority_stop_preserves_only_its_own_output_keyboard_epochs_without_callback_
 mod vst_audition_probe {
     use super::*;
     use hex_lattice::{
-        DevicePreparationContext, ForeignNoteKind, ForeignProcessorNode, ForeignProcessors,
-        NativeDeviceDefinition, NativeDeviceRegistry, PreparedForeignProcessor,
+        DevicePreparationContext, NativeDeviceDefinition, NativeDeviceRegistry,
         PreparedProcessorFactory, ProcessorChainOwner, ProcessorInstanceIdentity, StereoMatrix,
+        foreign::ForeignNoteKind, foreign::ForeignProcessorNode, foreign::ForeignProcessors,
+        foreign::PreparedForeignProcessor,
     };
     use hex_lattice_contract::{
         DeviceContractError, DeviceTypeId, NativeDeviceMetadata, NativeDeviceState,
@@ -430,7 +431,7 @@ mod vst_audition_probe {
             _: usize,
             _: &mut [Frame],
             _: &[hex_lattice_contract::ForeignParameterPoint],
-            notes: &[hex_lattice::ForeignNote],
+            notes: &[hex_lattice::foreign::ForeignNote],
             _: Option<&dyn hex_lattice::NativeInstrumentClock>,
         ) -> Result<(), DeviceContractError> {
             for note in notes {

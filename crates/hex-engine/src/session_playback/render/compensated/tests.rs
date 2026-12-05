@@ -1195,7 +1195,7 @@ fn block_compensated_route_matches_scalar_with_sidechain_group_return_and_main_l
                     None,
                     Some(&mut |_, _, _, frames: &[Frame]| max_slice = max_slice.max(frames.len())),
                     None,
-                    &mut hex_lattice::RefuseForeign,
+                    &mut hex_lattice::foreign::RefuseForeign,
                 )
                 .unwrap();
             (out, max_slice)

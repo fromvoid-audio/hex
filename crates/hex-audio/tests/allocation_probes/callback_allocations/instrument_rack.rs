@@ -4,8 +4,9 @@ use hex_engine::{
     default_native_device_state_for_class, patch_native_device_parameter_for_class,
 };
 use hex_lattice::{
-    InstrumentRackBranchSpec, InstrumentRackDefinition, InstrumentRackSpec,
     NativeInstrumentDefinition, NativeInstrumentRegistry,
+    instrument_rack::InstrumentRackBranchSpec, instrument_rack::InstrumentRackDefinition,
+    instrument_rack::InstrumentRackSpec,
 };
 use hex_lattice_contract::ParameterValue;
 use hex_project::{BeatTime, Command, Created, Editor, Project};
@@ -54,14 +55,14 @@ fn two_branch_shared_source_instrument_rack_allocates_nothing_on_callback() {
 
     let rack_state = InstrumentRackSpec {
         rack_id: id(10),
-        overlap_policy: hex_lattice::InstrumentRackOverlapPolicy::Layer,
+        overlap_policy: hex_lattice::instrument_rack::InstrumentRackOverlapPolicy::Layer,
         branches: [
             InstrumentRackBranchSpec {
                 branch_id: id(1),
                 device_id: id(101),
                 gain: 0.6,
                 bypassed: false,
-                zone: hex_lattice::InstrumentRackZone::default(),
+                zone: hex_lattice::instrument_rack::InstrumentRackZone::default(),
                 state: Some(sub),
             },
             InstrumentRackBranchSpec {
@@ -69,7 +70,7 @@ fn two_branch_shared_source_instrument_rack_allocates_nothing_on_callback() {
                 device_id: id(102),
                 gain: 0.4,
                 bypassed: false,
-                zone: hex_lattice::InstrumentRackZone::default(),
+                zone: hex_lattice::instrument_rack::InstrumentRackZone::default(),
                 state: Some(fm4),
             },
         ],
@@ -227,7 +228,9 @@ fn two_branch_shared_source_instrument_rack_allocates_nothing_on_callback() {
 
 #[test]
 fn zoned_crossfade_instrument_rack_and_live_zone_edit_allocate_nothing_on_callback() {
-    use hex_lattice::{InstrumentRackOverlapPolicy, InstrumentRackZone};
+    use hex_lattice::{
+        instrument_rack::InstrumentRackOverlapPolicy, instrument_rack::InstrumentRackZone,
+    };
 
     let sub_base = default_native_device_state_for_class(
         NativeDeviceClass::Instrument,
@@ -425,7 +428,9 @@ fn zoned_crossfade_instrument_rack_and_live_zone_edit_allocate_nothing_on_callba
 
 #[test]
 fn nested_two_level_shared_source_instrument_rack_allocates_nothing_on_callback() {
-    use hex_lattice::{InstrumentRackOverlapPolicy, InstrumentRackZone};
+    use hex_lattice::{
+        instrument_rack::InstrumentRackOverlapPolicy, instrument_rack::InstrumentRackZone,
+    };
 
     let sub_base = default_native_device_state_for_class(
         NativeDeviceClass::Instrument,

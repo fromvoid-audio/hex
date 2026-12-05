@@ -180,6 +180,13 @@ pub(super) fn gain_ramp_frames(sample_rate: u32) -> u32 {
     hex_dsp::ramp_frames_for_ms(sample_rate, 5.0).unwrap_or(1)
 }
 
+#[derive(Clone, Copy)]
+struct ShapeBlockParams {
+    drive: f64,
+    settings: SaturatorSettings,
+    ws_tag: u8,
+}
+
 impl SaturatorRuntime {
     #[inline]
     pub(super) fn drive_gain(&self) -> f64 {
@@ -242,17 +249,19 @@ impl SaturatorRuntime {
     }
 
     #[inline]
-    #[allow(clippy::too_many_arguments)]
     fn shape_stereo_block(
         channels: &mut [Oversampler; 2],
         left: &mut [f32],
         right: &mut [f32],
-        drive: f64,
         kernel: &Kernel,
-        settings: SaturatorSettings,
-        ws_tag: u8,
+        params: ShapeBlockParams,
         oversample_scratch: &mut OversampleScratch,
     ) {
+        let ShapeBlockParams {
+            drive,
+            settings,
+            ws_tag,
+        } = params;
         let [left_stage, right_stage] = channels;
         match settings.curve {
             SaturationCurve::AnalogClip => Oversampler::process_stereo_block_with_scratch(
@@ -407,10 +416,12 @@ impl SaturatorRuntime {
             &mut self.channels,
             left,
             right,
-            drive,
             kernel,
-            settings,
-            ws_tag,
+            ShapeBlockParams {
+                drive,
+                settings,
+                ws_tag,
+            },
             &mut scratch.oversample,
         );
 
@@ -506,10 +517,12 @@ impl SaturatorRuntime {
                 &mut self.channels,
                 left,
                 right,
-                drive,
                 kernel,
-                settings,
-                ws_tag,
+                ShapeBlockParams {
+                    drive,
+                    settings,
+                    ws_tag,
+                },
                 &mut scratch.oversample,
             );
 

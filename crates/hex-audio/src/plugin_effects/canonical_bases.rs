@@ -54,7 +54,9 @@ impl CapturedCanonicalBases {
     pub fn sample_rate(&self) -> u32 {
         self.sample_rate
     }
-    pub fn parameters(&self) -> impl Iterator<Item = hex_lattice::ForeignParameterCapability> + '_ {
+    pub fn parameters(
+        &self,
+    ) -> impl Iterator<Item = hex_lattice::foreign::ForeignParameterCapability> + '_ {
         self.capabilities.parameters().iter().copied()
     }
 

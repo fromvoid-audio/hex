@@ -17,6 +17,12 @@ use hex_dsp::{QUIET_FLOOR, flush_quiet};
 use hex_lattice::StereoFrame;
 use hex_lattice_contract::{DeviceContractError, ParameterValue};
 
+#[derive(Clone, Copy)]
+struct FreqLowFastParams {
+    fh_raw: f64,
+    gains: [f64; 3],
+}
+
 impl EqThreeRuntime {
     #[inline(never)]
     fn process_automated_gains_fast<const SLOPE_48: bool, const BYPASSED: bool>(
@@ -94,16 +100,15 @@ impl EqThreeRuntime {
     }
 
     #[inline(never)]
-    #[allow(clippy::too_many_arguments)]
     fn process_automated_freq_low_fast<const SLOPE_48: bool, const BYPASSED: bool>(
         &mut self,
         frames: &mut [StereoFrame],
         resolved: &mut crate::parameter_binding::Resolved<STATE_WORDS>,
         varying_slot: usize,
         lane_values: &[Option<ParameterValue>],
-        fh_raw: f64,
-        gains: [f64; 3],
+        params: FreqLowFastParams,
     ) -> Result<(), DeviceContractError> {
+        let FreqLowFastParams { fh_raw, gains } = params;
         let rate = f64::from(self.base.sample_rate);
         let q_48 = self.base.q_48;
         let silence_limit = self.base.silence_frames;
@@ -513,6 +518,7 @@ impl EqThreeRuntime {
                         self.gains[1].value(),
                         self.gains[2].value(),
                     ];
+                    let params = FreqLowFastParams { fh_raw, gains };
                     let lane = &lane_values[..frames.len()];
                     return match (self.slope_48, bypassed) {
                         (false, false) => self.process_automated_freq_low_fast::<false, false>(
@@ -520,32 +526,28 @@ impl EqThreeRuntime {
                             &mut resolved,
                             varying_slot,
                             lane,
-                            fh_raw,
-                            gains,
+                            params,
                         ),
                         (true, false) => self.process_automated_freq_low_fast::<true, false>(
                             frames,
                             &mut resolved,
                             varying_slot,
                             lane,
-                            fh_raw,
-                            gains,
+                            params,
                         ),
                         (false, true) => self.process_automated_freq_low_fast::<false, true>(
                             frames,
                             &mut resolved,
                             varying_slot,
                             lane,
-                            fh_raw,
-                            gains,
+                            params,
                         ),
                         (true, true) => self.process_automated_freq_low_fast::<true, true>(
                             frames,
                             &mut resolved,
                             varying_slot,
                             lane,
-                            fh_raw,
-                            gains,
+                            params,
                         ),
                     };
                 }

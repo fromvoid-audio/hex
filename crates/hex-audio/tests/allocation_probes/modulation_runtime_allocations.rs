@@ -762,7 +762,7 @@ fn probe_utility_graph(rate_route: Option<SourceModulationParameter>, audio_rate
 
 #[test]
 fn foreign_dense_chunk_transactions_do_not_allocate_or_free() {
-    use hex_lattice::{ForeignModulationRoute, PreparedForeignModulation};
+    use hex_lattice::{ForeignModulationRoute, foreign::PreparedForeignModulation};
 
     let source =
         PreparedModulationSource::free(ModulationSourceId::new(1).unwrap(), 48_000.0, 7.0, 0.0)
@@ -832,10 +832,11 @@ fn foreign_dense_chunk_transactions_do_not_allocate_or_free() {
 #[test]
 fn foreign_effect_graph_delivers_dense_values_without_allocating_or_freeing() {
     use hex_lattice::{
-        ForeignModulationRoute, ForeignModulationSamples, ForeignProcessorNode, ForeignProcessors,
-        NativeInstrumentClock, NativeRuntimeChain, PreparedForeignModulation,
-        PreparedForeignProcessor, PreparedProcessorFactory, PreparedRuntimeInstance,
-        ProcessorChainOwner, StereoFrame, StereoMatrix,
+        ForeignModulationRoute, NativeInstrumentClock, NativeRuntimeChain,
+        PreparedProcessorFactory, PreparedRuntimeInstance, ProcessorChainOwner, StereoFrame,
+        StereoMatrix, foreign::ForeignModulationSamples, foreign::ForeignProcessorNode,
+        foreign::ForeignProcessors, foreign::PreparedForeignModulation,
+        foreign::PreparedForeignProcessor,
     };
     use hex_lattice_contract::{DeviceTypeId, ForeignProcessorBinding, NativeDeviceState};
 
@@ -947,11 +948,12 @@ fn foreign_effect_graph_delivers_dense_values_without_allocating_or_freeing() {
 #[test]
 fn multi_target_and_note_driven_foreign_modulation_allocate_nothing_on_callback() {
     use hex_lattice::{
-        ForeignModulationSamples, ForeignModulationTarget, ForeignNote, ForeignProcessorNode,
-        ForeignProcessors, ForeignTargetModulationRoute, MAX_FOREIGN_MODULATION_TARGETS,
-        NativeInstrumentClock, NativeInstrumentEvent, NativeRuntimeChain,
-        PreparedForeignModulation, PreparedForeignProcessor, PreparedProcessorFactory,
-        PreparedRuntimeInstance, ProcessorChainOwner, StereoFrame, StereoMatrix,
+        ForeignTargetModulationRoute, NativeInstrumentClock, NativeInstrumentEvent,
+        NativeRuntimeChain, PreparedProcessorFactory, PreparedRuntimeInstance, ProcessorChainOwner,
+        StereoFrame, StereoMatrix, foreign::ForeignModulationSamples,
+        foreign::ForeignModulationTarget, foreign::ForeignNote, foreign::ForeignProcessorNode,
+        foreign::ForeignProcessors, foreign::MAX_FOREIGN_MODULATION_TARGETS,
+        foreign::PreparedForeignModulation, foreign::PreparedForeignProcessor,
     };
     use hex_lattice_contract::{DeviceTypeId, ForeignProcessorBinding, NativeDeviceState};
 

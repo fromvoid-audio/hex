@@ -1,9 +1,10 @@
 //! Provider-defined enable-only continuation for immutable Operator contexts.
 use super::*;
 use hex_lattice::{
-    ANALYTIC_CONTINUATION_WORDS, AnalyticContinuation, AnalyticContinuationError,
-    AnalyticContinuationFormat, AnalyticContinuationId, AnalyticParameterFrame,
-    PreparedAnalyticContinuation,
+    analytic::ANALYTIC_CONTINUATION_WORDS, analytic::AnalyticContinuation,
+    analytic::AnalyticContinuationError, analytic::AnalyticContinuationFormat,
+    analytic::AnalyticContinuationId, analytic::AnalyticParameterFrame,
+    analytic::PreparedAnalyticContinuation,
 };
 use std::any::Any;
 

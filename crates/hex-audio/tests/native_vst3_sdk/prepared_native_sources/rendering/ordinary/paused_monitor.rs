@@ -2,7 +2,7 @@
 use super::*;
 use crate::prepared::input_monitor::MonitorStatus;
 use hex_engine::{PausedMonitorForeignBinding, PausedTrackMonitor};
-use hex_lattice::{PreparedForeignProcessor, PreparedProcessorFactory};
+use hex_lattice::{foreign::PreparedForeignProcessor, PreparedProcessorFactory};
 
 #[test]
 #[ignore = "explicit source-bound native instance and original SDK fixtures required"]

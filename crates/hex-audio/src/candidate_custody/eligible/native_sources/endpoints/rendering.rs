@@ -1,7 +1,10 @@
 //! Borrowed rendering through the actual loaned endpoint bank. Lazy staging and
 //! final acceptance use the same entry/cycle implementation as NativeEffectCallbacks.
 use super::*;
-use hex_lattice::{ForeignModulationSamples, ForeignNote, ForeignProcessorNode, ForeignProcessors};
+use hex_lattice::{
+    foreign::ForeignModulationSamples, foreign::ForeignNote, foreign::ForeignProcessorNode,
+    foreign::ForeignProcessors,
+};
 use hex_lattice_contract::DeviceContractError;
 use hex_plugin_host::transport::Fault;
 impl NativeEndpointBank {

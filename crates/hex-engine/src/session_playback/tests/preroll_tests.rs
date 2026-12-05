@@ -900,7 +900,7 @@ fn ordinary_preroll_refuses_stopped_pcm_and_preserves_held_instrument_history() 
             track,
             &[[0.5; 2]; 64],
             &mut output,
-            &mut hex_lattice::RefuseForeign
+            &mut hex_lattice::foreign::RefuseForeign
         ),
         Err(SessionPlaybackError::InvalidCommand)
     );

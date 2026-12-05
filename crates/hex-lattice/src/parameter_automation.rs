@@ -2,7 +2,7 @@
 //! Programs own only bounded flat metadata/point vectors. Providers never retain
 //! these borrows; the existing prepared/runtime owner inventories their backing.
 //! Missing content-origin clocks use base values (None), never performance beats.
-use crate::{NativeInstrumentClock, PreparedForeignAutomation};
+use crate::{NativeInstrumentClock, foreign::PreparedForeignAutomation};
 use hex_lattice_contract::{
     DeviceAutomationTarget, DeviceContractError as Error, HostGain, ParameterAccess,
     ParameterAutomation, ParameterDescriptor, ParameterId, ParameterKind, ParameterSemantics,

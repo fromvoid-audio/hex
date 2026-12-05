@@ -10,6 +10,12 @@ use hex_lattice::{
 
 const RENDER_CHUNK_FRAMES: usize = 256;
 
+#[derive(Clone, Copy)]
+struct VoiceChunkGains {
+    master_gain: f64,
+    midi_gain: f64,
+}
+
 #[inline]
 fn interpolate_stereo(pcm: &[[f32; 2]], position: f64) -> [f64; 2] {
     let floor = position.floor();
@@ -66,16 +72,18 @@ impl MultisampleInstrumentRuntime {
     }
 
     #[inline]
-    #[allow(clippy::too_many_arguments)]
     fn render_active_voice_chunk(
         voice: &mut ActiveVoice,
         pcm: DeviceResourcePcm<'_>,
-        master_gain: f64,
-        midi_gain: f64,
+        gains: VoiceChunkGains,
         gain_entry: Option<&NativeInstrumentOccurrenceGain>,
         chunk_start: usize,
         acc: &mut [[f64; 2]],
     ) -> bool {
+        let VoiceChunkGains {
+            master_gain,
+            midi_gain,
+        } = gains;
         let vel = f64::from(voice.velocity) / 127.0;
         let zone_gain = voice.zone_gain;
         let step = voice.effective_step;
@@ -285,15 +293,17 @@ impl MultisampleInstrumentRuntime {
     }
 
     #[inline]
-    #[allow(clippy::too_many_arguments)]
     fn render_fading_voice_chunk(
         fading: &mut FadingVoice,
         pcm: DeviceResourcePcm<'_>,
-        master_gain: f64,
-        midi_gain: f64,
+        gains: VoiceChunkGains,
         fade_len: u64,
         acc: &mut [[f64; 2]],
     ) -> bool {
+        let VoiceChunkGains {
+            master_gain,
+            midi_gain,
+        } = gains;
         let vel = f64::from(fading.voice.velocity) / 127.0;
         let zone_gain = fading.voice.zone_gain;
         let step = fading.voice.effective_step;
@@ -438,7 +448,10 @@ impl MultisampleInstrumentRuntime {
                 }
             }
 
-            let midi_gain = self.midi.gain_multiplier();
+            let chunk_gains = VoiceChunkGains {
+                master_gain,
+                midi_gain: self.midi.gain_multiplier(),
+            };
             let mut chunk_start = span_start;
             while chunk_start < span_end {
                 let chunk_len = (span_end - chunk_start).min(RENDER_CHUNK_FRAMES);
@@ -453,8 +466,7 @@ impl MultisampleInstrumentRuntime {
                             Self::render_active_voice_chunk(
                                 &mut voice,
                                 view.pcm,
-                                master_gain,
-                                midi_gain,
+                                chunk_gains,
                                 gain_entry,
                                 chunk_start,
                                 chunk_acc,
@@ -472,8 +484,7 @@ impl MultisampleInstrumentRuntime {
                             Self::render_fading_voice_chunk(
                                 &mut fv,
                                 view.pcm,
-                                master_gain,
-                                midi_gain,
+                                chunk_gains,
                                 fade_len,
                                 chunk_acc,
                             )

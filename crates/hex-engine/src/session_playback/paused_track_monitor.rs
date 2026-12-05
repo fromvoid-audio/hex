@@ -7,8 +7,8 @@ use super::{
 use crate::computer_keyboard::{ComputerKeyboardInput, ComputerKeyboardRuntime};
 use crate::native_device_resources::{DeviceResourceAdmission, PreparedDeviceResources};
 use hex_lattice::{
-    ForeignProcessors, NativeRuntimeChain, PreparedForeignProcessor, PreparedProcessorFactory,
-    PreparedRuntimeInstance, RefuseForeign,
+    NativeRuntimeChain, PreparedProcessorFactory, PreparedRuntimeInstance,
+    foreign::ForeignProcessors, foreign::PreparedForeignProcessor, foreign::RefuseForeign,
 };
 use hex_lattice_contract::ForeignProcessorBinding;
 use std::sync::Arc;

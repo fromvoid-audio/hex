@@ -642,7 +642,7 @@ mod tests {
     #[test]
     #[ignore = "explicit source-bound native instance and original SDK fixtures required"]
     fn actual_root_edit_receipts_follow_original_loan_and_terminal() {
-        use hex_lattice::{ForeignProcessorNode, ForeignProcessors};
+        use hex_lattice::{foreign::ForeignProcessorNode, foreign::ForeignProcessors};
         use hex_plugin_host::protocol::ParameterEditKind;
         use std::time::{Duration, Instant};
         if std::env::var_os("HEX_ROOT_EDIT_CHILD").is_none() {
@@ -818,7 +818,7 @@ mod tests {
     #[cfg(feature = "allocation-probe")]
     #[ignore = "explicit source-bound native instance and original SDK fixtures required"]
     fn separate_native_epochs_preserve_queued_audio_while_only_one_runs() {
-        use hex_lattice::{ForeignProcessorNode, ForeignProcessors};
+        use hex_lattice::{foreign::ForeignProcessorNode, foreign::ForeignProcessors};
         use std::time::{Duration, Instant};
 
         let root = root();
@@ -964,7 +964,7 @@ mod tests {
     #[test]
     #[ignore = "explicit source-bound native instance and original SDK fixtures required"]
     fn actual_root_parameter_segments_and_feedback_keep_original_loan_and_final_acceptance() {
-        use hex_lattice::{ForeignProcessorNode, ForeignProcessors};
+        use hex_lattice::{foreign::ForeignProcessorNode, foreign::ForeignProcessors};
         use hex_lattice_contract::ForeignParameterPoint;
         use std::time::{Duration, Instant};
         if std::env::var_os("HEX_ROOT_GRAPH_PARAMETERS").is_none() {

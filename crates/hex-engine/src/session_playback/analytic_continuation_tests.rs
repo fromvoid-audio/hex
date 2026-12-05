@@ -2,9 +2,10 @@
 //! voice admission. Tests exercise the normal prepared revision/handoff paths.
 use super::*;
 use hex_lattice::{
-    AnalyticContinuation, AnalyticContinuationError as Error, AnalyticContinuationFormat,
-    AnalyticContinuationId as Id, AnalyticParameterFrame, PreparedAnalyticContinuation,
     PreparedNativeInstrument, PreparedSharedAnalyticContext, PreparedSharedAnalyticNote,
+    analytic::AnalyticContinuation, analytic::AnalyticContinuationError as Error,
+    analytic::AnalyticContinuationFormat, analytic::AnalyticContinuationId as Id,
+    analytic::AnalyticParameterFrame, analytic::PreparedAnalyticContinuation,
 };
 use hex_lattice_contract::{
     DeviceContractError, DeviceTypeId, NativeDeviceMetadata, NativeDeviceState,
@@ -477,12 +478,12 @@ fn continuation_storage_preserves_sampler_footprint_and_preroll_cap() {
     eprintln!(
         "enable storage: sampler={} continuation_slot={} current_capacity={} scratch_capacity={} table_payload_bytes={} actual={} admitted={} cap={}",
         std::mem::size_of::<crate::midi_note_bank::PreparedMidiNote>(),
-        std::mem::size_of::<Option<hex_lattice::AnalyticContinuation>>(),
+        std::mem::size_of::<Option<hex_lattice::analytic::AnalyticContinuation>>(),
         runtime.analytic_continuations.capacity(),
         runtime.scratch.analytic_continuations.capacity(),
         (runtime.analytic_continuations.capacity()
             + runtime.scratch.analytic_continuations.capacity())
-            * std::mem::size_of::<Option<hex_lattice::AnalyticContinuation>>(),
+            * std::mem::size_of::<Option<hex_lattice::analytic::AnalyticContinuation>>(),
         actual,
         admitted,
         super::super::preroll::MAX_ARRANGEMENT_PREROLL_STORAGE_BYTES,

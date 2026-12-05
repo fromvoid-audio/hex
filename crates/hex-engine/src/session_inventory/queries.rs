@@ -527,7 +527,7 @@ impl PreparedSessionInventory {
     ) -> Option<(
         std::num::NonZeroU64,
         bool,
-        &dyn hex_lattice::PreparedNativeMidiProcessor,
+        &dyn hex_lattice::midi_processor::PreparedNativeMidiProcessor,
     )> {
         self.mutable_instruments
             .iter()

@@ -120,28 +120,39 @@ fn sample_table(table: &[f32; operator_waveform::TABLE_LEN], phase: u64) -> f64 
     f64::from(first + (second - first) * fraction)
 }
 
-#[inline(always)]
-#[allow(clippy::too_many_arguments)]
-fn step_voice_filter(
-    t0: &[f32; operator_waveform::TABLE_LEN],
-    t1: &[f32; operator_waveform::TABLE_LEN],
-    p0: &mut u64,
-    p1: &mut u64,
-    step0: u64,
-    step1: u64,
-    f0: &mut SvfSection,
-    f1: &mut SvfSection,
+#[derive(Clone, Copy)]
+struct VoiceTables {
+    t0: &'static [f32; operator_waveform::TABLE_LEN],
+    t1: &'static [f32; operator_waveform::TABLE_LEN],
+}
+
+#[derive(Clone, Copy)]
+struct SpanMixParams {
     level0: f64,
     level1: f64,
     fc: FilterCoeffs,
-) -> f64 {
-    let s0 = sample_table(t0, *p0);
-    let s1 = sample_table(t1, *p1);
-    *p0 = p0.wrapping_add(step0);
-    *p1 = p1.wrapping_add(step1);
-    let dry = s0 * level0 + s1 * level1;
-    let stage1 = f0.process_outputs_precomputed(dry, fc.g, fc.k, fc.norm).low;
-    f1.process_outputs_precomputed(stage1, fc.g, fc.k, fc.norm)
+}
+
+#[derive(Clone, Copy)]
+struct VoiceStepState {
+    tables: VoiceTables,
+    phases: [u64; 2],
+    steps: [u64; 2],
+    filter: [SvfSection; 2],
+}
+
+#[inline(always)]
+fn step_voice_filter(voice: &mut VoiceStepState, mix: SpanMixParams) -> f64 {
+    let s0 = sample_table(voice.tables.t0, voice.phases[0]);
+    let s1 = sample_table(voice.tables.t1, voice.phases[1]);
+    voice.phases[0] = voice.phases[0].wrapping_add(voice.steps[0]);
+    voice.phases[1] = voice.phases[1].wrapping_add(voice.steps[1]);
+    let dry = s0 * mix.level0 + s1 * mix.level1;
+    let stage1 = voice.filter[0]
+        .process_outputs_precomputed(dry, mix.fc.g, mix.fc.k, mix.fc.norm)
+        .low;
+    voice.filter[1]
+        .process_outputs_precomputed(stage1, mix.fc.g, mix.fc.k, mix.fc.norm)
         .low
 }
 
@@ -159,12 +170,6 @@ fn step_pair_filter(
     let (filtered, _, _) =
         SvfSection::step_stereo_outputs_precomputed(stage1, s1_1, s2_1, fc.g, fc.k, fc.norm);
     filtered
-}
-
-#[derive(Clone, Copy)]
-struct VoiceTables {
-    t0: &'static [f32; operator_waveform::TABLE_LEN],
-    t1: &'static [f32; operator_waveform::TABLE_LEN],
 }
 
 #[derive(Clone, Copy)]
@@ -216,14 +221,11 @@ impl ReleasePair {
 }
 
 impl Runtime {
-    #[allow(clippy::too_many_arguments)]
     fn render_sustain_span(
         voices: &mut [Voice; VOICES],
         active_indices: &[usize],
         voice_tables: &[VoiceTables],
-        level0: f64,
-        level1: f64,
-        fc: FilterCoeffs,
+        mix: SpanMixParams,
         sustain: f64,
         frames: &mut [StereoFrame],
     ) {
@@ -233,9 +235,7 @@ impl Runtime {
                 voices,
                 active_indices,
                 voice_tables,
-                level0,
-                level1,
-                fc,
+                mix,
                 sustain,
                 frames,
             );
@@ -244,9 +244,7 @@ impl Runtime {
                 voices,
                 active_indices,
                 voice_tables,
-                level0,
-                level1,
-                fc,
+                mix,
                 sustain,
                 frames,
             );
@@ -255,9 +253,7 @@ impl Runtime {
                 voices,
                 active_indices,
                 voice_tables,
-                level0,
-                level1,
-                fc,
+                mix,
                 sustain,
                 frames,
             );
@@ -265,14 +261,11 @@ impl Runtime {
     }
 
     #[inline(never)]
-    #[allow(clippy::too_many_arguments)]
     fn render_sustain_span_cap<const CAP: usize>(
         voices: &mut [Voice; VOICES],
         active_indices: &[usize],
         voice_tables: &[VoiceTables],
-        level0: f64,
-        level1: f64,
-        fc: FilterCoeffs,
+        mix: SpanMixParams,
         sustain: f64,
         frames: &mut [StereoFrame],
     ) {
@@ -306,13 +299,12 @@ impl Runtime {
             let k = active_indices.len() - 1;
             let v = &voices[active_indices[k]];
             Some((
-                voice_tables[k],
-                v.phases[0],
-                v.phases[1],
-                v.steps[0],
-                v.steps[1],
-                v.filter[0],
-                v.filter[1],
+                VoiceStepState {
+                    tables: voice_tables[k],
+                    phases: v.phases,
+                    steps: v.steps,
+                    filter: v.filter,
+                },
                 v.vel_norm,
             ))
         } else {
@@ -324,10 +316,10 @@ impl Runtime {
             let mut sum = 0.0_f64;
             for pair in active_pairs.iter_mut() {
                 let dry = [
-                    sample_table(pair.t0[0], pair.p0[0]) * level0
-                        + sample_table(pair.t1[0], pair.p1[0]) * level1,
-                    sample_table(pair.t0[1], pair.p0[1]) * level0
-                        + sample_table(pair.t1[1], pair.p1[1]) * level1,
+                    sample_table(pair.t0[0], pair.p0[0]) * mix.level0
+                        + sample_table(pair.t1[0], pair.p1[0]) * mix.level1,
+                    sample_table(pair.t0[1], pair.p0[1]) * mix.level0
+                        + sample_table(pair.t1[1], pair.p1[1]) * mix.level1,
                 ];
                 pair.p0[0] = pair.p0[0].wrapping_add(pair.s0[0]);
                 pair.p0[1] = pair.p0[1].wrapping_add(pair.s0[1]);
@@ -339,15 +331,14 @@ impl Runtime {
                     &mut pair.s2_0,
                     &mut pair.s1_1,
                     &mut pair.s2_1,
-                    fc,
+                    mix.fc,
                 );
                 let o0 = 0.5 * y[0] * sustain * pair.vel[0];
                 let o1 = 0.5 * y[1] * sustain * pair.vel[1];
                 sum = (sum + o0) + o1;
             }
-            if let Some((tbl, p0, p1, s0, s1, f0, f1, vel)) = &mut odd {
-                let y =
-                    step_voice_filter(tbl.t0, tbl.t1, p0, p1, *s0, *s1, f0, f1, level0, level1, fc);
+            if let Some((odd_voice, vel)) = &mut odd {
+                let y = step_voice_filter(odd_voice, mix);
                 sum += 0.5 * y * sustain * *vel;
             }
             let out = if sum.is_finite() { sum as f32 } else { 0.0 };
@@ -367,67 +358,43 @@ impl Runtime {
             voices[i1].filter[1].set_state([pair.s1_1[1], pair.s2_1[1]]);
             voices[i1].age = voices[i1].age.saturating_add(n);
         }
-        if let Some((_, p0, p1, _, _, f0, f1, _)) = odd {
+        if let Some((odd_voice, _)) = odd {
             let idx = active_indices[active_indices.len() - 1];
-            voices[idx].phases = [p0, p1];
-            voices[idx].filter = [f0, f1];
+            voices[idx].phases = odd_voice.phases;
+            voices[idx].filter = odd_voice.filter;
             voices[idx].age = voices[idx].age.saturating_add(n);
         }
     }
 
-    #[allow(clippy::too_many_arguments)]
     fn render_release_span(
         voices: &mut [Voice; VOICES],
         active_indices: &[usize],
         voice_tables: &[VoiceTables],
-        level0: f64,
-        level1: f64,
-        fc: FilterCoeffs,
+        mix: SpanMixParams,
         frames: &mut [StereoFrame],
     ) {
         let pair_count = active_indices.len() / 2;
         if pair_count <= 2 {
-            Self::render_release_span_cap::<2>(
-                voices,
-                active_indices,
-                voice_tables,
-                level0,
-                level1,
-                fc,
-                frames,
-            );
+            Self::render_release_span_cap::<2>(voices, active_indices, voice_tables, mix, frames);
         } else if pair_count <= 8 {
-            Self::render_release_span_cap::<8>(
-                voices,
-                active_indices,
-                voice_tables,
-                level0,
-                level1,
-                fc,
-                frames,
-            );
+            Self::render_release_span_cap::<8>(voices, active_indices, voice_tables, mix, frames);
         } else {
             Self::render_release_span_cap::<{ VOICES / 2 }>(
                 voices,
                 active_indices,
                 voice_tables,
-                level0,
-                level1,
-                fc,
+                mix,
                 frames,
             );
         }
     }
 
     #[inline(never)]
-    #[allow(clippy::too_many_arguments)]
     fn render_release_span_cap<const CAP: usize>(
         voices: &mut [Voice; VOICES],
         active_indices: &[usize],
         voice_tables: &[VoiceTables],
-        level0: f64,
-        level1: f64,
-        fc: FilterCoeffs,
+        mix: SpanMixParams,
         frames: &mut [StereoFrame],
     ) {
         let pair_count = active_indices.len() / 2;
@@ -468,13 +435,12 @@ impl Runtime {
             let k = active_indices.len() - 1;
             let v = &voices[active_indices[k]];
             Some((
-                voice_tables[k],
-                v.phases[0],
-                v.phases[1],
-                v.steps[0],
-                v.steps[1],
-                v.filter[0],
-                v.filter[1],
+                VoiceStepState {
+                    tables: voice_tables[k],
+                    phases: v.phases,
+                    steps: v.steps,
+                    filter: v.filter,
+                },
                 v.vel_norm,
                 v.release_start_amp,
                 v.release_ceiling as f64,
@@ -494,10 +460,10 @@ impl Runtime {
                 rp.ra[1] += 1;
                 let pair = &mut rp.sustain;
                 let dry = [
-                    sample_table(pair.t0[0], pair.p0[0]) * level0
-                        + sample_table(pair.t1[0], pair.p1[0]) * level1,
-                    sample_table(pair.t0[1], pair.p0[1]) * level0
-                        + sample_table(pair.t1[1], pair.p1[1]) * level1,
+                    sample_table(pair.t0[0], pair.p0[0]) * mix.level0
+                        + sample_table(pair.t1[0], pair.p1[0]) * mix.level1,
+                    sample_table(pair.t0[1], pair.p0[1]) * mix.level0
+                        + sample_table(pair.t1[1], pair.p1[1]) * mix.level1,
                 ];
                 pair.p0[0] = pair.p0[0].wrapping_add(pair.s0[0]);
                 pair.p0[1] = pair.p0[1].wrapping_add(pair.s0[1]);
@@ -509,17 +475,16 @@ impl Runtime {
                     &mut pair.s2_0,
                     &mut pair.s1_1,
                     &mut pair.s2_1,
-                    fc,
+                    mix.fc,
                 );
                 let o0 = 0.5 * y[0] * a0 * pair.vel[0];
                 let o1 = 0.5 * y[1] * a1 * pair.vel[1];
                 sum = (sum + o0) + o1;
             }
-            if let Some((tbl, p0, p1, s0, s1, f0, f1, vel, rs, rc, ra)) = &mut odd {
+            if let Some((odd_voice, vel, rs, rc, ra)) = &mut odd {
                 let amp = *rs * (1.0 - *ra as f64 / *rc);
                 *ra += 1;
-                let y =
-                    step_voice_filter(tbl.t0, tbl.t1, p0, p1, *s0, *s1, f0, f1, level0, level1, fc);
+                let y = step_voice_filter(odd_voice, mix);
                 sum += 0.5 * y * amp * *vel;
             }
             let out = if sum.is_finite() { sum as f32 } else { 0.0 };
@@ -540,10 +505,10 @@ impl Runtime {
             voices[i1].filter[1].set_state([pair.s1_1[1], pair.s2_1[1]]);
             voices[i1].advance_metadata(n);
         }
-        if let Some((_, p0, p1, _, _, f0, f1, _, _, _, _)) = odd {
+        if let Some((odd_voice, _, _, _, _)) = odd {
             let idx = active_indices[active_indices.len() - 1];
-            voices[idx].phases = [p0, p1];
-            voices[idx].filter = [f0, f1];
+            voices[idx].phases = odd_voice.phases;
+            voices[idx].filter = odd_voice.filter;
             voices[idx].advance_metadata(n);
         }
     }
@@ -813,14 +778,13 @@ impl Runtime {
                         let v = &self.voices[idx];
                         v.id != 0 && v.gate.is_none() && v.age >= sustain_start
                     });
+                    let mix = SpanMixParams { level0, level1, fc };
                     if all_sustain {
                         Self::render_sustain_span(
                             &mut self.voices,
                             active_slice,
                             tables_slice,
-                            level0,
-                            level1,
-                            fc,
+                            mix,
                             env.sustain,
                             span_frames,
                         );
@@ -837,9 +801,7 @@ impl Runtime {
                             &mut self.voices,
                             active_slice,
                             tables_slice,
-                            level0,
-                            level1,
-                            fc,
+                            mix,
                             span_frames,
                         );
                     } else {

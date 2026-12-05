@@ -2,25 +2,22 @@
 //!
 //! Versioned state preserves every earlier prefix and appends fixed controls.
 //! The old FM4 device keeps its separate type, state layout and global ADSR.
-#[allow(unused_imports)]
+#[cfg(test)]
+use crate::fm4::PreparedOperatorFm4;
 use crate::{
     SineTable,
-    fm4::{
-        OPERATORS, Oscillator, PreparedOperatorConfiguration, PreparedOperatorFm4,
-        PreparedOperatorNote, Routing,
-    },
+    fm4::{OPERATORS, PreparedOperatorConfiguration, PreparedOperatorNote},
     operator_envelope::OperatorEnvelope,
     operator_waveform::OperatorWaveform,
 };
-#[allow(unused_imports)]
-use hex_lattice::{
-    NativeInstrumentDefinition, PreparedAnalyticNote, PreparedNativeInstrument,
-    PreparedSharedAnalyticContext, PreparedSharedAnalyticNote, StereoFrame,
-};
-#[allow(unused_imports)]
+#[cfg(test)]
+use hex_lattice::{NativeInstrumentDefinition, PreparedSharedAnalyticContext};
+use hex_lattice::{PreparedSharedAnalyticNote, StereoFrame};
+#[cfg(test)]
+use hex_lattice_contract::NativeDeviceMetadata;
 use hex_lattice_contract::{
-    DeviceContractError, DeviceTypeId, NativeDeviceMetadata, NativeDeviceState,
-    ParameterDescriptor, ParameterId, ParameterKind, ParameterPresentation, ParameterValue,
+    DeviceContractError, DeviceTypeId, NativeDeviceState, ParameterDescriptor, ParameterId,
+    ParameterKind, ParameterPresentation, ParameterValue,
 };
 
 pub const OPERATOR_TYPE_ID: DeviceTypeId = DeviceTypeId::from_static("hex.instrument.operator");
@@ -99,11 +96,9 @@ pub use mod_matrix::{
 };
 pub use settings::OperatorSettings;
 
-#[allow(unused_imports)]
-use descriptors::{
-    OperatorRoutingPreset, PARAMETER_COUNT, PARAMETERS, ROUTING_PRESET_LABELS, parameter_index,
-    waveform_index,
-};
+#[cfg(test)]
+use descriptors::{OperatorRoutingPreset, ROUTING_PRESET_LABELS};
+use descriptors::{PARAMETER_COUNT, PARAMETERS};
 #[cfg(test)]
 use instrument::FilterVoiceSeed;
 use instrument::PreparedOperatorContext;

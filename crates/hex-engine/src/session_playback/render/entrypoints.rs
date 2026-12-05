@@ -56,7 +56,7 @@ impl SessionPlayback {
         pages: Option<&mut dyn MediaPages>,
         observer: Option<&mut crate::NodeSignalObserver<'_>>,
         project: Option<&mut ProjectOutputTap<'_, '_>>,
-        foreign: &mut dyn hex_lattice::ForeignProcessors,
+        foreign: &mut dyn hex_lattice::foreign::ForeignProcessors,
     ) -> Result<(), SessionPlaybackError> {
         self.render_live_audio(
             output,
@@ -78,7 +78,7 @@ impl SessionPlayback {
         pages: Option<&mut P>,
         observer: Option<&mut crate::NodeSignalObserver<'_>>,
         mut project: Option<&mut ProjectOutputTap<'_, '_>>,
-        foreign: &mut dyn hex_lattice::ForeignProcessors,
+        foreign: &mut dyn hex_lattice::foreign::ForeignProcessors,
     ) -> Result<(), SessionPlaybackError> {
         let LiveAudioInputs {
             live_audio,
@@ -203,7 +203,7 @@ impl SessionPlayback {
         track: TrackId,
         input: &[Frame],
         output: &mut [Frame],
-        foreign: &mut dyn hex_lattice::ForeignProcessors,
+        foreign: &mut dyn hex_lattice::foreign::ForeignProcessors,
     ) -> Result<(), SessionPlaybackError> {
         if self.clocks.playing || self.stopped_input.is_none_or(|scope| scope.track != track) {
             output.fill([0.0; 2]);
@@ -245,7 +245,7 @@ impl SessionPlayback {
         pages: Option<&mut dyn MediaPages>,
         observer: Option<&mut crate::NodeSignalObserver<'_>>,
         project: Option<&mut ProjectOutputTap<'_, '_>>,
-        foreign: &mut dyn hex_lattice::ForeignProcessors,
+        foreign: &mut dyn hex_lattice::foreign::ForeignProcessors,
     ) -> Result<(), SessionPlaybackError> {
         self.render_with_foreign_processors_and_wave(
             output, pages, observer, project, foreign, None,
@@ -260,7 +260,7 @@ impl SessionPlayback {
         output: &mut [Frame],
         pages: Option<&mut dyn MediaPages>,
         capture: &mut OutputCapture<'_, '_>,
-        foreign: &mut dyn hex_lattice::ForeignProcessors,
+        foreign: &mut dyn hex_lattice::foreign::ForeignProcessors,
     ) -> Result<(), SessionPlaybackError> {
         if let Err(error) = capture.validate(self, output.len()) {
             output.fill([0.0; 2]);
@@ -303,7 +303,7 @@ impl SessionPlayback {
         pages: Option<&mut dyn MediaPages>,
         observer: Option<&mut crate::NodeSignalObserver<'_>>,
         mut project: Option<&mut ProjectOutputTap<'_, '_>>,
-        foreign: &mut dyn hex_lattice::ForeignProcessors,
+        foreign: &mut dyn hex_lattice::foreign::ForeignProcessors,
         wave: Option<&mut dyn crate::wave_executor::WaveExecutor>,
     ) -> Result<(), SessionPlaybackError> {
         self.candidate_admission_open = false;
@@ -350,7 +350,7 @@ impl SessionPlayback {
         observer: Option<&mut crate::NodeSignalObserver<'_>>,
         mut project: Option<&mut ProjectOutputTap<'_, '_>>,
         sources: &crate::native_device_resources::current_sampler::CurrentSamplerSources,
-        foreign: &mut dyn hex_lattice::ForeignProcessors,
+        foreign: &mut dyn hex_lattice::foreign::ForeignProcessors,
     ) -> Result<(), SessionPlaybackError> {
         self.candidate_admission_open = false;
         let capture = project
@@ -439,7 +439,7 @@ impl SessionPlayback {
             super::dispatch::RenderHost {
                 observer,
                 capture,
-                foreign: &mut hex_lattice::RefuseForeign,
+                foreign: &mut hex_lattice::foreign::RefuseForeign,
                 wave,
             },
             None,
@@ -534,7 +534,7 @@ impl SessionPlayback {
             super::dispatch::RenderHost {
                 observer: None,
                 capture: Some(capture),
-                foreign: &mut hex_lattice::RefuseForeign,
+                foreign: &mut hex_lattice::foreign::RefuseForeign,
                 wave,
             },
             None,
@@ -602,7 +602,7 @@ impl SessionPlayback {
             super::dispatch::RenderHost {
                 observer,
                 capture,
-                foreign: &mut hex_lattice::RefuseForeign,
+                foreign: &mut hex_lattice::foreign::RefuseForeign,
                 wave,
             },
             None,

@@ -41,7 +41,7 @@ fn live_audio_matches_arrangement_across_large_blocks_and_transport_splits() {
                 None,
                 None,
                 None,
-                &mut hex_lattice::RefuseForeign,
+                &mut hex_lattice::foreign::RefuseForeign,
             )
             .unwrap();
         live.render_with_live_track_audio(
@@ -51,7 +51,7 @@ fn live_audio_matches_arrangement_across_large_blocks_and_transport_splits() {
             None,
             None,
             None,
-            &mut hex_lattice::RefuseForeign,
+            &mut hex_lattice::foreign::RefuseForeign,
         )
         .unwrap();
         assert_eq!(actual, expected, "mode {mode}");
@@ -77,7 +77,7 @@ fn invalid_live_input_is_rejected_before_playback_advances() {
             None,
             None,
             None,
-            &mut hex_lattice::RefuseForeign
+            &mut hex_lattice::foreign::RefuseForeign
         )
         .is_err()
     );
@@ -119,7 +119,7 @@ fn live_audio_still_plays_across_a_declicked_seek() {
             None,
             None,
             None,
-            &mut hex_lattice::RefuseForeign,
+            &mut hex_lattice::foreign::RefuseForeign,
         )
         .unwrap();
     for (out, input) in actual.chunks_mut(64).zip(f.samples[..512].chunks(64)) {
@@ -131,7 +131,7 @@ fn live_audio_still_plays_across_a_declicked_seek() {
                 None,
                 None,
                 None,
-                &mut hex_lattice::RefuseForeign,
+                &mut hex_lattice::foreign::RefuseForeign,
             )
             .unwrap();
     }
@@ -158,7 +158,7 @@ fn playback_refuses_project_capture_with_live_input_before_advancing() {
             None,
             None,
             Some(&mut tap),
-            &mut hex_lattice::RefuseForeign
+            &mut hex_lattice::foreign::RefuseForeign
         )
         .is_err()
     );
@@ -204,7 +204,7 @@ fn timing_only_tap_observes_live_input_across_transport_splits_without_pcm() {
             None,
             None,
             Some(&mut tap),
-            &mut hex_lattice::RefuseForeign,
+            &mut hex_lattice::foreign::RefuseForeign,
         )
         .unwrap();
         let mut timing_ref = |offset, start, frames, _: &crate::PreparedTempoMap| {
@@ -220,7 +220,7 @@ fn timing_only_tap_observes_live_input_across_transport_splits_without_pcm() {
                 None,
                 None,
                 Some(&mut normal),
-                &mut hex_lattice::RefuseForeign,
+                &mut hex_lattice::foreign::RefuseForeign,
             )
             .unwrap();
         assert!(!received_pcm);

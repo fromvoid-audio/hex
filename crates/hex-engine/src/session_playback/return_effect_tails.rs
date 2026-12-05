@@ -171,7 +171,7 @@ impl ReturnEffectTailBank {
         output: &mut [Frame],
         frame_offset: usize,
         capture: &mut Option<&mut dyn super::capture::CaptureSink>,
-        foreign: &mut dyn hex_lattice::ForeignProcessors,
+        foreign: &mut dyn hex_lattice::foreign::ForeignProcessors,
     ) -> Result<(), SessionPlaybackError> {
         let (slots, scratch) = (&mut self.slots, &mut self.scratch);
         for tail in slots.iter_mut().flatten() {
@@ -230,7 +230,7 @@ impl ReturnEffectTailBank {
         output: &mut [Frame],
         clocks: MainTailClock<'_>,
         frame_offset: usize,
-        foreign: &mut dyn hex_lattice::ForeignProcessors,
+        foreign: &mut dyn hex_lattice::foreign::ForeignProcessors,
     ) -> Result<(), SessionPlaybackError> {
         let (slots, scratch) = (&mut self.slots, &mut self.scratch);
         for tail in slots.iter_mut().flatten() {

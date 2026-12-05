@@ -1,3 +1,4 @@
+use super::runtime::{catmull_rom, read_ring_cubic};
 use super::*;
 use hex_lattice::{EMPTY_DEVICE_RESOURCES, NativeDeviceRegistry};
 

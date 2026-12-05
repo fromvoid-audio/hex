@@ -10,30 +10,19 @@ impl Stage {
     /// `nonzero` tracking, and ring-wrap bounds checks on monotone peak deques
     /// via a bounded linear scratch deque, while preserving 0-ULP bit-exact PCM,
     /// meter, delay ring, deque, and rollback state parity with [`Self::process`].
-    #[allow(clippy::too_many_arguments)]
     pub(in super::super) fn process_standard_lr_block(
         &mut self,
         frames: &mut [StereoFrame],
-        config: &Config,
-        parameters: &Parameters,
-        in_gain: f64,
-        out_gain: f64,
-        bypassed: bool,
+        ctx: StandardLrContext<'_>,
         stats: &mut BlockStats,
     ) {
-        match (parameters.auto_release, bypassed) {
-            (false, false) => self.process_standard_lr_block_impl::<false, false>(
-                frames, config, parameters, in_gain, out_gain, stats,
-            ),
-            (true, false) => self.process_standard_lr_block_impl::<true, false>(
-                frames, config, parameters, in_gain, out_gain, stats,
-            ),
-            (false, true) => self.process_standard_lr_block_impl::<false, true>(
-                frames, config, parameters, in_gain, out_gain, stats,
-            ),
-            (true, true) => self.process_standard_lr_block_impl::<true, true>(
-                frames, config, parameters, in_gain, out_gain, stats,
-            ),
+        match (ctx.parameters.auto_release, ctx.bypassed) {
+            (false, false) => {
+                self.process_standard_lr_block_impl::<false, false>(frames, ctx, stats)
+            }
+            (true, false) => self.process_standard_lr_block_impl::<true, false>(frames, ctx, stats),
+            (false, true) => self.process_standard_lr_block_impl::<false, true>(frames, ctx, stats),
+            (true, true) => self.process_standard_lr_block_impl::<true, true>(frames, ctx, stats),
         }
     }
 }
@@ -88,20 +77,20 @@ fn convert_chunk_to_in_sig(chunk: &[StereoFrame], in_gain: f64, in_sig: &mut [[f
 
 impl Stage {
     #[inline(never)]
-    #[allow(clippy::too_many_arguments)]
     fn process_standard_lr_block_impl<const AUTO_RELEASE: bool, const BYPASSED: bool>(
         &mut self,
         frames: &mut [StereoFrame],
-        config: &Config,
-        parameters: &Parameters,
-        in_gain: f64,
-        out_gain: f64,
+        ctx: StandardLrContext<'_>,
         stats: &mut BlockStats,
     ) {
         const BLOCK_CHUNK: usize = 256;
         if frames.is_empty() {
             return;
         }
+        let config = ctx.config;
+        let parameters = ctx.parameters;
+        let in_gain = ctx.in_gain;
+        let out_gain = ctx.out_gain;
         let window = config.delay + 1;
         let window_u64 = window as u64;
         let link = parameters.link;

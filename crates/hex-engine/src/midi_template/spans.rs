@@ -147,7 +147,7 @@ pub struct MidiInstrumentRenderContext<'a, T: MidiTiming + ?Sized = PreparedTemp
     timing: &'a T,
     onset_floor_exclusive: Option<BeatTime>,
     suppressions: &'a [MidiOccurrenceSuppression],
-    continuations: &'a [Option<hex_lattice::AnalyticContinuation>],
+    continuations: &'a [Option<hex_lattice::analytic::AnalyticContinuation>],
 }
 
 impl<T: MidiTiming + ?Sized> Copy for MidiInstrumentRenderContext<'_, T> {}
@@ -193,7 +193,7 @@ impl<'a, T: MidiTiming + ?Sized> MidiInstrumentRenderContext<'a, T> {
 
     pub(crate) fn with_continuations(
         self,
-        continuations: &'a [Option<hex_lattice::AnalyticContinuation>],
+        continuations: &'a [Option<hex_lattice::analytic::AnalyticContinuation>],
     ) -> Self {
         Self {
             continuations,

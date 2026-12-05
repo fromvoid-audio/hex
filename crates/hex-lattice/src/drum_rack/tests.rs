@@ -1,7 +1,8 @@
 use super::*;
 use crate::{
     BorrowedDeviceResources, DeviceResourceIdentity, DeviceResourcePcm, EMPTY_DEVICE_RESOURCES,
-    InstrumentRackBranchSpec, InstrumentRackSpec, InstrumentRackZone, TuningTable,
+    TuningTable, instrument_rack::InstrumentRackBranchSpec, instrument_rack::InstrumentRackSpec,
+    instrument_rack::InstrumentRackZone,
 };
 use std::num::{NonZeroU8, NonZeroU64};
 
@@ -1086,7 +1087,7 @@ fn pdc_alignment_validation_and_malformed_state_refusals() {
     // Nested Instrument Rack refused.
     let nested_ir = InstrumentRackSpec {
         rack_id: id(99),
-        overlap_policy: crate::InstrumentRackOverlapPolicy::Layer,
+        overlap_policy: crate::instrument_rack::InstrumentRackOverlapPolicy::Layer,
         branches: [
             InstrumentRackBranchSpec {
                 branch_id: id(1),
@@ -1143,10 +1144,11 @@ fn pdc_alignment_validation_and_malformed_state_refusals() {
 #[test]
 fn two_pad_multi_output_routing_pdc_choke_isolation_and_stop_quiescence() {
     use crate::{
-        MultiOutputDestinationBuffer, MultiOutputInstrumentRuntime, NativeGraphEdge,
-        NativeMultiOutputLimits, NativeMultiOutputPlan, NativeMultiOutputRoute,
-        NativeMultiOutputTopology, NativeOutputDestination, NativeOutputDestinationInfo,
-        PreparedMultiOutputRouter,
+        multi_output::MultiOutputDestinationBuffer, multi_output::MultiOutputInstrumentRuntime,
+        multi_output::NativeGraphEdge, multi_output::NativeMultiOutputLimits,
+        multi_output::NativeMultiOutputPlan, multi_output::NativeMultiOutputRoute,
+        multi_output::NativeMultiOutputTopology, multi_output::NativeOutputDestination,
+        multi_output::NativeOutputDestinationInfo, multi_output::PreparedMultiOutputRouter,
     };
 
     let children = child_registry();
@@ -1421,10 +1423,12 @@ fn two_pad_multi_output_routing_pdc_choke_isolation_and_stop_quiescence() {
 #[test]
 fn multi_output_route_removal_failed_stale_publication_history_and_v1_to_v2_migration() {
     use crate::{
-        MultiOutputRoutingError, NativeGraphEdge, NativeMultiOutputEdit, NativeMultiOutputHistory,
-        NativeMultiOutputLimits, NativeMultiOutputPlan, NativeMultiOutputRoute,
-        NativeMultiOutputTopology, NativeOutputDestination, NativeOutputDestinationInfo,
-        PreparedMultiOutputRouter,
+        multi_output::MultiOutputRoutingError, multi_output::NativeGraphEdge,
+        multi_output::NativeMultiOutputEdit, multi_output::NativeMultiOutputHistory,
+        multi_output::NativeMultiOutputLimits, multi_output::NativeMultiOutputPlan,
+        multi_output::NativeMultiOutputRoute, multi_output::NativeMultiOutputTopology,
+        multi_output::NativeOutputDestination, multi_output::NativeOutputDestinationInfo,
+        multi_output::PreparedMultiOutputRouter,
     };
 
     let children = child_registry();

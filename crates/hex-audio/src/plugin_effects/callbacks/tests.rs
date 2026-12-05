@@ -1840,10 +1840,11 @@ fn settled_main_pass_copy_uses_committed_519_frame_ring_without_allocating() {
         hex_engine::default_native_device_state(hex_devices::utility::UTILITY_TYPE_ID).unwrap();
     let (control, transport, _worker) = channel(binding, 256).unwrap();
     let mut callback = NativeEffectCallback::for_test(identity, binding, state, transport);
-    callback.configuration.prepared = hex_lattice::PreparedForeignProcessor::new(256, 7, 512)
-        .unwrap()
-        .with_binding(binding)
-        .unwrap();
+    callback.configuration.prepared =
+        hex_lattice::foreign::PreparedForeignProcessor::new(256, 7, 512)
+            .unwrap()
+            .with_binding(binding)
+            .unwrap();
     callback.dry.resize(LATENCY, [0.0; 2]);
     let input = |index: usize| [index as f32 / 1024.0, -(index as f32) / 1024.0];
     let prefix: [_; LATENCY + 13] = std::array::from_fn(input);

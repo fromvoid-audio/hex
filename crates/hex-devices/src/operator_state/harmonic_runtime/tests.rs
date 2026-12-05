@@ -118,15 +118,20 @@ fn production_series_matches_independent_sum_and_strict_nyquist() {
                 .enumerate()
                 .map(|(i, c)| c * ((i + 1) as f64 * angle).sin())
                 .sum::<f64>();
-            let actual = spectrum.sample(
-                0,
-                phase,
-                step,
-                0,
-                step,
-                table,
+            let tables = SpectrumTables {
+                sine: table,
                 bank,
-                harmonic_phase_table().unwrap(),
+                phase_table: harmonic_phase_table().unwrap(),
+            };
+            let actual = spectrum.sample(
+                SpectrumSamplePoint {
+                    operator: 0,
+                    phase,
+                    age: 0,
+                },
+                step,
+                step,
+                tables,
             );
             assert!(
                 (f64::from(actual) - expected).abs() < 2e-6,
@@ -138,16 +143,21 @@ fn production_series_matches_independent_sum_and_strict_nyquist() {
     settings.harmonics.amplitudes[0] = [0.0; 64];
     settings.harmonics.amplitudes[0][63] = 1.0;
     let spectrum = Spectrum::prepare(&settings);
+    let tables = SpectrumTables {
+        sine: table,
+        bank,
+        phase_table: harmonic_phase_table().unwrap(),
+    };
     assert_eq!(
         spectrum.sample(
-            0,
-            1 << 58,
+            SpectrumSamplePoint {
+                operator: 0,
+                phase: 1 << 58,
+                age: 0,
+            },
             1 << 57,
-            0,
             1 << 57,
-            table,
-            bank,
-            harmonic_phase_table().unwrap()
+            tables,
         ),
         0.0,
         "partial exactly at Nyquist is excluded"
@@ -155,14 +165,14 @@ fn production_series_matches_independent_sum_and_strict_nyquist() {
     assert!(
         spectrum
             .sample(
-                0,
-                1 << 56,
+                SpectrumSamplePoint {
+                    operator: 0,
+                    phase: 1 << 56,
+                    age: 0,
+                },
                 (1 << 57) - 1,
-                0,
                 (1 << 57) - 1,
-                table,
-                bank,
-                harmonic_phase_table().unwrap()
+                tables,
             )
             .abs()
             > 0.1,
@@ -577,13 +587,17 @@ fn pure_sine_spectrum_matches_table_across_phases_and_interpolation_modes() {
             let expected =
                 (0.0_f64 + f64::from(table.sample_phase_policy(phase, interpolate))) as f32;
             let actual = spectrum.sample_policy(
-                0,
-                phase,
-                0,
+                SpectrumSamplePoint {
+                    operator: 0,
+                    phase,
+                    age: 0,
+                },
                 || panic!("pure sine sampling does not require a harmonic pitch step"),
-                table,
-                bank,
-                phase_table,
+                SpectrumTables {
+                    sine: table,
+                    bank,
+                    phase_table,
+                },
                 interpolate,
             );
             assert_eq!(
@@ -615,7 +629,20 @@ fn builtin_and_custom_spectra_transition_matches_independent_weighted_output() {
         for phase in [0, 1 << 58, 1 << 61, 1 << 62, u64::MAX] {
             for step in [1 << 54, 1 << 61, 1 << 63] {
                 let sample = |spectrum: &Spectrum| {
-                    spectrum.sample(0, phase, step, 0, step, table, bank, phase_table)
+                    spectrum.sample(
+                        SpectrumSamplePoint {
+                            operator: 0,
+                            phase,
+                            age: 0,
+                        },
+                        step,
+                        step,
+                        SpectrumTables {
+                            sine: table,
+                            bank,
+                            phase_table,
+                        },
+                    )
                 };
                 let expected = f64::from(sample(&builtin)) * (1.0 - amount)
                     + f64::from(sample(&custom)) * amount;

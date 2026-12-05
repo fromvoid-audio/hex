@@ -1,6 +1,6 @@
 use crate::{
-    ForeignModulationRuntime, NativeProcessorRuntime, OwnedProcessorRuntime,
-    PreparedProcessorFactory, ProcessorAuditionSelection,
+    NativeProcessorRuntime, OwnedProcessorRuntime, PreparedProcessorFactory,
+    ProcessorAuditionSelection, foreign::ForeignModulationRuntime,
 };
 use hex_lattice_contract::DeviceContractError;
 
@@ -8,7 +8,7 @@ use hex_lattice_contract::DeviceContractError;
 /// ordinary chain transaction caches it beside its scalar facts; no foreign
 /// DSP state, source owner or acceptance authority is copied into the chain.
 pub(super) struct ForeignRuntime {
-    pub(super) prepared: crate::PreparedForeignProcessor,
+    pub(super) prepared: crate::foreign::PreparedForeignProcessor,
     pub(super) modulation: Option<Box<ForeignModulationRuntime>>,
     pub(super) committed_drained: bool,
     pub(super) scratch_drained: bool,

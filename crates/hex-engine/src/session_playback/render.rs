@@ -71,7 +71,7 @@ pub(super) struct RouteChunkTiming {
 }
 
 pub(super) struct ForeignRenderStage<'a> {
-    pub(super) foreign: &'a mut dyn hex_lattice::ForeignProcessors,
+    pub(super) foreign: &'a mut dyn hex_lattice::foreign::ForeignProcessors,
     pub(super) external: Option<&'a dyn hex_lattice::NativeExternalAutomationSet>,
 }
 

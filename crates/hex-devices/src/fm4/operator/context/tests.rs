@@ -28,25 +28,29 @@ fn empty_modulation_fast_path_matches_full_routing_and_feedback() {
             };
             let expected = config.sample_with_waveform_sampler(
                 &note,
-                [0.5; 4],
-                &phases,
-                expected_history,
-                [0.75; 4],
-                [0.25; 4],
-                [0.125, 0.0, 0.0, 0.0],
-                true,
+                OperatorSampleFrame {
+                    amplitudes: [0.5; 4],
+                    phases,
+                    previous: expected_history,
+                    levels: [0.75; 4],
+                    carriers: [0.25; 4],
+                    feedback: [0.125, 0.0, 0.0, 0.0],
+                    has_modulation: true,
+                },
                 None,
                 sample,
             );
             let actual = config.sample_with_waveform_sampler(
                 &note,
-                [0.5; 4],
-                &phases,
-                actual_history,
-                [0.75; 4],
-                [0.25; 4],
-                [0.125, 0.0, 0.0, 0.0],
-                config.has_modulation(),
+                OperatorSampleFrame {
+                    amplitudes: [0.5; 4],
+                    phases,
+                    previous: actual_history,
+                    levels: [0.75; 4],
+                    carriers: [0.25; 4],
+                    feedback: [0.125, 0.0, 0.0, 0.0],
+                    has_modulation: config.has_modulation(),
+                },
                 None,
                 sample,
             );

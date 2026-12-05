@@ -6,7 +6,8 @@
 //! policy, strict binary snapshot persistence (`HXPM` v1), and zero callback allocations.
 
 use hex_lattice::{
-    ForeignNote, ForeignNoteKind, ForeignOutputEvents, ForeignProcessorNode, ForeignProcessors,
+    foreign::ForeignNote, foreign::ForeignNoteKind, foreign::ForeignOutputEvents,
+    foreign::ForeignProcessorNode, foreign::ForeignProcessors,
 };
 use hex_lattice_contract::DeviceContractError;
 use std::collections::BTreeSet;
@@ -690,6 +691,6 @@ mod tests {
             ),
             Err(ProcessorMidiRoutingError::UnorderedEvents)
         );
-        const { assert!(hex_lattice::MAX_FOREIGN_OUTPUT_NOTES >= 64) };
+        const { assert!(hex_lattice::foreign::MAX_FOREIGN_OUTPUT_NOTES >= 64) };
     }
 }

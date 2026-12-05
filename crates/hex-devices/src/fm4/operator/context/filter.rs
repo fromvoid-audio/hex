@@ -18,19 +18,21 @@ impl PreparedOperatorConfiguration {
     }
 
     #[cfg(test)]
-    #[allow(clippy::too_many_arguments)]
     pub(crate) fn sample_filtered_carriers(
         &self,
         table: &SineTable,
         note: &PreparedOperatorNote,
-        age: u64,
-        gate: u64,
-        phases: &[u64; 4],
-        feedback: [f64; 4],
-        previous: [f64; 4],
+        frame: OperatorLfoFrame,
         filters: &mut [Carrier; 4],
         filter: Frame,
     ) -> (f32, [f64; 4]) {
+        let OperatorLfoFrame {
+            age,
+            gate,
+            phases,
+            feedback,
+            previous,
+        } = frame;
         let mut amplitudes = self.envelopes.levels(age, gate);
         if note.amplitude_velocity_active {
             super::super::scale_operator_amplitudes(

@@ -3,8 +3,8 @@ use super::*;
 use hex_engine::{LaunchQuantization, PreparedRevision, SessionPlayback, SineTable};
 use hex_lattice::{
     DevicePreparationContext, NativeDeviceDefinition, NativeDeviceRegistry,
-    PreparedForeignProcessor, PreparedProcessorFactory, ProcessorChainOwner,
-    ProcessorInstanceIdentity, StereoMatrix,
+    PreparedProcessorFactory, ProcessorChainOwner, ProcessorInstanceIdentity, StereoMatrix,
+    foreign::PreparedForeignProcessor,
 };
 use hex_lattice_contract::{
     DeviceContractError, DeviceTypeId, ForeignProcessorBinding, NativeDeviceMetadata,

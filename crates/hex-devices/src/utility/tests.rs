@@ -21,30 +21,8 @@ fn concrete_memoryless_preparation_refuses_unresolved_asset_bindings() {
     ));
 }
 
-#[allow(clippy::too_many_arguments)]
-fn settings(
-    gain: f32,
-    balance: f32,
-    width: f32,
-    mode: ChannelMode,
-    invert_left: bool,
-    invert_right: bool,
-    mono: bool,
-    mute: bool,
-    mid_side_balance: Option<f32>,
-) -> UtilitySettings {
-    UtilitySettings::new(
-        gain,
-        balance,
-        width,
-        mode,
-        invert_left,
-        invert_right,
-        mono,
-        mute,
-        mid_side_balance,
-    )
-    .unwrap()
+fn settings(params: UtilityParams) -> UtilitySettings {
+    UtilitySettings::new(params).unwrap()
 }
 
 fn close(actual: f32, expected: f32) {
@@ -225,73 +203,42 @@ fn registered_utility_mute_ramps_and_suppresses_the_settled_filter_residual() {
 #[test]
 fn channel_modes_polarity_and_stereo_width_have_defined_matrices() {
     let frame = [0.4, -0.2];
-    let left = PreparedUtility::new(settings(
-        1.0,
-        0.0,
-        3.0,
-        ChannelMode::Left,
-        false,
-        false,
-        false,
-        false,
-        Some(1.0),
-    ))
+    let left = PreparedUtility::new(settings(UtilityParams {
+        width: 3.0,
+        channel_mode: ChannelMode::Left,
+        mid_side_balance: Some(1.0),
+        ..UtilityParams::default()
+    }))
     .unwrap()
     .process_frame(frame);
     assert_eq!(left, [0.4, 0.4]);
-    let right = PreparedUtility::new(settings(
-        1.0,
-        0.0,
-        1.0,
-        ChannelMode::Right,
-        false,
-        true,
-        false,
-        false,
-        None,
-    ))
+    let right = PreparedUtility::new(settings(UtilityParams {
+        channel_mode: ChannelMode::Right,
+        invert_right: true,
+        ..UtilityParams::default()
+    }))
     .unwrap()
     .process_frame(frame);
     assert_eq!(right, [0.2, 0.2]);
-    let swapped_and_inverted = PreparedUtility::new(settings(
-        1.0,
-        0.0,
-        1.0,
-        ChannelMode::Swap,
-        true,
-        false,
-        false,
-        false,
-        None,
-    ))
+    let swapped_and_inverted = PreparedUtility::new(settings(UtilityParams {
+        channel_mode: ChannelMode::Swap,
+        invert_left: true,
+        ..UtilityParams::default()
+    }))
     .unwrap()
     .process_frame(frame);
     assert_eq!(swapped_and_inverted, [-0.2, -0.4]);
-    let mono_width = PreparedUtility::new(settings(
-        1.0,
-        0.0,
-        0.0,
-        ChannelMode::Stereo,
-        false,
-        false,
-        false,
-        false,
-        None,
-    ))
+    let mono_width = PreparedUtility::new(settings(UtilityParams {
+        width: 0.0,
+        ..UtilityParams::default()
+    }))
     .unwrap()
     .process_frame(frame);
     assert_eq!(mono_width, [0.1, 0.1]);
-    let wide = PreparedUtility::new(settings(
-        1.0,
-        0.0,
-        2.0,
-        ChannelMode::Stereo,
-        false,
-        false,
-        false,
-        false,
-        None,
-    ))
+    let wide = PreparedUtility::new(settings(UtilityParams {
+        width: 2.0,
+        ..UtilityParams::default()
+    }))
     .unwrap()
     .process_frame(frame);
     close(wide[0], 0.7);
@@ -301,45 +248,27 @@ fn channel_modes_polarity_and_stereo_width_have_defined_matrices() {
 #[test]
 fn mid_side_balance_endpoints_and_mono_are_explicit() {
     let input = [0.8, 0.2];
-    let mid_only = PreparedUtility::new(settings(
-        1.0,
-        0.0,
-        3.0,
-        ChannelMode::Stereo,
-        false,
-        false,
-        false,
-        false,
-        Some(-1.0),
-    ))
+    let mid_only = PreparedUtility::new(settings(UtilityParams {
+        width: 3.0,
+        mid_side_balance: Some(-1.0),
+        ..UtilityParams::default()
+    }))
     .unwrap()
     .process_frame(input);
     assert_eq!(mid_only, [0.5, 0.5]);
-    let side_only = PreparedUtility::new(settings(
-        1.0,
-        0.0,
-        3.0,
-        ChannelMode::Stereo,
-        false,
-        false,
-        false,
-        false,
-        Some(1.0),
-    ))
+    let side_only = PreparedUtility::new(settings(UtilityParams {
+        width: 3.0,
+        mid_side_balance: Some(1.0),
+        ..UtilityParams::default()
+    }))
     .unwrap()
     .process_frame(input);
     assert_eq!(side_only, [0.3, -0.3]);
-    let mono = PreparedUtility::new(settings(
-        1.0,
-        0.0,
-        2.0,
-        ChannelMode::Stereo,
-        false,
-        false,
-        true,
-        false,
-        None,
-    ))
+    let mono = PreparedUtility::new(settings(UtilityParams {
+        width: 2.0,
+        mono: true,
+        ..UtilityParams::default()
+    }))
     .unwrap()
     .process_frame(input);
     assert_eq!(mono, [0.5, 0.5]);
@@ -347,43 +276,23 @@ fn mid_side_balance_endpoints_and_mono_are_explicit() {
 
 #[test]
 fn output_balance_gain_zero_mute_and_block_processing_are_defined() {
-    let right_only = PreparedUtility::new(settings(
-        2.0,
-        1.0,
-        1.0,
-        ChannelMode::Stereo,
-        false,
-        false,
-        false,
-        false,
-        None,
-    ))
+    let right_only = PreparedUtility::new(settings(UtilityParams {
+        gain: 2.0,
+        balance: 1.0,
+        ..UtilityParams::default()
+    }))
     .unwrap();
     assert_eq!(right_only.process_frame([0.4, 0.3]), [0.0, 0.6]);
-    let silent = PreparedUtility::new(settings(
-        0.0,
-        0.0,
-        1.0,
-        ChannelMode::Stereo,
-        false,
-        false,
-        false,
-        false,
-        None,
-    ))
+    let silent = PreparedUtility::new(settings(UtilityParams {
+        gain: 0.0,
+        ..UtilityParams::default()
+    }))
     .unwrap();
     assert_eq!(silent.process_frame([1.0, -1.0]), [0.0, 0.0]);
-    let muted = PreparedUtility::new(settings(
-        1.0,
-        0.0,
-        1.0,
-        ChannelMode::Stereo,
-        false,
-        false,
-        false,
-        true,
-        None,
-    ))
+    let muted = PreparedUtility::new(settings(UtilityParams {
+        mute: true,
+        ..UtilityParams::default()
+    }))
     .unwrap();
     assert_eq!(muted.process_frame([1.0, -1.0]), [0.0, 0.0]);
 
@@ -392,17 +301,14 @@ fn output_balance_gain_zero_mute_and_block_processing_are_defined() {
     right_only.process_block(&mut block);
     assert_eq!(block, expected);
     assert!(
-        PreparedUtility::new(settings(
-            MAX_UTILITY_GAIN,
-            -1.0,
-            4.0,
-            ChannelMode::Stereo,
-            true,
-            true,
-            false,
-            false,
-            None,
-        ))
+        PreparedUtility::new(settings(UtilityParams {
+            gain: MAX_UTILITY_GAIN,
+            balance: -1.0,
+            width: 4.0,
+            invert_left: true,
+            invert_right: true,
+            ..UtilityParams::default()
+        }))
         .is_ok()
     );
 }
@@ -425,17 +331,13 @@ fn invalid_utility_settings_are_rejected() {
     ];
     for (gain, balance, width, ms) in invalid {
         assert!(
-            UtilitySettings::new(
+            UtilitySettings::new(UtilityParams {
                 gain,
                 balance,
                 width,
-                ChannelMode::Stereo,
-                false,
-                false,
-                false,
-                false,
-                ms,
-            )
+                mid_side_balance: ms,
+                ..UtilityParams::default()
+            })
             .is_err()
         );
     }

@@ -161,8 +161,10 @@ impl SharedContextOwner {
         self.context.as_ref()
     }
 
-    pub(crate) fn continuation_id(&self) -> Result<hex_lattice::AnalyticContinuationId, Invalid> {
-        hex_lattice::AnalyticContinuationId::new(self.id.0)
+    pub(crate) fn continuation_id(
+        &self,
+    ) -> Result<hex_lattice::analytic::AnalyticContinuationId, Invalid> {
+        hex_lattice::analytic::AnalyticContinuationId::new(self.id.0)
             .map_err(|_| Invalid("shared analytic continuation identity is invalid"))
     }
 
@@ -171,9 +173,9 @@ impl SharedContextOwner {
     pub(crate) fn continue_from(
         &self,
         previous: &Self,
-        transition: Option<hex_lattice::AnalyticContinuation>,
+        transition: Option<hex_lattice::analytic::AnalyticContinuation>,
         performance_frame: u64,
-    ) -> Result<Option<hex_lattice::AnalyticContinuation>, Invalid> {
+    ) -> Result<Option<hex_lattice::analytic::AnalyticContinuation>, Invalid> {
         if self.id == previous.id {
             return Ok(transition);
         }
@@ -206,7 +208,7 @@ impl SharedContextOwner {
                         .map_err(|_| {
                             Invalid("shared analytic continuation identity rebinding was refused")
                         })?;
-                    hex_lattice::AnalyticContinuation::new(
+                    hex_lattice::analytic::AnalyticContinuation::new(
                         target_id,
                         start,
                         transition.start_frame(),
@@ -225,15 +227,22 @@ impl SharedContextOwner {
         let target_id = self.continuation_id()?;
         let start = match target.prepare_start(target_id, source, source_id, &boundary) {
             Ok(start) => start,
-            Err(hex_lattice::AnalyticContinuationError::IncompatibleSource) => return Ok(None),
+            Err(hex_lattice::analytic::AnalyticContinuationError::IncompatibleSource) => {
+                return Ok(None);
+            }
             Err(_) => return Err(Invalid("shared analytic continuation source was refused")),
         };
-        let duration =
-            hex_lattice::AnalyticContinuation::default_duration(self.identity.sample_rate)
-                .map_err(|_| Invalid("shared analytic continuation duration is invalid"))?;
-        let transition =
-            hex_lattice::AnalyticContinuation::new(target_id, start, performance_frame, duration)
-                .map_err(|_| Invalid("shared analytic continuation clock is invalid"))?;
+        let duration = hex_lattice::analytic::AnalyticContinuation::default_duration(
+            self.identity.sample_rate,
+        )
+        .map_err(|_| Invalid("shared analytic continuation duration is invalid"))?;
+        let transition = hex_lattice::analytic::AnalyticContinuation::new(
+            target_id,
+            start,
+            performance_frame,
+            duration,
+        )
+        .map_err(|_| Invalid("shared analytic continuation clock is invalid"))?;
         // Check the provider's clock/identity law before admitting any voice.
         target
             .parameters_at(target_id, &transition, performance_frame)

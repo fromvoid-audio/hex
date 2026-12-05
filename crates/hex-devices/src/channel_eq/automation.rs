@@ -4,8 +4,9 @@ use super::{
     STATE_WORDS,
     filter_bank::{db_to_linear, peaking_with_cached_gain, proportional_mid_q},
     kernels::{
-        SPEC_CHUNK_FRAMES, frames_all_safe_nonzero, process_frame_split, run_hpf_low_spec_leaf,
-        run_mid_high_spec_leaf, run_varying_mid_high_spec_leaf,
+        HpfLowStageParams, SPEC_CHUNK_FRAMES, VaryingMidHighParams, frames_all_safe_nonzero,
+        process_frame_split, run_hpf_low_spec_leaf, run_mid_high_spec_leaf,
+        run_varying_mid_high_spec_leaf,
     },
     parameter,
     runtime::ChannelEqRuntime,
@@ -14,6 +15,13 @@ use super::{
 use hex_dsp::{BiquadCoefficients, flush_quiet};
 use hex_lattice::StereoFrame;
 use hex_lattice_contract::{DeviceContractError, ParameterValue};
+
+#[derive(Clone, Copy)]
+struct MidFreqFastParams {
+    bypassed: bool,
+    rate: f64,
+    max_hz: f64,
+}
 
 impl ChannelEqRuntime {
     #[inline(never)]
@@ -60,18 +68,13 @@ impl ChannelEqRuntime {
             }
             base_offset += n;
             let mut ch = self.channels;
-            let [ch_l, ch_r] = &mut ch;
             let ok0 = run_hpf_low_spec_leaf(
                 chunk,
                 &mut work_buf[..n],
-                hpf,
-                low,
-                hpf_mix,
-                &mut ch_l.hpf,
-                &mut ch_r.hpf,
-                &mut ch_l.low,
-                &mut ch_r.low,
+                HpfLowStageParams { hpf, low, hpf_mix },
+                &mut ch,
             );
+            let [ch_l, ch_r] = &mut ch;
             let ok1 = run_mid_high_spec_leaf(
                 &mut work_buf[..n],
                 mid,
@@ -129,17 +132,19 @@ impl ChannelEqRuntime {
     }
 
     #[inline(never)]
-    #[allow(clippy::too_many_arguments)]
     fn process_automated_mid_freq_fast(
         &mut self,
         frames: &mut [StereoFrame],
         resolved: &mut crate::parameter_binding::Resolved<STATE_WORDS>,
         varying_slot: usize,
         lane_values: &[Option<ParameterValue>],
-        bypassed: bool,
-        rate: f64,
-        max_hz: f64,
+        params: MidFreqFastParams,
     ) -> Result<(), DeviceContractError> {
+        let MidFreqFastParams {
+            bypassed,
+            rate,
+            max_hz,
+        } = params;
         let hpf_mix = self.hpf_mix.value();
         let hpf = self.filters.hpf;
         let low = self.filters.low;
@@ -185,27 +190,17 @@ impl ChannelEqRuntime {
             }
             base_offset += n;
             let mut ch = self.channels;
-            let [ch_l, ch_r] = &mut ch;
             let ok0 = run_hpf_low_spec_leaf(
                 chunk,
                 &mut work_buf[..n],
-                hpf,
-                low,
-                hpf_mix,
-                &mut ch_l.hpf,
-                &mut ch_r.hpf,
-                &mut ch_l.low,
-                &mut ch_r.low,
+                HpfLowStageParams { hpf, low, hpf_mix },
+                &mut ch,
             );
             let ok1 = run_varying_mid_high_spec_leaf(
                 &mut work_buf[..n],
                 &mid_coeffs[..n],
-                high,
-                mid_active,
-                &mut ch_l.mid,
-                &mut ch_r.mid,
-                &mut ch_l.high,
-                &mut ch_r.high,
+                VaryingMidHighParams { high, mid_active },
+                &mut ch,
             );
             if ok0 && ok1 {
                 self.channels = ch;
@@ -330,9 +325,11 @@ impl ChannelEqRuntime {
                     &mut resolved,
                     varying_slot,
                     &lane_values[..frames.len()],
-                    bypassed,
-                    rate,
-                    max_hz,
+                    MidFreqFastParams {
+                        bypassed,
+                        rate,
+                        max_hz,
+                    },
                 );
             }
             self.process_frame(&mut frames[0], bypassed, rate, max_hz);

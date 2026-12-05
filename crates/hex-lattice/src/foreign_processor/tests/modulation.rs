@@ -1,7 +1,7 @@
 use super::*;
 use crate::{
-    ForeignModulationRoute, ForeignModulationSamples, ModulationSourceId,
-    PreparedForeignModulation, PreparedModulationSource,
+    ForeignModulationRoute, ModulationSourceId, PreparedModulationSource,
+    foreign::ForeignModulationSamples, foreign::PreparedForeignModulation,
 };
 
 const BINDING: ForeignProcessorBinding = ForeignProcessorBinding {

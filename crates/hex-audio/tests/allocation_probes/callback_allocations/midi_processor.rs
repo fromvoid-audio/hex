@@ -1128,7 +1128,7 @@ fn canonical_arpeggiator_midi_processor_stepping_live_edit_and_bypass_allocate_n
 #[test]
 fn canonical_two_branch_midi_rack_fanout_live_edit_and_bypass_allocate_nothing_on_callback() {
     use hex_devices::midi_pitch::PitchSettings;
-    use hex_lattice::{MidiRackBranchSpec, MidiRackSpec};
+    use hex_lattice::{midi_rack::MidiRackBranchSpec, midi_rack::MidiRackSpec};
 
     let (mut editor, track, _session_clip) = build_project();
     let spec_a = MidiRackSpec {
@@ -1235,7 +1235,7 @@ fn canonical_two_branch_midi_rack_fanout_live_edit_and_bypass_allocate_nothing_o
 #[test]
 fn canonical_nested_two_level_midi_rack_fanout_live_edit_and_bypass_allocate_nothing_on_callback() {
     use hex_devices::midi_pitch::PitchSettings;
-    use hex_lattice::{MidiRackBranchSpec, MidiRackSpec};
+    use hex_lattice::{midi_rack::MidiRackBranchSpec, midi_rack::MidiRackSpec};
 
     let (mut editor, track, _session_clip) = build_project();
     let make_nested_spec = |inner_b1_bypass: bool| MidiRackSpec {

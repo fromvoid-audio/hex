@@ -1,5 +1,5 @@
 //! Borrow an already admitted graph program in the original PCM transaction.
-use hex_lattice::ForeignAutomation;
+use hex_lattice::foreign::ForeignAutomation;
 use hex_lattice_contract::MAX_FOREIGN_AUTOMATION_TARGETS;
 use hex_plugin_host::transport::{
     AuthoredParameterProgram, Fault, MAX_PARAMETER_POINTS, MAX_TIMING_CHANGES, ParameterPoint,
@@ -168,7 +168,7 @@ impl AuthoredSelection {
 #[derive(Clone)]
 pub(super) struct SourceCapabilities {
     class: Option<hex_plugin_state::ClassId>,
-    parameters: [hex_lattice::ForeignParameterCapability; MAX_FOREIGN_AUTOMATION_TARGETS],
+    parameters: [hex_lattice::foreign::ForeignParameterCapability; MAX_FOREIGN_AUTOMATION_TARGETS],
     len: usize,
 }
 
@@ -176,7 +176,7 @@ impl Default for SourceCapabilities {
     fn default() -> Self {
         Self {
             class: None,
-            parameters: [hex_lattice::ForeignParameterCapability {
+            parameters: [hex_lattice::foreign::ForeignParameterCapability {
                 id: 0,
                 steps: 0,
                 normalized_base_bits: 0,
@@ -236,7 +236,7 @@ impl SourceCapabilities {
                 .or_else(|| metadata.initial_normalized(id))
                 .ok_or(Error::Protocol("authored canonical value missing"))?;
             *base = Some((id, normalized.to_bits()));
-            *entry = hex_lattice::ForeignParameterCapability {
+            *entry = hex_lattice::foreign::ForeignParameterCapability {
                 id,
                 steps: metadata
                     .step_count(id)
@@ -277,7 +277,7 @@ impl SourceCapabilities {
                 .parameters
                 .get_mut(result.len)
                 .ok_or("native canonical parameter capacity exceeded")? =
-                hex_lattice::ForeignParameterCapability {
+                hex_lattice::foreign::ForeignParameterCapability {
                     id,
                     steps,
                     normalized_base_bits: bits,
@@ -287,7 +287,7 @@ impl SourceCapabilities {
         Ok(result)
     }
 
-    pub(super) fn parameters(&self) -> &[hex_lattice::ForeignParameterCapability] {
+    pub(super) fn parameters(&self) -> &[hex_lattice::foreign::ForeignParameterCapability] {
         &self.parameters[..self.len]
     }
 
@@ -318,8 +318,8 @@ impl SourceCapabilities {
         sample_rate: u32,
         quantum_frames: u16,
         revision: std::num::NonZeroU64,
-    ) -> Option<hex_lattice::ForeignAutomationSource<'_>> {
-        Some(hex_lattice::ForeignAutomationSource {
+    ) -> Option<hex_lattice::foreign::ForeignAutomationSource<'_>> {
+        Some(hex_lattice::foreign::ForeignAutomationSource {
             binding,
             revision,
             class: self.class?.bytes(),
@@ -453,7 +453,7 @@ mod tests {
 #[cfg(all(test, feature = "allocation-probe"))]
 mod retained_tests {
     use super::*;
-    use hex_lattice::{ForeignAutomationProgram, PreparedForeignAutomation};
+    use hex_lattice::{foreign::ForeignAutomationProgram, foreign::PreparedForeignAutomation};
     use hex_lattice_contract::ForeignProcessorBinding;
     use hex_plugin_host::transport::{AuthoredSegment, Callback, SegmentTiming, channel};
     use std::num::NonZeroU64;

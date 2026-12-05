@@ -138,7 +138,10 @@ impl MidiReleaseVoice {
         self.voice = sampler;
     }
 
-    pub(crate) fn detach(&mut self, transitions: &[Option<hex_lattice::AnalyticContinuation>]) {
+    pub(crate) fn detach(
+        &mut self,
+        transitions: &[Option<hex_lattice::analytic::AnalyticContinuation>],
+    ) {
         self.voice = self.voice.detach(transitions);
     }
 
@@ -147,7 +150,7 @@ impl MidiReleaseVoice {
         frame: u64,
         contexts: &crate::shared_analytic::SharedAnalyticContextTable,
         retained: &[Option<std::sync::Arc<crate::shared_analytic::SharedContextOwner>>],
-        transitions: &[Option<hex_lattice::AnalyticContinuation>],
+        transitions: &[Option<hex_lattice::analytic::AnalyticContinuation>],
     ) -> Result<Option<[f32; 2]>, crate::Invalid> {
         self.sample_at_with_clock(frame, frame, contexts, retained, transitions)
     }
@@ -160,7 +163,7 @@ impl MidiReleaseVoice {
         parameter_frame: u64,
         contexts: &crate::shared_analytic::SharedAnalyticContextTable,
         retained: &[Option<std::sync::Arc<crate::shared_analytic::SharedContextOwner>>],
-        transitions: &[Option<hex_lattice::AnalyticContinuation>],
+        transitions: &[Option<hex_lattice::analytic::AnalyticContinuation>],
     ) -> Result<Option<[f32; 2]>, crate::Invalid> {
         if frame < self.start_frame || frame >= self.end_frame {
             return Ok(None);

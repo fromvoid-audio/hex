@@ -180,7 +180,15 @@ impl Runtime {
                     && s.times[1] <= max_time
                 {
                     self.process_settled_modulated_block(
-                        frames, block, targets, lfo_inc, base_times, min_time, max_time,
+                        frames,
+                        settled::ModulatedBlockParams {
+                            block,
+                            targets,
+                            lfo_inc,
+                            base_times,
+                            min_time,
+                            max_time,
+                        },
                     );
                     return;
                 }

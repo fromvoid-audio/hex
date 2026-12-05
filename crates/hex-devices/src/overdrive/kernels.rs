@@ -174,25 +174,86 @@ pub(super) fn samples_all_finite(samples: &[f32]) -> bool {
 
 pub(super) const SETTLED_BLOCK_CHUNK: usize = 256;
 
+#[derive(Clone, Copy)]
+pub(super) struct PreBandPoles {
+    pub(super) hp: f64,
+    pub(super) lp: f64,
+}
+
+#[derive(Clone, Copy)]
+pub(super) struct PreBandState {
+    pub(super) h0: [f64; 2],
+    pub(super) h1: [f64; 2],
+    pub(super) l0: [f64; 2],
+    pub(super) l1: [f64; 2],
+}
+
+pub(super) struct PreBandOutputs<'a> {
+    pub(super) band_l: &'a mut [f32],
+    pub(super) band_r: &'a mut [f32],
+    pub(super) dry_lr: &'a mut [StereoFrame],
+    pub(super) delayed_peak: &'a mut [f64],
+}
+
+#[derive(Clone, Copy)]
+pub(super) struct PostSettledInputs<'a> {
+    pub(super) band_l: &'a [f32],
+    pub(super) band_r: &'a [f32],
+    pub(super) dry_lr: &'a [StereoFrame],
+    pub(super) delayed_peak: &'a [f64],
+}
+
+#[derive(Clone, Copy)]
+pub(super) struct PostSettledCoeffs {
+    pub(super) dc_pole: f64,
+    pub(super) tone: f64,
+    pub(super) attack: f64,
+    pub(super) release: f64,
+    pub(super) dynamics: f64,
+    pub(super) mix: f64,
+    pub(super) dry_mix: f64,
+}
+
+#[derive(Clone, Copy)]
+pub(super) struct PostStereoState {
+    pub(super) dc_in: [f64; 2],
+    pub(super) dc_out: [f64; 2],
+    pub(super) tone: [f64; 2],
+    pub(super) env: [f64; 2],
+}
+
+#[derive(Clone, Copy)]
+pub(super) struct PostBufferedInputs<'a> {
+    pub(super) band_l: &'a [f32],
+    pub(super) band_r: &'a [f32],
+    pub(super) delayed_peak: &'a [f64],
+}
+
+#[derive(Clone, Copy)]
+pub(super) struct PostBufferedCoeffs {
+    pub(super) dc_pole: f64,
+    pub(super) tone: f64,
+    pub(super) attack: f64,
+    pub(super) release: f64,
+    pub(super) compute_restore: bool,
+}
+
 #[cold]
 #[inline(never)]
-#[allow(clippy::too_many_arguments)]
 fn run_overdrive_pre_band_stereo_exact(
     chunk: &[StereoFrame],
-    hp: f64,
-    lp: f64,
-    h0_io: &mut [f64; 2],
-    h1_io: &mut [f64; 2],
-    l0_io: &mut [f64; 2],
-    l1_io: &mut [f64; 2],
+    poles: PreBandPoles,
+    state: &mut PreBandState,
     band_l: &mut [f32],
     band_r: &mut [f32],
     band_peak: &mut [f64],
 ) {
-    let mut h0 = *h0_io;
-    let mut h1 = *h1_io;
-    let mut l0 = *l0_io;
-    let mut l1 = *l1_io;
+    let hp = poles.hp;
+    let lp = poles.lp;
+    let mut h0 = state.h0;
+    let mut h1 = state.h1;
+    let mut l0 = state.l0;
+    let mut l1 = state.l1;
     for i in 0..chunk.len() {
         let frame = chunk[i];
         let input = [f64::from(frame[0]), f64::from(frame[1])];
@@ -218,49 +279,40 @@ fn run_overdrive_pre_band_stereo_exact(
         band_r[i] = l1[1] as f32;
         band_peak[i] = l1[0].abs().max(l1[1].abs());
     }
-    *h0_io = h0;
-    *h1_io = h1;
-    *l0_io = l0;
-    *l1_io = l1;
+    state.h0 = h0;
+    state.h1 = h1;
+    state.l0 = l0;
+    state.l1 = l1;
 }
 
 #[inline(never)]
-#[allow(clippy::too_many_arguments)]
 pub(super) fn run_overdrive_pre_band_stereo(
     chunk: &[StereoFrame],
-    hp: f64,
-    lp: f64,
-    h0_io: &mut [f64; 2],
-    h1_io: &mut [f64; 2],
-    l0_io: &mut [f64; 2],
-    l1_io: &mut [f64; 2],
+    poles: PreBandPoles,
+    state: &mut PreBandState,
     delay: &mut [[f64; 3]; LATENCY_FRAMES],
     delay_index_io: &mut usize,
-    band_l: &mut [f32],
-    band_r: &mut [f32],
-    dry_lr: &mut [StereoFrame],
-    delayed_peak: &mut [f64],
+    outputs: PreBandOutputs<'_>,
 ) {
+    let hp = poles.hp;
+    let lp = poles.lp;
     let n = chunk
         .len()
-        .min(band_l.len())
-        .min(band_r.len())
-        .min(dry_lr.len())
-        .min(delayed_peak.len());
+        .min(outputs.band_l.len())
+        .min(outputs.band_r.len())
+        .min(outputs.dry_lr.len())
+        .min(outputs.delayed_peak.len());
     let chunk = &chunk[..n];
-    let band_l = &mut band_l[..n];
-    let band_r = &mut band_r[..n];
-    let dry_lr = &mut dry_lr[..n];
-    let delayed_peak = &mut delayed_peak[..n];
+    let band_l = &mut outputs.band_l[..n];
+    let band_r = &mut outputs.band_r[..n];
+    let dry_lr = &mut outputs.dry_lr[..n];
+    let delayed_peak = &mut outputs.delayed_peak[..n];
 
-    let orig_h0 = *h0_io;
-    let orig_h1 = *h1_io;
-    let orig_l0 = *l0_io;
-    let orig_l1 = *l1_io;
-    let mut h0 = orig_h0;
-    let mut h1 = orig_h1;
-    let mut l0 = orig_l0;
-    let mut l1 = orig_l1;
+    let orig = *state;
+    let mut h0 = orig.h0;
+    let mut h1 = orig.h1;
+    let mut l0 = orig.l0;
+    let mut l1 = orig.l1;
     let mut min_abs = [f64::INFINITY, f64::INFINITY];
     if n >= 4 {
         // Software-pipeline the 4-stage one-pole cascade (h0 -> h1 -> l0 -> l1)
@@ -445,27 +497,10 @@ pub(super) fn run_overdrive_pre_band_stereo(
     if min_abs[0].min(min_abs[1]) >= hex_dsp::QUIET_FLOOR
         && (h0[0] + h0[1] + h1[0] + h1[1] + l0[0] + l0[1] + l1[0] + l1[1]).is_finite()
     {
-        *h0_io = h0;
-        *h1_io = h1;
-        *l0_io = l0;
-        *l1_io = l1;
+        *state = PreBandState { h0, h1, l0, l1 };
     } else {
-        *h0_io = orig_h0;
-        *h1_io = orig_h1;
-        *l0_io = orig_l0;
-        *l1_io = orig_l1;
-        run_overdrive_pre_band_stereo_exact(
-            chunk,
-            hp,
-            lp,
-            h0_io,
-            h1_io,
-            l0_io,
-            l1_io,
-            band_l,
-            band_r,
-            delayed_peak,
-        );
+        *state = orig;
+        run_overdrive_pre_band_stereo_exact(chunk, poles, state, band_l, band_r, delayed_peak);
     }
 
     let old_idx = (*delay_index_io) % LATENCY_FRAMES;
@@ -516,29 +551,27 @@ pub(super) fn run_overdrive_pre_band_stereo(
 
 #[cold]
 #[inline(never)]
-#[allow(clippy::too_many_arguments)]
 fn run_overdrive_post_stereo_settled_exact<const MIX_MODE: u8>(
     chunk: &mut [StereoFrame],
-    band_l: &[f32],
-    band_r: &[f32],
-    dry_lr: &[StereoFrame],
-    delayed_peak: &[f64],
-    dc_pole: f64,
-    tone: f64,
-    attack: f64,
-    release: f64,
-    dynamics: f64,
-    mix: f64,
-    dry_mix: f64,
-    dc_in_io: &mut [f64; 2],
-    dc_out_io: &mut [f64; 2],
-    tone_io: &mut [f64; 2],
-    env_io: &mut [f64; 2],
+    inputs: PostSettledInputs<'_>,
+    coeffs: PostSettledCoeffs,
+    state: &mut PostStereoState,
 ) {
-    let mut dc_in = *dc_in_io;
-    let mut dc_out = *dc_out_io;
-    let mut tone_state = *tone_io;
-    let mut env = *env_io;
+    let band_l = inputs.band_l;
+    let band_r = inputs.band_r;
+    let dry_lr = inputs.dry_lr;
+    let delayed_peak = inputs.delayed_peak;
+    let dc_pole = coeffs.dc_pole;
+    let tone = coeffs.tone;
+    let attack = coeffs.attack;
+    let release = coeffs.release;
+    let dynamics = coeffs.dynamics;
+    let mix = coeffs.mix;
+    let dry_mix = coeffs.dry_mix;
+    let mut dc_in = state.dc_in;
+    let mut dc_out = state.dc_out;
+    let mut tone_state = state.tone;
+    let mut env = state.env;
     for i in 0..chunk.len() {
         let inp = [f64::from(band_l[i]), f64::from(band_r[i])];
         dc_out = [
@@ -582,53 +615,46 @@ fn run_overdrive_post_stereo_settled_exact<const MIX_MODE: u8>(
             ];
         }
     }
-    *dc_in_io = dc_in;
-    *dc_out_io = dc_out;
-    *tone_io = tone_state;
-    *env_io = env;
+    *state = PostStereoState {
+        dc_in,
+        dc_out,
+        tone: tone_state,
+        env,
+    };
 }
 
 #[inline(never)]
-#[allow(clippy::too_many_arguments)]
 pub(super) fn run_overdrive_post_stereo_settled<const MIX_MODE: u8>(
     chunk: &mut [StereoFrame],
-    band_l: &[f32],
-    band_r: &[f32],
-    dry_lr: &[StereoFrame],
-    delayed_peak: &[f64],
-    dc_pole: f64,
-    tone: f64,
-    attack: f64,
-    release: f64,
-    dynamics: f64,
-    mix: f64,
-    dry_mix: f64,
-    dc_in_io: &mut [f64; 2],
-    dc_out_io: &mut [f64; 2],
-    tone_io: &mut [f64; 2],
-    env_io: &mut [f64; 2],
+    inputs: PostSettledInputs<'_>,
+    coeffs: PostSettledCoeffs,
+    state: &mut PostStereoState,
 ) {
     let n = chunk
         .len()
-        .min(band_l.len())
-        .min(band_r.len())
-        .min(dry_lr.len())
-        .min(delayed_peak.len())
+        .min(inputs.band_l.len())
+        .min(inputs.band_r.len())
+        .min(inputs.dry_lr.len())
+        .min(inputs.delayed_peak.len())
         .min(SETTLED_BLOCK_CHUNK);
     let chunk = &mut chunk[..n];
-    let band_l = &band_l[..n];
-    let band_r = &band_r[..n];
-    let dry_lr = &dry_lr[..n];
-    let delayed_peak = &delayed_peak[..n];
+    let band_l = &inputs.band_l[..n];
+    let band_r = &inputs.band_r[..n];
+    let dry_lr = &inputs.dry_lr[..n];
+    let delayed_peak = &inputs.delayed_peak[..n];
+    let dc_pole = coeffs.dc_pole;
+    let tone = coeffs.tone;
+    let attack = coeffs.attack;
+    let release = coeffs.release;
+    let dynamics = coeffs.dynamics;
+    let mix = coeffs.mix;
+    let dry_mix = coeffs.dry_mix;
 
-    let orig_dc_in = *dc_in_io;
-    let orig_dc_out = *dc_out_io;
-    let orig_tone = *tone_io;
-    let orig_env = *env_io;
-    let mut dc_in = orig_dc_in;
-    let mut dc_out = orig_dc_out;
-    let mut tone_state = orig_tone;
-    let mut env = orig_env;
+    let orig = *state;
+    let mut dc_in = orig.dc_in;
+    let mut dc_out = orig.dc_out;
+    let mut tone_state = orig.tone;
+    let mut env = orig.env;
     let mut min_abs = [f64::INFINITY; 2];
 
     for i in 0..n {
@@ -696,61 +722,51 @@ pub(super) fn run_overdrive_post_stereo_settled<const MIX_MODE: u8>(
             + env[1])
             .is_finite()
     {
-        *dc_in_io = dc_in;
-        *dc_out_io = dc_out;
-        *tone_io = tone_state;
-        *env_io = env;
+        *state = PostStereoState {
+            dc_in,
+            dc_out,
+            tone: tone_state,
+            env,
+        };
         return;
     }
 
-    *dc_in_io = orig_dc_in;
-    *dc_out_io = orig_dc_out;
-    *tone_io = orig_tone;
-    *env_io = orig_env;
+    *state = orig;
     run_overdrive_post_stereo_settled_exact::<MIX_MODE>(
         chunk,
-        band_l,
-        band_r,
-        dry_lr,
-        delayed_peak,
-        dc_pole,
-        tone,
-        attack,
-        release,
-        dynamics,
-        mix,
-        dry_mix,
-        dc_in_io,
-        dc_out_io,
-        tone_io,
-        env_io,
+        PostSettledInputs {
+            band_l,
+            band_r,
+            dry_lr,
+            delayed_peak,
+        },
+        coeffs,
+        state,
     );
 }
 
 #[inline(never)]
-#[allow(clippy::too_many_arguments)]
 pub(super) fn run_overdrive_post_stereo_buffered(
     n: usize,
-    band_l: &[f32],
-    band_r: &[f32],
-    delayed_peak: &[f64],
-    dc_pole: f64,
-    tone: f64,
-    attack: f64,
-    release: f64,
-    compute_restore: bool,
-    dc_in_io: &mut [f64; 2],
-    dc_out_io: &mut [f64; 2],
-    tone_io: &mut [f64; 2],
-    env_io: &mut [f64; 2],
+    inputs: PostBufferedInputs<'_>,
+    coeffs: PostBufferedCoeffs,
+    state: &mut PostStereoState,
     wet_l: &mut [f64; BLOCK_CHUNK],
     wet_r: &mut [f64; BLOCK_CHUNK],
     restore_out: &mut [f64; BLOCK_CHUNK],
 ) {
-    let mut dc_in = *dc_in_io;
-    let mut dc_out = *dc_out_io;
-    let mut tone_state = *tone_io;
-    let mut env = *env_io;
+    let band_l = inputs.band_l;
+    let band_r = inputs.band_r;
+    let delayed_peak = inputs.delayed_peak;
+    let dc_pole = coeffs.dc_pole;
+    let tone = coeffs.tone;
+    let attack = coeffs.attack;
+    let release = coeffs.release;
+    let compute_restore = coeffs.compute_restore;
+    let mut dc_in = state.dc_in;
+    let mut dc_out = state.dc_out;
+    let mut tone_state = state.tone;
+    let mut env = state.env;
     let n = n
         .min(BLOCK_CHUNK)
         .min(band_l.len())
@@ -787,8 +803,10 @@ pub(super) fn run_overdrive_post_stereo_buffered(
             };
         }
     }
-    *dc_in_io = dc_in;
-    *dc_out_io = dc_out;
-    *tone_io = tone_state;
-    *env_io = env;
+    *state = PostStereoState {
+        dc_in,
+        dc_out,
+        tone: tone_state,
+        env,
+    };
 }
