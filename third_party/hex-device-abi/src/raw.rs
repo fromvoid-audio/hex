@@ -199,6 +199,9 @@ fn validate_process_inputs(
 
 impl RawPackageModule {
     pub(crate) fn load(path: &Path) -> Result<Self, AbiStatus> {
+        if crate::is_in_realtime_callback() {
+            return Err(AbiStatus::InvalidState);
+        }
         let c_path =
             CString::new(path.as_os_str().as_bytes()).map_err(|_| AbiStatus::InvalidArg)?;
         // SAFETY: Valid NUL-terminated path; eager local binding keeps symbols isolated.
@@ -355,6 +358,9 @@ impl RawPackageModule {
         &self,
         sample_rate: u32,
     ) -> Result<RawPackageInstance, AbiStatus> {
+        if crate::is_in_realtime_callback() {
+            return Err(AbiStatus::InvalidState);
+        }
         if !hex_lattice_contract::is_supported_package_abi_sample_rate(sample_rate) {
             return Err(AbiStatus::InvalidRate);
         }
@@ -838,5 +844,70 @@ mod tests {
             before_destroys + 1,
             "control-thread drop must invoke C destroy normally"
         );
+    }
+
+    #[test]
+    fn realtime_callback_refuses_module_load_and_instance_creation() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+
+        static CREATE_CALLS: AtomicUsize = AtomicUsize::new(0);
+        unsafe extern "C" fn test_create(_sample_rate: u32, _out_ptr: *mut *mut c_void) -> i32 {
+            CREATE_CALLS.fetch_add(1, Ordering::SeqCst);
+            AbiStatus::Ok as i32
+        }
+
+        let module = RawPackageModule {
+            lease: Arc::new(LibraryLease {
+                raw: std::ptr::null_mut(),
+                vtable: AbiVtableV1 {
+                    struct_size: std::mem::size_of::<AbiVtableV1>() as u32,
+                    abi_version: PACKAGE_ABI_VERSION_V1,
+                    describe: None,
+                    parameter_descriptor: None,
+                    create: Some(test_create),
+                    destroy: None,
+                    set_state: None,
+                    get_state: None,
+                    process: None,
+                },
+                resource_vtable: None,
+                descriptor: AbiDescriptor {
+                    struct_size: std::mem::size_of::<AbiDescriptor>() as u32,
+                    magic: 0,
+                    abi_version: PACKAGE_ABI_VERSION_V1,
+                    device_kind: 0,
+                    state_version: 0,
+                    ui_version: 0,
+                    package_major: 0,
+                    package_minor: 0,
+                    package_patch: 0,
+                    reserved0: 0,
+                    capabilities: 0,
+                    reported_latency_frames: 0,
+                    tail_frames: 0,
+                    parameter_count: 0,
+                    max_state_bytes: 0,
+                    type_id_len: 0,
+                    reserved1: 0,
+                    type_id: [0; 128],
+                },
+            }),
+        };
+
+        let before_creates = CREATE_CALLS.load(Ordering::SeqCst);
+        {
+            let _rt = hex_lattice_contract::enter_realtime_callback();
+            assert_eq!(
+                RawPackageModule::load(Path::new("/nonexistent/should_not_dlopen.dylib")).err(),
+                Some(AbiStatus::InvalidState),
+                "load() must fail closed inside an RT callback without calling dlopen"
+            );
+            assert_eq!(
+                module.create_instance(48_000).err(),
+                Some(AbiStatus::InvalidState),
+                "create_instance() must fail closed inside an RT callback without calling FFI create"
+            );
+        }
+        assert_eq!(CREATE_CALLS.load(Ordering::SeqCst), before_creates);
     }
 }
