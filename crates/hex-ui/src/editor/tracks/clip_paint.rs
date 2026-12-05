@@ -2,6 +2,7 @@
 use super::*;
 
 mod audio_clip;
+mod clip_view;
 mod fallback_lane;
 mod lane_overlays;
 
