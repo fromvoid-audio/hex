@@ -315,7 +315,7 @@ fn retired_result_owns_backpressure_until_worker_destruction() {
         mailbox.test_pause_drain = true;
     }
     assert_eq!(result.note_chase, hex_engine::NoteChase::Off);
-    assert!(worker.retire_result(result).is_ok());
+    assert!(worker.retire_boxed_result(result).is_ok());
     assert_eq!(
         lock(&worker.shared.mailbox)
             .retired
@@ -370,9 +370,9 @@ fn shutdown_handoff_uses_empty_ready_slot_when_retirement_is_occupied() {
     drop(retired_graph);
     drop(held_graph);
 
-    assert!(worker.retire_result_for_shutdown(held).is_ok());
+    assert!(worker.retire_boxed_result_for_shutdown(held).is_ok());
     let overflow = worker
-        .retire_result_for_shutdown(overflow)
+        .retire_boxed_result_for_shutdown(overflow)
         .expect_err("both bounded worker slots are already occupied");
     assert!(Arc::ptr_eq(&overflow.prepared_revision, &overflow_graph));
     assert!(retired_weak.upgrade().is_some());

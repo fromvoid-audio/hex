@@ -5,6 +5,10 @@ use hex_engine::native_device_resources::ResourcePreparationError;
 use hex_engine::{AudioRootStorageSummary, AudioStorageLedgerReservation};
 use std::sync::atomic::{AtomicBool, Ordering};
 
+type AudioClipWaveformCell =
+    std::cell::RefCell<BTreeMap<hex_project::ClipId, service::AudioClipWaveform>>;
+type ResidentAssetMap = std::collections::HashMap<hex_project::AssetId, crate::ResidentAsset>;
+
 /// Explicit caller limits. No default, unlimited fallback, or reuse of the
 /// mutable-runtime/preroll budget. Future host/export custody must extend THIS
 /// reservation domain before any owning handle is exposed to those consumers.
@@ -344,7 +348,6 @@ impl Session {
     /// Any validation, budget, preparation, cancellation or publication failure
     /// leaves `self.editor`, `self.native_assets`, and `self.source_overviews`
     /// completely unchanged.
-    #[allow(clippy::type_complexity)] // Mirrors import_device_asset_prepared's exact control-side staging seam.
     pub(crate) fn execute_command_with_native_originals_prepared<T>(
         &mut self,
         command: Command,
@@ -356,9 +359,9 @@ impl Session {
             &MediaBank,
             Arc<hex_devices::SineTable>,
             &hex_engine::audio_transform::AudioTransformPreparation,
-            &std::cell::RefCell<BTreeMap<hex_project::ClipId, service::AudioClipWaveform>>,
+            &AudioClipWaveformCell,
             &hex_engine::native_device_resources::StagedNativeAssetView<'_>,
-            &std::collections::HashMap<hex_project::AssetId, crate::ResidentAsset>,
+            &ResidentAssetMap,
         ) -> Result<T, SessionError>,
         finalize: impl FnOnce(
             &Project,

@@ -233,24 +233,37 @@ pub(in crate::service) struct Lane {
     pub(super) next_attempt: Option<Instant>,
 }
 
+/// Borrowed worker/resident state needed to drive [`Lane::drive`].
+pub(in crate::service) struct AuditionDriveContext<'a> {
+    pub(in crate::service) mailbox: &'a Mailbox,
+    pub(in crate::service) session: &'a Session,
+    pub(in crate::service) canonical_source: Option<&'a Arc<CanonicalAudioSourceSnapshot>>,
+    pub(in crate::service) context: hex_engine::AudioSourceContext,
+    pub(in crate::service) current: &'a mut Option<resident_audio::Snapshot>,
+    pub(in crate::service) preview: &'a mut Option<resident_preview::Preview>,
+    pub(in crate::service) sink: &'a mut dyn WorkerAudioSink,
+    pub(in crate::service) admission: sampler_export::Admission<'a>,
+    pub(in crate::service) diagnostics: Option<&'a super::super::diagnostics::Hooks>,
+    pub(in crate::service) available: bool,
+}
+
 impl Lane {
     /// Runs only after the canonical FIFO and ready continuations were checked.
     /// Publication never holds the mailbox lock. Rejected preparations leave the
     /// last accepted graph running; restore retries at bounded cadence.
-    #[allow(clippy::too_many_arguments)] // Existing resident publication and source custody.
-    pub(in crate::service) fn drive(
-        &mut self,
-        mailbox: &Mailbox,
-        session: &Session,
-        canonical_source: Option<&Arc<CanonicalAudioSourceSnapshot>>,
-        context: hex_engine::AudioSourceContext,
-        current: &mut Option<resident_audio::Snapshot>,
-        preview: &mut Option<resident_preview::Preview>,
-        sink: &mut dyn WorkerAudioSink,
-        admission: sampler_export::Admission<'_>,
-        diagnostics: Option<&super::super::diagnostics::Hooks>,
-        available: bool,
-    ) -> bool {
+    pub(in crate::service) fn drive(&mut self, drive: AuditionDriveContext<'_>) -> bool {
+        let AuditionDriveContext {
+            mailbox,
+            session,
+            canonical_source,
+            context,
+            current,
+            preview,
+            sink,
+            admission,
+            diagnostics,
+            available,
+        } = drive;
         let desired = mailbox.lock().intent.clone();
         let held = match &desired {
             Intent::Held(target) if target.context() == context && available => {

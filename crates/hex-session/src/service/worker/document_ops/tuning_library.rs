@@ -292,7 +292,7 @@ pub(super) fn handle(ctx: &mut WorkerDispatch<'_>, request: Request) {
             // barrier commit; earlier queued project edits remain stale.
             let effective_revision = super::super::reconcile_barrier_revision(
                 expected_revision,
-                ctx.outcome.revision_before_request,
+                ctx.meta.revision_before_request,
                 ctx.worker.doc.revision,
             );
             let (result, prepared) = run_tuning_library_operation(
@@ -334,10 +334,10 @@ pub(super) fn handle(ctx: &mut WorkerDispatch<'_>, request: Request) {
                     .map(|(_, prepared)| prepared)
                 },
             );
-            ctx.outcome.tuning_library = Some(result);
+            ctx.outcome.payload = OutcomePayload::Document(DocumentOutcome::TuningLibrary(result));
             if let Some(prepared) = prepared {
                 ctx.worker.doc.unsaved = true;
-                ctx.outcome.replacement_revision = Some(prepared);
+                ctx.outcome.canonical.replacement_revision = Some(prepared);
             }
         }
 

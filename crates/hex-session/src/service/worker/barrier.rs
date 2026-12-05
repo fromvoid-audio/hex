@@ -191,9 +191,21 @@ impl WorkerLoop {
         } else {
             None
         };
-        let mut device_insert_proposal = None;
+        let request_complete = !matches!(
+            &request,
+            Request::ContinueSamplerEdit
+                | Request::ContinuePluginEffect
+                | Request::ContinueDeviceInsert
+                | Request::ContinuePluginEditor
+                | Request::ContinuePluginEditorRecording { .. }
+                | Request::ContinueRetiringEditorReplay
+                | Request::ContinuePluginParameters
+                | Request::ContinuePluginParameterConversion
+                | Request::ContinuePluginStateRestore
+                | Request::ContinueStoppedPlaybackRestore
+        );
+        let mut outcome = RequestOutcome::new(request_complete);
         let mut repeated_device_insert = false;
-        let device_insert_proposal_accepted = false;
         let loading_track_catalog = matches!(&request, Request::LoadTrackCatalogDevice { .. });
         let replacing_catalog_instrument = matches!(
             &request,
@@ -204,7 +216,7 @@ impl WorkerLoop {
         );
         if let Some(control) = request.builtin_device_insert_control() {
             if control.claim() {
-                device_insert_proposal = Some(Arc::clone(control));
+                outcome.with_device_insert(|insert| insert.proposal = Some(Arc::clone(control)));
             } else {
                 repeated_device_insert = true;
             }
@@ -260,63 +272,37 @@ impl WorkerLoop {
             Request::ResidentArrangementSeek(intent) => Some(intent.clone()),
             _ => None,
         };
-        let seek_submitted = false;
-        let request_complete = !matches!(
-            &request,
-            Request::ContinueSamplerEdit
-                | Request::ContinuePluginEffect
-                | Request::ContinueDeviceInsert
-                | Request::ContinuePluginEditor
-                | Request::ContinuePluginEditorRecording { .. }
-                | Request::ContinueRetiringEditorReplay
-                | Request::ContinuePluginParameters
-                | Request::ContinuePluginParameterConversion
-                | Request::ContinuePluginStateRestore
-                | Request::ContinueStoppedPlaybackRestore
-        );
-        let mut plugin_effect_complete = Vec::new();
         if publication_wait_failure.is_some()
             && matches!(&request, Request::ContinuePluginEffect)
             && let Some(pending) = pending_plugin_effect.take()
         {
-            plugin_effect_complete.push(pending.finish(events.sampler_edit_audio(), false));
+            outcome
+                .async_lanes
+                .plugin_effect_complete
+                .push(pending.finish(events.sampler_edit_audio(), false));
         }
-        let device_insert_confirmation = None;
-        let device_insert_complete = None;
         let plugin_parameter_observation = request.is_read_only_observation();
-        let plugin_parameters = None;
-        let plugin_parameter_conversion = None;
-        let mut sampler_edit_complete = None;
         if opening_project
             && retiring_editor_replacement_failure.is_none()
             && recording_barrier::failure(recording_barrier_completion).is_none()
             && let Some(gain) = pending_sampler_parameter.take()
         {
             gain.cancel().store(true, Ordering::Release);
-            sampler_edit_complete = Some(gain.request_id());
+            outcome.async_lanes.sampler_edit_complete = Some(gain.request_id());
             if let Some(audio) = events.sampler_edit_audio() {
                 audio.cancel_sampler_edit();
             }
         }
-        let midi_take_complete = match &request {
-            Request::CommitMidiTake { request_id, .. } => Some(MidiTakeCompletion {
+        if let Request::CommitMidiTake { request_id, .. } = &request {
+            outcome.payload = OutcomePayload::Clip(ClipOutcome::MidiTake(MidiTakeCompletion {
                 request_id: *request_id,
                 accepted: false,
-            }),
-            _ => None,
-        };
-        let computer_keyboard_complete = None;
-        let tuning_audition_complete = None;
-        let live_expression_complete = None;
-        let live_expression_note_only = None;
-        let computer_keyboard_playback = None;
-        let tuning_input_publication = None;
+            }));
+        }
         let bounce_complete = match &request {
             Request::BounceArrangement { control, .. } => Some(control.clone()),
             _ => None,
         };
-        let audio_batch_complete = None;
-        let audio_batch_failure = None;
         let rate_transition = match &request {
             Request::ChangeProjectSampleRate { choice, .. } => {
                 Some(project_rate::Transition::Apply(*choice))
@@ -328,46 +314,18 @@ impl WorkerLoop {
             }
             _ => None,
         };
-        let open_complete = false;
-        let save_complete = false;
-        let save_confirmation_required = false;
-        let project_replaced = false;
-        let replacement_revision = None;
-        let installed_verified_source = None;
-        let replacement_sources: Option<
-            Option<hex_engine::native_device_resources::ControlSamplerSources>,
-        > = None;
-        let comparison_changed = false;
-        let created = None;
         let revision_before_request = revision;
-        let duplicate_complete = false;
-        let restore_complete = None;
-        let stopped_playback_restore_complete = false;
-        let restore_prepared = None;
-        let status = None;
-        let error = None;
-        let resident_edit_source_unavailable = None;
-        let export_completion = None;
-        let export_job = None;
-        let gesture_ack = None;
-        let tuning_gesture_ack = None;
-        let tuning_gesture_request = false;
-        let tuning_library = None;
-        let gesture_protocol_ack = false;
-        let gesture_request = false;
-        let preview_prepared = None;
-        let preview_project = None;
         // Resolve source-bound UI edits on the worker before any gesture barrier. Invalid identities
         // and requests during a live draft cannot commit unrelated gesture history.
         // A valid request then uses the exact generic Edit publication path below,
         // including Created selection and keyboard/tuning preparation.
-        let cut_clipboard = None;
-        let cut_device_clipboard = None;
         let _ = defaults_root;
         AdmissionStep::Admitted(Box::new((
             request,
             RequestExecution {
                 meta: RequestMeta {
+                    request_document_intent,
+                    revision_before_request,
                     save_correlation,
                     defaults_directory,
                     recording_barrier_completion,
@@ -375,12 +333,16 @@ impl WorkerLoop {
                     retiring_editor_replacement_failure,
                     repeated_device_insert,
                     loading_track_catalog,
+                    replacing_catalog_instrument,
+                    time_range_copy,
                     track_switch_request,
                     midi_note_update,
                     locator_add,
                     arrangement_paste,
                     arrangement_duplicate,
                     seek_intent,
+                    rate_transition,
+                    private_sampler: false,
                     plugin_parameter_observation,
                     bounce_complete,
                     import_decode,
@@ -389,65 +351,9 @@ impl WorkerLoop {
                     failed_plugin_adoption: None,
                     comparison_binding: None,
                     sampler_load_complete: None,
-                },
-                outcome: RequestOutcome {
-                    request_document_intent,
-                    device_insert_proposal,
-                    device_insert_proposal_accepted,
-                    replacing_catalog_instrument,
-                    time_range_copy,
-                    seek_submitted,
-                    request_complete,
-                    plugin_effect_complete,
-                    device_insert_confirmation,
-                    device_insert_complete,
-                    plugin_parameters,
-                    plugin_parameter_conversion,
-                    sampler_edit_complete,
-                    midi_take_complete,
-                    computer_keyboard_complete,
-                    tuning_audition_complete,
-                    live_expression_complete,
-                    live_expression_note_only,
-                    computer_keyboard_playback,
-                    tuning_input_publication,
-                    audio_batch_complete,
-                    audio_batch_failure,
-                    rate_transition,
-                    open_complete,
-                    save_complete,
-                    save_confirmation_required,
-                    project_replaced,
-                    replacement_revision,
-                    installed_verified_source,
-                    replacement_sources,
-                    comparison_changed,
-                    created,
-                    revision_before_request,
-                    duplicate_complete,
-                    restore_complete,
-                    stopped_playback_restore_complete,
-                    restore_prepared,
-                    status,
-                    error,
-                    resident_edit_source_unavailable,
-                    export_completion,
-                    export_job,
-                    gesture_ack,
-                    tuning_gesture_ack,
-                    tuning_gesture_request,
-                    tuning_library,
-                    gesture_protocol_ack,
-                    gesture_request,
-                    preview_prepared,
-                    preview_project,
-                    cut_clipboard,
-                    cut_device_clipboard,
-                    failed_plugin_adoption: false,
-                    failed_plugin_publication_confirmed: false,
-                    private_sampler: false,
                     pending_unit_originals: Vec::new(),
                 },
+                outcome,
             },
         )))
     }
@@ -490,11 +396,11 @@ impl WorkerLoop {
         let recording_barrier_completion = exec.meta.recording_barrier_completion;
         let publication_wait_failure = exec.meta.publication_wait_failure;
         let retiring_editor_replacement_failure = exec.meta.retiring_editor_replacement_failure;
-        let mut gesture_ack = exec.outcome.gesture_ack.take();
-        let mut tuning_gesture_ack = exec.outcome.tuning_gesture_ack.take();
-        let mut gesture_protocol_ack = exec.outcome.gesture_protocol_ack;
-        let mut restore_prepared = exec.outcome.restore_prepared.take();
-        let mut tuning_input_publication = exec.outcome.tuning_input_publication.take();
+        let mut gesture_ack = exec.outcome.playback.gesture_ack.take();
+        let mut tuning_gesture_ack = exec.outcome.playback.tuning_gesture_ack.take();
+        let mut gesture_protocol_ack = exec.outcome.playback.gesture_protocol_ack;
+        let mut restore_prepared = exec.outcome.playback.restore_prepared.take();
+        let mut tuning_input_publication = exec.outcome.playback.tuning_input_publication.take();
         let barrier = request.finalizes_parameter_gesture();
         // Reject stale comparison ownership before a barrier could commit an
         // unrelated live draft. Valid requests still use the existing barrier.
@@ -810,11 +716,15 @@ impl WorkerLoop {
                             source,
                             target,
                             prepared,
-                            project_generation,
-                            revision,
-                            keyboard_activation.as_ref(),
-                            keyboard_tuning_hint.as_ref(),
-                            audition_activation.as_ref(),
+                            hex_engine::AudioSourceContext {
+                                project_generation,
+                                editor_revision: revision,
+                            },
+                            TuningInputState {
+                                activation: keyboard_activation.as_ref(),
+                                hint: keyboard_tuning_hint.as_ref(),
+                                audition: audition_activation.as_ref(),
+                            },
                             true,
                         )?;
                         Ok(())
@@ -855,11 +765,11 @@ impl WorkerLoop {
         }
         self.core.revision = revision;
         self.core.unsaved = unsaved;
-        exec.outcome.gesture_ack = gesture_ack;
-        exec.outcome.tuning_gesture_ack = tuning_gesture_ack;
-        exec.outcome.gesture_protocol_ack = gesture_protocol_ack;
-        exec.outcome.restore_prepared = restore_prepared;
-        exec.outcome.tuning_input_publication = tuning_input_publication;
+        exec.outcome.playback.gesture_ack = gesture_ack;
+        exec.outcome.playback.tuning_gesture_ack = tuning_gesture_ack;
+        exec.outcome.playback.gesture_protocol_ack = gesture_protocol_ack;
+        exec.outcome.playback.restore_prepared = restore_prepared;
+        exec.outcome.playback.tuning_input_publication = tuning_input_publication;
         barrier_failure
     }
 }

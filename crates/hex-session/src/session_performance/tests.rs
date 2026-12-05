@@ -220,10 +220,12 @@ fn two_track_session_performance_commits_with_original_sources_one_undo_save_reo
     let mut live = SessionPlayback::new(Arc::clone(&initial_rev)).unwrap();
     let binding = SessionPerformanceBinding::capture(
         &session,
-        1,
-        10,
-        1,
-        1,
+        SessionPerformanceEnvelope {
+            output_identity: 1,
+            audio_revision: 10,
+            control_generation: 1,
+            transport_epoch: 1,
+        },
         &[midi_track, audio_track],
         0,
         &[
@@ -364,10 +366,12 @@ fn stale_project_overflow_cancel_and_discontinuity_refuse_without_mutating() {
     let snapshot_before = session.project().clone();
     let binding = SessionPerformanceBinding::capture(
         &session,
-        7,
-        2,
-        1,
-        1,
+        SessionPerformanceEnvelope {
+            output_identity: 7,
+            audio_revision: 2,
+            control_generation: 1,
+            transport_epoch: 1,
+        },
         &[midi_track, audio_track],
         0,
         &[],

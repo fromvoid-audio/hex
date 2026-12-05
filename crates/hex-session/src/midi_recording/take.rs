@@ -22,7 +22,9 @@ struct Held {
 }
 /// Mutable assembly on control only. An error leaves the captured prefix owned
 /// here; it must be presented as incomplete rather than committed automatically.
-pub struct MidiTake {
+pub struct MidiTake(Box<MidiTakeState>);
+
+struct MidiTakeState {
     first: u64,
     end: u64,
     loop_region: Option<(u64, u64)>,
@@ -86,7 +88,7 @@ impl MidiTake {
         let mut held = Vec::new();
         held.try_reserve_exact(MAX_HELD)
             .map_err(|_| "could not reserve midi take gates")?;
-        Ok(Self {
+        Ok(Self(Box::new(MidiTakeState {
             first,
             end,
             loop_region,
@@ -100,22 +102,113 @@ impl MidiTake {
             onsets: 0,
             finished: None,
             faulted: false,
-        })
+        })))
     }
     pub fn push(
         &mut self,
         event: AcceptedMidiNote,
         content_frame: u64,
     ) -> Result<(), &'static str> {
-        if self.finished.is_some() || self.faulted {
+        if self.0.finished.is_some() || self.0.faulted {
             return Err("midi take is no longer recording");
         }
-        let result = self.push_inner(event, content_frame);
+        let result = self.0.push_inner(event, content_frame);
         if result.is_err() {
-            self.faulted = true;
+            self.0.faulted = true;
         }
         result
     }
+    /// Close gates at the last confirmed delivered boundary. This never uses a
+    /// reset transport position or wall clock. Repeated finish preserves notes.
+    pub fn finish(&mut self, clock: MidiCaptureClock) -> Result<u64, &'static str> {
+        let result = self.0.finish_inner(clock);
+        if result.is_err() {
+            self.0.faulted = true;
+        }
+        result
+    }
+    /// Borrow captured spans without consuming them; only a successful commit
+    /// acknowledgment authorizes the editor to retire this take.
+    pub fn notes(&self) -> &[RecordedMidiNote] {
+        &self.0.notes
+    }
+    /// Borrow currently held (not-yet-released) notes for live recording preview.
+    /// Each note's `start_frame` is latency-compensated; callers render its live
+    /// right edge at the current playhead frame (`>= start_frame`).
+    pub fn held_notes(&self) -> impl Iterator<Item = RecordedMidiNote> + '_ {
+        self.0.held.iter().map(|entry| entry.note)
+    }
+    /// Project held gates on the same compensated loop pass as delivery.
+    /// Outside a loop, use the visible cursor. Stale observations cannot
+    /// rewind the last confirmed event.
+    pub fn held_notes_at(
+        &self,
+        cursor: u64,
+        performance: Option<u64>,
+    ) -> impl Iterator<Item = RecordedMidiNote> + '_ {
+        self.0.held_notes_at(cursor, performance)
+    }
+    /// Take origin frame bound when capture armed.
+    pub fn first_frame(&self) -> u64 {
+        self.0.first
+    }
+    /// Borrow captured per-note expression index-aligned with `notes()`.
+    pub fn note_expressions(&self) -> &[RecordedNoteExpression] {
+        &self.0.expressions
+    }
+    /// Transfer the completed spans to immutable commit storage without
+    /// cloning the per-note curves. Return the entire take on failure.
+    pub fn finish_for_commit(
+        mut self,
+        clock: MidiCaptureClock,
+    ) -> Result<super::CompletedMidiTake, (Self, &'static str)> {
+        let stop_frame = match self.finish(clock) {
+            Ok(frame) => frame,
+            Err(reason) => return Err((self, reason)),
+        };
+        // Content order drives previews and validation. After a wrap, a
+        // later author can precede an older one in that order.
+        let author_order = if self.0.onset_order.is_sorted() {
+            None
+        } else {
+            let mut indices = Vec::new();
+            if indices.try_reserve_exact(self.0.onsets).is_err() {
+                return Err((self, "could not reserve midi loop author order"));
+            }
+            indices.resize(self.0.onsets, u16::MAX);
+            for (index, &onset) in self.0.onset_order.iter().enumerate() {
+                indices[usize::from(onset)] = index as u16;
+            }
+            // Preroll can omit collapsed gates, leaving gaps in onset IDs.
+            indices.retain(|&i| i != u16::MAX);
+            Some(super::MidiAuthorOrder(indices))
+        };
+        let state = *self.0;
+        let expressions = if state
+            .expressions
+            .iter()
+            .all(RecordedNoteExpression::is_empty)
+        {
+            Vec::new()
+        } else {
+            state.expressions
+        };
+        Ok(super::CompletedMidiTake {
+            stop_frame,
+            notes: state.notes,
+            author_order,
+            expressions,
+        })
+    }
+    pub fn complete(&self) -> bool {
+        self.0.finished.is_some() && !self.0.faulted
+    }
+    pub fn interrupt(&mut self) {
+        self.0.faulted = true;
+    }
+}
+
+impl MidiTakeState {
     fn position_at(&self, performance_frame: u64) -> Result<(u64, u64), &'static str> {
         let elapsed = performance_frame
             .checked_sub(self.origin.performance_frame)
@@ -271,15 +364,6 @@ impl MidiTake {
         self.previous = Some((expected_pass, frame, event.performance_frame));
         Ok(())
     }
-    /// Close gates at the last confirmed delivered boundary. This never uses a
-    /// reset transport position or wall clock. Repeated finish preserves notes.
-    pub fn finish(&mut self, clock: MidiCaptureClock) -> Result<u64, &'static str> {
-        let result = self.finish_inner(clock);
-        if result.is_err() {
-            self.faulted = true;
-        }
-        result
-    }
     fn finish_inner(&mut self, clock: MidiCaptureClock) -> Result<u64, &'static str> {
         if self.faulted {
             return Err("interrupted midi take must be retained or discarded");
@@ -369,21 +453,7 @@ impl MidiTake {
         self.onset_order.push(held.onset);
     }
 
-    /// Borrow captured spans without consuming them; only a successful commit
-    /// acknowledgment authorizes the editor to retire this take.
-    pub fn notes(&self) -> &[RecordedMidiNote] {
-        &self.notes
-    }
-    /// Borrow currently held (not-yet-released) notes for live recording preview.
-    /// Each note's `start_frame` is latency-compensated; callers render its live
-    /// right edge at the current playhead frame (`>= start_frame`).
-    pub fn held_notes(&self) -> impl Iterator<Item = RecordedMidiNote> + '_ {
-        self.held.iter().map(|entry| entry.note)
-    }
-    /// Project held gates on the same compensated loop pass as delivery.
-    /// Outside a loop, use the visible cursor. Stale observations cannot
-    /// rewind the last confirmed event.
-    pub fn held_notes_at(
+    fn held_notes_at(
         &self,
         cursor: u64,
         performance: Option<u64>,
@@ -410,65 +480,6 @@ impl MidiTake {
                 ..entry.note
             }
         })
-    }
-
-    /// Take origin frame bound when capture armed.
-    pub fn first_frame(&self) -> u64 {
-        self.first
-    }
-    /// Borrow captured per-note expression index-aligned with `notes()`.
-    pub fn note_expressions(&self) -> &[RecordedNoteExpression] {
-        &self.expressions
-    }
-    /// Transfer the completed spans to immutable commit storage without
-    /// cloning the per-note curves. Return the entire take on failure.
-    #[allow(clippy::result_large_err)] // Return ownership intact on refusal.
-    pub fn finish_for_commit(
-        mut self,
-        clock: MidiCaptureClock,
-    ) -> Result<super::CompletedMidiTake, (Self, &'static str)> {
-        let stop_frame = match self.finish(clock) {
-            Ok(frame) => frame,
-            Err(reason) => return Err((self, reason)),
-        };
-        // Content order drives previews and validation. After a wrap, a
-        // later author can precede an older one in that order.
-        let author_order = if self.onset_order.is_sorted() {
-            None
-        } else {
-            let mut indices = Vec::new();
-            if indices.try_reserve_exact(self.onsets).is_err() {
-                return Err((self, "could not reserve midi loop author order"));
-            }
-            indices.resize(self.onsets, u16::MAX);
-            for (index, &onset) in self.onset_order.iter().enumerate() {
-                indices[usize::from(onset)] = index as u16;
-            }
-            // Preroll can omit collapsed gates, leaving gaps in onset IDs.
-            indices.retain(|&i| i != u16::MAX);
-            Some(super::MidiAuthorOrder(indices))
-        };
-        let expressions = if self
-            .expressions
-            .iter()
-            .all(RecordedNoteExpression::is_empty)
-        {
-            Vec::new()
-        } else {
-            self.expressions
-        };
-        Ok(super::CompletedMidiTake {
-            stop_frame,
-            notes: self.notes,
-            author_order,
-            expressions,
-        })
-    }
-    pub fn complete(&self) -> bool {
-        self.finished.is_some() && !self.faulted
-    }
-    pub fn interrupt(&mut self) {
-        self.faulted = true;
     }
 }
 

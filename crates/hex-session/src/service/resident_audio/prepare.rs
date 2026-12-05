@@ -10,6 +10,18 @@ struct RevisionContinuations<'a> {
     context: hex_engine::AudioSourceContext,
 }
 
+/// Inputs required to compile one hosted resident revision.
+struct HostedCompileInputs<'a> {
+    media: &'a MediaBank,
+    table: Arc<hex_devices::SineTable>,
+    transforms: &'a hex_engine::audio_transform::AudioTransformPreparation,
+    waveforms: &'a std::cell::RefCell<BTreeMap<hex_project::ClipId, AudioClipWaveform>>,
+    resources: &'a PreparedDeviceResources,
+    file_sources: Option<&'a ResidentFileSet>,
+    options: &'a PrepareOptions<'a>,
+    context: hex_engine::AudioSourceContext,
+}
+
 /// Audited base totals from one `admit_with_requirements_inventory` pass,
 /// excluding the caller's scalar runtime and construction-growth allowances.
 /// Valid only while the inspected resource union itself has not changed.
@@ -305,14 +317,16 @@ impl Inputs<'_> {
         let prepared = self.compile_hosted_revision(
             project,
             sink,
-            media,
-            table,
-            transforms,
-            waveforms,
-            &resources,
-            file_sources.as_ref(),
-            &options,
-            context,
+            HostedCompileInputs {
+                media,
+                table,
+                transforms,
+                waveforms,
+                resources: &resources,
+                file_sources: file_sources.as_ref(),
+                options: &options,
+                context,
+            },
         )?;
         let prepared = self.apply_revision_continuations(
             prepared,
@@ -691,20 +705,22 @@ impl Inputs<'_> {
         Ok(Some(files))
     }
 
-    #[allow(clippy::too_many_arguments)]
     fn compile_hosted_revision(
         &self,
         project: &Project,
         sink: &mut dyn WorkerAudioSink,
-        media: &MediaBank,
-        table: Arc<hex_devices::SineTable>,
-        transforms: &hex_engine::audio_transform::AudioTransformPreparation,
-        waveforms: &std::cell::RefCell<BTreeMap<hex_project::ClipId, AudioClipWaveform>>,
-        resources: &PreparedDeviceResources,
-        file_sources: Option<&ResidentFileSet>,
-        options: &PrepareOptions<'_>,
-        context: hex_engine::AudioSourceContext,
+        inputs: HostedCompileInputs<'_>,
     ) -> Result<PreparedRevision, SessionError> {
+        let HostedCompileInputs {
+            media,
+            table,
+            transforms,
+            waveforms,
+            resources,
+            file_sources,
+            options,
+            context,
+        } = inputs;
         let offline = options.offline;
         let work = resources.compiler_scan_work_on_control(project)?;
         let external_inputs = if offline.is_none() && !self.automation_record_tracks.is_empty() {
@@ -719,14 +735,17 @@ impl Inputs<'_> {
             crate::prepare_with_waveforms_using(project, media, transforms, waveforms, || {
                 media.prepare_with_device_resources_catalog_and_inputs(
                     project,
-                    Arc::clone(&table),
-                    self.current
-                        .filter(|_| offline.is_none())
-                        .map(|s| s.prepared.session().as_ref()),
-                    transforms,
-                    resources,
-                    work,
-                    self.shutdown,
+                    hex_engine::PreparedDeviceResourcesInputs {
+                        sine_table: Arc::clone(&table),
+                        previous_session: self
+                            .current
+                            .filter(|_| offline.is_none())
+                            .map(|s| s.prepared.session().as_ref()),
+                        transforms,
+                        resources,
+                        max_scan_frames: work,
+                        cancel: self.shutdown,
+                    },
                     file_sources.map(|sources| sources.metadata()),
                     effects,
                     self.native_parameter_input,

@@ -27,12 +27,14 @@ use attempt::{
 };
 pub(in crate::service) use attempt::{Operation, Pending, Progress};
 pub(in crate::service) use classify::{
-    BrowserEdit, graph_edit_operation, is_tempo_edit, resident_graph_edit_operation,
-    running_main_power_on, running_return_power_on, running_return_power_target,
-    should_stage_resident_graph_edit, stages_main_power_off, stopped_hosted_power,
-    submit_browser_edit_with_originals,
+    BrowserEdit, BrowserEditRequest, graph_edit_operation, is_tempo_edit,
+    resident_graph_edit_operation, running_main_power_on, running_return_power_on,
+    running_return_power_target, should_stage_resident_graph_edit, stages_main_power_off,
+    stopped_hosted_power, submit_browser_edit_with_originals,
 };
 use classify::{
     catalog_graph_edit_operation, hosted_membership_operation, staged_resident_operation,
 };
 use pending::insert_receipt;
+pub(in crate::service) use resident_session::ResidentDeviceInsertRequest;
+pub(in crate::service) use verified_session::VerifiedGraphEditRequest;

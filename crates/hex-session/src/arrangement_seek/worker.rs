@@ -264,16 +264,15 @@ impl ArrangementSeekWorker {
     }
 
     /// Return a UI-stale candidate to the worker's bounded retirement slot.
-    /// The result is returned unchanged when the slot is occupied or the
-    /// worker is shutting down, so the caller can retain ownership and retry.
-    #[allow(clippy::result_large_err)] // Preserve the candidate intact on backpressure.
-    pub fn retire_result(
+    /// The result is returned boxed and unchanged when the slot is occupied or
+    /// the worker is shutting down, so the caller can retain ownership and retry.
+    pub fn retire_boxed_result(
         &self,
         result: ArrangementSeekResult,
-    ) -> Result<(), ArrangementSeekResult> {
+    ) -> Result<(), Box<ArrangementSeekResult>> {
         let mut mailbox = lock(&self.shared.mailbox);
         if mailbox.shutdown || mailbox.retired.is_some() {
-            return Err(result);
+            return Err(Box::new(result));
         }
         mailbox.retired = Some(result);
         drop(mailbox);
@@ -284,21 +283,20 @@ impl ArrangementSeekWorker {
     /// Return a UI-held result during owner teardown. Prefer the normal
     /// retirement slot; if it is occupied, use the ready slot only when empty.
     /// The worker's shutdown path drains both slots on its own thread.
-    #[allow(clippy::result_large_err)] // The result remains intact if both bounded slots are occupied.
-    pub fn retire_result_for_shutdown(
+    pub fn retire_boxed_result_for_shutdown(
         &self,
         result: ArrangementSeekResult,
-    ) -> Result<(), ArrangementSeekResult> {
+    ) -> Result<(), Box<ArrangementSeekResult>> {
         let mut mailbox = lock(&self.shared.mailbox);
         if mailbox.shutdown {
-            return Err(result);
+            return Err(Box::new(result));
         }
         if mailbox.retired.is_none() {
             mailbox.retired = Some(result);
         } else if mailbox.ready.is_none() {
             mailbox.ready = Some(result);
         } else {
-            return Err(result);
+            return Err(Box::new(result));
         }
         drop(mailbox);
         self.shared.wake.notify_one();

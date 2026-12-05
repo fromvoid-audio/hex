@@ -64,17 +64,27 @@ pub(crate) fn import(
         .map_err(|error| hex_storage::text::lowercase_outside_verbatim(&error.to_string()))
 }
 
-#[allow(clippy::too_many_arguments)]
+/// Borrowed worker compilation, admission, and decode context for single-file
+/// audio imports.
+pub(super) struct AudioImportContext<'a> {
+    pub(super) previous: Option<&'a PreparedRevision>,
+    pub(super) admission: sampler_export::Admission<'a>,
+    pub(super) decode: &'a mut truncated_import::ImportDecode,
+}
+
 pub(crate) fn import_to_track(
     session: &mut Session,
     path: PathBuf,
     track: hex_project::TrackId,
     start: u64,
-    previous: Option<&PreparedRevision>,
     overwrite: bool,
-    admission: sampler_export::Admission<'_>,
-    decode: &mut truncated_import::ImportDecode,
+    import_ctx: AudioImportContext<'_>,
 ) -> Result<Arc<PreparedRevision>, String> {
+    let AudioImportContext {
+        previous,
+        admission,
+        decode,
+    } = import_ctx;
     let path = absolute_document_path(&path)?;
     let reused = session.unchanged_resident_import(&path);
     if reused.is_none()
@@ -165,17 +175,19 @@ pub(crate) fn import_to_new_track(
         .map_err(|error| hex_storage::text::lowercase_outside_verbatim(&error.to_string()))
 }
 
-#[allow(clippy::too_many_arguments)]
 pub(crate) fn import_to_new_track_with_gain(
     session: &mut Session,
     path: PathBuf,
     before_track: Option<hex_project::TrackId>,
     start: u64,
     gain: f32,
-    previous: Option<&PreparedRevision>,
-    admission: sampler_export::Admission<'_>,
-    decode: &mut truncated_import::ImportDecode,
+    import_ctx: AudioImportContext<'_>,
 ) -> Result<Arc<PreparedRevision>, String> {
+    let AudioImportContext {
+        previous,
+        admission,
+        decode,
+    } = import_ctx;
     let options = crate::import_batch::AudioImportOptions {
         new_track_gain: Some(gain),
         overwrite: false,
@@ -195,12 +207,14 @@ pub(crate) fn import_to_new_track_with_gain(
     {
         let expected = session.project().clone();
         return session
-            .import_verified_batch_revision(
-                vec![source],
-                destination,
-                &expected,
-                previous,
-                options,
+            .import_verified_batch_with(
+                crate::verified_import::VerifiedBatchImport {
+                    sources: vec![source],
+                    destination,
+                    expected: &expected,
+                    previous,
+                    options,
+                },
                 || Ok(()),
                 crate::import_batch::prepare_asset_free,
             )
@@ -216,12 +230,14 @@ pub(crate) fn import_to_new_track_with_gain(
         .map_err(|e| e.to_string())?;
     let expected = session.project().clone();
     session
-        .import_prepared_batch_revision_using(
-            vec![prepared],
-            destination,
-            &expected,
-            previous,
-            options,
+        .import_prepared_batch_with(
+            crate::import_batch::PreparedBatchImport {
+                prepared: vec![prepared],
+                destination,
+                expected_project: &expected,
+                previous,
+                options,
+            },
             || Ok(()),
             crate::import_batch::prepare_asset_free,
         )
@@ -286,7 +302,7 @@ pub(super) fn handle(ctx: &mut WorkerDispatch<'_>, request: Request) -> ControlF
             let cancellation = RequestCancellation::new(
                 Arc::clone(&ctx.worker.doc.session.shutdown),
                 Arc::clone(&ctx.worker.doc.document_intent),
-                ctx.outcome.request_document_intent,
+                ctx.meta.request_document_intent,
             );
             let mut admit = || {
                 if cancellation.is_cancelled() {
@@ -375,8 +391,8 @@ pub(super) fn handle(ctx: &mut WorkerDispatch<'_>, request: Request) -> ControlF
                         ctx.worker.media.resident_snapshot = Some(snapshot);
                     }
                     ctx.worker.doc.unsaved = true;
-                    ctx.outcome.created = Some(result);
-                    ctx.outcome.replacement_revision = Some(prepared);
+                    ctx.outcome.canonical.created = Some(result);
+                    ctx.outcome.canonical.replacement_revision = Some(prepared);
                     ctx.outcome.status = Some("project sample inserted".into());
                 }
                 Err(reason) => {
@@ -396,7 +412,10 @@ pub(super) fn handle(ctx: &mut WorkerDispatch<'_>, request: Request) -> ControlF
             options,
             audition_timing,
         } => {
-            ctx.outcome.audio_batch_complete = Some(Arc::clone(&control));
+            ctx.outcome.payload = OutcomePayload::Clip(ClipOutcome::AudioBatch {
+                complete: Some(Arc::clone(&control)),
+                failure: None,
+            });
             let timing = if paths.len() == 1 {
                 audition_timing
             } else {
@@ -455,7 +474,7 @@ pub(super) fn handle(ctx: &mut WorkerDispatch<'_>, request: Request) -> ControlF
                         let cancellation = RequestCancellation::new(
                             Arc::clone(&ctx.worker.doc.session.shutdown),
                             Arc::clone(&ctx.worker.doc.document_intent),
-                            ctx.outcome.request_document_intent,
+                            ctx.meta.request_document_intent,
                         ).with_audio_batch(&control);
                         return job.run_with_storage_admission_using(
                             &mut ctx.worker.doc.session, ctx.worker.media.compiled.as_ref().map(|(_, prepared)| prepared.as_ref()), || actual,
@@ -479,14 +498,17 @@ pub(super) fn handle(ctx: &mut WorkerDispatch<'_>, request: Request) -> ControlF
             };
             match result {
                 Ok(None) => {
-                    ctx.outcome.audio_batch_complete = None;
+                    ctx.outcome.payload = OutcomePayload::Clip(ClipOutcome::AudioBatch {
+                        complete: None,
+                        failure: None,
+                    });
                 }
                 Ok(Some((_, prepared))) => {
                     if let Some(snapshot) = imported_resident {
                         ctx.worker.media.resident_snapshot = Some(snapshot);
                     }
                     ctx.worker.doc.unsaved = true;
-                    ctx.outcome.replacement_revision = Some(prepared);
+                    ctx.outcome.canonical.replacement_revision = Some(prepared);
                     ctx.outcome.status = Some("audio batch imported · one undo".into());
                 }
                 Err(reason) => {
@@ -498,10 +520,13 @@ pub(super) fn handle(ctx: &mut WorkerDispatch<'_>, request: Request) -> ControlF
                         source,
                     } = reason
                     {
-                        ctx.outcome.audio_batch_failure = Some(AudioBatchMemberFailure {
-                            member,
-                            path,
-                            explanation: source.to_string(),
+                        ctx.outcome.payload = OutcomePayload::Clip(ClipOutcome::AudioBatch {
+                            complete: Some(Arc::clone(&control)),
+                            failure: Some(AudioBatchMemberFailure {
+                                member,
+                                path,
+                                explanation: source.to_string(),
+                            }),
                         });
                     }
                 }
@@ -617,7 +642,7 @@ pub(super) fn handle(ctx: &mut WorkerDispatch<'_>, request: Request) -> ControlF
             match result {
                 Ok(prepared) => {
                     ctx.worker.doc.unsaved = true;
-                    ctx.outcome.replacement_revision = Some(prepared);
+                    ctx.outcome.canonical.replacement_revision = Some(prepared);
                     ctx.outcome.status = Some("audio imported".into());
                 }
                 Err(reason) => ctx.outcome.error = Some(reason.to_string()),
@@ -646,7 +671,7 @@ pub(super) fn handle(ctx: &mut WorkerDispatch<'_>, request: Request) -> ControlF
         ) {
             Ok(prepared) => {
                 ctx.worker.doc.unsaved = true;
-                ctx.outcome.replacement_revision = Some(prepared);
+                ctx.outcome.canonical.replacement_revision = Some(prepared);
                 ctx.outcome.status = Some("audio imported".into());
             }
             Err(reason) => ctx.outcome.error = Some(reason),
@@ -657,27 +682,30 @@ pub(super) fn handle(ctx: &mut WorkerDispatch<'_>, request: Request) -> ControlF
             path,
             track,
             start,
-            ctx.worker
-                .media
-                .compiled
-                .as_ref()
-                .map(|(_, artifact)| artifact.as_ref()),
             false,
-            ctx.worker.io.export_lane.admission_with_resident_owners(
-                ctx.worker.media.compiled.as_ref().map(|(_, p)| {
-                    hex_engine::native_device_resources::ControlSamplerSelection {
-                        sources: ctx.worker.media.current_sources.as_ref(),
-                        prepared: Some(p),
-                    }
-                }),
-                ctx.worker.media.resident_seek.as_ref(),
-                ctx.worker.media.resident_preview.as_ref(),
-            ),
-            &mut ctx.worker.media.import_decode,
+            AudioImportContext {
+                previous: ctx
+                    .worker
+                    .media
+                    .compiled
+                    .as_ref()
+                    .map(|(_, artifact)| artifact.as_ref()),
+                admission: ctx.worker.io.export_lane.admission_with_resident_owners(
+                    ctx.worker.media.compiled.as_ref().map(|(_, p)| {
+                        hex_engine::native_device_resources::ControlSamplerSelection {
+                            sources: ctx.worker.media.current_sources.as_ref(),
+                            prepared: Some(p),
+                        }
+                    }),
+                    ctx.worker.media.resident_seek.as_ref(),
+                    ctx.worker.media.resident_preview.as_ref(),
+                ),
+                decode: &mut ctx.worker.media.import_decode,
+            },
         ) {
             Ok(prepared) => {
                 ctx.worker.doc.unsaved = true;
-                ctx.outcome.replacement_revision = Some(prepared);
+                ctx.outcome.canonical.replacement_revision = Some(prepared);
                 ctx.outcome.status = Some("audio imported to selected track".into());
             }
             Err(reason) => ctx.outcome.error = Some(reason),
@@ -689,27 +717,30 @@ pub(super) fn handle(ctx: &mut WorkerDispatch<'_>, request: Request) -> ControlF
                 path,
                 track,
                 start,
-                ctx.worker
-                    .media
-                    .compiled
-                    .as_ref()
-                    .map(|(_, artifact)| artifact.as_ref()),
                 true,
-                ctx.worker.io.export_lane.admission_with_resident_owners(
-                    ctx.worker.media.compiled.as_ref().map(|(_, p)| {
-                        hex_engine::native_device_resources::ControlSamplerSelection {
-                            sources: ctx.worker.media.current_sources.as_ref(),
-                            prepared: Some(p),
-                        }
-                    }),
-                    ctx.worker.media.resident_seek.as_ref(),
-                    ctx.worker.media.resident_preview.as_ref(),
-                ),
-                &mut ctx.worker.media.import_decode,
+                AudioImportContext {
+                    previous: ctx
+                        .worker
+                        .media
+                        .compiled
+                        .as_ref()
+                        .map(|(_, artifact)| artifact.as_ref()),
+                    admission: ctx.worker.io.export_lane.admission_with_resident_owners(
+                        ctx.worker.media.compiled.as_ref().map(|(_, p)| {
+                            hex_engine::native_device_resources::ControlSamplerSelection {
+                                sources: ctx.worker.media.current_sources.as_ref(),
+                                prepared: Some(p),
+                            }
+                        }),
+                        ctx.worker.media.resident_seek.as_ref(),
+                        ctx.worker.media.resident_preview.as_ref(),
+                    ),
+                    decode: &mut ctx.worker.media.import_decode,
+                },
             ) {
                 Ok(prepared) => {
                     ctx.worker.doc.unsaved = true;
-                    ctx.outcome.replacement_revision = Some(prepared);
+                    ctx.outcome.canonical.replacement_revision = Some(prepared);
                     ctx.outcome.status = Some("audio imported, overlapping clips cut".into());
                 }
                 Err(reason) => ctx.outcome.error = Some(reason),
@@ -744,7 +775,7 @@ pub(super) fn handle(ctx: &mut WorkerDispatch<'_>, request: Request) -> ControlF
         ) {
             Ok(prepared) => {
                 ctx.worker.doc.unsaved = true;
-                ctx.outcome.replacement_revision = Some(prepared);
+                ctx.outcome.canonical.replacement_revision = Some(prepared);
                 ctx.outcome.status = Some("audio imported to new track".into());
             }
             Err(reason) => ctx.outcome.error = Some(reason),
@@ -761,26 +792,29 @@ pub(super) fn handle(ctx: &mut WorkerDispatch<'_>, request: Request) -> ControlF
             before_track,
             start,
             gain,
-            ctx.worker
-                .media
-                .compiled
-                .as_ref()
-                .map(|(_, artifact)| artifact.as_ref()),
-            ctx.worker.io.export_lane.admission_with_resident_owners(
-                ctx.worker.media.compiled.as_ref().map(|(_, p)| {
-                    hex_engine::native_device_resources::ControlSamplerSelection {
-                        sources: ctx.worker.media.current_sources.as_ref(),
-                        prepared: Some(p),
-                    }
-                }),
-                ctx.worker.media.resident_seek.as_ref(),
-                ctx.worker.media.resident_preview.as_ref(),
-            ),
-            &mut ctx.worker.media.import_decode,
+            AudioImportContext {
+                previous: ctx
+                    .worker
+                    .media
+                    .compiled
+                    .as_ref()
+                    .map(|(_, artifact)| artifact.as_ref()),
+                admission: ctx.worker.io.export_lane.admission_with_resident_owners(
+                    ctx.worker.media.compiled.as_ref().map(|(_, p)| {
+                        hex_engine::native_device_resources::ControlSamplerSelection {
+                            sources: ctx.worker.media.current_sources.as_ref(),
+                            prepared: Some(p),
+                        }
+                    }),
+                    ctx.worker.media.resident_seek.as_ref(),
+                    ctx.worker.media.resident_preview.as_ref(),
+                ),
+                decode: &mut ctx.worker.media.import_decode,
+            },
         ) {
             Ok(prepared) => {
                 ctx.worker.doc.unsaved = true;
-                ctx.outcome.replacement_revision = Some(prepared);
+                ctx.outcome.canonical.replacement_revision = Some(prepared);
                 ctx.outcome.status = Some("audio imported to new track".into());
             }
             Err(reason) => ctx.outcome.error = Some(reason),
@@ -810,7 +844,7 @@ pub(super) fn handle(ctx: &mut WorkerDispatch<'_>, request: Request) -> ControlF
         ) {
             Ok(prepared) => {
                 ctx.worker.doc.unsaved = true;
-                ctx.outcome.replacement_revision = Some(prepared);
+                ctx.outcome.canonical.replacement_revision = Some(prepared);
                 ctx.outcome.status = Some("audio source imported to session".into());
             }
             Err(reason) => ctx.outcome.error = Some(reason),
@@ -884,7 +918,7 @@ pub(super) fn handle(ctx: &mut WorkerDispatch<'_>, request: Request) -> ControlF
                         .map(|(_, artifact)| artifact.as_ref()),
                 ) {
                     Ok(prepared) => {
-                        ctx.outcome.restore_prepared = Some(prepared);
+                        ctx.outcome.playback.restore_prepared = Some(prepared);
                         ctx.outcome.status = Some("gain recording target prepared".into());
                     }
                     Err(reason) => {
@@ -940,8 +974,8 @@ pub(super) fn handle(ctx: &mut WorkerDispatch<'_>, request: Request) -> ControlF
                 ) {
                     Ok((result, prepared)) if ctx.worker.doc.session.project() != &before => {
                         ctx.worker.doc.unsaved = true;
-                        ctx.outcome.replacement_revision = Some(prepared);
-                        ctx.outcome.created = Some(result);
+                        ctx.outcome.canonical.replacement_revision = Some(prepared);
+                        ctx.outcome.canonical.created = Some(result);
                         ctx.outcome.status = Some("gain edit committed".into());
                     }
                     Ok(_) => ctx.outcome.status = Some("no change".into()),
@@ -999,31 +1033,40 @@ pub(super) fn handle(ctx: &mut WorkerDispatch<'_>, request: Request) -> ControlF
                         let cancellation = RequestCancellation::new(
                             Arc::clone(&ctx.worker.doc.session.shutdown),
                             Arc::clone(&ctx.worker.doc.document_intent),
-                            ctx.outcome.request_document_intent,
+                            ctx.meta.request_document_intent,
                         )
                         .with_bounce(&control);
                         resident_audio::bounce_arrangement(
                             &mut ctx.worker.doc.session,
-                            target,
-                            in_place,
-                            adoption,
-                            &root,
-                            &control,
-                            &cancellation,
-                            context,
+                            resident_audio::ResidentBounceContext {
+                                target,
+                                in_place,
+                                adoption,
+                                directory: &root,
+                                control: &control,
+                                cancellation: &cancellation,
+                                context,
+                                admission,
+                            },
                             sink,
-                            admission,
                             &mut ctx.worker.media.resident_snapshot,
                         )
                     } else {
-                        ctx.worker.doc.session.bounce_arrangement_adopting_with(
-                            target,
-                            in_place,
-                            adoption,
-                            &root,
-                            &control,
-                            ctx.worker.media.compiled.as_ref().map(|(_, p)| p.as_ref()),
-                            ctx.worker.io.events.streamed_bouncer(),
+                        ctx.worker.doc.session.bounce_arrangement_with_options(
+                            crate::arrangement_bounce::BounceArrangementOptions {
+                                target,
+                                in_place,
+                                adoption,
+                                directory: &root,
+                                control: &control,
+                                previous: ctx
+                                    .worker
+                                    .media
+                                    .compiled
+                                    .as_ref()
+                                    .map(|(_, p)| p.as_ref()),
+                                streamed: ctx.worker.io.events.streamed_bouncer(),
+                            },
                         )
                     }
                 })
@@ -1031,8 +1074,8 @@ pub(super) fn handle(ctx: &mut WorkerDispatch<'_>, request: Request) -> ControlF
             match result {
                 Ok((result, prepared)) => {
                     ctx.worker.doc.unsaved = true;
-                    ctx.outcome.replacement_revision = Some(prepared);
-                    ctx.outcome.created = Some(result);
+                    ctx.outcome.canonical.replacement_revision = Some(prepared);
+                    ctx.outcome.canonical.created = Some(result);
                     ctx.outcome.status = Some(
                         if grouping {
                             "audio grouped into one clip"
@@ -1055,7 +1098,7 @@ pub(super) fn handle(ctx: &mut WorkerDispatch<'_>, request: Request) -> ControlF
             let result = if expected_generation != ctx.worker.doc.project_generation
                 || super::reconcile_barrier_revision(
                     expected_revision,
-                    ctx.outcome.revision_before_request,
+                    ctx.meta.revision_before_request,
                     ctx.worker.doc.revision,
                 ) != ctx.worker.doc.revision
             {
@@ -1094,8 +1137,8 @@ pub(super) fn handle(ctx: &mut WorkerDispatch<'_>, request: Request) -> ControlF
             match result {
                 Ok((result, prepared)) => {
                     ctx.worker.doc.unsaved = true;
-                    ctx.outcome.replacement_revision = Some(prepared);
-                    ctx.outcome.created = Some(result);
+                    ctx.outcome.canonical.replacement_revision = Some(prepared);
+                    ctx.outcome.canonical.created = Some(result);
                     ctx.outcome.status = Some("clip bounced to audio".into());
                 }
                 Err(reason) => ctx.outcome.error = Some(reason),
@@ -1148,9 +1191,9 @@ pub(super) fn handle(ctx: &mut WorkerDispatch<'_>, request: Request) -> ControlF
                             &ctx.worker.doc.state.project,
                         ) {
                             ctx.worker.doc.unsaved = true;
-                            ctx.outcome.replacement_revision = Some(prepared);
+                            ctx.outcome.canonical.replacement_revision = Some(prepared);
                         }
-                        ctx.outcome.created = Some(result);
+                        ctx.outcome.canonical.created = Some(result);
                         ctx.outcome.status = Some("arrangement section edited".into());
                     }
                     Err(reason) => ctx.outcome.error = Some(reason.to_string()),

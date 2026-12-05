@@ -223,7 +223,9 @@ pub(super) fn handle(ctx: &mut WorkerDispatch<'_>, request: Request) -> ControlF
             let _ = reply.try_send(result);
         }
         request @ (Request::SaveNew(_) | Request::SaveProjectAs { .. }) => {
-            ctx.outcome.save_complete = true;
+            ctx.outcome.payload = OutcomePayload::Document(DocumentOutcome::Save {
+                confirmation_required: false,
+            });
             let (path, folder_layout) = match request {
                 Request::SaveNew(path) => (path, None),
                 Request::SaveProjectAs {
@@ -318,7 +320,9 @@ pub(super) fn handle(ctx: &mut WorkerDispatch<'_>, request: Request) -> ControlF
         }
 
         request @ (Request::SaveCurrent | Request::SaveCurrentWithFormatUpgrade { .. }) => {
-            ctx.outcome.save_complete = true;
+            ctx.outcome.payload = OutcomePayload::Document(DocumentOutcome::Save {
+                confirmation_required: false,
+            });
             // Earlier source intent may cancel the edit ahead of Save,
             // but FIFO still saves its resulting canonical project.
             // Only a new intent during this capture cancels this Save.
@@ -389,7 +393,9 @@ pub(super) fn handle(ctx: &mut WorkerDispatch<'_>, request: Request) -> ControlF
                         && (handle.token.requires_schema_upgrade_for(&image.project)
                             || handle.saved_quality.needs_confirmation(&image.project)) =>
                 {
-                    ctx.outcome.save_confirmation_required = true;
+                    ctx.outcome.payload = OutcomePayload::Document(DocumentOutcome::Save {
+                        confirmation_required: true,
+                    });
                     ctx.outcome.error = Some(
                         if handle.saved_quality.needs_confirmation(&image.project) {
                             "saving makes this file incompatible with older hex readers and enables vector interpolation and antialiasing (higher quality); use save as to preserve it, or explicitly confirm overwrite"
@@ -407,7 +413,9 @@ pub(super) fn handle(ctx: &mut WorkerDispatch<'_>, request: Request) -> ControlF
                         ctx.worker.io.events.legacy_reader_limit(),
                     ) {
                         Ok(prepared) if !consent && prepared.requires_confirmation() => {
-                            ctx.outcome.save_confirmation_required = true;
+                            ctx.outcome.payload = OutcomePayload::Document(DocumentOutcome::Save {
+                                confirmation_required: true,
+                            });
                             ctx.outcome.error = Some("saving makes this file incompatible with older hex readers; use save as to preserve it, or explicitly confirm overwrite".into());
                         }
                         Ok(prepared) => {
@@ -547,14 +555,17 @@ pub(super) fn handle(ctx: &mut WorkerDispatch<'_>, request: Request) -> ControlF
                 match job {
                     Ok(job) => {
                         ctx.outcome.status = Some("export queued".into());
-                        ctx.outcome.export_job = Some(job);
+                        ctx.outcome.payload =
+                            OutcomePayload::Document(DocumentOutcome::ExportJob(Box::new(job)));
                     }
                     Err(reason) => {
-                        ctx.outcome.export_completion = Some(ExportEvent {
-                            revision: ctx.worker.doc.revision,
-                            path,
-                            result: Err(reason.into()),
-                        })
+                        ctx.outcome.payload = OutcomePayload::Document(
+                            DocumentOutcome::ExportCompletion(ExportEvent {
+                                revision: ctx.worker.doc.revision,
+                                path,
+                                result: Err(reason.into()),
+                            }),
+                        )
                     }
                 }
             }

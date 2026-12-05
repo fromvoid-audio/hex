@@ -75,13 +75,15 @@ pub(in crate::service) fn bounce_clip(
         },
         |session, prepared, track, start| {
             session
-                .import_prepared_audio_clip_revision_using(
-                    prepared,
-                    track,
-                    start,
-                    current.as_ref().map(|s| s.prepared.as_ref()),
-                    false,
-                    Some(clip),
+                .import_prepared_audio_clip_with(
+                    crate::session_import::PreparedAudioClipImport {
+                        prepared,
+                        track,
+                        start,
+                        previous: current.as_ref().map(|s| s.prepared.as_ref()),
+                        overwrite: false,
+                        bounce: Some(clip),
+                    },
                     |input| {
                         let mut sink = sink
                             .try_borrow_mut()
@@ -104,23 +106,37 @@ pub(in crate::service) fn bounce_clip(
     Ok((created, prepared))
 }
 
+/// Borrowed worker/control inputs for [`bounce_arrangement`].
+pub(in crate::service) struct ResidentBounceContext<'a> {
+    pub(in crate::service) target: hex_project::BounceTarget,
+    pub(in crate::service) in_place: bool,
+    pub(in crate::service) adoption: hex_project::BounceAdoption,
+    pub(in crate::service) directory: &'a Path,
+    pub(in crate::service) control: &'a hex_export::ExportControl,
+    pub(in crate::service) cancellation: &'a RequestCancellation,
+    pub(in crate::service) context: hex_engine::AudioSourceContext,
+    pub(in crate::service) admission: sampler_export::Admission<'a>,
+}
+
 /// Selected-track bounce through existing resident admission and final import
 /// publication. The isolated render has no monitor/control inputs and dies before
 /// decode. Earlier decoded outputs remain covered by conservative construction bytes.
-#[allow(clippy::too_many_arguments)]
 pub(in crate::service) fn bounce_arrangement(
     session: &mut Session,
-    target: hex_project::BounceTarget,
-    in_place: bool,
-    adoption: hex_project::BounceAdoption,
-    directory: &Path,
-    control: &hex_export::ExportControl,
-    cancellation: &RequestCancellation,
-    context: hex_engine::AudioSourceContext,
+    bounce: ResidentBounceContext<'_>,
     sink: &mut dyn WorkerAudioSink,
-    admission: sampler_export::Admission<'_>,
     current: &mut Option<Snapshot>,
 ) -> Result<(Created, Arc<PreparedRevision>), String> {
+    let ResidentBounceContext {
+        target,
+        in_place,
+        adoption,
+        directory,
+        control,
+        cancellation,
+        context,
+        admission,
+    } = bounce;
     session
         .project()
         .validate_bounce_adoption(&target, in_place, adoption)
@@ -158,12 +174,14 @@ pub(in crate::service) fn bounce_arrangement(
     });
     let sink = std::cell::RefCell::new(sink);
     let captured = target.clone();
-    let result = session.bounce_arrangement_parallel_using(
-        target,
-        in_place,
-        directory,
-        control,
-        resident_frame_budget,
+    let result = session.bounce_arrangement_parallel_with_spec(
+        crate::arrangement_bounce::ParallelBounceSpec {
+            target,
+            in_place,
+            directory,
+            control,
+            resident_frame_budget,
+        },
         |session, project, _, retained_resident_frames, in_flight_bytes| {
             use crate::arrangement_bounce::{PrepareBounceError, PreparedBounceWork};
             let mut sink = sink
@@ -309,20 +327,22 @@ pub(in crate::service) fn bounce_arrangement(
             })
         },
         |path, (isolated, files, mut offline), _, item, tails, control| {
-            crate::arrangement_bounce::streamed::render(
-                path,
-                crate::arrangement_bounce::streamed::BounceRevision {
-                    prepared: isolated.prepared,
-                    files,
-                    file_sources: isolated.file_sources,
+            crate::arrangement_bounce::streamed::render_item(
+                crate::arrangement_bounce::streamed::BounceRenderInput {
+                    path,
+                    revision: crate::arrangement_bounce::streamed::BounceRevision {
+                        prepared: isolated.prepared,
+                        files,
+                        file_sources: isolated.file_sources,
+                    },
+                    isolated_project: None,
+                    resources: Some(&isolated.resources),
+                    start: item.start,
+                    frames: item.end - item.start,
+                    include_tails: tails,
+                    control,
+                    bouncer: streamed,
                 },
-                None,
-                Some(&isolated.resources),
-                item.start,
-                item.end - item.start,
-                tails,
-                control,
-                streamed,
                 offline
                     .as_deref_mut()
                     .map(|source| source as &mut dyn hex_export::ForeignBounceRenderer),
@@ -330,13 +350,15 @@ pub(in crate::service) fn bounce_arrangement(
         },
         |session, prepared, files| {
             session
-                .adopt_arrangement_bounce_using(
-                    captured,
-                    in_place,
-                    adoption,
-                    files,
-                    prepared,
-                    current.as_ref().map(|s| s.prepared.as_ref()),
+                .adopt_arrangement_bounce_with(
+                    crate::arrangement_bounce::BounceAdoptionInput {
+                        target: captured,
+                        in_place,
+                        adoption,
+                        files,
+                        prepared,
+                        previous: current.as_ref().map(|s| s.prepared.as_ref()),
+                    },
                     |input| {
                         let mut sink = sink
                             .try_borrow_mut()

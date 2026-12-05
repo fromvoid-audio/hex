@@ -2,7 +2,9 @@
 //! export owns all DSP, device resources and bounded release capture. Only this
 //! private projection forces activation; adoption retains the authored flag.
 use super::*;
-use hex_project::{BounceSource, ClipSnapshot, MidiClipSnapshot, SessionCellContent};
+use hex_project::{
+    BounceSource, ClipSnapshot, MidiClipSnapshot, SessionCellContent, TrackContentSnapshot,
+};
 
 /// Linked MIDI keeps its events in the shared source inventory. A private
 /// Arrangement placement must carry either that link or inline events.

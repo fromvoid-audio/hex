@@ -345,10 +345,12 @@ fn bounce_failure_case(whole_track: bool) {
 
     let mut files_seen = Vec::new();
     let result: Result<(), String> = session.bounce_arrangement_using(
-        target.clone(),
-        whole_track,
-        &folder.0,
-        &hex_export::ExportControl::default(),
+        BounceJobSpec {
+            target: target.clone(),
+            in_place: whole_track,
+            directory: &folder.0,
+            control: &hex_export::ExportControl::default(),
+        },
         |_, _, _| Ok(()),
         |path, _, _, item, _, _| {
             fs::write(path, b"not a wav").unwrap();
@@ -374,19 +376,21 @@ fn bounce_failure_case(whole_track: bool) {
         hex_media::decode_wav_file(&path, hex_media::Limits::new(1_000_000, 100_000)).unwrap(),
     )
     .unwrap();
-    let result = session.adopt_arrangement_bounce_using(
-        target.clone(),
-        whole_track,
-        hex_project::BounceAdoption::NewTracks,
-        vec![BounceFile {
-            source: hex_project::BounceSource::Arrangement,
-            track: item.track,
-            start: item.start,
-            frames: item.end - item.start,
-            path,
-        }],
-        vec![PreparedBounceMedia::Resident(prepared)],
-        None,
+    let result = session.adopt_arrangement_bounce_with(
+        BounceAdoptionInput {
+            target: target.clone(),
+            in_place: whole_track,
+            adoption: hex_project::BounceAdoption::NewTracks,
+            files: vec![BounceFile {
+                source: hex_project::BounceSource::Arrangement,
+                track: item.track,
+                start: item.start,
+                frames: item.end - item.start,
+                path,
+            }],
+            prepared: vec![PreparedBounceMedia::Resident(prepared)],
+            previous: None,
+        },
         |_| Err::<(), _>(SessionError::Invalid("publication refused")),
     );
     assert!(result.is_err());
@@ -427,10 +431,12 @@ fn multi_track_failure_and_cancellation_after_render_preserve_the_entire_transac
         let control = hex_export::ExportControl::default();
         let mut rendered = Vec::new();
         let result: Result<(), String> = session.bounce_arrangement_using(
-            BounceTarget::Clips(vec![first, second]),
-            false,
-            &folder.0,
-            &control,
+            BounceJobSpec {
+                target: BounceTarget::Clips(vec![first, second]),
+                in_place: false,
+                directory: &folder.0,
+                control: &control,
+            },
             |session, project, _| {
                 let waveforms = std::cell::RefCell::new(
                     session.audio_clip_waveforms().map_err(|e| e.to_string())?,
@@ -2472,10 +2478,12 @@ fn whole_track_console_second_output_cancel_and_final_publication_fail_without_p
         let target = BounceTarget::Track(track);
         let mut paths = Vec::new();
         let result: Result<(Created, ()), String> = session.bounce_arrangement_using(
-            target.clone(),
-            true,
-            &folder.0,
-            &control,
+            BounceJobSpec {
+                target: target.clone(),
+                in_place: true,
+                directory: &folder.0,
+                control: &control,
+            },
             |session, project, _| {
                 let waveforms = std::cell::RefCell::new(
                     session.audio_clip_waveforms().map_err(|e| e.to_string())?,
@@ -2514,16 +2522,18 @@ fn whole_track_console_second_output_cancel_and_final_publication_fail_without_p
             },
             |session, prepared, files| {
                 session
-                    .adopt_arrangement_bounce_using(
-                        target,
-                        true,
-                        hex_project::BounceAdoption::NewTracks,
-                        files,
-                        prepared
-                            .into_iter()
-                            .map(PreparedBounceMedia::Resident)
-                            .collect(),
-                        None,
+                    .adopt_arrangement_bounce_with(
+                        BounceAdoptionInput {
+                            target,
+                            in_place: true,
+                            adoption: hex_project::BounceAdoption::NewTracks,
+                            files,
+                            prepared: prepared
+                                .into_iter()
+                                .map(PreparedBounceMedia::Resident)
+                                .collect(),
+                            previous: None,
+                        },
                         |_| Err::<(), _>(SessionError::Invalid("final publication refused")),
                     )
                     .map_err(|e| e.to_string())
@@ -2635,10 +2645,12 @@ fn retired_clip_and_range_in_place_intents_refuse_before_render_or_media_work() 
         BounceTarget::Range(hex_project::TimeRange::new(vec![track], 12_013, 36_007).unwrap()),
     ] {
         let result: Result<(), String> = session.bounce_arrangement_using(
-            target,
-            true,
-            &folder.0,
-            &hex_export::ExportControl::default(),
+            BounceJobSpec {
+                target,
+                in_place: true,
+                directory: &folder.0,
+                control: &hex_export::ExportControl::default(),
+            },
             |_, _, _| -> Result<(), String> { panic!("retired intent must not prepare") },
             |_, _, _, _, _, _| panic!("retired intent must not render"),
             |_, _, _| panic!("retired intent must not commit"),

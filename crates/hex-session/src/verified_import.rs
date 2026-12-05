@@ -309,28 +309,32 @@ impl Session {
         canceled: impl FnMut() -> bool,
         progress: impl FnMut(crate::import_batch_decode::AudioBatchPhase, usize, usize),
     ) -> Result<VerifiedAudioFile, SessionError> {
-        self.verify_with_peaks(
-            path,
-            pending,
-            conversion,
-            previous,
+        self.verify_audio_with_peaks(
+            VerifyAudioRequest {
+                path,
+                pending,
+                conversion,
+                previous,
+            },
             canceled,
             progress,
             |_| {},
         )
     }
 
-    #[allow(clippy::too_many_arguments)]
-    pub(crate) fn verify_with_peaks(
+    pub(crate) fn verify_audio_with_peaks(
         &self,
-        path: PathBuf,
-        pending: &[VerifiedAudioFile],
-        conversion: Option<u32>,
-        previous: Option<&VerifiedAudioFile>,
+        request: VerifyAudioRequest<'_>,
         mut canceled: impl FnMut() -> bool,
         mut progress: impl FnMut(crate::import_batch_decode::AudioBatchPhase, usize, usize),
         mut on_peaks: impl FnMut(&hex_media::waveform::PeakBuilder),
     ) -> Result<VerifiedAudioFile, SessionError> {
+        let VerifyAudioRequest {
+            path,
+            pending,
+            conversion,
+            previous,
+        } = request;
         let limits = self.remaining_source_reservation(path.capacity(), pending)?;
         let rate = self.project().sample_rate();
         let cancel = || self.shutdown.load(std::sync::atomic::Ordering::Acquire) || canceled();
@@ -343,11 +347,13 @@ impl Session {
         let single_pass_waveform = want_waveform && previous.is_none();
         let mut source = VerifiedAudioFile::inspect_with_waveform_and_peaks(
             path,
-            rate,
-            conversion,
-            limits,
-            single_pass_waveform,
-            dense,
+            crate::audio_sources::VerifiedAudioInspectOptions {
+                project_rate: rate,
+                conversion,
+                limits,
+                prepare_waveform: single_pass_waveform,
+                dense,
+            },
             cancel,
             |done, total| progress(AudioBatchPhase::Verifying, done, total),
             &mut on_peaks,
@@ -452,21 +458,40 @@ impl Session {
     }
 }
 
+/// Inputs for [`Session::verify_audio_with_peaks`].
+pub(crate) struct VerifyAudioRequest<'a> {
+    pub(crate) path: PathBuf,
+    pub(crate) pending: &'a [VerifiedAudioFile],
+    pub(crate) conversion: Option<u32>,
+    pub(crate) previous: Option<&'a VerifiedAudioFile>,
+}
+
+/// Complete inputs for [`Session::import_verified_batch_with`].
+pub(crate) struct VerifiedBatchImport<'a> {
+    pub(crate) sources: Vec<VerifiedAudioFile>,
+    pub(crate) destination: crate::import_batch::AudioBatchDestination,
+    pub(crate) expected: &'a Project,
+    pub(crate) previous: Option<&'a hex_engine::PreparedRevision>,
+    pub(crate) options: crate::import_batch::AudioImportOptions,
+}
+
 impl Session {
-    #[allow(clippy::too_many_arguments)] // Same prepared batch transaction plus explicit overwrite semantics.
-    pub(crate) fn import_verified_batch_revision(
+    pub(crate) fn import_verified_batch_with(
         &mut self,
-        sources: Vec<VerifiedAudioFile>,
-        destination: crate::import_batch::AudioBatchDestination,
-        expected: &Project,
-        previous: Option<&hex_engine::PreparedRevision>,
-        options: crate::import_batch::AudioImportOptions,
+        import: VerifiedBatchImport<'_>,
         mut admit: impl FnMut() -> Result<(), SessionError>,
         prepare: impl FnOnce(
             crate::import_batch::Preparation<'_>,
             &mut dyn FnMut() -> Result<(), SessionError>,
         ) -> Result<Arc<hex_engine::PreparedRevision>, SessionError>,
     ) -> Result<(Vec<Created>, Arc<hex_engine::PreparedRevision>), SessionError> {
+        let VerifiedBatchImport {
+            sources,
+            destination,
+            expected,
+            previous,
+            options,
+        } = import;
         use crate::import_batch::AudioBatchDestination;
         options.validate()?;
         admit()?;

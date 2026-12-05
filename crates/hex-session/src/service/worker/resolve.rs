@@ -15,7 +15,7 @@ impl WorkerLoop {
         exec.meta.device_automation_take_complete = None;
         exec.meta.adopted_device_draft = None;
         exec.meta.failed_plugin_adoption = None;
-        exec.outcome.failed_plugin_publication_confirmed = false;
+        exec.outcome.canonical.failed_plugin_publication_confirmed = false;
 
         let resolved_edit = self
             .resolve_native_source_edit(&request)

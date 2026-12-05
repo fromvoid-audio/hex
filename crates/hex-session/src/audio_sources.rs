@@ -112,6 +112,16 @@ struct VerifiedAudioFileFacts {
     conversion: u32,
     limits: VerifiedWavReaderLimits,
 }
+/// Options for [`VerifiedAudioFile::inspect_with_waveform_inner`] and
+/// [`VerifiedAudioFile::inspect_with_waveform_and_peaks`].
+pub(crate) struct VerifiedAudioInspectOptions {
+    pub(crate) project_rate: u32,
+    pub(crate) conversion: Option<u32>,
+    pub(crate) limits: VerifiedWavReaderLimits,
+    pub(crate) prepare_waveform: bool,
+    pub(crate) dense: bool,
+}
+
 impl VerifiedAudioFile {
     /// Verify a file for a new import, recording the current import law.
     pub fn inspect(
@@ -151,52 +161,41 @@ impl VerifiedAudioFile {
     ) -> Result<Self, SessionError> {
         Self::inspect_with_waveform_inner(
             path,
-            project_rate,
-            conversion,
-            limits,
-            false,
-            false,
+            VerifiedAudioInspectOptions {
+                project_rate,
+                conversion,
+                limits,
+                prepare_waveform: false,
+                dense: false,
+            },
             cancelled,
             progress,
         )
     }
 
-    #[allow(clippy::too_many_arguments)]
     pub(crate) fn inspect_with_waveform_inner(
         path: PathBuf,
-        project_rate: u32,
-        conversion: Option<u32>,
-        limits: VerifiedWavReaderLimits,
-        prepare_waveform: bool,
-        dense: bool,
+        options: VerifiedAudioInspectOptions,
         cancelled: impl FnMut() -> bool,
         progress: impl FnMut(usize, usize),
     ) -> Result<Self, SessionError> {
-        Self::inspect_with_waveform_and_peaks(
-            path,
+        Self::inspect_with_waveform_and_peaks(path, options, cancelled, progress, |_| {})
+    }
+
+    pub(crate) fn inspect_with_waveform_and_peaks(
+        path: PathBuf,
+        options: VerifiedAudioInspectOptions,
+        mut cancelled: impl FnMut() -> bool,
+        progress: impl FnMut(usize, usize),
+        mut on_peaks: impl FnMut(&hex_media::waveform::PeakBuilder),
+    ) -> Result<Self, SessionError> {
+        let VerifiedAudioInspectOptions {
             project_rate,
             conversion,
             limits,
             prepare_waveform,
             dense,
-            cancelled,
-            progress,
-            |_| {},
-        )
-    }
-
-    #[allow(clippy::too_many_arguments)]
-    pub(crate) fn inspect_with_waveform_and_peaks(
-        path: PathBuf,
-        project_rate: u32,
-        conversion: Option<u32>,
-        limits: VerifiedWavReaderLimits,
-        prepare_waveform: bool,
-        dense: bool,
-        mut cancelled: impl FnMut() -> bool,
-        progress: impl FnMut(usize, usize),
-        mut on_peaks: impl FnMut(&hex_media::waveform::PeakBuilder),
-    ) -> Result<Self, SessionError> {
+        } = options;
         if !path.is_absolute() {
             return Err(SessionError::Invalid(
                 "verified source path must be absolute",
@@ -676,39 +675,30 @@ impl MediaBank {
     ) -> Result<PreparedRevision, hex_engine::Invalid> {
         self.prepare_with_device_resources_and_catalog(
             project,
-            table,
-            previous,
-            transforms,
-            resources,
-            scan_frames,
-            cancel,
+            hex_engine::PreparedDeviceResourcesInputs {
+                sine_table: table,
+                previous_session: previous,
+                transforms,
+                resources,
+                max_scan_frames: scan_frames,
+                cancel,
+            },
             None,
             None,
             None,
         )
     }
-    #[allow(clippy::too_many_arguments)]
     pub(crate) fn prepare_with_device_resources_and_catalog(
         &self,
         project: &Project,
-        table: Arc<hex_devices::SineTable>,
-        previous: Option<&PreparedSessionInventory>,
-        transforms: &hex_engine::audio_transform::AudioTransformPreparation,
-        resources: &hex_engine::native_device_resources::PreparedDeviceResources,
-        scan_frames: u64,
-        cancel: &std::sync::atomic::AtomicBool,
+        inputs: hex_engine::PreparedDeviceResourcesInputs<'_>,
         catalog: Option<&crate::service::ResidentFileMetadata>,
         effects: Option<&hex_engine::AudioCandidateEffects<'_, '_>>,
         native_input: Option<hex_engine::NativeParameterInputTarget>,
     ) -> Result<PreparedRevision, hex_engine::Invalid> {
         self.prepare_with_device_resources_catalog_and_inputs(
             project,
-            table,
-            previous,
-            transforms,
-            resources,
-            scan_frames,
-            cancel,
+            inputs,
             catalog,
             effects,
             native_input,
@@ -716,16 +706,10 @@ impl MediaBank {
         )
     }
 
-    #[allow(clippy::too_many_arguments)]
     pub(crate) fn prepare_with_device_resources_catalog_and_inputs(
         &self,
         project: &Project,
-        table: Arc<hex_devices::SineTable>,
-        previous: Option<&PreparedSessionInventory>,
-        transforms: &hex_engine::audio_transform::AudioTransformPreparation,
-        resources: &hex_engine::native_device_resources::PreparedDeviceResources,
-        scan_frames: u64,
-        cancel: &std::sync::atomic::AtomicBool,
+        inputs: hex_engine::PreparedDeviceResourcesInputs<'_>,
         catalog: Option<&crate::service::ResidentFileMetadata>,
         effects: Option<&hex_engine::AudioCandidateEffects<'_, '_>>,
         native_input: Option<hex_engine::NativeParameterInputTarget>,
@@ -735,12 +719,7 @@ impl MediaBank {
             return hex_engine::AudioCandidateEffects::with_host_definitions(&[], |effects| {
                 self.prepare_with_device_resources_catalog_and_inputs(
                     project,
-                    table,
-                    previous,
-                    transforms,
-                    resources,
-                    scan_frames,
-                    cancel,
+                    inputs,
                     catalog,
                     Some(effects),
                     native_input,
@@ -748,6 +727,14 @@ impl MediaBank {
                 )
             });
         }
+        let hex_engine::PreparedDeviceResourcesInputs {
+            sine_table: table,
+            previous_session: previous,
+            transforms,
+            resources,
+            max_scan_frames: scan_frames,
+            cancel,
+        } = inputs;
         self.validate_clip_sources(project)?;
         if self.verified.is_empty() {
             if let Some(effects) = effects {

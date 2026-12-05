@@ -12,12 +12,11 @@ pub(super) enum DiagnosticEventSender {
     Plain(SyncSender<Event>),
 }
 impl DiagnosticEventSender {
-    #[allow(clippy::result_large_err)] // Failed send returns the same complete Event.
     fn try_send(
         &self,
         event: Event,
         request: Option<super::diagnostics::DiagnosticRequest>,
-    ) -> Result<(), TrySendError<Event>> {
+    ) -> Result<(), TrySendError<Box<Event>>> {
         match self {
             Self::Observed(sender) => sender
                 .try_send(Box::new(super::diagnostics::ObservedEvent {
@@ -25,14 +24,33 @@ impl DiagnosticEventSender {
                     request,
                 }))
                 .map_err(|error| match error {
-                    TrySendError::Full(event) => TrySendError::Full(event.event),
-                    TrySendError::Disconnected(event) => TrySendError::Disconnected(event.event),
+                    TrySendError::Full(observed) => TrySendError::Full(Box::new(observed.event)),
+                    TrySendError::Disconnected(observed) => {
+                        TrySendError::Disconnected(Box::new(observed.event))
+                    }
                 }),
             #[cfg(test)]
-            Self::Plain(sender) => sender.try_send(event),
+            Self::Plain(sender) => sender.try_send(event).map_err(|error| match error {
+                TrySendError::Full(event) => TrySendError::Full(Box::new(event)),
+                TrySendError::Disconnected(event) => TrySendError::Disconnected(Box::new(event)),
+            }),
         }
     }
 }
+/// Borrowed worker/continuation state polled while awaiting the next request.
+pub(in crate::service) struct ControlPollContext<'a> {
+    pub(in crate::service) requests: &'a Receiver<QueuedRequest>,
+    pub(in crate::service) document_intent: &'a Arc<std::sync::atomic::AtomicU64>,
+    pub(in crate::service) recording_barrier: &'a mut super::recording_barrier::State,
+    pub(in crate::service) bounded: bool,
+    pub(in crate::service) plugin_effect: Option<&'a plugin_effect::Pending>,
+    pub(in crate::service) device_gesture_active: bool,
+    pub(in crate::service) tuning_gesture_active: bool,
+    pub(in crate::service) device_insert: Option<&'a super::resident_audio::device_insert::Pending>,
+    pub(in crate::service) stopped_restore: Option<hex_engine::AudioSourceContext>,
+    pub(in crate::service) context: hex_engine::AudioSourceContext,
+}
+
 /// Request-wait cadence while the sink or worker has pending native work.
 /// The callback never wakes this thread, so this bounds native progress latency.
 pub const BUSY_POLL_INTERVAL: Duration = Duration::from_millis(5);
@@ -406,7 +424,7 @@ impl WorkerEvents {
                 Ok(true)
             }
             Err(TrySendError::Full(returned)) => {
-                self.stalled_outcome = Some((returned, diagnostic));
+                self.stalled_outcome = Some((*returned, diagnostic));
                 Ok(false)
             }
             Err(TrySendError::Disconnected(_)) => {
@@ -600,7 +618,7 @@ impl WorkerEvents {
                     return false;
                 }
                 Err(TrySendError::Full(returned)) => {
-                    event = returned;
+                    event = *returned;
                     if !reported_backpressure {
                         self.wake_hook.wake();
                         self.diagnostics.emit(
@@ -744,21 +762,23 @@ impl WorkerEvents {
                 | Request::PreparePausedInputMonitor { .. }
         )
     }
-    #[allow(clippy::too_many_arguments)] // Each continuation has one worker owner.
     pub(in crate::service) fn next_request_with_control_poll(
         &mut self,
-        requests: &Receiver<QueuedRequest>,
-        document_intent: &Arc<std::sync::atomic::AtomicU64>,
-        recording_barrier: &mut super::recording_barrier::State,
-        bounded: bool,
-        plugin_effect: Option<&plugin_effect::Pending>,
-        device_gesture_active: bool,
-        tuning_gesture_active: bool,
-        device_insert: Option<&super::resident_audio::device_insert::Pending>,
-        stopped_restore: Option<hex_engine::AudioSourceContext>,
-        context: hex_engine::AudioSourceContext,
+        poll: ControlPollContext<'_>,
         mut control_poll: impl FnMut(Option<&mut dyn WorkerAudioSink>, bool) -> ControlPoll,
     ) -> Option<QueuedRequest> {
+        let ControlPollContext {
+            requests,
+            document_intent,
+            recording_barrier,
+            bounded,
+            plugin_effect,
+            device_gesture_active,
+            tuning_gesture_active,
+            device_insert,
+            stopped_restore,
+            context,
+        } = poll;
         if let Some(pending) = device_insert {
             let gesture_active = device_gesture_active || tuning_gesture_active;
             loop {

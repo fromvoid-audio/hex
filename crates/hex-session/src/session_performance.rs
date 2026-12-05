@@ -48,7 +48,8 @@ mod projection;
 mod tests;
 
 pub use self::binding::{
-    DeliveredRouteTransition, SessionPerformanceBinding, SessionPerformanceError,
+    DeliveredRouteTransition, SessionPerformanceBinding, SessionPerformanceEnvelope,
+    SessionPerformanceError,
 };
 pub use self::capture::{MAX_SESSION_PERFORMANCE_EVENTS, SessionPerformanceCapture};
 pub use self::commit::SessionPerformanceCommit;

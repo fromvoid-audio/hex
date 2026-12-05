@@ -2,6 +2,16 @@
 use crate::session_prepare::prepare_with_waveforms;
 use crate::*;
 
+/// Complete inputs for [`Session::import_prepared_audio_clip_with`].
+pub(crate) struct PreparedAudioClipImport<'a> {
+    pub(crate) prepared: PreparedImport,
+    pub(crate) track: hex_project::TrackId,
+    pub(crate) start: u64,
+    pub(crate) previous: Option<&'a hex_engine::PreparedRevision>,
+    pub(crate) overwrite: bool,
+    pub(crate) bounce: Option<hex_project::ClipId>,
+}
+
 impl Session {
     /// Commit one prepared import. All resource checks and fallible reservations
     /// happen before the canonical project edit, so the commit cannot orphan it.
@@ -194,13 +204,15 @@ impl Session {
         overwrite: bool,
         bounce: Option<hex_project::ClipId>,
     ) -> Result<(Created, Arc<hex_engine::PreparedRevision>), SessionError> {
-        self.import_prepared_audio_clip_revision_using(
-            prepared,
-            track,
-            start,
-            previous,
-            overwrite,
-            bounce,
+        self.import_prepared_audio_clip_with(
+            PreparedAudioClipImport {
+                prepared,
+                track,
+                start,
+                previous,
+                overwrite,
+                bounce,
+            },
             |input| {
                 prepare_with_waveforms(
                     input.project,
@@ -218,17 +230,19 @@ impl Session {
 
     /// All media/history capacity is reserved before this final preparation hook. It may
     /// enqueue only as its last fallible step; success is followed solely by fixed commit moves.
-    #[allow(clippy::too_many_arguments)]
-    pub(crate) fn import_prepared_audio_clip_revision_using<T>(
+    pub(crate) fn import_prepared_audio_clip_with<T>(
         &mut self,
-        prepared: PreparedImport,
-        track: hex_project::TrackId,
-        start: u64,
-        previous: Option<&hex_engine::PreparedRevision>,
-        overwrite: bool,
-        bounce: Option<hex_project::ClipId>,
+        import: PreparedAudioClipImport<'_>,
         prepare: impl FnOnce(import_batch::Preparation<'_>) -> Result<T, SessionError>,
     ) -> Result<(Created, T), SessionError> {
+        let PreparedAudioClipImport {
+            prepared,
+            track,
+            start,
+            previous,
+            overwrite,
+            bounce,
+        } = import;
         if prepared.audio.sample_rate() != self.project().sample_rate() {
             return Err(SessionError::Invalid(
                 "prepared audio sample rate differs from project",

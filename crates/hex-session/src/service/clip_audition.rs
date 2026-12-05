@@ -28,8 +28,8 @@ pub use edits::{
 };
 #[cfg(test)]
 use lane::MOVE_PREVIEW_INTERVAL;
+pub(super) use lane::{AuditionDriveContext, Lane, Mailbox, VerifiedLane};
 use lane::{Intent, RETRY_INTERVAL, attempt_interval};
-pub(super) use lane::{Lane, Mailbox, VerifiedLane};
 pub(super) use target::{Kind, Target};
 pub(super) use verified_gain::VerifiedGainLane;
 pub use verified_gain::{VerifiedArrangementGainSource, VerifiedArrangementGainUpdate};

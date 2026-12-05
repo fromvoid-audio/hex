@@ -2,6 +2,18 @@
 
 use super::*;
 
+/// Complete inputs for [`MidiTakeBinding::capture_session_clip_with`].
+pub struct SessionClipCapture<'a> {
+    pub project: &'a Project,
+    pub track: TrackId,
+    pub clip: ClipId,
+    pub origin: hex_engine::SessionMidiOrigin,
+    pub clock_anchor: Option<hex_engine::SessionClockAnchor>,
+    pub current_performance_frame: u64,
+    pub input_grid: hex_project::ResolvedInputGrid,
+    pub overdub: bool,
+}
+
 // Track recording chooses a clip by position, without explicit permission
 // to edit the other placements of a shared source.
 fn require_unique_target(project: &Project, clip: ClipId) -> Result<(), &'static str> {
@@ -253,7 +265,7 @@ impl MidiTakeBinding {
         current_performance_frame: u64,
         input_grid: hex_project::ResolvedInputGrid,
     ) -> Result<Self, &'static str> {
-        Self::capture_session_clip_with_overdub(
+        Self::capture_session_clip_with(SessionClipCapture {
             project,
             track,
             clip,
@@ -261,21 +273,25 @@ impl MidiTakeBinding {
             clock_anchor,
             current_performance_frame,
             input_grid,
-            true,
-        )
+            overdub: true,
+        })
     }
 
-    #[allow(clippy::too_many_arguments)]
-    pub fn capture_session_clip_with_overdub(
-        project: &Project,
-        track: TrackId,
-        clip: ClipId,
-        origin: hex_engine::SessionMidiOrigin,
-        clock_anchor: Option<hex_engine::SessionClockAnchor>,
-        current_performance_frame: u64,
-        input_grid: hex_project::ResolvedInputGrid,
-        overdub: bool,
+    /// Capture one finite Console (Session) MIDI clip recording binding with
+    /// explicit overdub/overwrite semantics.
+    pub fn capture_session_clip_with(
+        capture: SessionClipCapture<'_>,
     ) -> Result<Self, &'static str> {
+        let SessionClipCapture {
+            project,
+            track,
+            clip,
+            origin,
+            clock_anchor,
+            current_performance_frame,
+            input_grid,
+            overdub,
+        } = capture;
         let owner = project
             .track(track)
             .ok_or("recording track no longer exists")?;

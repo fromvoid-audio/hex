@@ -2,6 +2,28 @@
 
 use super::*;
 
+/// Borrowed source, worker, gesture, and insertion intent for
+/// [`Session::stage_verified_graph_edit`].
+pub(in crate::service) struct VerifiedGraphEditRequest<'a> {
+    pub(in crate::service) state: &'a ViewState,
+    pub(in crate::service) previous: Option<&'a hex_engine::PreparedRevision>,
+    pub(in crate::service) sink: &'a mut dyn WorkerAudioSink,
+    pub(in crate::service) document_intent: u64,
+    pub(in crate::service) gesture: Option<&'a crate::device_gesture::GestureSnapshot>,
+    pub(in crate::service) proposal_control: Option<Arc<PluginEffectControl>>,
+}
+
+struct VerifiedGraphStart<'a> {
+    edit: StagedChange,
+    operation: Operation,
+    predecessor: hex_engine::AudioSourceContext,
+    editor_revision: u64,
+    previous: Option<&'a PreparedRevision>,
+    document_intent: u64,
+    retiring_gain: Option<DevicePreviewIdentity>,
+    proposal_control: Option<Arc<PluginEffectControl>>,
+}
+
 impl Session {
     /// Select a fixed-row Verified Group reparent that Audio can de-click.
     /// The active source, page windows, and final candidate stay audio-owned.
@@ -124,15 +146,17 @@ impl Session {
         };
         let predecessor = self.verified_graph_predecessor(state)?;
         self.start_verified_graph_edit(
-            StagedChange::History(edge),
-            Operation::VerifiedGroupHistory,
-            predecessor,
-            state.revision,
-            previous,
+            VerifiedGraphStart {
+                edit: StagedChange::History(edge),
+                operation: Operation::VerifiedGroupHistory,
+                predecessor,
+                editor_revision: state.revision,
+                previous,
+                document_intent,
+                retiring_gain: None,
+                proposal_control: None,
+            },
             sink,
-            document_intent,
-            None,
-            None,
         )
         .map(Some)
     }
@@ -163,29 +187,33 @@ impl Session {
             )?
         };
         self.start_verified_graph_edit(
-            StagedChange::History(edge),
-            Operation::HostedHistory(operation),
-            predecessor,
-            state.revision,
-            previous,
+            VerifiedGraphStart {
+                edit: StagedChange::History(edge),
+                operation: Operation::HostedHistory(operation),
+                predecessor,
+                editor_revision: state.revision,
+                previous,
+                document_intent,
+                retiring_gain: None,
+                proposal_control: None,
+            },
             sink,
-            document_intent,
-            None,
-            None,
         )
     }
 
-    #[allow(clippy::too_many_arguments)] // Exact source, worker, gesture and insertion intent.
     pub(in crate::service) fn stage_verified_graph_edit(
         &mut self,
         command: Command,
-        state: &ViewState,
-        previous: Option<&hex_engine::PreparedRevision>,
-        sink: &mut dyn WorkerAudioSink,
-        document_intent: u64,
-        gesture: Option<&crate::device_gesture::GestureSnapshot>,
-        proposal_control: Option<Arc<PluginEffectControl>>,
+        request: VerifiedGraphEditRequest<'_>,
     ) -> Result<Option<Pending>, SessionError> {
+        let VerifiedGraphEditRequest {
+            state,
+            previous,
+            sink,
+            document_intent,
+            gesture,
+            proposal_control,
+        } = request;
         crate::validate_command_media(&command)?;
         let predecessor = self.verified_graph_predecessor(state)?;
         let clipboard = matches!(
@@ -251,32 +279,36 @@ impl Session {
                 canonical_revision: state.revision,
             });
         self.start_verified_graph_edit(
-            StagedChange::Command(edit),
-            operation,
-            predecessor,
-            state.revision,
-            previous,
+            VerifiedGraphStart {
+                edit: StagedChange::Command(edit),
+                operation,
+                predecessor,
+                editor_revision: state.revision,
+                previous,
+                document_intent,
+                retiring_gain,
+                proposal_control,
+            },
             sink,
-            document_intent,
-            retiring_gain,
-            proposal_control,
         )
         .map(Some)
     }
 
-    #[allow(clippy::too_many_arguments)] // Exact authored target and its existing publication owners.
     fn start_verified_graph_edit(
         &self,
-        edit: StagedChange,
-        operation: Operation,
-        predecessor: hex_engine::AudioSourceContext,
-        editor_revision: u64,
-        previous: Option<&PreparedRevision>,
+        start: VerifiedGraphStart<'_>,
         sink: &mut dyn WorkerAudioSink,
-        document_intent: u64,
-        retiring_gain: Option<DevicePreviewIdentity>,
-        proposal_control: Option<Arc<PluginEffectControl>>,
     ) -> Result<Pending, SessionError> {
+        let VerifiedGraphStart {
+            edit,
+            operation,
+            predecessor,
+            editor_revision,
+            previous,
+            document_intent,
+            retiring_gain,
+            proposal_control,
+        } = start;
         let next = editor_revision
             .checked_add(1)
             .ok_or(SessionError::Invalid("editor revision exhausted"))?;

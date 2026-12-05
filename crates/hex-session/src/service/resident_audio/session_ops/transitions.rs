@@ -1020,13 +1020,15 @@ mod tests {
                     before: None,
                     state: limiter.clone(),
                 }),
-                resize_ctx,
-                &mut sink,
-                sampler_export::Admission::default(),
-                Some(&snapshot),
-                None,
-                None,
-                0,
+                device_insert::ResidentDeviceInsertRequest {
+                    context: resize_ctx,
+                    sink: &mut sink,
+                    admission: sampler_export::Admission::default(),
+                    current: Some(&snapshot),
+                    plugin: None,
+                    proposal_control: None,
+                    document_intent: 0,
+                },
             )
             .expect("device insert after section marker resize should not fail with stale graph");
         assert!(pending.is_some(), "expected staged device insert");
@@ -1063,13 +1065,15 @@ mod tests {
                     before: None,
                     state: limiter,
                 }),
-                undo_ctx,
-                &mut sink,
-                sampler_export::Admission::default(),
-                Some(&snapshot),
-                None,
-                None,
-                0,
+                device_insert::ResidentDeviceInsertRequest {
+                    context: undo_ctx,
+                    sink: &mut sink,
+                    admission: sampler_export::Admission::default(),
+                    current: Some(&snapshot),
+                    plugin: None,
+                    proposal_control: None,
+                    document_intent: 0,
+                },
             )
             .expect("device insert after marker undo should succeed");
         assert!(pending_after_undo.is_some());

@@ -17,15 +17,14 @@ pub(super) fn handle(ctx: &mut WorkerDispatch<'_>, request: Request) -> ControlF
                 if target_generation != ctx.worker.doc.project_generation
                     || super::reconcile_barrier_revision(
                         target_revision,
-                        ctx.outcome.revision_before_request,
+                        ctx.meta.revision_before_request,
                         ctx.worker.doc.revision,
                     ) != ctx.worker.doc.revision
                 {
                     return Err(SessionError::Invalid("sampler load target changed"));
                 }
                 validate_sampler_load_target(ctx.worker.doc.session.project(), &target)?;
-                if ctx.outcome.private_sampler
-                    && !ctx.worker.io.events.resident_publication_enabled()
+                if ctx.meta.private_sampler && !ctx.worker.io.events.resident_publication_enabled()
                 {
                     return Err(SessionError::Invalid(
                         "first sampler load only; active sampler replacement is unavailable",
@@ -131,10 +130,10 @@ pub(super) fn handle(ctx: &mut WorkerDispatch<'_>, request: Request) -> ControlF
                     if let Some(snapshot) = loaded_resident {
                         ctx.worker.media.resident_snapshot = Some(snapshot);
                     }
-                    ctx.outcome.created = Some(asset);
+                    ctx.outcome.canonical.created = Some(asset);
                     ctx.worker.doc.unsaved = true;
-                    ctx.outcome.replacement_revision = Some(snapshot.prepared);
-                    ctx.outcome.replacement_sources = Some(snapshot.sources);
+                    ctx.outcome.canonical.replacement_revision = Some(snapshot.prepared);
+                    ctx.outcome.canonical.replacement_sources = Some(snapshot.sources);
                     ctx.outcome.status = Some(if ctx.worker.io.events.native_audio_requested() {
                         "sample loaded into sampler · preparing audio"
                     } else { "sample loaded into sampler · offline export supported · native playback unavailable" }.into());
@@ -229,11 +228,11 @@ pub(super) fn handle(ctx: &mut WorkerDispatch<'_>, request: Request) -> ControlF
             });
             match result {
                 Ok((new, snapshot)) => {
-                    ctx.outcome.created = Some(new);
+                    ctx.outcome.canonical.created = Some(new);
                     if ctx.worker.doc.session.project() != ctx.worker.doc.state.project.as_ref() {
                         ctx.worker.doc.unsaved = true;
-                        ctx.outcome.replacement_revision = Some(snapshot.prepared);
-                        ctx.outcome.replacement_sources = Some(snapshot.sources);
+                        ctx.outcome.canonical.replacement_revision = Some(snapshot.prepared);
+                        ctx.outcome.canonical.replacement_sources = Some(snapshot.sources);
                     }
                     ctx.outcome.status = Some(
                         if ctx.worker.io.events.resident_publication_enabled() {
@@ -292,10 +291,11 @@ pub(super) fn handle(ctx: &mut WorkerDispatch<'_>, request: Request) -> ControlF
             })();
             match result {
                 Ok((asset, snapshot)) => {
-                    ctx.outcome.created = Some(asset);
+                    ctx.outcome.canonical.created = Some(asset);
                     ctx.worker.doc.unsaved = true;
-                    ctx.outcome.replacement_revision = Some(Arc::clone(&snapshot.prepared));
-                    ctx.outcome.replacement_sources = Some(None);
+                    ctx.outcome.canonical.replacement_revision =
+                        Some(Arc::clone(&snapshot.prepared));
+                    ctx.outcome.canonical.replacement_sources = Some(None);
                     ctx.worker.media.resident_snapshot = Some(snapshot);
                     ctx.outcome.status = Some("native device source imported".into());
                 }
@@ -332,10 +332,10 @@ pub(super) fn handle(ctx: &mut WorkerDispatch<'_>, request: Request) -> ControlF
             };
             match result {
                 Ok((asset, snapshot)) => {
-                    ctx.outcome.created = Some(asset);
+                    ctx.outcome.canonical.created = Some(asset);
                     ctx.worker.doc.unsaved = true;
-                    ctx.outcome.replacement_revision = Some(snapshot.prepared);
-                    ctx.outcome.replacement_sources = Some(snapshot.sources);
+                    ctx.outcome.canonical.replacement_revision = Some(snapshot.prepared);
+                    ctx.outcome.canonical.replacement_sources = Some(snapshot.sources);
                     ctx.outcome.status = Some("native device source imported".into());
                 }
                 Err(reason) => ctx.outcome.error = Some(reason),
@@ -347,7 +347,7 @@ pub(super) fn handle(ctx: &mut WorkerDispatch<'_>, request: Request) -> ControlF
                 && (ctx.worker.doc.session.uses_ordinary_worker_publication()
                     || ctx.worker.media.resident_snapshot.is_some()) =>
         {
-            ctx.outcome.sampler_edit_complete = Some(edit.request_id());
+            ctx.outcome.async_lanes.sampler_edit_complete = Some(edit.request_id());
             let result = (|| {
                 if !edit
                     .validate_resident(
@@ -387,9 +387,10 @@ pub(super) fn handle(ctx: &mut WorkerDispatch<'_>, request: Request) -> ControlF
             })();
             match result {
                 Ok(Some((new, snapshot))) => {
-                    ctx.outcome.created = Some(new);
+                    ctx.outcome.canonical.created = Some(new);
                     ctx.worker.doc.unsaved = true;
-                    ctx.outcome.replacement_revision = Some(Arc::clone(&snapshot.prepared));
+                    ctx.outcome.canonical.replacement_revision =
+                        Some(Arc::clone(&snapshot.prepared));
                     ctx.worker.media.resident_snapshot = Some(snapshot);
                     ctx.outcome.status = Some("sampler edit committed".into());
                 }
@@ -428,11 +429,11 @@ pub(super) fn handle(ctx: &mut WorkerDispatch<'_>, request: Request) -> ControlF
                         Some("preparing sampler edit · waiting for stopped audio".into());
                 }
                 Ok(false) => {
-                    ctx.outcome.sampler_edit_complete = Some(edit.request_id());
+                    ctx.outcome.async_lanes.sampler_edit_complete = Some(edit.request_id());
                     ctx.outcome.status = Some("no change".into());
                 }
                 Err(reason) => {
-                    ctx.outcome.sampler_edit_complete = Some(edit.request_id());
+                    ctx.outcome.async_lanes.sampler_edit_complete = Some(edit.request_id());
                     ctx.outcome.error = Some(reason);
                 }
             }
@@ -440,7 +441,7 @@ pub(super) fn handle(ctx: &mut WorkerDispatch<'_>, request: Request) -> ControlF
 
         Request::ContinueSamplerEdit => {
             if let Some(mut edit) = ctx.worker.devices.pending_sampler_parameter.take() {
-                ctx.outcome.sampler_edit_complete = Some(edit.request_id());
+                ctx.outcome.async_lanes.sampler_edit_complete = Some(edit.request_id());
                 let result =
                     (|| -> Result<(Created, sampler_export::ServiceExportSnapshot), String> {
                         if !edit.validate(
@@ -496,10 +497,10 @@ pub(super) fn handle(ctx: &mut WorkerDispatch<'_>, request: Request) -> ControlF
                     })();
                 match result {
                     Ok((new, snapshot)) => {
-                        ctx.outcome.created = Some(new);
+                        ctx.outcome.canonical.created = Some(new);
                         ctx.worker.doc.unsaved = true;
-                        ctx.outcome.replacement_revision = Some(snapshot.prepared);
-                        ctx.outcome.replacement_sources = Some(snapshot.sources);
+                        ctx.outcome.canonical.replacement_revision = Some(snapshot.prepared);
+                        ctx.outcome.canonical.replacement_sources = Some(snapshot.sources);
                         ctx.outcome.status = Some("sampler edit changed · preparing audio".into());
                     }
                     Err(reason) => {
@@ -517,7 +518,7 @@ pub(super) fn handle(ctx: &mut WorkerDispatch<'_>, request: Request) -> ControlF
         Request::SaveDevicePreset { mut owner, path } => {
             owner.revision = super::reconcile_barrier_revision(
                 owner.revision,
-                ctx.outcome.revision_before_request,
+                ctx.meta.revision_before_request,
                 ctx.worker.doc.revision,
             );
             match preset::save(
@@ -535,7 +536,7 @@ pub(super) fn handle(ctx: &mut WorkerDispatch<'_>, request: Request) -> ControlF
         Request::SaveDeviceDefault { mut owner, root } => {
             owner.revision = super::reconcile_barrier_revision(
                 owner.revision,
-                ctx.outcome.revision_before_request,
+                ctx.meta.revision_before_request,
                 ctx.worker.doc.revision,
             );
             match preset::save_default(
@@ -553,7 +554,7 @@ pub(super) fn handle(ctx: &mut WorkerDispatch<'_>, request: Request) -> ControlF
         Request::SaveDeviceUnitPreset { mut owner, path } => {
             owner.revision = super::reconcile_barrier_revision(
                 owner.revision,
-                ctx.outcome.revision_before_request,
+                ctx.meta.revision_before_request,
                 ctx.worker.doc.revision,
             );
             match preset::save_complete(
@@ -572,7 +573,7 @@ pub(super) fn handle(ctx: &mut WorkerDispatch<'_>, request: Request) -> ControlF
         Request::SaveDeviceUnitDefault { mut owner, root } => {
             owner.revision = super::reconcile_barrier_revision(
                 owner.revision,
-                ctx.outcome.revision_before_request,
+                ctx.meta.revision_before_request,
                 ctx.worker.doc.revision,
             );
             match preset::save_complete(
@@ -591,7 +592,7 @@ pub(super) fn handle(ctx: &mut WorkerDispatch<'_>, request: Request) -> ControlF
         Request::LoadDevicePreset { mut owner, path } => {
             owner.revision = super::reconcile_barrier_revision(
                 owner.revision,
-                ctx.outcome.revision_before_request,
+                ctx.meta.revision_before_request,
                 ctx.worker.doc.revision,
             );
             let candidate = preset::load_command(
@@ -618,22 +619,24 @@ pub(super) fn handle(ctx: &mut WorkerDispatch<'_>, request: Request) -> ControlF
                             project_generation: ctx.worker.doc.project_generation,
                             editor_revision: ctx.worker.doc.revision.saturating_add(1),
                         },
-                        &mut ctx.worker.io.events,
+                        resident_audio::ResidentWorkerContext {
+                            events: &mut ctx.worker.io.events,
+                            admission: ctx.worker.io.export_lane.admission_with_resident_owners(
+                                ctx.worker.media.compiled.as_ref().map(|(_, prepared)| {
+                                    hex_engine::native_device_resources::ControlSamplerSelection {
+                                        sources: ctx.worker.media.current_sources.as_ref(),
+                                        prepared: Some(prepared),
+                                    }
+                                }),
+                                ctx.worker.media.resident_seek.as_ref(),
+                                ctx.worker.media.resident_preview.as_ref(),
+                            ),
+                        },
                         &mut ctx.worker.media.resident_snapshot,
-                        ctx.worker.io.export_lane.admission_with_resident_owners(
-                            ctx.worker.media.compiled.as_ref().map(|(_, prepared)| {
-                                hex_engine::native_device_resources::ControlSamplerSelection {
-                                    sources: ctx.worker.media.current_sources.as_ref(),
-                                    prepared: Some(prepared),
-                                }
-                            }),
-                            ctx.worker.media.resident_seek.as_ref(),
-                            ctx.worker.media.resident_preview.as_ref(),
-                        ),
                     ) {
                         Ok((_, prepared)) if ctx.worker.doc.session.project() != &before => {
                             ctx.worker.doc.unsaved = true;
-                            ctx.outcome.replacement_revision = Some(prepared);
+                            ctx.outcome.canonical.replacement_revision = Some(prepared);
                             ctx.outcome.status =
                                 Some("device preset loaded · undo restores previous state".into());
                         }

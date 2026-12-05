@@ -139,6 +139,15 @@ pub(crate) fn prepare_asset_free(
     Ok(revision)
 }
 
+/// Complete inputs for [`Session::import_prepared_batch_with`].
+pub(crate) struct PreparedBatchImport<'a> {
+    pub(crate) prepared: Vec<PreparedImport>,
+    pub(crate) destination: AudioBatchDestination,
+    pub(crate) expected_project: &'a Project,
+    pub(crate) previous: Option<&'a hex_engine::PreparedRevision>,
+    pub(crate) options: AudioImportOptions,
+}
+
 impl Session {
     /// Place one already-resident asset through the same audio import
     /// transaction as a decoded batch. Its identity and media owners stay put.
@@ -277,32 +286,37 @@ impl Session {
         previous: Option<&hex_engine::PreparedRevision>,
         admit: impl FnMut() -> Result<(), SessionError>,
     ) -> Result<(Vec<Created>, Arc<hex_engine::PreparedRevision>), SessionError> {
-        self.import_prepared_batch_revision_using(
-            prepared,
-            destination,
-            expected_project,
-            previous,
-            AudioImportOptions::default(),
+        self.import_prepared_batch_with(
+            PreparedBatchImport {
+                prepared,
+                destination,
+                expected_project,
+                previous,
+                options: AudioImportOptions::default(),
+            },
             admit,
             prepare_asset_free,
         )
     }
+
     /// The preparation callback owns the final admission/cancellation boundary. It may enqueue
     /// only after that check; once it succeeds this helper performs only reserved fixed moves.
-    #[allow(clippy::too_many_arguments)] // Existing transaction inputs plus explicit overwrite and final preparation.
-    pub(crate) fn import_prepared_batch_revision_using(
+    pub(crate) fn import_prepared_batch_with(
         &mut self,
-        prepared: Vec<PreparedImport>,
-        destination: AudioBatchDestination,
-        expected_project: &Project,
-        previous: Option<&hex_engine::PreparedRevision>,
-        options: AudioImportOptions,
+        import: PreparedBatchImport<'_>,
         mut admit: impl FnMut() -> Result<(), SessionError>,
         prepare: impl FnOnce(
             Preparation<'_>,
             &mut dyn FnMut() -> Result<(), SessionError>,
         ) -> Result<Arc<hex_engine::PreparedRevision>, SessionError>,
     ) -> Result<(Vec<Created>, Arc<hex_engine::PreparedRevision>), SessionError> {
+        let PreparedBatchImport {
+            prepared,
+            destination,
+            expected_project,
+            previous,
+            options,
+        } = import;
         options.validate()?;
         admit()?;
         if !self.matches_captured_project(expected_project) {

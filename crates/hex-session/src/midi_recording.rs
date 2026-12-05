@@ -13,6 +13,7 @@ mod take;
 pub use take::MidiTake;
 
 mod binding;
+pub use binding::SessionClipCapture;
 mod finish;
 mod quantization;
 pub(crate) use finish::finish_ordered_take;

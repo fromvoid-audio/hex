@@ -27,6 +27,14 @@ use std::{
     },
 };
 
+type PreparedDeviceStateDrop = (
+    hex_project::Created,
+    (
+        Arc<hex_engine::PreparedRevision>,
+        Option<hex_engine::native_device_resources::PreparedDeviceResources>,
+    ),
+);
+
 /// Payload dropped onto one Drum Rack pad by the UI/caller.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum DrumRackPadDropInput {
@@ -167,12 +175,14 @@ impl Session {
                             || {
                                 media.prepare_with_device_resources_and_catalog(
                                     candidate,
-                                    table,
-                                    previous.map(|p| p.session().as_ref()),
-                                    transforms,
-                                    &resources,
-                                    max_scan,
-                                    cancel,
+                                    hex_engine::PreparedDeviceResourcesInputs {
+                                        sine_table: table,
+                                        previous_session: previous.map(|p| p.session().as_ref()),
+                                        transforms,
+                                        resources: &resources,
+                                        max_scan_frames: max_scan,
+                                        cancel,
+                                    },
                                     None,
                                     None,
                                     None,
@@ -200,22 +210,12 @@ impl Session {
         }
     }
 
-    #[allow(clippy::type_complexity)]
     fn execute_prepared_device_state_drop(
         &mut self,
         command: Command,
         cancel: &AtomicBool,
         previous: Option<&hex_engine::PreparedRevision>,
-    ) -> Result<
-        (
-            hex_project::Created,
-            (
-                Arc<hex_engine::PreparedRevision>,
-                Option<hex_engine::native_device_resources::PreparedDeviceResources>,
-            ),
-        ),
-        SessionError,
-    > {
+    ) -> Result<PreparedDeviceStateDrop, SessionError> {
         let media = self.media_bank();
         let table = self.sine_table();
         let transforms = &self.audio_transforms;
@@ -251,12 +251,14 @@ impl Session {
                         || {
                             media.prepare_with_device_resources_and_catalog(
                                 candidate,
-                                table,
-                                previous.map(|p| p.session().as_ref()),
-                                transforms,
-                                &resources,
-                                max_scan,
-                                cancel,
+                                hex_engine::PreparedDeviceResourcesInputs {
+                                    sine_table: table,
+                                    previous_session: previous.map(|p| p.session().as_ref()),
+                                    transforms,
+                                    resources: &resources,
+                                    max_scan_frames: max_scan,
+                                    cancel,
+                                },
                                 None,
                                 None,
                                 None,

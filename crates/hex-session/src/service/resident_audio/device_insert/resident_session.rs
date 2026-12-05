@@ -2,21 +2,47 @@
 
 use super::*;
 
+struct ResidentStageContext<'a> {
+    context: hex_engine::AudioSourceContext,
+    sink: &'a mut dyn WorkerAudioSink,
+    admission: sampler_export::Admission<'a>,
+    current: Option<&'a Snapshot>,
+    fence: Option<ResidentEditFence>,
+    power_on: Option<ResidentPowerOn>,
+    running_power_off: Option<ResidentRunningPowerOff>,
+    plugin: Option<&'a PluginEffectControl>,
+    proposal_control: Option<&'a PluginEffectControl>,
+    document_intent: u64,
+}
+
+/// Borrowed editor, audio, and worker inputs for [`Session::stage_resident_device_insert`].
+pub(in crate::service) struct ResidentDeviceInsertRequest<'a> {
+    pub(in crate::service) context: hex_engine::AudioSourceContext,
+    pub(in crate::service) sink: &'a mut dyn WorkerAudioSink,
+    pub(in crate::service) admission: sampler_export::Admission<'a>,
+    pub(in crate::service) current: Option<&'a Snapshot>,
+    pub(in crate::service) plugin: Option<&'a PluginEffectControl>,
+    pub(in crate::service) proposal_control: Option<&'a PluginEffectControl>,
+    pub(in crate::service) document_intent: u64,
+}
+
 impl Session {
     /// Stage the exact replacement graph. An unchanged move leaves the
     /// existing audio submission and project history alone.
-    #[allow(clippy::too_many_arguments)] // Exact editor, audio and worker request inputs.
     pub(in crate::service) fn stage_resident_device_insert(
         &mut self,
         command: Command,
-        context: hex_engine::AudioSourceContext,
-        sink: &mut dyn WorkerAudioSink,
-        admission: sampler_export::Admission<'_>,
-        current: Option<&Snapshot>,
-        plugin: Option<&PluginEffectControl>,
-        proposal_control: Option<&PluginEffectControl>,
-        document_intent: u64,
+        request: ResidentDeviceInsertRequest<'_>,
     ) -> Result<Option<Pending>, SessionError> {
+        let ResidentDeviceInsertRequest {
+            context,
+            sink,
+            admission,
+            current,
+            plugin,
+            proposal_control,
+            document_intent,
+        } = request;
         let running_power_on = running_main_power_on(self.project(), &command, context, sink)
             .or_else(|| running_return_power_on(self.project(), &command, context, sink));
         let stopped_power = if running_power_on.is_none() {
@@ -61,16 +87,18 @@ impl Session {
             _ => None,
         };
         self.stage_resident_graph_change(
-            context,
-            sink,
-            admission,
-            current,
-            stopped_fence.map(ResidentEditFence::Stopped),
-            power_on,
-            running_power_off,
-            plugin,
-            proposal_control,
-            document_intent,
+            ResidentStageContext {
+                context,
+                sink,
+                admission,
+                current,
+                fence: stopped_fence.map(ResidentEditFence::Stopped),
+                power_on,
+                running_power_off,
+                plugin,
+                proposal_control,
+                document_intent,
+            },
             |session| {
                 crate::validate_command_media(&command)?;
                 let operation =
@@ -241,16 +269,18 @@ impl Session {
                 .transpose()?;
             if stopped_fence.is_some() || power_on.is_some() || running_power_off.is_some() {
                 return self.stage_resident_graph_change(
-                    context,
-                    sink,
-                    admission,
-                    current,
-                    stopped_fence.map(ResidentEditFence::Stopped),
-                    power_on,
-                    running_power_off,
-                    None,
-                    None,
-                    document_intent,
+                    ResidentStageContext {
+                        context,
+                        sink,
+                        admission,
+                        current,
+                        fence: stopped_fence.map(ResidentEditFence::Stopped),
+                        power_on,
+                        running_power_off,
+                        plugin: None,
+                        proposal_control: None,
+                        document_intent,
+                    },
                     |session| {
                         Ok(session
                             .editor
@@ -270,16 +300,18 @@ impl Session {
         let running_resident =
             self.audio_mode() == DocumentAudioMode::Resident && sink.resident_playing();
         self.stage_resident_graph_change(
-            context,
-            sink,
-            admission,
-            current,
-            fence,
-            None,
-            None,
-            None,
-            None,
-            document_intent,
+            ResidentStageContext {
+                context,
+                sink,
+                admission,
+                current,
+                fence,
+                power_on: None,
+                running_power_off: None,
+                plugin: None,
+                proposal_control: None,
+                document_intent,
+            },
             |session| {
                 if let Some(edge) = replacement {
                     return Ok(Some(StagedResidentChange {
@@ -334,21 +366,23 @@ impl Session {
         )
     }
 
-    #[allow(clippy::too_many_arguments)] // Both edit kinds share exact source and receipt custody.
     fn stage_resident_graph_change(
         &mut self,
-        context: hex_engine::AudioSourceContext,
-        sink: &mut dyn WorkerAudioSink,
-        admission: sampler_export::Admission<'_>,
-        current: Option<&Snapshot>,
-        fence: Option<ResidentEditFence>,
-        power_on: Option<ResidentPowerOn>,
-        running_power_off: Option<ResidentRunningPowerOff>,
-        plugin: Option<&PluginEffectControl>,
-        proposal_control: Option<&PluginEffectControl>,
-        document_intent: u64,
+        stage_ctx: ResidentStageContext<'_>,
         stage: impl FnOnce(&mut Self) -> Result<Option<StagedResidentChange>, SessionError>,
     ) -> Result<Option<Pending>, SessionError> {
+        let ResidentStageContext {
+            context,
+            sink,
+            admission,
+            current,
+            fence,
+            power_on,
+            running_power_off,
+            plugin,
+            proposal_control,
+            document_intent,
+        } = stage_ctx;
         let preparation_deadline = device_edit_preparation_deadline();
         let staged = (|| {
             let Some(StagedResidentChange {

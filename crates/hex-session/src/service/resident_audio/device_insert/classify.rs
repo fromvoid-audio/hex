@@ -311,22 +311,35 @@ impl BrowserEdit {
     }
 }
 
+pub(in crate::service) struct BrowserEditRequest<'a> {
+    pub(in crate::service) state: &'a ViewState,
+    pub(in crate::service) project_generation: u64,
+    pub(in crate::service) previous: Option<&'a PreparedRevision>,
+    pub(in crate::service) events: &'a mut WorkerEvents,
+    pub(in crate::service) resident: &'a mut Option<Snapshot>,
+    pub(in crate::service) admission: sampler_export::Admission<'a>,
+    pub(in crate::service) document_intent: u64,
+    pub(in crate::service) proposal_control: Option<&'a Arc<PluginEffectControl>>,
+}
+
 /// Device drops that insert or move a device use the same install receipt as
 /// explicit graph commands. Other browser actions and offline callers use
 /// ordinary command preparation.
-#[allow(clippy::too_many_arguments)] // Exact request, editor and audio owners.
-pub(in crate::service) fn submit_browser_edit(
+fn submit_browser_edit(
     session: &mut Session,
     command: Command,
-    state: &ViewState,
-    project_generation: u64,
-    previous: Option<&PreparedRevision>,
-    events: &mut WorkerEvents,
-    resident: &mut Option<Snapshot>,
-    admission: sampler_export::Admission<'_>,
-    document_intent: u64,
-    proposal_control: Option<&Arc<PluginEffectControl>>,
+    request: BrowserEditRequest<'_>,
 ) -> Result<BrowserEdit, SessionError> {
+    let BrowserEditRequest {
+        state,
+        project_generation,
+        previous,
+        events,
+        resident,
+        admission,
+        document_intent,
+        proposal_control,
+    } = request;
     let context = hex_engine::AudioSourceContext {
         project_generation,
         editor_revision: state.revision,
@@ -344,13 +357,15 @@ pub(in crate::service) fn submit_browser_edit(
                 return session
                     .stage_resident_device_insert(
                         command,
-                        context,
-                        sink,
-                        admission,
-                        resident.as_ref(),
-                        None,
-                        proposal_control.map(Arc::as_ref),
-                        document_intent,
+                        ResidentDeviceInsertRequest {
+                            context,
+                            sink,
+                            admission,
+                            current: resident.as_ref(),
+                            plugin: None,
+                            proposal_control: proposal_control.map(Arc::as_ref),
+                            document_intent,
+                        },
                     )
                     .map(BrowserEdit::from_pending);
             }
@@ -360,12 +375,14 @@ pub(in crate::service) fn submit_browser_edit(
             return session
                 .stage_verified_graph_edit(
                     command,
-                    state,
-                    previous,
-                    sink,
-                    document_intent,
-                    None,
-                    proposal_control.cloned(),
+                    VerifiedGraphEditRequest {
+                        state,
+                        previous,
+                        sink,
+                        document_intent,
+                        gesture: None,
+                        proposal_control: proposal_control.cloned(),
+                    },
                 )
                 .map(BrowserEdit::from_pending);
         }
@@ -392,34 +409,25 @@ pub(in crate::service) fn submit_browser_edit(
 
 /// Same as [`submit_browser_edit`], staging any verified default-unit original
 /// audio files atomically with the canonical edit and audio publication.
-#[allow(clippy::too_many_arguments)] // Mirrors submit_browser_edit plus the staged original batch.
 pub(in crate::service) fn submit_browser_edit_with_originals(
     session: &mut Session,
     command: Command,
     originals: Vec<(hex_project::AssetId, hex_media::DecodedAudio)>,
-    state: &ViewState,
-    project_generation: u64,
-    previous: Option<&PreparedRevision>,
-    events: &mut WorkerEvents,
-    resident: &mut Option<Snapshot>,
-    admission: sampler_export::Admission<'_>,
-    document_intent: u64,
-    proposal_control: Option<&Arc<PluginEffectControl>>,
+    request: BrowserEditRequest<'_>,
 ) -> Result<BrowserEdit, SessionError> {
     if originals.is_empty() {
-        return submit_browser_edit(
-            session,
-            command,
-            state,
-            project_generation,
-            previous,
-            events,
-            resident,
-            admission,
-            document_intent,
-            proposal_control,
-        );
+        return submit_browser_edit(session, command, request);
     }
+    let BrowserEditRequest {
+        state,
+        project_generation,
+        previous,
+        events,
+        resident,
+        admission,
+        document_intent: _,
+        proposal_control,
+    } = request;
     if proposal_control.is_some_and(|control| !control.begin_commit()) {
         return Err(SessionError::Invalid("device insertion was cancelled"));
     }
@@ -432,9 +440,8 @@ pub(in crate::service) fn submit_browser_edit_with_originals(
             project_generation,
             editor_revision: state.revision.saturating_add(1),
         },
-        events,
+        ResidentWorkerContext { events, admission },
         resident,
-        admission,
     )?;
     Ok(BrowserEdit::Applied(created, prepared))
 }

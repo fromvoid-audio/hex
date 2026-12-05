@@ -213,10 +213,12 @@ impl ExportLane {
                 session,
                 current_sources,
                 snapshot,
-                sink,
-                seeks,
-                preview,
-                None,
+                PrivateJobOwners {
+                    live: None,
+                    sink,
+                    seeks,
+                    preview,
+                },
             );
         }
         let mut registered = Vec::new();
@@ -329,18 +331,20 @@ impl ExportLane {
     /// Ordinary jobs capture the exact accepted compiler scope, never a private sampler recompile.
     /// Actual anchor handles plus a finite worker-capture/runtime allowance remain admitted until
     /// post-drop completion or join; cancellation/result polling never releases that custody.
-    #[allow(clippy::too_many_arguments)]
     fn prepare_resident_job(
         &mut self,
         job: &mut ExportJob,
         session: &Session,
         current_sources: Option<&hex_engine::native_device_resources::ControlSamplerSources>,
         snapshot: &resident_audio::Snapshot,
-        sink: &dyn WorkerAudioSink,
-        seeks: Option<&super::resident_seek::Lane>,
-        preview: Option<&super::resident_preview::Preview>,
-        live: Option<&resident_audio::Snapshot>,
+        owners: PrivateJobOwners<'_>,
     ) -> Result<(), String> {
+        let PrivateJobOwners {
+            live,
+            sink,
+            seeks,
+            preview,
+        } = owners;
         if current_sources.is_some()
             || job.sources.is_some()
             || job.resources.is_some()
@@ -481,12 +485,6 @@ impl ExportLane {
         snapshot: &resident_audio::Snapshot,
         owners: PrivateJobOwners<'_>,
     ) -> Result<(), String> {
-        let PrivateJobOwners {
-            live,
-            sink,
-            seeks,
-            preview,
-        } = owners;
         self.poll();
         if job.foreign.is_none() {
             return Err("private vst3 export requires private foreign processors".into());
@@ -502,10 +500,9 @@ impl ExportLane {
         let id = self.next_id;
         self.next_id = id.checked_add(1).ok_or("export job identity exhausted")?;
         job.job_id = id;
-        self.prepare_resident_job(job, session, None, snapshot, sink, seeks, preview, live)
+        self.prepare_resident_job(job, session, None, snapshot, owners)
     }
-    #[allow(clippy::result_large_err)] // Failed export submission returns the complete ExportEvent directly.
-    pub(super) fn submit(&mut self, job: ExportJob) -> Result<(), ExportEvent> {
+    pub(super) fn submit(&mut self, job: ExportJob) -> Result<(), Box<ExportEvent>> {
         let job_id = job.job_id;
         let control = job
             .controlled
@@ -542,7 +539,7 @@ impl ExportLane {
                 if self.active.as_ref().is_some_and(|a| a.job_id == id) {
                     self.active = None;
                 }
-                Err(event)
+                Err(Box::new(event))
             }
         }
     }

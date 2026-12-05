@@ -6,7 +6,7 @@ use std::ops::ControlFlow;
 pub(super) fn handle(ctx: &mut WorkerDispatch<'_>, request: Request) -> ControlFlow<()> {
     match request {
         Request::NewWithAudioMode { mode, reservation } => {
-            ctx.outcome.open_complete = true;
+            ctx.outcome.payload = OutcomePayload::Document(DocumentOutcome::OpenComplete);
             let candidate = Session::new_with_audio_mode_in_overview_domain(
                 ctx.worker
                     .io
@@ -75,9 +75,9 @@ pub(super) fn handle(ctx: &mut WorkerDispatch<'_>, request: Request) -> ControlF
                     ctx.worker.doc.media_base = None;
                     ctx.worker.doc.document = None;
                     ctx.worker.doc.unsaved = false;
-                    ctx.outcome.project_replaced = true;
-                    ctx.outcome.replacement_revision = Some(prepared.prepared);
-                    ctx.outcome.replacement_sources = Some(prepared.sources);
+                    ctx.outcome.canonical.project_replaced = true;
+                    ctx.outcome.canonical.replacement_revision = Some(prepared.prepared);
+                    ctx.outcome.canonical.replacement_sources = Some(prepared.sources);
                     ctx.outcome.status = Some("new project".into());
                 }
                 Err(reason) => ctx.outcome.error = Some(reason),
@@ -87,7 +87,7 @@ pub(super) fn handle(ctx: &mut WorkerDispatch<'_>, request: Request) -> ControlF
         request @ (Request::Open(_)
         | Request::OpenWith { .. }
         | Request::OpenWithAudioMode { .. }) => {
-            ctx.outcome.open_complete = true;
+            ctx.outcome.payload = OutcomePayload::Document(DocumentOutcome::OpenComplete);
             let (source, relinks, mode, reservation) = match request {
                 Request::Open(path) => (
                     ProjectSource::Saved(path),
@@ -190,9 +190,9 @@ pub(super) fn handle(ctx: &mut WorkerDispatch<'_>, request: Request) -> ControlF
                     ctx.worker.doc.media_base = Some(candidate_base);
                     ctx.worker.doc.document = candidate_document;
                     ctx.worker.doc.unsaved = dirty;
-                    ctx.outcome.project_replaced = true;
-                    ctx.outcome.replacement_revision = Some(snapshot.prepared);
-                    ctx.outcome.replacement_sources = Some(snapshot.sources);
+                    ctx.outcome.canonical.project_replaced = true;
+                    ctx.outcome.canonical.replacement_revision = Some(snapshot.prepared);
+                    ctx.outcome.canonical.replacement_sources = Some(snapshot.sources);
                     ctx.outcome.status = Some(
                         if dirty {
                             "project recovered or relinked · save to keep changes"

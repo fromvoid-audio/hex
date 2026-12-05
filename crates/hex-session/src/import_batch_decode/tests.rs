@@ -1197,11 +1197,13 @@ fn live_waveform_streams_prefix_peaks_for_single_pass_resampled_and_resident_imp
     let mut single_pass_snapshots: Vec<(usize, Vec<[Peak; 2]>)> = Vec::new();
     let single_source = crate::VerifiedAudioFile::inspect_with_waveform_and_peaks(
         identity_path.clone(),
-        48_000,
-        None,
-        limits,
-        true,
-        false,
+        crate::audio_sources::VerifiedAudioInspectOptions {
+            project_rate: 48_000,
+            conversion: None,
+            limits,
+            prepare_waveform: true,
+            dense: false,
+        },
         || false,
         |_, _| {},
         |peaks| {
@@ -1230,11 +1232,13 @@ fn live_waveform_streams_prefix_peaks_for_single_pass_resampled_and_resident_imp
     let mut resampled_snapshots: Vec<(usize, Vec<[Peak; 2]>)> = Vec::new();
     let mut resampled_source = crate::VerifiedAudioFile::inspect_with_waveform_and_peaks(
         resampled_path.clone(),
-        48_000,
-        None,
-        limits,
-        true,
-        false,
+        crate::audio_sources::VerifiedAudioInspectOptions {
+            project_rate: 48_000,
+            conversion: None,
+            limits,
+            prepare_waveform: true,
+            dense: false,
+        },
         || false,
         |_, _| {},
         |_| {},
