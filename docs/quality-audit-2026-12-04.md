@@ -4,7 +4,7 @@
 **Re-Audited Revision (Post-M49):** `093050273` (`main`, 2026-12-05 — **63 commits**, **38 Pulse tickets `#15126`–`#15163`**, **Milestones M37–M49** completed & merged)  
 **Scope:** All **37 workspace crates** (~927K production LOC / ~910K test LOC across 3,837 Rust files; 3 new leaf/boundary crates extracted: `hex-pcm`, `hex-device-packages`, `hex-plugin-worker`), **excluded `third_party/*` crates** (`hex-shm-ring`, `hex-device-abi`, `mts-esp-master`, `cpal`, `gpui`), **49 non-test Python build/CI scripts** (18.7K LOC, including the modular `scripts/hex_ci/` package), `.github/workflows/preflight.yml`, and repository rules/tooling.  
 **Overall System Grade:** **B- → B+** *(All 11 baseline P0/P1 critical defects resolved; zero `C`/`C-` components remain; 25 of 41 components now grade **A- to A+**; all 7 automated guards and hosted PR preflight pass; production `#[allow]` suppressions dropped 32% from 599 → 406. Held short of overall **A-** by 3 newly surfaced/residual P1 issues, remaining structural weight in the 5 large hub crates, and unretired `third_party/gpui` 0.2.2 soft-fork lock-in.)*  
-**Remediation Tracking:** Live Pulse Initiative #3 (**Hex**), Milestones `M37`–`M49` (`https://pulse.iocore.dev/`).
+**Remediation Tracking:** Live Pulse Initiative #3 (**Hex**), Wave 1 `M37`–`M49` (complete) and Wave 2 `M51`–`M60` (`https://pulse.iocore.dev/`).
 
 ---
 
@@ -226,3 +226,18 @@ All 13 milestones (**38 Pulse tickets `#15126`–`#15163`**) under Pulse Initiat
 - **M47** (`#53`): Support Services, UI Kit, Widgets, Sandbox & CLI (`#15156`–`#15158`) — `hex-diagnostics`/`hex-preferences`/`hex-report`/`hex-widgets`/`hex-cli`/`hex-mts` **A**, `hex-ui-kit` **A-**, `hex-sandbox` **B+**
 - **M48** (`#54`): Build/CI Tooling, Vendored Patches & Repo Hygiene (`#15159`–`#15161`) — `scripts/` **A-**, `third_party/gpui` & `cpal` **B-**
 - **M49** (`#55`): Core Leaf Crates Polish (`#15162`–`#15163`) — `hex-tuning`/`hex-plugin-state`/`hex-ui-model` **A+**, `hex-dsp` **A**
+
+### Wave 2 Remediation Roadmap (`M51`–`M60`, 25 Boundary-Scoped Tickets `#15170`–`#15194`)
+
+Scheduled in Pulse Initiative **#3 (Hex)** (numbered from `M51` since `M50` tracks Native Multiband Dynamics) to bring every remaining and newly extracted component below **A** cleanly to **A / A+**:
+
+- **M51** (`#57`): Device Packages & C ABI P1 Fixes (`hex-device-packages`, `hex-device-abi`, `hex-lattice-contract`) (C+/B → A/A+) — `#15170`, `#15171`
+- **M52** (`#58`): `hex-ui` True State Decomposition & Boundary Hygiene (B- → A/A+) — `#15172`, `#15173`, `#15174`
+- **M53** (`#59`): `hex-engine` Parallel MIDI Routing, Modularity & Legacy Cleanup (B → A/A+) — `#15175`, `#15176`, `#15177`
+- **M54** (`#60`): `hex-audio` Legacy Lifecycle Retirement, Sleep Removal & Stall Guard (B → A/A+) — `#15178`, `#15179`, `#15180`
+- **M55** (`#61`): `hex-session` Dispatch Simplification, Sleep Removal & Hygiene (B → A/A+) — `#15181`, `#15182`
+- **M56** (`#62`): `hex-desktop` Typed Plugin Busy Errors & Thin Host Adapter (B → A/A+) — `#15183`, `#15184`
+- **M57** (`#63`): `third_party/gpui`, `third_party/cpal` & `Cargo.lock` Upstream Alignment (B- → A/A+) — `#15185`, `#15186`
+- **M58** (`#64`): Devices, Plugin Ecosystem & Sandbox Polish (`hex-devices`, `hex-plugin-host/worker/scan`, `hex-clap-scan`, `hex-sandbox`) (B+ → A/A+) — `#15187`, `#15188`, `#15189`
+- **M59** (`#65`): Warp Core Unification & Storage Schema/Lock Polish (`hex-warp`, `hex-storage`) (B+ → A/A+) — `#15190`, `#15191`
+- **M60** (`#66`): Final A- to A/A+ Polish Across Theme, Leaf Crates, Lattice, Library & CI Tooling (`hex-ui-kit`, `hex-stream`, `hex-midi`, `hex-pcm`, `hex-library`, `hex-project`, `hex-lattice`, `hex-plugin-catalog`, `hex-media`, `scripts/`) (A- → A/A+) — `#15192`, `#15193`, `#15194`
