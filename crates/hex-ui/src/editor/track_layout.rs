@@ -344,9 +344,24 @@ impl EditorView {
             && !cx.has_active_drag()
     }
     pub(super) fn arrangement_view_change_available(&self, cx: &Context<Self>) -> bool {
-        self.mode == super::EditorMode::Arrangement && self.track_view_change_available(cx)
+        self.arrangement_view_change_available_with_tempo(self.project_tempo_editing(cx), cx)
+    }
+    pub(super) fn arrangement_view_change_available_with_tempo(
+        &self,
+        tempo_editing: bool,
+        cx: &Context<Self>,
+    ) -> bool {
+        self.mode == super::EditorMode::Arrangement
+            && self.track_view_change_available_with_tempo(tempo_editing, cx)
     }
     pub(super) fn track_view_change_available(&self, cx: &Context<Self>) -> bool {
+        self.track_view_change_available_with_tempo(self.project_tempo_editing(cx), cx)
+    }
+    fn track_view_change_available_with_tempo(
+        &self,
+        tempo_editing: bool,
+        cx: &Context<Self>,
+    ) -> bool {
         !(!self.drag_available()
             || self.edit_pending()
             || self.tracks.name.is_editing()
@@ -354,7 +369,7 @@ impl EditorView {
             || self.timeline_nav.sections.held()
             || self.section_install_pending()
             || self.has_blocking_overlay()
-            || self.project_tempo_editing(cx)
+            || tempo_editing
             || self.gain_numeric_editing(cx)
             || self.device_panel.sampler_parameter.numeric_draft_active()
             || self.tracks.gain_controls.has_pending_draft(cx)

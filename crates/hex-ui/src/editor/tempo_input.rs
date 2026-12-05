@@ -21,21 +21,27 @@ pub(super) struct Binding {
 }
 
 impl EditorView {
+    pub(super) fn tempo_binding_editing(&self, binding: Option<&Binding>, cx: &gpui::App) -> bool {
+        binding.is_some_and(|binding| {
+            binding.generation == self.project_generation
+                && self
+                    .state
+                    .as_ref()
+                    .is_some_and(|state| state.revision == binding.revision)
+                && binding.entity.read(cx).is_editing()
+        })
+    }
+
     pub(super) fn project_tempo_editing(&self, cx: &Context<Self>) -> bool {
-        self.surfaces
-            .transport
-            .read(cx)
-            .state
-            .tempo_control
-            .as_ref()
-            .is_some_and(|binding| {
-                binding.generation == self.project_generation
-                    && self
-                        .state
-                        .as_ref()
-                        .is_some_and(|state| state.revision == binding.revision)
-                    && binding.entity.read(cx).is_editing()
-            })
+        self.tempo_binding_editing(
+            self.surfaces
+                .transport
+                .read(cx)
+                .state
+                .tempo_control
+                .as_ref(),
+            cx,
+        )
     }
 
     pub(in crate::editor) fn cancel_project_tempo_draft(&mut self, cx: &mut Context<Self>) {

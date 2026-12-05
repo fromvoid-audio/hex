@@ -59,6 +59,7 @@ impl EditorView {
             self.recording.computer_keyboard.base_pitch, self.recording.computer_keyboard.velocity
         );
         let field = self.project_tempo_input(tempo_control, cx);
+        let tempo_editing = self.tempo_binding_editing(tempo_control.as_ref(), cx);
         let narrow = f32::from(window.viewport_size().width) < header::WIDE_TOOLBAR_MIN_WIDTH;
 
         // Left zone: tempo, metronome, quantization, tuning, and input/recording setup.
@@ -375,7 +376,7 @@ impl EditorView {
                 .debug_selector(|| "reenable-device-automation".into())
             }))
             .children([self.snap_control(cx)])
-            .children([self.section_focus_toggle(cx)])
+            .children([self.section_focus_toggle(tempo_editing, cx)])
             .children([self.track_marks_toggle(cx)])
             .children([self.track_tag_filter_control(cx)])
             .children([self.zoom_fit_button(super::zoom_fit::Target::Arrange, false, cx)])

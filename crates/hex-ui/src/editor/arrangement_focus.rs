@@ -217,7 +217,11 @@ impl EditorView {
             .as_ref()
             .is_some_and(|toggle| toggle.focus_handle(cx).is_focused(window))
     }
-    pub(super) fn section_focus_toggle(&mut self, cx: &mut Context<Self>) -> gpui::Stateful<Div> {
+    pub(super) fn section_focus_toggle(
+        &mut self,
+        tempo_editing: bool,
+        cx: &mut Context<Self>,
+    ) -> gpui::Stateful<Div> {
         if self.timeline_nav.arrangement_focus.toggle.is_none() {
             let Ok(config) = ToggleConfig::new(
                 "arrangement-focus-toggle",
@@ -242,7 +246,7 @@ impl EditorView {
             self.timeline_nav.arrangement_focus.toggle = Some(toggle);
             self.timeline_nav.arrangement_focus.toggle_subscription = Some(sub);
         }
-        let enabled = self.arrangement_view_change_available(cx);
+        let enabled = self.arrangement_view_change_available_with_tempo(tempo_editing, cx);
         if let Some(toggle) = &self.timeline_nav.arrangement_focus.toggle {
             toggle.update(cx, |toggle, cx| {
                 toggle.set_checked(self.timeline_nav.arrangement_focus.projection.enabled, cx);
