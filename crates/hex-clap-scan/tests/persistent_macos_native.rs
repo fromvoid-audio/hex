@@ -1,17 +1,18 @@
 //! Live arm64 macOS Seatbelt-contained persistent CLAP helper integration tests
-//! covering `#2526`, `#2527`, `#2528`, `#2529`, `#2530`, and `#2531`.
+//! covering `#2526`, `#2527`, `#2528`, `#2529`, `#2530`, `#2531`, and `#2534`.
 //!
 //! Run with:
 //! `HEX_CLAP_PERSISTENT_ROOT=/Users/portalsurfer/.cache/hex/clap-persistent-root`
 //! `python3 scripts/cargo-slot.py cargo test -p hex-clap-scan --test persistent_macos_native --locked -- --ignored --nocapture --test-threads=1`
 
 use hex_clap_scan::persistent_macos::{
-    CLAP_NOTE_DIALECT_MIDI, DEFAULT_COMMAND_TIMEOUT, GAIN_PARAM_ID, HelperErrorCode,
-    MAX_BLOCK_FRAMES, PersistentClapSession, PersistentDarwinRoot, PersistentError,
-    PersistentEvent, ProcessBlockRequest, STATUS_CONTINUE, STATUS_CONTINUE_IF_NOT_QUIET,
-    STATUS_SLEEP, STATUS_SLEEP_SKIPPED, STATUS_TAIL, SessionPhase,
+    CLAP_GUI_API_COCOA, CLAP_NOTE_DIALECT_MIDI, DEFAULT_COMMAND_TIMEOUT, GAIN_PARAM_ID,
+    HelperErrorCode, MAX_BLOCK_FRAMES, PersistentClapSession, PersistentDarwinRoot,
+    PersistentError, PersistentEvent, PersistentGuiHostEvent, PersistentGuiPhase,
+    ProcessBlockRequest, STATUS_CONTINUE, STATUS_CONTINUE_IF_NOT_QUIET, STATUS_SLEEP,
+    STATUS_SLEEP_SKIPPED, STATUS_TAIL, SessionPhase,
 };
-use std::{path::PathBuf, time::Duration};
+use std::{num::NonZeroU64, path::PathBuf, time::Duration};
 
 fn open_root() -> PersistentDarwinRoot {
     if !cfg!(all(target_os = "macos", target_arch = "aarch64")) {
@@ -1131,4 +1132,406 @@ fn fixed_latency_impulse_alignment_tail_drain_and_sleep() {
             ..
         })
     ));
+}
+
+/// `#2534` (1): Controlled `gui-cocoa` full lifecycle with repeated open/close cycles
+/// inside macOS Seatbelt containment.
+#[test]
+#[ignore = "requires built arm64 macOS persistent CLAP root"]
+fn gui_cocoa_full_lifecycle_and_repeated_open_close_cycles() {
+    let root = open_root();
+    let gui_mod = root.module_path("gui-cocoa").unwrap();
+
+    let mut s = PersistentClapSession::spawn(&root, DEFAULT_COMMAND_TIMEOUT).unwrap();
+    let t = s.token();
+    let ident = s.create_and_init(t, &gui_mod, None).unwrap();
+    assert_eq!(ident.plugin_id, "org.hex.controlled.gui-fixture");
+
+    // Probe supported and unsupported APIs via CLAP_EXT_GUI.
+    let cocoa_caps = s.gui_query(CLAP_GUI_API_COCOA, false).unwrap();
+    assert!(cocoa_caps.has_extension);
+    assert!(cocoa_caps.api_supported);
+    assert_eq!(
+        cocoa_caps.preferred_api.as_deref(),
+        Some(CLAP_GUI_API_COCOA)
+    );
+    assert!(!cocoa_caps.preferred_is_floating);
+
+    assert!(!s.gui_query("win32", false).unwrap().api_supported);
+    assert!(!s.gui_query("x11", false).unwrap().api_supported);
+    assert!(!s.gui_query(CLAP_GUI_API_COCOA, true).unwrap().api_supported);
+
+    // Run 4 full open/show/hide/destroy cycles verifying monotonic gui_gen fencing.
+    let mut prev_gen = 0u64;
+    for cycle in 1..=4u64 {
+        let state = s.gui_create(CLAP_GUI_API_COCOA, false).unwrap();
+        assert!(state.gui_gen.get() > prev_gen);
+        prev_gen = state.gui_gen.get();
+        assert_eq!(state.api, CLAP_GUI_API_COCOA);
+        assert_eq!((state.width, state.height), (640, 480));
+        assert!(state.can_resize);
+        assert_eq!(state.scale, 1.0);
+        assert_eq!(s.gui_phase(), PersistentGuiPhase::Created);
+        assert_eq!(s.active_gui_gen(), Some(state.gui_gen));
+
+        // Show without parent handle must be refused cleanly.
+        assert!(matches!(s.gui_show(), Err(PersistentError::Validation(_))));
+
+        let scale = 1.0 + 0.5 * (cycle as f64 - 1.0);
+        s.gui_set_scale(scale).unwrap();
+        let target_w = 640 + (cycle as u32) * 64;
+        let target_h = 480 + (cycle as u32) * 32;
+        assert_eq!(
+            s.gui_set_size(target_w, target_h).unwrap(),
+            (target_w, target_h)
+        );
+
+        let parent = NonZeroU64::new(0x1000 + cycle).unwrap();
+        s.gui_set_parent(parent).unwrap();
+        s.gui_show().unwrap();
+        assert_eq!(s.gui_phase(), PersistentGuiPhase::Visible);
+
+        // Toggle hide -> show -> hide within the same GUI generation.
+        s.gui_hide().unwrap();
+        assert_eq!(s.gui_phase(), PersistentGuiPhase::Hidden);
+        s.gui_show().unwrap();
+        assert_eq!(s.gui_phase(), PersistentGuiPhase::Visible);
+        s.gui_hide().unwrap();
+        assert_eq!(s.gui_phase(), PersistentGuiPhase::Hidden);
+
+        let events = s.gui_drain_events().unwrap();
+        assert!(events.is_empty());
+
+        let report = s.gui_destroy().unwrap();
+        assert_eq!(report.destroyed_gui_gen, state.gui_gen);
+        assert_eq!(report.refused_callbacks_after_destroy, 0);
+        assert_eq!(s.gui_phase(), PersistentGuiPhase::Closed);
+        assert_eq!(s.active_gui_gen(), None);
+    }
+
+    let teardown = s.destroy_and_unload(t).unwrap();
+    assert!(teardown.unloaded_cleanly && teardown.direct_reaped);
+    assert_eq!(teardown.exit_code, Some(0));
+    assert!(
+        teardown
+            .stderr
+            .contains("fixture unload entries=0 instances=0 gui_instances=0"),
+        "stderr={}",
+        teardown.stderr
+    );
+    for step in [
+        "gui query main",
+        "gui create main",
+        "gui set_scale main",
+        "gui set_size main",
+        "gui set_parent main",
+        "gui show main",
+        "gui hide main",
+        "gui destroy main",
+        "destroy main",
+    ] {
+        assert!(
+            teardown.lifecycle.iter().any(|l| l == step),
+            "missing lifecycle step `{step}` in {:?}",
+            teardown.lifecycle
+        );
+    }
+}
+
+/// `#2534` (2): Invalid/unsupported API, scale, and dimensions refused cleanly
+/// across `gui-cocoa`, `gui-unsupported-api`, and `gui-bad-size`.
+#[test]
+#[ignore = "requires built arm64 macOS persistent CLAP root"]
+fn gui_invalid_api_scale_and_size_refused_cleanly() {
+    let root = open_root();
+
+    // 1. Unsupported API & floating refused on `gui-cocoa`, plus invalid scale & size bounds.
+    let cocoa_mod = root.module_path("gui-cocoa").unwrap();
+    let mut s = PersistentClapSession::spawn(&root, DEFAULT_COMMAND_TIMEOUT).unwrap();
+    let t = s.token();
+    s.create_and_init(t, &cocoa_mod, None).unwrap();
+
+    assert!(matches!(
+        s.gui_create("win32", false),
+        Err(PersistentError::Validation(_))
+    ));
+    assert!(matches!(
+        s.gui_create("x11", false),
+        Err(PersistentError::Validation(_))
+    ));
+    assert!(matches!(
+        s.gui_create(CLAP_GUI_API_COCOA, true),
+        Err(PersistentError::Validation(_))
+    ));
+
+    let state = s.gui_create(CLAP_GUI_API_COCOA, false).unwrap();
+    assert_eq!((state.width, state.height), (640, 480));
+
+    for bad_scale in [0.0, -1.0, 0.49, 4.01, 99.0, f64::NAN, f64::INFINITY] {
+        assert!(
+            matches!(
+                s.gui_set_scale(bad_scale),
+                Err(PersistentError::Validation(_))
+            ),
+            "scale {bad_scale} should be refused"
+        );
+    }
+    for (w, h) in [(0, 0), (32, 32), (63, 64), (99999, 99999), (640, 8193)] {
+        assert!(
+            matches!(s.gui_set_size(w, h), Err(PersistentError::Validation(_))),
+            "size {w}x{h} should be refused"
+        );
+    }
+
+    // Live GUI stays healthy after invalid inputs.
+    s.gui_set_scale(1.5).unwrap();
+    assert_eq!(s.gui_set_size(800, 600).unwrap(), (800, 600));
+    assert_eq!(s.gui_destroy().unwrap().refused_callbacks_after_destroy, 0);
+    assert!(s.destroy_and_unload(t).unwrap().unloaded_cleanly);
+
+    // 2. `gui-unsupported-api`: reports false for Cocoa and refuses gui_create cleanly.
+    let unsup_mod = root.module_path("gui-unsupported-api").unwrap();
+    let mut su = PersistentClapSession::spawn(&root, DEFAULT_COMMAND_TIMEOUT).unwrap();
+    let tu = su.token();
+    su.create_and_init(tu, &unsup_mod, None).unwrap();
+    let caps = su.gui_query(CLAP_GUI_API_COCOA, false).unwrap();
+    assert!(caps.has_extension);
+    assert!(!caps.api_supported);
+    assert!(matches!(
+        su.gui_create(CLAP_GUI_API_COCOA, false),
+        Err(PersistentError::HelperRefused {
+            code: HelperErrorCode::GuiUnsupported,
+            faulted: false,
+            ..
+        })
+    ));
+    assert_eq!(su.active_gui_gen(), None);
+    let tear_u = su.destroy_and_unload(tu).unwrap();
+    assert!(tear_u.unloaded_cleanly && tear_u.direct_reaped);
+    assert!(
+        tear_u
+            .stderr
+            .contains("fixture unload entries=0 instances=0 gui_instances=0")
+    );
+
+    // 3. `gui-bad-size`: plugin reports 0x99999 from get_size -> helper rolls back gui->destroy.
+    let bad_size_mod = root.module_path("gui-bad-size").unwrap();
+    let mut sb = PersistentClapSession::spawn(&root, DEFAULT_COMMAND_TIMEOUT).unwrap();
+    let tb = sb.token();
+    sb.create_and_init(tb, &bad_size_mod, None).unwrap();
+    assert!(matches!(
+        sb.gui_create(CLAP_GUI_API_COCOA, false),
+        Err(PersistentError::HelperRefused {
+            code: HelperErrorCode::Validation,
+            faulted: false,
+            ..
+        })
+    ));
+    assert_eq!(sb.active_gui_gen(), None);
+    let tear_b = sb.destroy_and_unload(tb).unwrap();
+    assert!(tear_b.unloaded_cleanly && tear_b.direct_reaped);
+    assert!(
+        tear_b
+            .stderr
+            .contains("fixture unload entries=0 instances=0 gui_instances=0"),
+        "stderr={}",
+        tear_b.stderr
+    );
+}
+
+/// `#2534` (3): Host resize & close callbacks (`gui-host-resize-and-close`) delivered
+/// with exact generation fencing.
+#[test]
+#[ignore = "requires built arm64 macOS persistent CLAP root"]
+fn gui_host_resize_and_close_callbacks_generation_fenced() {
+    let root = open_root();
+    let mod_path = root.module_path("gui-host-resize-and-close").unwrap();
+
+    let mut s = PersistentClapSession::spawn(&root, DEFAULT_COMMAND_TIMEOUT).unwrap();
+    let t = s.token();
+    s.create_and_init(t, &mod_path, None).unwrap();
+
+    let state = s.gui_create(CLAP_GUI_API_COCOA, false).unwrap();
+    s.gui_set_parent(NonZeroU64::new(0x2001).unwrap()).unwrap();
+    s.gui_show().unwrap();
+
+    let events = s.gui_drain_events().unwrap();
+    assert_eq!(
+        events,
+        vec![
+            PersistentGuiHostEvent::ResizeHintsChanged {
+                gui_gen: state.gui_gen,
+            },
+            PersistentGuiHostEvent::RequestResize {
+                gui_gen: state.gui_gen,
+                width: 800,
+                height: 600,
+            },
+            PersistentGuiHostEvent::Closed {
+                gui_gen: state.gui_gen,
+                was_destroyed: false,
+            },
+        ]
+    );
+
+    // Draining a second time yields no duplicates.
+    assert!(s.gui_drain_events().unwrap().is_empty());
+
+    let report = s.gui_destroy().unwrap();
+    assert_eq!(report.destroyed_gui_gen, state.gui_gen);
+    assert_eq!(report.refused_callbacks_after_destroy, 0);
+
+    let tear = s.destroy_and_unload(t).unwrap();
+    assert!(tear.unloaded_cleanly && tear.direct_reaped);
+    assert!(
+        tear.stderr
+            .contains("fixture unload entries=0 instances=0 gui_instances=0")
+    );
+}
+
+/// `#2534` (4): Callback-after-destroy refusal (`gui-callback-after-destroy`) fences
+/// synchronous and deferred callbacks and leaks zero stale events to Rust.
+#[test]
+#[ignore = "requires built arm64 macOS persistent CLAP root"]
+fn gui_callback_after_destroy_refused_with_zero_stale_events() {
+    let root = open_root();
+    let mod_path = root.module_path("gui-callback-after-destroy").unwrap();
+
+    let mut s = PersistentClapSession::spawn(&root, DEFAULT_COMMAND_TIMEOUT).unwrap();
+    let t = s.token();
+    s.create_and_init(t, &mod_path, None).unwrap();
+
+    let state = s.gui_create(CLAP_GUI_API_COCOA, false).unwrap();
+    s.gui_set_parent(NonZeroU64::new(0x3001).unwrap()).unwrap();
+    s.gui_show().unwrap();
+
+    let report = s.gui_destroy().unwrap();
+    assert_eq!(report.destroyed_gui_gen, state.gui_gen);
+    assert!(
+        report.refused_callbacks_after_destroy >= 4,
+        "expected >= 4 refused callbacks (3 during destroy + 1 deferred on_main), got {}",
+        report.refused_callbacks_after_destroy
+    );
+
+    // Zero stale events leak to Rust after destroy.
+    assert!(s.gui_drain_events().unwrap().is_empty());
+
+    let tear = s.destroy_and_unload(t).unwrap();
+    assert!(tear.unloaded_cleanly && tear.direct_reaped);
+    assert!(
+        tear.stderr
+            .contains("fixture unload entries=0 instances=0 gui_instances=0"),
+        "stderr={}",
+        tear.stderr
+    );
+}
+
+/// `#2534` (5): Track/window removal while GUI is open, abrupt drop/replacement,
+/// and crash-on-show isolation with clean Seatbelt restart recovery.
+#[test]
+#[ignore = "requires built arm64 macOS persistent CLAP root"]
+fn gui_removal_while_open_and_crash_on_show_isolation_recovery() {
+    let root = open_root();
+    let cocoa_mod = root.module_path("gui-cocoa").unwrap();
+    let crash_mod = root.module_path("gui-crash-on-show").unwrap();
+
+    // 1. Track/window removal while GUI is still visible: `destroy_and_unload`
+    // cleanly hides & destroys the open GUI before `plugin->destroy`.
+    let mut s_open = PersistentClapSession::spawn(&root, DEFAULT_COMMAND_TIMEOUT).unwrap();
+    let t_open = s_open.token();
+    s_open.create_and_init(t_open, &cocoa_mod, None).unwrap();
+    s_open.gui_create(CLAP_GUI_API_COCOA, false).unwrap();
+    s_open
+        .gui_set_parent(NonZeroU64::new(0x4001).unwrap())
+        .unwrap();
+    s_open.gui_show().unwrap();
+    assert_eq!(s_open.gui_phase(), PersistentGuiPhase::Visible);
+
+    let tear_open = s_open.destroy_and_unload(t_open).unwrap();
+    assert!(tear_open.unloaded_cleanly && tear_open.direct_reaped);
+    assert_eq!(tear_open.exit_code, Some(0));
+    assert_eq!(s_open.gui_phase(), PersistentGuiPhase::Closed);
+    assert!(
+        tear_open
+            .stderr
+            .contains("fixture unload entries=0 instances=0 gui_instances=0"),
+        "stderr={}",
+        tear_open.stderr
+    );
+    let gui_destroy_idx = tear_open
+        .lifecycle
+        .iter()
+        .position(|l| l == "gui destroy main")
+        .expect("gui destroy main recorded");
+    let inst_destroy_idx = tear_open
+        .lifecycle
+        .iter()
+        .position(|l| l == "destroy main")
+        .expect("destroy main recorded");
+    assert!(
+        gui_destroy_idx < inst_destroy_idx,
+        "open GUI must destroy before plugin->destroy: {:?}",
+        tear_open.lifecycle
+    );
+
+    // 2. Project/device replacement via Drop while GUI is open reaps helper cleanly.
+    {
+        let mut s_drop = PersistentClapSession::spawn(&root, DEFAULT_COMMAND_TIMEOUT).unwrap();
+        let t_drop = s_drop.token();
+        s_drop.create_and_init(t_drop, &cocoa_mod, None).unwrap();
+        s_drop.gui_create(CLAP_GUI_API_COCOA, false).unwrap();
+        s_drop
+            .gui_set_parent(NonZeroU64::new(0x4002).unwrap())
+            .unwrap();
+        s_drop.gui_show().unwrap();
+    }
+
+    // 3. `gui-crash-on-show`: crashes inside Seatbelt on gui->show, directly reaped,
+    // followed by clean replacement session recovery with `gui-cocoa`.
+    let mut s_crash = PersistentClapSession::spawn(&root, DEFAULT_COMMAND_TIMEOUT).unwrap();
+    let t_crash = s_crash.token();
+    s_crash.create_and_init(t_crash, &crash_mod, None).unwrap();
+    s_crash.gui_create(CLAP_GUI_API_COCOA, false).unwrap();
+    s_crash.gui_set_scale(2.0).unwrap();
+    s_crash.gui_set_size(800, 600).unwrap();
+    s_crash
+        .gui_set_parent(NonZeroU64::new(0x4003).unwrap())
+        .unwrap();
+
+    let crash_err = s_crash.gui_show().unwrap_err();
+    assert!(
+        matches!(
+            crash_err,
+            PersistentError::Crashed {
+                direct_reaped: true,
+                ..
+            }
+        ),
+        "expected Crashed with direct reap on gui-crash-on-show, got {crash_err:?}"
+    );
+    assert_eq!(s_crash.phase(), SessionPhase::Crashed);
+    assert!(s_crash.is_direct_reaped());
+    assert_eq!(s_crash.active_gui_gen(), None);
+    assert!(matches!(
+        s_crash.gui_destroy(),
+        Err(PersistentError::SessionUnavailable(SessionPhase::Crashed))
+    ));
+
+    // Fresh replacement session starts and completes full GUI lifecycle cleanly.
+    let mut s_rec = PersistentClapSession::spawn(&root, DEFAULT_COMMAND_TIMEOUT).unwrap();
+    let t_rec = s_rec.token();
+    assert!(t_rec.instance_gen > t_crash.instance_gen);
+    s_rec.create_and_init(t_rec, &cocoa_mod, None).unwrap();
+    let rec_state = s_rec.gui_create(CLAP_GUI_API_COCOA, false).unwrap();
+    s_rec
+        .gui_set_parent(NonZeroU64::new(0x4004).unwrap())
+        .unwrap();
+    s_rec.gui_show().unwrap();
+    s_rec.gui_hide().unwrap();
+    let rec_report = s_rec.gui_destroy().unwrap();
+    assert_eq!(rec_report.destroyed_gui_gen, rec_state.gui_gen);
+    assert_eq!(rec_report.refused_callbacks_after_destroy, 0);
+    let rec_tear = s_rec.destroy_and_unload(t_rec).unwrap();
+    assert!(rec_tear.unloaded_cleanly && rec_tear.direct_reaped);
+    assert_eq!(rec_tear.exit_code, Some(0));
 }
