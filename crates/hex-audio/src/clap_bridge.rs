@@ -27,6 +27,9 @@
 //! Does not load native CLAP binaries, perform unsafe FFI, edit projects, or own GPUI.
 //! Native CLAP helper execution remains behind the off-callback worker processor closure.
 
+use hex_lattice_contract::{
+    MAX_DEVICE_SAMPLE_RATE, MIN_DEVICE_SAMPLE_RATE, is_supported_device_sample_rate,
+};
 use hex_plugin_host::clap::{
     CLAP_MAX_BLOCK_FRAMES, CLAP_MAX_INPUT_EVENTS, CLAP_MAX_LATENCY_FRAMES, CLAP_MAX_NOTE_PORTS,
     CLAP_MAX_OUTPUT_EVENTS, CLAP_MAX_TAIL_FRAMES, ClapDrainLedger, ClapInputEvent,
@@ -39,12 +42,12 @@ use std::sync::{
     atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering},
 };
 use std::thread::{self, JoinHandle, Thread};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 /// Minimum admitted sample rate for the CLAP realtime bridge (Hz).
-pub const CLAP_BRIDGE_MIN_SAMPLE_RATE: u32 = 8_000;
+pub const CLAP_BRIDGE_MIN_SAMPLE_RATE: u32 = MIN_DEVICE_SAMPLE_RATE;
 /// Maximum admitted sample rate for the CLAP realtime bridge (Hz).
-pub const CLAP_BRIDGE_MAX_SAMPLE_RATE: u32 = 192_000;
+pub const CLAP_BRIDGE_MAX_SAMPLE_RATE: u32 = MAX_DEVICE_SAMPLE_RATE;
 /// Minimum preallocated slot ring capacity.
 pub const CLAP_BRIDGE_MIN_SLOT_CAPACITY: usize = 2;
 /// Maximum preallocated slot ring capacity.
@@ -166,8 +169,7 @@ pub struct ClapBridgeConfig {
 impl ClapBridgeConfig {
     /// Validate every numeric bound and compute the truthful fixed latency report.
     pub fn validate(&self) -> Result<ClapLatencyReport, ClapBridgeError> {
-        if !(CLAP_BRIDGE_MIN_SAMPLE_RATE..=CLAP_BRIDGE_MAX_SAMPLE_RATE).contains(&self.sample_rate)
-        {
+        if !is_supported_device_sample_rate(self.sample_rate) {
             return Err(ClapBridgeError::InvalidSampleRate(self.sample_rate));
         }
         if self.max_block_frames == 0 || self.max_block_frames > CLAP_MAX_BLOCK_FRAMES {
@@ -558,9 +560,85 @@ pub struct ClapRetirementReport {
     pub worker_joined: bool,
 }
 
+const WORKER_SPIN_ITERS: u32 = 16;
+const WORKER_ACTIVE_WINDOW: Duration = Duration::from_millis(250);
+const WORKER_ACTIVE_POLL: Duration = Duration::from_micros(250);
+const WORKER_IDLE_BACKOFF_SCHEDULE: &[Duration] = &[
+    Duration::from_millis(1),
+    Duration::from_millis(2),
+    Duration::from_millis(4),
+    Duration::from_millis(8),
+    Duration::from_millis(16),
+];
+
+/// Stack-only adaptive park-timeout backoff for the off-callback CLAP worker.
+///
+/// Keeps sub-millisecond polling during active streaming (`< active_window`), then
+/// escalates monotonically along `idle_schedule` when quiet instead of burning 500 Hz
+/// idle wakeups. Control-side shutdown unparks immediately.
+struct WorkerIdleBackoff {
+    active_window: Duration,
+    active_poll: Duration,
+    idle_schedule: &'static [Duration],
+    last_activity: Instant,
+    idle_step: usize,
+}
+
+impl WorkerIdleBackoff {
+    fn new(
+        active_window: Duration,
+        active_poll: Duration,
+        idle_schedule: &'static [Duration],
+    ) -> Self {
+        Self::new_at(active_window, active_poll, idle_schedule, Instant::now())
+    }
+
+    fn new_at(
+        active_window: Duration,
+        active_poll: Duration,
+        idle_schedule: &'static [Duration],
+        now: Instant,
+    ) -> Self {
+        Self {
+            active_window,
+            active_poll,
+            idle_schedule,
+            last_activity: now,
+            idle_step: 0,
+        }
+    }
+
+    fn record_activity(&mut self) {
+        self.record_activity_at(Instant::now());
+    }
+
+    fn record_activity_at(&mut self, now: Instant) {
+        self.last_activity = now;
+        self.idle_step = 0;
+    }
+
+    fn next_wait(&mut self) -> Duration {
+        self.next_wait_at(Instant::now())
+    }
+
+    fn next_wait_at(&mut self, now: Instant) -> Duration {
+        if now.saturating_duration_since(self.last_activity) < self.active_window
+            || self.idle_schedule.is_empty()
+        {
+            self.idle_step = 0;
+            return self.active_poll;
+        }
+        let idx = self.idle_step.min(self.idle_schedule.len() - 1);
+        self.idle_step = (self.idle_step + 1).min(self.idle_schedule.len() - 1);
+        self.idle_schedule[idx]
+    }
+}
+
 struct ClapBridgeShared {
     active_generation: AtomicU64,
     shutdown_requested: AtomicBool,
+    signal_epoch: AtomicU64,
+    worker_parked: AtomicBool,
     blocks_submitted: AtomicU64,
     blocks_completed: AtomicU64,
     worker_processed: AtomicU64,
@@ -575,6 +653,8 @@ impl ClapBridgeShared {
         Self {
             active_generation: AtomicU64::new(generation),
             shutdown_requested: AtomicBool::new(false),
+            signal_epoch: AtomicU64::new(0),
+            worker_parked: AtomicBool::new(false),
             blocks_submitted: AtomicU64::new(0),
             blocks_completed: AtomicU64::new(0),
             worker_processed: AtomicU64::new(0),
@@ -597,7 +677,17 @@ impl ClapBridgeShared {
         }
     }
 
-    fn unpark_worker(&self) {
+    /// Wait-free, syscall-free signal called strictly from the audio callback thread
+    /// after pushing a block or discontinuity marker into `to_worker`.
+    #[inline]
+    fn signal_work_on_callback(&self) {
+        self.signal_epoch.fetch_add(1, Ordering::Release);
+    }
+
+    /// Control-side wake used exclusively during shutdown/Drop so a parked worker
+    /// exits immediately. Never call from an audio callback thread.
+    fn unpark_for_shutdown_on_control(&self) {
+        self.worker_parked.store(false, Ordering::SeqCst);
         if let Some(thread) = self.worker_thread.get() {
             thread.unpark();
         }
@@ -856,7 +946,7 @@ impl ActiveEndpoint {
         match self.to_worker.push(slot) {
             Ok(()) => {
                 self.pending_discontinuity = None;
-                self.shared.unpark_worker();
+                self.shared.signal_work_on_callback();
             }
             Err(PushError::Full(slot)) => {
                 self.push_free_slot(slot);
@@ -1018,15 +1108,23 @@ impl ClapBridgeWorker {
                 let mut endpoint = endpoint;
                 let mut processed_blocks: u64 = 0;
                 let mut unreturned_slots: Vec<Box<ClapBridgeSlot>> = Vec::new();
+                let mut backoff = WorkerIdleBackoff::new(
+                    WORKER_ACTIVE_WINDOW,
+                    WORKER_ACTIVE_POLL,
+                    WORKER_IDLE_BACKOFF_SCHEDULE,
+                );
+                let mut seen_epoch: u64 = 0;
                 let mut idle_spins: u32 = 0;
 
                 loop {
-                    if endpoint.shared.shutdown_requested.load(Ordering::Acquire) {
+                    if endpoint.shared.shutdown_requested.load(Ordering::SeqCst) {
                         break;
                     }
                     match endpoint.from_callback.pop() {
                         Ok(mut slot) => {
                             idle_spins = 0;
+                            seen_epoch = endpoint.shared.signal_epoch.load(Ordering::Acquire);
+                            backoff.record_activity();
                             execute_slot(&mut slot, &mut processor);
                             processed_blocks = processed_blocks.saturating_add(1);
                             endpoint
@@ -1038,15 +1136,31 @@ impl ClapBridgeWorker {
                             }
                         }
                         Err(_) => {
-                            if endpoint.shared.shutdown_requested.load(Ordering::Acquire) {
+                            if endpoint.shared.shutdown_requested.load(Ordering::SeqCst) {
                                 break;
                             }
-                            if idle_spins < 32 {
-                                idle_spins += 1;
-                                thread::yield_now();
-                            } else {
-                                thread::park_timeout(Duration::from_millis(2));
+                            let current_epoch =
+                                endpoint.shared.signal_epoch.load(Ordering::Acquire);
+                            if current_epoch != seen_epoch {
+                                seen_epoch = current_epoch;
+                                idle_spins = 0;
+                                continue;
                             }
+                            if idle_spins < WORKER_SPIN_ITERS {
+                                idle_spins += 1;
+                                std::hint::spin_loop();
+                                continue;
+                            }
+                            endpoint.shared.worker_parked.store(true, Ordering::SeqCst);
+                            if endpoint.shared.shutdown_requested.load(Ordering::SeqCst)
+                                || endpoint.shared.signal_epoch.load(Ordering::Acquire)
+                                    != seen_epoch
+                            {
+                                endpoint.shared.worker_parked.store(false, Ordering::SeqCst);
+                                continue;
+                            }
+                            thread::park_timeout(backoff.next_wait());
+                            endpoint.shared.worker_parked.store(false, Ordering::SeqCst);
                         }
                     }
                 }
@@ -1079,10 +1193,8 @@ impl ClapBridgeWorker {
 
     /// Signal the worker thread to exit cleanly without waiting.
     pub fn request_shutdown(&self) {
-        self.shared
-            .shutdown_requested
-            .store(true, Ordering::Release);
-        self.shared.unpark_worker();
+        self.shared.shutdown_requested.store(true, Ordering::SeqCst);
+        self.shared.unpark_for_shutdown_on_control();
     }
 
     /// Shut down, join the worker thread, and drop any worker-held slots on control.
@@ -1282,8 +1394,7 @@ impl ClapBridgeCallback {
                 self.fade_in_on_next_valid = true;
             }
             TransportEvent::SampleRateChanged { new_rate } => {
-                if !(CLAP_BRIDGE_MIN_SAMPLE_RATE..=CLAP_BRIDGE_MAX_SAMPLE_RATE).contains(&new_rate)
-                {
+                if !is_supported_device_sample_rate(new_rate) {
                     self.active.record_fault(ClapResponseStatus::Crashed);
                     self.engage_declick();
                     self.fade_in_on_next_valid = true;
@@ -1627,7 +1738,7 @@ impl ClapBridgeCallback {
                     .shared
                     .blocks_submitted
                     .fetch_add(1, Ordering::Relaxed);
-                self.active.shared.unpark_worker();
+                self.active.shared.signal_work_on_callback();
             }
             Err(PushError::Full(slot)) => {
                 if transport_event.is_discontinuity() {
@@ -3135,6 +3246,118 @@ mod tests {
                 !text.chars().any(char::is_uppercase),
                 "bridge error text must be lowercase: {text:?}"
             );
+        }
+    }
+
+    #[test]
+    fn callback_signaling_advances_epoch_without_unparking_worker() {
+        let cfg = test_config();
+        let (_control, mut callback, worker_endpoint) =
+            ClapBridgePair::new(cfg).expect("create pair").split();
+        let shared = Arc::clone(&worker_endpoint.shared);
+        assert_eq!(shared.signal_epoch.load(Ordering::Acquire), 0);
+
+        // Register a parked dummy thread to prove callback submission and
+        // discontinuity signaling never call Thread::unpark().
+        let woke_early = Arc::new(AtomicBool::new(false));
+        let woke_clone = Arc::clone(&woke_early);
+        let shared_clone = Arc::clone(&shared);
+        let probe = thread::spawn(move || {
+            let _ = shared_clone.worker_thread.set(thread::current());
+            thread::park_timeout(Duration::from_millis(80));
+            if !shared_clone.shutdown_requested.load(Ordering::Acquire) {
+                woke_clone.store(true, Ordering::Release);
+            }
+        });
+        while shared.worker_thread.get().is_none() {
+            std::hint::spin_loop();
+        }
+
+        let in_l = [0.25_f32; 64];
+        let in_r = [0.25_f32; 64];
+        let mut out_l = [0.0_f32; 64];
+        let mut out_r = [0.0_f32; 64];
+        let mut out_events = ClapBridgeOutputEvents::new();
+        let _ = callback.process_block(
+            ClapBlockBuffers {
+                in_left: &in_l,
+                in_right: &in_r,
+                out_left: &mut out_l,
+                out_right: &mut out_r,
+                in_events: &[],
+                out_events: &mut out_events,
+            },
+            TransportEvent::Continue,
+        );
+        assert_eq!(shared.signal_epoch.load(Ordering::Acquire), 1);
+
+        let _ = callback.process_block(
+            ClapBlockBuffers {
+                in_left: &in_l,
+                in_right: &in_r,
+                out_left: &mut out_l,
+                out_right: &mut out_r,
+                in_events: &[],
+                out_events: &mut out_events,
+            },
+            TransportEvent::Stop,
+        );
+        assert!(shared.signal_epoch.load(Ordering::Acquire) >= 2);
+
+        shared.shutdown_requested.store(true, Ordering::SeqCst);
+        shared.unpark_for_shutdown_on_control();
+        probe.join().expect("join probe");
+        assert!(
+            !woke_early.load(Ordering::Acquire),
+            "audio callback must never unpark worker thread"
+        );
+    }
+
+    #[test]
+    fn worker_idle_backoff_escalates_and_resets_on_activity() {
+        let start = Instant::now();
+        let mut backoff = WorkerIdleBackoff::new_at(
+            WORKER_ACTIVE_WINDOW,
+            WORKER_ACTIVE_POLL,
+            WORKER_IDLE_BACKOFF_SCHEDULE,
+            start,
+        );
+        assert_eq!(backoff.next_wait_at(start), WORKER_ACTIVE_POLL);
+        assert_eq!(
+            backoff.next_wait_at(start + Duration::from_millis(249)),
+            WORKER_ACTIVE_POLL
+        );
+        let idle = start + WORKER_ACTIVE_WINDOW;
+        assert_eq!(backoff.next_wait_at(idle), Duration::from_millis(1));
+        assert_eq!(backoff.next_wait_at(idle), Duration::from_millis(2));
+        assert_eq!(backoff.next_wait_at(idle), Duration::from_millis(4));
+        assert_eq!(backoff.next_wait_at(idle), Duration::from_millis(8));
+        assert_eq!(backoff.next_wait_at(idle), Duration::from_millis(16));
+        assert_eq!(backoff.next_wait_at(idle), Duration::from_millis(16));
+
+        backoff.record_activity_at(idle);
+        assert_eq!(backoff.next_wait_at(idle), WORKER_ACTIVE_POLL);
+    }
+
+    #[test]
+    fn config_sample_rate_matches_lattice_contract_bounds() {
+        assert_eq!(CLAP_BRIDGE_MIN_SAMPLE_RATE, MIN_DEVICE_SAMPLE_RATE);
+        assert_eq!(CLAP_BRIDGE_MAX_SAMPLE_RATE, MAX_DEVICE_SAMPLE_RATE);
+        for rate in [
+            MIN_DEVICE_SAMPLE_RATE.saturating_sub(1),
+            MAX_DEVICE_SAMPLE_RATE.saturating_add(1),
+        ] {
+            let mut cfg = test_config();
+            cfg.sample_rate = rate;
+            assert_eq!(
+                cfg.validate(),
+                Err(ClapBridgeError::InvalidSampleRate(rate))
+            );
+        }
+        for rate in [MIN_DEVICE_SAMPLE_RATE, MAX_DEVICE_SAMPLE_RATE] {
+            let mut cfg = test_config();
+            cfg.sample_rate = rate;
+            assert!(cfg.validate().is_ok());
         }
     }
 }
