@@ -32,7 +32,7 @@ TOOLING = {
     ".config/nextest.toml",
     "launch", "scripts/launch-restart.py", "scripts/hex-test-build.py",
     "scripts/hex-test-build.json", "scripts/bundle-macos.sh",
-    "scripts/check-cpal-patch.py", "scripts/check-xattr-compat.py",
+    "scripts/check-cpal-patch.py", "scripts/check-xattr-compat.py", "scripts/check-third-party.py",
     "scripts/ci_plan.py", "scripts/local-ci.py", "scripts/python_test_plan.py", "scripts/ci_checkpoint.py", "scripts/ci_target_storage.py",
     "scripts/test_shards.py", "scripts/python_shards.py",
 }
@@ -52,6 +52,12 @@ EXCLUDED_FFI_CRATES: dict[str, dict[str, str]] = {
         "manifest": "third_party/hex-shm-ring/Cargo.toml",
         "owner": "hex-plugin-host",
         "step_id": "hex-shm-ring-tests",
+    },
+    "hex-device-abi": {
+        "prefix": "third_party/hex-device-abi/",
+        "manifest": "third_party/hex-device-abi/Cargo.toml",
+        "owner": "hex-device-packages",
+        "step_id": "hex-device-abi-tests",
     },
 }
 

@@ -156,6 +156,8 @@ FULL_STEPS = (
     Step("workspace-tests", ("cargo", "test", "--workspace", "--locked")),
     Step("mts-esp-master-tests", ("cargo", "test", "--manifest-path", "third_party/mts-esp-master/Cargo.toml", "--locked"), requires_tests=True),
     Step("hex-shm-ring-tests", ("cargo", "test", "--manifest-path", "third_party/hex-shm-ring/Cargo.toml", "--locked"), requires_tests=True),
+    Step("hex-device-abi-tests", ("cargo", "test", "-p", "hex-device-abi", "--locked"), requires_tests=True),
+    Step("third-party-excluded-clippy", ("python3", "scripts/check-third-party.py"), uses_cargo_target=True),
     Step("prepared-export-instrument-tests", ("cargo", "test", "-p", "hex-export", "--features", "instrument-test-support", "--locked")),
     Step("ui-feature-tests", ("cargo", "test", "-p", "hex-ui", "--lib", "--features", "ui-test-support", "--locked")),
     *UI_FEATURE_TARGET_STEPS,

@@ -8444,6 +8444,7 @@ class ProfileManifestTests(unittest.TestCase):
         )
         self.assertIn("scripts/check-cpal-patch.py", plan.TOOLING)
         self.assertIn("scripts/check-xattr-compat.py", plan.TOOLING)
+        self.assertIn("scripts/check-third-party.py", plan.TOOLING)
 
         full_steps = {s.step_id: s for s in ci.FULL_STEPS}
         self.assertEqual(
@@ -8454,8 +8455,17 @@ class ProfileManifestTests(unittest.TestCase):
             full_steps["hex-shm-ring-tests"].argv,
             ("cargo", "test", "--manifest-path", "third_party/hex-shm-ring/Cargo.toml", "--locked"),
         )
+        self.assertEqual(
+            full_steps["hex-device-abi-tests"].argv,
+            ("cargo", "test", "-p", "hex-device-abi", "--locked"),
+        )
+        self.assertEqual(
+            full_steps["third-party-excluded-clippy"].argv,
+            ("python3", "scripts/check-third-party.py"),
+        )
         self.assertTrue(full_steps["mts-esp-master-tests"].requires_tests)
         self.assertTrue(full_steps["hex-shm-ring-tests"].requires_tests)
+        self.assertTrue(full_steps["hex-device-abi-tests"].requires_tests)
 
         root = SCRIPTS.parent
         metadata = json.loads(subprocess.check_output(
@@ -8466,6 +8476,8 @@ class ProfileManifestTests(unittest.TestCase):
             ("crates/hex-mts/src/lib.rs", "mts-esp-master-tests"),
             ("third_party/hex-shm-ring/src/lib.rs", "hex-shm-ring-tests"),
             ("crates/hex-plugin-host/src/lib.rs", "hex-shm-ring-tests"),
+            ("third_party/hex-device-abi/src/lib.rs", "hex-device-abi-tests"),
+            ("crates/hex-device-packages/src/lib.rs", "hex-device-abi-tests"),
         ):
             with self.subTest(changed_path=changed_path):
                 scope, affected, _ = plan.classify([changed_path], inventory)

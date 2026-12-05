@@ -39,3 +39,4 @@ jobs:
           python3 -m unittest discover -s scripts/tests -p 'test_ui_style_*.py' -v
           python3 -m unittest discover -s scripts/tests -p 'test_gpui_patch.py' -v
           python3 -m unittest discover -s scripts/tests -p 'test_dependency_patches.py' -v
+          python3 -m unittest discover -s scripts/tests -p 'test_third_party_ci.py' -v

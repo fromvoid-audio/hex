@@ -28,6 +28,8 @@ For refresh: obtain a verified published upstream archive; review which document
 changes are upstream; replace baseline deliberately, reapply only necessary delta,
 regenerate provenance/diff and run native-input checks. Never apply formatting
 or unrelated refactors to the vendor tree.
+See `docs/third-party-alignment.md` for the 4-bucket upstream-alignment and
+patch-reduction plan, `Cargo.lock` duplication audit, and `scripts/check-third-party.py`.
 
 9 October cursor extension: original left/right bracket CursorStyle variants,
 public AppKit vector cursor drawing retained in two MacPlatformState StrongPtr
