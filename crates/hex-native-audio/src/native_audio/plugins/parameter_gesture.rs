@@ -134,10 +134,7 @@ fn admit<T>(
                 | NativeControlError::ControllerMailboxBusy
                 | NativeControlError::SourceBusy,
             ) if Instant::now() < deadline => edits::poll_control_fast(control),
-            Err(NativeControlError::Failed(ref reason))
-                if reason == "native controller query is already pending"
-                    && Instant::now() < deadline =>
-            {
+            Err(NativeControlError::ControllerQueryPending) if Instant::now() < deadline => {
                 edits::poll_control_fast(control)
             }
             Err(reason) if source_gone(&reason) => return Err(lost()),
@@ -1214,16 +1211,12 @@ impl Gesture {
                     self.capture_sequenced = false;
                     return Err(lost());
                 }
-                Err(NativeControlError::Failed(reason))
-                    if reason == "native capture output is closing" =>
-                {
+                Err(NativeControlError::CaptureOutputClosing) => {
                     self.capture = None;
                     self.capture_sequenced = false;
                     return Err(lost());
                 }
-                Err(NativeControlError::Failed(reason))
-                    if reason == "native sequenced capture was superseded" =>
-                {
+                Err(NativeControlError::SequencedCaptureSuperseded) => {
                     self.capture = None;
                     self.capture_sequenced = false;
                     return Err(refused("vst3 input changed during capture"));
@@ -1252,20 +1245,7 @@ fn poll_input(
 }
 
 fn source_gone(reason: &NativeControlError) -> bool {
-    matches!(
-        reason,
-        NativeControlError::Failed(message)
-            if matches!(
-                message.as_ref(),
-                "native parameter output is closing"
-                    | "native parameter hold output differs or is closing"
-                    | "native stopped parameter source differs"
-                    | "native parameter source is not live"
-                    | "native capture is closing"
-                    | "native capture source is closing"
-                    | "native source differs"
-            )
-    )
+    reason.is_source_gone()
 }
 
 /// Revalidate only the bounded target page on the actual original source. The

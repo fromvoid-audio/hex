@@ -89,22 +89,7 @@ impl Retirement {
     }
 
     fn fail(&mut self, reason: hex_audio::prepared::NativeControlError) {
-        use hex_audio::prepared::NativeControlError;
-        let transient = match &reason {
-            NativeControlError::PreparationBusy
-            | NativeControlError::EditObservationBusy
-            | NativeControlError::ControllerMailboxBusy
-            | NativeControlError::StoppedControlBusy => true,
-            NativeControlError::Failed(message) => matches!(
-                message.as_ref(),
-                "native unaccepted source is not retiring"
-                    | "native unaccepted source is still referenced"
-                    | "native source is not retiring"
-                    | "native controller query is already pending"
-                    | "native editor gesture remains active"
-            ),
-            _ => false,
-        };
+        let transient = reason.is_retiring_editor_deferrable();
         if !transient {
             self.issue = Some(PluginEditorRetirementIssue::Failure(
                 "vst3 editor retirement failed",

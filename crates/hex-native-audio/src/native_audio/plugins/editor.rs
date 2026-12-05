@@ -515,26 +515,19 @@ impl Plugins {
                         index += 1;
                         continue;
                     }
-                    Err(hex_audio::prepared::NativeControlError::Failed(ref message))
-                        if message == "native controller query is already pending"
-                            && Instant::now() < op.admission_deadline =>
+                    Err(hex_audio::prepared::NativeControlError::ControllerQueryPending)
+                        if Instant::now() < op.admission_deadline =>
                     {
                         index += 1;
                         continue;
                     }
                     Err(
                         hex_audio::prepared::NativeControlError::PreparationBusy
-                        | hex_audio::prepared::NativeControlError::ControllerMailboxBusy,
+                        | hex_audio::prepared::NativeControlError::ControllerMailboxBusy
+                        | hex_audio::prepared::NativeControlError::ControllerQueryPending,
                     ) => Err(hex_audio::prepared::NativeControlError::failed(
                         "vst3 editor is busy",
                     )),
-                    Err(hex_audio::prepared::NativeControlError::Failed(ref message))
-                        if message == "native controller query is already pending" =>
-                    {
-                        Err(hex_audio::prepared::NativeControlError::failed(
-                            "vst3 editor is busy",
-                        ))
-                    }
                     Err(error) => Err(error),
                 }
             };

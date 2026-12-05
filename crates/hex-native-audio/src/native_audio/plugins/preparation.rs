@@ -202,15 +202,13 @@ impl Plugins {
                     edits::poll_control_nonblocking(control);
                     return Ok(PluginEffectPreparationState::Preparing);
                 }
-                Err(hex_audio::prepared::NativeControlError::Failed(reason))
-                    if reason == "native preparation cells are full" =>
-                {
+                Err(error @ hex_audio::prepared::NativeControlError::PreparationCellsFull) => {
                     let reclaimed = self.reclaim_retired_sources(control, desired, true);
                     if reclaimed > 0 || self.has_reclaimable_retiring_source() {
                         edits::poll_control_nonblocking(control);
                         return Ok(PluginEffectPreparationState::Preparing);
                     }
-                    return Err(reason.into_owned());
+                    return Err(error.to_string());
                 }
                 Err(reason) => return Err(reason.to_string()),
             };

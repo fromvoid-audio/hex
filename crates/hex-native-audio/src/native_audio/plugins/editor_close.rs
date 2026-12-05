@@ -150,19 +150,7 @@ impl Worker {
 }
 
 fn busy(reason: &hex_audio::prepared::NativeControlError) -> bool {
-    use hex_audio::prepared::NativeControlError;
-    match reason {
-        NativeControlError::PreparationBusy
-        | NativeControlError::SourceBusy
-        | NativeControlError::ControllerMailboxBusy => true,
-        NativeControlError::Failed(message) => matches!(
-            message.as_ref(),
-            "native controller query is already pending"
-                | "native capture source is not active"
-                | "native capture requires original active effect custody"
-        ),
-        _ => false,
-    }
+    reason.is_editor_close_deferrable()
 }
 
 fn current_source(source: &Source, output: u64, generation: u64) -> bool {

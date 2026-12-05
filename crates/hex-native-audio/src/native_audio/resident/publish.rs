@@ -84,12 +84,11 @@ impl NativeAudioSink {
     /// Retry native Work contention with the exact returned graph. Once the
     /// caller's admission hook wins, later source intent cannot cancel that
     /// owned work; actual enqueue/refusal still determines its terminal.
-    #[allow(clippy::result_large_err)] // Refusal returns the exact graph owner without boxing.
     pub(in super::super) fn publish_resident_graph(
         &mut self,
         request: ResidentGraphPublication<'_>,
         admit: &mut dyn FnMut(&[DeviceResourceAdmission<'_>]) -> Result<(), String>,
-    ) -> Result<ResidentPublicationAcceptance, ResidentPublicationRefusal> {
+    ) -> Result<ResidentPublicationAcceptance, Box<ResidentPublicationRefusal>> {
         let ResidentGraphPublication {
             playback,
             resources,
@@ -125,11 +124,11 @@ impl NativeAudioSink {
             ) {
                 Ok(request) => request,
                 Err(error) => {
-                    return Err(ResidentPublicationRefusal {
+                    return Err(Box::new(ResidentPublicationRefusal {
                         kind: hex_session::service::ResidentPublicationFailure::Other,
                         playback,
                         error,
-                    });
+                    }));
                 }
             };
             match request {
@@ -160,19 +159,19 @@ impl NativeAudioSink {
                             .is_ok()
                     };
                     if !valid {
-                        return Err(ResidentPublicationRefusal {
+                        return Err(Box::new(ResidentPublicationRefusal {
                             kind: hex_session::service::ResidentPublicationFailure::Other,
                             playback,
                             error: "vst3 continuation state differs".into(),
-                        });
+                        }));
                     }
                 }
                 Some(_) => {
-                    return Err(ResidentPublicationRefusal {
+                    return Err(Box::new(ResidentPublicationRefusal {
                         kind: hex_session::service::ResidentPublicationFailure::Other,
                         playback,
                         error: "vst3 continuation policy differs".into(),
-                    });
+                    }));
                 }
                 None => {
                     if matches!(
@@ -186,20 +185,20 @@ impl NativeAudioSink {
                         {
                             Ok(retained) => isolated_replay = retained,
                             Err(error) => {
-                                return Err(ResidentPublicationRefusal {
+                                return Err(Box::new(ResidentPublicationRefusal {
                                     kind: hex_session::service::ResidentPublicationFailure::Other,
                                     playback,
                                     error,
-                                });
+                                }));
                             }
                         }
                     }
                     if playback.has_foreign_continuation_states() && !isolated_replay {
-                        return Err(ResidentPublicationRefusal {
+                        return Err(Box::new(ResidentPublicationRefusal {
                             kind: hex_session::service::ResidentPublicationFailure::Other,
                             playback,
                             error: "vst3 continuation gesture changed".into(),
-                        });
+                        }));
                     }
                 }
             }
@@ -242,11 +241,11 @@ impl NativeAudioSink {
             metadata.context,
             matches!(policy, ResidentPublicationPolicy::RestorePluginState),
         ) {
-            return Err(ResidentPublicationRefusal {
+            return Err(Box::new(ResidentPublicationRefusal {
                 kind: hex_session::service::ResidentPublicationFailure::Other,
                 playback,
                 error,
-            });
+            }));
         }
         self.remember_applied_loop();
         self.poll_section_edit();
@@ -267,11 +266,11 @@ impl NativeAudioSink {
             && self.offline_section_edit.is_some();
         if offline_edit && self.output.is_some() {
             self.cancel_section_edit();
-            return Err(ResidentPublicationRefusal {
+            return Err(Box::new(ResidentPublicationRefusal {
                 kind: hex_session::service::ResidentPublicationFailure::Other,
                 playback,
                 error: "audio output opened during the arrangement edit; try again".into(),
-            });
+            }));
         }
         let section_policy = if offline_edit {
             None
@@ -279,19 +278,19 @@ impl NativeAudioSink {
             match self.section_publication_policy() {
                 Ok(policy) => Some(policy),
                 Err(error) => {
-                    return Err(ResidentPublicationRefusal {
+                    return Err(Box::new(ResidentPublicationRefusal {
                         kind: hex_session::service::ResidentPublicationFailure::Other,
                         playback,
                         error,
-                    });
+                    }));
                 }
             }
         } else if self.section_edit.is_some() {
-            return Err(ResidentPublicationRefusal {
+            return Err(Box::new(ResidentPublicationRefusal {
                 kind: hex_session::service::ResidentPublicationFailure::Other,
                 playback,
                 error: "stopped arrangement edit is pending".into(),
-            });
+            }));
         } else {
             None
         };
@@ -312,11 +311,11 @@ impl NativeAudioSink {
         let Some(observation_slot) =
             existing.or_else(|| self.resident.observations.iter().position(Option::is_none))
         else {
-            return Err(ResidentPublicationRefusal {
+            return Err(Box::new(ResidentPublicationRefusal {
                 kind: hex_session::service::ResidentPublicationFailure::Other,
                 playback,
                 error: "audio observation retirement is waiting for capacity".into(),
-            });
+            }));
         };
         self.flush_events();
         let replacing_document =
@@ -329,11 +328,11 @@ impl NativeAudioSink {
             && (self.events.pending_observation.is_some()
                 || self.events.pending_status_observation.is_some())
         {
-            return Err(ResidentPublicationRefusal {
+            return Err(Box::new(ResidentPublicationRefusal {
                 kind: hex_session::service::ResidentPublicationFailure::Other,
                 playback,
                 error: "audio publication observation is waiting for capacity".into(),
-            });
+            }));
         }
         let section_loop = playback.section_loop();
         #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
@@ -355,11 +354,11 @@ impl NativeAudioSink {
             #[cfg(not(all(target_os = "macos", target_arch = "aarch64")))]
             let operation = None::<Arc<hex_session::service::PluginEffectControl>>;
             let Some(operation) = operation else {
-                return Err(ResidentPublicationRefusal {
+                return Err(Box::new(ResidentPublicationRefusal {
                     kind: hex_session::service::ResidentPublicationFailure::Other,
                     playback,
                     error: "hosted insertion lost its prepared operation".into(),
-                });
+                }));
             };
             Some(operation)
         } else {
@@ -374,35 +373,35 @@ impl NativeAudioSink {
             match self.current_runtime_loop(metadata.context) {
                 Ok(Some(actual)) if actual == expected && section_loop == actual.section_loop => {}
                 Ok(_) => {
-                    return Err(ResidentPublicationRefusal {
+                    return Err(Box::new(ResidentPublicationRefusal {
                         kind: hex_session::service::ResidentPublicationFailure::Other,
                         playback,
                         error: "resident runtime changed during preparation".into(),
-                    });
+                    }));
                 }
                 Err(error) => {
-                    return Err(ResidentPublicationRefusal {
+                    return Err(Box::new(ResidentPublicationRefusal {
                         kind: hex_session::service::ResidentPublicationFailure::Other,
                         playback,
                         error,
-                    });
+                    }));
                 }
             }
         } else if matches!(policy, ResidentPublicationPolicy::InheritRuntime) {
             match self.current_runtime_loop(metadata.context) {
                 Ok(Some(actual)) if actual.section_loop.is_some() || section_loop.is_some() => {
-                    return Err(ResidentPublicationRefusal {
+                    return Err(Box::new(ResidentPublicationRefusal {
                         kind: hex_session::service::ResidentPublicationFailure::Other,
                         playback,
                         error: "resident audition loop requires an applied witness".into(),
-                    });
+                    }));
                 }
                 Err(error) => {
-                    return Err(ResidentPublicationRefusal {
+                    return Err(Box::new(ResidentPublicationRefusal {
                         kind: hex_session::service::ResidentPublicationFailure::Other,
                         playback,
                         error,
-                    });
+                    }));
                 }
                 _ => {}
             }
@@ -420,11 +419,11 @@ impl NativeAudioSink {
                     && metadata.gain_recording_track.is_none()
             })
         {
-            return Err(ResidentPublicationRefusal {
+            return Err(Box::new(ResidentPublicationRefusal {
                 kind: hex_session::service::ResidentPublicationFailure::Other,
                 playback,
                 error: "document replacement context is stale".into(),
-            });
+            }));
         }
         let on_replacement_output = self
             .lifecycle
@@ -455,11 +454,11 @@ impl NativeAudioSink {
             let output_identity = match control.output_identity() {
                 Some(identity) => identity,
                 None => {
-                    return Err(ResidentPublicationRefusal {
+                    return Err(Box::new(ResidentPublicationRefusal {
                         kind: hex_session::service::ResidentPublicationFailure::Other,
                         playback,
                         error: "audio output identity unavailable".into(),
-                    });
+                    }));
                 }
             };
             let rebind_policy = self
@@ -480,11 +479,11 @@ impl NativeAudioSink {
                 let Some(consent) = resident_insert_consent(control, refused)
                     .filter(|consent| consent.candidate_context() == metadata.context)
                 else {
-                    return Err(ResidentPublicationRefusal {
+                    return Err(Box::new(ResidentPublicationRefusal {
                         kind: hex_session::service::ResidentPublicationFailure::Other,
                         playback,
                         error: "device insert confirmation is no longer current".into(),
-                    });
+                    }));
                 };
                 Some(consent)
             } else {
@@ -510,11 +509,11 @@ impl NativeAudioSink {
                     });
                     let fence = control.capture_fresh_runtime_fence();
                     let (Some(predecessor), Some(fence)) = (source, fence) else {
-                        return Err(ResidentPublicationRefusal {
+                        return Err(Box::new(ResidentPublicationRefusal {
                             kind: hex_session::service::ResidentPublicationFailure::Other,
                             playback,
                             error: "device insert lost its installed source".into(),
-                        });
+                        }));
                     };
                     if let Some(stopped) = stopped_fence
                         && (control
@@ -528,21 +527,21 @@ impl NativeAudioSink {
                             || stopped.output_fault_epoch != fence.output_fault_epoch()
                             || stopped.consumed_stop_generation != fence.consumed_stop_generation())
                     {
-                        return Err(ResidentPublicationRefusal {
+                        return Err(Box::new(ResidentPublicationRefusal {
                             kind: hex_session::service::ResidentPublicationFailure::Other,
                             playback,
                             error: "stopped audio source changed during preparation".into(),
-                        });
+                        }));
                     }
                     hex_audio::prepared::PublicationPolicy::DeviceInsert { predecessor, fence }
                 }
                 ResidentPublicationPolicy::ArrangementEdit => {
                     let Some(policy) = section_policy else {
-                        return Err(ResidentPublicationRefusal {
+                        return Err(Box::new(ResidentPublicationRefusal {
                             kind: hex_session::service::ResidentPublicationFailure::Other,
                             playback,
                             error: "stopped arrangement fence unavailable".into(),
-                        });
+                        }));
                     };
                     policy
                 }
@@ -574,18 +573,18 @@ impl NativeAudioSink {
                             Ok(Some(policy)) if metadata.stopped_restore => policy,
                             Ok(None) => hex_audio::prepared::PublicationPolicy::InstallFreshRuntime,
                             Ok(Some(_)) => {
-                                return Err(ResidentPublicationRefusal {
+                                return Err(Box::new(ResidentPublicationRefusal {
                                     kind: hex_session::service::ResidentPublicationFailure::Other,
                                     playback,
                                     error: "stopped vst3 restore owns publication".into(),
-                                });
+                                }));
                             }
                             Err(error) => {
-                                return Err(ResidentPublicationRefusal {
+                                return Err(Box::new(ResidentPublicationRefusal {
                                     kind: hex_session::service::ResidentPublicationFailure::Other,
                                     playback,
                                     error,
-                                });
+                                }));
                             }
                         }
                     }
@@ -610,11 +609,11 @@ impl NativeAudioSink {
                             && expected.consumed_stop_generation
                                 == actual.consumed_stop_generation()
                     }) else {
-                        return Err(ResidentPublicationRefusal {
+                        return Err(Box::new(ResidentPublicationRefusal {
                             kind: hex_session::service::ResidentPublicationFailure::Other,
                             playback,
                             error: "audio runtime changed while preparing graph".into(),
-                        });
+                        }));
                     };
                     match policy {
                         ResidentPublicationPolicy::QuantizedSeekWhenReady {
@@ -658,28 +657,28 @@ impl NativeAudioSink {
                             .recv_timeout(std::time::Duration::from_secs(10))
                             .is_err())
                 {
-                    return Err(ResidentPublicationRefusal {
+                    return Err(Box::new(ResidentPublicationRefusal {
                         kind: hex_session::service::ResidentPublicationFailure::Other,
                         playback: retained_playback,
                         error: "fixture native graph publication gate closed".into(),
-                    });
+                    }));
                 }
                 if let Some(deadline) = replacement_deadline
                     && let Err(error) =
                         super::document_output::check_deadline(deadline, request_cancellation)
                 {
-                    return Err(ResidentPublicationRefusal {
+                    return Err(Box::new(ResidentPublicationRefusal {
                         kind: hex_session::service::ResidentPublicationFailure::Other,
                         playback: retained_playback,
                         error,
-                    });
+                    }));
                 }
                 if !edit_admitted.get() && publication_cancelled() {
-                    return Err(ResidentPublicationRefusal {
+                    return Err(Box::new(ResidentPublicationRefusal {
                         kind: hex_session::service::ResidentPublicationFailure::Other,
                         playback: retained_playback,
                         error: cancellation_error.into(),
-                    });
+                    }));
                 }
                 let bind_insert_receipt =
                     |receipt: &hex_audio::prepared::CancellablePublicationReceipt| {
@@ -865,11 +864,11 @@ impl NativeAudioSink {
                     })
                 }
                 Err(hex_audio::prepared::AdmittedPublishError::Admission { reason, playback }) => {
-                    Err(ResidentPublicationRefusal {
+                    Err(Box::new(ResidentPublicationRefusal {
                         kind: hex_session::service::ResidentPublicationFailure::Other,
                         playback: *playback,
                         error: reason,
-                    })
+                    }))
                 }
                 Err(hex_audio::prepared::AdmittedPublishError::Publication(error)) => {
                     let kind = match error.kind {
@@ -881,20 +880,20 @@ impl NativeAudioSink {
                             hex_session::service::ResidentPublicationFailure::Other
                         }
                     };
-                    Err(ResidentPublicationRefusal {
+                    Err(Box::new(ResidentPublicationRefusal {
                         kind,
                         playback: *error.playback,
                         error: error.reason.into(),
-                    })
+                    }))
                 }
             };
         }
         if (self.output.is_some() && !replacing_document) || on_replacement_output {
-            return Err(ResidentPublicationRefusal {
+            return Err(Box::new(ResidentPublicationRefusal {
                 kind: hex_session::service::ResidentPublicationFailure::Other,
                 playback,
                 error: "active audio publication endpoint is closed".into(),
-            });
+            }));
         }
         if matches!(
             policy,
@@ -903,11 +902,11 @@ impl NativeAudioSink {
                 | ResidentPublicationPolicy::FreshIfUnchanged(_)
                 | ResidentPublicationPolicy::QuantizedSeekWhenReady { .. }
         ) {
-            return Err(ResidentPublicationRefusal {
+            return Err(Box::new(ResidentPublicationRefusal {
                 kind: hex_session::service::ResidentPublicationFailure::Other,
                 playback,
                 error: "fresh runtime publication requires its original active output".into(),
-            });
+            }));
         }
         // Only explicit unavailable/opening state or the typed document-replacement transaction
         // reaches here. The latter retains before its immediate canonical swap starts teardown.
@@ -919,22 +918,22 @@ impl NativeAudioSink {
         {
             Ok(captured) => captured,
             Err(error) => {
-                return Err(ResidentPublicationRefusal {
+                return Err(Box::new(ResidentPublicationRefusal {
                     kind: hex_session::service::ResidentPublicationFailure::Other,
                     playback,
                     error: format!("resource capture refused: {error:?}"),
-                });
+                }));
             }
         };
         let candidate =
             DeviceResourceAdmission::unpublished_on_control(&playback, captured.as_ref());
         let current = self.resident_inventory();
         if let Err(error) = admit(&[candidate, current[0], current[1], current[2]]) {
-            return Err(ResidentPublicationRefusal {
+            return Err(Box::new(ResidentPublicationRefusal {
                 kind: hex_session::service::ResidentPublicationFailure::Other,
                 playback,
                 error,
-            });
+            }));
         }
         self.resident.observations[observation_slot] = Some(Arc::clone(&observation));
         self.resident.powered_off_sources[observation_slot] = None;
