@@ -305,3 +305,68 @@ fn lease_drop_bounds_hung_child_with_kill_and_signals_shm_fault() {
         started.elapsed()
     );
 }
+
+#[cfg(unix)]
+#[test]
+fn source_unchanged_fast_refuses_symlink_replacement() {
+    let root = crate::test_temp::TestTempDir::new_with_suffix("hex-plugin-host-symlink", ".vst3");
+    std::fs::create_dir_all(root.join("Contents/MacOS")).unwrap();
+    let info_path = root.join("Contents/Info.plist");
+    let exec_path = root.join("Contents/MacOS/fixture");
+    let info_bytes = b"<?xml version=\"1.0\"?><plist><dict><key>CFBundleExecutable</key><string>fixture</string></dict></plist>";
+    std::fs::write(&info_path, info_bytes).unwrap();
+    let mut macho: Vec<u8> = [0xfeed_facf_u32, 0x0100_000c, 0, 8, 1, 8, 0, 0, 0, 8]
+        .into_iter()
+        .flat_map(u32::to_le_bytes)
+        .collect();
+    macho.resize(4096, 0xAB);
+    std::fs::write(&exec_path, &macho).unwrap();
+
+    let source = Source::inspect_on_control(
+        &root,
+        "Contents/MacOS/fixture",
+        ClassId::new([0x22; 16]).unwrap(),
+    )
+    .unwrap();
+    assert!(source.unchanged_fast().is_ok());
+
+    // Replace Info.plist with a symlink pointing to an identical copy outside
+    // Contents: symlink-safe fingerprinting must NOT follow it and must refuse.
+    let copy_path = root.join("Info.copy.plist");
+    std::fs::write(&copy_path, info_bytes).unwrap();
+    std::fs::remove_file(&info_path).unwrap();
+    std::os::unix::fs::symlink(&copy_path, &info_path).unwrap();
+    assert!(
+        matches!(source.unchanged_fast(), Err(Error::Validation(_))),
+        "symlinked Info.plist must be refused instead of followed"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn reap_bounded_timeout_forgets_deadline_permit() {
+    let permit = deadline::Permit::reserve_for_test().expect("reserve test permit");
+    let child = Command::new("/bin/sleep")
+        .arg("60")
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .unwrap();
+    let mut custody = ChildCustody::Owned(child, Some(permit));
+    let before = deadline::Permit::reserved_count();
+    let err = custody
+        .reap_bounded_with_grace(Duration::ZERO, Duration::ZERO)
+        .expect_err("zero grace must time out before SIGKILL reap completes");
+    assert!(matches!(err, Error::Timeout));
+    // Reap the killed child cleanly after verifying timeout forgot the permit.
+    let _ = custody.reap_bounded(Duration::from_millis(250));
+    drop(custody);
+    let after = deadline::Permit::reserved_count();
+    // Release the intentionally forgotten test permit so parallel tests stay clean.
+    deadline::Permit::release_forgotten_for_test();
+    assert!(
+        after >= before,
+        "timed-out reap_bounded must forget its RT deadline permit (before={before}, after={after})"
+    );
+}

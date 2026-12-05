@@ -257,7 +257,7 @@ impl Pending {
             let probe = Command::new(build.helper())
                 .arg("--child-custody-probe")
                 .stdin(Stdio::null())
-                .stdout(Stdio::null())
+                .stdout(Stdio::piped())
                 .stderr(Stdio::null())
                 .spawn()
                 .map_err(Error::Io)

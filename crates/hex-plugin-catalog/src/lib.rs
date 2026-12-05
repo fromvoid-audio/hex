@@ -721,8 +721,8 @@ mod tests {
         })
         .unwrap();
         let before = fs::read(&file).unwrap();
-        fs::remove_file(file.with_extension("lock")).unwrap();
-        fs::create_dir(file.with_extension("lock")).unwrap();
+        fs::remove_file(storage::lock_path(&file)).unwrap();
+        fs::create_dir(storage::lock_path(&file)).unwrap();
         assert!(
             storage::update(&file, |c| c
                 .record(fixture.module(), Err("new failure".into())))
@@ -738,6 +738,26 @@ mod tests {
         );
     }
     #[test]
+    fn lock_paths_are_collision_free_and_non_contention_errors_stay_distinct() {
+        let json_lock = storage::lock_path(Path::new("/tmp/catalog.json"));
+        let bak_lock = storage::lock_path(Path::new("/tmp/catalog.bak"));
+        assert_ne!(json_lock, bak_lock);
+        assert_eq!(json_lock, PathBuf::from("/tmp/catalog.json.lock"));
+        assert_eq!(bak_lock, PathBuf::from("/tmp/catalog.bak.lock"));
+
+        let io_err = std::io::Error::new(std::io::ErrorKind::PermissionDenied, "eperm");
+        let msg = storage::classify_lock_error_for_test(&io_err, 0, 6)
+            .expect_err("non-contention OS lock error must fail immediately");
+        assert!(
+            msg.contains("plugin catalog lock failed"),
+            "unexpected non-contention message: {msg}"
+        );
+        assert!(
+            !msg.contains("another window"),
+            "OS lock error must not masquerade as contention: {msg}"
+        );
+    }
+    #[test]
     fn concurrent_writer_refuses_without_mutating_or_blocking_readers() {
         let fixture = Fixture::new();
         let file = fixture.catalog();
@@ -745,7 +765,7 @@ mod tests {
         let lock = fs::OpenOptions::new()
             .read(true)
             .write(true)
-            .open(file.with_extension("lock"))
+            .open(storage::lock_path(&file))
             .unwrap();
         fs2::FileExt::try_lock_exclusive(&lock).unwrap();
         let mut entered = false;
@@ -770,7 +790,7 @@ mod tests {
         let lock = fs::OpenOptions::new()
             .read(true)
             .write(true)
-            .open(file.with_extension("lock"))
+            .open(storage::lock_path(&file))
             .unwrap();
         fs2::FileExt::try_lock_exclusive(&lock).unwrap();
         let releaser = std::thread::spawn(move || {

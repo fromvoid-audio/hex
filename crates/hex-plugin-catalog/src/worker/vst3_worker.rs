@@ -257,6 +257,19 @@ pub(super) fn wait_scanner_child(
             break;
         }
         if !received {
+            #[cfg(unix)]
+            {
+                let mut wait_fds = [
+                    rustix::event::PollFd::new(&*output, rustix::event::PollFlags::IN),
+                    rustix::event::PollFd::new(&*diagnostic, rustix::event::PollFlags::IN),
+                ];
+                let timeout = rustix::event::Timespec {
+                    tv_sec: 0,
+                    tv_nsec: 10_000_000,
+                };
+                let _ = rustix::event::poll(&mut wait_fds, Some(&timeout));
+            }
+            #[cfg(not(unix))]
             std::thread::sleep(Duration::from_millis(10));
         }
     }

@@ -140,7 +140,10 @@ where
         Ok(publication) => Update {
             catalog: Some(publication.catalog),
             diagnostics: None,
-            status,
+            status: match publication.warning {
+                Some(warning) => format!("{status} · {warning}"),
+                None => status,
+            },
         },
         Err(error) => Update {
             catalog: None,

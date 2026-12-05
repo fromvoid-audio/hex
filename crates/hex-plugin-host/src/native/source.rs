@@ -1,32 +1,8 @@
 //! Source validation, helper timeout limits, and cancellation tokens for native hosting.
 use super::*;
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) struct FileFingerprint {
-    pub(super) dev: u64,
-    pub(super) ino: u64,
-    pub(super) len: u64,
-    pub(super) mtime: i64,
-    pub(super) mtime_nsec: i64,
-    pub(super) ctime: i64,
-    pub(super) ctime_nsec: i64,
-}
-
-impl FileFingerprint {
-    pub(super) fn capture(path: &Path) -> Option<Self> {
-        use std::os::unix::fs::MetadataExt;
-        let meta = std::fs::metadata(path).ok()?;
-        Some(Self {
-            dev: meta.dev(),
-            ino: meta.ino(),
-            len: meta.len(),
-            mtime: meta.mtime(),
-            mtime_nsec: meta.mtime_nsec(),
-            ctime: meta.ctime(),
-            ctime_nsec: meta.ctime_nsec(),
-        })
-    }
-}
+use hex_plugin_scan::macos::identity::{
+    FileStatFingerprint as FileFingerprint, canonical_bundle_dir_no_symlink, stat_relative_member,
+};
 
 #[derive(Clone, Debug)]
 pub struct Source {
@@ -41,12 +17,44 @@ pub struct Source {
 }
 impl Source {
     pub fn inspect_on_control(path: &Path, executable: &str, class: ClassId) -> Result<Self> {
+        // Capture symlink-safe pre-hash stat metadata and confirm identical
+        // post-hash metadata before caching fingerprints (eliminating
+        // hash-then-stat TOCTOU and symlink following).
+        let pre_canonical = std::fs::symlink_metadata(path)
+            .ok()
+            .filter(|meta| !meta.file_type().is_symlink() && meta.is_dir())
+            .and_then(|_| std::fs::canonicalize(path).ok());
+        let pre_info = pre_canonical
+            .as_deref()
+            .and_then(|root| stat_relative_member(root, "Contents/Info.plist"));
+        let pre_exec = pre_canonical
+            .as_deref()
+            .and_then(|root| stat_relative_member(root, executable));
+
         let bundle = Bundle::inspect(path).map_err(Error::Source)?;
         let executable = bundle.admit(executable).map_err(Error::Source)?;
-        let info_fingerprint =
-            FileFingerprint::capture(&bundle.canonical_path.join("Contents/Info.plist"));
-        let executable_fingerprint =
-            FileFingerprint::capture(&bundle.canonical_path.join(&executable.relative_path));
+
+        let post_canonical =
+            canonical_bundle_dir_no_symlink(&bundle.supplied_path, &bundle.canonical_path);
+        let post_info = post_canonical
+            .as_deref()
+            .and_then(|root| stat_relative_member(root, "Contents/Info.plist"));
+        let post_exec = post_canonical
+            .as_deref()
+            .and_then(|root| stat_relative_member(root, &executable.relative_path));
+
+        let canonical_stable = pre_canonical.as_ref() == Some(&bundle.canonical_path)
+            && post_canonical.as_ref() == Some(&bundle.canonical_path);
+        let info_fingerprint = if canonical_stable && pre_info == post_info {
+            post_info
+        } else {
+            None
+        };
+        let executable_fingerprint = if canonical_stable && pre_exec == post_exec {
+            post_exec
+        } else {
+            None
+        };
         let identity = Identity {
             class,
             binary: BinaryIdentity {
@@ -86,24 +94,22 @@ impl Source {
     }
     /// Fast identity check avoiding redundant multi-MB Mach-O disk SHA-256 reads
     /// once `inspect_on_control` has already hashed both `Info.plist` and the
-    /// executable. Verifies canonical bundle path and exact `stat` fingerprints
-    /// (`dev`, `ino`, `len`, `mtime`, `ctime`); falls back to full SHA-256
-    /// revalidation on any metadata change so tampering is always refused with
-    /// the exact validation error.
+    /// executable. Verifies non-symlink canonical bundle path, non-symlink
+    /// intermediate components, and exact `stat` fingerprints (`dev`, `ino`,
+    /// `len`, `mtime`, `ctime`); falls back to full SHA-256 revalidation on any
+    /// metadata change or symlink introduction so tampering is always refused
+    /// with the exact validation error.
     pub(super) fn unchanged_fast(&self) -> Result<()> {
-        let current = std::fs::canonicalize(&self.bundle.supplied_path).map_err(|_| {
-            Error::Validation(hex_plugin_scan::macos::validation::Error::Invalid(
-                "selected bundle identity changed",
-            ))
-        })?;
-        if current != self.bundle.canonical_path {
+        let Some(current) = canonical_bundle_dir_no_symlink(
+            &self.bundle.supplied_path,
+            &self.bundle.canonical_path,
+        ) else {
             return self.unchanged();
-        }
+        };
         let info_matches = self.info_fingerprint.is_some()
-            && FileFingerprint::capture(&current.join("Contents/Info.plist"))
-                == self.info_fingerprint;
+            && stat_relative_member(&current, "Contents/Info.plist") == self.info_fingerprint;
         let exec_matches = self.executable_fingerprint.is_some()
-            && FileFingerprint::capture(&current.join(&self.executable.relative_path))
+            && stat_relative_member(&current, &self.executable.relative_path)
                 == self.executable_fingerprint;
         if info_matches && exec_matches {
             return Ok(());

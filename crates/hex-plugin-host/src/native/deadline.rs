@@ -35,6 +35,28 @@ impl Permit {
         Duration::from_nanos(u64::from(self.period_nanos))
     }
 
+    #[cfg(test)]
+    pub(super) fn reserved_count() -> usize {
+        RESERVED_PAIRS.load(Relaxed)
+    }
+
+    #[cfg(test)]
+    pub(super) fn reserve_for_test() -> Option<Self> {
+        RESERVED_PAIRS
+            .fetch_update(Relaxed, Relaxed, |reserved| {
+                (reserved < MAX_DEADLINE_PAIRS).then_some(reserved + 1)
+            })
+            .ok()?;
+        Some(Self {
+            period_nanos: 5_000_000,
+        })
+    }
+
+    #[cfg(test)]
+    pub(super) fn release_forgotten_for_test() {
+        RESERVED_PAIRS.fetch_sub(1, Relaxed);
+    }
+
     pub(super) fn reserve(config: &Configuration) -> Option<Self> {
         let period =
             Duration::try_from_secs_f64(f64::from(config.quantum) / config.sample_rate).ok()?;
