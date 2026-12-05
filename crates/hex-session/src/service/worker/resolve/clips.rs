@@ -4,12 +4,20 @@ use super::*;
 impl WorkerLoop {
     pub(super) fn resolve_clip_edit(&self, request: &Request) -> Option<Result<Command, String>> {
         let WorkerLoopCore {
-            session,
-            revision,
-            project_generation,
-            device_gesture,
-            tuning_gesture,
-            pending_sampler_parameter,
+            doc:
+                CoreDocumentState {
+                    session,
+                    revision,
+                    project_generation,
+                    ..
+                },
+            devices:
+                CoreDeviceState {
+                    device_gesture,
+                    tuning_gesture,
+                    pending_sampler_parameter,
+                    ..
+                },
             ..
         } = &self.core;
         let revision = *revision;

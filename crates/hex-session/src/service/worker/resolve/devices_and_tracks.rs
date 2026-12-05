@@ -9,15 +9,23 @@ impl WorkerLoop {
     ) -> Option<Result<Command, String>> {
         let Self { events, core, .. } = self;
         let WorkerLoopCore {
-            session,
-            document_intent,
-            revision,
-            track_clipboard,
-            device_clipboard,
-            project_generation,
-            device_gesture,
-            tuning_gesture,
-            pending_sampler_parameter,
+            doc:
+                CoreDocumentState {
+                    session,
+                    document_intent,
+                    revision,
+                    track_clipboard,
+                    device_clipboard,
+                    project_generation,
+                    ..
+                },
+            devices:
+                CoreDeviceState {
+                    device_gesture,
+                    tuning_gesture,
+                    pending_sampler_parameter,
+                    ..
+                },
             ..
         } = core;
         let revision = *revision;

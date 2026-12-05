@@ -98,33 +98,48 @@ impl WorkerLoop {
                 ..
             } = self;
             let WorkerLoopCore {
-                session,
-                document_intent,
-                export_lane,
-                recovery,
-                resident_seek,
-                revision: revision_ref,
-                unsaved: unsaved_ref,
-                range_clipboard,
-                track_clipboard,
-                device_clipboard,
-                media_base,
-                document,
-                midi_preview,
-                project_generation: project_generation_ref,
-                state,
-                keyboard_activation,
-                keyboard_tuning_hint,
-                audition_activation,
-                compiled,
-                current_sources,
-                resident_snapshot,
-                resident_preview,
-                device_gesture,
-                tuning_gesture,
-                native_automation_take,
-                plugin_recording,
-                ..
+                doc:
+                    CoreDocumentState {
+                        session,
+                        document_intent,
+                        revision: revision_ref,
+                        unsaved: unsaved_ref,
+                        project_generation: project_generation_ref,
+                        state,
+                        document,
+                        media_base,
+                        recovery,
+                        range_clipboard,
+                        track_clipboard,
+                        device_clipboard,
+                        ..
+                    },
+                media:
+                    CoreMediaState {
+                        midi_preview,
+                        resident_seek,
+                        compiled,
+                        current_sources,
+                        resident_snapshot,
+                        resident_preview,
+                        keyboard_activation,
+                        keyboard_tuning_hint,
+                        audition_activation,
+                        ..
+                    },
+                devices:
+                    CoreDeviceState {
+                        device_gesture,
+                        tuning_gesture,
+                        ..
+                    },
+                lanes:
+                    CoreLaneState {
+                        export_lane,
+                        native_automation_take,
+                        plugin_recording,
+                        ..
+                    },
             } = core;
             let mut revision = *revision_ref;
             let unsaved = *unsaved_ref;
@@ -527,34 +542,49 @@ impl WorkerLoop {
         };
         let Self { events, core, .. } = self;
         let WorkerLoopCore {
-            session,
-            document_intent,
-            export_lane,
-            recovery,
-            resident_seek,
-            revision,
-            unsaved,
-            media_base,
-            document,
-            journal,
-            recovery_tracker,
-            project_generation,
-            state,
-            audition_activation,
-            live_expression,
-            compiled,
-            current_sources,
-            resident_snapshot,
-            resident_preview,
-            device_gesture,
-            tuning_gesture,
-            pending_sampler_parameter,
-            pending_plugin_effect,
-            pending_stopped_restore,
-            native_automation_take,
-            plugin_recording,
-            recording_barrier,
-            ..
+            doc:
+                CoreDocumentState {
+                    session,
+                    document_intent,
+                    revision,
+                    unsaved,
+                    project_generation,
+                    state,
+                    document,
+                    media_base,
+                    recovery,
+                    journal,
+                    recovery_tracker,
+                    ..
+                },
+            media:
+                CoreMediaState {
+                    resident_seek,
+                    compiled,
+                    current_sources,
+                    resident_snapshot,
+                    resident_preview,
+                    audition_activation,
+                    live_expression,
+                    ..
+                },
+            devices:
+                CoreDeviceState {
+                    device_gesture,
+                    tuning_gesture,
+                    pending_sampler_parameter,
+                    pending_plugin_effect,
+                    pending_stopped_restore,
+                    ..
+                },
+            lanes:
+                CoreLaneState {
+                    export_lane,
+                    native_automation_take,
+                    plugin_recording,
+                    recording_barrier,
+                    ..
+                },
         } = core;
         let revision = *revision;
         let unsaved = *unsaved;
@@ -1061,20 +1091,26 @@ impl WorkerLoop {
         }
         let mut sent_export = false;
         if let Some(job) = export_job
-            && let Err(event) = self.core.export_lane.submit(job)
+            && let Err(event) = self.core.lanes.export_lane.submit(job)
         {
             sent_export |= self
                 .core
+                .lanes
                 .pending_export_events
                 .push_and_flush(*event, &self.export_events);
         }
         if let Some(event) = export_completion {
             sent_export |= self
                 .core
+                .lanes
                 .pending_export_events
                 .push_and_flush(event, &self.export_events);
         }
-        sent_export |= self.core.pending_export_events.flush(&self.export_events);
+        sent_export |= self
+            .core
+            .lanes
+            .pending_export_events
+            .flush(&self.export_events);
         if sent_export {
             self.events.wake_ui();
         }
