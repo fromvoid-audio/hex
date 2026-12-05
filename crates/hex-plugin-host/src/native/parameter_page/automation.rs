@@ -97,6 +97,7 @@ impl Prepared {
         let mut selection = Selection::new(ids)?;
         let until = end_after(self.limits.startup)?;
         let mut query = ParameterPageQuery::default();
+        let mut watch_exit = true;
         loop {
             self.begin_controller_request_until(query.into(), until)?;
             let page = loop {
@@ -106,7 +107,7 @@ impl Prepared {
                         if Instant::now() >= until {
                             return self.refuse_parameter_page(Error::Timeout);
                         }
-                        pause(until);
+                        watch_exit = self.lease.wait_pending_step(watch_exit, until);
                     }
                     ParameterPageProgress::Changed { .. } => {
                         return Err(Error::Protocol("authored parameter metadata changed"));
@@ -151,6 +152,7 @@ impl Quiescent {
             let mut selection = Selection::new(ids)?;
             let until = end_after(self.instance.limits.startup)?;
             let mut query = ParameterPageQuery::default();
+            let mut watch_exit = true;
             loop {
                 if is_cancelled() {
                     return Err(Error::Cancelled);
@@ -167,7 +169,7 @@ impl Quiescent {
                             if Instant::now() >= until {
                                 return self.instance.refuse_parameter_page(Error::Timeout);
                             }
-                            pause(until);
+                            watch_exit = self.instance.lease.wait_pending_step(watch_exit, until);
                         }
                         ParameterPageProgress::Changed { .. } => {
                             return Err(Error::Protocol("authored parameter metadata changed"));

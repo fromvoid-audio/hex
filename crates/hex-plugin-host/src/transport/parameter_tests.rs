@@ -52,16 +52,19 @@ fn dense_effect_conceals_one_reply_without_dropping_input_parameters() {
         callback.begin_physical_callback(4).unwrap();
         let reply = callback
             .stage_effect_segment(
-                0,
-                &[[block as f32 + 1.0; 2]; 4],
-                &[],
-                &[],
-                &mut output,
-                SegmentTiming {
-                    playing: None,
-                    at: |_| None,
+                EffectSegment {
+                    frame_offset: 0,
+                    input: &[[block as f32 + 1.0; 2]; 4],
+                    sidechain: None,
+                    events: &[],
+                    parameters: &[],
+                    output: &mut output,
+                    timing: SegmentTiming {
+                        playing: None,
+                        at: |_| None,
+                    },
+                    origins: EffectSegmentOrigins::default(),
                 },
-                EffectSegmentOrigins::default(),
                 Some(DenseParameterLane {
                     id: 7,
                     normalized: &[block as f64 * 0.25; 4],
@@ -108,29 +111,32 @@ fn dense_input_retains_each_sample_through_physical_and_timing_cuts() {
             callback.begin_physical_callback(frames).unwrap();
             callback
                 .stage_effect_segment(
-                    0,
-                    &[[0.25; 2]; MAX_FRAMES][..frames],
-                    &[],
-                    &[ParameterPoint {
-                        frame: 3,
-                        id: 11,
-                        normalized: 0.5,
-                    }],
-                    &mut [[0.0; 2]; MAX_FRAMES][..frames],
-                    SegmentTiming {
-                        playing: Some(playing),
-                        at: |_: usize| {
-                            Some(ProcessTiming {
-                                arrangement_frame: start as i64,
-                                playing,
-                                arrangement_beat_raw: None,
-                                tempo_micro_bpm: None,
-                                meter: None,
-                                cycle_beats_raw: None,
-                            })
+                    EffectSegment {
+                        frame_offset: 0,
+                        input: &[[0.25; 2]; MAX_FRAMES][..frames],
+                        sidechain: None,
+                        events: &[],
+                        parameters: &[ParameterPoint {
+                            frame: 3,
+                            id: 11,
+                            normalized: 0.5,
+                        }],
+                        output: &mut [[0.0; 2]; MAX_FRAMES][..frames],
+                        timing: SegmentTiming {
+                            playing: Some(playing),
+                            at: |_: usize| {
+                                Some(ProcessTiming {
+                                    arrangement_frame: start as i64,
+                                    playing,
+                                    arrangement_beat_raw: None,
+                                    tempo_micro_bpm: None,
+                                    meter: None,
+                                    cycle_beats_raw: None,
+                                })
+                            },
                         },
+                        origins: EffectSegmentOrigins::default(),
                     },
-                    EffectSegmentOrigins::default(),
                     Some(DenseParameterLane {
                         id: 0,
                         normalized: &values[start..end],
@@ -173,16 +179,19 @@ fn dense_input_refuses_a_changed_parameter_before_dispatch() {
     for id in [7, 8] {
         callback.begin_physical_callback(4).unwrap();
         let staged = callback.stage_effect_segment(
-            0,
-            &[[0.25; 2]; 4],
-            &[],
-            &[],
-            &mut [[0.0; 2]; 4],
-            SegmentTiming {
-                playing: None,
-                at: |_| None,
+            EffectSegment {
+                frame_offset: 0,
+                input: &[[0.25; 2]; 4],
+                sidechain: None,
+                events: &[],
+                parameters: &[],
+                output: &mut [[0.0; 2]; 4],
+                timing: SegmentTiming {
+                    playing: None,
+                    at: |_| None,
+                },
+                origins: EffectSegmentOrigins::default(),
             },
-            EffectSegmentOrigins::default(),
             Some(DenseParameterLane {
                 id,
                 normalized: &[0.5; 4],
@@ -205,16 +214,19 @@ fn dense_sidecar_refusal_and_saturation_publish_no_unpaired_request() {
     let stage = |callback: &mut DenseEffectCallback| {
         callback.begin_physical_callback(8).unwrap();
         callback.stage_effect_segment(
-            0,
-            &[[0.25; 2]; 8],
-            &[],
-            &[],
-            &mut [[0.0; 2]; 8],
-            SegmentTiming {
-                playing: None,
-                at: |_| None,
+            EffectSegment {
+                frame_offset: 0,
+                input: &[[0.25; 2]; 8],
+                sidechain: None,
+                events: &[],
+                parameters: &[],
+                output: &mut [[0.0; 2]; 8],
+                timing: SegmentTiming {
+                    playing: None,
+                    at: |_| None,
+                },
+                origins: EffectSegmentOrigins::default(),
             },
-            EffectSegmentOrigins::default(),
             Some(DenseParameterLane {
                 id: 17,
                 normalized: &[0.5; 8],
@@ -251,16 +263,19 @@ fn dense_sidecar_is_read_only_by_its_matching_pcm_request() {
         callback.begin_physical_callback(8).unwrap();
         callback
             .stage_effect_segment(
-                0,
-                &[[0.25; 2]; 8],
-                &[],
-                &[],
-                &mut [[0.0; 2]; 8],
-                SegmentTiming {
-                    playing: None,
-                    at: |_| None,
+                EffectSegment {
+                    frame_offset: 0,
+                    input: &[[0.25; 2]; 8],
+                    sidechain: None,
+                    events: &[],
+                    parameters: &[],
+                    output: &mut [[0.0; 2]; 8],
+                    timing: SegmentTiming {
+                        playing: None,
+                        at: |_| None,
+                    },
+                    origins: EffectSegmentOrigins::default(),
                 },
-                EffectSegmentOrigins::default(),
                 lane,
             )
             .unwrap();

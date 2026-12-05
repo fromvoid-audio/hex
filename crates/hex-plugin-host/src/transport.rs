@@ -33,6 +33,7 @@ use std::sync::{
 };
 mod authored;
 mod callback;
+pub use callback::EffectSegment;
 mod control;
 mod types;
 mod worker;

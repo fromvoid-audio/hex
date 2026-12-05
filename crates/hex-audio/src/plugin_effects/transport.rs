@@ -6,7 +6,7 @@ use hex_plugin_host::{
     native::{PreparedStorage, Quiescent},
     transport::{
         AcceptedEditorQuantum, ConstructorStorage, DenseEffectCallback, DenseParameterLane,
-        ParameterPoint,
+        EffectSegment, ParameterPoint,
     },
 };
 
@@ -112,15 +112,17 @@ impl EffectTransport {
         } = segment;
         match self {
             Self::Ordinary(callback) if lane.is_none() => callback
-                .stage_effect_pcm_and_events_segment_with_sidechain(
-                    offset,
-                    input,
-                    sidechain,
-                    events,
-                    parameters,
-                    frames,
-                    timing,
-                    origins,
+                .stage_effect_pcm_and_events_segment(
+                    EffectSegment {
+                        frame_offset: offset,
+                        input,
+                        sidechain,
+                        events,
+                        parameters,
+                        output: frames,
+                        timing,
+                        origins,
+                    },
                     output_events,
                 ),
             Self::Ordinary(callback) => {
@@ -128,15 +130,17 @@ impl EffectTransport {
                 frames.fill([0.0; 2]);
                 Err(Fault::InvalidParameters)
             }
-            Self::Dense(callback) => callback.stage_effect_pcm_and_events_segment_with_sidechain(
-                offset,
-                input,
-                sidechain,
-                events,
-                parameters,
-                frames,
-                timing,
-                origins,
+            Self::Dense(callback) => callback.stage_effect_pcm_and_events_segment(
+                EffectSegment {
+                    frame_offset: offset,
+                    input,
+                    sidechain,
+                    events,
+                    parameters,
+                    output: frames,
+                    timing,
+                    origins,
+                },
                 lane,
                 output_events,
             ),

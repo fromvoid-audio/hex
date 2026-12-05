@@ -81,46 +81,49 @@ impl ChildCustody {
         }
     }
 
-    /// Wait on a kernel event (`poll(2)` on a piped child fd when present, or
-    /// signal-interruptible kernel `poll` up to `max_slice`) instead of
-    /// sleeping via `channel::pause`. Returns `false` if the watched pipe
-    /// reached EOF/`POLLHUP` so the caller stops re-polling a closed fd.
+    /// Wait on a kernel event (`poll(2)` on a piped child fd or explicit exit fd
+    /// when present, falling back to a bounded kernel wait slice via
+    /// `channel::pause`) instead of fixed sleep polling. Returns `false` if the
+    /// watched descriptor reached EOF/`POLLHUP` so the caller stops re-polling a
+    /// closed fd.
     #[cfg(unix)]
-    fn wait_kernel_step(&self, watch_stdout: bool, until: Instant, max_slice: Duration) -> bool {
-        let remaining = until.saturating_duration_since(Instant::now());
-        if remaining.is_zero() {
-            return watch_stdout;
+    fn wait_kernel_step(
+        &self,
+        watch_exit: bool,
+        exit_fd: Option<std::os::fd::BorrowedFd<'_>>,
+        until: Instant,
+        max_slice: Duration,
+    ) -> bool {
+        use std::os::fd::AsFd;
+        if Instant::now() >= until {
+            return watch_exit;
         }
-        let slice = remaining.min(max_slice);
-        let timeout = rustix::event::Timespec {
-            tv_sec: i64::try_from(slice.as_secs()).unwrap_or(0),
-            tv_nsec: i64::from(slice.subsec_nanos()),
-        };
-        if watch_stdout
-            && let Self::Owned(child, _) = self
-            && let Some(stdout) = child.stdout.as_ref()
-        {
-            let mut fds = [rustix::event::PollFd::new(
-                stdout,
-                rustix::event::PollFlags::IN,
-            )];
-            if rustix::event::poll(&mut fds, Some(&timeout)).is_ok() {
-                let revents = fds[0].revents();
-                if revents.contains(rustix::event::PollFlags::HUP)
-                    || revents.contains(rustix::event::PollFlags::ERR)
-                    || revents.contains(rustix::event::PollFlags::NVAL)
-                {
-                    return false;
-                }
+        if watch_exit {
+            let watched = match self {
+                Self::Owned(child, _) => child
+                    .stdout
+                    .as_ref()
+                    .map(|stdout| (stdout.as_fd(), rustix::event::PollFlags::IN))
+                    .or_else(|| exit_fd.map(|fd| (fd, rustix::event::PollFlags::IN))),
+                _ => None,
+            };
+            if let Some(entry) = watched {
+                return crate::channel::wait_fds_slice(&[entry], until, max_slice)
+                    != crate::channel::FdWaitOutcome::Closed;
             }
-            return true;
         }
-        let _ = rustix::event::poll(&mut [], Some(&timeout));
+        pause(until);
         false
     }
 
     #[cfg(not(unix))]
-    fn wait_kernel_step(&self, _watch_stdout: bool, until: Instant, _max_slice: Duration) -> bool {
+    fn wait_kernel_step(
+        &self,
+        _watch_exit: bool,
+        _exit_fd: Option<()>,
+        until: Instant,
+        _max_slice: Duration,
+    ) -> bool {
         pause(until);
         false
     }
@@ -135,11 +138,21 @@ impl ChildCustody {
         limit: Duration,
         kill_grace: Duration,
     ) -> Result<ExitStatus> {
+        self.reap_bounded_with_grace_and_exit_fd(limit, kill_grace, None)
+    }
+
+    #[cfg(unix)]
+    fn reap_bounded_with_grace_and_exit_fd(
+        &mut self,
+        limit: Duration,
+        kill_grace: Duration,
+        exit_fd: Option<std::os::fd::BorrowedFd<'_>>,
+    ) -> Result<ExitStatus> {
         if let Some(status) = self.observe()? {
             return Ok(status);
         }
         let until = end_after(limit)?;
-        let mut watch_stdout = true;
+        let mut watch_exit = true;
         loop {
             if let Some(status) = self.observe()? {
                 return Ok(status);
@@ -147,7 +160,8 @@ impl ChildCustody {
             if Instant::now() >= until {
                 break;
             }
-            watch_stdout = self.wait_kernel_step(watch_stdout, until, Duration::from_millis(5));
+            watch_exit =
+                self.wait_kernel_step(watch_exit, exit_fd, until, Duration::from_millis(5));
         }
         // Escalate to SIGKILL once the bounded retirement window expires,
         // then allow a short bounded kernel reap grace instead of blocking forever.
@@ -163,8 +177,45 @@ impl ChildCustody {
                 self.forget_permit();
                 return Err(Error::Timeout);
             }
-            watch_stdout =
-                self.wait_kernel_step(watch_stdout, kill_until, Duration::from_millis(5));
+            watch_exit =
+                self.wait_kernel_step(watch_exit, exit_fd, kill_until, Duration::from_millis(5));
+        }
+    }
+
+    #[cfg(not(unix))]
+    fn reap_bounded_with_grace_and_exit_fd(
+        &mut self,
+        limit: Duration,
+        kill_grace: Duration,
+        exit_fd: Option<()>,
+    ) -> Result<ExitStatus> {
+        if let Some(status) = self.observe()? {
+            return Ok(status);
+        }
+        let until = end_after(limit)?;
+        let mut watch_exit = true;
+        loop {
+            if let Some(status) = self.observe()? {
+                return Ok(status);
+            }
+            if Instant::now() >= until {
+                break;
+            }
+            watch_exit =
+                self.wait_kernel_step(watch_exit, exit_fd, until, Duration::from_millis(5));
+        }
+        self.kill();
+        let kill_until = end_after(kill_grace)?;
+        loop {
+            if let Some(status) = self.observe()? {
+                return Ok(status);
+            }
+            if Instant::now() >= kill_until {
+                self.forget_permit();
+                return Err(Error::Timeout);
+            }
+            watch_exit =
+                self.wait_kernel_step(watch_exit, exit_fd, kill_until, Duration::from_millis(5));
         }
     }
 }
@@ -175,6 +226,50 @@ impl Lease {
             shm.set_fault();
         }
         self.channel.close();
+    }
+
+    /// Wait up to 1 ms (capped at `until`) while a controller metadata query is
+    /// `Pending`, waking immediately on socket readability or peer/child exit
+    /// (`POLLHUP`/`POLLERR`) rather than fixed sleep polling. Returns `false`
+    /// once a watched descriptor closes so callers stop re-polling a closed fd.
+    pub(super) fn wait_pending_step(&self, watch_exit: bool, until: Instant) -> bool {
+        #[cfg(unix)]
+        {
+            use std::os::fd::AsFd;
+            if Instant::now() >= until {
+                return watch_exit;
+            }
+            if !watch_exit {
+                pause(until);
+                return false;
+            }
+            let mut count = 2;
+            let mut watched = [
+                (self.channel.as_fd(), rustix::event::PollFlags::IN),
+                (
+                    self.cancellation.stream.as_fd(),
+                    rustix::event::PollFlags::IN,
+                ),
+                (
+                    self.cancellation.stream.as_fd(),
+                    rustix::event::PollFlags::IN,
+                ),
+            ];
+            if let ChildCustody::Owned(child, _) = &self.child
+                && let Some(stdout) = child.stdout.as_ref()
+            {
+                watched[2] = (stdout.as_fd(), rustix::event::PollFlags::IN);
+                count = 3;
+            }
+            crate::channel::wait_fds_slice(&watched[..count], until, Duration::from_millis(1))
+                != crate::channel::FdWaitOutcome::Closed
+        }
+        #[cfg(not(unix))]
+        {
+            let _ = watch_exit;
+            pause(until);
+            false
+        }
     }
 }
 pub(super) fn wait(
@@ -193,15 +288,35 @@ pub(super) fn wait(
         if Instant::now() >= until {
             return Err(Error::Timeout);
         }
-        watch_stdout = child.wait_kernel_step(watch_stdout, until, Duration::from_millis(5));
+        watch_stdout = child.wait_kernel_step(watch_stdout, None, until, Duration::from_millis(5));
     }
 }
 impl Drop for Lease {
     fn drop(&mut self) {
         self.cancel_native();
-        let reaped = self
-            .child
-            .reap_bounded(Duration::from_millis(u64::from(self.retirement_ms))); // joining control/worker only; lost custody never retries
+        let limit = Duration::from_millis(u64::from(self.retirement_ms));
+        let kill_grace = limit.clamp(Duration::from_millis(25), Duration::from_millis(250));
+        #[cfg(unix)]
+        let reaped = {
+            use std::os::fd::AsFd;
+            // Drain any stale nonblocking shortcut bytes queued before drop so
+            // `PollFlags::IN` on the cancellation socket wakes on child exit EOF.
+            let mut drain = [0_u8; 16];
+            while self
+                .cancellation
+                .stream
+                .as_ref()
+                .read(&mut drain)
+                .is_ok_and(|n| n > 0)
+            {}
+            self.child.reap_bounded_with_grace_and_exit_fd(
+                limit,
+                kill_grace,
+                Some(self.cancellation.stream.as_fd()),
+            )
+        };
+        #[cfg(not(unix))]
+        let reaped = self.child.reap_bounded_with_grace(limit, kill_grace);
         #[cfg(test)]
         if let Some(probe) = &self.reap_probe {
             let code = match &reaped {
@@ -211,5 +326,66 @@ impl Drop for Lease {
             probe.store(code, Ordering::Release);
         }
         let _ = reaped;
+    }
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::*;
+    use std::io::Write;
+    use std::os::unix::process::ExitStatusExt;
+
+    fn dummy_lease() -> (Lease, UnixStream, UnixStream) {
+        let (host_stream, peer_stream) = UnixStream::pair().unwrap();
+        let channel = Channel::new(host_stream).unwrap();
+        let PreparationCancellation { token, receiver } =
+            PreparationCancellation::new_on_control().unwrap();
+        let lease = Lease {
+            child: ChildCustody::Reaped(ExitStatus::from_raw(0)),
+            channel,
+            cancellation: token,
+            shm: None,
+            retirement_ms: 20,
+            reap_probe: None,
+        };
+        (lease, peer_stream, receiver)
+    }
+
+    #[test]
+    fn wait_pending_step_wakes_on_channel_readiness_and_exit_fd_close() {
+        let (lease, mut peer_stream, cancel_peer) = dummy_lease();
+
+        // Bounded timeout while both peer descriptors remain open and silent.
+        let timeout_start = Instant::now();
+        let keep_watching = lease.wait_pending_step(true, timeout_start + Duration::from_millis(5));
+        assert!(keep_watching);
+        assert!(timeout_start.elapsed() < Duration::from_millis(100));
+
+        // Immediate wakeup when the audio socket receives data.
+        peer_stream.write_all(&[1_u8]).unwrap();
+        let ready_start = Instant::now();
+        let still_live = lease.wait_pending_step(true, ready_start + Duration::from_secs(2));
+        assert!(still_live);
+        assert!(
+            ready_start.elapsed() < Duration::from_millis(100),
+            "channel readability must wake wait_pending_step immediately"
+        );
+
+        // Immediate wakeup and dead-fd disarm when the peer exit/cancellation socket closes.
+        let (lease2, _peer2, cancel_peer2) = dummy_lease();
+        drop(cancel_peer2);
+        let close_start = Instant::now();
+        let watch_after_close =
+            lease2.wait_pending_step(true, close_start + Duration::from_secs(2));
+        assert!(
+            !watch_after_close,
+            "peer exit_fd close must return false so callers stop re-polling a dead fd"
+        );
+        assert!(
+            close_start.elapsed() < Duration::from_millis(100),
+            "peer exit_fd close must wake wait_pending_step immediately"
+        );
+
+        drop(cancel_peer);
     }
 }

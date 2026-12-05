@@ -26,21 +26,22 @@ fn stage(callback: &mut Callback, position: u64, len: usize, accept: bool) {
     };
     callback.begin_physical_callback(len).unwrap();
     callback
-        .stage_effect_segment(
-            0,
-            &[[0.5; 2]; 8][..len],
-            &[],
-            &[],
-            &mut [[0.0; 2]; 8][..len],
-            SegmentTiming {
+        .stage_effect_segment(EffectSegment {
+            frame_offset: 0,
+            input: &[[0.5; 2]; 8][..len],
+            sidechain: None,
+            events: &[],
+            parameters: &[],
+            output: &mut [[0.0; 2]; 8][..len],
+            timing: SegmentTiming {
                 playing: None,
                 at: |_| None,
             },
-            EffectSegmentOrigins {
+            origins: EffectSegmentOrigins {
                 authored: None,
                 manual: Some(&origin),
             },
-        )
+        })
         .unwrap();
     assert_eq!(
         callback.finish(accept),

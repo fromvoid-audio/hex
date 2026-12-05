@@ -696,18 +696,19 @@ fn native_concealment_covers_adjacent_gaps_across_a_partial_callback() {
         callback.begin_physical_callback(frames).unwrap();
         let mut output = [[-1.0; 2]; 8];
         let concealed = callback
-            .stage_effect_pcm_segment(
-                0,
-                &[[1.0; 2]; 8][..frames],
-                &[],
-                &[],
-                &mut output[..frames],
-                SegmentTiming {
+            .stage_effect_pcm_segment(EffectSegment {
+                frame_offset: 0,
+                input: &[[1.0; 2]; 8][..frames],
+                sidechain: None,
+                events: &[],
+                parameters: &[],
+                output: &mut output[..frames],
+                timing: SegmentTiming {
                     playing: None,
                     at: |_| None,
                 },
-                EffectSegmentOrigins::default(),
-            )
+                origins: EffectSegmentOrigins::default(),
+            })
             .unwrap();
         assert_eq!(concealed, Some(expected));
         assert_eq!(output[..frames], [[0.0; 2]; 8][..frames]);
@@ -1830,21 +1831,22 @@ fn manual_marker_requires_the_aligned_accepted_physical_callback() {
                         })
                     };
                     callback
-                        .stage_effect_segment(
-                            offset,
+                        .stage_effect_segment(EffectSegment {
+                            frame_offset: offset,
                             input,
-                            &[],
-                            &[],
+                            sidechain: None,
+                            events: &[],
+                            parameters: &[],
                             output,
-                            SegmentTiming {
+                            timing: SegmentTiming {
                                 playing: None,
                                 at: |_| None,
                             },
-                            EffectSegmentOrigins {
+                            origins: EffectSegmentOrigins {
                                 authored: None,
                                 manual: Some(&origin),
                             },
-                        )
+                        })
                         .unwrap();
                 };
                 stage(0, &[[1.0; 2]; 1][..split], &mut output[..split]);
@@ -2264,34 +2266,34 @@ fn effect_sidechain_pcm_staging_preserves_key_rejects_malformed_and_allocates_no
     let counts = allocation_counter::measure(|| {
         callback.begin_physical_callback(4).unwrap();
         callback
-            .stage_effect_pcm_segment_with_sidechain(
-                0,
-                &main_a,
-                Some(&key_a),
-                &[],
-                &[],
-                &mut out_a,
-                SegmentTiming {
+            .stage_effect_pcm_segment(EffectSegment {
+                frame_offset: 0,
+                input: &main_a,
+                sidechain: Some(&key_a),
+                events: &[],
+                parameters: &[],
+                output: &mut out_a,
+                timing: SegmentTiming {
                     playing: None,
                     at: |_| None,
                 },
-                EffectSegmentOrigins::default(),
-            )
+                origins: EffectSegmentOrigins::default(),
+            })
             .unwrap();
         callback
-            .stage_effect_pcm_segment_with_sidechain(
-                2,
-                &main_b,
-                Some(&key_b),
-                &[],
-                &[],
-                &mut out_b,
-                SegmentTiming {
+            .stage_effect_pcm_segment(EffectSegment {
+                frame_offset: 2,
+                input: &main_b,
+                sidechain: Some(&key_b),
+                events: &[],
+                parameters: &[],
+                output: &mut out_b,
+                timing: SegmentTiming {
                     playing: None,
                     at: |_| None,
                 },
-                EffectSegmentOrigins::default(),
-            )
+                origins: EffectSegmentOrigins::default(),
+            })
             .unwrap();
         callback.finish(true).unwrap();
 
@@ -2322,19 +2324,19 @@ fn effect_sidechain_pcm_staging_preserves_key_rejects_malformed_and_allocates_no
     cb1.begin_physical_callback(4).unwrap();
     let mut out = [[0.0; 2]; 4];
     assert_eq!(
-        cb1.stage_effect_pcm_segment_with_sidechain(
-            0,
-            &[[0.1; 2]; 4],
-            Some(&[[0.2; 2]; 2]),
-            &[],
-            &[],
-            &mut out,
-            SegmentTiming {
+        cb1.stage_effect_pcm_segment(EffectSegment {
+            frame_offset: 0,
+            input: &[[0.1; 2]; 4],
+            sidechain: Some(&[[0.2; 2]; 2]),
+            events: &[],
+            parameters: &[],
+            output: &mut out,
+            timing: SegmentTiming {
                 playing: None,
                 at: |_| None,
             },
-            EffectSegmentOrigins::default(),
-        )
+            origins: EffectSegmentOrigins::default(),
+        })
         .unwrap_err(),
         Fault::Protocol
     );
@@ -2345,19 +2347,19 @@ fn effect_sidechain_pcm_staging_preserves_key_rejects_malformed_and_allocates_no
     let mut bad_key = [[0.2; 2]; 4];
     bad_key[1][0] = f32::NAN;
     assert_eq!(
-        cb2.stage_effect_pcm_segment_with_sidechain(
-            0,
-            &[[0.1; 2]; 4],
-            Some(&bad_key),
-            &[],
-            &[],
-            &mut out,
-            SegmentTiming {
+        cb2.stage_effect_pcm_segment(EffectSegment {
+            frame_offset: 0,
+            input: &[[0.1; 2]; 4],
+            sidechain: Some(&bad_key),
+            events: &[],
+            parameters: &[],
+            output: &mut out,
+            timing: SegmentTiming {
                 playing: None,
                 at: |_| None,
             },
-            EffectSegmentOrigins::default(),
-        )
+            origins: EffectSegmentOrigins::default(),
+        })
         .unwrap_err(),
         Fault::InvalidSamples
     );

@@ -138,6 +138,30 @@ fn native_source() -> String {
             "macos_slice_clock_observation.hpp",
             include_bytes!("../../../hex-plugin-worker/native/macos_slice_clock_observation.hpp"),
         ),
+        (
+            "macos_worker_runtime.hpp",
+            include_bytes!("../../../hex-plugin-worker/native/macos_worker_runtime.hpp"),
+        ),
+        (
+            "macos_worker_state.hpp",
+            include_bytes!("../../../hex-plugin-worker/native/macos_worker_state.hpp"),
+        ),
+        (
+            "macos_worker_edits.hpp",
+            include_bytes!("../../../hex-plugin-worker/native/macos_worker_edits.hpp"),
+        ),
+        (
+            "macos_worker_pcm.hpp",
+            include_bytes!("../../../hex-plugin-worker/native/macos_worker_pcm.hpp"),
+        ),
+        (
+            "macos_worker_audio_lane.hpp",
+            include_bytes!("../../../hex-plugin-worker/native/macos_worker_audio_lane.hpp"),
+        ),
+        (
+            "macos_worker_main_lane.hpp",
+            include_bytes!("../../../hex-plugin-worker/native/macos_worker_main_lane.hpp"),
+        ),
     ];
     let mut h = Sha256::new();
     for (name, bytes) in inputs {

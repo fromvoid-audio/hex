@@ -1,6 +1,19 @@
 //! Real-time callback-side staging, concealment, and bounded reply consumption.
 use super::*;
 
+/// Borrowed PCM, optional sidechain, MIDI/parameter, clock, and origin windows
+/// for staging one contiguous graph segment without heap allocation.
+pub struct EffectSegment<'a, F> {
+    pub frame_offset: usize,
+    pub input: &'a [Frame],
+    pub sidechain: Option<&'a [Frame]>,
+    pub events: &'a [MidiEvent],
+    pub parameters: &'a [ParameterPoint],
+    pub output: &'a mut [Frame],
+    pub timing: SegmentTiming<F>,
+    pub origins: EffectSegmentOrigins<'a>,
+}
+
 impl Callback {
     /// Whether the last accepted physical callback completed its processing
     /// quantum and no speculative input is currently staged on this endpoint.
@@ -190,15 +203,16 @@ impl Callback {
         output: &mut [Frame],
         timing: SegmentTiming<impl FnMut(usize) -> Option<ProcessTiming>>,
     ) -> Result<SegmentReply, Fault> {
-        self.stage_effect_segment(
+        self.stage_effect_segment(EffectSegment {
             frame_offset,
             input,
+            sidechain: None,
             events,
             parameters,
             output,
             timing,
-            EffectSegmentOrigins::default(),
-        )
+            origins: EffectSegmentOrigins::default(),
+        })
     }
 
     /// Accumulate compensated origins through graph and physical callback
@@ -213,117 +227,55 @@ impl Callback {
         timing: SegmentTiming<impl FnMut(usize) -> Option<ProcessTiming>>,
         authored: AuthoredSegment<'_>,
     ) -> Result<SegmentReply, Fault> {
-        self.stage_effect_segment(
+        self.stage_effect_segment(EffectSegment {
             frame_offset,
             input,
+            sidechain: None,
             events,
-            &[],
+            parameters: &[],
             output,
             timing,
-            EffectSegmentOrigins {
+            origins: EffectSegmentOrigins {
                 authored: Some(authored),
                 manual: None,
             },
-        )
+        })
     }
 
     /// Stage the actual effect's compensated clock alongside the normal
-    /// parameter and PCM input. The copied marker is never sent to the SDK.
-    #[allow(clippy::too_many_arguments)] // Borrowed PCM, events and exact clock views.
+    /// parameter, optional sidechain, and PCM input. The copied marker is
+    /// never sent to the SDK.
+    #[inline]
     pub fn stage_effect_segment(
         &mut self,
-        frame_offset: usize,
-        input: &[Frame],
-        events: &[MidiEvent],
-        parameters: &[ParameterPoint],
-        output: &mut [Frame],
-        timing: SegmentTiming<impl FnMut(usize) -> Option<ProcessTiming>>,
-        origins: EffectSegmentOrigins<'_>,
+        segment: EffectSegment<'_, impl FnMut(usize) -> Option<ProcessTiming>>,
     ) -> Result<SegmentReply, Fault> {
         let mut reply = SegmentReply {
             events: Events::default(),
             parameters: Parameters::default(),
             concealed_output: None,
         };
-        reply.concealed_output = self.stage_effect_segment_with_reply(
-            frame_offset,
-            input,
-            None,
-            events,
-            parameters,
-            output,
-            timing,
-            origins,
-            Some(&mut reply),
-        )?;
+        reply.concealed_output = self.stage_effect_segment_with_reply(segment, Some(&mut reply))?;
         Ok(reply)
     }
 
-    /// Stage native PCM for a consumer that observes reply metadata on control.
+    /// Stage native PCM (with optional aligned stereo sidechain key for VST3
+    /// `kAux` inputs) for a consumer that observes reply metadata on control.
     /// Validate the same output bounds without copying unused events and points.
-    #[allow(clippy::too_many_arguments)] // Same borrowed windows as ordinary effect staging.
+    #[inline]
     pub fn stage_effect_pcm_segment(
         &mut self,
-        frame_offset: usize,
-        input: &[Frame],
-        events: &[MidiEvent],
-        parameters: &[ParameterPoint],
-        output: &mut [Frame],
-        timing: SegmentTiming<impl FnMut(usize) -> Option<ProcessTiming>>,
-        origins: EffectSegmentOrigins<'_>,
+        segment: EffectSegment<'_, impl FnMut(usize) -> Option<ProcessTiming>>,
     ) -> Result<Option<(usize, usize)>, Fault> {
-        self.stage_effect_pcm_segment_with_sidechain(
-            frame_offset,
-            input,
-            None,
-            events,
-            parameters,
-            output,
-            timing,
-            origins,
-        )
-    }
-
-    /// Stage native PCM alongside an optional aligned stereo sidechain key
-    /// segment (for VST3 `kAux` sidechain inputs).
-    #[allow(clippy::too_many_arguments)] // Same borrowed windows as ordinary effect staging.
-    pub fn stage_effect_pcm_segment_with_sidechain(
-        &mut self,
-        frame_offset: usize,
-        input: &[Frame],
-        sidechain: Option<&[Frame]>,
-        events: &[MidiEvent],
-        parameters: &[ParameterPoint],
-        output: &mut [Frame],
-        timing: SegmentTiming<impl FnMut(usize) -> Option<ProcessTiming>>,
-        origins: EffectSegmentOrigins<'_>,
-    ) -> Result<Option<(usize, usize)>, Fault> {
-        self.stage_effect_segment_with_reply(
-            frame_offset,
-            input,
-            sidechain,
-            events,
-            parameters,
-            output,
-            timing,
-            origins,
-            None,
-        )
+        self.stage_effect_segment_with_reply(segment, None)
     }
 
     /// Stage native PCM alongside an optional sidechain key and capture
     /// validated segment-relative MIDI output events from the committed reply.
-    #[allow(clippy::too_many_arguments)] // Same borrowed windows as ordinary effect staging.
-    pub fn stage_effect_pcm_and_events_segment_with_sidechain(
+    #[inline]
+    pub fn stage_effect_pcm_and_events_segment(
         &mut self,
-        frame_offset: usize,
-        input: &[Frame],
-        sidechain: Option<&[Frame]>,
-        events: &[MidiEvent],
-        parameters: &[ParameterPoint],
-        output: &mut [Frame],
-        timing: SegmentTiming<impl FnMut(usize) -> Option<ProcessTiming>>,
-        origins: EffectSegmentOrigins<'_>,
+        segment: EffectSegment<'_, impl FnMut(usize) -> Option<ProcessTiming>>,
         output_events: &mut Events,
     ) -> Result<Option<(usize, usize)>, Fault> {
         let mut reply = SegmentReply {
@@ -331,36 +283,18 @@ impl Callback {
             parameters: Parameters::default(),
             concealed_output: None,
         };
-        let concealed = self.stage_effect_segment_with_reply(
-            frame_offset,
-            input,
-            sidechain,
-            events,
-            parameters,
-            output,
-            timing,
-            origins,
-            Some(&mut reply),
-        )?;
+        let concealed = self.stage_effect_segment_with_reply(segment, Some(&mut reply))?;
         *output_events = reply.events;
         Ok(concealed)
     }
 
-    #[allow(clippy::too_many_arguments)] // Borrowed windows share one staging transaction.
+    #[inline]
     pub(super) fn stage_effect_segment_with_reply(
         &mut self,
-        frame_offset: usize,
-        input: &[Frame],
-        sidechain: Option<&[Frame]>,
-        events: &[MidiEvent],
-        parameters: &[ParameterPoint],
-        output: &mut [Frame],
-        timing: SegmentTiming<impl FnMut(usize) -> Option<ProcessTiming>>,
-        origins: EffectSegmentOrigins<'_>,
+        segment: EffectSegment<'_, impl FnMut(usize) -> Option<ProcessTiming>>,
         reply: Option<&mut SegmentReply>,
     ) -> Result<Option<(usize, usize)>, Fault> {
-        output.fill([0.0; 2]);
-        let result = self.stage_segment_inner(
+        let EffectSegment {
             frame_offset,
             input,
             sidechain,
@@ -369,6 +303,19 @@ impl Callback {
             output,
             timing,
             origins,
+        } = segment;
+        output.fill([0.0; 2]);
+        let result = self.stage_segment_inner(
+            EffectSegment {
+                frame_offset,
+                input,
+                sidechain,
+                events,
+                parameters,
+                output: &mut *output,
+                timing,
+                origins,
+            },
             reply,
         );
         if let Err(fault) = result {
@@ -378,19 +325,22 @@ impl Callback {
         result
     }
 
-    #[allow(clippy::too_many_arguments)] // Same borrowed windows, with a single staging transaction.
+    #[inline]
     pub(super) fn stage_segment_inner(
         &mut self,
-        frame_offset: usize,
-        input: &[Frame],
-        sidechain: Option<&[Frame]>,
-        events: &[MidiEvent],
-        parameters: &[ParameterPoint],
-        output: &mut [Frame],
-        mut timing: SegmentTiming<impl FnMut(usize) -> Option<ProcessTiming>>,
-        origins: EffectSegmentOrigins<'_>,
+        segment: EffectSegment<'_, impl FnMut(usize) -> Option<ProcessTiming>>,
         mut reply: Option<&mut SegmentReply>,
     ) -> Result<Option<(usize, usize)>, Fault> {
+        let EffectSegment {
+            frame_offset,
+            input,
+            sidechain,
+            events,
+            parameters,
+            output,
+            mut timing,
+            origins,
+        } = segment;
         if self.revoked.is_revoked() {
             return Err(Fault::Revoked);
         }

@@ -120,7 +120,8 @@ fn exercise_native_dense_request(reserved: bool) {
     };
     let reply = if reserved {
         use crate::transport::{
-            EffectSegmentOrigins, SegmentTiming, dense_effect_channel_from_completed_prefix,
+            EffectSegment, EffectSegmentOrigins, SegmentTiming,
+            dense_effect_channel_from_completed_prefix,
         };
         instance
             .arm_authored_parameter_metadata_on_control(metadata)
@@ -130,16 +131,19 @@ fn exercise_native_dense_request(reserved: bool) {
         callback.begin_physical_callback(256).unwrap();
         callback
             .stage_effect_segment(
-                0,
-                &input.pcm,
-                &[],
-                &[],
-                &mut [[0.0; 2]; 256],
-                SegmentTiming {
-                    playing: None,
-                    at: |_| None,
+                EffectSegment {
+                    frame_offset: 0,
+                    input: &input.pcm,
+                    sidechain: None,
+                    events: &[],
+                    parameters: &[],
+                    output: &mut [[0.0; 2]; 256],
+                    timing: SegmentTiming {
+                        playing: None,
+                        at: |_| None,
+                    },
+                    origins: EffectSegmentOrigins::default(),
                 },
-                EffectSegmentOrigins::default(),
                 Some(lane),
             )
             .unwrap();
@@ -2442,11 +2446,5 @@ fn concurrent_control_channel_edit_polls_do_not_tear_blocks_or_binding() {
     resumed.restore_control_client_on_control(control);
 
     assert_eq!(resumed.child_id_on_control(), child);
-    assert!(
-        resumed
-            .stop_and_reap_on_control()
-            .unwrap()
-            .status
-            .success()
-    );
+    assert!(resumed.stop_and_reap_on_control().unwrap().status.success());
 }
