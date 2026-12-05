@@ -1886,6 +1886,115 @@ fn schema_138_round_trips_note_snapshots_modulator_and_refuses_downgrade() {
 }
 
 #[test]
+fn schema_139_round_trips_clap_opaque_state_undo_redo_future_version_and_refuses_downgrade() {
+    use hex_plugin_state::clap::{
+        ClapBinaryIdentity, ClapIdentity, ClapState, encode as encode_clap,
+    };
+
+    let mut editor = Editor::new(Project::new(48_000).unwrap(), 16).unwrap();
+    let Created::Track(track) = editor
+        .execute(Command::AddTrack {
+            name: "clap fx".into(),
+        })
+        .unwrap()
+    else {
+        panic!("audio track");
+    };
+    let identity = ClapIdentity {
+        plugin_id: "org.hex.controlled.offline-gain",
+        profile: "clap-stereo-effect-v1",
+        binary: ClapBinaryIdentity {
+            executable_sha256: [0x33; 32],
+            info_sha256: [0x44; 32],
+        },
+    };
+    let initial_state = encode_clap(ClapState {
+        identity: identity.clone(),
+        state: Some(b"initial-clap-chunk"),
+    })
+    .unwrap();
+    let Created::Device(device) = editor
+        .execute(Command::InsertDevice {
+            track,
+            before: None,
+            state: initial_state.clone(),
+        })
+        .unwrap()
+    else {
+        panic!("clap device");
+    };
+
+    // Update state and verify Undo/Redo preserves exact opaque bytes.
+    let updated_state = encode_clap(ClapState {
+        identity: identity.clone(),
+        state: Some(b"updated-clap-chunk-v1"),
+    })
+    .unwrap();
+    editor
+        .execute(Command::ReplaceDeviceState {
+            device,
+            state: updated_state.clone(),
+        })
+        .unwrap();
+    assert_eq!(
+        editor.project().device(device).unwrap().state(),
+        &updated_state
+    );
+    assert!(editor.undo());
+    assert_eq!(
+        editor.project().device(device).unwrap().state(),
+        &initial_state
+    );
+    assert!(editor.redo());
+    assert_eq!(
+        editor.project().device(device).unwrap().state(),
+        &updated_state
+    );
+
+    // Unknown future state version stays intact through save/reopen without reconstruction.
+    let future_state = hex_lattice_contract::NativeDeviceState::new(
+        hex_lattice_contract::CLAP_DEVICE_TYPE_ID,
+        2,
+        vec![0xde, 0xad, 0xbe, 0xef],
+    )
+    .unwrap();
+    let Created::Device(future_device) = editor
+        .execute(Command::InsertDevice {
+            track,
+            before: None,
+            state: future_state.clone(),
+        })
+        .unwrap()
+    else {
+        panic!("future clap device");
+    };
+
+    let project = editor.project().clone();
+    assert_eq!(
+        crate::schema_version_for(&project),
+        crate::CLAP_DEVICE_STATE_SCHEMA_VERSION
+    );
+    let encoded = crate::encode(&project).unwrap();
+    let json: Value = serde_json::from_slice(&encoded).unwrap();
+    assert_eq!(json["version"], crate::CLAP_DEVICE_STATE_SCHEMA_VERSION);
+    let caps = json["capabilities"].as_array().unwrap();
+    assert!(caps.iter().any(|cap| cap == "clap_device_state"));
+
+    let decoded = crate::decode(&encoded).unwrap();
+    assert_eq!(decoded, project);
+    assert_eq!(decoded.device(device).unwrap().state(), &updated_state);
+    assert_eq!(
+        decoded.device(future_device).unwrap().state(),
+        &future_state
+    );
+
+    // Schema 138 must refuse schema-139 clap_device_state payloads cleanly.
+    let mut downgraded = json.clone();
+    downgraded["version"] = serde_json::json!(crate::NOTE_SNAPSHOTS_MODULATOR_SCHEMA_VERSION);
+    assert!(crate::decode(&serde_json::to_vec(&downgraded).unwrap()).is_err());
+}
+
+#[test]
 #[ignore = "memory footprint probe for unified schema 126"]
 fn bench_memory_unified_schema126() {
     let project = build_rich_multi_feature_project();

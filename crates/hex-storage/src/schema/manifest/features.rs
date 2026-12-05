@@ -1,6 +1,6 @@
 //! Capability feature registry, schema version selection, and legacy refusal checks.
 use super::capabilities::{
-    contains_auto_first_section, contains_automation_curves_and_freeze,
+    contains_auto_first_section, contains_automation_curves_and_freeze, contains_clap_device_state,
     contains_device_output_routes, contains_fade_endpoint_floors, contains_linked_scene_placements,
     contains_midi_expression, contains_midi_processor, contains_session_follow_action,
     contains_track_focal_ranges, contains_track_io_routing, contains_track_mark_types,
@@ -125,6 +125,13 @@ pub(crate) const SCHEMA_FEATURES: &[SchemaFeature] = &[
         post_112_wrapper: false,
         legacy_refusal: "older schema cannot save buttons modulation",
         present: crate::schema::device_modulation::contains_buttons,
+    },
+    SchemaFeature {
+        capability: "clap_device_state",
+        schema_version: crate::CLAP_DEVICE_STATE_SCHEMA_VERSION,
+        post_112_wrapper: false,
+        legacy_refusal: "older schema cannot save clap device state envelopes",
+        present: contains_clap_device_state,
     },
     SchemaFeature {
         capability: "coincident_automation",
@@ -539,6 +546,7 @@ pub(crate) const SUPPORTED_CAPABILITIES: &[&str] = &[
     "bound_source_effects",
     "button_modulator",
     "buttons_modulator",
+    "clap_device_state",
     "coincident_automation",
     "content_view_resampler",
     "device_automation_touch",
