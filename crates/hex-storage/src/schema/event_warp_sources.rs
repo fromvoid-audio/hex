@@ -90,6 +90,7 @@ pub(crate) fn contains(project: &Project) -> bool {
         })
 }
 
+#[cfg(test)]
 pub(crate) fn encode(project: &Project) -> Result<Vec<u8>, StorageError> {
     let mut snapshot = project.snapshot();
     let mut rows = Vec::new();
@@ -150,7 +151,7 @@ pub(crate) fn encode(project: &Project) -> Result<Vec<u8>, StorageError> {
             "incomplete event warp source inventory",
         ));
     }
-    let bytes = crate::encode(&base)?;
+    let bytes = crate::encode_stacked_legacy(&base)?;
     crate::encode_document(&Document {
         format: "hex-project",
         version: EVENT_WARP_SOURCE_SCHEMA_VERSION,

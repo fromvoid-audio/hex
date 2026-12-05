@@ -55,6 +55,7 @@ pub(crate) fn contains(project: &Project) -> bool {
         })
 }
 
+#[cfg(test)]
 pub(crate) fn encode(project: &Project) -> Result<Vec<u8>, StorageError> {
     let mut snapshot = project.snapshot();
     let mut rows = Vec::new();
@@ -95,7 +96,7 @@ pub(crate) fn encode(project: &Project) -> Result<Vec<u8>, StorageError> {
         return Err(StorageError::Invalid("invalid silent repeat inventory"));
     }
     let prior = Project::from_snapshot(snapshot).map_err(|error| StorageError::Invalid(error.0))?;
-    let base = crate::encode(&prior)?;
+    let base = crate::encode_stacked_legacy(&prior)?;
     crate::encode_document(&Document {
         format: "hex-project",
         version: SILENT_REPEAT_SCHEMA_VERSION,

@@ -167,23 +167,7 @@ impl FileToken {
         if version < crate::schema_version_for(project) {
             return true;
         }
-        if matches!(
-            version,
-            crate::CAPABILITY_MANIFEST_SCHEMA_VERSION
-                | crate::MIDI_EXPRESSION_SCHEMA_VERSION
-                | crate::AUTOMATION_CURVES_AND_FREEZE_SCHEMA_VERSION
-                | crate::TRACK_IO_ROUTING_SCHEMA_VERSION
-                | crate::SESSION_FOLLOW_ACTION_SCHEMA_VERSION
-                | crate::LINKED_SCENE_PLACEMENTS_SCHEMA_VERSION
-                | crate::MIDI_PROCESSOR_SCHEMA_VERSION
-                | crate::DEVICE_OUTPUT_ROUTES_SCHEMA_VERSION
-                | crate::AUTO_FIRST_SECTION_SCHEMA_VERSION
-                | crate::TRACK_FOCAL_RANGES_SCHEMA_VERSION
-                | crate::FADE_ENDPOINT_FLOORS_SCHEMA_VERSION
-                | crate::TRACK_MARK_TYPES_SCHEMA_VERSION
-                | crate::NOTE_SNAPSHOTS_MODULATOR_SCHEMA_VERSION
-                | crate::CLAP_DEVICE_STATE_SCHEMA_VERSION
-        ) {
+        if crate::is_capability_manifest_schema(version) {
             let Some(existing) = self.0.capabilities.as_deref() else {
                 return true;
             };

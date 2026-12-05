@@ -172,11 +172,13 @@ fn visit(
     Ok(())
 }
 
+#[cfg(test)]
 pub(crate) fn encode(project: &Project) -> Result<Vec<u8>, StorageError> {
     crate::encode_document(&document(project)?)
 }
 
 /// Compose with a locator envelope before either layer is written.
+#[cfg(test)]
 pub(super) fn document(project: &Project) -> Result<impl Serialize + use<>, StorageError> {
     let mut snapshot = project.snapshot();
     let mut fades = Vec::new();

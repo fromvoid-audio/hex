@@ -91,6 +91,7 @@ fn checksum(device: u64, inactive: bool, version: u32, payload: &[u8]) -> [u8; 3
         .into()
 }
 
+#[cfg(test)]
 pub(crate) fn encode(project: &Project) -> Result<Vec<u8>, StorageError> {
     let mut rows = Vec::new();
     let mut remaining = MAX_PROJECT_DOCUMENT_BYTES;
@@ -110,7 +111,7 @@ pub(crate) fn encode(project: &Project) -> Result<Vec<u8>, StorageError> {
         });
         placeholder(state)
     })?;
-    let base = crate::encode(&base)?;
+    let base = crate::encode_stacked_legacy(&base)?;
     if base.len() > remaining {
         return Err(StorageError::Invalid(
             "project exceeds the document size limit",

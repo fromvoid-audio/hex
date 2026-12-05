@@ -2,7 +2,9 @@
 //! Each listed clip must be a plain long frame clip in the base; applying the
 //! canonical reverse command reconstructs all of its authored metadata.
 use crate::{LONG_REVERSE_SCHEMA_VERSION, Project, StorageError};
-use hex_project::{Command, Editor, MAX_AUDIO_DOMAIN_FRAMES, MAX_CLIPS, TrackContentSnapshot};
+#[cfg(test)]
+use hex_project::TrackContentSnapshot;
+use hex_project::{Command, Editor, MAX_AUDIO_DOMAIN_FRAMES, MAX_CLIPS};
 use serde::{Deserialize, Serialize, de};
 use serde_json::value::RawValue;
 use std::collections::BTreeSet;
@@ -54,6 +56,7 @@ pub(crate) fn contains(project: &Project) -> bool {
         .any(is_long_reverse)
 }
 
+#[cfg(test)]
 pub(crate) fn encode(project: &Project) -> Result<Vec<u8>, StorageError> {
     let ids: BTreeSet<u64> = project
         .tracks()
@@ -79,7 +82,7 @@ pub(crate) fn encode(project: &Project) -> Result<Vec<u8>, StorageError> {
         }
     }
     let base = Project::from_snapshot(snapshot).map_err(|error| StorageError::Invalid(error.0))?;
-    let base = crate::encode(&base)?;
+    let base = crate::encode_stacked_legacy(&base)?;
     crate::encode_document(&Document {
         format: "hex-project",
         version: LONG_REVERSE_SCHEMA_VERSION,

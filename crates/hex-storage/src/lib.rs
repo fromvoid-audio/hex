@@ -94,6 +94,16 @@ pub const RETAINED_RECEIVER_SCHEMA_VERSION: u32 = 68;
 pub const SIDECHAIN_SCHEMA_VERSION: u32 = 69;
 /// Newest schema this build opens; anything above it is refused as newer.
 pub const NEWEST_SCHEMA_VERSION: u32 = CLAP_DEVICE_STATE_SCHEMA_VERSION;
+
+/// Returns `true` when `version` uses the unified capability-manifest layout
+/// (`CAPABILITY_MANIFEST_SCHEMA_VERSION..=NEWEST_SCHEMA_VERSION`).
+///
+/// Single canonical registry guard shared across encoding, decoding, and file
+/// compatibility inspection so adding schema `N + 1` updates only
+/// [`NEWEST_SCHEMA_VERSION`] and `schema::manifest::features::SCHEMA_FEATURES`.
+pub const fn is_capability_manifest_schema(version: u32) -> bool {
+    version >= CAPABILITY_MANIFEST_SCHEMA_VERSION && version <= NEWEST_SCHEMA_VERSION
+}
 /// Schema139 persists bounded opaque CLAP device state envelopes (`hex.clap`,
 /// `clap_device_state` capability) on top of the unified capability manifest
 /// layout. Older schema138 readers refuse schema139 cleanly, and projects
@@ -543,33 +553,11 @@ pub fn encode_capability_manifest(project: &Project) -> Result<Vec<u8>, StorageE
     schema::manifest::encode(project)
 }
 
-#[cfg(test)]
-std::thread_local! {
-    static FORCE_STACKED_LEGACY: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
-}
-
+/// Encode `project` using the legacy stacked post-112 wrapper chain (`113..=125`)
+/// to generate historical migration fixtures in tests.
 #[cfg(test)]
 pub(crate) fn encode_stacked_legacy(project: &Project) -> Result<Vec<u8>, StorageError> {
-    struct Reset(bool);
-    impl Drop for Reset {
-        fn drop(&mut self) {
-            FORCE_STACKED_LEGACY.with(|flag| flag.set(self.0));
-        }
-    }
-    let previous = FORCE_STACKED_LEGACY.with(|flag| flag.replace(true));
-    let _reset = Reset(previous);
-    encode(project)
-}
-
-pub fn encode(project: &Project) -> Result<Vec<u8>, StorageError> {
     use schema::long_granular::{self, LongWarpSchema};
-    #[cfg(test)]
-    let force_stacked = FORCE_STACKED_LEGACY.with(std::cell::Cell::get);
-    #[cfg(not(test))]
-    let force_stacked = false;
-    if !force_stacked && schema::manifest::requires_manifest_schema(project) {
-        return schema::manifest::encode(project);
-    }
     if schema::large_vst3_state::contains(project) {
         return schema::large_vst3_state::encode(project);
     }
@@ -613,92 +601,112 @@ pub fn encode(project: &Project) -> Result<Vec<u8>, StorageError> {
     encode_document(&encode_prior(project)?)
 }
 
-/// Build the existing JSON object before an outer envelope is serialized.
+pub fn encode(project: &Project) -> Result<Vec<u8>, StorageError> {
+    let version = schema_version_for(project);
+    if is_capability_manifest_schema(version) {
+        return schema::manifest::encode(project);
+    }
+    refuse_unsupported_fade_clocks(project)?;
+    encode_document(&encode_pre_manifest_value(project, version)?)
+}
+
+/// Build the existing pre-manifest JSON object (`63..=112`) before a historical
+/// outer envelope is serialized.
+#[cfg(test)]
 fn encode_prior(project: &Project) -> Result<serde_json::Value, StorageError> {
-    if schema::device_automation_touch::contains_native_source_effect(project) {
-        return schema::device_automation_touch::encode_native_source_effect(project);
-    }
-    if schema::device_modulation::contains_operator_modulation(project)
-        || schema::device_modulation::contains_steps(project)
-        || schema::device_modulation::contains_adsr(project)
-        || schema::device_modulation::contains_ahd_release(project)
-        || schema::device_modulation::contains_ramp(project)
-        || schema::device_modulation::contains_note_counter(project)
-        || schema::device_modulation::contains_mix(project)
-        || schema::device_modulation::contains_buttons(project)
-        || schema::device_modulation::contains_math(project)
-        || schema::device_modulation::contains_sampler_modulation(project)
-        || schema::device_modulation::contains_macro_four(project)
-        || schema::device_modulation::contains_instrument_modulation(project)
-    {
-        return schema::device_modulation::encode(project);
-    }
-    if schema::device_automation_touch::contains_extended(project) {
-        return schema::device_automation_touch::encode_extended(project);
-    }
-    if schema::device_automation_touch::contains_native_instrument(project) {
-        return schema::device_automation_touch::encode_native_instrument(project);
-    }
-    if schema::device_modulation::contains_audio_rate(project)
-        || schema::device_modulation::lfo_rate_route_schema(project).is_some()
-        || schema::device_modulation::contains_newer_lfo(project)
-    {
-        schema::device_modulation::encode(project)
-    } else if schema::bound_source_effects::contains(project) {
-        schema::bound_source_effects::encode(project)
-    } else {
-        encode_base_value(project)
-    }
+    let version = schema_version_for(project);
+    encode_pre_manifest_value(project, version)
 }
 
 /// Encode an existing layer without adding the bound-source envelope again.
 fn encode_base(project: &Project) -> Result<Vec<u8>, StorageError> {
-    encode_document(&encode_base_value(project)?)
+    let version = schema::manifest::pre_manifest_schema_version_below(
+        project,
+        BOUND_SOURCE_EFFECT_SCHEMA_VERSION,
+    );
+    encode_document(&encode_pre_manifest_value(project, version)?)
 }
 
-fn encode_base_value(project: &Project) -> Result<serde_json::Value, StorageError> {
-    if schema::device_modulation::contains(project) {
-        schema::device_modulation::encode(project)
-    } else if schema::serial_units::contains(project) {
-        schema::serial_units::encode(project)
-    } else if schema::device_automation_touch::contains(project) {
-        schema::device_automation_touch::encode(project)
-    } else if schema::vst3_automation::contains(project) {
-        schema::vst3_automation::encode(project)
-    } else if schema::sample_rate_mode::contains(project) {
-        schema::sample_rate_mode::encode(project)
-    } else if contains_larger_device_state(project) {
-        let mut value = schema::group_output_mute::encode(project)?;
-        value["version"] = VST3_STATE_SIZE_SCHEMA_VERSION.into();
-        Ok(value)
-    } else if schema::group_output_mute::contains(project) {
-        schema::group_output_mute::encode(project)
-    } else if contains_leading_audio_once(project) {
-        let mut value = schema::track_tags::encode(project)?;
-        value["version"] = LEADING_AUDIO_ONCE_SCHEMA_VERSION.into();
-        Ok(value)
-    } else if schema::track_tags::contains(project) {
-        schema::track_tags::encode(project)
-    } else if contains_extended_frame_events(project) {
-        let mut value = schema::musical_event_source::encode(project)?;
-        value["version"] = EXTENDED_FRAME_EVENTS_SCHEMA_VERSION.into();
-        Ok(value)
-    } else if schema::musical_event_source::contains(project) {
-        schema::musical_event_source::encode(project)
-    } else if !project.sidechains().is_empty() {
-        schema::sidechain::encode(project)
-    } else if schema::retained_receiver::contains(project) {
-        schema::retained_receiver::encode(project)
-    } else if schema::sampler_crossfade::contains_newer_states(project) {
-        schema::sampler_crossfade::encode(project)
-    } else if schema::content_view_resampler::contains_explicit(project) {
-        schema::content_view_resampler::encode(project)
-    } else if schema::warp_resampler::contains_explicit(project) {
-        schema::warp_resampler::encode(project)
-    } else if schema::conversion_v2::contains_v2(project) {
-        schema::conversion_v2::encode(project)
-    } else {
-        schema::track_name_origin::encode(project)
+fn encode_with_version(
+    mut value: serde_json::Value,
+    version: u32,
+) -> Result<serde_json::Value, StorageError> {
+    value["version"] = version.into();
+    Ok(value)
+}
+
+/// Dispatch pre-manifest schemas (`63..=112`) directly from the canonical
+/// registry-computed `version` without cascading feature-predicate chains.
+fn encode_pre_manifest_value(
+    project: &Project,
+    version: u32,
+) -> Result<serde_json::Value, StorageError> {
+    match version {
+        CURRENT_SCHEMA_VERSION => schema::track_name_origin::encode(project),
+        SINC_V2_SCHEMA_VERSION => schema::conversion_v2::encode(project),
+        WARP_RESAMPLER_SCHEMA_VERSION => schema::warp_resampler::encode(project),
+        CONTENT_VIEW_RESAMPLER_SCHEMA_VERSION => schema::content_view_resampler::encode(project),
+        DEVICE_STATE_SCHEMA_VERSION => schema::sampler_crossfade::encode(project),
+        RETAINED_RECEIVER_SCHEMA_VERSION => schema::retained_receiver::encode(project),
+        SIDECHAIN_SCHEMA_VERSION => schema::sidechain::encode(project),
+        MUSICAL_EVENT_SOURCE_SCHEMA_VERSION => schema::musical_event_source::encode(project),
+        EXTENDED_FRAME_EVENTS_SCHEMA_VERSION => {
+            encode_with_version(schema::musical_event_source::encode(project)?, version)
+        }
+        TRACK_TAGS_SCHEMA_VERSION => schema::track_tags::encode(project),
+        LEADING_AUDIO_ONCE_SCHEMA_VERSION => {
+            encode_with_version(schema::track_tags::encode(project)?, version)
+        }
+        GROUP_OUTPUT_MUTE_SCHEMA_VERSION => schema::group_output_mute::encode(project),
+        VST3_STATE_SIZE_SCHEMA_VERSION => {
+            encode_with_version(schema::group_output_mute::encode(project)?, version)
+        }
+        SAMPLE_RATE_MODE_SCHEMA_VERSION => schema::sample_rate_mode::encode(project),
+        VST3_AUTOMATION_SCHEMA_VERSION => schema::vst3_automation::encode(project),
+        DEVICE_AUTOMATION_TOUCH_SCHEMA_VERSION | VST3_AUTOMATION_TOUCH_SCHEMA_VERSION => {
+            schema::device_automation_touch::encode(project)
+        }
+        SERIAL_DEVICE_SCHEMA_VERSION => schema::serial_units::encode(project),
+        BOUND_SOURCE_EFFECT_SCHEMA_VERSION => schema::bound_source_effects::encode(project),
+        NATIVE_INSTRUMENT_TOUCH_SCHEMA_VERSION => {
+            schema::device_automation_touch::encode_native_instrument(project)
+        }
+        EXTENDED_AUTOMATION_TOUCH_SCHEMA_VERSION => {
+            schema::device_automation_touch::encode_extended(project)
+        }
+        NATIVE_SOURCE_EFFECT_TOUCH_SCHEMA_VERSION
+        | SOURCE_EFFECT_TOUCH_WITH_RAMP_SCHEMA_VERSION
+        | SOURCE_EFFECT_TOUCH_WITH_AHD_RELEASE_SCHEMA_VERSION
+        | SOURCE_EFFECT_TOUCH_WITH_ADSR_SCHEMA_VERSION
+        | SOURCE_EFFECT_TOUCH_WITH_STEPS_SCHEMA_VERSION
+        | SOURCE_EFFECT_TOUCH_WITH_ARRANGEMENT_STEPS_SCHEMA_VERSION
+        | SOURCE_EFFECT_TOUCH_WITH_OPERATOR_MODULATION_SCHEMA_VERSION => {
+            schema::device_automation_touch::encode_native_source_effect(project)
+        }
+        DEVICE_MODULATION_SCHEMA_VERSION
+        | MODULATION_SLOT_COLOR_SCHEMA_VERSION
+        | LFO_SHAPE_SCHEMA_VERSION
+        | LFO_RATE_ROUTE_SCHEMA_VERSION
+        | TEMPO_LFO_RATE_ROUTE_SCHEMA_VERSION
+        | AUDIO_RATE_MODULATOR_SCHEMA_VERSION
+        | INSTRUMENT_MODULATION_SCHEMA_VERSION
+        | NOTE_PRESSURE_MODULATOR_SCHEMA_VERSION
+        | BUTTON_MODULATOR_SCHEMA_VERSION
+        | MACRO_FOUR_MODULATOR_SCHEMA_VERSION
+        | SAMPLER_MODULATION_SCHEMA_VERSION
+        | MATH_MODULATOR_SCHEMA_VERSION
+        | BUTTONS_MODULATOR_SCHEMA_VERSION
+        | MIX_MODULATOR_SCHEMA_VERSION
+        | NOTE_COUNTER_MODULATOR_SCHEMA_VERSION
+        | RAMP_MODULATOR_SCHEMA_VERSION
+        | AHD_RELEASE_MODULATOR_SCHEMA_VERSION
+        | ADSR_MODULATOR_SCHEMA_VERSION
+        | STEPS_MODULATOR_SCHEMA_VERSION
+        | ARRANGEMENT_STEPS_SCHEMA_VERSION
+        | OPERATOR_MODULATION_SCHEMA_VERSION => schema::device_modulation::encode(project),
+        _ => Err(StorageError::Invalid(
+            "unsupported pre-manifest project schema",
+        )),
     }
 }
 
@@ -1109,24 +1117,7 @@ fn decode_impl_within(
     if format != "hex-project" {
         return Err(StorageError::Invalid("unsupported project format"));
     }
-    if matches!(
-        version,
-        CAPABILITY_MANIFEST_SCHEMA_VERSION
-            | MIDI_EXPRESSION_SCHEMA_VERSION
-            | AUTOMATION_CURVES_AND_FREEZE_SCHEMA_VERSION
-            | TRACK_IO_ROUTING_SCHEMA_VERSION
-            | SESSION_FOLLOW_ACTION_SCHEMA_VERSION
-            | LINKED_SCENE_PLACEMENTS_SCHEMA_VERSION
-            | MIDI_PROCESSOR_SCHEMA_VERSION
-            | DEVICE_OUTPUT_ROUTES_SCHEMA_VERSION
-            | AUTO_FIRST_SECTION_SCHEMA_VERSION
-            | TRACK_FOCAL_RANGES_SCHEMA_VERSION
-            | FADE_ENDPOINT_FLOORS_SCHEMA_VERSION
-            | TRACK_MARK_TYPES_SCHEMA_VERSION
-            | NOTE_SNAPSHOTS_MODULATOR_SCHEMA_VERSION
-            | CLAP_DEVICE_STATE_SCHEMA_VERSION
-    ) && !inside_envelope
-    {
+    if is_capability_manifest_schema(version) && !inside_envelope {
         return schema::manifest::decode_with_metadata(bytes);
     }
     let header = CurrentHeader { format, version };

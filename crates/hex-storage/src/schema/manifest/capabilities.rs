@@ -1,5 +1,5 @@
 //! Capability presence predicates and declared-capability validation.
-use super::features::{SCHEMA_FEATURES, SUPPORTED_CAPABILITIES, post_112_feature_count};
+use super::features::{SCHEMA_FEATURES, SUPPORTED_CAPABILITIES};
 use crate::{Project, StorageError};
 
 /// True when `project` carries any clip MIDI CC/pitch-bend lanes or non-default
@@ -127,23 +127,6 @@ pub(crate) fn contains_clap_device_state(project: &Project) -> bool {
     project
         .devices()
         .any(|device| device.state().type_id() == hex_lattice_contract::CLAP_DEVICE_TYPE_ID)
-}
-
-pub(crate) fn requires_manifest_schema(project: &Project) -> bool {
-    contains_clap_device_state(project)
-        || crate::schema::device_modulation::contains_note_snapshots(project)
-        || contains_track_mark_types(project)
-        || contains_fade_endpoint_floors(project)
-        || contains_track_focal_ranges(project)
-        || contains_auto_first_section(project)
-        || contains_device_output_routes(project)
-        || contains_midi_processor(project)
-        || contains_linked_scene_placements(project)
-        || contains_session_follow_action(project)
-        || contains_track_io_routing(project)
-        || contains_automation_curves_and_freeze(project)
-        || contains_midi_expression(project)
-        || post_112_feature_count(project) >= 1
 }
 
 /// Deterministic, strictly sorted capability manifest for `project`.

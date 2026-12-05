@@ -194,6 +194,7 @@ struct ScopedDocument<'a> {
     musical_event_sources: Vec<Row>,
 }
 
+#[cfg(test)]
 pub(crate) fn encode_scoped(project: &Project) -> Result<Vec<u8>, StorageError> {
     let (neutral, rows) = capture(project, true)?;
     if rows.is_empty() || contains_scoped(&neutral) {
@@ -201,7 +202,7 @@ pub(crate) fn encode_scoped(project: &Project) -> Result<Vec<u8>, StorageError> 
             "incomplete scoped musical event inventory",
         ));
     }
-    let base = crate::encode(&neutral)?;
+    let base = crate::encode_stacked_legacy(&neutral)?;
     crate::encode_document(&ScopedDocument {
         format: "hex-project",
         version: SCOPED_MUSICAL_EVENTS_SCHEMA_VERSION,
