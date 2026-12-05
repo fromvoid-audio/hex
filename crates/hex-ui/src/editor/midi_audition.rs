@@ -117,9 +117,10 @@ impl EditorView {
     }
 
     fn is_clip_audition_only_root(&self) -> bool {
-        !self.computer_keyboard.enabled
+        !self.recording.computer_keyboard.enabled
             && !self.controller_wants_live_notes()
             && self
+                .recording
                 .computer_keyboard
                 .input
                 .as_ref()
@@ -136,8 +137,13 @@ impl EditorView {
         &self,
         track: TrackId,
     ) -> Option<Arc<ComputerKeyboardInput>> {
-        if !self.computer_keyboard.prepared
-            || self.computer_keyboard.physical_notes().next().is_some()
+        if !self.recording.computer_keyboard.prepared
+            || self
+                .recording
+                .computer_keyboard
+                .physical_notes()
+                .next()
+                .is_some()
         {
             return None;
         }
@@ -146,7 +152,7 @@ impl EditorView {
             return None;
         }
         let worker_owned = self.worker_owns_keyboard_publication();
-        let (generation, target_revision, target_track) = self.computer_keyboard.target?;
+        let (generation, target_revision, target_track) = self.recording.computer_keyboard.target?;
         if generation != self.project_generation || target_track != track {
             return None;
         }
@@ -158,7 +164,7 @@ impl EditorView {
         if !revision_ok {
             return None;
         }
-        let input = self.computer_keyboard.input.as_ref()?;
+        let input = self.recording.computer_keyboard.input.as_ref()?;
         if !input.has_live_audition() || input.is_cancelled() || input.rejected() {
             return None;
         }
@@ -181,10 +187,11 @@ impl EditorView {
         let Some(state) = self.state.as_ref() else {
             return false;
         };
-        !self.computer_keyboard.prepared
-            && self.computer_keyboard.target
+        !self.recording.computer_keyboard.prepared
+            && self.recording.computer_keyboard.target
                 == Some((self.project_generation, state.revision, track))
             && self
+                .recording
                 .computer_keyboard
                 .input
                 .as_ref()
@@ -195,6 +202,7 @@ impl EditorView {
         self.cancel_pending_midi_edit_audition();
         self.midi_editor.audition.clear();
         if self
+            .recording
             .computer_keyboard
             .input
             .as_ref()
@@ -217,10 +225,15 @@ impl EditorView {
         if entering_piano_roll {
             let keep_live = (self.controller_wants_live_notes()
                 || self.midi_editor.audition.enabled)
-                && self.computer_keyboard.input.as_ref().is_some_and(|input| {
-                    (input.live_notes().is_some() || input.has_live_audition())
-                        && !input.is_cancelled()
-                });
+                && self
+                    .recording
+                    .computer_keyboard
+                    .input
+                    .as_ref()
+                    .is_some_and(|input| {
+                        (input.live_notes().is_some() || input.has_live_audition())
+                            && !input.is_cancelled()
+                    });
             if keep_live {
                 self.clear_physical_keys_preserving_audition();
                 return;
@@ -228,13 +241,14 @@ impl EditorView {
             let pending = self.midi_editor.audition.pending.take();
             self.cancel_computer_keyboard();
             if !self.midi_editor.audition.enabled {
-                self.computer_keyboard.suspended = true;
+                self.recording.computer_keyboard.suspended = true;
             }
             self.midi_editor.audition.pending = pending;
             return;
         }
         if self.controller_wants_live_notes()
             && let Some(input) = self
+                .recording
                 .computer_keyboard
                 .input
                 .as_ref()
@@ -245,7 +259,7 @@ impl EditorView {
             self.midi_editor.audition.clear();
         } else {
             self.cancel_computer_keyboard();
-            self.computer_keyboard.suspended = true;
+            self.recording.computer_keyboard.suspended = true;
         }
     }
 
@@ -379,7 +393,13 @@ impl EditorView {
             self.midi_editor.audition.pending = None;
             return false;
         }
-        if self.computer_keyboard.physical_notes().next().is_some() {
+        if self
+            .recording
+            .computer_keyboard
+            .physical_notes()
+            .next()
+            .is_some()
+        {
             return false;
         }
         if self.controller_wants_live_notes() && self.selected_track != Some(intent.track) {
@@ -398,7 +418,7 @@ impl EditorView {
             return false;
         };
         if self.worker_owns_keyboard_publication()
-            && let Some((_, revision, _)) = self.computer_keyboard.target.as_mut()
+            && let Some((_, revision, _)) = self.recording.computer_keyboard.target.as_mut()
             && let Some(state) = self.state.as_ref()
         {
             *revision = state.revision;
@@ -452,6 +472,7 @@ impl EditorView {
     pub(super) fn tick_midi_audition(&mut self) -> Option<bool> {
         if self.is_clip_audition_only_root()
             && self
+                .recording
                 .computer_keyboard
                 .target
                 .is_some_and(|(generation, _, _)| generation != self.project_generation)
@@ -482,16 +503,21 @@ impl EditorView {
                 self.error = Some("instrument could not play the complete audition chord".into());
                 return Some(true);
             }
-            let failed = self.computer_keyboard.input.as_ref().is_none_or(|input| {
-                !Arc::ptr_eq(input, &active.output)
-                    || input.is_cancelled()
-                    || input.rejected()
-                    || (self.worker_owns_keyboard_publication()
-                        && input.is_output_bound()
-                        && !self.audio.as_ref().is_some_and(|audio| {
-                            audio.control.computer_keyboard_input_matches_output(input)
-                        }))
-            });
+            let failed = self
+                .recording
+                .computer_keyboard
+                .input
+                .as_ref()
+                .is_none_or(|input| {
+                    !Arc::ptr_eq(input, &active.output)
+                        || input.is_cancelled()
+                        || input.rejected()
+                        || (self.worker_owns_keyboard_publication()
+                            && input.is_output_bound()
+                            && !self.audio.as_ref().is_some_and(|audio| {
+                                audio.control.computer_keyboard_input_matches_output(input)
+                            }))
+                });
             if failed {
                 self.cancel_midi_audition();
                 return Some(true);
@@ -511,7 +537,13 @@ impl EditorView {
             return None;
         }
 
-        if self.computer_keyboard.physical_notes().next().is_some() {
+        if self
+            .recording
+            .computer_keyboard
+            .physical_notes()
+            .next()
+            .is_some()
+        {
             return None;
         }
 
@@ -557,8 +589,8 @@ impl EditorView {
 
         // If physical QWERTY keyboard is also enabled on a different track and there
         // is no active clip audition request, let physical keyboard keep its slot.
-        if self.computer_keyboard.enabled
-            && !self.computer_keyboard.suspended
+        if self.recording.computer_keyboard.enabled
+            && !self.recording.computer_keyboard.suspended
             && self.selected_track != Some(track)
             && self.midi_editor.audition.pending.is_none()
             && self.midi_editor.audition.active.is_none()
@@ -568,7 +600,7 @@ impl EditorView {
 
         if self.ready_live_audition_input(track).is_some() {
             if self.worker_owns_keyboard_publication()
-                && let Some((_, revision, _)) = self.computer_keyboard.target.as_mut()
+                && let Some((_, revision, _)) = self.recording.computer_keyboard.target.as_mut()
                 && let Some(state) = self.state.as_ref()
                 && *revision != state.revision
             {
@@ -600,7 +632,8 @@ impl EditorView {
 
         // Do not proactively spin up a fresh root while suspended (after focus loss
         // to Arrangement or Stop) until an explicit piano-roll audition intent arrives.
-        if self.computer_keyboard.suspended && self.midi_editor.audition.pending.is_none() {
+        if self.recording.computer_keyboard.suspended && self.midi_editor.audition.pending.is_none()
+        {
             return Some(false);
         }
 
@@ -642,16 +675,16 @@ impl EditorView {
                 return Some(true);
             }
         };
-        let Some(request) = self.computer_keyboard.request_id.checked_add(1) else {
+        let Some(request) = self.recording.computer_keyboard.request_id.checked_add(1) else {
             self.error = Some("note audition request identity exhausted".into());
             self.cancel_midi_audition();
             return Some(true);
         };
         self.retire_computer_keyboard_audio();
-        self.computer_keyboard.request_id = request;
-        self.computer_keyboard.suspended = false;
-        self.computer_keyboard.target = Some((self.project_generation, revision, track));
-        self.computer_keyboard.input = Some(Arc::clone(&input));
+        self.recording.computer_keyboard.request_id = request;
+        self.recording.computer_keyboard.suspended = false;
+        self.recording.computer_keyboard.target = Some((self.project_generation, revision, track));
+        self.recording.computer_keyboard.input = Some(Arc::clone(&input));
         if !self.enqueue(Request::PrepareComputerKeyboard {
             project_generation: self.project_generation,
             revision,
@@ -671,14 +704,21 @@ impl EditorView {
             && !self.persistence.opening_project
             && !self.persistence.close_prompt_open
             && self.audio_pub.document_audio_mode == hex_session::DocumentAudioMode::Resident
-            && request == self.computer_keyboard.request_id
-            && self.computer_keyboard.target
+            && request == self.recording.computer_keyboard.request_id
+            && self.recording.computer_keyboard.target
                 == self
                     .detail_midi_clip_owner_track()
                     .map(|track| (self.project_generation, revision, track))
-            && self.computer_keyboard.input.as_ref().is_some_and(|input| {
-                input.has_live_audition() && input.live_notes().is_none() && !input.is_cancelled()
-            })
+            && self
+                .recording
+                .computer_keyboard
+                .input
+                .as_ref()
+                .is_some_and(|input| {
+                    input.has_live_audition()
+                        && input.live_notes().is_none()
+                        && !input.is_cancelled()
+                })
             && self
                 .state
                 .as_ref()
@@ -696,7 +736,12 @@ impl EditorView {
     pub(super) fn defer_paused_midi_audition(&mut self, pending: Option<Intent>) {
         if let Some(intent) = pending
             && intent.matches_pending(self)
-            && self.computer_keyboard.physical_notes().next().is_some()
+            && self
+                .recording
+                .computer_keyboard
+                .physical_notes()
+                .next()
+                .is_some()
         {
             self.midi_editor.audition.pending = Some(intent);
         }

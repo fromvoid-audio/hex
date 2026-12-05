@@ -44,7 +44,7 @@ fn held_chord_steps_across_ack_release_rest_growth_and_history(cx: &mut TestAppC
                 v.midi_editor.marker,
                 Some((index + 1) * BeatTime::ONE.raw() / 4)
             );
-            assert_eq!(v.computer_keyboard.physical_notes().count(), 2);
+            assert_eq!(v.recording.computer_keyboard.physical_notes().count(), 2);
             for note in notes {
                 assert_eq!(note.velocity(), 100);
                 assert_eq!(note.duration().raw(), BeatTime::ONE.raw() / 4);
@@ -148,7 +148,7 @@ fn held_chord_steps_across_ack_release_rest_growth_and_history(cx: &mut TestAppC
     editor.update(&mut visual, |v, _| v.stop());
     visual.run_until_parked();
     editor.read_with(&visual, |v, _| {
-        assert_eq!(v.computer_keyboard.physical_notes().count(), 0)
+        assert_eq!(v.recording.computer_keyboard.physical_notes().count(), 0)
     });
 }
 
@@ -214,7 +214,7 @@ fn failed_or_stale_step_cannot_advance_and_focus_loss_releases_physical_input(
     visual.update(|window, cx| editor.read_with(cx, |v, _| v.focus.focus(window)));
     visual.run_until_parked();
     editor.read_with(&visual, |v, _| {
-        assert_eq!(v.computer_keyboard.physical_notes().count(), 0)
+        assert_eq!(v.recording.computer_keyboard.physical_notes().count(), 0)
     });
 }
 
@@ -260,7 +260,7 @@ fn clip_view_change_only_cancels_held_keys_when_step_mode_owns_them(cx: &mut Tes
             is_held: false,
         });
         editor.read_with(&visual, |v, _| {
-            assert!(v.computer_keyboard.desired_notes()[0].is_some())
+            assert!(v.recording.computer_keyboard.desired_notes()[0].is_some())
         });
         editor.update(&mut visual, |v, cx| {
             v.selected_clip = Some(if step { first } else { second });
@@ -268,9 +268,12 @@ fn clip_view_change_only_cancels_held_keys_when_step_mode_owns_them(cx: &mut Tes
         });
         visual.run_until_parked();
         editor.read_with(&visual, |v, _| {
-            assert_eq!(v.computer_keyboard.desired_notes()[0].is_none(), step);
             assert_eq!(
-                v.computer_keyboard.physical_notes().count(),
+                v.recording.computer_keyboard.desired_notes()[0].is_none(),
+                step
+            );
+            assert_eq!(
+                v.recording.computer_keyboard.physical_notes().count(),
                 usize::from(!step)
             );
         });

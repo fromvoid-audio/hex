@@ -709,9 +709,9 @@ fn workspace_adb3_returns_gain_point_drag_keeps_tab_until_release_or_escape(
         visual.simulate_mouse_down(start, MouseButton::Left, Modifiers::default());
         visual.simulate_mouse_move(end, Some(MouseButton::Left), Modifiers::default());
         let draft = editor.read_with(&visual, |v, _| {
-            assert!(v.gain_lane.draft.is_some());
+            assert!(v.tracks.gain_lane.draft.is_some());
             assert_eq!(v.state.as_ref().unwrap().project, before.project);
-            format!("{:?}", v.gain_lane.draft)
+            format!("{:?}", v.tracks.gain_lane.draft)
         });
         visual.simulate_keystrokes("tab");
         editor.read_with(&visual, |v, _| {
@@ -720,7 +720,7 @@ fn workspace_adb3_returns_gain_point_drag_keeps_tab_until_release_or_escape(
                 crate::editor::EditorMode::Arrangement,
                 "held gain point owns Tab; cancel={cancel}"
             );
-            assert_eq!(format!("{:?}", v.gain_lane.draft), draft);
+            assert_eq!(format!("{:?}", v.tracks.gain_lane.draft), draft);
             assert_eq!(v.state.as_ref().unwrap().project, before.project);
             assert_eq!(v.state.as_ref().unwrap().revision, before.revision);
             assert_eq!(v.worker_requests_pending, 0);
@@ -734,7 +734,7 @@ fn workspace_adb3_returns_gain_point_drag_keeps_tab_until_release_or_escape(
             v.worker_requests_pending == 0 && v.pending_requests.is_empty()
         });
         let after = editor.read_with(&visual, |v, _| {
-            assert!(v.gain_lane.draft.is_none());
+            assert!(v.tracks.gain_lane.draft.is_none());
             v.state.as_ref().unwrap().clone()
         });
         if cancel {

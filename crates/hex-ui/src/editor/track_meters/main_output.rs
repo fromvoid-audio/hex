@@ -37,7 +37,7 @@ mod tests {
         });
         for mode in [EditorMode::Arrangement, EditorMode::Session] {
             editor.update(&mut visual, |view, cx| {
-                view.observe_audio_frame(Some(frame(2, [0.0; 2])), false, now);
+                view.observe_audio_frame(Some(frame(2, [0.0; 2])), false, now, cx);
                 cx.notify();
             });
             visual.run_until_parked();
@@ -45,8 +45,8 @@ mod tests {
                 view.mode = mode;
                 view.selected_track = Some(first);
                 // A missing track observation must not erase final preview peaks.
-                view.observe_audio_frame(Some(frame(1, [2.0, 0.25])), false, now);
-                view.track_meters.clear();
+                view.observe_audio_frame(Some(frame(1, [2.0, 0.25])), false, now, cx);
+                view.tracks.meters.clear();
                 cx.notify();
             });
             visual.run_until_parked();
@@ -89,7 +89,7 @@ mod tests {
         editor.update(&mut visual, |view, cx| {
             let mut failed = frame(1, [2.0; 2]);
             failed.render_fault = true;
-            view.observe_audio_frame(Some(failed), false, now);
+            view.observe_audio_frame(Some(failed), false, now, cx);
             cx.notify();
         });
         visual.run_until_parked();

@@ -22,7 +22,7 @@ impl EditorView {
             self.audio_pub.pending_seek_ticket = None;
             self.audio_pub.pending_metronome_ticket = None;
             self.session_grid.pending_session_ticket = None;
-            self.play_intent.clear();
+            self.audio_pub.play_intent.clear();
             self.audio_pub.pending_recovery_generation = None;
             visible_change |= replace_error(
                 &mut self.error,
@@ -42,7 +42,7 @@ impl EditorView {
             );
             if !action_is_current {
                 if let Some(token) = pending.intent_token {
-                    self.play_intent.clear_if_current(token);
+                    self.audio_pub.play_intent.clear_if_current(token);
                 }
                 if matches!(
                     pending.action,
@@ -83,7 +83,7 @@ impl EditorView {
                             Some((ticket, pending.generation));
                     }
                     if let Some(token) = pending.intent_token {
-                        self.play_intent.attach_ticket(token, ticket);
+                        self.audio_pub.play_intent.attach_ticket(token, ticket);
                     }
                 }
                 Err(action) => {
@@ -103,9 +103,10 @@ impl EditorView {
             .is_some_and(|status| status.playing.load(Acquire));
         let mut action_errors = retired_action_message.unwrap_or_default();
         if reliable_outcomes {
-            self.play_intent.reconcile_actual(actual_playing);
+            self.audio_pub.play_intent.reconcile_actual(actual_playing);
             for receipt in outcome_batch.into_iter().flatten() {
-                self.play_intent
+                self.audio_pub
+                    .play_intent
                     .reconcile_receipt(receipt.ticket, actual_playing);
                 self.audio_pub.recovery.observe_receipt(receipt);
                 if matches!(
@@ -221,8 +222,11 @@ impl EditorView {
                 .status()
                 .and_then(|status| status.rejected_action())
                 .map(|(ticket, _)| ticket);
-            self.play_intent
-                .reconcile(consumed_command, actual_playing, rejected_action_ticket);
+            self.audio_pub.play_intent.reconcile(
+                consumed_command,
+                actual_playing,
+                rejected_action_ticket,
+            );
             let (pending_session_ticket, session_outcome) = reconcile_session_ticket(
                 self.session_grid.pending_session_ticket,
                 self.project_generation,
@@ -281,7 +285,7 @@ impl EditorView {
             self.audio_pub.pending_seek_ticket = None;
             self.audio_pub.deferred_toggle_play = None;
             self.audio_pub.deferred_metadata_seek = None;
-            self.play_intent.clear();
+            self.audio_pub.play_intent.clear();
             visible_change |= replace_status(&mut self.status, "audio device unavailable");
             let diagnostic = "audio device failed · restart audio to restore playback";
             let message = fault_with_action_errors(&self.error, diagnostic, action_errors);
@@ -298,7 +302,7 @@ impl EditorView {
             self.session_grid.pending_session_ticket = None;
             self.audio_pub.deferred_toggle_play = None;
             self.audio_pub.deferred_metadata_seek = None;
-            self.play_intent.clear();
+            self.audio_pub.play_intent.clear();
             visible_change |= replace_status(&mut self.status, "audio render fault · stopped");
             let diagnostic = audio
                 .control

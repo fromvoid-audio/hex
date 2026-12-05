@@ -44,7 +44,9 @@ fn utility_mode_popup_finalizes_numeric_draft_and_closes_on_escape_or_owner_remo
 
     visual.simulate_keystrokes("escape");
     visual.run_until_parked();
-    editor.read_with(cx, |view, _| assert!(view.context_menu.is_none()));
+    editor.read_with(cx, |view, _| {
+        assert!(view.interaction.context_menu.is_none())
+    });
     let dial = visual
         .debug_bounds(Box::leak(
             format!("utility-width-dial-{}", device.value()).into_boxed_str(),
@@ -57,7 +59,9 @@ fn utility_mode_popup_finalizes_numeric_draft_and_closes_on_escape_or_owner_remo
     assert!(visual.debug_bounds("context-menu-panel").is_some());
     visual.simulate_keystrokes("escape");
     visual.run_until_parked();
-    editor.read_with(cx, |view, _| assert!(view.context_menu.is_none()));
+    editor.read_with(cx, |view, _| {
+        assert!(view.interaction.context_menu.is_none())
+    });
 
     let dial = visual
         .debug_bounds(Box::leak(
@@ -79,7 +83,9 @@ fn utility_mode_popup_finalizes_numeric_draft_and_closes_on_escape_or_owner_remo
         Modifiers::default(),
     );
     visual.run_until_parked();
-    editor.read_with(cx, |view, _| assert!(view.context_menu.is_none()));
+    editor.read_with(cx, |view, _| {
+        assert!(view.interaction.context_menu.is_none())
+    });
 
     let dial = visual
         .debug_bounds(Box::leak(
@@ -107,7 +113,9 @@ fn utility_mode_popup_finalizes_numeric_draft_and_closes_on_escape_or_owner_remo
         })
     });
     visual.run_until_parked();
-    editor.read_with(cx, |view, _| assert!(view.context_menu.is_none()));
+    editor.read_with(cx, |view, _| {
+        assert!(view.interaction.context_menu.is_none())
+    });
 }
 
 #[gpui::test]
@@ -1392,7 +1400,8 @@ fn return_send_popup_fits_minimum_window_and_retires_offscreen_or_removed_owner(
     );
 
     editor.update(cx, |view, cx| {
-        view.track_scroll
+        view.tracks
+            .scroll
             .scroll_to_item(24, gpui::ScrollStrategy::Top);
         cx.notify();
     });
@@ -1404,7 +1413,7 @@ fn return_send_popup_fits_minimum_window_and_retires_offscreen_or_removed_owner(
     visual.run_until_parked();
     editor.read_with(cx, |view, _| {
         assert_ne!(
-            view.track_scroll.offset().y,
+            view.tracks.scroll.offset().y,
             px(0.0),
             "the source row must actually be outside the current viewport"
         );
@@ -1433,7 +1442,8 @@ fn return_send_popup_fits_minimum_window_and_retires_offscreen_or_removed_owner(
     });
     visual.run_until_parked();
     editor.update(cx, |view, cx| {
-        let _ = super::super::view(view, None, cx);
+        let mut hovered = None;
+        let _ = super::super::view(view, &mut hovered, None, cx);
     });
     editor.read_with(cx, |view, _| {
         assert_eq!(
@@ -1506,7 +1516,8 @@ fn valid_return_send_draft_commits_once_when_owner_scrolls_offscreen(cx: &mut Te
     });
 
     editor.update(cx, |view, cx| {
-        view.track_scroll
+        view.tracks
+            .scroll
             .scroll_to_item(24, gpui::ScrollStrategy::Top);
         cx.notify();
     });
@@ -1600,7 +1611,8 @@ fn invalid_return_send_draft_cancels_and_restores_when_owner_scrolls_offscreen(
     });
 
     editor.update(cx, |view, cx| {
-        view.track_scroll
+        view.tracks
+            .scroll
             .scroll_to_item(24, gpui::ScrollStrategy::Top);
         cx.notify();
     });

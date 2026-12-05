@@ -460,7 +460,7 @@ impl EditorView {
         let clip_index = self.timeline_caches.arrangement_clip_index.borrow();
         let current = clip_index.is_current(self.project_generation, state);
         let clip_viewport = viewport.clone();
-        let list = &self.track_scroll.list;
+        let list = &self.tracks.scroll.list;
         let top = list.logical_scroll_top();
         let mut remaining = window_height + f32::from(top.offset_in_item);
         (top.item_ix..list.item_count())

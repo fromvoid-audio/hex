@@ -66,6 +66,7 @@ impl ClipWindow {
 
 pub(super) fn view(
     view: &mut EditorView,
+    clip_detail_state: super::surface_views::ClipDetailSurfaceState,
     render_window: &gpui::Window,
     cx: &mut Context<EditorView>,
 ) -> Option<Div> {
@@ -226,7 +227,12 @@ pub(super) fn view(
                 .border_t_1()
                 .border_color(rgb(theme::color(theme::PaletteRole::Border)))
                 .flex_shrink_0()
-                .child(super::musical_audio_controls::view(view, clip_id, cx)),
+                .child(super::musical_audio_controls::view(
+                    view,
+                    clip_id,
+                    clip_detail_state,
+                    cx,
+                )),
         );
     }
 

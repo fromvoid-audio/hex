@@ -14,11 +14,11 @@ use std::{
 impl EditorView {
     pub(in crate::editor) fn toggle_audio_recording(&mut self) {
         self.wake_poll();
-        if self.audio_recorder.record_after_monitor.take().is_some() {
+        if self.recording.audio.record_after_monitor.take().is_some() {
             self.status = "audio recording canceled".into();
             return;
         }
-        match &mut self.audio_recorder.stage {
+        match &mut self.recording.audio.stage {
             Stage::Opening { binding, setup } => {
                 setup.cancel();
                 if let Some(audio) = self.audio.as_ref().filter(|audio| {
@@ -46,8 +46,8 @@ impl EditorView {
             }
             Stage::Idle => {}
         }
-        if self.audio_recorder.retiring_monitor_output.is_some()
-            && !self.audio_recorder.paused_input.pending()
+        if self.recording.audio.retiring_monitor_output.is_some()
+            && !self.recording.audio.paused_input.pending()
         {
             self.error = Some("wait for software monitoring to finish stopping".into());
             return;
@@ -63,9 +63,9 @@ impl EditorView {
             || self.audio_pub.pending_playback.is_some()
             || !self.audio_pub.playback_candidates.is_empty()
             || self.device_panel.gesture.snapshot().is_some()
-            || self.gain_recorder.has_retained_take()
+            || self.recording.gain.has_retained_take()
             || self.midi_editor.recorder.blocks_edits()
-            || self.automation_take_recovery.unresolved()
+            || self.recording.take_recovery.unresolved()
         {
             self.error = Some(
                 "finish pending edits and use resident arrangement playback before recording audio"
@@ -77,7 +77,7 @@ impl EditorView {
             self.error = Some("no project is available".into());
             return;
         };
-        let Some(track) = self.audio_recorder.target_track(
+        let Some(track) = self.recording.audio.target_track(
             self.project_generation,
             &state.project,
             self.selected_track,
@@ -118,8 +118,8 @@ impl EditorView {
             track,
             context,
         };
-        if self.audio_recorder.paused_input.pending() {
-            self.audio_recorder.record_after_monitor = Some(binding);
+        if self.recording.audio.paused_input.pending() {
+            self.recording.audio.record_after_monitor = Some(binding);
             self.error = None;
             self.status = "releasing input monitor before recording".into();
             return;
@@ -132,7 +132,12 @@ impl EditorView {
                 return;
             }
         };
-        let input = self.audio_recorder.input.as_ref().map(|(id, _)| id.clone());
+        let input = self
+            .recording
+            .audio
+            .input
+            .as_ref()
+            .map(|(id, _)| id.clone());
         let track_monitoring = self
             .state
             .as_ref()
@@ -141,7 +146,7 @@ impl EditorView {
             .unwrap_or_default();
         let software_monitor = match track_monitoring {
             hex_project::InputMonitoring::In => true,
-            hex_project::InputMonitoring::Auto => self.audio_recorder.software_monitor,
+            hex_project::InputMonitoring::Auto => self.recording.audio.software_monitor,
             hex_project::InputMonitoring::Off => false,
         };
         let setup = match spawn_selected_take_setup(
@@ -157,16 +162,16 @@ impl EditorView {
                 return;
             }
         };
-        self.audio_recorder.stage = Stage::Opening { binding, setup };
-        self.audio_recorder.stop_transport_after = false;
+        self.recording.audio.stage = Stage::Opening { binding, setup };
+        self.recording.audio.stop_transport_after = false;
         self.error = None;
-        self.status = self.audio_recorder.input_status("preparing audio input");
+        self.status = self.recording.audio.input_status("preparing audio input");
     }
 
     /// Defer a transport Stop only while a running input take is being drained.
     pub(in crate::editor) fn finish_audio_recording_before_stop(&mut self) -> bool {
-        self.audio_recorder.record_after_monitor = None;
-        match &mut self.audio_recorder.stage {
+        self.recording.audio.record_after_monitor = None;
+        match &mut self.recording.audio.stage {
             Stage::Opening { binding, setup } => {
                 setup.cancel();
                 if let Some(audio) = self.audio.as_ref().filter(|audio| {
@@ -186,7 +191,7 @@ impl EditorView {
                 *invalidated |= !*started;
                 job.stop_on_control();
                 *stopping = true;
-                self.audio_recorder.stop_transport_after = true;
+                self.recording.audio.stop_transport_after = true;
                 self.status = "finishing audio recording before stop".into();
                 true
             }
@@ -211,15 +216,15 @@ impl EditorView {
                 control.stop();
             }
             if control.reclaim().is_none() {
-                self.audio_recorder.retiring_monitor_output = Some(output_identity);
-            } else if self.audio_recorder.retiring_monitor_output == Some(output_identity) {
-                self.audio_recorder.retiring_monitor_output = None;
+                self.recording.audio.retiring_monitor_output = Some(output_identity);
+            } else if self.recording.audio.retiring_monitor_output == Some(output_identity) {
+                self.recording.audio.retiring_monitor_output = None;
             }
         }
     }
 
     pub(in crate::editor) fn tick_audio_recording(&mut self) -> bool {
-        if let Some(identity) = self.audio_recorder.retiring_monitor_output {
+        if let Some(identity) = self.recording.audio.retiring_monitor_output {
             let finished = match self
                 .audio
                 .as_mut()
@@ -239,13 +244,13 @@ impl EditorView {
                 _ => true,
             };
             if finished {
-                self.audio_recorder.retiring_monitor_output = None;
+                self.recording.audio.retiring_monitor_output = None;
             }
         }
         let paused_changed = self.tick_paused_input();
-        if !self.audio_recorder.paused_input.pending()
-            && self.audio_recorder.retiring_monitor_output.is_none()
-            && let Some(binding) = self.audio_recorder.record_after_monitor.take()
+        if !self.recording.audio.paused_input.pending()
+            && self.recording.audio.retiring_monitor_output.is_none()
+            && let Some(binding) = self.recording.audio.record_after_monitor.take()
         {
             if self.record_target_is_current(binding) {
                 self.toggle_audio_recording();
@@ -254,20 +259,20 @@ impl EditorView {
             }
             return true;
         }
-        let stage = std::mem::take(&mut self.audio_recorder.stage);
+        let stage = std::mem::take(&mut self.recording.audio.stage);
         match stage {
             Stage::Idle => {
-                if self.audio_recorder.pending_commit.is_some()
-                    && !self.native_automation_recorder.has_deferred_or_busy()
+                if self.recording.audio.pending_commit.is_some()
+                    && !self.recording.native_automation.has_deferred_or_busy()
                     && self.worker_requests_pending == 0
                     && self.pending_requests.is_empty()
                     && !self.midi_editor.recorder.blocks_edits()
-                    && !self.gain_recorder.blocks_edits()
+                    && !self.recording.gain.blocks_edits()
                     && self.persistence.audio_batch.is_none()
                     && !self.persistence.opening_project
                     && !self.persistence.close_prompt_open
                     && self.device_panel.gesture.snapshot().is_none()
-                    && let Some(mut pending) = self.audio_recorder.pending_commit.take()
+                    && let Some(mut pending) = self.recording.audio.pending_commit.take()
                 {
                     if let Some(state) = self.state.as_ref()
                         && self.project_generation == pending.binding.context.project_generation
@@ -330,7 +335,7 @@ impl EditorView {
                     if stopping {
                         job.stop_on_control();
                     }
-                    self.audio_recorder.stage = Stage::Capturing {
+                    self.recording.audio.stage = Stage::Capturing {
                         binding,
                         job,
                         started: false,
@@ -343,7 +348,7 @@ impl EditorView {
                     self.status = if stopping {
                         "canceling audio recording".into()
                     } else {
-                        self.audio_recorder.input_status("preparing audio input")
+                        self.recording.audio.input_status("preparing audio input")
                     };
                     true
                 }
@@ -379,7 +384,7 @@ impl EditorView {
                             audio.control.stop_sample_recording();
                         }
                     }
-                    self.audio_recorder.stage = Stage::Opening { binding, setup };
+                    self.recording.audio.stage = Stage::Opening { binding, setup };
                     false
                 }
                 Err(TryRecvError::Disconnected) => {
@@ -422,7 +427,8 @@ impl EditorView {
                 if became_started {
                     started = true;
                     self.status = self
-                        .audio_recorder
+                        .recording
+                        .audio
                         .input_status("recording audio input · click to stop");
                 }
                 let mut monitor_changed = false;
@@ -469,7 +475,7 @@ impl EditorView {
                 }
                 match job.try_result_on_control() {
                     Ok(None) => {
-                        self.audio_recorder.stage = Stage::Capturing {
+                        self.recording.audio.stage = Stage::Capturing {
                             binding,
                             job,
                             started,
@@ -491,7 +497,7 @@ impl EditorView {
                             audio.control.reclaim_sample_recording();
                         }
                         let stop_after =
-                            std::mem::take(&mut self.audio_recorder.stop_transport_after);
+                            std::mem::take(&mut self.recording.audio.stop_transport_after);
                         if stop_after {
                             self.stop();
                         }
@@ -518,7 +524,7 @@ impl EditorView {
                             audio.control.stop_sample_recording();
                             audio.control.reclaim_sample_recording();
                         }
-                        if std::mem::take(&mut self.audio_recorder.stop_transport_after) {
+                        if std::mem::take(&mut self.recording.audio.stop_transport_after) {
                             self.stop();
                         }
                         self.error = Some(
@@ -539,7 +545,7 @@ impl EditorView {
         self.project_generation == binding.context.project_generation
             && self.state.as_ref().is_some_and(|state| {
                 state.revision == binding.context.revision
-                    && self.audio_recorder.target_track(
+                    && self.recording.audio.target_track(
                         self.project_generation,
                         &state.project,
                         self.selected_track,
@@ -600,8 +606,8 @@ impl EditorView {
                 return;
             }
         };
-        if self.native_automation_recorder.has_deferred_or_busy() {
-            self.audio_recorder.pending_commit = Some(PendingCommit {
+        if self.recording.native_automation.has_deferred_or_busy() {
+            self.recording.audio.pending_commit = Some(PendingCommit {
                 binding,
                 path: take.path.to_owned(),
                 timeline_start: take.timeline_start,
@@ -648,7 +654,7 @@ impl EditorView {
         if self.enqueue_captured_audio_import(request) {
             self.persistence.audio_batch = Some(control);
             self.persistence.audio_batch_progress = None;
-            self.audio_recorder.pending_commit_path = Some(path);
+            self.recording.audio.pending_commit_path = Some(path);
             self.status = "committing recorded audio".into();
         } else {
             self.error = Some(

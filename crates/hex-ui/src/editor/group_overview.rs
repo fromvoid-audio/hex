@@ -27,7 +27,7 @@ pub(super) fn view(view: &EditorView, state: &ViewState, track: &Track, viewport
         .debug_selector(move || format!("group-overview-{}", track.value()))
         .absolute()
         .inset_0()
-        .opacity(if view.automation_view.enabled {
+        .opacity(if view.tracks.automation_view.enabled {
             0.22
         } else {
             1.0

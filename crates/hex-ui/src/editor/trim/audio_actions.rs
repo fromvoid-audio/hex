@@ -271,7 +271,7 @@ impl EditorView {
             edge,
             lane,
             viewport,
-            snap_grid: self.snap_grid,
+            snap_grid: self.timeline_nav.snap_grid,
         })
     }
 
@@ -309,7 +309,7 @@ impl EditorView {
             viewport_start: viewport.start,
             viewport_length: viewport.length,
             scroll: Default::default(),
-            snap_grid: self.snap_grid,
+            snap_grid: self.timeline_nav.snap_grid,
             stretch_modifier: Rc::new(Cell::new(false)),
             snap_modifier: Rc::new(Cell::new(false)),
             last_pointer_x: Rc::new(Cell::new(None)),
@@ -479,7 +479,7 @@ impl EditorView {
             edge: TrimEdge::Left,
             lane,
             viewport,
-            snap_grid: self.snap_grid,
+            snap_grid: self.timeline_nav.snap_grid,
         };
         if visible_start == clip.start() {
             handles.push(self.trim_handle(state, source.clone(), clip_width, None, scale, cx));
@@ -539,7 +539,7 @@ impl EditorView {
             viewport_start: viewport.start,
             viewport_length: viewport.length,
             scroll: Default::default(),
-            snap_grid: self.snap_grid,
+            snap_grid: self.timeline_nav.snap_grid,
             stretch_modifier: Rc::new(Cell::new(false)),
             snap_modifier: Rc::new(Cell::new(false)),
             last_pointer_x: Rc::new(Cell::new(None)),

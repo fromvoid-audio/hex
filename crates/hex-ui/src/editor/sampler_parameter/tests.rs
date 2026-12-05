@@ -135,7 +135,7 @@ fn unrelated_edit_preserves_sampler_numeric_text_and_valid_commit(cx: &mut TestA
             }),
         }));
         view.duplicate_selected();
-        assert!(!view.duplicate_intent.is_pending());
+        assert!(!view.interaction.duplicate_intent.is_pending());
         let control = view
             .device_panel
             .sampler_parameter
@@ -509,16 +509,16 @@ fn source_hints_and_paint_require_same_view_source_facts_and_context(cx: &mut Te
         assert_eq!(visual.debug_bounds(selector).is_some(), valid, "case{case}");
     }
     editor.update(cx, |view, _| {
-        view.computer_keyboard.enabled = true;
-        view.computer_keyboard.suspended = false;
+        view.recording.computer_keyboard.enabled = true;
+        view.recording.computer_keyboard.suspended = false;
         assert!(view.tick_computer_keyboard());
         assert!(
-            view.computer_keyboard.input.is_some(),
+            view.recording.computer_keyboard.input.is_some(),
             "sampler keyboard preparation uses the ordinary input without a private output epoch"
         );
-        assert_eq!(view.computer_keyboard.target, Some((2, 7, track)));
+        assert_eq!(view.recording.computer_keyboard.target, Some((2, 7, track)));
         view.cancel_computer_keyboard();
-        view.computer_keyboard.enabled = false;
+        view.recording.computer_keyboard.enabled = false;
     });
 }
 

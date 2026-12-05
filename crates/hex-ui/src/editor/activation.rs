@@ -59,15 +59,15 @@ impl EditorView {
         window: &Window,
         cx: &mut Context<Self>,
     ) -> bool {
-        if (self.automation_view.enabled
+        if (self.tracks.automation_view.enabled
             && self.mode == EditorMode::Arrangement
             && self.focus.is_focused(window))
             || !is_activation_key(event)
-            || self.sections.naming()
+            || self.timeline_nav.sections.naming()
             || self.settings.changelog.is_open()
-            || self.track_name.is_editing()
-            || self.clip_name_edit.is_some()
-            || self.context_menu.is_some()
+            || self.tracks.name.is_editing()
+            || self.interaction.clip_name_edit.is_some()
+            || self.interaction.context_menu.is_some()
             || self.settings.theme.open
             || self.settings.tuning.open
             || self.persistence.save_dialog_open
@@ -106,7 +106,7 @@ impl EditorView {
                 });
             }
             if self.enqueue(Request::Edit(command)) {
-                self.duplicate_intent.cancel_chain();
+                self.interaction.duplicate_intent.cancel_chain();
             } else {
                 self.retire_clip_activation();
             }
@@ -200,7 +200,7 @@ impl EditorView {
             || self.track_resize_active()
             || self.interaction.loop_rail_gesture.is_some()
             || self.locked_play_start_drag_active()
-            || self.sections.held()
+            || self.timeline_nav.sections.held()
             || self.section_install_pending()
             || self.midi_editor.note_gesture.is_some()
             || self.midi_editor.group_gesture.is_some()

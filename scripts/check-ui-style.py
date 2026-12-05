@@ -613,7 +613,10 @@ def analyze(root: Path = ROOT) -> list[str]:
         surface_source = surface_path.read_text() if surface_path.exists() else ""
         if "self.transport(window, cx)" not in source and not (
             "self.surfaces.transport.clone()" in source
-            and "view.transport(window, cx)" in surface_source
+            and (
+                "view.transport(window, cx)" in surface_source
+                or "view.transport(tempo_control, window, cx)" in surface_source
+            )
         ):
             errors.append(f"{top_row}: use the shared top toolbar")
 

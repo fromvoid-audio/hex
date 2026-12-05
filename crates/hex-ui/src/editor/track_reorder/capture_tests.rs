@@ -307,7 +307,7 @@ fn active_reorder_keeps_its_header_list_wheel_scroll(cx: &mut TestAppContext) {
     } = open(cx, 20);
     let before = editor.read_with(&visual, |v, _| v.state.as_ref().unwrap().project.snapshot());
     activate(&mut visual, from, to);
-    let offset = editor.read_with(&visual, |v, _| v.track_scroll.offset());
+    let offset = editor.read_with(&visual, |v, _| v.tracks.scroll.offset());
     visual.simulate_event(ScrollWheelEvent {
         position: to,
         delta: ScrollDelta::Lines(point(0., -3.)),
@@ -316,7 +316,7 @@ fn active_reorder_keeps_its_header_list_wheel_scroll(cx: &mut TestAppContext) {
     visual.run_until_parked();
     editor.read_with(&visual, |v, _| {
         assert!(
-            v.track_scroll.offset().y < offset.y,
+            v.tracks.scroll.offset().y < offset.y,
             "active reorder retains gesture-owned list scrolling"
         );
         assert_eq!(v.state.as_ref().unwrap().project.snapshot(), before);

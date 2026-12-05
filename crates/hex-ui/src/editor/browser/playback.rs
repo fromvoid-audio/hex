@@ -112,8 +112,11 @@ impl PlaybackCancel {
 }
 
 impl EditorView {
-    pub(super) fn set_browser_audition_gain(&mut self, gain: f32) {
-        self.browser.audition_gain = gain;
+    pub(super) fn set_browser_audition_gain(&mut self, gain: f32, cx: &mut Context<Self>) {
+        self.surfaces.browser.update(cx, |surface, cx| {
+            surface.state.audition_gain = gain;
+            cx.notify();
+        });
         if let Some(output) = self.browser.playback_output
             && let Some(audio) = self
                 .audio
@@ -279,9 +282,10 @@ impl EditorView {
             self.error = Some("sample preview unavailable · no audio output".into());
             return;
         };
+        let audition_gain = self.surfaces.browser.read(cx).state.audition_gain;
         let output_generation = match audio
             .control
-            .preview_set_gain(self.browser.audition_gain)
+            .preview_set_gain(audition_gain)
             .and_then(|()| audio.control.preview_request())
         {
             Ok(token) => token,

@@ -207,7 +207,7 @@ fn midi_shift_stretch_live_modifiers_and_browser_release_keep_the_last_note_proj
     let (_environment, handle, editor, clip) = fixture(cx);
     let mut visual = VisualTestContext::from_window(handle, cx);
     editor.update(&mut visual, |v, cx| {
-        v.snap_grid = SnapGrid::Quarter;
+        v.timeline_nav.snap_grid = SnapGrid::Quarter;
         cx.notify();
     });
     visual.run_until_parked();

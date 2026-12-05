@@ -1871,7 +1871,7 @@ fn active_eq_node_drag_promotes_superseded_preview_for_live_meters_and_keeps_sta
         track_meter.observe_track_output(&[[0.4, 0.3]]);
         let _ = view.tick_track_meters(std::time::Instant::now());
         assert!(
-            view.track_meters.reading(track).level[0] >= 0.35,
+            view.tracks.meters.reading(track).level[0] >= 0.35,
             "track meter must read live peaks from promoted preview observation"
         );
     });

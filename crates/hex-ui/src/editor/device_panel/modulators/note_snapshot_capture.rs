@@ -21,7 +21,7 @@ pub(in crate::editor) fn note_name(pitch: u8) -> String {
 }
 
 pub(in crate::editor) fn held_note_pitch(view: &EditorView) -> Option<u8> {
-    view.computer_keyboard.latest_held_pitch()
+    view.recording.computer_keyboard.latest_held_pitch()
 }
 
 pub(in crate::editor) fn is_active_for(view: &EditorView, device: DeviceId) -> bool {

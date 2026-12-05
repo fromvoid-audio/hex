@@ -239,7 +239,12 @@ pub(super) fn warp_header(
 }
 
 /// Collapsible advanced sections for warp markers and source gain envelope.
-pub(super) fn view(view: &mut EditorView, clip_id: ClipId, cx: &mut Context<EditorView>) -> Div {
+pub(super) fn view(
+    view: &mut EditorView,
+    clip_id: ClipId,
+    clip_detail_state: super::surface_views::ClipDetailSurfaceState,
+    cx: &mut Context<EditorView>,
+) -> Div {
     let mut controls = div().flex().flex_col().gap(px(5.0)).flex_shrink_0();
     let Some(state) = view.state.as_ref().cloned() else {
         return controls;
@@ -269,19 +274,21 @@ pub(super) fn view(view: &mut EditorView, clip_id: ClipId, cx: &mut Context<Edit
         domain.map_or_else(Vec::new, |d| d.source_gain.clone());
 
     let point_count = source_gain.len().max(markers.len());
-    let page = clamped_page(view.audio_detail.point_page, point_count);
+    let page = clamped_page(clip_detail_state.point_page, point_count);
     let first = page.saturating_mul(PAGE);
 
     if active && !markers.is_empty() {
-        let open = view.audio_detail.markers_open;
+        let open = clip_detail_state.markers_open;
         let marker_count = markers.len();
         controls = controls.child(disclosure_header(
             "audio-warp-markers-toggle",
             open,
             format!("warp markers ({marker_count})"),
             cx.listener(|view, _, _, cx| {
-                view.audio_detail.markers_open = !view.audio_detail.markers_open;
-                cx.notify();
+                view.surfaces.clip_detail.update(cx, |surface, cx| {
+                    surface.state.markers_open = !surface.state.markers_open;
+                    cx.notify();
+                });
             }),
         ));
         if open {
@@ -371,7 +378,7 @@ pub(super) fn view(view: &mut EditorView, clip_id: ClipId, cx: &mut Context<Edit
         }
     }
 
-    let gain_open = view.audio_detail.source_gain_open;
+    let gain_open = clip_detail_state.source_gain_open;
     let gain_count = source_gain.len();
     controls = controls.child(disclosure_header(
         "audio-source-gain-toggle",
@@ -382,8 +389,10 @@ pub(super) fn view(view: &mut EditorView, clip_id: ClipId, cx: &mut Context<Edit
             format!("gain envelope ({gain_count})")
         },
         cx.listener(|view, _, _, cx| {
-            view.audio_detail.source_gain_open = !view.audio_detail.source_gain_open;
-            cx.notify();
+            view.surfaces.clip_detail.update(cx, |surface, cx| {
+                surface.state.source_gain_open = !surface.state.source_gain_open;
+                cx.notify();
+            });
         }),
     ));
     if gain_open {
@@ -737,16 +746,18 @@ fn button(
                                 0
                             })
                     });
-                let current = clamped_page(view.audio_detail.point_page, count);
-                view.audio_detail.point_page = clamped_page(
-                    if direction < 0 {
-                        current.saturating_sub(1)
-                    } else {
-                        current.saturating_add(1)
-                    },
-                    count,
-                );
-                cx.notify();
+                view.surfaces.clip_detail.update(cx, |surface, cx| {
+                    let current = clamped_page(surface.state.point_page, count);
+                    surface.state.point_page = clamped_page(
+                        if direction < 0 {
+                            current.saturating_sub(1)
+                        } else {
+                            current.saturating_add(1)
+                        },
+                        count,
+                    );
+                    cx.notify();
+                });
                 return;
             }
             let intent = if view.selected_clip_count() > 1 {

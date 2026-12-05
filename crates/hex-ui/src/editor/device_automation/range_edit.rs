@@ -90,7 +90,7 @@ impl Clipboard {
 
 impl EditorView {
     pub(in crate::editor) fn clear_automation_range(&mut self) {
-        let lanes = &mut self.automation_view.devices;
+        let lanes = &mut self.tracks.automation_view.devices;
         if lanes.range.take().is_some() {
             lanes.selected = None;
         }
@@ -104,12 +104,12 @@ impl EditorView {
         cx: &mut Context<Self>,
     ) -> bool {
         if self.mode != super::super::EditorMode::Arrangement
-            || !self.automation_view.enabled
+            || !self.tracks.automation_view.enabled
             || !self.focus.is_focused(window)
         {
             return false;
         }
-        let Some(range) = self.automation_view.devices.range else {
+        let Some(range) = self.tracks.automation_view.devices.range else {
             return true;
         };
         if let Err(reason) = self.apply_automation_range_edit(edit, range, cx) {
@@ -125,7 +125,7 @@ impl EditorView {
         range: RangeSelection,
         cx: &mut Context<Self>,
     ) -> Result<(), &'static str> {
-        let lanes = &self.automation_view.devices;
+        let lanes = &self.tracks.automation_view.devices;
         if self.edit_pending()
             || lanes.pointer_active()
             || lanes.pending.is_some()
@@ -159,11 +159,11 @@ impl EditorView {
                         .filter(|point| !range.contains(point.beat))
                         .collect();
                     self.commit_device_automation(range.target, remaining, cx);
-                    if let Some(pending) = &mut self.automation_view.devices.pending {
+                    if let Some(pending) = &mut self.tracks.automation_view.devices.pending {
                         pending.cut_clipboard = Some(copy);
                     }
                 } else {
-                    self.automation_view.devices.clipboard = Some(copy);
+                    self.tracks.automation_view.devices.clipboard = Some(copy);
                 }
             }
             RangeEdit::Duplicate => {
@@ -194,7 +194,7 @@ impl EditorView {
         cx: &mut Context<Self>,
     ) {
         self.commit_device_automation(range.target, points, cx);
-        if let Some(pending) = &mut self.automation_view.devices.pending {
+        if let Some(pending) = &mut self.tracks.automation_view.devices.pending {
             pending.select_range = Some(range);
         }
     }

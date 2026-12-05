@@ -220,7 +220,8 @@ fn option_wheel_main_and_overview_share_existing_heights_and_held_resize_exclude
 fn option_wheel_keeps_hovered_track_top_stable_as_it_resizes(cx: &mut TestAppContext) {
     let (mut visual, editor, tracks) = fixture(cx, 40);
     editor.update(&mut visual, |view, cx| {
-        view.track_scroll
+        view.tracks
+            .scroll
             .scroll_to_item(10, gpui::ScrollStrategy::Top);
         cx.notify();
     });
@@ -232,7 +233,7 @@ fn option_wheel_keeps_hovered_track_top_stable_as_it_resizes(cx: &mut TestAppCon
         wheel(&mut visual, row.center(), line(delta), option());
         let row = bounds(&mut visual, "arrangement-track-header", track);
         let viewport =
-            editor.read_with(&visual, |view, _| view.track_scroll.list.viewport_bounds());
+            editor.read_with(&visual, |view, _| view.tracks.scroll.list.viewport_bounds());
         assert!(
             (f32::from(row.top() - initial_top)).abs() <= 1.0,
             "resized row top {:?} must stay anchored at initial top {:?} (viewport {:?})",
@@ -270,7 +271,7 @@ fn option_wheel_top_anchor_respects_scroll_endpoints(cx: &mut TestAppContext) {
             } else {
                 tracks.len() - 1
             };
-            view.track_scroll.scroll_to_item(index, strategy);
+            view.tracks.scroll.scroll_to_item(index, strategy);
             cx.notify();
         });
         visual.run_until_parked();
@@ -280,9 +281,9 @@ fn option_wheel_top_anchor_respects_scroll_endpoints(cx: &mut TestAppContext) {
             wheel(&mut visual, row.center(), line(delta), option());
             let row = bounds(&mut visual, "arrangement-track-header", track);
             editor.read_with(&visual, |view, _| {
-                let viewport = view.track_scroll.list.viewport_bounds();
-                let offset = -f32::from(view.track_scroll.offset().y);
-                let maximum = f32::from(view.track_scroll.max_offset().height);
+                let viewport = view.tracks.scroll.list.viewport_bounds();
+                let offset = -f32::from(view.tracks.scroll.offset().y);
+                let maximum = f32::from(view.tracks.scroll.max_offset().height);
                 assert!(
                     offset >= -1.0 && offset <= maximum + 1.0,
                     "offset={offset}, max={maximum}"
@@ -305,7 +306,8 @@ fn option_wheel_top_anchor_respects_scroll_endpoints(cx: &mut TestAppContext) {
 fn option_wheel_keeps_clipped_and_taller_track_top_in_view(cx: &mut TestAppContext) {
     let (mut visual, editor, tracks) = fixture(cx, 40);
     editor.update(&mut visual, |view, cx| {
-        view.track_scroll
+        view.tracks
+            .scroll
             .scroll_to_item(10, gpui::ScrollStrategy::Top);
         cx.notify();
     });
@@ -317,7 +319,7 @@ fn option_wheel_keeps_clipped_and_taller_track_top_in_view(cx: &mut TestAppConte
     }
     // Scroll partially past the top of the tall track so its top is clipped above the viewport.
     editor.update(&mut visual, |view, cx| {
-        view.track_scroll.list.scroll_to(gpui::ListOffset {
+        view.tracks.scroll.list.scroll_to(gpui::ListOffset {
             item_ix: 12,
             offset_in_item: px(40.0),
         });
@@ -326,7 +328,7 @@ fn option_wheel_keeps_clipped_and_taller_track_top_in_view(cx: &mut TestAppConte
     visual.run_until_parked();
     visual.simulate_resize(size(px(1_280.0), px(620.0)));
     visual.run_until_parked();
-    let viewport = editor.read_with(&visual, |view, _| view.track_scroll.list.viewport_bounds());
+    let viewport = editor.read_with(&visual, |view, _| view.tracks.scroll.list.viewport_bounds());
     let row = bounds(&mut visual, "arrangement-track-header", track);
     assert!(
         row.size.height > viewport.size.height,
@@ -345,7 +347,7 @@ fn option_wheel_keeps_clipped_and_taller_track_top_in_view(cx: &mut TestAppConte
         "wheel hit {at:?} must lie inside content {content:?} and lane {lane:?}"
     );
     wheel(&mut visual, at, line(-1.0), option());
-    let viewport = editor.read_with(&visual, |view, _| view.track_scroll.list.viewport_bounds());
+    let viewport = editor.read_with(&visual, |view, _| view.tracks.scroll.list.viewport_bounds());
     let row = bounds(&mut visual, "arrangement-track-header", track);
     assert!(
         row.size.height < previous_height,

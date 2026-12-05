@@ -414,6 +414,7 @@ fn open_add_menu(
         return;
     }
     let previous_focus = view
+        .interaction
         .context_menu
         .take()
         .and_then(|menu| menu.previous_focus)
@@ -451,7 +452,7 @@ fn open_add_menu(
             action: EditorContextAction::AddModulator(AddModulatorAction { target, kind }),
         })
         .collect();
-    view.context_menu = Some(PopupMenu {
+    view.interaction.context_menu = Some(PopupMenu {
         scroll: gpui::ScrollHandle::new(),
         icon_grid: None,
         position,

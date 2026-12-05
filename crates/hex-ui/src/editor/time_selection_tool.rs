@@ -39,10 +39,10 @@ impl EditorView {
             || event.keystroke.modifiers.modified()
             || (event.is_held && !self.interaction.time_selection_key_held)
             || !self.time_selection_tool_has_focus(window)
-            || self.clip_name_edit.is_some()
-            || self.track_name.is_editing()
-            || self.sections.naming()
-            || self.context_menu.is_some()
+            || self.interaction.clip_name_edit.is_some()
+            || self.tracks.name.is_editing()
+            || self.timeline_nav.sections.naming()
+            || self.interaction.context_menu.is_some()
             || self.settings.theme.open
             || self.settings.tuning.open
             || self.gain_numeric_editing(cx)

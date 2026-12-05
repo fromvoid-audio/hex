@@ -120,6 +120,7 @@ fn cancel_retires_only_its_own_movements(cx: &mut TestAppContext) {
         )));
         view.record_capture_automation_gesture(&GestureRequest::Cancel { key });
         let phrase = view
+            .recording
             .capture_automation
             .buffer
             .extract_latest_phrase(
@@ -143,21 +144,25 @@ fn rejected_capture_can_retry_a_dense_phrase(cx: &mut TestAppContext) {
     let (mut visual, editor, _env, track, _device) = live_utility_window(cx);
     editor.update(&mut visual, |view, cx| {
         for i in 0..600 {
-            view.capture_automation.buffer.push(CaptureAutomationEvent {
-                generation: view.project_generation,
-                target: CaptureAutomationTarget::TrackGain { track },
-                timestamp_ns: i * 1_000_000,
-                transport: CaptureTransportClock {
-                    playing: true,
-                    arrangement_frame: i * 48,
-                    sample_rate: 48000,
-                },
-                value: i as f32 / 600.0,
-                discrete: false,
-            });
+            view.recording
+                .capture_automation
+                .buffer
+                .push(CaptureAutomationEvent {
+                    generation: view.project_generation,
+                    target: CaptureAutomationTarget::TrackGain { track },
+                    timestamp_ns: i * 1_000_000,
+                    transport: CaptureTransportClock {
+                        playing: true,
+                        arrangement_frame: i * 48,
+                        sample_rate: 48000,
+                    },
+                    value: i as f32 / 600.0,
+                    discrete: false,
+                });
         }
         let state = view.state.as_ref().unwrap();
         let phrase = view
+            .recording
             .capture_automation
             .buffer
             .extract_latest_phrase(view.project_generation, &state.project)
@@ -252,28 +257,34 @@ fn button_next_to_capture_midi_captures_jammed_device_and_mixer_automation(
                 arrangement_frame: frame,
                 sample_rate: 48_000,
             };
-            view.capture_automation.buffer.push(CaptureAutomationEvent {
-                generation,
-                target: CaptureAutomationTarget::Device {
-                    device,
-                    target: DeviceAutomationTarget::Parameter(param),
-                },
-                timestamp_ns: ts,
-                transport: clock,
-                value: norm,
-                discrete: false,
-            });
-            view.capture_automation.buffer.push(CaptureAutomationEvent {
-                generation,
-                target: CaptureAutomationTarget::TrackMixer {
-                    track,
-                    target: MixerLaneTarget::Balance,
-                },
-                timestamp_ns: ts + 10_000_000,
-                transport: clock,
-                value: pan,
-                discrete: false,
-            });
+            view.recording
+                .capture_automation
+                .buffer
+                .push(CaptureAutomationEvent {
+                    generation,
+                    target: CaptureAutomationTarget::Device {
+                        device,
+                        target: DeviceAutomationTarget::Parameter(param),
+                    },
+                    timestamp_ns: ts,
+                    transport: clock,
+                    value: norm,
+                    discrete: false,
+                });
+            view.recording
+                .capture_automation
+                .buffer
+                .push(CaptureAutomationEvent {
+                    generation,
+                    target: CaptureAutomationTarget::TrackMixer {
+                        track,
+                        target: MixerLaneTarget::Balance,
+                    },
+                    timestamp_ns: ts + 10_000_000,
+                    transport: clock,
+                    value: pan,
+                    discrete: false,
+                });
         }
         assert!(view.has_capturable_automation());
     });
@@ -307,7 +318,7 @@ fn button_next_to_capture_midi_captures_jammed_device_and_mixer_automation(
         assert!((bal_lane.points()[2].value - 0.75).abs() < 1e-5);
 
         assert!(
-            view.automation_view.enabled,
+            view.tracks.automation_view.enabled,
             "capture automation should reveal Arrangement automation lanes"
         );
         assert!(
@@ -445,6 +456,7 @@ fn grouped_gain_samples_share_one_clock_per_step(cx: &mut TestAppContext) {
         project.execute(command).unwrap();
         view.apply_direct_capture(capture, &std::sync::Arc::new(project.project().clone()));
         let phrase = view
+            .recording
             .capture_automation
             .buffer
             .extract_latest_phrase(view.project_generation, project.project())
@@ -499,6 +511,7 @@ fn mixed_group_mute_capture_matches_applied_state_on_both_tracks(cx: &mut TestAp
             let applied = event.state.project.clone();
             view.receive(event);
             let phrase = view
+                .recording
                 .capture_automation
                 .buffer
                 .extract_latest_phrase(view.project_generation, &applied)
@@ -535,6 +548,7 @@ fn paired_and_sparse_snapshot_capture_share_time_and_values(cx: &mut TestAppCont
         };
         let sample = |view: &EditorView| {
             let phrase = view
+                .recording
                 .capture_automation
                 .buffer
                 .extract_latest_phrase(
@@ -650,7 +664,7 @@ fn refused_updates_keep_only_accepted_movements_at_the_submission_clock(cx: &mut
         });
         assert!(!view.has_capturable_automation());
         view.stage_capture_gesture(&change);
-        let first = view.capture_automation.submitted[0];
+        let first = view.recording.capture_automation.submitted[0];
         view.settle_capture_gesture(&accepted(&change));
         view.stage_capture_gesture(&commit);
         view.settle_capture_gesture(&GestureAck {
@@ -659,7 +673,8 @@ fn refused_updates_keep_only_accepted_movements_at_the_submission_clock(cx: &mut
             ..accepted(&commit)
         });
         let phrase = |v: &EditorView| {
-            v.capture_automation
+            v.recording
+                .capture_automation
                 .buffer
                 .extract_latest_phrase(key.generation, &v.state.as_ref().unwrap().project)
                 .unwrap()
@@ -667,7 +682,7 @@ fn refused_updates_keep_only_accepted_movements_at_the_submission_clock(cx: &mut
         assert_eq!(phrase(view).lanes[0].events, [first]);
         view.record_capture_automation_gesture(&commit);
         assert_eq!(phrase(view).lanes[0].events.len(), 2);
-        view.capture_automation.reset();
+        view.recording.capture_automation.reset();
         view.record_capture_automation_gesture(&begin);
         view.record_capture_automation_gesture(&change);
         view.record_capture_automation_request(&Request::Edit(Command::from(
@@ -724,7 +739,7 @@ fn scalar_and_plugin_staging_preserves_targets_and_suppresses_recording(cx: &mut
                 sequence: 1,
                 value: ParameterValue::Float(0.25),
             });
-            let event = view.capture_automation.submitted[0];
+            let event = view.recording.capture_automation.submitted[0];
             assert_eq!(
                 event.target,
                 CaptureAutomationTarget::TrackMixer {
@@ -757,10 +772,13 @@ fn scalar_and_plugin_staging_preserves_targets_and_suppresses_recording(cx: &mut
                 sequence: 1,
                 value: PluginParameterValue::new(0.5).unwrap(),
             });
-            assert_eq!(view.capture_automation.submitted.is_empty(), recording);
+            assert_eq!(
+                view.recording.capture_automation.submitted.is_empty(),
+                recording
+            );
             if !recording {
                 assert_eq!(
-                    view.capture_automation.submitted[0].target,
+                    view.recording.capture_automation.submitted[0].target,
                     CaptureAutomationTarget::Device {
                         device,
                         target: DeviceAutomationTarget::Vst3 { parameter: 7 }
@@ -814,7 +832,7 @@ fn queued_toggles_capture_worker_values_and_refused_batches_leave_no_samples(
         ] {
             assert!(view.enqueue(Request::Edit(command)));
         }
-        let submitted = view.capture_automation.now_ns();
+        let submitted = view.recording.capture_automation.now_ns();
         assert!(!view.has_capturable_automation());
         for i in 0..6 {
             let event = next_worker_receipt(&view.service);
@@ -822,6 +840,7 @@ fn queued_toggles_capture_worker_values_and_refused_batches_leave_no_samples(
             view.receive(event);
         }
         let phrase = view
+            .recording
             .capture_automation
             .buffer
             .extract_latest_phrase(

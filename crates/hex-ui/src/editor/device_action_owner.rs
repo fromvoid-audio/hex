@@ -86,7 +86,7 @@ impl EditorView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let stale = self.context_menu.as_ref().is_some_and(|menu| {
+        let stale = self.interaction.context_menu.as_ref().is_some_and(|menu| {
             menu.items.iter().any(|item| match &item.action {
                 EditorContextAction::DeviceComparison(target) => {
                     !super::device_comparison::current(self, target)
@@ -98,7 +98,7 @@ impl EditorView {
             })
         });
         if stale {
-            if let Some(menu) = &mut self.context_menu {
+            if let Some(menu) = &mut self.interaction.context_menu {
                 menu.previous_focus = Some(self.focus.clone());
             }
             self.dismiss_context_menu(window, cx);

@@ -38,10 +38,10 @@ pub(super) fn bind_keys(cx: &mut App) {
 }
 impl EditorView {
     pub(super) fn reconcile_clip_name(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if let Some(edit) = &self.clip_name_edit {
+        if let Some(edit) = &self.interaction.clip_name_edit {
             super::browser_input::restyle(&edit.input, cx);
         }
-        if let Some(edit) = &self.clip_name_edit
+        if let Some(edit) = &self.interaction.clip_name_edit
             && (edit.generation != self.project_generation
                 || self.clip_name_target() != Some(edit.clip)
                 || !self.state.as_ref().is_some_and(|s| {
@@ -50,7 +50,7 @@ impl EditorView {
                 }))
         {
             let focused = edit.input.read(cx).focus_handle().is_focused(window);
-            self.clip_name_edit = None;
+            self.interaction.clip_name_edit = None;
             if focused {
                 self.focus.focus(window);
             }
@@ -76,8 +76,8 @@ impl EditorView {
             || self.midi_editor.active_trim_drag.is_some()
             || self.interaction.time_range_move_gesture.is_some()
             || self.interaction.clip_paint_gesture.is_some()
-            || self.clip_name_edit.is_some()
-            || self.track_name.is_editing()
+            || self.interaction.clip_name_edit.is_some()
+            || self.tracks.name.is_editing()
         {
             return;
         }
@@ -98,7 +98,7 @@ impl EditorView {
             // Preserve the newly clicked control's focus.
             view.commit_clip_name(cx);
         });
-        self.clip_name_edit = Some(NameEdit {
+        self.interaction.clip_name_edit = Some(NameEdit {
             clip,
             generation: self.project_generation,
             revision,
@@ -110,7 +110,7 @@ impl EditorView {
         cx.notify();
     }
     fn commit_clip_name(&mut self, cx: &mut Context<Self>) {
-        let Some(edit) = self.clip_name_edit.take() else {
+        let Some(edit) = self.interaction.clip_name_edit.take() else {
             return;
         };
         let name = edit.input.read(cx).text().to_owned();
@@ -142,7 +142,7 @@ impl EditorView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
-        let Some(edit) = &self.clip_name_edit else {
+        let Some(edit) = &self.interaction.clip_name_edit else {
             return true;
         };
         let name = edit.input.read(cx).text();
@@ -174,7 +174,7 @@ impl EditorView {
         if commit {
             self.commit_clip_name(cx);
         } else {
-            self.clip_name_edit = None;
+            self.interaction.clip_name_edit = None;
         }
         self.focus.focus(window);
         cx.notify();
@@ -236,7 +236,7 @@ impl EditorView {
     }
 
     pub(super) fn clip_name_label(&self, clip: ClipId, name: &str) -> gpui::AnyElement {
-        if let Some(edit) = &self.clip_name_edit
+        if let Some(edit) = &self.interaction.clip_name_edit
             && edit.clip == clip
             && edit.generation == self.project_generation
         {
@@ -273,7 +273,8 @@ impl EditorView {
     }
 
     pub(super) fn clip_name_is_editing(&self, clip: ClipId) -> bool {
-        self.clip_name_edit
+        self.interaction
+            .clip_name_edit
             .as_ref()
             .is_some_and(|edit| edit.clip == clip && edit.generation == self.project_generation)
     }
@@ -389,7 +390,7 @@ impl EditorView {
                 if view.clip_name_is_editing(clip) {
                     return;
                 }
-                if view.clip_name_edit.is_some() {
+                if view.interaction.clip_name_edit.is_some() {
                     view.finish_clip_name(true, window, cx);
                 }
                 view.select_clip_header(track, clip, event.modifiers(), window, cx);
@@ -521,7 +522,10 @@ mod tests {
         visual.run_until_parked();
         editor.read_with(&visual, |view, _| {
             assert_eq!(
-                view.clip_name_edit.as_ref().map(|edit| edit.clip),
+                view.interaction
+                    .clip_name_edit
+                    .as_ref()
+                    .map(|edit| edit.clip),
                 Some(clip)
             );
         });
@@ -533,7 +537,7 @@ mod tests {
         visual.simulate_keystrokes("escape");
         visual.run_until_parked();
         editor.read_with(&visual, |view, _| {
-            assert!(view.clip_name_edit.is_none());
+            assert!(view.interaction.clip_name_edit.is_none());
             assert_eq!(view.selected_clip, Some(clip));
             assert!(view.test_probes.last_enqueued_edit.is_none());
         });
@@ -566,7 +570,13 @@ mod tests {
         visual.simulate_keystrokes("space l backspace");
         editor.read_with(cx, |v, cx| {
             assert_eq!(
-                v.clip_name_edit.as_ref().unwrap().input.read(cx).text(),
+                v.interaction
+                    .clip_name_edit
+                    .as_ref()
+                    .unwrap()
+                    .input
+                    .read(cx)
+                    .text(),
                 "Verse S 🎹 "
             );
             assert!(
@@ -584,7 +594,7 @@ mod tests {
         visual.simulate_keystrokes("escape");
         visual.run_until_parked();
         editor.read_with(cx, |v, _| {
-            assert!(v.clip_name_edit.is_none());
+            assert!(v.interaction.clip_name_edit.is_none());
             assert_eq!(
                 v.state.as_ref().unwrap().project.clip_name(clip),
                 Some("clip")
@@ -706,7 +716,7 @@ mod tests {
             visual.simulate_mouse_up(input.center(), MouseButton::Left, Modifiers::default());
             visual.run_until_parked();
             editor.read_with(cx, |v, _| {
-                assert!(v.clip_name_edit.is_some());
+                assert!(v.interaction.clip_name_edit.is_some());
                 assert!(v.test_probes.last_transport_command.is_none());
             });
             visual.simulate_keystrokes("escape");

@@ -20,7 +20,12 @@ impl TransportIcon {
 }
 
 impl EditorView {
-    pub(super) fn transport(&mut self, window: &Window, cx: &mut Context<Self>) -> Stateful<Div> {
+    pub(super) fn transport(
+        &mut self,
+        tempo_control: &mut Option<super::tempo_input::Binding>,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> Stateful<Div> {
         let playing = self
             .audio_status()
             .is_some_and(|status| status.playing.load(std::sync::atomic::Ordering::Relaxed));
@@ -37,7 +42,7 @@ impl EditorView {
         });
         loop_style.hover_text = Some(loop_style.text);
         let automation_active =
-            self.automation_view.enabled && self.mode == EditorMode::Arrangement;
+            self.tracks.automation_view.enabled && self.mode == EditorMode::Arrangement;
         let automation_hint = "automation view · a · all arrangement tracks · track gain";
         let mut automation_style = theme::action_style();
         automation_style.text = theme::color(theme::PaletteRole::Muted);
@@ -51,9 +56,9 @@ impl EditorView {
         let output_label = self.output_label();
         let keyboard_description = format!(
             "computer midi keyboard · m · base midi {} · velocity {} · z/x octave · c/v velocity",
-            self.computer_keyboard.base_pitch, self.computer_keyboard.velocity
+            self.recording.computer_keyboard.base_pitch, self.recording.computer_keyboard.velocity
         );
-        let field = self.project_tempo_input(cx);
+        let field = self.project_tempo_input(tempo_control, cx);
         let narrow = f32::from(window.viewport_size().width) < header::WIDE_TOOLBAR_MIN_WIDTH;
 
         // Left zone: tempo, metronome, quantization, tuning, and input/recording setup.
@@ -96,7 +101,7 @@ impl EditorView {
                     "audio input",
                     format!(
                         "audio input · {}",
-                        hex_session::service::text::verbatim(self.audio_recorder.input_label())
+                        hex_session::service::text::verbatim(self.recording.audio.input_label())
                     )
                     .into(),
                     theme::action_style(),
@@ -109,7 +114,7 @@ impl EditorView {
             .child(
                 self.control_icon(
                     "mon",
-                    if self.audio_recorder.software_monitor {
+                    if self.recording.audio.software_monitor {
                         "software monitor for armed input · click for hardware"
                     } else {
                         "hardware monitoring · click for software"
@@ -123,7 +128,7 @@ impl EditorView {
                 .rounded(px(hex_widgets::TOGGLE_CORNER_RADIUS))
                 .debug_selector(|| "audio-monitor-toggle".into())
                 .text_color(rgb(theme::color(
-                    if self.audio_recorder.software_monitor {
+                    if self.recording.audio.software_monitor {
                         theme::PaletteRole::Primary
                     } else {
                         theme::PaletteRole::Muted
@@ -332,11 +337,13 @@ impl EditorView {
                     cx,
                 )
                 .rounded(px(hex_widgets::TOGGLE_CORNER_RADIUS))
-                .text_color(rgb(theme::color(if self.computer_keyboard.enabled {
-                    theme::PaletteRole::Primary
-                } else {
-                    theme::PaletteRole::Muted
-                }))),
+                .text_color(rgb(theme::color(
+                    if self.recording.computer_keyboard.enabled {
+                        theme::PaletteRole::Primary
+                    } else {
+                        theme::PaletteRole::Muted
+                    },
+                ))),
             )
             .child(
                 self.control_icon_description(
@@ -431,7 +438,7 @@ impl EditorView {
             .children(crate::window_chrome::windows_drag_region(
                 window,
                 header::TOOLBAR_HEIGHT,
-                Some(&self.playback_subviews.window_controls),
+                Some(&self.audio_pub.playback_subviews.window_controls),
             ))
             .h(px(header::toolbar_height(f32::from(
                 window.viewport_size().width,
@@ -563,7 +570,7 @@ impl EditorView {
         crate::window_chrome::windows_caption_controls(
             window,
             header::TOOLBAR_HEIGHT,
-            Some(&self.playback_subviews.window_controls),
+            Some(&self.audio_pub.playback_subviews.window_controls),
             Some(Box::new(cx.listener(|view, _, window, cx| {
                 if view.request_window_close(window, cx) {
                     window.remove_window();
@@ -711,7 +718,7 @@ impl EditorView {
         let focus = cx.focus_handle();
         let previous_focus = window.focused(cx);
         focus.focus(window);
-        self.context_menu = Some(crate::context_menu::PopupMenu {
+        self.interaction.context_menu = Some(crate::context_menu::PopupMenu {
             scroll: gpui::ScrollHandle::new(),
             position,
             icon_grid: None,
@@ -738,7 +745,7 @@ impl EditorView {
     }
 
     fn automation_lock_control(&self, cx: &mut Context<Self>) -> gpui::Stateful<Div> {
-        let locked = self.automation_view.locked;
+        let locked = self.tracks.automation_view.locked;
         let mut style = theme::action_style();
         style.text = theme::color(theme::PaletteRole::Muted);
         if locked {
@@ -773,7 +780,7 @@ impl EditorView {
     }
 
     fn automation_step_control(&self, cx: &mut Context<Self>) -> gpui::Stateful<Div> {
-        let step_mode = self.automation_view.step_mode;
+        let step_mode = self.tracks.automation_view.step_mode;
         let mut style = theme::action_style();
         style.text = theme::color(theme::PaletteRole::Muted);
         if step_mode {
@@ -808,23 +815,26 @@ impl EditorView {
     }
 
     fn snap_control(&self, cx: &mut Context<Self>) -> gpui::Stateful<Div> {
-        hex_widgets::toggle_action(theme::text(self.snap_grid.label()), theme::action_style())
-            .id("clip move snap grid")
-            .debug_selector(|| "arranger-snap-toggle".to_owned())
-            .w(px(68.0))
-            .h(px(header::CONTROL_SIZE))
-            .text_xs()
-            .tooltip(|_, cx| {
-                cx.new(|_| MiniTooltip {
-                    kind: crate::tooltips::Kind::control("arranger snap"),
-                    description: "arranger snap · click to toggle adaptive snapping".into(),
-                })
-                .into()
+        hex_widgets::toggle_action(
+            theme::text(self.timeline_nav.snap_grid.label()),
+            theme::action_style(),
+        )
+        .id("clip move snap grid")
+        .debug_selector(|| "arranger-snap-toggle".to_owned())
+        .w(px(68.0))
+        .h(px(header::CONTROL_SIZE))
+        .text_xs()
+        .tooltip(|_, cx| {
+            cx.new(|_| MiniTooltip {
+                kind: crate::tooltips::Kind::control("arranger snap"),
+                description: "arranger snap · click to toggle adaptive snapping".into(),
             })
-            .on_click(cx.listener(|view, _, _, cx| {
-                view.toggle_snap_grid();
-                cx.notify();
-            }))
+            .into()
+        })
+        .on_click(cx.listener(|view, _, _, cx| {
+            view.toggle_snap_grid();
+            cx.notify();
+        }))
     }
 
     pub(super) fn position_label(&self) -> String {

@@ -73,7 +73,7 @@ impl EditorView {
         if std::mem::take(&mut self.interaction.suppress_cursor_click) {
             return false;
         }
-        self.context_menu.is_none()
+        self.interaction.context_menu.is_none()
             && !self.is_mark_brush_mode()
             && !self.persistence.opening_project
             && !self.persistence.close_prompt_open
@@ -90,12 +90,10 @@ impl EditorView {
         let viewport = self.visible_viewport(state.timeline_frames);
         let frame =
             crate::editor::seek::pointer_to_frame(pointer_x, lane.left, lane.width, viewport)?;
-        self.snap_grid.with_platform_modifier(free).snap_frame(
-            &state.project,
-            frame,
-            viewport,
-            lane.width,
-        )
+        self.timeline_nav
+            .snap_grid
+            .with_platform_modifier(free)
+            .snap_frame(&state.project, frame, viewport, lane.width)
     }
 
     fn set_point_cursor(&mut self, track: Option<TrackId>, frame: u64) {
@@ -190,7 +188,7 @@ impl EditorView {
             || self.interaction.time_selection_gesture.is_some()
             || self.interaction.time_range_move_gesture.is_some()
             || self.interaction.arrangement_pan.is_some()
-            || self.sections.held()
+            || self.timeline_nav.sections.held()
             || self.interaction.loop_rail_gesture.is_some()
             || self.locked_play_start_drag_active()
             || self.scrub_active()

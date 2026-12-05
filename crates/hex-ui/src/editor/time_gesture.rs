@@ -243,7 +243,7 @@ impl EditorView {
         let current = has_gesture && selection_current && range_current;
         current
             && self.mode == super::EditorMode::Arrangement
-            && self.context_menu.is_none()
+            && self.interaction.context_menu.is_none()
             && !self.persistence.opening_project
             && !self.persistence.close_prompt_open
             && !self.persistence.save_dialog_open

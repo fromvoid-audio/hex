@@ -324,42 +324,45 @@ pub(super) fn retire_stale(view: &mut EditorView, cx: &mut Context<EditorView>) 
     let Some(state) = view.state.as_ref() else {
         return;
     };
-    if view.track_gain_controls.generation == view.project_generation
-        && view.track_gain_controls.revision == Some(state.revision)
+    if view.tracks.gain_controls.generation == view.project_generation
+        && view.tracks.gain_controls.revision == Some(state.revision)
     {
         return;
     }
-    if view.track_gain_controls.generation != view.project_generation
+    if view.tracks.gain_controls.generation != view.project_generation
         && view
-            .track_gain_controls
+            .tracks
+            .gain_controls
             .pending_recovery
             .as_ref()
             .is_some_and(|pending| pending.context.project_generation != view.project_generation)
     {
-        view.track_gain_controls.pending_recovery = None;
+        view.tracks.gain_controls.pending_recovery = None;
     }
     let stale = view
-        .track_gain_controls
+        .tracks
+        .gain_controls
         .bindings
         .keys()
         .copied()
         .filter(|id| {
-            view.track_gain_controls.generation != view.project_generation
+            view.tracks.gain_controls.generation != view.project_generation
                 || state.project.track(*id).is_none_or(automated)
         })
         .collect::<Vec<_>>();
     for track in stale {
         if view
-            .track_gain_controls
+            .tracks
+            .gain_controls
             .pending_recovery
             .as_ref()
             .is_some_and(|pending| {
                 pending.receipt.is_none() && pending.target.references_track(track)
             })
         {
-            view.track_gain_controls.pending_recovery = None;
+            view.tracks.gain_controls.pending_recovery = None;
         }
-        if let Some(binding) = view.track_gain_controls.bindings.remove(&track) {
+        if let Some(binding) = view.tracks.gain_controls.bindings.remove(&track) {
             if device_panel::owns_numeric_gesture(
                 view,
                 binding_target(view, track, &binding.lease),
@@ -372,26 +375,28 @@ pub(super) fn retire_stale(view: &mut EditorView, cx: &mut Context<EditorView>) 
         }
     }
     let stale = view
-        .track_gain_controls
+        .tracks
+        .gain_controls
         .mixer
         .keys()
         .copied()
         .filter(|key| {
-            view.track_gain_controls.generation != view.project_generation || !key.current(view)
+            view.tracks.gain_controls.generation != view.project_generation || !key.current(view)
         })
         .collect::<Vec<_>>();
     for key in stale {
         if view
-            .track_gain_controls
+            .tracks
+            .gain_controls
             .pending_recovery
             .as_ref()
             .is_some_and(|pending| {
                 pending.receipt.is_none() && pending.target.anchor() == ControlAnchor::Mixer(key)
             })
         {
-            view.track_gain_controls.pending_recovery = None;
+            view.tracks.gain_controls.pending_recovery = None;
         }
-        if let Some(binding) = view.track_gain_controls.mixer.remove(&key) {
+        if let Some(binding) = view.tracks.gain_controls.mixer.remove(&key) {
             if device_panel::owns_numeric_gesture(view, key.target(), &binding.lease) {
                 let _ = view.cancel_device_gesture();
             }
@@ -399,8 +404,8 @@ pub(super) fn retire_stale(view: &mut EditorView, cx: &mut Context<EditorView>) 
             binding.entity.update(cx, |control, cx| control.cancel(cx));
         }
     }
-    view.track_gain_controls.generation = view.project_generation;
-    view.track_gain_controls.revision = view.state.as_ref().map(|state| state.revision);
+    view.tracks.gain_controls.generation = view.project_generation;
+    view.tracks.gain_controls.revision = view.state.as_ref().map(|state| state.revision);
 }
 
 pub(super) fn controls_for_finalize(
@@ -408,7 +413,8 @@ pub(super) fn controls_for_finalize(
     cx: &mut Context<EditorView>,
 ) -> Vec<(GestureTarget, Entity<NumericControl>)> {
     retire_stale(view, cx);
-    view.track_gain_controls
+    view.tracks
+        .gain_controls
         .bindings
         .iter()
         .map(|(track, binding)| {
@@ -418,7 +424,8 @@ pub(super) fn controls_for_finalize(
             )
         })
         .chain(
-            view.track_gain_controls
+            view.tracks
+                .gain_controls
                 .mixer
                 .iter()
                 .map(|(key, binding)| (key.target(), binding.entity.clone())),
@@ -451,13 +458,13 @@ fn dispatch_track_gain(
 ) -> Result<(), &'static str> {
     if phase == NumericEventPhase::Begin
         && let Some(state) = view.state.as_ref()
-        && view.track_selection.contains(track)
+        && view.tracks.selection.contains(track)
         && state
             .project
             .track(track)
             .is_some_and(|track| track.gain() > 0.0)
     {
-        let selected = view.track_selection.ordered(&state.project);
+        let selected = view.tracks.selection.ordered(&state.project);
         if selected.len() > 1 {
             let group = hex_project::RelativeTrackGains::capture(&state.project, track, &selected)
                 .map_err(|error| error.0)?;
@@ -526,7 +533,7 @@ fn begin_degraded_recovery(
         _ => None,
     };
     let is_pan = target.is_pan();
-    view.track_gain_controls.pending_recovery = Some(PendingRecovery {
+    view.tracks.gain_controls.pending_recovery = Some(PendingRecovery {
         receipt: None,
         context,
         target,
@@ -552,7 +559,8 @@ fn dispatch_degraded_recovery(
     value: f32,
 ) -> Option<Result<(), &'static str>> {
     let owns = view
-        .track_gain_controls
+        .tracks
+        .gain_controls
         .pending_recovery
         .as_ref()
         .is_some_and(|pending| {
@@ -566,39 +574,39 @@ fn dispatch_degraded_recovery(
     match phase {
         NumericEventPhase::Begin => Some(Ok(())),
         NumericEventPhase::Change => {
-            if let Some(pending) = view.track_gain_controls.pending_recovery.as_mut() {
+            if let Some(pending) = view.tracks.gain_controls.pending_recovery.as_mut() {
                 pending.value = value;
             }
             Some(Ok(()))
         }
         NumericEventPhase::Cancel => {
-            view.track_gain_controls.pending_recovery = None;
+            view.tracks.gain_controls.pending_recovery = None;
             Some(Ok(()))
         }
         NumericEventPhase::Commit => {
-            let Some(pending) = view.track_gain_controls.pending_recovery.as_mut() else {
+            let Some(pending) = view.tracks.gain_controls.pending_recovery.as_mut() else {
                 return Some(Ok(()));
             };
             pending.value = value;
             let context = pending.context;
             let Some(state) = view.state.as_ref() else {
-                view.track_gain_controls.pending_recovery = None;
+                view.tracks.gain_controls.pending_recovery = None;
                 return Some(Err("project is still loading"));
             };
             if state.revision != context.editor_revision {
-                view.track_gain_controls.pending_recovery = None;
+                view.tracks.gain_controls.pending_recovery = None;
                 return Some(Err("edit canceled · project changed"));
             }
             let command = match pending.target.command(&state.project, value) {
                 Ok(command) => command,
                 Err(reason) => {
-                    view.track_gain_controls.pending_recovery = None;
+                    view.tracks.gain_controls.pending_recovery = None;
                     return Some(Err(reason));
                 }
             };
             pending.receipt = Some(Receipt::new(view.project_generation));
             if !view.enqueue_request(Request::Edit(command), false) {
-                view.track_gain_controls.retire_deferred_recovery();
+                view.tracks.gain_controls.retire_deferred_recovery();
             }
             Some(Ok(()))
         }
@@ -607,7 +615,8 @@ fn dispatch_degraded_recovery(
 
 impl EditorView {
     pub(super) fn pending_mixer_edit_matches(&self, request: &Request) -> bool {
-        self.track_gain_controls
+        self.tracks
+            .gain_controls
             .pending_recovery
             .as_ref()
             .is_some_and(|pending| {
@@ -618,7 +627,7 @@ impl EditorView {
     }
 
     pub(super) fn mixer_edit_submitted(&mut self) {
-        if let Some(pending) = self.track_gain_controls.pending_recovery.as_mut()
+        if let Some(pending) = self.tracks.gain_controls.pending_recovery.as_mut()
             && let Some(receipt) = pending.receipt.as_mut()
             && receipt.is_queued()
         {
@@ -628,7 +637,8 @@ impl EditorView {
 
     pub(super) fn mixer_edit_request_complete(&mut self, event: &Event) {
         let retire = self
-            .track_gain_controls
+            .tracks
+            .gain_controls
             .pending_recovery
             .as_mut()
             .and_then(|pending| pending.receipt.as_mut())
@@ -640,21 +650,22 @@ impl EditorView {
                 ) != Disposition::Waiting
             });
         if retire {
-            self.track_gain_controls.pending_recovery = None;
+            self.tracks.gain_controls.pending_recovery = None;
         }
     }
 
     pub(super) fn retire_pending_mixer_edit(&mut self) -> bool {
-        self.track_gain_controls.pending_recovery.take().is_some()
+        self.tracks.gain_controls.pending_recovery.take().is_some()
     }
 
     pub(super) fn retire_deferred_mixer_edit(&mut self) -> bool {
-        self.track_gain_controls.retire_deferred_recovery()
+        self.tracks.gain_controls.retire_deferred_recovery()
     }
 
     pub(super) fn retire_abandoned_mixer_edit(&mut self) -> bool {
         let Some(target) = self
-            .track_gain_controls
+            .tracks
+            .gain_controls
             .pending_recovery
             .as_ref()
             .filter(|pending| pending.receipt.as_ref().is_some_and(Receipt::is_queued))
@@ -677,7 +688,7 @@ impl EditorView {
         if still_queued {
             return false;
         }
-        self.track_gain_controls.pending_recovery = None;
+        self.tracks.gain_controls.pending_recovery = None;
         true
     }
 }
@@ -744,7 +755,7 @@ impl EditorView {
         let generation = self.project_generation;
         let default_gain = f64::from(self.settings.track_defaults.committed_gain());
         if let std::collections::btree_map::Entry::Vacant(entry) =
-            self.track_gain_controls.bindings.entry(id)
+            self.tracks.gain_controls.bindings.entry(id)
         {
             let config = NumericSpec::new(
                 0.0,
@@ -806,7 +817,7 @@ impl EditorView {
                         // Gesture pumping bypasses ordinary edit admission while recording.
                         let reason = if live_auto {
                             None
-                        } else if view.gain_recorder.blocks_edits()
+                        } else if view.recording.gain.blocks_edits()
                             || view.midi_editor.recorder.blocks_edits()
                         {
                             Some("finish gain recording before changing track volume")
@@ -821,7 +832,7 @@ impl EditorView {
                             Some(reason)
                         } else if view.track_gain_edit_blocked()
                             || view.audio_pub.pending_restart_request.is_some()
-                            || view.track_gain_controls.pending_recovery.is_some()
+                            || view.tracks.gain_controls.pending_recovery.is_some()
                         {
                             Some("wait for the current project edit before changing volume")
                         } else {
@@ -836,13 +847,13 @@ impl EditorView {
                         if view.has_output_fault_requiring_recovery() {
                             let target = match view.state.as_ref() {
                                 Some(state)
-                                    if view.track_selection.contains(id)
+                                    if view.tracks.selection.contains(id)
                                         && state
                                             .project
                                             .track(id)
                                             .is_some_and(|track| track.gain() > 0.0) =>
                                 {
-                                    let selected = view.track_selection.ordered(&state.project);
+                                    let selected = view.tracks.selection.ordered(&state.project);
                                     if selected.len() > 1 {
                                         match RelativeTrackGains::capture(
                                             &state.project,
@@ -901,7 +912,8 @@ impl EditorView {
             });
         }
         let active = self
-            .track_gain_controls
+            .tracks
+            .gain_controls
             .displayed_track_gain(self.project_generation, id)
             .or_else(|| {
                 self.device_panel
@@ -912,11 +924,11 @@ impl EditorView {
             self.can_record_unarmed_mixer_control(id, GestureTarget::TrackGain { track: id });
         let enabled = (live_auto
             || (!automated(track)
-                && !self.gain_recorder.blocks_edits()
+                && !self.recording.gain.blocks_edits()
                 && !self.midi_editor.recorder.blocks_edits()))
             && !self.persistence.opening_project
             && !self.persistence.close_prompt_open;
-        let binding = &self.track_gain_controls.bindings[&id];
+        let binding = &self.tracks.gain_controls.bindings[&id];
         binding.entity.update(cx, |control, cx| {
             control.set_presentation(presentation, cx);
             if let Some(width) = fader_width {
@@ -1105,7 +1117,7 @@ impl EditorView {
         let target = key.target();
         let generation = self.project_generation;
         if let std::collections::btree_map::Entry::Vacant(entry) =
-            self.track_gain_controls.mixer.entry(key)
+            self.tracks.gain_controls.mixer.entry(key)
         {
             let Ok(config) = NumericControlConfig::new(
                 id,
@@ -1161,7 +1173,7 @@ impl EditorView {
                         && !live_auto
                         && view.audio_pub.document_audio_mode
                             == hex_session::DocumentAudioMode::Resident
-                        && !view.gain_recorder.blocks_edits()
+                        && !view.recording.gain.blocks_edits()
                         && !view.midi_editor.recorder.blocks_edits()
                         && let Some(reason) = gain_recovery_blocker(view)
                     {
@@ -1175,11 +1187,11 @@ impl EditorView {
                         && ((view.audio_pub.document_audio_mode
                             != hex_session::DocumentAudioMode::Resident
                             && !explicit_gain)
-                            || view.gain_recorder.blocks_edits()
+                            || view.recording.gain.blocks_edits()
                             || view.midi_editor.recorder.blocks_edits()
                             || view.mixer_edit_blocked()
                             || view.audio_pub.pending_restart_request.is_some()
-                            || view.track_gain_controls.pending_recovery.is_some())
+                            || view.tracks.gain_controls.pending_recovery.is_some())
                     {
                         view.error = Some(if explicit_gain {
                             "finish the current edit before changing output volume"
@@ -1234,7 +1246,7 @@ impl EditorView {
                                     return;
                                 };
                                 if view.edit_pending()
-                                    || view.gain_recorder.blocks_edits()
+                                    || view.recording.gain.blocks_edits()
                                     || view.midi_editor.recorder.blocks_edits()
                                     || !view.enqueue_device_barrier(
                                         hex_session::service::Request::Edit(command),
@@ -1280,7 +1292,8 @@ impl EditorView {
             });
         }
         let active = self
-            .track_gain_controls
+            .tracks
+            .gain_controls
             .displayed_mixer_value(self.project_generation, key)
             .or_else(|| {
                 self.device_panel
@@ -1299,11 +1312,11 @@ impl EditorView {
         let enabled = (live_auto
             || ((self.audio_pub.document_audio_mode == hex_session::DocumentAudioMode::Resident
                 || key.supports_atomic_gain())
-                && !self.gain_recorder.blocks_edits()
+                && !self.recording.gain.blocks_edits()
                 && !self.midi_editor.recorder.blocks_edits()))
             && !self.persistence.opening_project
             && !self.persistence.close_prompt_open;
-        let binding = &self.track_gain_controls.mixer[&key];
+        let binding = &self.tracks.gain_controls.mixer[&key];
         binding.entity.update(cx, |control, cx| {
             control.set_presentation(presentation, cx);
             if let Some(layout) = dial_layout {

@@ -241,7 +241,8 @@ fn resolve_brush_preview(stroke: &FocalBrushStroke) -> Option<BrushPreview> {
 
 impl EditorView {
     pub(in crate::editor) fn focal_brush_held(&self) -> bool {
-        self.focal_delete
+        self.interaction
+            .focal_delete
             .brush_stroke
             .as_ref()
             .is_some_and(|stroke| stroke.receipt.is_none())
@@ -249,11 +250,11 @@ impl EditorView {
 
     fn focal_brush_available(&self) -> bool {
         self.is_mark_brush_mode()
-            && self.clip_name_edit.is_none()
-            && !self.sections.naming()
-            && !self.track_name.is_editing()
+            && self.interaction.clip_name_edit.is_none()
+            && !self.timeline_nav.sections.naming()
+            && !self.tracks.name.is_editing()
             && !self.edit_pending()
-            && self.context_menu.is_none()
+            && self.interaction.context_menu.is_none()
             && !self.persistence.opening_project
             && !self.persistence.close_prompt_open
             && !self.persistence.save_dialog_open
@@ -265,6 +266,7 @@ impl EditorView {
             && self.interaction.active_fade_drag.is_none()
             && self.midi_editor.active_trim_drag.is_none()
             && self
+                .interaction
                 .focal_delete
                 .brush_stroke
                 .as_ref()
@@ -277,7 +279,7 @@ impl EditorView {
                 stroke.generation == self.project_generation
                     && stroke.revision == state.revision
                     && stroke.viewport == self.visible_viewport(state.timeline_frames)
-                    && stroke.snap == self.snap_grid
+                    && stroke.snap == self.timeline_nav.snap_grid
                     && state.project.track(stroke.anchor_track).is_some()
             })
     }
@@ -302,7 +304,10 @@ impl EditorView {
         else {
             return false;
         };
-        let grid = self.snap_grid.with_platform_modifier(modifiers.platform);
+        let grid = self
+            .timeline_nav
+            .snap_grid
+            .with_platform_modifier(modifiers.platform);
         let tempo = state.project.tempo_map();
         let Some(nearest) = tempo
             .frame_to_beat(frame)
@@ -338,7 +343,7 @@ impl EditorView {
         let hit_range = self.hit_test_focal_range(x, y);
         let (mark_type, accent, label) = self.active_brush_visual();
 
-        self.focal_delete.brush_stroke = Some(FocalBrushStroke {
+        self.interaction.focal_delete.brush_stroke = Some(FocalBrushStroke {
             anchor_x: x,
             anchor_y: y,
             anchor_track: track,
@@ -356,13 +361,13 @@ impl EditorView {
             generation: self.project_generation,
             revision: state.revision,
             viewport,
-            snap: self.snap_grid,
+            snap: self.timeline_nav.snap_grid,
             source: Arc::clone(state),
             receipt: None,
             submitted: None,
         });
-        self.focal_delete.consumed_mouse_down = true;
-        self.focal_delete.hovered = None;
+        self.interaction.focal_delete.consumed_mouse_down = true;
+        self.interaction.focal_delete.hovered = None;
         self.interaction.pointer_down = None;
         self.interaction.suppress_cursor_click = true;
         self.cancel_time_selection_gesture();
@@ -377,6 +382,7 @@ impl EditorView {
         cx: &Context<Self>,
     ) -> bool {
         let Some(held) = self
+            .interaction
             .focal_delete
             .brush_stroke
             .as_ref()
@@ -404,6 +410,7 @@ impl EditorView {
                 };
                 let _ = owner.update(cx, |view, cx| {
                     if !view
+                        .interaction
                         .focal_delete
                         .brush_stroke
                         .as_ref()
@@ -434,6 +441,7 @@ impl EditorView {
             move |_, cx| {
                 let _ = cancelled.update(cx, |view, cx| {
                     if view
+                        .interaction
                         .focal_delete
                         .brush_stroke
                         .as_ref()
@@ -457,7 +465,7 @@ impl EditorView {
         if !self.focal_brush_held() {
             return false;
         }
-        let Some(stroke) = self.focal_delete.brush_stroke.as_ref() else {
+        let Some(stroke) = self.interaction.focal_delete.brush_stroke.as_ref() else {
             return false;
         };
         if !x.is_finite() || !y.is_finite() || !self.focal_brush_is_current(stroke) {
@@ -474,7 +482,10 @@ impl EditorView {
         else {
             return false;
         };
-        let grid = self.snap_grid.with_platform_modifier(modifiers.platform);
+        let grid = self
+            .timeline_nav
+            .snap_grid
+            .with_platform_modifier(modifiers.platform);
         let Some(nearest) = state
             .project
             .tempo_map()
@@ -484,7 +495,7 @@ impl EditorView {
         else {
             return false;
         };
-        let Some(stroke) = self.focal_delete.brush_stroke.as_mut() else {
+        let Some(stroke) = self.interaction.focal_delete.brush_stroke.as_mut() else {
             return false;
         };
         let pointer_delta = f64::from(x - stroke.anchor_x).hypot(f64::from(y - stroke.anchor_y));
@@ -517,11 +528,11 @@ impl EditorView {
             return false;
         }
         self.update_focal_brush(x, y, modifiers);
-        let Some(mut stroke) = self.focal_delete.brush_stroke.take() else {
-            self.focal_delete.consumed_mouse_down = false;
+        let Some(mut stroke) = self.interaction.focal_delete.brush_stroke.take() else {
+            self.interaction.focal_delete.consumed_mouse_down = false;
             return true;
         };
-        self.focal_delete.consumed_mouse_down = false;
+        self.interaction.focal_delete.consumed_mouse_down = false;
         self.interaction.suppress_cursor_click = true;
         if !self.focal_brush_is_current(&stroke) {
             return true;
@@ -545,7 +556,7 @@ impl EditorView {
                 };
                 stroke.receipt = Some(Receipt::new(stroke.generation));
                 stroke.submitted = Some(submitted);
-                self.focal_delete.brush_stroke = Some(stroke);
+                self.interaction.focal_delete.brush_stroke = Some(stroke);
                 self.enqueue(Request::Edit(Command::from(
                     hex_project::TrackCommand::ToggleTrackFocalRange {
                         tracks,
@@ -564,7 +575,7 @@ impl EditorView {
                     };
                     stroke.receipt = Some(Receipt::new(stroke.generation));
                     stroke.submitted = Some(submitted);
-                    self.focal_delete.brush_stroke = Some(stroke);
+                    self.interaction.focal_delete.brush_stroke = Some(stroke);
                     for track in tracks {
                         self.enqueue(Request::Edit(Command::from(
                             hex_project::TrackCommand::RemoveTrackFocalRange { track, start, end },
@@ -580,12 +591,13 @@ impl EditorView {
         if !self.focal_brush_held() {
             return false;
         }
-        self.focal_delete.consumed_mouse_down = false;
-        self.focal_delete.brush_stroke.take().is_some()
+        self.interaction.focal_delete.consumed_mouse_down = false;
+        self.interaction.focal_delete.brush_stroke.take().is_some()
     }
 
     pub(in crate::editor) fn pending_focal_brush_matches(&self, request: &Request) -> bool {
-        self.focal_delete
+        self.interaction
+            .focal_delete
             .brush_stroke
             .as_ref()
             .is_some_and(|stroke| {
@@ -599,6 +611,7 @@ impl EditorView {
 
     pub(in crate::editor) fn focal_brush_submitted(&mut self) {
         if let Some(receipt) = self
+            .interaction
             .focal_delete
             .brush_stroke
             .as_mut()
@@ -610,6 +623,7 @@ impl EditorView {
 
     pub(in crate::editor) fn retire_pending_focal_brush(&mut self) -> bool {
         if self
+            .interaction
             .focal_delete
             .brush_stroke
             .as_ref()
@@ -617,7 +631,7 @@ impl EditorView {
         {
             return false;
         }
-        self.focal_delete.brush_stroke.take().is_some()
+        self.interaction.focal_delete.brush_stroke.take().is_some()
     }
 
     pub(in crate::editor) fn focal_brush_request_complete(&mut self, event: &Event) {
@@ -625,6 +639,7 @@ impl EditorView {
             self.cancel_focal_brush();
         }
         let disposition = self
+            .interaction
             .focal_delete
             .brush_stroke
             .as_mut()
@@ -649,6 +664,7 @@ impl EditorView {
         range: FocalRange,
     ) -> bool {
         let Some(stroke) = self
+            .interaction
             .focal_delete
             .brush_stroke
             .as_ref()
@@ -670,7 +686,7 @@ impl EditorView {
         viewport: Viewport,
         scale_factor: f32,
     ) -> Option<AnyElement> {
-        let stroke = self.focal_delete.brush_stroke.as_ref()?;
+        let stroke = self.interaction.focal_delete.brush_stroke.as_ref()?;
         if stroke.receipt.is_none() && !self.focal_brush_is_current(stroke) {
             return None;
         }

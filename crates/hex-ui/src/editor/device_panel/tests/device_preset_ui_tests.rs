@@ -62,7 +62,8 @@ fn sidebar_menu_keyboard_saves_default_to_configured_disk_and_retires_when_hidde
     visual.run_until_parked();
     editor.read_with(cx, |view, _| {
         assert_eq!(
-            view.context_menu
+            view.interaction
+                .context_menu
                 .as_ref()
                 .unwrap()
                 .items
@@ -108,7 +109,9 @@ fn sidebar_menu_keyboard_saves_default_to_configured_disk_and_retires_when_hidde
         cx.notify();
     });
     visual.run_until_parked();
-    editor.read_with(cx, |view, _| assert!(view.context_menu.is_none()));
+    editor.read_with(cx, |view, _| {
+        assert!(view.interaction.context_menu.is_none())
+    });
     editor.update(cx, |view, _| {
         assert!(view.enqueue(Request::AddNativeDevice {
             track,
@@ -185,7 +188,9 @@ fn return_and_main_menu_ownership_refuses_a_stale_action_and_saves_the_main_stat
     visual.simulate_click(button.center(), Modifiers::default());
     visual.run_until_parked();
     let stale = editor.read_with(cx, |view, _| {
-        view.context_menu.as_ref().unwrap().items[2].action.clone()
+        view.interaction.context_menu.as_ref().unwrap().items[2]
+            .action
+            .clone()
     });
     visual.update(|window, app| {
         editor.update(app, |view, cx| {
@@ -193,7 +198,9 @@ fn return_and_main_menu_ownership_refuses_a_stale_action_and_saves_the_main_stat
         });
     });
     visual.run_until_parked();
-    editor.read_with(cx, |view, _| assert!(view.context_menu.is_none()));
+    editor.read_with(cx, |view, _| {
+        assert!(view.interaction.context_menu.is_none())
+    });
     editor.update(&mut visual, |view, cx| {
         view.perform_device_preset_action(
             match stale {
@@ -596,7 +603,7 @@ fn nested_device_control_and_preset_menu_target_the_child(cx: &mut TestAppContex
     visual.run_until_parked();
     editor.read_with(cx, |view, _| {
         assert_eq!(view.device_panel.selected_device, Some(child));
-        assert!(view.context_menu.is_some());
+        assert!(view.interaction.context_menu.is_some());
         let project = &view.state.as_ref().unwrap().project;
         assert_eq!(project.device(parent).unwrap().state(), &original);
         assert_eq!(project.device(child).unwrap().parent(), Some(parent));

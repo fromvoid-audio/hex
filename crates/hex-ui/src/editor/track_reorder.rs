@@ -93,7 +93,8 @@ struct Pending {
 }
 impl EditorView {
     pub(super) fn pending_console_reorder_page(&self) -> Option<Arc<TrackPage>> {
-        self.track_reorder
+        self.tracks
+            .reorder
             .pending
             .as_ref()?
             .console
@@ -101,7 +102,7 @@ impl EditorView {
             .map(|layout| layout.page.clone())
     }
     pub(super) fn track_reorder_active(&self) -> bool {
-        self.track_reorder.gesture.is_some() || self.track_reorder.pending.is_some()
+        self.tracks.reorder.gesture.is_some() || self.tracks.reorder.pending.is_some()
     }
     pub(super) fn begin_track_reorder(
         &mut self,
@@ -113,16 +114,16 @@ impl EditorView {
         if !self.drag_available()
             || self.edit_pending()
             || self.track_reorder_active()
-            || self.track_name.is_editing()
-            || self.context_menu.is_some()
+            || self.tracks.name.is_editing()
+            || self.interaction.context_menu.is_some()
             || self.interaction.active_clip_drag.is_some()
             || self.interaction.active_trim_drag.is_some()
             || self.midi_editor.active_trim_drag.is_some()
             || self.interaction.active_fade_drag.is_some()
             || self.interaction.time_range_move_gesture.is_some()
             || self.interaction.time_selection_gesture.is_some()
-            || self.gain_lane.draft.is_some()
-            || self.sections.naming()
+            || self.tracks.gain_lane.draft.is_some()
+            || self.timeline_nav.sections.naming()
             || self.settings.tuning.open
             || self.settings.theme.open
             || self.persistence.save_dialog_open
@@ -133,7 +134,8 @@ impl EditorView {
         }
         let console = if self.mode == EditorMode::Session {
             let Some(layout) = self
-                .track_reorder
+                .tracks
+                .reorder
                 .console_layout
                 .as_ref()
                 .filter(|layout| layout.frame.current(self, window))
@@ -163,7 +165,7 @@ impl EditorView {
         // A drag freezes current membership only when its anchor is selected.
         // Stationary clicks and modifier selection keep the existing header
         // Click owner; an unselected anchor still moves alone.
-        let members = if self.track_selection.contains(track) {
+        let members = if self.tracks.selection.contains(track) {
             self.selected_track_ids()
         } else {
             vec![track]
@@ -185,8 +187,8 @@ impl EditorView {
             }
         };
         self.track_header_focus(track, cx).focus(window);
-        self.track_reorder.painted_gap = None;
-        self.track_reorder.gesture = Some(Gesture {
+        self.tracks.reorder.painted_gap = None;
+        self.tracks.reorder.gesture = Some(Gesture {
             mode: self.mode,
             console,
             pending_page: None,
@@ -203,7 +205,7 @@ impl EditorView {
         });
     }
     fn capture_track_reorder(&self, window: &mut Window, cx: &Context<Self>) -> bool {
-        let Some(g) = self.track_reorder.gesture.as_ref() else {
+        let Some(g) = self.tracks.reorder.gesture.as_ref() else {
             return false;
         };
         let generation = g.generation;
@@ -228,7 +230,7 @@ impl EditorView {
                     return;
                 }
                 let _ = owner.update(cx, |view, cx| {
-                    if !view.track_reorder.gesture.as_ref().is_some_and(|g| {
+                    if !view.tracks.reorder.gesture.as_ref().is_some_and(|g| {
                         g.generation == generation && g.revision == revision && g.track == track
                     }) {
                         return;
@@ -253,7 +255,7 @@ impl EditorView {
             },
             move |_, cx| {
                 let _ = cancelled.update(cx, |view, cx| {
-                    if view.track_reorder.gesture.as_ref().is_some_and(|g| {
+                    if view.tracks.reorder.gesture.as_ref().is_some_and(|g| {
                         g.generation == generation && g.revision == revision && g.track == track
                     }) {
                         view.cancel_track_reorder();
@@ -267,7 +269,7 @@ impl EditorView {
     /// The normal header list wheel remains gesture-owned. Do not deliver it
     /// to underlying scalar controls or the timeline's unrelated zoom handler.
     fn scroll_track_reorder(&mut self, event: &ScrollWheelEvent) -> bool {
-        let Some(g) = self.track_reorder.gesture.as_ref() else {
+        let Some(g) = self.tracks.reorder.gesture.as_ref() else {
             return false;
         };
         if !self.track_reorder_current(g) {
@@ -295,8 +297,8 @@ impl EditorView {
         // Match GPUI List's normal logical wheel line unit. The existing
         // TrackScroll scrollbar endpoint retains variable-row mapping/clamps.
         let delta = f32::from(event.delta.pixel_delta(px(20.)).y);
-        let offset = self.track_scroll.offset();
-        let maximum = f32::from(self.track_scroll.max_offset().height);
+        let offset = self.tracks.scroll.offset();
+        let maximum = f32::from(self.tracks.scroll.max_offset().height);
         if !delta.is_finite()
             || !maximum.is_finite()
             || maximum < 0.
@@ -309,7 +311,8 @@ impl EditorView {
             return false;
         }
         let pointer = g.pointer;
-        self.track_scroll
+        self.tracks
+            .scroll
             .set_offset(gpui::point(offset.x, px(next)));
         self.timeline_caches.drag_layout_generation =
             self.timeline_caches.drag_layout_generation.wrapping_add(1);
@@ -323,7 +326,7 @@ impl EditorView {
                     Some(page) => layout.frame.current_transition_view(self, page),
                     None => layout.frame.current_view(self),
                 };
-                frame_current && self.track_reorder.console_layout.as_ref() == Some(layout)
+                frame_current && self.tracks.reorder.console_layout.as_ref() == Some(layout)
             })
             && g.generation == self.project_generation
             && !self.edit_pending()
@@ -341,7 +344,7 @@ impl EditorView {
         )
     }
     fn console_gesture_current(&self, window: &Window) -> bool {
-        self.track_reorder.gesture.as_ref().is_none_or(|g| {
+        self.tracks.reorder.gesture.as_ref().is_none_or(|g| {
             g.console
                 .as_ref()
                 .is_none_or(|layout| match g.pending_page {
@@ -351,16 +354,16 @@ impl EditorView {
         })
     }
     pub(super) fn cancel_track_reorder(&mut self) -> bool {
-        self.track_reorder.gesture.take().is_some()
+        self.tracks.reorder.gesture.take().is_some()
     }
     pub(super) fn reconcile_track_reorder(&mut self, window: &Window) {
-        if self.track_reorder.gesture.as_ref().is_some_and(|g| {
+        if self.tracks.reorder.gesture.as_ref().is_some_and(|g| {
             !self.track_reorder_current(g)
                 || !self.reorder_header_focused(window)
                 || !self.console_gesture_current(window)
         }) {
             self.cancel_track_reorder();
-        } else if let Some(g) = &self.track_reorder.gesture
+        } else if let Some(g) = &self.tracks.reorder.gesture
             && g.pending_page.is_none()
         {
             // Wheel/scrollbar motion can change list geometry without a pointer
@@ -387,10 +390,10 @@ impl EditorView {
         let project = &self.state.as_ref()?.project;
         let tracks = project.tracks();
         let header_left = bounds.left + (bounds.width - self.track_header_width()).max(0.0);
-        let top = self.track_scroll.list.logical_scroll_top();
+        let top = self.tracks.scroll.list.logical_scroll_top();
         let mut row_y = bounds.top - f32::from(top.offset_in_item);
         let mut target = tracks.len();
-        for row in top.item_ix..self.track_scroll.list.item_count() {
+        for row in top.item_ix..self.tracks.scroll.list.item_count() {
             let height = self.arrangement_list_row_height(row)?;
             let row_end = row_y + height;
             let Some(index) = self.arrangement_list_track_index(row) else {
@@ -527,13 +530,15 @@ impl EditorView {
         cx: &mut Context<Self>,
     ) -> Div {
         let destination = self
-            .track_reorder
+            .tracks
+            .reorder
             .pending
             .as_ref()
             .filter(|p| p.mode == EditorMode::Session)
             .map(|p| p.destination)
             .or_else(|| {
-                self.track_reorder
+                self.tracks
+                    .reorder
                     .gesture
                     .as_ref()
                     .filter(|g| g.mode == EditorMode::Session)?
@@ -574,7 +579,8 @@ impl EditorView {
             }
         });
         let dragging = self
-            .track_reorder
+            .tracks
+            .reorder
             .gesture
             .as_ref()
             .is_some_and(|g| g.mode == EditorMode::Session && g.moved);
@@ -593,7 +599,13 @@ impl EditorView {
                 .child(theme::text("‹"))
         });
         let next = (dragging
-            && page.range.end < self.arrangement_focus.projection.console_indices.len())
+            && page.range.end
+                < self
+                    .timeline_nav
+                    .arrangement_focus
+                    .projection
+                    .console_indices
+                    .len())
         .then(|| {
             div()
                 .debug_selector(|| "console-track-page-next-cue".into())
@@ -628,13 +640,15 @@ impl EditorView {
                                 scene_width,
                             };
                             let transition = view
-                                .track_reorder
+                                .tracks
+                                .reorder
                                 .gesture
                                 .as_ref()
                                 .and_then(|g| g.pending_page);
                             if let Some(expected_page) = transition {
                                 let accepted = view
-                                    .track_reorder
+                                    .tracks
+                                    .reorder
                                     .gesture
                                     .as_ref()
                                     .and_then(|g| g.console.as_ref())
@@ -645,11 +659,11 @@ impl EditorView {
                                             && old.column_width == column_width
                                             && old.scene_width == scene_width
                                     });
-                                view.track_reorder.console_layout = Some(layout.clone());
-                                view.track_reorder.painted_gap = None;
+                                view.tracks.reorder.console_layout = Some(layout.clone());
+                                view.tracks.reorder.painted_gap = None;
                                 if !accepted {
                                     view.cancel_track_reorder();
-                                } else if let Some(g) = view.track_reorder.gesture.as_mut() {
+                                } else if let Some(g) = view.tracks.reorder.gesture.as_mut() {
                                     g.console = Some(layout);
                                     g.pending_page = None;
                                     let pointer = g.pointer;
@@ -661,9 +675,10 @@ impl EditorView {
                                 cx.notify();
                                 return;
                             }
-                            view.track_reorder.console_layout = Some(layout);
-                            view.track_reorder.painted_gap = view
-                                .track_reorder
+                            view.tracks.reorder.console_layout = Some(layout);
+                            view.tracks.reorder.painted_gap = view
+                                .tracks
+                                .reorder
                                 .gesture
                                 .as_ref()
                                 .filter(|g| {
@@ -682,7 +697,7 @@ impl EditorView {
     }
 
     fn update_track_reorder(&mut self, position: gpui::Point<gpui::Pixels>) -> bool {
-        let Some(mut g) = self.track_reorder.gesture.take() else {
+        let Some(mut g) = self.tracks.reorder.gesture.take() else {
             return false;
         };
         let pointer = (f32::from(position.x), f32::from(position.y));
@@ -693,7 +708,7 @@ impl EditorView {
         g.moved |= g.crosses_threshold(pointer);
         if g.pending_page.is_some() {
             g.destination = None;
-            self.track_reorder.gesture = Some(g);
+            self.tracks.reorder.gesture = Some(g);
             return true;
         }
         g.destination = g
@@ -706,17 +721,17 @@ impl EditorView {
                 }
             })
             .flatten();
-        self.track_reorder.gesture = Some(g);
+        self.tracks.reorder.gesture = Some(g);
         true
     }
     fn track_gap_witness(&self, g: &Gesture) -> Option<PaintedGap> {
         let scroll = if g.console.is_some() {
             (0, 0.0)
         } else {
-            let top = self.track_scroll.list.logical_scroll_top();
+            let top = self.tracks.scroll.list.logical_scroll_top();
             (top.item_ix, f32::from(top.offset_in_item))
         };
-        if g.console.is_some() && self.track_reorder.console_layout != g.console {
+        if g.console.is_some() && self.tracks.reorder.console_layout != g.console {
             return None;
         }
         Some(PaintedGap {
@@ -729,15 +744,17 @@ impl EditorView {
         })
     }
     pub(super) fn track_reorder_painted(&mut self) {
-        self.track_reorder.painted_gap = self
-            .track_reorder
+        self.tracks.reorder.painted_gap = self
+            .tracks
+            .reorder
             .gesture
             .as_ref()
             .and_then(|g| self.track_gap_witness(g));
     }
     pub(super) fn sidechain_drag(&self) -> Option<(TrackId, gpui::Point<gpui::Pixels>)> {
         let drag = self
-            .track_reorder
+            .tracks
+            .reorder
             .gesture
             .as_ref()
             .filter(|drag| drag.moved)?;
@@ -752,10 +769,21 @@ impl EditorView {
         position: gpui::Point<gpui::Pixels>,
         cx: &mut Context<Self>,
     ) -> bool {
-        let was_captured = self.track_reorder.gesture.as_ref().is_some_and(|g| g.moved);
+        let was_captured = self
+            .tracks
+            .reorder
+            .gesture
+            .as_ref()
+            .is_some_and(|g| g.moved);
         self.update_track_reorder(position);
-        let captured = was_captured || self.track_reorder.gesture.as_ref().is_some_and(|g| g.moved);
-        let Some(g) = self.track_reorder.gesture.take() else {
+        let captured = was_captured
+            || self
+                .tracks
+                .reorder
+                .gesture
+                .as_ref()
+                .is_some_and(|g| g.moved);
+        let Some(g) = self.tracks.reorder.gesture.take() else {
             return captured;
         };
         if g.moved
@@ -774,12 +802,12 @@ impl EditorView {
         }
         // A wheel/scrollbar or final pointer event can arrive before a repaint.
         // Never commit a different gap than the user actually saw highlighted.
-        if g.pending_page.is_some() || self.track_gap_witness(&g) != self.track_reorder.painted_gap
+        if g.pending_page.is_some() || self.track_gap_witness(&g) != self.tracks.reorder.painted_gap
         {
             return captured;
         }
         if let Some(destination) = g.destination {
-            self.track_reorder.pending = Some(Pending {
+            self.tracks.reorder.pending = Some(Pending {
                 mode: g.mode,
                 console: g.console.clone(),
                 generation: g.generation,
@@ -812,7 +840,7 @@ impl EditorView {
         captured
     }
     pub(super) fn tick_track_reorder(&mut self, now: Instant) -> bool {
-        let Some(g) = self.track_reorder.gesture.as_ref() else {
+        let Some(g) = self.tracks.reorder.gesture.as_ref() else {
             return false;
         };
         if !self.track_reorder_current(g) {
@@ -842,20 +870,21 @@ impl EditorView {
             return false;
         };
         let pointer = gpui::point(px(x), px(y));
-        let offset = self.track_scroll.offset();
+        let offset = self.tracks.scroll.offset();
         let next_y = (f32::from(offset.y) - direction * 24.0)
-            .clamp(-f32::from(self.track_scroll.max_offset().height), 0.0);
-        if let Some(g) = self.track_reorder.gesture.as_mut() {
+            .clamp(-f32::from(self.tracks.scroll.max_offset().height), 0.0);
+        if let Some(g) = self.tracks.reorder.gesture.as_mut() {
             g.last_scroll = now;
         }
         if next_y == f32::from(offset.y) {
             return false;
         }
-        self.track_scroll
+        self.tracks
+            .scroll
             .set_offset(gpui::point(offset.x, px(next_y)));
         self.timeline_caches.drag_layout_generation =
             self.timeline_caches.drag_layout_generation.wrapping_add(1);
-        if let Some(g) = self.track_reorder.gesture.as_mut() {
+        if let Some(g) = self.tracks.reorder.gesture.as_mut() {
             g.last_scroll = now;
         }
         self.update_track_reorder(pointer);
@@ -864,7 +893,7 @@ impl EditorView {
     /// Turn one Console page after a held edge; no destination exists until
     /// the new page and its matching target have both painted.
     fn tick_console_reorder(&mut self, now: Instant) -> bool {
-        let Some(g) = self.track_reorder.gesture.as_ref() else {
+        let Some(g) = self.tracks.reorder.gesture.as_ref() else {
             return false;
         };
         let Some(layout) = g.console.as_ref() else {
@@ -886,6 +915,7 @@ impl EditorView {
         }
         let size = self.session_grid.visible_columns.max(1);
         let maximum = self
+            .timeline_nav
             .arrangement_focus
             .projection
             .console_indices
@@ -902,12 +932,12 @@ impl EditorView {
         if next == current {
             return false;
         }
-        if let Some(g) = self.track_reorder.gesture.as_mut() {
+        if let Some(g) = self.tracks.reorder.gesture.as_mut() {
             g.pending_page = Some(next);
             g.last_scroll = now;
             g.destination = None;
         }
-        self.track_reorder.painted_gap = None;
+        self.tracks.reorder.painted_gap = None;
         self.session_grid.track_start = next;
         true
     }
@@ -917,13 +947,15 @@ impl EditorView {
             return None;
         }
         let destination = self
-            .track_reorder
+            .tracks
+            .reorder
             .pending
             .as_ref()
             .filter(|p| p.mode == EditorMode::Arrangement)
             .map(|p| p.destination)
             .or_else(|| {
-                self.track_reorder
+                self.tracks
+                    .reorder
                     .gesture
                     .as_ref()
                     .filter(|g| g.mode == EditorMode::Arrangement)?
@@ -945,9 +977,9 @@ impl EditorView {
                     .position(|i| state.project.tracks().get(*i).is_some_and(|t| t.id() == id))?;
                 self.arrangement_list_row(ordinal) + usize::from(after)
             }
-            None => self.track_scroll.list.item_count(),
+            None => self.tracks.scroll.list.item_count(),
         };
-        let top = self.track_scroll.list.logical_scroll_top();
+        let top = self.tracks.scroll.list.logical_scroll_top();
         let mut y = -f32::from(top.offset_in_item);
         if index >= top.item_ix {
             for row in top.item_ix..index {
@@ -1007,7 +1039,7 @@ impl EditorView {
             move |_, _, window, cx| {
                 let view = entity.read(cx);
                 if view.reorder_header_focused(window)
-                    && let Some(g) = view.track_reorder.gesture.as_ref()
+                    && let Some(g) = view.tracks.reorder.gesture.as_ref()
                     && view.mode == g.mode
                     && view.console_gesture_current(window)
                     && g.moved
@@ -1029,7 +1061,8 @@ impl EditorView {
                         let activates = event.pressed_button == Some(MouseButton::Left)
                             && pointer.0.is_finite()
                             && pointer.1.is_finite()
-                            && v.track_reorder
+                            && v.tracks
+                                .reorder
                                 .gesture
                                 .as_ref()
                                 .is_some_and(|g| !g.moved && g.crosses_threshold(pointer));
@@ -1061,7 +1094,7 @@ impl EditorView {
                         return;
                     }
                     up.update(cx, |v, cx| {
-                        let candidate = v.track_reorder.gesture.is_some();
+                        let candidate = v.tracks.reorder.gesture.is_some();
                         let captured = if v.console_gesture_current(window) {
                             v.finish_track_reorder(event.position, cx)
                         } else {
@@ -1083,7 +1116,7 @@ impl EditorView {
         .inset_0()
     }
     pub(super) fn pending_track_reorder_matches(&self, request: &Request) -> bool {
-        let Some(p) = &self.track_reorder.pending else {
+        let Some(p) = &self.tracks.reorder.pending else {
             return false;
         };
         if !p.receipt.is_queued() {
@@ -1126,15 +1159,15 @@ impl EditorView {
         }
     }
     pub(super) fn track_reorder_submitted(&mut self) {
-        if let Some(p) = self.track_reorder.pending.as_mut() {
+        if let Some(p) = self.tracks.reorder.pending.as_mut() {
             p.receipt.submitted(self.worker_requests_pending);
         }
     }
     pub(super) fn retire_pending_track_reorder(&mut self) -> bool {
-        self.track_reorder.pending.take().is_some()
+        self.tracks.reorder.pending.take().is_some()
     }
     pub(super) fn track_reorder_complete(&mut self, event: &Event) {
-        if self.track_reorder.pending.as_mut().is_some_and(|p| {
+        if self.tracks.reorder.pending.as_mut().is_some_and(|p| {
             p.receipt.observe(
                 self.project_generation,
                 event.project_replaced,
@@ -1145,7 +1178,8 @@ impl EditorView {
         }
         if event.project_replaced
             || self
-                .track_reorder
+                .tracks
+                .reorder
                 .gesture
                 .as_ref()
                 .is_some_and(|g| g.revision != event.state.revision)

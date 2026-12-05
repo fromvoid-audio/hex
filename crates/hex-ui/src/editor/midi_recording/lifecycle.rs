@@ -9,7 +9,7 @@ impl EditorView {
         audio_revision: u64,
     ) {
         if self.midi_editor.recorder.preparing()
-            && request_id == Some(self.computer_keyboard.request_id)
+            && request_id == Some(self.recording.computer_keyboard.request_id)
             && context.project_generation == self.midi_editor.recorder.generation
             && context.editor_revision == self.midi_editor.recorder.revision
             && self
@@ -52,7 +52,7 @@ impl EditorView {
             // Preparation failed before any take or note was captured; return
             // to idle rather than locking the editor in Interrupted custody.
             self.midi_editor.recorder.clear();
-            self.record_mode.disarm_normal_record();
+            self.recording.mode.disarm_normal_record();
         }
     }
     /// Decide before priority Stop cancels its own input prefix. A known
@@ -127,8 +127,8 @@ impl EditorView {
             _ => return,
         }
         if self.edit_pending()
-            || self.gain_recorder.has_retained_take()
-            || self.audio_recorder.blocks_edits()
+            || self.recording.gain.has_retained_take()
+            || self.recording.audio.blocks_edits()
             || self.midi_editor.step.enabled
             || self.audio_pub.pending_playback.is_some()
             || !self.audio_pub.playback_candidates.is_empty()
@@ -140,7 +140,7 @@ impl EditorView {
                 Some("finish pending edits and use resident playback before recording midi".into());
             return;
         }
-        if !self.computer_keyboard.enabled && !self.controller_wants_live_notes() {
+        if !self.recording.computer_keyboard.enabled && !self.controller_wants_live_notes() {
             self.error = Some(
                 "enable the computer midi keyboard or configure a hardware input before recording"
                     .into(),
@@ -280,7 +280,7 @@ impl EditorView {
         self.midi_editor.audition.clear();
         self.reprepare_controller_for_recording();
         self.cancel_computer_keyboard();
-        self.computer_keyboard.suspended = false;
+        self.recording.computer_keyboard.suspended = false;
         self.tick_computer_keyboard();
         self.error = None;
         self.status = "preparing midi recording · waiting for admitted input".into();
@@ -327,10 +327,10 @@ impl EditorView {
         // CommitMidiTake until restoration completes so the graph source is live.
         if self.audio_pub.stopped_playback_restore.is_some()
             || self.audio_pub.recovery.generation().is_some()
-            || self.native_automation_recorder.has_deferred_or_busy()
+            || self.recording.native_automation.has_deferred_or_busy()
         {
             self.midi_editor.recorder.commit_deferred_for_restore = true;
-            self.status = if self.native_automation_recorder.has_deferred_or_busy() {
+            self.status = if self.recording.native_automation.has_deferred_or_busy() {
                 "finishing automation takes · committing midi take next"
             } else {
                 "restoring audio · committing midi take next"

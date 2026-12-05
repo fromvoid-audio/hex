@@ -160,13 +160,16 @@ fn vst3_knob_release_after_refresh_unblocks_automation(cx: &mut gpui::TestAppCon
     visual.update(|window, cx| editor.read_with(cx, |view, _| view.focus.focus(window)));
     visual.run_until_parked();
     visual.simulate_keystrokes("a");
-    editor.read_with(&visual, |view, _| assert!(view.automation_view.enabled));
+    editor.read_with(&visual, |view, _| {
+        assert!(view.tracks.automation_view.enabled)
+    });
     let row = visual.debug_bounds("vst3-parameter-row-7").unwrap();
     let label = gpui::point(row.left() + px(4.0), row.center().y);
     visual.simulate_mouse_down(label, MouseButton::Right, mods);
     editor.read_with(&visual, |view, _| {
         assert!(
-            view.context_menu
+            view.interaction
+                .context_menu
                 .as_ref()
                 .unwrap()
                 .items
@@ -758,7 +761,7 @@ fn vst3_toggle_stepped_live_format_and_commit_without_updating_flash(
         output_identity: root,
     };
     let context = editor.update(&mut visual, |view, cx| {
-        view.poll_cadence = Default::default();
+        view.diagnostics.poll_cadence = Default::default();
         view.audio = Some(crate::EditorAudio {
             control: client,
             sample_rate: 48_000,
@@ -1264,7 +1267,7 @@ fn toggle_admits_click_after_playback_metadata_revision_advance_before_repaint(
         editor_sequence: 0,
     };
     editor.update(&mut visual, |view, cx| {
-        view.poll_cadence = Default::default();
+        view.diagnostics.poll_cadence = Default::default();
         view.audio = Some(crate::EditorAudio {
             control: client,
             sample_rate: 48_000,
@@ -1376,7 +1379,7 @@ fn vst3_toggle_rapid_click_during_busy_promotes_on_refresh_and_stale_busy_retrie
         ..layout_row(0.0, true, 1)
     };
     editor.update(&mut visual, |view, cx| {
-        view.poll_cadence = Default::default();
+        view.diagnostics.poll_cadence = Default::default();
         view.audio = Some(crate::EditorAudio {
             control: client,
             sample_rate: 48_000,
@@ -1590,7 +1593,7 @@ fn vst3_toggle_burst_30hz_clicks_stay_live_and_commit_once_after_settle(
         ..layout_row(0.0, true, 1)
     };
     editor.update(&mut visual, |view, cx| {
-        view.poll_cadence = Default::default();
+        view.diagnostics.poll_cadence = Default::default();
         view.audio = Some(crate::EditorAudio {
             control: client,
             sample_rate: 48_000,

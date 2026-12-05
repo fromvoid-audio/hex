@@ -74,7 +74,7 @@ impl EditorView {
             }
             let fraction = viewport.fraction(frame)?;
             if self.uses_sibling_playback_overlay() {
-                let slots = std::rc::Rc::clone(&self.playback_subviews.slots);
+                let slots = std::rc::Rc::clone(&self.audio_pub.playback_subviews.slots);
                 let selector = format!("edit-cursor-line-{}", track.value());
                 return Some(
                     div()
@@ -232,7 +232,7 @@ impl EditorView {
             }
             let fraction = viewport.fraction(frame)?;
             if self.uses_sibling_playback_overlay() {
-                let slots = std::rc::Rc::clone(&self.playback_subviews.slots);
+                let slots = std::rc::Rc::clone(&self.audio_pub.playback_subviews.slots);
                 return Some(
                     div()
                         .id("main-project-edit-cursor")

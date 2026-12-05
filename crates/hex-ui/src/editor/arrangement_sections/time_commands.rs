@@ -22,8 +22,8 @@ impl EditorView {
             }
         }
         if self.device_panel.main_selected == Some(self.project_generation)
-            && self.sections.selection.len() <= 1
-            && let Some(id) = self.sections.selected
+            && self.timeline_nav.sections.selection.len() <= 1
+            && let Some(id) = self.timeline_nav.sections.selected
             && let Some(section) = state.project.arrangement_section(id)
         {
             return Some((section.start(), section.end()));
@@ -42,7 +42,7 @@ impl EditorView {
             }
         }
         if self.device_panel.main_selected == Some(self.project_generation)
-            && let Some(cursor) = self.sections.cursor.filter(|cursor| {
+            && let Some(cursor) = self.timeline_nav.sections.cursor.filter(|cursor| {
                 cursor.generation == self.project_generation && cursor.revision == state.revision
             })
         {
@@ -57,12 +57,13 @@ impl EditorView {
             return Some(beat);
         }
         if self.device_panel.main_selected == Some(self.project_generation)
-            && let Some(id) = self.sections.selected
+            && let Some(id) = self.timeline_nav.sections.selected
             && let Some(section) = state.project.arrangement_section(id)
         {
             return Some(section.start());
         }
-        self.sections
+        self.timeline_nav
+            .sections
             .cursor
             .filter(|cursor| {
                 cursor.generation == self.project_generation && cursor.revision == state.revision
@@ -136,7 +137,7 @@ impl EditorView {
         if !self.arrangement_time_commands_focused(window) {
             return false;
         }
-        if !self.sections_available() || self.sections.held() {
+        if !self.sections_available() || self.timeline_nav.sections.held() {
             self.error = Some("finish the current edit before copying time".into());
             return true;
         }
@@ -149,7 +150,7 @@ impl EditorView {
         };
         match Self::capture_arrangement_time_clipboard(&state.project, start, end) {
             Ok(captured) => {
-                self.sections.clipboard = Some(clipboard::Captured {
+                self.timeline_nav.sections.clipboard = Some(clipboard::Captured {
                     generation: self.project_generation,
                     clipboard: Arc::new(captured),
                 });
@@ -169,7 +170,7 @@ impl EditorView {
         if !self.arrangement_time_commands_focused(window) {
             return false;
         }
-        if !self.sections_available() || self.sections.held() {
+        if !self.sections_available() || self.timeline_nav.sections.held() {
             self.error = Some("finish the current edit before cutting time".into());
             return true;
         }
@@ -194,7 +195,7 @@ impl EditorView {
         self.section_metadata(Command::from(
             hex_project::SectionCommand::DeleteArrangementTime { start, end },
         ));
-        if let Some(pending) = self.sections.pending.as_mut()
+        if let Some(pending) = self.timeline_nav.sections.pending.as_mut()
             && matches!(
                 pending.command.as_section(),
                 Some(hex_project::SectionCommand::DeleteArrangementTime { start: s, end: e })
@@ -216,6 +217,7 @@ impl EditorView {
             return false;
         }
         let Some(captured) = self
+            .timeline_nav
             .sections
             .clipboard
             .as_ref()
@@ -224,7 +226,7 @@ impl EditorView {
         else {
             return false;
         };
-        if !self.sections_available() || self.sections.held() {
+        if !self.sections_available() || self.timeline_nav.sections.held() {
             self.error = Some("finish the current edit before pasting time".into());
             return true;
         }
@@ -254,7 +256,7 @@ impl EditorView {
         if !self.arrangement_time_commands_focused(window) {
             return false;
         }
-        if !self.sections_available() || self.sections.held() {
+        if !self.sections_available() || self.timeline_nav.sections.held() {
             self.error = Some("finish the current edit before duplicating time".into());
             return true;
         }
@@ -287,7 +289,7 @@ impl EditorView {
         if !self.arrangement_time_commands_focused(window) {
             return false;
         }
-        if !self.sections_available() || self.sections.held() {
+        if !self.sections_available() || self.timeline_nav.sections.held() {
             self.error = Some("finish the current edit before deleting time".into());
             return true;
         }
@@ -317,7 +319,7 @@ impl EditorView {
         if !self.arrangement_time_commands_focused(window) {
             return false;
         }
-        if !self.sections_available() || self.sections.held() {
+        if !self.sections_available() || self.timeline_nav.sections.held() {
             self.error = Some("finish the current edit before inserting time".into());
             return true;
         }

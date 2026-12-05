@@ -107,7 +107,8 @@ impl EditorView {
     }
 
     fn editor_arm_matches(&self, target: PluginEditorRecordingTarget) -> bool {
-        self.native_automation_recorder
+        self.recording
+            .native_automation
             .editor_arm
             .is_some_and(|arm| {
                 arm.target == target
@@ -134,7 +135,8 @@ impl EditorView {
     }
 
     fn editor_group_for(&self, device: DeviceId, class: [u8; 16]) -> Option<EditorGroupSelection> {
-        self.native_automation_recorder
+        self.recording
+            .native_automation
             .editor_group
             .filter(|group| {
                 group.device == device
@@ -195,7 +197,7 @@ impl EditorView {
         {
             return;
         }
-        if self.native_automation_recorder.busy() {
+        if self.recording.native_automation.busy() {
             self.error =
                 Some("finish the current automation take before changing its group".into());
             return;
@@ -218,13 +220,14 @@ impl EditorView {
             return;
         }
         if self
-            .native_automation_recorder
+            .recording
+            .native_automation
             .editor_arm
             .is_some_and(|arm| matches!(arm.target, PluginEditorRecordingTarget::Group(_)))
         {
-            self.native_automation_recorder.editor_arm = None;
+            self.recording.native_automation.editor_arm = None;
         }
-        self.native_automation_recorder.editor_group = (group.len != 0).then_some(group);
+        self.recording.native_automation.editor_group = (group.len != 0).then_some(group);
         self.wake_poll();
     }
 
@@ -246,15 +249,15 @@ impl EditorView {
             return;
         }
         if self.editor_arm_matches(target) {
-            self.native_automation_recorder.editor_arm = None;
+            self.recording.native_automation.editor_arm = None;
             self.wake_poll();
             return;
         }
-        if self.automation_take_recovery.unresolved()
-            || self.native_automation_recorder.busy()
-            || self.gain_recorder.blocks_edits()
+        if self.recording.take_recovery.unresolved()
+            || self.recording.native_automation.busy()
+            || self.recording.gain.blocks_edits()
             || self.midi_editor.recorder.blocks_edits()
-            || self.audio_recorder.blocks_edits()
+            || self.recording.audio.blocks_edits()
             || self.device_gesture_pending()
             || self.edit_pending()
         {
@@ -275,7 +278,7 @@ impl EditorView {
             revision: state.revision,
             target,
         };
-        if self.native_automation_recorder.arm.is_some_and(|armed| {
+        if self.recording.native_automation.arm.is_some_and(|armed| {
             matches!(armed.target, ArmTarget::Native { .. })
                 && armed.generation == arm.generation
                 && armed.revision == arm.revision
@@ -286,14 +289,14 @@ impl EditorView {
         }) {
             return;
         }
-        self.native_automation_recorder.arm = None;
-        self.native_automation_recorder.editor_arm = Some(arm);
+        self.recording.native_automation.arm = None;
+        self.recording.native_automation.editor_arm = Some(arm);
         self.wake_poll();
     }
 
     pub(super) fn tick_plugin_editor_recording(&mut self) -> bool {
-        let selected = self.native_automation_recorder.editor_arm;
-        if let Some(capture) = self.native_automation_recorder.editor_take.as_mut() {
+        let selected = self.recording.native_automation.editor_arm;
+        if let Some(capture) = self.recording.native_automation.editor_take.as_mut() {
             if selected.is_none() && !capture.cancelling {
                 capture.cancelling = true;
                 let request = Request::StopPluginEditorRecording {
@@ -303,7 +306,7 @@ impl EditorView {
                 if self.enqueue(request) {
                     return true;
                 }
-                if let Some(capture) = self.native_automation_recorder.editor_take.as_mut() {
+                if let Some(capture) = self.recording.native_automation.editor_take.as_mut() {
                     capture.cancelling = false;
                 }
             }
@@ -314,14 +317,14 @@ impl EditorView {
             return false;
         };
         if arm.generation != self.project_generation || arm.revision != state.revision {
-            self.native_automation_recorder.editor_arm = None;
+            self.recording.native_automation.editor_arm = None;
             return true;
         }
         if self.persistence.automation_close_preflight.frozen()
-            || self.automation_take_recovery.unresolved()
-            || self.gain_recorder.blocks_edits()
+            || self.recording.take_recovery.unresolved()
+            || self.recording.gain.blocks_edits()
             || self.midi_editor.recorder.blocks_edits()
-            || self.audio_recorder.blocks_edits()
+            || self.recording.audio.blocks_edits()
             || self.device_gesture_pending()
             || self.edit_pending()
         {
@@ -337,7 +340,7 @@ impl EditorView {
             .and_then(|audio| audio.status())
             .and_then(|status| status.live_native_parameter_source())
             .is_some_and(|(source, _)| source.context == context);
-        if !playing || !self.play_intent.desired_playing(playing) {
+        if !playing || !self.audio_pub.play_intent.desired_playing(playing) {
             return false;
         }
         let Ok(key) = self
@@ -347,12 +350,12 @@ impl EditorView {
         else {
             return false;
         };
-        let Ok(request_id) = self.native_automation_recorder.reserve_request() else {
-            self.native_automation_recorder.editor_arm = None;
+        let Ok(request_id) = self.recording.native_automation.reserve_request() else {
+            self.recording.native_automation.editor_arm = None;
             self.error = Some("automation request limit reached".into());
             return true;
         };
-        self.native_automation_recorder.editor_take = Some(EditorCapture {
+        self.recording.native_automation.editor_take = Some(EditorCapture {
             request_id,
             key,
             arm,
@@ -366,8 +369,8 @@ impl EditorView {
                 target: arm.target,
             },
         }) {
-            self.native_automation_recorder.editor_take = None;
-            self.native_automation_recorder.editor_arm = None;
+            self.recording.native_automation.editor_take = None;
+            self.recording.native_automation.editor_arm = None;
         }
         true
     }
@@ -378,7 +381,8 @@ impl EditorView {
         completion: &DeviceAutomationTakeCompletion,
     ) -> bool {
         let Some(capture) = self
-            .native_automation_recorder
+            .recording
+            .native_automation
             .editor_take
             .filter(|capture| capture.request_id == completion.request_id)
         else {
@@ -387,12 +391,12 @@ impl EditorView {
         match &completion.progress {
             Progress::Started | Progress::Pending => {}
             Progress::Committed => {
-                self.native_automation_recorder.editor_take = None;
-                if self.native_automation_recorder.editor_arm == Some(capture.arm) {
+                self.recording.native_automation.editor_take = None;
+                if self.recording.native_automation.editor_arm == Some(capture.arm) {
                     let mut next = capture.arm;
                     next.revision = event.state.revision;
-                    self.native_automation_recorder.editor_arm = Some(next);
-                    if let Some(group) = self.native_automation_recorder.editor_group.as_mut()
+                    self.recording.native_automation.editor_arm = Some(next);
+                    if let Some(group) = self.recording.native_automation.editor_group.as_mut()
                         && group.generation == capture.arm.generation
                         && group.revision == capture.arm.revision
                         && group.group().is_some_and(|target| {
@@ -404,11 +408,11 @@ impl EditorView {
                 }
             }
             Progress::Unchanged => {
-                self.native_automation_recorder.editor_take = None;
+                self.recording.native_automation.editor_take = None;
             }
             Progress::Retained(path) | Progress::CommittedWithRetainedCustody(path) => {
-                self.native_automation_recorder.editor_take = None;
-                self.native_automation_recorder.editor_arm = None;
+                self.recording.native_automation.editor_take = None;
+                self.recording.native_automation.editor_arm = None;
                 self.error = Some(
                     format!(
                         "automation take retained at {}",
@@ -418,8 +422,8 @@ impl EditorView {
                 );
             }
             _ => {
-                self.native_automation_recorder.editor_take = None;
-                self.native_automation_recorder.editor_arm = None;
+                self.recording.native_automation.editor_take = None;
+                self.recording.native_automation.editor_arm = None;
             }
         }
         true
@@ -435,12 +439,12 @@ impl EditorView {
             Request::StopPluginEditorRecording { request_id, .. } => (*request_id, false),
             _ => return false,
         };
-        if let Some(capture) = self.native_automation_recorder.editor_take.as_mut()
+        if let Some(capture) = self.recording.native_automation.editor_take.as_mut()
             && capture.request_id == request_id
         {
             if start {
-                self.native_automation_recorder.editor_take = None;
-                self.native_automation_recorder.editor_arm = None;
+                self.recording.native_automation.editor_take = None;
+                self.recording.native_automation.editor_arm = None;
             } else if !worker_closed {
                 capture.cancelling = false;
             }

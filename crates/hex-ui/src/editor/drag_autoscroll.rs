@@ -128,7 +128,7 @@ impl EditorView {
         cx: &mut Context<Self>,
     ) -> bool {
         if self.mode != EditorMode::Arrangement
-            || self.context_menu.is_some()
+            || self.interaction.context_menu.is_some()
             || self.persistence.opening_project
             || self.persistence.close_prompt_open
             || self.persistence.save_dialog_open
@@ -294,7 +294,7 @@ impl EditorView {
         }) else {
             return false;
         };
-        let handle = self.track_scroll.clone();
+        let handle = self.tracks.scroll.clone();
         let offset = handle.offset();
         let max_offset = handle.max_offset();
         let Some(next_y) = next_track_offset(

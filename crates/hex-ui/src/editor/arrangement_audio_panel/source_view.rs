@@ -362,7 +362,7 @@ pub(super) fn waveform_panel(
         }
     }
     if view.uses_sibling_playback_overlay() {
-        let slots = std::rc::Rc::clone(&view.playback_subviews.slots);
+        let slots = std::rc::Rc::clone(&view.audio_pub.playback_subviews.slots);
         let color = theme::color(theme::PaletteRole::Text);
         canvas_region = canvas_region.child(
             gpui::canvas(

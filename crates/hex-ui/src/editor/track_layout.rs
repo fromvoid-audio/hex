@@ -220,11 +220,12 @@ impl EditorView {
                     shift: true,
                     ..Modifiers::default()
                 });
-        let toggle_automation =
-            key == "a" && modifiers == Modifiers::default() && !self.computer_keyboard.enabled;
+        let toggle_automation = key == "a"
+            && modifiers == Modifiers::default()
+            && !self.recording.computer_keyboard.enabled;
         let plain_layout = matches!(key, "h" | "q")
             && modifiers == Modifiers::default()
-            && !self.computer_keyboard.enabled;
+            && !self.recording.computer_keyboard.enabled;
         if event.is_held {
             return false;
         }
@@ -248,11 +249,11 @@ impl EditorView {
             return false;
         }
         if toggle_overview {
-            self.track_layout.wheel_remainder = None;
-            if self.track_layout.overview.take().is_none() {
-                self.track_layout.overview = Some(BTreeMap::new());
+            self.tracks.layout.wheel_remainder = None;
+            if self.tracks.layout.overview.take().is_none() {
+                self.tracks.layout.overview = Some(BTreeMap::new());
             }
-            self.track_scroll.remeasure();
+            self.tracks.scroll.remeasure();
             cx.notify();
             return true;
         }
@@ -261,10 +262,13 @@ impl EditorView {
             cx.notify();
             return true;
         }
-        self.track_layout.wheel_remainder = None;
-        self.track_layout.heights.retain(|row, _| *row == Row::Main);
-        self.track_layout.overview = None;
-        self.track_scroll.remeasure();
+        self.tracks.layout.wheel_remainder = None;
+        self.tracks
+            .layout
+            .heights
+            .retain(|row, _| *row == Row::Main);
+        self.tracks.layout.overview = None;
+        self.tracks.scroll.remeasure();
         cx.notify();
         true
     }
@@ -296,23 +300,23 @@ impl EditorView {
             && self.state.is_some()
             && !self.track_resize_active()
             && !self.track_reorder_active()
-            && self.clip_name_edit.is_none()
+            && self.interaction.clip_name_edit.is_none()
             && !self.pending_clip_move_active()
-            && !self.gain_recorder.blocks_edits()
+            && !self.recording.gain.blocks_edits()
             && !self.midi_editor.recorder.blocks_edits()
-            && !self.audio_recorder.blocks_edits()
-            && !self.track_name.is_editing()
-            && !self.sections.naming()
-            && !self.sections.held()
+            && !self.recording.audio.blocks_edits()
+            && !self.tracks.name.is_editing()
+            && !self.timeline_nav.sections.naming()
+            && !self.timeline_nav.sections.held()
             && !self.section_install_pending()
             && !self.has_blocking_overlay()
             && !self.project_tempo_editing(cx)
             && !self.gain_numeric_editing(cx)
             && !self.clip_numeric_editing(cx)
             && !self.device_panel.has_pending_text_edit(cx)
-            && !self.track_gain_controls.has_pending_text_edit(cx)
-            && !self.gain_lane.pointer_is_active()
-            && !self.automation_view.devices.pointer_active()
+            && !self.tracks.gain_controls.has_pending_text_edit(cx)
+            && !self.tracks.gain_lane.pointer_is_active()
+            && !self.tracks.automation_view.devices.pointer_active()
             && !self.persistence.opening_project
             && !self.persistence.close_prompt_open
             && !self.persistence.project_open.busy()
@@ -345,18 +349,18 @@ impl EditorView {
     pub(super) fn track_view_change_available(&self, cx: &Context<Self>) -> bool {
         !(!self.drag_available()
             || self.edit_pending()
-            || self.track_name.is_editing()
-            || self.sections.naming()
-            || self.sections.held()
+            || self.tracks.name.is_editing()
+            || self.timeline_nav.sections.naming()
+            || self.timeline_nav.sections.held()
             || self.section_install_pending()
             || self.has_blocking_overlay()
             || self.project_tempo_editing(cx)
             || self.gain_numeric_editing(cx)
             || self.device_panel.sampler_parameter.numeric_draft_active()
-            || self.track_gain_controls.has_pending_draft(cx)
+            || self.tracks.gain_controls.has_pending_draft(cx)
             || super::device_panel::pending_send(self, cx).is_some()
-            || self.gain_lane.pointer_is_active()
-            || self.automation_view.devices.pointer_active()
+            || self.tracks.gain_lane.pointer_is_active()
+            || self.tracks.automation_view.devices.pointer_active()
             || self.clip_numeric_editing(cx)
             || self.persistence.project_open.busy()
             || self.persistence.pending_open_path.is_some()
@@ -384,7 +388,8 @@ impl EditorView {
             || self.state.is_none())
     }
     fn maximum_header_width(&self) -> f32 {
-        self.track_layout
+        self.tracks
+            .layout
             .available_width
             .map_or(MAX_HEADER_WIDTH, |width| {
                 (width - self.timeline_leading_buffer_width() - MIN_LANE_WIDTH)
@@ -394,7 +399,7 @@ impl EditorView {
     pub(super) fn capture_vertical_fit(&mut self) -> Option<VerticalFitSnapshot> {
         let state = self.state.clone()?;
         self.sync_track_layout(state.project.tracks());
-        if self.track_layout.generation != self.project_generation
+        if self.tracks.layout.generation != self.project_generation
             || !self
                 .timeline_caches
                 .arrangement_bounds
@@ -402,14 +407,14 @@ impl EditorView {
         {
             return None;
         }
-        let scroll = self.track_scroll.list.logical_scroll_top();
+        let scroll = self.tracks.scroll.list.logical_scroll_top();
         Some(VerticalFitSnapshot {
             generation: self.project_generation,
-            heights: self.track_layout.heights.clone(),
-            overview: self.track_layout.overview.clone(),
+            heights: self.tracks.layout.heights.clone(),
+            overview: self.tracks.layout.overview.clone(),
             anchor: self
                 .arrangement_list_ordinal(scroll.item_ix)
-                .and_then(|row| self.track_layout.tracks.get(row).copied()),
+                .and_then(|row| self.tracks.layout.tracks.get(row).copied()),
             scroll,
         })
     }
@@ -418,8 +423,8 @@ impl EditorView {
     /// Minimum operable row height wins when a large selection cannot fully fit.
     pub(super) fn fit_tracks_vertically(&mut self, members: &[TrackId]) -> bool {
         if self.track_resize_active()
-            || self.track_layout.generation != self.project_generation
-            || self.track_layout.revision != self.state.as_ref().map(|state| state.revision)
+            || self.tracks.layout.generation != self.project_generation
+            || self.tracks.layout.revision != self.state.as_ref().map(|state| state.revision)
         {
             return false;
         }
@@ -431,7 +436,8 @@ impl EditorView {
             return false;
         };
         let mut rows = self
-            .track_layout
+            .tracks
+            .layout
             .tracks
             .iter()
             .enumerate()
@@ -441,7 +447,7 @@ impl EditorView {
             return false;
         };
         let last = rows.next_back().unwrap_or(first);
-        let tracks = &self.track_layout.tracks[first..=last];
+        let tracks = &self.tracks.layout.tracks[first..=last];
         let first_row = self.arrangement_list_row(first);
         let last_row = self.arrangement_list_row(last);
         let proposal_height = self
@@ -455,7 +461,7 @@ impl EditorView {
             .sum();
         let height = ((area.height - extra - proposal_height) / tracks.len() as f32)
             .clamp(HEADER_ONLY_HEIGHT, area.height.max(TRACK_ROW_HEIGHT));
-        let scroll = self.track_scroll.list.logical_scroll_top();
+        let scroll = self.tracks.scroll.list.logical_scroll_top();
         if tracks
             .iter()
             .all(|id| (self.track_body_height(*id) - height).abs() < 0.01)
@@ -464,7 +470,7 @@ impl EditorView {
         {
             return false;
         }
-        let layout = &mut self.track_layout;
+        let layout = &mut self.tracks.layout;
         for id in &layout.tracks[first..=last] {
             layout
                 .overview
@@ -472,8 +478,9 @@ impl EditorView {
                 .unwrap_or(&mut layout.heights)
                 .insert(Row::Track(*id), height);
         }
-        self.track_scroll.remeasure();
-        self.track_scroll
+        self.tracks.scroll.remeasure();
+        self.tracks
+            .scroll
             .scroll_to_item(first_row, gpui::ScrollStrategy::Top);
         true
     }
@@ -504,21 +511,27 @@ impl EditorView {
         if let Some(overview) = prior.overview.as_mut() {
             overview.retain(retain);
         }
-        self.track_layout.heights = prior.heights;
-        self.track_layout.overview = prior.overview;
-        self.track_scroll.remeasure();
+        self.tracks.layout.heights = prior.heights;
+        self.tracks.layout.overview = prior.overview;
+        self.tracks.scroll.remeasure();
         let index = prior
             .anchor
-            .and_then(|id| self.track_layout.tracks.iter().position(|item| *item == id))
+            .and_then(|id| {
+                self.tracks
+                    .layout
+                    .tracks
+                    .iter()
+                    .position(|item| *item == id)
+            })
             .map(|ordinal| self.arrangement_list_row(ordinal))
             .unwrap_or(
                 prior
                     .scroll
                     .item_ix
-                    .min(self.track_scroll.list.item_count().saturating_sub(1)),
+                    .min(self.tracks.scroll.list.item_count().saturating_sub(1)),
             );
         let height = self.arrangement_list_row_height(index).unwrap_or(0.0);
-        self.track_scroll.list.scroll_to(gpui::ListOffset {
+        self.tracks.scroll.list.scroll_to(gpui::ListOffset {
             item_ix: index,
             offset_in_item: if f32::from(prior.scroll.offset_in_item).is_finite() {
                 prior.scroll.offset_in_item.clamp(px(0.0), px(height))
@@ -529,18 +542,19 @@ impl EditorView {
     }
 
     pub(super) fn track_header_width(&self) -> f32 {
-        self.track_layout
+        self.tracks
+            .layout
             .width
             .unwrap_or(DEFAULT_TRACK_HEADER_WIDTH)
             .clamp(TRACK_HEADER_WIDTH, self.maximum_header_width())
     }
     pub(super) fn track_resize_active(&self) -> bool {
-        self.track_layout.drag.is_some()
+        self.tracks.layout.drag.is_some()
     }
     /// True when a global header-width resize drag or a row-height drag on
     /// `track_id` specifically is active; avoids busting unrelated track headers.
     pub(super) fn track_resize_affects(&self, track_id: TrackId) -> bool {
-        match self.track_layout.drag.as_ref() {
+        match self.tracks.layout.drag.as_ref() {
             None => false,
             Some(drag) => match drag.track {
                 None => true, // global header width resize affects every header
@@ -558,7 +572,7 @@ impl EditorView {
     }
 
     pub(super) fn remember_row_size_scroll(&mut self) {
-        self.track_layout.wheel_scroll_start = Some(self.track_scroll.list.logical_scroll_top());
+        self.tracks.layout.wheel_scroll_start = Some(self.tracks.scroll.list.logical_scroll_top());
     }
 
     /// Bubbling dispatch lets nested controls own their wheel input first. Main
@@ -582,7 +596,7 @@ impl EditorView {
             return;
         }
         if !matches!(event.touch_phase, gpui::TouchPhase::Moved) {
-            self.track_layout.wheel_remainder = None;
+            self.tracks.layout.wheel_remainder = None;
         }
         // One physical wheel tick is one height step. Collect small trackpad
         // deltas on the hovered row before applying a step.
@@ -605,10 +619,10 @@ impl EditorView {
         // GPUI's list applies its native wheel delta before row listeners run.
         // Restore its captured position when sizing claims the input, including
         // sub-step deltas and events at a height limit.
-        if let Some(scroll) = self.track_layout.wheel_scroll_start.take()
+        if let Some(scroll) = self.tracks.layout.wheel_scroll_start.take()
             && track.is_some()
         {
-            self.track_scroll.list.scroll_to(scroll);
+            self.tracks.scroll.list.scroll_to(scroll);
         }
         if event.is_momentum
             || matches!(
@@ -620,13 +634,14 @@ impl EditorView {
         }
         let row = track.map_or(Row::Main, Row::Track);
         let remainder = self
-            .track_layout
+            .tracks
+            .layout
             .wheel_remainder
             .filter(|(owner, _)| *owner == row)
             .map_or(0.0, |(_, remainder)| remainder);
         let units = remainder + delta.clamp(-2.0, 2.0);
         let steps = units.trunc();
-        self.track_layout.wheel_remainder = Some((row, units - steps));
+        self.tracks.layout.wheel_remainder = Some((row, units - steps));
         if steps == 0.0 {
             return;
         }
@@ -635,7 +650,7 @@ impl EditorView {
         if (height - original) * steps <= 0.0 {
             return;
         }
-        self.track_layout.active_heights_mut().insert(row, height);
+        self.tracks.layout.active_heights_mut().insert(row, height);
         self.invalidate_track_size(track);
         if let Some(track) = track {
             self.keep_resized_track_top_in_view(track);
@@ -649,13 +664,13 @@ impl EditorView {
     // was scrolled above the viewport top, bring it to the viewport top so it
     // stays visible and never scrolls off-screen when shrunk.
     fn keep_resized_track_top_in_view(&self, track: TrackId) {
-        let Some(ordinal) = self.track_layout.tracks.iter().position(|id| *id == track) else {
+        let Some(ordinal) = self.tracks.layout.tracks.iter().position(|id| *id == track) else {
             return;
         };
         let index = self.arrangement_list_row(ordinal);
-        let scroll = self.track_scroll.list.logical_scroll_top();
+        let scroll = self.tracks.scroll.list.logical_scroll_top();
         if scroll.item_ix > index || (scroll.item_ix == index && scroll.offset_in_item > px(0.0)) {
-            self.track_scroll.list.scroll_to(gpui::ListOffset {
+            self.tracks.scroll.list.scroll_to(gpui::ListOffset {
                 item_ix: index,
                 offset_in_item: px(0.0),
             });
@@ -699,11 +714,12 @@ impl EditorView {
         self.row_body_height(Row::Main)
     }
     fn row_body_height(&self, row: Row) -> f32 {
-        self.track_layout
+        self.tracks
+            .layout
             .active_heights()
             .get(&row)
             .copied()
-            .unwrap_or(if self.track_layout.overview.is_some() {
+            .unwrap_or(if self.tracks.layout.overview.is_some() {
                 HEADER_ONLY_HEIGHT
             } else {
                 TRACK_ROW_HEIGHT
@@ -711,8 +727,9 @@ impl EditorView {
     }
     pub(super) fn track_height(&self, track: TrackId) -> f32 {
         self.track_body_height(track)
-            + if self.automation_view.enabled {
-                self.automation_view
+            + if self.tracks.automation_view.enabled {
+                self.tracks
+                    .automation_view
                     .devices
                     .extra_height(super::device_panel::DevicePanelOwner::Track(track))
             } else {
@@ -721,17 +738,17 @@ impl EditorView {
     }
     /// Visibility can change with active-track selection without a project edit.
     pub(super) fn invalidate_arrangement_track_layout(&mut self) {
-        self.track_layout.revision = None;
+        self.tracks.layout.revision = None;
     }
 
     // The virtual list counts provisional rows. Editing and selection keep
     // using the canonical ordinals and IDs.
     pub(super) fn arrangement_list_row(&self, ordinal: usize) -> usize {
-        self.track_layout.proposals.track_row(ordinal)
+        self.tracks.layout.proposals.track_row(ordinal)
     }
 
     pub(super) fn arrangement_list_ordinal(&self, row: usize) -> Option<usize> {
-        self.track_layout.proposals.track_ordinal(row)
+        self.tracks.layout.proposals.track_ordinal(row)
     }
 
     pub(super) fn arrangement_list_track_index(&self, row: usize) -> Option<usize> {
@@ -743,47 +760,48 @@ impl EditorView {
             return Some(TRACK_ROW_HEIGHT);
         }
         let id = *self
-            .track_layout
+            .tracks
+            .layout
             .tracks
             .get(self.arrangement_list_ordinal(row)?)?;
         Some(self.track_height(id))
     }
 
     pub(super) fn arrangement_proposal_at(&self, row: usize) -> Option<TrackProposal> {
-        self.track_layout.proposals.at(row)
+        self.tracks.layout.proposals.at(row)
     }
 
     pub(super) fn arrangement_proposal_rows(
         &self,
     ) -> impl DoubleEndedIterator<Item = usize> + ExactSizeIterator + '_ {
-        self.track_layout.proposals.indices()
+        self.tracks.layout.proposals.indices()
     }
 
     pub(super) fn sync_track_layout(&mut self, tracks: &[hex_project::Track]) {
-        if self.track_layout.generation != self.project_generation {
-            self.track_layout.heights.clear();
-            self.track_layout.overview = None;
-            self.track_layout.drag = None;
-            self.track_layout.wheel_remainder = None;
-            self.track_layout.wheel_scroll_start = None;
-            self.track_layout.generation = self.project_generation;
-            self.track_layout.tracks.clear();
-            self.track_layout.proposals = ProposalRows::default();
-            self.track_layout.proposal_anchors.clear();
-            self.track_scroll.list.reset(0);
-            self.track_layout.revision = None;
+        if self.tracks.layout.generation != self.project_generation {
+            self.tracks.layout.heights.clear();
+            self.tracks.layout.overview = None;
+            self.tracks.layout.drag = None;
+            self.tracks.layout.wheel_remainder = None;
+            self.tracks.layout.wheel_scroll_start = None;
+            self.tracks.layout.generation = self.project_generation;
+            self.tracks.layout.tracks.clear();
+            self.tracks.layout.proposals = ProposalRows::default();
+            self.tracks.layout.proposal_anchors.clear();
+            self.tracks.scroll.list.reset(0);
+            self.tracks.layout.revision = None;
         }
         let revision = self.state.as_ref().map(|state| state.revision);
         let focus_ranges = self.arrangement_focus_ranges();
         let proposal_anchors = self.track_proposal_anchors();
-        if self.track_layout.revision == revision
-            && self.track_layout.focus_ranges == focus_ranges
-            && self.track_layout.proposal_anchors == proposal_anchors
+        if self.tracks.layout.revision == revision
+            && self.tracks.layout.focus_ranges == focus_ranges
+            && self.tracks.layout.proposal_anchors == proposal_anchors
         {
             return;
         }
-        self.track_layout.revision = revision;
-        self.track_layout.focus_ranges = focus_ranges;
+        self.tracks.layout.revision = revision;
+        self.tracks.layout.focus_ranges = focus_ranges;
         let ids = tracks
             .iter()
             .filter(|t| self.arrangement_track_visible(t.id()))
@@ -795,27 +813,27 @@ impl EditorView {
             &proposal_anchors,
             |_| true,
         );
-        self.track_layout.proposal_anchors = proposal_anchors;
-        let tracks_changed = self.track_layout.tracks != ids;
+        self.tracks.layout.proposal_anchors = proposal_anchors;
+        let tracks_changed = self.tracks.layout.tracks != ids;
         if tracks_changed {
-            if let Some(drag) = self.track_layout.drag.take() {
+            if let Some(drag) = self.tracks.layout.drag.take() {
                 self.restore_track_resize(drag);
             }
-            self.track_layout.heights.retain(|row, _| {
+            self.tracks.layout.heights.retain(|row, _| {
                 row.track()
                     .is_none_or(|id| tracks.iter().any(|t| t.id() == id))
             });
-            if let Some(heights) = self.track_layout.overview.as_mut() {
+            if let Some(heights) = self.tracks.layout.overview.as_mut() {
                 heights.retain(|row, _| {
                     row.track()
                         .is_none_or(|id| tracks.iter().any(|t| t.id() == id))
                 });
             }
         }
-        if tracks_changed || self.track_layout.proposals != proposals {
-            let mut top = self.track_scroll.list.logical_scroll_top();
+        if tracks_changed || self.tracks.layout.proposals != proposals {
+            let mut top = self.tracks.scroll.list.logical_scroll_top();
             let old_ordinal = self.arrangement_list_ordinal(top.item_ix);
-            let anchor = old_ordinal.and_then(|row| self.track_layout.tracks.get(row).copied());
+            let anchor = old_ordinal.and_then(|row| self.tracks.layout.tracks.get(row).copied());
             let new_ordinal = anchor
                 .and_then(|id| ids.iter().position(|item| *item == id))
                 .unwrap_or(
@@ -823,8 +841,8 @@ impl EditorView {
                         .unwrap_or(top.item_ix)
                         .min(ids.len().saturating_sub(1)),
                 );
-            let prior = std::mem::replace(&mut self.track_layout.proposals, proposals);
-            let new = &self.track_layout.proposals;
+            let prior = std::mem::replace(&mut self.tracks.layout.proposals, proposals);
+            let new = &self.tracks.layout.proposals;
             let count = ids.len() + new.indices().len();
             top.item_ix = if old_ordinal.is_none() {
                 prior
@@ -836,45 +854,45 @@ impl EditorView {
             };
             if !tracks_changed {
                 for row in prior.indices().rev() {
-                    self.track_scroll.list.splice(row..row + 1, 0);
+                    self.tracks.scroll.list.splice(row..row + 1, 0);
                 }
                 for row in new.indices() {
-                    self.track_scroll.list.splice(row..row, 1);
+                    self.tracks.scroll.list.splice(row..row, 1);
                 }
-                let _ = self.track_scroll.list.clone().measure_all();
+                let _ = self.tracks.scroll.list.clone().measure_all();
             } else if prior.indices().len() > 0 || new.indices().len() > 0 {
-                self.track_scroll.list.reset(count);
-            } else if let Some((from, to)) = single_row_move(&self.track_layout.tracks, &ids) {
+                self.tracks.scroll.list.reset(count);
+            } else if let Some((from, to)) = single_row_move(&self.tracks.layout.tracks, &ids) {
                 // Cached sizes belong to stable TrackIds. Preserve every
                 // unchanged row; only the inserted moved row loses its size.
                 // GPUI still scans bounded metadata, but constructs elements
                 // only for unmeasured/visible rows instead of all100+ tracks.
-                self.track_scroll.list.splice(from..from + 1, 0);
-                self.track_scroll.list.splice(to..to, 1);
-                let _ = self.track_scroll.list.clone().measure_all();
+                self.tracks.scroll.list.splice(from..from + 1, 0);
+                self.tracks.scroll.list.splice(to..to, 1);
+                let _ = self.tracks.scroll.list.clone().measure_all();
             } else if let Some((removed, inserted)) =
-                row_count_change(&self.track_layout.tracks, &ids)
+                row_count_change(&self.tracks.layout.tracks, &ids)
             {
-                self.track_scroll.list.splice(removed, inserted);
-                let _ = self.track_scroll.list.clone().measure_all();
+                self.tracks.scroll.list.splice(removed, inserted);
+                let _ = self.tracks.scroll.list.clone().measure_all();
             } else {
                 // Other structural changes keep the full measurement path.
-                self.track_scroll.list.reset(ids.len());
+                self.tracks.scroll.list.reset(ids.len());
             }
-            self.track_scroll.list.scroll_to(top);
+            self.tracks.scroll.list.scroll_to(top);
             if let Some(row) = new
                 .row_of(TrackProposal::AudioImport(0))
                 .or_else(|| new.latest_row())
                 && new.at(row).is_some_and(|item| prior.row_of(item).is_none())
             {
-                self.track_scroll.list.scroll_to_reveal_item(row);
+                self.tracks.scroll.list.scroll_to_reveal_item(row);
             }
-            self.track_layout.tracks = ids;
+            self.tracks.layout.tracks = ids;
         }
-        if let Some((id, offset)) = self.arrangement_focus.pending_restore.take()
-            && let Some(item_ix) = self.track_layout.tracks.iter().position(|t| *t == id)
+        if let Some((id, offset)) = self.timeline_nav.arrangement_focus.pending_restore.take()
+            && let Some(item_ix) = self.tracks.layout.tracks.iter().position(|t| *t == id)
         {
-            self.track_scroll.list.scroll_to(gpui::ListOffset {
+            self.tracks.scroll.list.scroll_to(gpui::ListOffset {
                 item_ix: self.arrangement_list_row(item_ix),
                 offset_in_item: offset,
             });
@@ -882,10 +900,10 @@ impl EditorView {
     }
     fn invalidate_track_size(&self, track: Option<TrackId>) {
         if let Some(id) = track
-            && let Some(index) = self.track_layout.tracks.iter().position(|t| *t == id)
+            && let Some(index) = self.tracks.layout.tracks.iter().position(|t| *t == id)
         {
             let index = self.arrangement_list_row(index);
-            self.track_scroll.invalidate(index..index + 1, 1);
+            self.tracks.scroll.invalidate(index..index + 1, 1);
         }
     }
     fn capture_track_resize(
@@ -918,13 +936,13 @@ impl EditorView {
                     return;
                 };
                 let _ = owner.update(cx, |view, cx| {
-                    if !view.track_layout.drag.as_ref().is_some_and(|d| {
+                    if !view.tracks.layout.drag.as_ref().is_some_and(|d| {
                         d.track == track && d.generation == generation && d.revision == revision
                     }) {
                         return;
                     }
                     view.reconcile_track_resize(window, cx);
-                    if view.track_layout.drag.is_none() {
+                    if view.tracks.layout.drag.is_none() {
                         return;
                     }
                     if !f32::from(position.x).is_finite() || !f32::from(position.y).is_finite() {
@@ -942,14 +960,14 @@ impl EditorView {
                         cx,
                     );
                     if released.is_some() {
-                        view.track_layout.drag = None;
+                        view.tracks.layout.drag = None;
                         cx.notify();
                     }
                 });
             },
             move |_, cx| {
                 let _ = cancelled.update(cx, |view, cx| {
-                    if view.track_layout.drag.as_ref().is_some_and(|d| {
+                    if view.tracks.layout.drag.as_ref().is_some_and(|d| {
                         d.track == track && d.generation == generation && d.revision == revision
                     }) {
                         view.cancel_track_resize(cx);
@@ -971,7 +989,7 @@ impl EditorView {
             || !self.drag_available()
             || self.track_resize_active()
             || self.edit_pending()
-            || self.track_gain_controls.has_pending_draft(cx)
+            || self.tracks.gain_controls.has_pending_draft(cx)
             || self.gain_numeric_editing(cx)
             || self.has_blocking_overlay()
             || self.interaction.arrangement_pan.is_some()
@@ -1005,17 +1023,17 @@ impl EditorView {
         if !self.capture_track_resize(track, revision, window, cx) {
             return;
         }
-        self.track_layout.wheel_remainder = None;
-        self.track_layout.drag = Some(ResizeDrag {
+        self.tracks.layout.wheel_remainder = None;
+        self.tracks.layout.drag = Some(ResizeDrag {
             track,
             pointer,
             original,
             generation: self.project_generation,
             revision,
-            previous_width: self.track_layout.width,
+            previous_width: self.tracks.layout.width,
             // A modifier may change during capture: retain every custom height
             // once so all live updates have one complete cancellation owner.
-            previous_heights: track.map(|_| self.track_layout.active_heights().clone()),
+            previous_heights: track.map(|_| self.tracks.layout.active_heights().clone()),
             maximum,
             moved: false,
         });
@@ -1035,7 +1053,8 @@ impl EditorView {
     }
     pub(super) fn reconcile_track_resize(&mut self, window: &Window, cx: &mut Context<Self>) {
         if self
-            .track_layout
+            .tracks
+            .layout
             .drag
             .as_ref()
             .is_some_and(|drag| !self.track_resize_current(drag) || !self.focus.is_focused(window))
@@ -1044,7 +1063,7 @@ impl EditorView {
         }
     }
     fn update_track_resize(&mut self, x: f32, y: f32, all_tracks: bool, cx: &mut Context<Self>) {
-        let Some(drag) = self.track_layout.drag.as_ref() else {
+        let Some(drag) = self.tracks.layout.drag.as_ref() else {
             return;
         };
         if !self.track_resize_current(drag) {
@@ -1066,12 +1085,13 @@ impl EditorView {
                 pointer - drag.pointer
             };
             let height = stepped_height(drag.original + delta, drag.maximum);
-            if let Some(drag) = self.track_layout.drag.as_mut() {
+            if let Some(drag) = self.tracks.layout.drag.as_mut() {
                 drag.moved = true;
             }
             if all_tracks {
                 if self
-                    .track_layout
+                    .tracks
+                    .layout
                     .tracks
                     .iter()
                     .all(|id| self.track_body_height(*id) == height)
@@ -1079,18 +1099,21 @@ impl EditorView {
                 {
                     return;
                 }
-                let layout = &mut self.track_layout;
+                let layout = &mut self.tracks.layout;
                 let heights = layout.overview.as_mut().unwrap_or(&mut layout.heights);
                 for id in &layout.tracks {
                     heights.insert(Row::Track(*id), height);
                 }
                 heights.insert(Row::Main, height);
-                self.track_scroll.remeasure();
+                self.tracks.scroll.remeasure();
             } else {
                 if height == self.row_body_height(track) {
                     return;
                 }
-                self.track_layout.active_heights_mut().insert(track, height);
+                self.tracks
+                    .layout
+                    .active_heights_mut()
+                    .insert(track, height);
                 self.invalidate_track_size(track.track());
             }
         } else {
@@ -1099,7 +1122,7 @@ impl EditorView {
             if width == self.track_header_width() {
                 return;
             }
-            self.track_layout.width = Some(width);
+            self.tracks.layout.width = Some(width);
         }
         cx.notify();
     }
@@ -1108,14 +1131,14 @@ impl EditorView {
             return;
         }
         if let Some(previous) = drag.previous_heights {
-            *self.track_layout.active_heights_mut() = previous;
-            self.track_scroll.remeasure();
+            *self.tracks.layout.active_heights_mut() = previous;
+            self.tracks.scroll.remeasure();
         } else {
-            self.track_layout.width = drag.previous_width;
+            self.tracks.layout.width = drag.previous_width;
         }
     }
     pub(super) fn cancel_track_resize(&mut self, cx: &mut Context<Self>) -> bool {
-        let Some(drag) = self.track_layout.drag.take() else {
+        let Some(drag) = self.tracks.layout.drag.take() else {
             return false;
         };
         self.restore_track_resize(drag);
@@ -1199,7 +1222,7 @@ impl EditorView {
             |_, _, _| (),
             move |_, _, window, cx| {
                 let view = entity.read(cx);
-                if let Some(drag) = view.track_layout.drag.as_ref()
+                if let Some(drag) = view.tracks.layout.drag.as_ref()
                     && view.track_resize_current(drag)
                     && view.focus.is_focused(window)
                 {
@@ -1252,7 +1275,7 @@ mod tests {
             .center();
         visual.simulate_click(toggle, gpui::Modifiers::default());
         editor.update(&mut visual, |view, cx| {
-            view.gain_lane.track = Some(track);
+            view.tracks.gain_lane.track = Some(track);
             cx.notify();
         });
         visual.run_until_parked();
@@ -1276,9 +1299,13 @@ mod tests {
             .expect("authored gain point")
             .center();
         visual.simulate_mouse_down(at, MouseButton::Left, Modifiers::default());
-        editor.read_with(&visual, |view, _| assert!(view.gain_lane.draft.is_some()));
+        editor.read_with(&visual, |view, _| {
+            assert!(view.tracks.gain_lane.draft.is_some())
+        });
         visual.simulate_click(sampler_at, Modifiers::default());
-        editor.read_with(&visual, |view, _| assert!(view.gain_lane.pending.is_some()));
+        editor.read_with(&visual, |view, _| {
+            assert!(view.tracks.gain_lane.pending.is_some())
+        });
         visual.simulate_keystrokes("cmd-a");
         visual.simulate_input("invalid");
         editor.read_with(&visual, |view, _| {
@@ -1290,7 +1317,7 @@ mod tests {
         visual.simulate_mouse_up(at, MouseButton::Left, Modifiers::default());
         pump(&mut visual, &editor);
         editor.read_with(&visual, |view, _| {
-            assert!(view.gain_lane.pending.is_none());
+            assert!(view.tracks.gain_lane.pending.is_none());
             assert!(view.error.as_ref().is_some_and(|error| {
                 error
                     .to_string()
@@ -1353,7 +1380,7 @@ mod tests {
                 crate::editor::sampler_parameter::tests::sampler_text(view, cx),
                 "invalid"
             );
-            assert!(!view.automation_view.devices.point_draft_active());
+            assert!(!view.tracks.automation_view.devices.point_draft_active());
         });
         visual.simulate_mouse_up(at, MouseButton::Left, CMD);
         editor.update(&mut visual, |view, cx| {
@@ -1372,11 +1399,11 @@ mod tests {
         let sampler_at = visual.debug_bounds(selector).unwrap().center();
         visual.simulate_mouse_down(next, MouseButton::Left, CMD);
         editor.read_with(&visual, |view, _| {
-            assert!(view.automation_view.devices.point_draft_active());
+            assert!(view.tracks.automation_view.devices.point_draft_active());
         });
         visual.simulate_mouse_down(sampler_at, MouseButton::Left, Modifiers::default());
         editor.read_with(&visual, |view, _| {
-            assert!(view.automation_view.devices.point_draft_active());
+            assert!(view.tracks.automation_view.devices.point_draft_active());
             assert!(!view.device_panel.sampler_parameter.numeric_draft_active());
         });
         visual.simulate_mouse_up(next, MouseButton::Left, CMD);

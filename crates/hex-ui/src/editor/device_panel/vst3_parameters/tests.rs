@@ -326,7 +326,7 @@ fn vst3_header_and_list_bounds_stay_fixed_across_touch_states(cx: &mut gpui::Tes
     visual.run_until_parked();
 
     let (revision, before) = editor.update(&mut visual, |view, cx| {
-        view.automation_view.enabled = true;
+        view.tracks.automation_view.enabled = true;
         let state = view.state.as_ref().unwrap();
         cx.notify();
         (state.revision, state.project.clone())
@@ -382,7 +382,7 @@ fn vst3_header_and_list_bounds_stay_fixed_across_touch_states(cx: &mut gpui::Tes
         assert_eq!(panel.rows().unwrap()[0].normalized, 0.2);
         assert_eq!(panel.rows().unwrap()[1].normalized, 0.3);
         panel.last_touched = None;
-        view.automation_view.enabled = false;
+        view.tracks.automation_view.enabled = false;
         cx.notify();
     });
     visual.run_until_parked();

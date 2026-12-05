@@ -312,7 +312,11 @@ fn menu(visual: &mut VisualTestContext, device: DeviceId) {
 }
 fn labels(editor: &Entity<EditorView>, cx: &TestAppContext, expected: &[&str]) {
     editor.read_with(cx, |view, _| {
-        let menu = view.context_menu.as_ref().expect("comparison menu");
+        let menu = view
+            .interaction
+            .context_menu
+            .as_ref()
+            .expect("comparison menu");
         assert_eq!(
             menu.items.iter().map(|item| item.label).collect::<Vec<_>>(),
             expected
@@ -472,7 +476,11 @@ fn device_comparison_period_respects_browser_ime_musical_and_modal_focus(cx: &mu
     });
     editor.read_with(cx, |view, _| {
         assert!(
-            view.computer_keyboard.held().iter().any(Option::is_some),
+            view.recording
+                .computer_keyboard
+                .held()
+                .iter()
+                .any(Option::is_some),
             "musical p must still sound outside device focus"
         );
         assert_eq!(view.state.as_ref().unwrap().project, original);
@@ -807,7 +815,9 @@ fn device_comparison_stale_menu_removal_preserves_real_keyboard_undo(cx: &mut Te
     });
     pump_until(&editor, cx, settled);
     visual.run_until_parked();
-    editor.read_with(cx, |view, _| assert!(view.context_menu.is_none()));
+    editor.read_with(cx, |view, _| {
+        assert!(view.interaction.context_menu.is_none())
+    });
     visual.update(|window, cx| editor.read_with(cx, |view, _| {
         eprintln!("stale menu trace before undo: root_focus={} any_focus={} can_undo={} worker={} error={:?}", view.focus.is_focused(window), window.focused(cx).is_some(), view.state.as_ref().unwrap().can_undo, view.worker_requests_pending, view.error);
     }));
@@ -1547,11 +1557,11 @@ fn comparison_callback_fixture(cx: &mut TestAppContext, recovery_error: bool) {
             spectrum_error: None,
             mode: hex_session::DocumentAudioMode::Resident,
         });
-        view.computer_keyboard.enabled = true;
-        view.computer_keyboard.input = Some(keyboard.clone());
-        view.computer_keyboard.target = Some((0, state.revision, track));
-        view.computer_keyboard.request_id = 1;
-        assert!(view.computer_keyboard.key_down("a", false));
+        view.recording.computer_keyboard.enabled = true;
+        view.recording.computer_keyboard.input = Some(keyboard.clone());
+        view.recording.computer_keyboard.target = Some((0, state.revision, track));
+        view.recording.computer_keyboard.request_id = 1;
+        assert!(view.recording.computer_keyboard.key_down("a", false));
         view.audio_pub
             .audio_admission
             .canonical_revision(ProjectRevision {
@@ -1707,7 +1717,7 @@ fn comparison_callback_fixture(cx: &mut TestAppContext, recovery_error: bool) {
                 state.revision
             );
             assert_eq!(
-                view.computer_keyboard.target,
+                view.recording.computer_keyboard.target,
                 Some((0, state.revision, track))
             );
         }
@@ -1782,10 +1792,10 @@ fn comparison_callback_fixture(cx: &mut TestAppContext, recovery_error: bool) {
             "comparison-only authoring must preserve held keyboard input"
         );
         assert!(Arc::ptr_eq(
-            view.computer_keyboard.input.as_ref().unwrap(),
+            view.recording.computer_keyboard.input.as_ref().unwrap(),
             &keyboard
         ));
-        assert!(view.computer_keyboard.held()[0].is_some());
+        assert!(view.recording.computer_keyboard.held()[0].is_some());
         let current = view.state.as_ref().unwrap().clone();
         assert_eq!(view.applied_project_revision(), Some(current.revision));
         assert_eq!(
@@ -1816,7 +1826,7 @@ fn comparison_callback_fixture(cx: &mut TestAppContext, recovery_error: bool) {
         view.receive(event);
         if recovery_error {
             assert!(view.diagnostics.recovery_failure.as_ref().unwrap().explanation.contains("recovery directory must be a real directory"));
-            assert_eq!(view.computer_keyboard.target, Some((0, next.revision, track)));
+            assert_eq!(view.recording.computer_keyboard.target, Some((0, next.revision, track)));
             assert!(!keyboard.is_cancelled());
             assert!(Arc::ptr_eq(next.canonical_audio_source.as_ref().unwrap(), &source));
         }
@@ -1852,7 +1862,7 @@ fn comparison_callback_fixture(cx: &mut TestAppContext, recovery_error: bool) {
             assert_eq!(view.applied_project_revision(), Some(next.revision));
             assert_eq!(view.audio_pub.audio_admission.current().unwrap().audio_revision, Some(audio_revision));
             assert!(!keyboard.is_cancelled());
-            assert!(view.computer_keyboard.held()[0].is_some());
+            assert!(view.recording.computer_keyboard.held()[0].is_some());
         }
         // Repeated status reconstruction is idempotent, not a new publication.
         view.tick(cx);

@@ -211,7 +211,8 @@ impl gpui::Render for OperatorTabPanel {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl gpui::IntoElement {
         self.0.update(cx, |editor, cx| {
             editor.wake_poll_if_busy();
-            view(editor, Some(window), cx)
+            let mut hovered = None;
+            view(editor, &mut hovered, Some(window), cx)
         })
     }
 }

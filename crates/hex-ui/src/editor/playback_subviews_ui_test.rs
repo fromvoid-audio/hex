@@ -219,7 +219,7 @@ fn steady_playback_ticks_do_not_rerender_root_editor_view(cx: &mut TestAppContex
 
     let baseline_editor_renders = editor.read_with(&visual, |view, _| view.render_count);
     let baseline_subviews = editor.read_with(&visual, |view, cx| {
-        view.playback_subviews.subview_render_counts(cx)
+        view.audio_pub.playback_subviews.subview_render_counts(cx)
     });
 
     let track_fill_selector =
@@ -271,7 +271,7 @@ fn steady_playback_ticks_do_not_rerender_root_editor_view(cx: &mut TestAppContex
 
     let after_arrangement_renders = editor.read_with(&visual, |view, _| view.render_count);
     let after_arrangement_subviews = editor.read_with(&visual, |view, cx| {
-        view.playback_subviews.subview_render_counts(cx)
+        view.audio_pub.playback_subviews.subview_render_counts(cx)
     });
 
     // Switch to Console view and settle its initial mount/layout pass, then
@@ -290,7 +290,10 @@ fn steady_playback_ticks_do_not_rerender_root_editor_view(cx: &mut TestAppContex
 
     let console_baseline_renders = editor.read_with(&visual, |view, _| view.render_count);
     let console_baseline_meters = editor.read_with(&visual, |view, cx| {
-        view.playback_subviews.subview_render_counts(cx).live_meters
+        view.audio_pub
+            .playback_subviews
+            .subview_render_counts(cx)
+            .live_meters
     });
     let mut saw_console_meter = false;
     let mut console_root_redraw = false;
@@ -322,7 +325,10 @@ fn steady_playback_ticks_do_not_rerender_root_editor_view(cx: &mut TestAppContex
     }
     let console_after_renders = editor.read_with(&visual, |view, _| view.render_count);
     let console_after_meters = editor.read_with(&visual, |view, cx| {
-        view.playback_subviews.subview_render_counts(cx).live_meters
+        view.audio_pub
+            .playback_subviews
+            .subview_render_counts(cx)
+            .live_meters
     });
 
     // Always close audio output before assertions so `_output_serial` never
@@ -574,8 +580,13 @@ fn opening_foreground_overlay_after_cached_playback_tick_rebuilds_track_headers_
     // outer cache while inner TrackHeaderView states are carried across a frame
     // whose text layout count changes.
     visual.update(|window, cx| {
-        let overlay = editor.read(cx).playback_subviews.overlay.clone();
-        let cpu = editor.read(cx).playback_subviews.cpu_meter.clone();
+        let overlay = editor.read(cx).audio_pub.playback_subviews.overlay.clone();
+        let cpu = editor
+            .read(cx)
+            .audio_pub
+            .playback_subviews
+            .cpu_meter
+            .clone();
         cpu.update(cx, |view, cx| {
             view.sync(
                 "0%".into(),
@@ -681,7 +692,8 @@ fn pulsing_edit_cursor_and_locked_play_start_do_not_rerender_editor_view_or_pin_
 
     let baseline_editor_renders = editor.read_with(&visual, |view, _| view.render_count);
     let baseline_cursor_renders = editor.read_with(&visual, |view, cx| {
-        view.playback_subviews
+        view.audio_pub
+            .playback_subviews
             .subview_render_counts(cx)
             .arrangement_edit_cursor
     });
@@ -704,7 +716,7 @@ fn pulsing_edit_cursor_and_locked_play_start_do_not_rerender_editor_view_or_pin_
             }
             let root = view.observe_audio_frame_for_tick(None, false, false, now, cx);
             assert!(
-                !view.playback_subviews.take_tick_activity(),
+                !view.audio_pub.playback_subviews.take_tick_activity(),
                 "cursor pulse must not mark playback tick activity or reset PollCadence"
             );
             root
@@ -721,7 +733,8 @@ fn pulsing_edit_cursor_and_locked_play_start_do_not_rerender_editor_view_or_pin_
         "EditorView render count must remain constant across edit-cursor and locked-marker pulses"
     );
     let after_cursor_renders = editor.read_with(&visual, |view, cx| {
-        view.playback_subviews
+        view.audio_pub
+            .playback_subviews
             .subview_render_counts(cx)
             .arrangement_edit_cursor
     });
@@ -756,7 +769,7 @@ fn pulsing_edit_cursor_and_locked_play_start_do_not_rerender_editor_view_or_pin_
         });
     }
     assert!(
-        editor.read_with(&visual, |view, _| view.poll_cadence.is_idle()),
+        editor.read_with(&visual, |view, _| view.diagnostics.poll_cadence.is_idle()),
         "PollCadence must sleep cleanly when stopped/idle with active edit_cursor and locked_play_start"
     );
     assert_eq!(
@@ -856,7 +869,8 @@ fn audio_detail_playhead_isolates_from_editor_view_during_playback(cx: &mut Test
 
     let baseline_editor_renders = editor.read_with(&visual, |view, _| view.render_count);
     let baseline_detail_renders = editor.read_with(&visual, |view, cx| {
-        view.playback_subviews
+        view.audio_pub
+            .playback_subviews
             .subview_render_counts(cx)
             .audio_detail_playhead
     });
@@ -883,7 +897,8 @@ fn audio_detail_playhead_isolates_from_editor_view_during_playback(cx: &mut Test
         "EditorView render count must stay constant while audio detail playhead advances"
     );
     let after_detail_renders = editor.read_with(&visual, |view, cx| {
-        view.playback_subviews
+        view.audio_pub
+            .playback_subviews
             .subview_render_counts(cx)
             .audio_detail_playhead
     });
@@ -932,7 +947,7 @@ fn hovered_device_meter_and_eq8_spectrum_do_not_rerender_editor_view(cx: &mut Te
         view.selected_track = Some(track);
         view.audio_detail.clip_view_open = true;
         view.device_panel.active = true;
-        crate::editor::device_panel::set_hovered_meter_for_test(view, Some(device_id));
+        crate::editor::device_panel::set_hovered_meter_for_test(view, Some(device_id), cx);
         cx.notify();
         callback
     });
@@ -1629,13 +1644,17 @@ fn windows_header_drag_does_not_prevent_default_and_retains_control_hitboxes_acr
         gpui::WindowControlArea::Close,
     ];
     let areas_before = editor.read_with(&visual, |view, _| {
-        view.playback_subviews.window_controls.cached_areas()
+        view.audio_pub
+            .playback_subviews
+            .window_controls
+            .cached_areas()
     });
     assert_eq!(areas_before, expected);
 
     let baseline_renders = editor.read_with(&visual, |view, _| view.render_count);
     editor.update(&mut visual, |view, cx| {
-        view.playback_subviews
+        view.audio_pub
+            .playback_subviews
             .position_readout
             .update(cx, |_, cx| cx.notify());
     });
@@ -1650,12 +1669,18 @@ fn windows_header_drag_does_not_prevent_default_and_retains_control_hitboxes_acr
     );
     assert!(
         editor.read_with(&visual, |view, _| {
-            view.playback_subviews.window_controls.replayed_last_frame()
+            view.audio_pub
+                .playback_subviews
+                .window_controls
+                .replayed_last_frame()
         }),
         "cached EditorView replay must re-insert cached WindowControlArea hitboxes"
     );
     let areas_after = editor.read_with(&visual, |view, _| {
-        view.playback_subviews.window_controls.cached_areas()
+        view.audio_pub
+            .playback_subviews
+            .window_controls
+            .cached_areas()
     });
     assert_eq!(areas_after, expected);
     assert_eq!(
@@ -1777,7 +1802,7 @@ fn unhovered_device_meters_tick_isolated_and_survive_transient_handoff_without_r
             tuning_preview_identity: None,
         });
         // Leave `hovered_meter` as None to exercise unhovered device meters.
-        crate::editor::device_panel::set_hovered_meter_for_test(view, None);
+        crate::editor::device_panel::set_hovered_meter_for_test(view, None, cx);
         cx.notify();
     });
     visual.run_until_parked();
@@ -1903,7 +1928,7 @@ fn insight_strip_live_frames_and_crosshair_hover_do_not_rerender_editor_view(
             insight.correlation = 0.85;
             insight.peak_l = 0.2 + 0.05 * step as f32;
             insight.peak_r = 0.15 + 0.04 * step as f32;
-            view.track_selection = Default::default();
+            view.tracks.selection = Default::default();
             view.push_project_spectrum_for_test(
                 hex_audio::spectrum_worker::PublishedProjectSpectrum {
                     selection,

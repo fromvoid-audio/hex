@@ -659,23 +659,9 @@ enum TogglePlayTarget {
 pub(super) struct EditorView {
     service: Service,
     audio: Option<crate::EditorAudio>,
-    audio_events: std::sync::mpsc::Receiver<crate::EditorAudioEvent>,
     pub(in crate::editor) state: Option<Arc<ViewState>>,
     selected_track: Option<TrackId>,
-    track_selection: selection::TrackSelection,
-    gain_lane: gain_lane::GainLane,
-    automation_view: automation_view::AutomationView,
-    track_gain_controls: track_gain::Controls,
-    gain_recorder: gain_recording::Recorder,
-    native_automation_recorder: native_automation_recording::Recorder,
-    automation_take_recovery: automation_take_recovery::Recovery,
     pub(in crate::editor) selected_clip: Option<ClipId>,
-    clip_selection: clip_selection::ClipSelection,
-    clip_name_edit: Option<clip_name::NameEdit>,
-    sections: arrangement_sections::Sections,
-    locators: arrangement_locators::Locators,
-    focal_delete: focal_points::FocalDeleteState,
-    track_name: track_name::TrackNameState,
     pub(in crate::editor) mode: EditorMode,
     pub(in crate::editor) browser: browser::BrowserState,
     pub(in crate::editor) device_panel: device_panel::DevicePanelState,
@@ -689,50 +675,25 @@ pub(super) struct EditorView {
     pub(in crate::editor) interaction: domains::ArrangementInteractionState,
     pub(in crate::editor) diagnostics: domains::EditorDiagnosticsState,
     pub(in crate::editor) timeline_nav: domains::TimelineNavigationState,
+    pub(in crate::editor) tracks: domains::TrackWorkspaceState,
+    pub(in crate::editor) recording: domains::RecordingState,
     pub(in crate::editor) pending_edits: pending_edit_custody::PendingEditCustody,
     pub(in crate::editor) surfaces: surface_views::EditorSurfaces,
-    poll_cadence: poll_cadence::PollCadence,
     pending_requests: VecDeque<Request>,
-    audio_recorder: audio_recording::Recorder,
-    record_mode: record_mode::RecordMode,
-    capture_midi: capture_midi::CaptureMidiState,
-    capture_automation: capture_automation::CaptureAutomationState,
     worker_requests_pending: usize,
     viewport: Option<Viewport>,
-    track_meters: track_meters::State,
-    play_intent: play_intent::Tracker,
-    duplicate_intent: DuplicateIntent,
-    pending_clip_move: Option<pending_clip_move::Pending>,
-    /// The latest held move intent; only an exact callback revision can make it audible.
-    expected_clip_preview: Option<hex_session::service::ClipMovePreviewIdentity>,
-    applied_clip_preview: Option<(u64, hex_session::service::ClipMovePreviewIdentity)>,
     status: String,
     pub(in crate::editor) error: Option<display_error::DisplayError>,
-    computer_keyboard: computer_keyboard::ComputerKeyboard,
-    controller_input: controller_input::ControllerInput,
-    _computer_keyboard_keys: gpui::Subscription,
     focus: FocusHandle,
-    _scrub_focus_lifecycle: gpui::Subscription,
-    track_scroll: track_layout::TrackScroll,
-    track_layout: track_layout::TrackLayout,
-    arrangement_focus: arrangement_focus::State,
-    track_reorder: track_reorder::TrackReorder,
+    pub(in crate::editor) project_generation: u64,
     #[cfg(all(test, feature = "ui-test-support"))]
     track_row_builds: usize,
-    redraw_gate: RedrawGate,
-    cpu_profiler: cpu_profiler::State,
-    playback_subviews: playback_subviews::PlaybackSubviews,
     #[cfg(all(test, feature = "ui-test-support"))]
     pub(super) render_count: usize,
-    pub(in crate::editor) project_generation: u64,
-    track_io: track_io::TrackIoUiState,
     #[cfg(test)]
     test_probes: domains::EditorTestProbes,
-    snap_grid: musical_time::SnapGrid,
-    input_quantization: hex_project::InputQuantization,
     #[cfg(test)]
     test_environment: Arc<test_environment::Environment>,
-    context_menu: Option<crate::context_menu::PopupMenu<context_menu::EditorContextAction>>,
 }
 
 /// Canonical foreground overlay/popover currently open over the editor workspace.
@@ -758,11 +719,11 @@ pub(super) enum ActiveOverlayKind {
 
 impl EditorView {
     /// Single source of truth for any active modal or popover overlay covering
-    /// the workspace, including `self.track_io.menu`.
+    /// the workspace, including `self.tracks.io.menu`.
     pub(super) fn active_overlay_kind(&self) -> Option<ActiveOverlayKind> {
-        if self.context_menu.is_some() {
+        if self.interaction.context_menu.is_some() {
             Some(ActiveOverlayKind::ContextMenu)
-        } else if self.track_io.menu.is_some() {
+        } else if self.tracks.io.menu.is_some() {
             Some(ActiveOverlayKind::TrackIoMenu)
         } else if self.session_grid.send_menu_track.is_some() {
             Some(ActiveOverlayKind::SendMenu)
@@ -774,7 +735,7 @@ impl EditorView {
             Some(ActiveOverlayKind::TuningSettings)
         } else if self.settings.changelog.is_open() {
             Some(ActiveOverlayKind::Changelog)
-        } else if self.cpu_profiler.is_open() {
+        } else if self.diagnostics.cpu_profiler.is_open() {
             Some(ActiveOverlayKind::CpuProfiler)
         } else if self.settings.issue_report.is_open() {
             Some(ActiveOverlayKind::IssueReport)

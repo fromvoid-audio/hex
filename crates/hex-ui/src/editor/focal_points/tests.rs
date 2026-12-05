@@ -152,7 +152,7 @@ fn quote_tap_toggles_brush_mode_without_flashing_picker_and_escape_exits(cx: &mu
     });
     visual.simulate_event(gpui::KeyUpEvent { keystroke: quote });
     visual.run_until_parked();
-    assert!(editor.read_with(&visual, |view, _| view.focal_delete.show_marks));
+    assert!(editor.read_with(&visual, |view, _| view.interaction.focal_delete.show_marks));
     assert!(editor.read_with(&visual, |view, _| view.is_mark_brush_mode()));
 
     // Pressing Escape exits brush mode.
@@ -442,7 +442,8 @@ fn brush_mode_drag_paints_with_delayed_ack_no_flicker_and_click_erases_or_repain
 
     let editor_renders_before = editor.read_with(&visual, |view, _| view.render_count);
     let focal_renders_before = editor.read_with(&visual, |view, cx| {
-        view.playback_subviews
+        view.audio_pub
+            .playback_subviews
             .subview_render_counts(cx)
             .focal_headers
     });
@@ -458,7 +459,8 @@ fn brush_mode_drag_paints_with_delayed_ack_no_flicker_and_click_erases_or_repain
     );
     assert!(
         editor.read_with(&visual, |view, cx| {
-            view.playback_subviews
+            view.audio_pub
+                .playback_subviews
                 .subview_render_counts(cx)
                 .focal_headers
         }) > focal_renders_before
@@ -677,7 +679,7 @@ fn right_click_toolbar_toggle_opens_mark_type_editor_modal_for_add_rename_recolo
         Some(ActiveOverlayKind::MarkTypeEditor)
     );
     assert!(
-        editor.read_with(&visual, |view, _| view.focal_delete.show_marks),
+        editor.read_with(&visual, |view, _| view.interaction.focal_delete.show_marks),
         "right-clicking toolbar toggle must not toggle mark visibility"
     );
 
@@ -694,7 +696,7 @@ fn right_click_toolbar_toggle_opens_mark_type_editor_modal_for_add_rename_recolo
         .expect("cyan swatch");
     visual.simulate_click(cyan.center(), Modifiers::default());
     editor.update(&mut visual, |view, cx| {
-        if let Some(modal) = &view.focal_delete.editor_modal
+        if let Some(modal) = &view.interaction.focal_delete.editor_modal
             && let Some(MarkTypeInlineEdit::Add { input, .. }) = &modal.editing
         {
             input.update(cx, |input, cx| input.set_text("groove", cx));
@@ -735,7 +737,7 @@ fn right_click_toolbar_toggle_opens_mark_type_editor_modal_for_add_rename_recolo
         .expect("rose swatch");
     visual.simulate_click(rose.center(), Modifiers::default());
     editor.update(&mut visual, |view, cx| {
-        if let Some(modal) = &view.focal_delete.editor_modal
+        if let Some(modal) = &view.interaction.focal_delete.editor_modal
             && let Some(MarkTypeInlineEdit::Rename { input, .. }) = &modal.editing
         {
             input.update(cx, |input, cx| input.set_text("sub", cx));

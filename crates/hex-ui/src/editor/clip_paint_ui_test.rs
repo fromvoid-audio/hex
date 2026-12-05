@@ -122,7 +122,7 @@ fn clip_paint_minimum_length(cx: &mut TestAppContext) {
     let visual = VisualTestContext::from_window(handle, cx);
     visual.run_until_parked();
     editor.update(cx, |view, _| {
-        view.snap_grid = super::musical_time::SnapGrid::Quarter;
+        view.timeline_nav.snap_grid = super::musical_time::SnapGrid::Quarter;
         let lane = view.timeline_caches.drag_lanes[&target];
         let x = lane.left + lane.width * 0.25;
         let y = lane.top + 22.0;
@@ -140,7 +140,7 @@ fn clip_paint_free_drag_uses_pointer_beats(cx: &mut TestAppContext) {
         let visual = VisualTestContext::from_window(handle, cx);
         visual.run_until_parked();
         editor.update(cx, |view, _| {
-            view.snap_grid = super::musical_time::SnapGrid::Off;
+            view.timeline_nav.snap_grid = super::musical_time::SnapGrid::Off;
             let lane = view.timeline_caches.drag_lanes[&target];
             let x = lane.left + lane.width * if left { 0.437 } else { 0.173 };
             let end_x = lane.left + lane.width * if left { 0.173 } else { 0.437 };
@@ -294,7 +294,7 @@ fn clip_review_header_selects_while_pending_and_when_leaving_rename(cx: &mut Tes
             assert_eq!(view.selected_clip(), Some(other), "one click selects even without a drag surface");
             assert!(view.interaction.active_clip_drag.is_none());
             if renaming {
-                assert!(view.clip_name_edit.is_none());
+                assert!(view.interaction.clip_name_edit.is_none());
                 assert!(matches!(view.test_probes.last_enqueued_edit, Some(Command::RenameClip { clip: id, .. }) if id == clip));
             }
         });

@@ -24,7 +24,7 @@ fn settle(
                 view.state.as_ref().map(|s| s.revision),
                 view.edit_pending(),
                 view.error,
-                view.context_menu.is_some()
+                view.interaction.context_menu.is_some()
             ))
         );
         std::thread::sleep(std::time::Duration::from_millis(1));
@@ -92,7 +92,8 @@ fn source_picker_preserves_sampler_numeric_draft(cx: &mut TestAppContext) {
     visual.simulate_click(button.center(), Modifiers::default());
     visual.run_until_parked();
     let jump = editor.read_with(&visual, |view, _| {
-        view.context_menu
+        view.interaction
+            .context_menu
             .as_ref()
             .unwrap()
             .items
@@ -118,7 +119,7 @@ fn source_picker_preserves_sampler_numeric_draft(cx: &mut TestAppContext) {
     });
     visual.simulate_click(button.center(), Modifiers::default());
     editor.read_with(&visual, |view, cx| {
-        assert!(view.context_menu.is_none());
+        assert!(view.interaction.context_menu.is_none());
         assert!(view.device_panel.sampler_parameter.numeric_draft_active());
         assert_eq!(
             crate::editor::sampler_parameter::tests::sampler_text(view, cx),
@@ -272,7 +273,11 @@ fn source_picker_assigns_only_after_explicit_choice_and_undoes(cx: &mut TestAppC
     visual.simulate_click(button.center(), Modifiers::default());
     visual.run_until_parked();
     editor.read_with(&visual, |view, _| {
-        let menu = view.context_menu.as_ref().expect("source choices");
+        let menu = view
+            .interaction
+            .context_menu
+            .as_ref()
+            .expect("source choices");
         assert_eq!(menu.items.len(), 4);
         let EditorContextAction::SourcePicker(choice) = &menu.items[0].action else {
             panic!("choice")
@@ -287,7 +292,7 @@ fn source_picker_assigns_only_after_explicit_choice_and_undoes(cx: &mut TestAppC
     visual.simulate_keystrokes("escape");
     visual.run_until_parked();
     editor.read_with(&visual, |view, _| {
-        assert!(view.context_menu.is_none());
+        assert!(view.interaction.context_menu.is_none());
         assert_eq!(view.state.as_ref().unwrap().project, original);
     });
     visual.simulate_click(button.center(), Modifiers::default());
@@ -337,7 +342,7 @@ fn source_picker_assigns_only_after_explicit_choice_and_undoes(cx: &mut TestAppC
     visual.run_until_parked();
     editor.read_with(&visual, |view, _| {
         assert!(
-            view.context_menu.is_some(),
+            view.interaction.context_menu.is_some(),
             "keyboard did not open source picker"
         )
     });
@@ -376,16 +381,16 @@ fn source_picker_refuses_pending_gesture_and_stale_choice(cx: &mut TestAppContex
     visual.run_until_parked();
     let button = visual.debug_bounds("device-source-picker").unwrap();
     editor.update(&mut visual, |view, cx| {
-        view.track_selection.replace(&[receiver, target]);
+        view.tracks.selection.replace(&[receiver, target]);
         cx.notify();
     });
     visual.simulate_click(button.center(), Modifiers::default());
     editor.read_with(&visual, |view, _| {
-        assert!(view.context_menu.is_none());
+        assert!(view.interaction.context_menu.is_none());
         assert_eq!(view.state.as_ref().unwrap().project, original);
     });
     editor.update(&mut visual, |view, cx| {
-        view.track_selection.replace(&[target]);
+        view.tracks.selection.replace(&[target]);
         cx.notify();
     });
     visual.run_until_parked();
@@ -414,12 +419,12 @@ fn source_picker_refuses_pending_gesture_and_stale_choice(cx: &mut TestAppContex
     visual.run_until_parked();
     let (stale, stale_jump) = editor.read_with(&visual, |view, _| {
         let EditorContextAction::SourcePicker(choice) =
-            &view.context_menu.as_ref().unwrap().items[0].action
+            &view.interaction.context_menu.as_ref().unwrap().items[0].action
         else {
             panic!("choice")
         };
         let EditorContextAction::SourcePicker(jump) =
-            &view.context_menu.as_ref().unwrap().items[1].action
+            &view.interaction.context_menu.as_ref().unwrap().items[1].action
         else {
             panic!("jump")
         };
@@ -440,7 +445,7 @@ fn source_picker_refuses_pending_gesture_and_stale_choice(cx: &mut TestAppContex
     visual.run_until_parked();
     visual.update(|window, cx| {
         editor.update(cx, |view, cx| {
-            assert!(view.context_menu.is_none());
+            assert!(view.interaction.context_menu.is_none());
             let revision = view.state.as_ref().unwrap().revision;
             stale.perform(view, window, cx);
             stale_jump.perform(view, window, cx);
@@ -465,7 +470,7 @@ fn source_picker_refuses_pending_gesture_and_stale_choice(cx: &mut TestAppContex
     visual.run_until_parked();
     let deleted_jump = editor.read_with(&visual, |view, _| {
         let EditorContextAction::SourcePicker(jump) =
-            &view.context_menu.as_ref().unwrap().items[1].action
+            &view.interaction.context_menu.as_ref().unwrap().items[1].action
         else {
             panic!("jump")
         };
@@ -562,7 +567,7 @@ fn source_picker_navigates_to_receiver_and_contributor_without_assigning(cx: &mu
     visual.simulate_click(button.center(), Modifiers::default());
     visual.run_until_parked();
     editor.read_with(&visual, |view, _| {
-        let menu = view.context_menu.as_ref().unwrap();
+        let menu = view.interaction.context_menu.as_ref().unwrap();
         assert_eq!(menu.items.len(), 4);
         assert!(
             theme::text(crate::editor::context_menu::context_item_label(
@@ -668,7 +673,7 @@ fn bound_source_picker_reassigns_unlinks_and_preserves_history(cx: &mut TestAppC
     visual.run_until_parked();
     let (choice, index) = editor.read_with(&visual, |view, _| {
         assert_eq!(view.state.as_ref().unwrap().project, original);
-        let menu = view.context_menu.as_ref().unwrap();
+        let menu = view.interaction.context_menu.as_ref().unwrap();
         let index = menu
             .items
             .iter()
@@ -701,7 +706,7 @@ fn bound_source_picker_reassigns_unlinks_and_preserves_history(cx: &mut TestAppC
         view.device_panel.gesture.snapshot().is_none() && !view.edit_pending()
     });
     editor.update(&mut visual, |view, cx| {
-        view.context_menu = None;
+        view.interaction.context_menu = None;
         cx.notify();
     });
     visual.run_until_parked();
@@ -739,7 +744,8 @@ fn bound_source_picker_reassigns_unlinks_and_preserves_history(cx: &mut TestAppC
     visual.simulate_click(button.center(), Modifiers::default());
     visual.run_until_parked();
     let index = editor.read_with(&visual, |view, _| {
-        view.context_menu
+        view.interaction
+            .context_menu
             .as_ref()
             .unwrap()
             .items
@@ -776,7 +782,8 @@ fn bound_source_picker_reassigns_unlinks_and_preserves_history(cx: &mut TestAppC
     visual.simulate_click(button.center(), Modifiers::default());
     visual.run_until_parked();
     let jump = editor.read_with(&visual, |view, _| {
-        view.context_menu
+        view.interaction
+            .context_menu
             .as_ref()
             .unwrap()
             .items
@@ -801,7 +808,8 @@ fn bound_source_picker_reassigns_unlinks_and_preserves_history(cx: &mut TestAppC
     visual.simulate_click(button.center(), Modifiers::default());
     visual.run_until_parked();
     let index = editor.read_with(&visual, |view, _| {
-        view.context_menu
+        view.interaction
+            .context_menu
             .as_ref()
             .unwrap()
             .items
@@ -867,7 +875,7 @@ fn bound_source_picker_explicitly_changes_receiver_and_undoes(cx: &mut TestAppCo
     visual.run_until_parked();
     let (choice, index) = editor.read_with(&visual, |view, _| {
         assert_eq!(view.state.as_ref().unwrap().project, original);
-        let menu = view.context_menu.as_ref().unwrap();
+        let menu = view.interaction.context_menu.as_ref().unwrap();
         let index = menu
             .items
             .iter()
@@ -900,7 +908,7 @@ fn bound_source_picker_explicitly_changes_receiver_and_undoes(cx: &mut TestAppCo
         view.device_panel.gesture.snapshot().is_none() && !view.edit_pending()
     });
     editor.update(&mut visual, |view, cx| {
-        view.context_menu = None;
+        view.interaction.context_menu = None;
         cx.notify();
     });
     visual.run_until_parked();
@@ -1217,7 +1225,8 @@ fn source_manager_lists_and_deletes_without_assigning(cx: &mut TestAppContext) {
     visual.simulate_click(picker.center(), Modifiers::default());
     visual.run_until_parked();
     let manager_index = editor.read_with(&visual, |view, _| {
-        view.context_menu
+        view.interaction
+            .context_menu
             .as_ref()
             .unwrap()
             .items
@@ -1235,7 +1244,7 @@ fn source_manager_lists_and_deletes_without_assigning(cx: &mut TestAppContext) {
     visual.run_until_parked();
     let unused_index = editor.read_with(&visual, |view, _| {
         assert_eq!(view.state.as_ref().unwrap().project, original);
-        let menu = view.context_menu.as_ref().unwrap();
+        let menu = view.interaction.context_menu.as_ref().unwrap();
         assert!(menu.items.iter().any(|item| {
             theme::text(crate::editor::context_menu::context_item_label(item))
                 .contains("1 midi · receiver")
@@ -1255,9 +1264,12 @@ fn source_manager_lists_and_deletes_without_assigning(cx: &mut TestAppContext) {
     visual.run_until_parked();
     let action = editor.read_with(&visual, |view, _| {
         assert_eq!(view.state.as_ref().unwrap().project, original);
-        assert_eq!(view.context_menu.as_ref().unwrap().items.len(), 2);
+        assert_eq!(
+            view.interaction.context_menu.as_ref().unwrap().items.len(),
+            2
+        );
         let EditorContextAction::SourceManager(action) =
-            &view.context_menu.as_ref().unwrap().items[0].action
+            &view.interaction.context_menu.as_ref().unwrap().items[0].action
         else {
             panic!("delete")
         };
@@ -1282,7 +1294,7 @@ fn source_manager_lists_and_deletes_without_assigning(cx: &mut TestAppContext) {
         view.device_panel.gesture.snapshot().is_none() && !view.edit_pending()
     });
     editor.update(&mut visual, |view, cx| {
-        view.context_menu = None;
+        view.interaction.context_menu = None;
         cx.notify();
     });
     visual.run_until_parked();
@@ -1324,8 +1336,8 @@ fn source_manager_lists_and_deletes_without_assigning(cx: &mut TestAppContext) {
 
     editor.update(&mut visual, |view, cx| {
         view.selected_track = None;
-        view.track_selection.replace(&[]);
-        view.context_menu = None;
+        view.tracks.selection.replace(&[]);
+        view.interaction.context_menu = None;
         cx.notify();
     });
     visual.run_until_parked();
@@ -1350,11 +1362,14 @@ fn source_manager_lists_and_deletes_without_assigning(cx: &mut TestAppContext) {
     visual.run_until_parked();
     visual.simulate_keystrokes("escape");
     visual.run_until_parked();
-    editor.read_with(&visual, |view, _| assert!(view.context_menu.is_none()));
+    editor.read_with(&visual, |view, _| {
+        assert!(view.interaction.context_menu.is_none())
+    });
     visual.simulate_keystrokes("enter");
     visual.run_until_parked();
     let bound_index = editor.read_with(&visual, |view, _| {
-        view.context_menu
+        view.interaction
+            .context_menu
             .as_ref()
             .unwrap()
             .items
@@ -1417,7 +1432,7 @@ fn source_manager_creates_an_unassigned_instrument_from_empty_project(cx: &mut T
     visual.simulate_resize(size(px(900.0), px(700.0)));
     editor.update(&mut visual, |view, cx| {
         view.selected_track = None;
-        view.track_selection.replace(&[]);
+        view.tracks.selection.replace(&[]);
         cx.notify();
     });
     visual.run_until_parked();
@@ -1426,12 +1441,15 @@ fn source_manager_creates_an_unassigned_instrument_from_empty_project(cx: &mut T
     visual.run_until_parked();
     editor.read_with(&visual, |view, _| {
         assert_eq!(view.state.as_ref().unwrap().project, original);
-        assert_eq!(view.context_menu.as_ref().unwrap().items.len(), 1);
+        assert_eq!(
+            view.interaction.context_menu.as_ref().unwrap().items.len(),
+            1
+        );
     });
     visual.simulate_keystrokes("enter");
     visual.run_until_parked();
     let action = editor.read_with(&visual, |view, _| {
-        let menu = view.context_menu.as_ref().unwrap();
+        let menu = view.interaction.context_menu.as_ref().unwrap();
         assert!(!menu.items.is_empty());
         let EditorContextAction::SourceManager(action) = &menu.items[chosen_index].action else {
             panic!("instrument")
@@ -1441,7 +1459,7 @@ fn source_manager_creates_an_unassigned_instrument_from_empty_project(cx: &mut T
     visual.simulate_keystrokes("escape");
     visual.run_until_parked();
     editor.update(&mut visual, |view, _| {
-        assert!(view.context_menu.is_none());
+        assert!(view.interaction.context_menu.is_none());
         view.begin_device_gesture(
             GestureTarget::TrackGain { track },
             ParameterValue::Float(1.0),
@@ -1543,7 +1561,8 @@ fn source_manager_renames_without_losing_draft_or_binding(cx: &mut TestAppContex
     visual.simulate_click(picker.center(), Modifiers::default());
     visual.run_until_parked();
     let index = editor.read_with(&visual, |view, _| {
-        view.context_menu
+        view.interaction
+            .context_menu
             .as_ref()
             .unwrap()
             .items
@@ -1563,7 +1582,7 @@ fn source_manager_renames_without_losing_draft_or_binding(cx: &mut TestAppContex
     visual.run_until_parked();
     let rename = editor.read_with(&visual, |view, _| {
         let EditorContextAction::SourceManager(action) =
-            &view.context_menu.as_ref().unwrap().items[1].action
+            &view.interaction.context_menu.as_ref().unwrap().items[1].action
         else {
             panic!("rename")
         };
@@ -1679,7 +1698,8 @@ fn unassigned_source_name_refuses_invalid_and_stale_drafts(cx: &mut TestAppConte
     visual.simulate_click(picker.center(), Modifiers::default());
     visual.run_until_parked();
     let manager = editor.read_with(&visual, |view, _| {
-        view.context_menu
+        view.interaction
+            .context_menu
             .as_ref()
             .unwrap()
             .items
@@ -1696,7 +1716,8 @@ fn unassigned_source_name_refuses_invalid_and_stale_drafts(cx: &mut TestAppConte
     visual.simulate_keystrokes("enter");
     visual.run_until_parked();
     let unused = editor.read_with(&visual, |view, _| {
-        view.context_menu
+        view.interaction
+            .context_menu
             .as_ref()
             .unwrap()
             .items
@@ -1820,7 +1841,7 @@ fn source_picker_shows_multi_selection_and_keeps_manager_independent(cx: &mut Te
     for selected in [receiver, unbound] {
         editor.update(&mut visual, |view, cx| {
             view.selected_track = Some(selected);
-            view.track_selection.replace(&[receiver, unbound]);
+            view.tracks.selection.replace(&[receiver, unbound]);
             cx.notify();
         });
         visual.run_until_parked();
@@ -1830,7 +1851,7 @@ fn source_picker_shows_multi_selection_and_keeps_manager_independent(cx: &mut Te
                 .is_some()
         );
         let picker = visual.debug_bounds("device-source-picker").unwrap();
-        let selection = editor.read_with(&visual, |view, _| view.track_selection.clone());
+        let selection = editor.read_with(&visual, |view, _| view.tracks.selection.clone());
         visual.simulate_click(picker.center(), Modifiers::default());
         visual.run_until_parked();
         visual.update(|window, cx| {
@@ -1846,8 +1867,8 @@ fn source_picker_shows_multi_selection_and_keeps_manager_independent(cx: &mut Te
         visual.simulate_keystrokes("enter");
         visual.run_until_parked();
         editor.read_with(&visual, |view, _| {
-            assert!(view.context_menu.is_none());
-            assert_eq!(view.track_selection, selection);
+            assert!(view.interaction.context_menu.is_none());
+            assert_eq!(view.tracks.selection, selection);
             assert_eq!(view.state.as_ref().unwrap().project, before.project);
         });
         assert!(visual.debug_bounds("source-manager-button").is_some());
@@ -1867,7 +1888,9 @@ fn source_picker_shows_multi_selection_and_keeps_manager_independent(cx: &mut Te
         });
         visual.simulate_keystrokes("enter");
         visual.run_until_parked();
-        editor.read_with(&visual, |view, _| assert!(view.context_menu.is_some()));
+        editor.read_with(&visual, |view, _| {
+            assert!(view.interaction.context_menu.is_some())
+        });
         visual.simulate_keystrokes("enter"); // browse, never assign
         visual.run_until_parked();
         visual.simulate_keystrokes("escape");
@@ -1875,7 +1898,7 @@ fn source_picker_shows_multi_selection_and_keeps_manager_independent(cx: &mut Te
         editor.read_with(&visual, |view, _| {
             let state = view.state.as_ref().unwrap();
             assert_eq!(view.selected_track, Some(selected));
-            assert_eq!(view.track_selection, selection);
+            assert_eq!(view.tracks.selection, selection);
             assert_eq!(state.project, before.project);
             assert_eq!(
                 (state.revision, state.can_undo, state.can_redo),
@@ -1885,7 +1908,7 @@ fn source_picker_shows_multi_selection_and_keeps_manager_independent(cx: &mut Te
     }
     editor.update(&mut visual, |view, cx| {
         view.selected_track = Some(unbound);
-        view.track_selection.replace(&[unbound]);
+        view.tracks.selection.replace(&[unbound]);
         cx.notify();
     });
     visual.run_until_parked();
@@ -1898,7 +1921,9 @@ fn source_picker_shows_multi_selection_and_keeps_manager_independent(cx: &mut Te
     let picker = visual.debug_bounds("device-source-picker").unwrap();
     visual.simulate_click(picker.center(), Modifiers::default());
     visual.run_until_parked();
-    editor.read_with(&visual, |view, _| assert!(view.context_menu.is_some()));
+    editor.read_with(&visual, |view, _| {
+        assert!(view.interaction.context_menu.is_some())
+    });
 }
 
 #[gpui::test]
@@ -1925,7 +1950,7 @@ fn source_picker_without_sources_is_an_inert_empty_state(cx: &mut TestAppContext
     visual.simulate_click(button.center(), Modifiers::default());
     visual.run_until_parked();
     editor.read_with(&visual, |view, _| {
-        assert!(view.context_menu.is_none());
+        assert!(view.interaction.context_menu.is_none());
         assert_eq!(view.state.as_ref().unwrap().project, original);
         assert!(!view.edit_pending());
     });
@@ -1962,6 +1987,7 @@ fn source_picker_keeps_released_device_preview_until_terminal_ack(cx: &mut TestA
     visual.run_until_parked();
     let choice = editor.read_with(&visual, |view, _| {
         let item = view
+            .interaction
             .context_menu
             .as_ref()
             .unwrap()
@@ -2005,7 +2031,7 @@ fn source_picker_keeps_released_device_preview_until_terminal_ack(cx: &mut TestA
         visual.run_until_parked();
         assert_eq!(visual.debug_bounds(selector).unwrap(), preview);
         editor.read_with(&visual, |view, _| {
-            assert!(view.context_menu.is_none());
+            assert!(view.interaction.context_menu.is_none());
             assert!(view.device_panel.gesture.snapshot().is_some());
             assert_eq!(
                 view.state
@@ -2034,7 +2060,8 @@ fn source_picker_keeps_released_device_preview_until_terminal_ack(cx: &mut TestA
     visual.simulate_click(picker.center(), Modifiers::default());
     visual.run_until_parked();
     let index = editor.read_with(&visual, |view, _| {
-        view.context_menu
+        view.interaction
+            .context_menu
             .as_ref()
             .unwrap()
             .items
@@ -2079,14 +2106,16 @@ fn group_track_keeps_project_source_manager_reachable(cx: &mut TestAppContext) {
     let mut visual = VisualTestContext::from_window(handle, cx);
     visual.simulate_resize(size(px(900.0), px(700.0)));
     visual.run_until_parked();
-    let selection = editor.read_with(&visual, |view, _| view.track_selection.clone());
+    let selection = editor.read_with(&visual, |view, _| view.tracks.selection.clone());
     assert!(visual.debug_bounds("device-source-picker").is_none());
     let manager = visual
         .debug_bounds("source-manager-button")
         .expect("group source manager");
     visual.simulate_click(manager.center(), Modifiers::default());
     visual.run_until_parked();
-    editor.read_with(&visual, |view, _| assert!(view.context_menu.is_some()));
+    editor.read_with(&visual, |view, _| {
+        assert!(view.interaction.context_menu.is_some())
+    });
     visual.simulate_keystrokes("escape");
     visual.run_until_parked();
     visual.update(|window, cx| editor.read_with(cx, |view, _| view.focus.focus(window)));
@@ -2106,7 +2135,9 @@ fn group_track_keeps_project_source_manager_reachable(cx: &mut TestAppContext) {
     });
     visual.simulate_keystrokes("enter");
     visual.run_until_parked();
-    editor.read_with(&visual, |view, _| assert!(view.context_menu.is_some()));
+    editor.read_with(&visual, |view, _| {
+        assert!(view.interaction.context_menu.is_some())
+    });
     visual.simulate_keystrokes("enter");
     visual.run_until_parked();
     visual.simulate_keystrokes("escape");
@@ -2114,7 +2145,7 @@ fn group_track_keeps_project_source_manager_reachable(cx: &mut TestAppContext) {
     editor.read_with(&visual, |view, _| {
         let state = view.state.as_ref().unwrap();
         assert_eq!(view.selected_track, Some(group));
-        assert_eq!(view.track_selection, selection);
+        assert_eq!(view.tracks.selection, selection);
         assert_eq!(state.project, before.project);
         assert_eq!(
             (state.revision, state.can_undo, state.can_redo),
@@ -2174,7 +2205,7 @@ fn bus_panels_keep_project_source_manager_reachable(cx: &mut TestAppContext) {
                 view.selected_track,
                 view.session_grid.focused_return,
                 view.device_panel.main_selected,
-                view.track_selection.clone(),
+                view.tracks.selection.clone(),
             )
         });
         let manager = visual
@@ -2182,7 +2213,9 @@ fn bus_panels_keep_project_source_manager_reachable(cx: &mut TestAppContext) {
             .expect("bus source manager");
         visual.simulate_click(manager.center(), Modifiers::default());
         visual.run_until_parked();
-        editor.read_with(&visual, |view, _| assert!(view.context_menu.is_some()));
+        editor.read_with(&visual, |view, _| {
+            assert!(view.interaction.context_menu.is_some())
+        });
         visual.simulate_keystrokes("escape");
         visual.run_until_parked();
         visual.update(|window, cx| editor.read_with(cx, |view, _| view.focus.focus(window)));
@@ -2202,7 +2235,9 @@ fn bus_panels_keep_project_source_manager_reachable(cx: &mut TestAppContext) {
         });
         visual.simulate_keystrokes("enter");
         visual.run_until_parked();
-        editor.read_with(&visual, |view, _| assert!(view.context_menu.is_some()));
+        editor.read_with(&visual, |view, _| {
+            assert!(view.interaction.context_menu.is_some())
+        });
         visual.simulate_keystrokes("enter");
         visual.run_until_parked();
         visual.simulate_keystrokes("escape");
@@ -2215,7 +2250,7 @@ fn bus_panels_keep_project_source_manager_reachable(cx: &mut TestAppContext) {
                     view.selected_track,
                     view.session_grid.focused_return,
                     view.device_panel.main_selected,
-                    view.track_selection.clone()
+                    view.tracks.selection.clone()
                 ),
                 selection
             );
@@ -2269,7 +2304,7 @@ fn source_manager_navigates_linked_tracks_without_assignment(cx: &mut TestAppCon
     visual.simulate_resize(size(px(900.0), px(700.0)));
     editor.update(&mut visual, |view, cx| {
         view.selected_track = None;
-        view.track_selection.replace(&[]);
+        view.tracks.selection.replace(&[]);
         cx.notify();
     });
     visual.run_until_parked();
@@ -2279,7 +2314,7 @@ fn source_manager_navigates_linked_tracks_without_assignment(cx: &mut TestAppCon
     visual.simulate_keystrokes("enter");
     visual.run_until_parked();
     let (receiver_action, contributor_action) = editor.read_with(&visual, |view, _| {
-        let menu = view.context_menu.as_ref().unwrap();
+        let menu = view.interaction.context_menu.as_ref().unwrap();
         let find = |needle: &str| {
             let item = menu
                 .items
@@ -2413,7 +2448,7 @@ fn source_picker_adds_first_utility(cx: &mut TestAppContext, from_contributor: b
     visual.simulate_click(picker.center(), Modifiers::default());
     visual.run_until_parked();
     let (choice, index) = editor.read_with(&visual, |view, _| {
-        let menu = view.context_menu.as_ref().unwrap();
+        let menu = view.interaction.context_menu.as_ref().unwrap();
         let index = menu
             .items
             .iter()
@@ -2455,7 +2490,7 @@ fn source_picker_adds_first_utility(cx: &mut TestAppContext, from_contributor: b
         view.device_panel.gesture.snapshot().is_none() && !view.edit_pending()
     });
     editor.update(&mut visual, |view, cx| {
-        view.context_menu = None;
+        view.interaction.context_menu = None;
         cx.notify();
     });
     visual.run_until_parked();
@@ -2607,7 +2642,7 @@ fn source_picker_removes_sole_utility(cx: &mut TestAppContext, from_contributor:
     visual.simulate_click(picker.center(), Modifiers::default());
     visual.run_until_parked();
     let (choice, index) = editor.read_with(&visual, |view, _| {
-        let menu = view.context_menu.as_ref().unwrap();
+        let menu = view.interaction.context_menu.as_ref().unwrap();
         let index = menu
             .items
             .iter()
@@ -2694,7 +2729,7 @@ fn source_picker_removes_sole_utility(cx: &mut TestAppContext, from_contributor:
         view.device_panel.gesture.snapshot().is_none() && !view.edit_pending()
     });
     editor.update(&mut visual, |view, cx| {
-        view.context_menu = None;
+        view.interaction.context_menu = None;
         cx.notify();
     });
     visual.run_until_parked();
@@ -2852,7 +2887,7 @@ fn source_picker_appends_utility(cx: &mut TestAppContext, from_contributor: bool
     visual.simulate_click(picker.center(), Modifiers::default());
     visual.run_until_parked();
     let (choice, index) = editor.read_with(&visual, |view, _| {
-        let menu = view.context_menu.as_ref().unwrap();
+        let menu = view.interaction.context_menu.as_ref().unwrap();
         let index = menu
             .items
             .iter()
@@ -2894,7 +2929,7 @@ fn source_picker_appends_utility(cx: &mut TestAppContext, from_contributor: bool
         view.device_panel.gesture.snapshot().is_none() && !view.edit_pending()
     });
     editor.update(&mut visual, |view, cx| {
-        view.context_menu = None;
+        view.interaction.context_menu = None;
         cx.notify();
     });
     visual.run_until_parked();
@@ -3010,7 +3045,7 @@ fn source_picker_hides_utility_append_for_other_effect_types(cx: &mut TestAppCon
     visual.simulate_click(picker.center(), Modifiers::default());
     visual.run_until_parked();
     editor.read_with(&visual, |view, _| {
-        let menu = view.context_menu.as_ref().unwrap();
+        let menu = view.interaction.context_menu.as_ref().unwrap();
         assert!(menu.items.iter().all(|item| {
             !theme::text(crate::editor::context_menu::context_item_label(item))
                 .contains("add mix to source")
@@ -3116,7 +3151,8 @@ fn source_picker_removes_shared_utility(
     visual.run_until_parked();
     let label = format!("remove mix {} from source", target_index + 1);
     let index = editor.read_with(&visual, |view, _| {
-        view.context_menu
+        view.interaction
+            .context_menu
             .as_ref()
             .unwrap()
             .items
@@ -3232,7 +3268,7 @@ fn source_picker_does_not_offer_subtree_removal(cx: &mut TestAppContext) {
     visual.simulate_click(picker.center(), Modifiers::default());
     visual.run_until_parked();
     editor.read_with(&visual, |view, _| {
-        let items = &view.context_menu.as_ref().unwrap().items;
+        let items = &view.interaction.context_menu.as_ref().unwrap().items;
         let contains = |text: &str| {
             items.iter().any(|item| {
                 theme::text(crate::editor::context_menu::context_item_label(item)).contains(text)
@@ -3334,7 +3370,7 @@ fn source_picker_moves_shared_utility(cx: &mut TestAppContext, earlier: bool) {
         "move mix 1 later"
     };
     let (choice, index) = editor.read_with(&visual, |view, _| {
-        let menu = view.context_menu.as_ref().unwrap();
+        let menu = view.interaction.context_menu.as_ref().unwrap();
         let index = menu
             .items
             .iter()
@@ -3374,7 +3410,7 @@ fn source_picker_moves_shared_utility(cx: &mut TestAppContext, earlier: bool) {
         view.device_panel.gesture.snapshot().is_none() && !view.edit_pending()
     });
     editor.update(&mut visual, |view, cx| {
-        view.context_menu = None;
+        view.interaction.context_menu = None;
         cx.notify();
     });
     visual.run_until_parked();
@@ -3454,7 +3490,8 @@ pub(in crate::editor) fn open_unassigned_source(
     visual.simulate_click(picker.center(), Modifiers::default());
     visual.run_until_parked();
     let manager = editor.read_with(&*visual, |view, _| {
-        view.context_menu
+        view.interaction
+            .context_menu
             .as_ref()
             .unwrap()
             .items
@@ -3471,7 +3508,8 @@ pub(in crate::editor) fn open_unassigned_source(
     visual.simulate_keystrokes("enter");
     visual.run_until_parked();
     let source_index = editor.read_with(&*visual, |view, _| {
-        view.context_menu
+        view.interaction
+            .context_menu
             .as_ref()
             .unwrap()
             .items
@@ -3489,6 +3527,7 @@ pub(in crate::editor) fn open_unassigned_source(
     visual.run_until_parked();
     let edit = editor.read_with(&*visual, |view, _| {
         let item = view
+            .interaction
             .context_menu
             .as_ref()
             .unwrap()

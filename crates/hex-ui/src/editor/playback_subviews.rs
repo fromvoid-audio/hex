@@ -221,14 +221,14 @@ impl EditorWindowRoot {
     pub(crate) fn new(editor: Entity<EditorView>, cx: &mut Context<Self>) -> Self {
         let (overlay, use_sibling_overlay, cache_editor_view, window_controls) =
             editor.update(cx, |view, cx| {
-                view.playback_subviews.hosted = true;
+                view.audio_pub.playback_subviews.hosted = true;
                 view.refresh_sibling_overlay_flag();
                 view.sync_all_playback_subviews(cx, false);
                 (
-                    view.playback_subviews.overlay.clone(),
-                    Rc::clone(&view.playback_subviews.use_sibling_overlay),
-                    Rc::clone(&view.playback_subviews.cache_editor_view),
-                    view.playback_subviews.window_controls.clone(),
+                    view.audio_pub.playback_subviews.overlay.clone(),
+                    Rc::clone(&view.audio_pub.playback_subviews.use_sibling_overlay),
+                    Rc::clone(&view.audio_pub.playback_subviews.cache_editor_view),
+                    view.audio_pub.playback_subviews.window_controls.clone(),
                 )
             });
         let _editor_observer = cx.observe(&editor, |root, editor, cx| {

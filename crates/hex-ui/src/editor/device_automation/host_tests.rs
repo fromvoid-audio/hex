@@ -209,7 +209,7 @@ pub(in crate::editor) fn window_with_gain(
 }
 fn choose_index(visual: &mut VisualTestContext, editor: &Entity<EditorView>, index: usize) {
     let down = editor.read_with(visual, |view, _| {
-        let menu = view.context_menu.as_ref().unwrap();
+        let menu = view.interaction.context_menu.as_ref().unwrap();
         assert!(index < menu.items.len());
         (index + menu.items.len() - menu.selected) % menu.items.len()
     });
@@ -218,7 +218,8 @@ fn choose_index(visual: &mut VisualTestContext, editor: &Entity<EditorView>, ind
 }
 fn choose_label(visual: &mut VisualTestContext, editor: &Entity<EditorView>, label: &str) {
     let index = editor.read_with(visual, |view, _| {
-        view.context_menu
+        view.interaction
+            .context_menu
             .as_ref()
             .unwrap()
             .items
@@ -251,7 +252,7 @@ pub(in crate::editor) fn header_assign(
     header_menu(visual, owner);
     choose_label(visual, editor, "automatable parameters…");
     choose_index(visual, editor, 0);
-    let index=editor.read_with(visual,|view,_|view.context_menu.as_ref().unwrap().items.iter().position(|item|matches!(&item.action,super::super::context_menu::EditorContextAction::Automation(Action::Show(entry,_)) if entry.target.kind==target)).unwrap());
+    let index=editor.read_with(visual,|view,_|view.interaction.context_menu.as_ref().unwrap().items.iter().position(|item|matches!(&item.action,super::super::context_menu::EditorContextAction::Automation(Action::Show(entry,_)) if entry.target.kind==target)).unwrap());
     choose_index(visual, editor, index);
 }
 pub(in crate::editor) fn pump(visual: &mut VisualTestContext, editor: &Entity<EditorView>) {
@@ -303,11 +304,12 @@ pub(in crate::editor) fn lane_display_position(
     canonical: f32,
 ) -> f32 {
     editor.read_with(visual, |view, _| {
-        view.automation_view
+        view.tracks
+            .automation_view
             .devices
             .main
             .iter()
-            .chain(&view.automation_view.devices.extra)
+            .chain(&view.tracks.automation_view.devices.extra)
             .find(|entry| entry.target.device == device && entry.target.kind == target)
             .map_or(canonical, |entry| entry.display_position(canonical))
     })
@@ -354,14 +356,14 @@ fn draw(
     visual.simulate_mouse_up(at, MouseButton::Left, Modifiers::default());
     for _ in 0..2 {
         editor.update(visual, |view, cx| {
-            assert!(view.automation_view.devices.pending.is_some());
+            assert!(view.tracks.automation_view.devices.pending.is_some());
             cx.notify();
         });
         visual.run_until_parked();
     }
     pump(visual, editor);
     editor.read_with(visual, |view, _| {
-        assert!(view.automation_view.devices.pending.is_none());
+        assert!(view.tracks.automation_view.devices.pending.is_none());
         assert_eq!(
             view.state
                 .as_ref()
@@ -416,7 +418,8 @@ fn host_header_picker_assigns_real_lanes_for_utility_and_other_native_owners(
             );
             editor.read_with(&visual, |view, _| {
                 assert_eq!(
-                    view.automation_view
+                    view.tracks
+                        .automation_view
                         .devices
                         .extra
                         .iter()
@@ -428,6 +431,7 @@ fn host_header_picker_assigns_real_lanes_for_utility_and_other_native_owners(
                 assert_eq!(view.worker_requests_pending, 0);
                 assert_eq!(view.state.as_ref().unwrap().project.snapshot(), before);
                 for entry in view
+                    .tracks
                     .automation_view
                     .devices
                     .extra
@@ -437,7 +441,8 @@ fn host_header_picker_assigns_real_lanes_for_utility_and_other_native_owners(
                     assert!(entry.target.kind.is_host());
                     assert!(matches!(entry.metadata, EntryMetadata::HostGain));
                     assert!(
-                        view.automation_view
+                        view.tracks
+                            .automation_view
                             .devices
                             .points(view.state.as_ref().unwrap(), entry.target)
                             .is_empty()
@@ -503,6 +508,7 @@ fn provider_and_two_host_lanes_edit_clear_and_undo_independently(cx: &mut TestAp
     editor.read_with(&visual, |view, _| {
         assert!(
             !view
+                .tracks
                 .automation_view
                 .devices
                 .extra
@@ -521,7 +527,8 @@ fn provider_and_two_host_lanes_edit_clear_and_undo_independently(cx: &mut TestAp
         );
         assert_eq!(current.automation().len(), 2);
         assert!(
-            view.automation_view
+            view.tracks
+                .automation_view
                 .devices
                 .extra
                 .iter()
@@ -607,16 +614,16 @@ fn shift_a_reveals_authored_and_remembered_lanes_across_tracks(cx: &mut TestAppC
     visual.update(|window, cx| editor.read_with(cx, |view, _| view.focus.focus(window)));
     visual.simulate_keystrokes("a");
     let before = editor.read_with(&visual, |view, _| {
-        assert!(!view.automation_view.enabled);
-        assert!(view.automation_view.devices.extra.is_empty());
+        assert!(!view.tracks.automation_view.enabled);
+        assert!(view.tracks.automation_view.devices.extra.is_empty());
         view.state.as_ref().unwrap().revision
     });
     for _ in 0..2 {
         visual.simulate_keystrokes("shift-a");
         visual.run_until_parked();
         editor.read_with(&visual, |view, _| {
-            assert!(view.automation_view.enabled);
-            assert_eq!(view.automation_view.devices.extra.len(), 2);
+            assert!(view.tracks.automation_view.enabled);
+            assert_eq!(view.tracks.automation_view.devices.extra.len(), 2);
             assert_eq!(view.selected_track, Some(track));
             assert_eq!(view.state.as_ref().unwrap().revision, before);
             assert_eq!(view.worker_requests_pending, 0);
@@ -658,7 +665,7 @@ fn moved_host_target_refusal_retires_only_its_own_receipt_without_new_history(
             value: AutomationValue::new(HostGain::from_db(-6.0).unwrap().normalized()).unwrap(),
             outgoing: AutomationInterpolation::Linear,
         }];
-        view.automation_view.devices.pending = Some(Pending {
+        view.tracks.automation_view.devices.pending = Some(Pending {
             target: frozen,
             revision,
             points: points.clone(),
@@ -684,7 +691,7 @@ fn moved_host_target_refusal_retires_only_its_own_receipt_without_new_history(
         let earlier = event(&view.service);
         assert!(earlier.error.is_none());
         view.receive(earlier);
-        assert!(view.automation_view.devices.pending.is_some());
+        assert!(view.tracks.automation_view.devices.pending.is_some());
         cx.notify();
     });
     visual.run_until_parked();
@@ -692,7 +699,7 @@ fn moved_host_target_refusal_retires_only_its_own_receipt_without_new_history(
         let own = event(&view.service);
         assert!(own.error.as_ref().unwrap().contains("project changed"));
         view.receive(own);
-        assert!(view.automation_view.devices.pending.is_none());
+        assert!(view.tracks.automation_view.devices.pending.is_none());
         assert!(
             view.state
                 .as_ref()
@@ -793,9 +800,9 @@ fn explicit_equal_numeric_text_and_real_reenable_menus_preserve_curve_and_receip
     choose_label(&mut visual, &editor, "re-enable automation");
     for _ in 0..2 {
         editor.update(&mut visual, |view, cx| {
-            assert!(view.automation_view.devices.read_pending.is_some());
+            assert!(view.tracks.automation_view.devices.read_pending.is_some());
             assert_eq!(view.state.as_ref().unwrap().project, manual);
-            let target = view.automation_view.devices.extra[0].target;
+            let target = view.tracks.automation_view.devices.extra[0].target;
             assert_eq!(
                 view.device_automation_read_selection(target),
                 Some(Read::Authored)
@@ -806,7 +813,7 @@ fn explicit_equal_numeric_text_and_real_reenable_menus_preserve_curve_and_receip
     }
     pump(&mut visual, &editor);
     editor.read_with(&visual, |view, _| {
-        assert!(view.automation_view.devices.read_pending.is_none());
+        assert!(view.tracks.automation_view.devices.read_pending.is_none());
         assert_eq!(view.state.as_ref().unwrap().project, original);
     });
     editor.update(&mut visual, |view, _| assert!(view.enqueue(Request::Undo)));
@@ -886,12 +893,13 @@ fn stale_reenable_keeps_pending_selection_until_its_terminal_then_restores_canon
             vst3_class: None,
             selection: Read::Authored,
         };
-        view.automation_view.devices.read_pending = Some(super::read_selection::PendingRead {
-            generation,
-            revision,
-            edit: edit.clone(),
-            receipt: super::Receipt::new(generation),
-        });
+        view.tracks.automation_view.devices.read_pending =
+            Some(super::read_selection::PendingRead {
+                generation,
+                revision,
+                edit: edit.clone(),
+                receipt: super::Receipt::new(generation),
+            });
         assert!(view.enqueue(Request::DeviceAutomationControl {
             project_generation: generation,
             revision,
@@ -900,14 +908,14 @@ fn stale_reenable_keeps_pending_selection_until_its_terminal_then_restores_canon
     });
     for _ in 0..2 {
         editor.update(&mut visual, |view, cx| {
-            assert!(view.automation_view.devices.read_pending.is_some());
+            assert!(view.tracks.automation_view.devices.read_pending.is_some());
             cx.notify();
         });
         visual.run_until_parked();
     }
     pump(&mut visual, &editor);
     editor.read_with(&visual, |view, _| {
-        assert!(view.automation_view.devices.read_pending.is_none());
+        assert!(view.tracks.automation_view.devices.read_pending.is_none());
         assert!(
             view.error
                 .as_ref()
@@ -981,7 +989,8 @@ pub(in crate::editor) fn lane_points(
 
 fn selected_beats(visual: &VisualTestContext, editor: &Entity<EditorView>) -> Vec<BeatTime> {
     editor.read_with(visual, |view, _| {
-        view.automation_view
+        view.tracks
+            .automation_view
             .devices
             .selected
             .as_ref()
@@ -1043,7 +1052,7 @@ fn lane_empty_space_click_and_drag_select_time_without_authoring_points(cx: &mut
     lane_drag(&mut visual, from, to, CMD);
     assert_eq!(selected_beats(&visual, &editor), beats[..2]);
     editor.read_with(&visual, |view, _| {
-        let range = view.automation_view.devices.range.unwrap();
+        let range = view.tracks.automation_view.devices.range.unwrap();
         assert!(range.start < beats[0] && range.end > beats[1]);
         assert_eq!(view.state.as_ref().unwrap().revision, before);
     });
@@ -1155,9 +1164,9 @@ fn lane_line_press_adds_a_point_and_drags_it_without_a_time_selection(cx: &mut T
     let revision = editor.read_with(&visual, |view, _| view.state.as_ref().unwrap().revision);
     let assert_draft_only = |visual: &VisualTestContext| {
         editor.read_with(visual, |view, _| {
-            assert!(view.automation_view.devices.marquee.is_none());
-            assert!(view.automation_view.devices.draft.is_some());
-            assert!(view.automation_view.devices.pending.is_none());
+            assert!(view.tracks.automation_view.devices.marquee.is_none());
+            assert!(view.tracks.automation_view.devices.draft.is_some());
+            assert!(view.tracks.automation_view.devices.pending.is_none());
             assert_eq!(view.state.as_ref().unwrap().revision, revision);
             assert_eq!(view.worker_requests_pending, 0);
         });
@@ -1191,7 +1200,7 @@ fn lane_line_press_adds_a_point_and_drags_it_without_a_time_selection(cx: &mut T
         visual.run_until_parked();
         editor.read_with(&visual, |view, _| {
             let state = view.state.as_ref().unwrap();
-            let lanes = &view.automation_view.devices;
+            let lanes = &view.tracks.automation_view.devices;
             let entry = lanes
                 .main
                 .iter()
@@ -1221,7 +1230,8 @@ fn undo_queued_immediately_after_automation_point_release_restores_the_curve(
     visual.simulate_mouse_up(at, MouseButton::Left, CMD);
     let after = editor.read_with(&visual, |view, _| {
         assert!(view.worker_requests_pending > 0);
-        view.automation_view
+        view.tracks
+            .automation_view
             .devices
             .pending
             .as_ref()
@@ -1247,11 +1257,11 @@ fn unrelated_edit_refuses_during_automation_gesture_but_release_commits(cx: &mut
     let at = dotted_lane_point(&mut visual, device, target, 0.6);
     visual.simulate_mouse_down(at, MouseButton::Left, CMD);
     editor.update(&mut visual, |view, _| {
-        assert!(view.automation_view.devices.draft.is_some());
+        assert!(view.tracks.automation_view.devices.draft.is_some());
         assert!(!view.enqueue(Request::Edit(Command::from(
             hex_project::TrackCommand::Mute { track, muted: true }
         ))));
-        assert!(view.automation_view.devices.draft.is_some());
+        assert!(view.tracks.automation_view.devices.draft.is_some());
         assert!(
             view.error
                 .as_deref()
@@ -1284,8 +1294,8 @@ fn selection_marquee_does_not_block_an_unrelated_edit(cx: &mut TestAppContext) {
     let at = lane_point(&mut visual, device, target, [0.6, 0.78]);
     visual.simulate_mouse_down(at, MouseButton::Left, CMD);
     editor.update(&mut visual, |view, _| {
-        assert!(view.automation_view.devices.marquee.is_some());
-        assert!(view.automation_view.devices.draft.is_none());
+        assert!(view.tracks.automation_view.devices.marquee.is_some());
+        assert!(view.tracks.automation_view.devices.draft.is_none());
         assert!(view.enqueue(Request::Edit(Command::from(
             hex_project::TrackCommand::Mute { track, muted: true }
         ))));
@@ -1301,8 +1311,8 @@ fn invalid_gain_text_blocks_starting_an_automation_gesture(cx: &mut TestAppConte
         DeviceAutomationTarget::Parameter(hex_lattice_contract::ParameterId::from_static(1));
     editor.update(&mut visual, |view, cx| {
         view.audio_detail.clip_view_open = false;
-        view.gain_lane.track = Some(track);
-        view.gain_lane.selected = Some(BeatTime::from_raw(2));
+        view.tracks.gain_lane.track = Some(track);
+        view.tracks.gain_lane.selected = Some(BeatTime::from_raw(2));
         cx.notify();
     });
     visual.run_until_parked();
@@ -1318,7 +1328,7 @@ fn invalid_gain_text_blocks_starting_an_automation_gesture(cx: &mut TestAppConte
     visual.simulate_mouse_down(at, MouseButton::Left, CMD);
     editor.read_with(&visual, |view, cx| {
         assert!(view.gain_numeric_editing(cx));
-        assert!(view.automation_view.devices.draft.is_none());
+        assert!(view.tracks.automation_view.devices.draft.is_none());
     });
     visual.simulate_mouse_up(at, MouseButton::Left, CMD);
     editor.update(&mut visual, |view, cx| {
@@ -1327,7 +1337,7 @@ fn invalid_gain_text_blocks_starting_an_automation_gesture(cx: &mut TestAppConte
     visual.simulate_mouse_down(at, MouseButton::Left, CMD);
     visual.simulate_mouse_up(at, MouseButton::Left, CMD);
     editor.read_with(&visual, |view, _| {
-        assert!(view.automation_view.devices.pending.is_some())
+        assert!(view.tracks.automation_view.devices.pending.is_some())
     });
 }
 
@@ -1503,27 +1513,27 @@ fn vst3_dotted_guide_tracks_raw_zero_through_delayed_commit_ack(cx: &mut TestApp
             .automation_target(target)
             .is_none();
         assert!(has_no_authored_lane);
-        assert!(!view.automation_view.enabled);
+        assert!(!view.tracks.automation_view.enabled);
         assert!(view.remember_touched_vst3(owner, device, &row, cx));
         assert!(
-            !view.automation_view.enabled,
+            !view.tracks.automation_view.enabled,
             "touch must not enable automation view"
         );
         assert!(view.test_touched_vst3_lane(owner, device, row.id));
         assert!(view.toggle_automation_view(cx));
-        assert!(view.automation_view.enabled);
+        assert!(view.tracks.automation_view.enabled);
         assert!(view.remember_touched_vst3(owner, device, &row, cx));
         assert!(view.toggle_automation_view(cx));
         assert!(view.remember_touched_vst3(owner, device, &row, cx));
         assert!(
-            !view.automation_view.enabled,
+            !view.tracks.automation_view.enabled,
             "refresh must not reopen automation view"
         );
         let mut unavailable = row.clone();
         unavailable.automation_class = None;
         assert!(!view.remember_touched_vst3(owner, device, &unavailable, cx));
         assert!(
-            !view.automation_view.enabled,
+            !view.tracks.automation_view.enabled,
             "unavailable metadata must not enable automation view"
         );
         assert!(view.toggle_automation_view(cx));
@@ -1571,6 +1581,7 @@ fn vst3_dotted_guide_tracks_raw_zero_through_delayed_commit_ack(cx: &mut TestApp
         view.device_panel.gesture.mark_submitted();
         acknowledge_plugin(view, wrong_target, GesturePhase::Change, sequence);
         let entry = view
+            .tracks
             .automation_view
             .devices
             .main
@@ -1622,6 +1633,7 @@ fn vst3_dotted_guide_tracks_raw_zero_through_delayed_commit_ack(cx: &mut TestApp
         view.device_panel.gesture.mark_submitted();
         acknowledge_plugin(view, wrong_generation, GesturePhase::Change, sequence);
         let entry = view
+            .tracks
             .automation_view
             .devices
             .main
@@ -1644,7 +1656,7 @@ fn vst3_dotted_guide_tracks_raw_zero_through_delayed_commit_ack(cx: &mut TestApp
     assert_eq!(vst3_dotted_top(&mut visual, device, 0), Some(base));
 
     let key = editor.update(&mut visual, |view, cx| {
-        view.automation_view.enabled = true;
+        view.tracks.automation_view.enabled = true;
         let key = view
             .device_panel
             .gesture
@@ -1755,6 +1767,7 @@ fn vst3_dotted_guide_tracks_raw_zero_through_delayed_commit_ack(cx: &mut TestApp
         );
         assert!(view.device_panel.gesture.snapshot().is_some());
         let committed_entry = view
+            .tracks
             .automation_view
             .devices
             .main
@@ -1762,7 +1775,11 @@ fn vst3_dotted_guide_tracks_raw_zero_through_delayed_commit_ack(cx: &mut TestApp
             .find(|entry| entry.target.kind == target)
             .unwrap()
             .clone();
-        view.automation_view.devices.extra.push(committed_entry);
+        view.tracks
+            .automation_view
+            .devices
+            .extra
+            .push(committed_entry);
         let mut completion = crate::editor::arrangement_main_track_ui_test::completed_event(
             view.state.as_ref().unwrap(),
         );
@@ -1797,7 +1814,7 @@ fn vst3_dotted_guide_tracks_raw_zero_through_delayed_commit_ack(cx: &mut TestApp
                 .automation_target(target)
                 .is_none()
         );
-        let lanes = &view.automation_view.devices;
+        let lanes = &view.tracks.automation_view.devices;
         let entry = lanes
             .main
             .iter()
@@ -1825,12 +1842,12 @@ fn last_touched_dotted_line_follows_gesture_preview_through_delayed_ack(cx: &mut
     let (mut visual, editor, owner, _, device) = window(cx, "hex.utility", Slot::Track);
     let kind = DeviceAutomationTarget::Parameter(hex_lattice_contract::ParameterId::from_static(1));
     editor.update(&mut visual, |view, cx| {
-        view.automation_view.enabled = true;
+        view.tracks.automation_view.enabled = true;
         cx.notify();
     });
     visual.run_until_parked();
     assert!(editor.read_with(&visual, |view, _| {
-        !view.automation_view.devices.has_main(owner)
+        !view.tracks.automation_view.devices.has_main(owner)
     }));
     assert!(dotted_top(&mut visual, device).is_none());
     let (_, initial) = utility_gain_value(&mut visual, &editor, device);
@@ -1851,6 +1868,7 @@ fn last_touched_dotted_line_follows_gesture_preview_through_delayed_ack(cx: &mut
         assert_eq!(canonical, initial, "drag frames stay uncommitted");
         let expected = editor.read_with(&visual, |view, _| {
             let entry = view
+                .tracks
                 .automation_view
                 .devices
                 .main
@@ -1909,7 +1927,7 @@ fn native_parameter_click_selects_lane_without_an_edit_or_mode_change(cx: &mut T
     let (mut visual, editor, owner, _, device) = window(cx, "hex.utility", Slot::Track);
     let (revision, before) = editor.read_with(&visual, |view, _| {
         let state = view.state.as_ref().unwrap();
-        assert!(!view.automation_view.enabled);
+        assert!(!view.tracks.automation_view.enabled);
         (state.revision, state.project.clone())
     });
     let knob = |visual: &mut VisualTestContext, parameter| {
@@ -1923,7 +1941,7 @@ fn native_parameter_click_selects_lane_without_an_edit_or_mode_change(cx: &mut T
     visual.simulate_mouse_up(gain, MouseButton::Left, Modifiers::default());
     editor.update(&mut visual, |view, cx| {
         assert!(
-            !view.automation_view.enabled,
+            !view.tracks.automation_view.enabled,
             "click must keep Automation view off"
         );
         assert!(view.toggle_automation_view(cx));
@@ -1935,12 +1953,17 @@ fn native_parameter_click_selects_lane_without_an_edit_or_mode_change(cx: &mut T
     visual.run_until_parked();
     editor.read_with(&visual, |view, _| {
         assert!(
-            view.automation_view.devices.main.iter().any(|entry| {
-                entry.target.owner == owner
-                    && entry.target.device == device
-                    && entry.target.kind
-                        == DeviceAutomationTarget::Parameter(ParameterId::from_static(2))
-            }),
+            view.tracks
+                .automation_view
+                .devices
+                .main
+                .iter()
+                .any(|entry| {
+                    entry.target.owner == owner
+                        && entry.target.device == device
+                        && entry.target.kind
+                            == DeviceAutomationTarget::Parameter(ParameterId::from_static(2))
+                }),
             "a press without pointer movement selects the balance lane"
         );
         assert!(view.device_panel.gesture.snapshot().is_none());
@@ -1982,7 +2005,7 @@ fn touching_an_automated_parameter_shows_its_envelope_unmoved(cx: &mut TestAppCo
             vst3_class: None,
             points: points.clone()
         }));
-        view.automation_view.enabled = true;
+        view.tracks.automation_view.enabled = true;
         cx.notify();
     });
     pump(&mut visual, &editor);
@@ -2002,6 +2025,7 @@ fn touching_an_automated_parameter_shows_its_envelope_unmoved(cx: &mut TestAppCo
     editor.read_with(&visual, |view, _| {
         let state = view.state.as_ref().unwrap();
         let entry = view
+            .tracks
             .automation_view
             .devices
             .main
@@ -2010,7 +2034,10 @@ fn touching_an_automated_parameter_shows_its_envelope_unmoved(cx: &mut TestAppCo
             .unwrap();
         assert_eq!(entry.target.kind, kind);
         assert_eq!(
-            view.automation_view.devices.points(state, entry.target),
+            view.tracks
+                .automation_view
+                .devices
+                .points(state, entry.target),
             points
         );
     });
@@ -2073,7 +2100,7 @@ fn clearing_a_recorded_only_lane_removes_the_take_with_one_undo(cx: &mut TestApp
                 Entry::read(&state.project, view.project_generation, owner, device, kind).unwrap();
             assert_eq!(entry.end, Some(touch[0].end));
             let target = entry.target;
-            view.automation_view.enabled = true;
+            view.tracks.automation_view.enabled = true;
             view.automation_menu_action(Action::Show(Box::new(entry), true), window, cx);
             target
         })
@@ -2096,7 +2123,7 @@ fn clearing_a_recorded_only_lane_removes_the_take_with_one_undo(cx: &mut TestApp
             view.error.as_deref(),
             Some("clear recorded automation before editing this lane"),
         );
-        assert!(!view.automation_view.devices.pointer_active());
+        assert!(!view.tracks.automation_view.devices.pointer_active());
         view.commit_device_automation(target, Vec::new(), cx);
     });
     pump(&mut visual, &editor);
@@ -2296,6 +2323,7 @@ fn vst3_first_lane_menu_arms_and_disarms_the_raw_zero_knob(cx: &mut TestAppConte
     editor.read_with(&visual, |view, _| {
         use crate::editor::context_menu::EditorContextAction;
         let (target, revision) = view
+            .interaction
             .context_menu
             .as_ref()
             .unwrap()
@@ -2358,7 +2386,7 @@ fn vst3_first_lane_menu_arms_and_disarms_the_raw_zero_knob(cx: &mut TestAppConte
         view.device_panel.gesture.mark_submitted();
         assert_eq!(request.phase(), GesturePhase::Commit);
         acknowledge_plugin(view, key, GesturePhase::Commit, request.sequence());
-        assert_eq!(view.automation_view.devices.main[0].base, 0.25);
+        assert_eq!(view.tracks.automation_view.devices.main[0].base, 0.25);
         view.audio
             .as_ref()
             .unwrap()
@@ -2450,7 +2478,7 @@ fn lane_range_keyboard_edits_preserve_the_selected_clip_and_undo(cx: &mut TestAp
         [original[0].beat, original[1].beat]
     );
     let range = editor.read_with(&visual, |view, _| {
-        view.automation_view.devices.range.unwrap()
+        view.tracks.automation_view.devices.range.unwrap()
     });
     let width = range.end.raw() - range.start.raw();
 
@@ -2478,7 +2506,7 @@ fn lane_range_keyboard_edits_preserve_the_selected_clip_and_undo(cx: &mut TestAp
     }
     visual.simulate_keystrokes("cmd-x");
     editor.update(&mut visual, |view, cx| {
-        assert!(view.automation_view.devices.pending.is_some());
+        assert!(view.tracks.automation_view.devices.pending.is_some());
         let mut terminal = event(&view.service);
         assert!(terminal.request_complete && terminal.error.is_none());
         terminal.error = Some("automatic recovery: fixture checkpoint warning".into());
@@ -2559,7 +2587,7 @@ fn same_grid_line_keeps_both_points_and_either_can_move_again(cx: &mut TestAppCo
                 points: points.to_vec(),
             }
         ))));
-        view.snap_grid = crate::editor::musical_time::SnapGrid::Quarter;
+        view.timeline_nav.snap_grid = crate::editor::musical_time::SnapGrid::Quarter;
     });
     pump(&mut visual, &editor);
     header_assign(&mut visual, &editor, owner, target);
@@ -2588,7 +2616,13 @@ fn same_grid_line_keeps_both_points_and_either_can_move_again(cx: &mut TestAppCo
     visual.run_until_parked();
     editor.read_with(&visual, |view, _| {
         assert_eq!(
-            view.automation_view.devices.draft.as_ref().unwrap().points,
+            view.tracks
+                .automation_view
+                .devices
+                .draft
+                .as_ref()
+                .unwrap()
+                .points,
             joined
         );
     });
@@ -2596,7 +2630,8 @@ fn same_grid_line_keeps_both_points_and_either_can_move_again(cx: &mut TestAppCo
     visual.run_until_parked();
     editor.read_with(&visual, |view, _| {
         assert_eq!(
-            view.automation_view
+            view.tracks
+                .automation_view
                 .devices
                 .pending
                 .as_ref()
@@ -2729,7 +2764,7 @@ fn automation_mode_blank_click_and_range_drag_place_edit_cursor(cx: &mut TestApp
     let target = DeviceAutomationTarget::HostOutputGain;
     header_assign(&mut visual, &editor, owner, target);
     editor.update(&mut visual, |view, cx| {
-        view.automation_view.enabled = true;
+        view.tracks.automation_view.enabled = true;
         cx.notify();
     });
     visual.run_until_parked();
@@ -2781,6 +2816,7 @@ fn automation_mode_blank_click_and_range_drag_place_edit_cursor(cx: &mut TestApp
 
     editor.read_with(&visual, |view, _| {
         let range = view
+            .tracks
             .automation_view
             .devices
             .range
@@ -2811,7 +2847,7 @@ fn option_drag_bends_rising_and_falling_curves_and_option_double_click_straighte
     let target = DeviceAutomationTarget::HostOutputGain;
     header_assign(&mut visual, &editor, owner, target);
     editor.update(&mut visual, |view, cx| {
-        view.automation_view.enabled = true;
+        view.tracks.automation_view.enabled = true;
         cx.notify();
     });
     visual.run_until_parked();
@@ -2857,6 +2893,7 @@ fn option_drag_bends_rising_and_falling_curves_and_option_double_click_straighte
         editor.read_with(visual, |view, _| {
             let state = view.state.as_ref().unwrap();
             let entry = view
+                .tracks
                 .automation_view
                 .devices
                 .main
@@ -2864,6 +2901,7 @@ fn option_drag_bends_rising_and_falling_curves_and_option_double_click_straighte
                 .find(|entry| entry.target.device == device && entry.target.kind == target)
                 .expect("assigned main automation entry");
             let pts = view
+                .tracks
                 .automation_view
                 .devices
                 .points_ref(&state.project, entry.target);
@@ -2898,6 +2936,7 @@ fn option_drag_bends_rising_and_falling_curves_and_option_double_click_straighte
 
     let live_rising_up = editor.read_with(&visual, |view, _| {
         let draft = view
+            .tracks
             .automation_view
             .devices
             .curve_draft
@@ -2918,8 +2957,9 @@ fn option_drag_bends_rising_and_falling_curves_and_option_double_click_straighte
     visual.simulate_mouse_up(drag_up, MouseButton::Left, alt);
     visual.run_until_parked();
     editor.read_with(&visual, |view, _| {
-        assert!(view.automation_view.devices.curve_draft.is_none());
+        assert!(view.tracks.automation_view.devices.curve_draft.is_none());
         let pending = view
+            .tracks
             .automation_view
             .devices
             .pending
@@ -3012,7 +3052,7 @@ fn step_mode_toggle_switches_between_smooth_curves_and_step_corners_without_stic
     let target = DeviceAutomationTarget::HostOutputGain;
     header_assign(&mut visual, &editor, owner, target);
     editor.update(&mut visual, |view, cx| {
-        view.automation_view.enabled = true;
+        view.tracks.automation_view.enabled = true;
         cx.notify();
     });
     visual.run_until_parked();
@@ -3060,6 +3100,7 @@ fn step_mode_toggle_switches_between_smooth_curves_and_step_corners_without_stic
         editor.read_with(visual, |view, _| {
             let state = view.state.as_ref().unwrap();
             let entry = view
+                .tracks
                 .automation_view
                 .devices
                 .main
@@ -3093,7 +3134,7 @@ fn step_mode_toggle_switches_between_smooth_curves_and_step_corners_without_stic
 
     // 2. Toggle Step mode ON via toolbar button: view-only (no revision bump), draws 90° corners.
     let before_rev = editor.read_with(&visual, |view, _| {
-        assert!(!view.automation_view.step_mode);
+        assert!(!view.tracks.automation_view.step_mode);
         view.state.as_ref().unwrap().revision
     });
     visual.simulate_mouse_down(
@@ -3108,7 +3149,7 @@ fn step_mode_toggle_switches_between_smooth_curves_and_step_corners_without_stic
     );
     visual.run_until_parked();
     editor.read_with(&visual, |view, _| {
-        assert!(view.automation_view.step_mode);
+        assert!(view.tracks.automation_view.step_mode);
         assert_eq!(view.state.as_ref().unwrap().revision, before_rev);
         assert_eq!(view.status, "automation step mode");
     });
@@ -3138,7 +3179,7 @@ fn step_mode_toggle_switches_between_smooth_curves_and_step_corners_without_stic
     );
     visual.run_until_parked();
     editor.read_with(&visual, |view, _| {
-        assert!(!view.automation_view.step_mode);
+        assert!(!view.tracks.automation_view.step_mode);
         assert_eq!(view.status, "automation curve mode");
     });
 
@@ -3166,7 +3207,7 @@ fn transformation_box_scales_ramps_stretches_holds_pending_receipt_and_undoes(
     let target = DeviceAutomationTarget::HostOutputGain;
     header_assign(&mut visual, &editor, owner, target);
     editor.update(&mut visual, |view, cx| {
-        view.automation_view.enabled = true;
+        view.tracks.automation_view.enabled = true;
         cx.notify();
     });
     visual.run_until_parked();
@@ -3202,7 +3243,11 @@ fn transformation_box_scales_ramps_stretches_holds_pending_receipt_and_undoes(
     ];
     editor.update(&mut visual, |view, cx| {
         view.commit_device_automation(
-            view.automation_view.devices.main_target_for_test().unwrap(),
+            view.tracks
+                .automation_view
+                .devices
+                .main_target_for_test()
+                .unwrap(),
             initial.clone(),
             cx,
         );
@@ -3214,7 +3259,12 @@ fn transformation_box_scales_ramps_stretches_holds_pending_receipt_and_undoes(
         let bounds = plot(visual, device, target);
         editor.read_with(visual, |view, _| {
             let state = view.state.as_ref().unwrap();
-            let range = view.automation_view.devices.range.expect("active range");
+            let range = view
+                .tracks
+                .automation_view
+                .devices
+                .range
+                .expect("active range");
             let rect = [
                 f32::from(bounds.origin.x),
                 f32::from(bounds.origin.y),
@@ -3240,8 +3290,13 @@ fn transformation_box_scales_ramps_stretches_holds_pending_receipt_and_undoes(
 
     // Select time range [2..6] on the lane.
     editor.update(&mut visual, |view, cx| {
-        let lane_target = view.automation_view.devices.main_target_for_test().unwrap();
-        view.automation_view.devices.range = Some(super::lanes::RangeSelection {
+        let lane_target = view
+            .tracks
+            .automation_view
+            .devices
+            .main_target_for_test()
+            .unwrap();
+        view.tracks.automation_view.devices.range = Some(super::lanes::RangeSelection {
             target: lane_target,
             start: beat(2),
             end: beat(6),
@@ -3260,6 +3315,7 @@ fn transformation_box_scales_ramps_stretches_holds_pending_receipt_and_undoes(
 
     let live_scaled = editor.read_with(&visual, |view, _| {
         let draft = view
+            .tracks
             .automation_view
             .devices
             .transform_draft
@@ -3293,8 +3349,15 @@ fn transformation_box_scales_ramps_stretches_holds_pending_receipt_and_undoes(
     visual.simulate_mouse_up(top_drag, MouseButton::Left, Modifiers::default());
     visual.run_until_parked();
     editor.read_with(&visual, |view, _| {
-        assert!(view.automation_view.devices.transform_draft.is_none());
+        assert!(
+            view.tracks
+                .automation_view
+                .devices
+                .transform_draft
+                .is_none()
+        );
         let pending = view
+            .tracks
             .automation_view
             .devices
             .pending
@@ -3338,7 +3401,12 @@ fn transformation_box_scales_ramps_stretches_holds_pending_receipt_and_undoes(
     visual.simulate_mouse_up(compress_target, MouseButton::Left, CMD);
     pump(&mut visual, &editor);
     editor.read_with(&visual, |view, _| {
-        let range = view.automation_view.devices.range.expect("updated range");
+        let range = view
+            .tracks
+            .automation_view
+            .devices
+            .range
+            .expect("updated range");
         assert_eq!(range.start, beat(2));
         assert!(
             range.end < beat(5),

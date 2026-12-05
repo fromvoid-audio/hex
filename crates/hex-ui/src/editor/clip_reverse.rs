@@ -14,17 +14,17 @@ impl EditorView {
             || event.keystroke.modifiers != Modifiers::default()
             || event.is_held
             || self.mode != EditorMode::Arrangement
-            || self.automation_view.enabled
+            || self.tracks.automation_view.enabled
             || !self.focus.is_focused(window)
             || window
                 .context_stack()
                 .iter()
                 .any(|context| context.contains("hex_text_editing"))
-            || self.sections.naming()
+            || self.timeline_nav.sections.naming()
             || self.settings.changelog.is_open()
-            || self.track_name.is_editing()
-            || self.clip_name_edit.is_some()
-            || self.context_menu.is_some()
+            || self.tracks.name.is_editing()
+            || self.interaction.clip_name_edit.is_some()
+            || self.interaction.context_menu.is_some()
             || self.settings.theme.open
             || self.settings.tuning.open
             || self.persistence.save_dialog_open
@@ -43,14 +43,14 @@ impl EditorView {
             || self.interaction.active_fade_drag.is_some()
             || self.interaction.time_range_move_gesture.is_some()
             || self.interaction.time_selection_gesture.is_some()
-            || self.sections.held()
+            || self.timeline_nav.sections.held()
             || self.section_install_pending()
         {
             self.error = Some("finish the current edit before reversing clips".into());
         } else if self.enqueue(Request::Edit(Command::from(
             hex_project::ClipCommand::ReverseClips(clips),
         ))) {
-            self.duplicate_intent.cancel_chain();
+            self.interaction.duplicate_intent.cancel_chain();
         }
         cx.notify();
         true
@@ -119,7 +119,7 @@ mod tests {
         visual.simulate_keystrokes("r");
         pump(&editor, &mut visual);
         editor.update(&mut visual, |v, cx| {
-            v.snap_grid = super::super::musical_time::SnapGrid::Off;
+            v.timeline_nav.snap_grid = super::super::musical_time::SnapGrid::Off;
             cx.notify();
         });
         visual.run_until_parked();

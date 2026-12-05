@@ -171,7 +171,7 @@ fn section_focus_renders_visible_child_with_nested_group_headers(cx: &mut TestAp
     visual.simulate_resize(size(px(1280.0), px(420.0)));
     visual.run_until_parked();
     editor.update(&mut visual, |view, cx| {
-        view.track_scroll.list.scroll_to(gpui::ListOffset {
+        view.tracks.scroll.list.scroll_to(gpui::ListOffset {
             item_ix: 4,
             offset_in_item: px(0.0),
         });
@@ -179,7 +179,7 @@ fn section_focus_renders_visible_child_with_nested_group_headers(cx: &mut TestAp
     });
     visual.run_until_parked();
     editor.update(&mut visual, |view, cx| {
-        let top = view.track_scroll.list.logical_scroll_top();
+        let top = view.tracks.scroll.list.logical_scroll_top();
         let canonical = view.arrangement_track_index(top.item_ix).unwrap();
         assert!(
             canonical > top.item_ix,
@@ -188,7 +188,10 @@ fn section_focus_renders_visible_child_with_nested_group_headers(cx: &mut TestAp
         let expected = view.state.as_ref().unwrap().project.tracks()[canonical].id();
         view.toggle_arrangement_focus();
         assert_eq!(
-            view.arrangement_focus.restore_scroll.map(|(id, _)| id),
+            view.timeline_nav
+                .arrangement_focus
+                .restore_scroll
+                .map(|(id, _)| id),
             Some(expected)
         );
         view.toggle_arrangement_focus();
@@ -196,7 +199,7 @@ fn section_focus_renders_visible_child_with_nested_group_headers(cx: &mut TestAp
     });
     visual.run_until_parked();
     editor.update(&mut visual, |view, cx| {
-        view.track_scroll.list.scroll_to(gpui::ListOffset {
+        view.tracks.scroll.list.scroll_to(gpui::ListOffset {
             item_ix: 0,
             offset_in_item: px(0.0),
         });
@@ -281,7 +284,7 @@ fn q_filters_tracks_but_keeps_outside_clips_and_hits_without_editing_history(
     select_section(&mut visual, 0, false);
     editor.update(&mut visual, |v, _| {
         v.select_lane_track(f.tracks[2]);
-        v.clip_selection.only(f.tracks[2], f.clips[1]);
+        v.interaction.clip_selection.only(f.tracks[2], f.clips[1]);
         v.selected_clip = Some(f.clips[1]);
     });
     let selected = editor.read_with(&visual, |v, _| {
@@ -289,7 +292,7 @@ fn q_filters_tracks_but_keeps_outside_clips_and_hits_without_editing_history(
             v.selected_track,
             v.selected_clip,
             v.selected_track_ids(),
-            (v.selected_clip_ids(), v.clip_selection.epoch),
+            (v.selected_clip_ids(), v.interaction.clip_selection.epoch),
         )
     });
     visual.run_until_parked();
@@ -314,13 +317,13 @@ fn q_filters_tracks_but_keeps_outside_clips_and_hits_without_editing_history(
             .is_some()
     );
     editor.read_with(&visual, |v, _| {
-        assert_eq!(v.arrangement_focus.projection.indices, [1, 3]);
+        assert_eq!(v.timeline_nav.arrangement_focus.projection.indices, [1, 3]);
         assert_eq!(
             (
                 v.selected_track,
                 v.selected_clip,
                 v.selected_track_ids(),
-                (v.selected_clip_ids(), v.clip_selection.epoch)
+                (v.selected_clip_ids(), v.interaction.clip_selection.epoch)
             ),
             selected
         );
@@ -372,13 +375,16 @@ fn toggle_tracks_section_selection_and_ignores_loop_changes(cx: &mut TestAppCont
     visual.simulate_mouse_up(button, MouseButton::Left, Modifiers::default());
     visual.run_until_parked();
     editor.read_with(&visual, |v, _| {
-        assert!(v.arrangement_focus.projection.enabled);
-        assert_eq!(v.arrangement_focus.projection.indices, [0, 1, 2, 3, 4]);
+        assert!(v.timeline_nav.arrangement_focus.projection.enabled);
+        assert_eq!(
+            v.timeline_nav.arrangement_focus.projection.indices,
+            [0, 1, 2, 3, 4]
+        );
     });
     select_section(&mut visual, 0, false);
     select_section(&mut visual, 2, true);
     editor.read_with(&visual, |v, _| {
-        assert_eq!(v.arrangement_focus.projection.indices, [1, 3]);
+        assert_eq!(v.timeline_nav.arrangement_focus.projection.indices, [1, 3]);
         assert!(v.arrangement_clip_visible(f.clips[4]));
         assert!(!v.arrangement_clip_visible(f.clips[3]));
     });
@@ -416,7 +422,7 @@ fn toggle_tracks_section_selection_and_ignores_loop_changes(cx: &mut TestAppCont
         .unwrap();
     replace(&mut visual, &editor, f.model.project().clone());
     editor.read_with(&visual, |v, _| {
-        assert_eq!(v.arrangement_focus.projection.indices, [1, 3])
+        assert_eq!(v.timeline_nav.arrangement_focus.projection.indices, [1, 3])
     });
     let header = visual
         .debug_bounds(selector("track-name", f.tracks[3].value()))
@@ -426,25 +432,37 @@ fn toggle_tracks_section_selection_and_ignores_loop_changes(cx: &mut TestAppCont
     visual.run_until_parked();
     editor.read_with(&visual, |v, _| {
         assert_eq!(v.selected_track, Some(f.tracks[3]));
-        assert_eq!(v.sections.selected_ids(), &[f.sections[0], f.sections[2]]);
-        assert_eq!(v.arrangement_focus.projection.indices, [1, 3]);
+        assert_eq!(
+            v.timeline_nav.sections.selected_ids(),
+            &[f.sections[0], f.sections[2]]
+        );
+        assert_eq!(v.timeline_nav.arrangement_focus.projection.indices, [1, 3]);
     });
     select_section(&mut visual, 1, false);
     editor.read_with(&visual, |v, _| {
-        assert!(v.arrangement_focus.projection.enabled);
-        assert!(v.arrangement_focus.projection.indices.is_empty());
+        assert!(v.timeline_nav.arrangement_focus.projection.enabled);
+        assert!(
+            v.timeline_nav
+                .arrangement_focus
+                .projection
+                .indices
+                .is_empty()
+        );
         assert!(v.focused_neighbor_track(true).is_none());
     });
     select_section(&mut visual, 1, true);
     editor.read_with(&visual, |v, _| {
-        assert!(v.arrangement_focus.projection.enabled);
-        assert_eq!(v.arrangement_focus.projection.indices, [0, 1, 2, 3, 4]);
+        assert!(v.timeline_nav.arrangement_focus.projection.enabled);
+        assert_eq!(
+            v.timeline_nav.arrangement_focus.projection.indices,
+            [0, 1, 2, 3, 4]
+        );
         assert!(v.test_probes.last_enqueued_edit.is_none());
     });
     visual.simulate_keystrokes("q");
     visual.run_until_parked();
     editor.read_with(&visual, |v, _| {
-        assert!(!v.arrangement_focus.projection.enabled)
+        assert!(!v.timeline_nav.arrangement_focus.projection.enabled)
     });
     select_section(&mut visual, 0, false);
     let button = visual
@@ -454,9 +472,9 @@ fn toggle_tracks_section_selection_and_ignores_loop_changes(cx: &mut TestAppCont
     visual.simulate_click(button, Modifiers::default());
     visual.run_until_parked();
     editor.read_with(&visual, |v, _| {
-        assert!(v.arrangement_focus.projection.enabled);
-        assert_eq!(v.sections.selected_ids(), &f.sections[..1]);
-        assert_eq!(v.arrangement_focus.projection.indices, [1, 3]);
+        assert!(v.timeline_nav.arrangement_focus.projection.enabled);
+        assert_eq!(v.timeline_nav.sections.selected_ids(), &f.sections[..1]);
+        assert_eq!(v.timeline_nav.arrangement_focus.projection.indices, [1, 3]);
     });
     f.model
         .execute(Command::from(
@@ -465,9 +483,12 @@ fn toggle_tracks_section_selection_and_ignores_loop_changes(cx: &mut TestAppCont
         .unwrap();
     replace(&mut visual, &editor, f.model.project().clone());
     editor.read_with(&visual, |v, _| {
-        assert!(v.arrangement_focus.projection.enabled);
-        assert!(v.sections.selected_ids().is_empty());
-        assert_eq!(v.arrangement_focus.projection.indices, [0, 1, 2, 3, 4]);
+        assert!(v.timeline_nav.arrangement_focus.projection.enabled);
+        assert!(v.timeline_nav.sections.selected_ids().is_empty());
+        assert_eq!(
+            v.timeline_nav.arrangement_focus.projection.indices,
+            [0, 1, 2, 3, 4]
+        );
     });
 }
 #[gpui::test]
@@ -481,14 +502,14 @@ fn q_respects_text_repeat_modifiers_and_filtered_drag_geometry(cx: &mut TestAppC
         is_held: true,
     });
     editor.read_with(&visual, |v, _| {
-        assert!(!v.arrangement_focus.projection.enabled)
+        assert!(!v.timeline_nav.arrangement_focus.projection.enabled)
     });
     visual.simulate_keystrokes("cmd-f");
     visual.simulate_input("q");
     visual.run_until_parked();
     editor.read_with(&visual, |v, cx| {
         assert_eq!(v.browser.search.read(cx).text(), "q");
-        assert!(!v.arrangement_focus.projection.enabled);
+        assert!(!v.timeline_nav.arrangement_focus.projection.enabled);
     });
     visual.update(|window, cx| editor.update(cx, |v, _| v.focus.focus(window)));
     visual.simulate_keystrokes("q");
@@ -503,7 +524,7 @@ fn q_respects_text_repeat_modifiers_and_filtered_drag_geometry(cx: &mut TestAppC
     visual.run_until_parked();
     visual.simulate_keystrokes("q");
     editor.read_with(&visual, |v, _| {
-        assert!(v.arrangement_focus.projection.enabled)
+        assert!(v.timeline_nav.arrangement_focus.projection.enabled)
     });
     visual.update(|window, cx| {
         editor.update(cx, |v, cx| {
@@ -531,7 +552,7 @@ fn q_respects_text_repeat_modifiers_and_filtered_drag_geometry(cx: &mut TestAppC
     visual.simulate_keystrokes("q");
     editor.read_with(&visual, |v, _| {
         assert!(
-            v.arrangement_focus.projection.enabled,
+            v.timeline_nav.arrangement_focus.projection.enabled,
             "capture must keep its row projection"
         )
     });
@@ -565,8 +586,8 @@ fn focused_hidden_runs_are_marked_without_adding_row_space(cx: &mut TestAppConte
             view.arrangement_track_indices(),
             &[1, 3],
             "enabled {}, selected {:?}, status {}, error {:?}",
-            view.arrangement_focus.projection.enabled,
-            view.sections.selected_ids(),
+            view.timeline_nav.arrangement_focus.projection.enabled,
+            view.timeline_nav.sections.selected_ids(),
             view.status,
             view.error.as_ref().map(|e| e.to_string())
         )
@@ -685,7 +706,7 @@ fn only_selected_sections_in_q_focus_receive_the_pattern(cx: &mut TestAppContext
     visual.run_until_parked();
     select_section(&mut visual, 0, false);
     assert_eq!(
-        editor.read_with(&visual, |view, _| view.sections.selected),
+        editor.read_with(&visual, |view, _| view.timeline_nav.sections.selected),
         Some(f.sections[0])
     );
     assert!(
@@ -838,8 +859,14 @@ fn hidden_track_cues_ignore_folds_tags_and_clear_across_edits_scroll_and_exit(
     // and when tag filter `keep` is active (excluding tracks[0], group, tracks[2], tracks[4])
     // ALL remaining tracks intersect section 0 -> non-contiguous canonical indices, ZERO cues!
     editor.update(&mut visual, |v, cx| {
-        v.arrangement_focus.projection.toggle_fold(group);
-        v.arrangement_focus.projection.set_tag_filter(Some(tag));
+        v.timeline_nav
+            .arrangement_focus
+            .projection
+            .toggle_fold(group);
+        v.timeline_nav
+            .arrangement_focus
+            .projection
+            .set_tag_filter(Some(tag));
         v.reconcile_arrangement_focus();
         cx.notify();
     });
@@ -848,7 +875,7 @@ fn hidden_track_cues_ignore_folds_tags_and_clear_across_edits_scroll_and_exit(
     visual.run_until_parked();
     select_section(&mut visual, 0, false);
     editor.read_with(&visual, |v, _| {
-        assert!(v.arrangement_focus.projection.enabled);
+        assert!(v.timeline_nav.arrangement_focus.projection.enabled);
         // Tracks 0, group, 2, 4 are filtered out by tag/fold -> non-contiguous canonical indices!
         assert!(
             v.arrangement_track_indices()
@@ -857,7 +884,11 @@ fn hidden_track_cues_ignore_folds_tags_and_clear_across_edits_scroll_and_exit(
         );
         assert_eq!(
             v.arrangement_track_indices(),
-            v.arrangement_focus.projection.console_indices.as_slice()
+            v.timeline_nav
+                .arrangement_focus
+                .projection
+                .console_indices
+                .as_slice()
         );
     });
     assert_no_gap_cues(&mut visual, &all_ids);
@@ -866,7 +897,10 @@ fn hidden_track_cues_ignore_folds_tags_and_clear_across_edits_scroll_and_exit(
     // child `tracks[2]` intersects section 0, while `tracks[0]` and `tracks[4]` are hidden by
     // section focus and folded child `tracks[2]` is omitted by folding (not section focus).
     editor.update(&mut visual, |v, cx| {
-        v.arrangement_focus.projection.set_tag_filter(None);
+        v.timeline_nav
+            .arrangement_focus
+            .projection
+            .set_tag_filter(None);
         v.reconcile_arrangement_focus();
         cx.notify();
     });
@@ -929,7 +963,7 @@ fn hidden_track_cues_ignore_folds_tags_and_clear_across_edits_scroll_and_exit(
     // Re-activating clips[0] reveals f.tracks[1] above the anchored top row (`group`), so scroll
     // to item 0 to inspect the newly revealed row before scrolling offscreen and back.
     editor.update(&mut visual, |v, cx| {
-        v.track_scroll.list.scroll_to(gpui::ListOffset {
+        v.tracks.scroll.list.scroll_to(gpui::ListOffset {
             item_ix: 0,
             offset_in_item: px(0.0),
         });
@@ -942,7 +976,7 @@ fn hidden_track_cues_ignore_folds_tags_and_clear_across_edits_scroll_and_exit(
     visual.simulate_resize(size(px(1280.0), px(380.0)));
     visual.run_until_parked();
     editor.update(&mut visual, |v, cx| {
-        v.track_scroll.list.scroll_to(gpui::ListOffset {
+        v.tracks.scroll.list.scroll_to(gpui::ListOffset {
             item_ix: 5,
             offset_in_item: px(0.0),
         });
@@ -957,7 +991,7 @@ fn hidden_track_cues_ignore_folds_tags_and_clear_across_edits_scroll_and_exit(
     visual.simulate_click(extra_header, Modifiers::default());
     visual.run_until_parked();
     editor.update(&mut visual, |v, cx| {
-        v.track_scroll.list.scroll_to(gpui::ListOffset {
+        v.tracks.scroll.list.scroll_to(gpui::ListOffset {
             item_ix: 0,
             offset_in_item: px(0.0),
         });
@@ -982,7 +1016,7 @@ fn section_focus_lifecycle_guards_empty_state_project_replace_and_mode_switch(
     editor.update(&mut visual, |v, cx| {
         let saved = v.state.take();
         v.toggle_arrangement_focus();
-        assert!(!v.arrangement_focus.projection.enabled);
+        assert!(!v.timeline_nav.arrangement_focus.projection.enabled);
         v.state = saved;
         cx.notify();
     });
@@ -1026,8 +1060,8 @@ fn section_focus_lifecycle_guards_empty_state_project_replace_and_mode_switch(
     }
     visual.run_until_parked();
     editor.read_with(&visual, |v, _| {
-        assert!(!v.arrangement_focus.projection.enabled);
-        assert!(v.arrangement_focus.pending_restore.is_none());
+        assert!(!v.timeline_nav.arrangement_focus.projection.enabled);
+        assert!(v.timeline_nav.arrangement_focus.pending_restore.is_none());
     });
     for &track in &f.tracks {
         assert!(
@@ -1050,8 +1084,13 @@ fn section_focus_lifecycle_guards_empty_state_project_replace_and_mode_switch(
     visual.simulate_keystrokes("q");
     visual.run_until_parked();
     editor.read_with(&visual, |v, _| {
-        assert!(v.arrangement_focus.projection.enabled);
-        assert!(!v.arrangement_focus.projection.all_tracks_hidden());
+        assert!(v.timeline_nav.arrangement_focus.projection.enabled);
+        assert!(
+            !v.timeline_nav
+                .arrangement_focus
+                .projection
+                .all_tracks_hidden()
+        );
     });
     visual.simulate_keystrokes("q");
     visual.run_until_parked();
@@ -1086,7 +1125,7 @@ fn section_focus_lifecycle_guards_empty_state_project_replace_and_mode_switch(
     editor.update(&mut visual, |v, cx| {
         v.loop_state_installed(true);
         assert!(
-            !v.arrangement_focus.projection.enabled,
+            !v.timeline_nav.arrangement_focus.projection.enabled,
             "loop ACK in Session mode must not arm Arrangement focus"
         );
         v.set_mode(crate::editor::EditorMode::Arrangement);
@@ -1094,7 +1133,7 @@ fn section_focus_lifecycle_guards_empty_state_project_replace_and_mode_switch(
     });
     visual.run_until_parked();
     editor.read_with(&visual, |v, _| {
-        assert!(!v.arrangement_focus.projection.enabled);
+        assert!(!v.timeline_nav.arrangement_focus.projection.enabled);
     });
 }
 
@@ -1131,7 +1170,7 @@ fn section_focus_tints_arranger_background_per_focused_section_color_and_clears_
     select_section(&mut visual, 0, false);
     select_section(&mut visual, 2, true);
     editor.read_with(&visual, |v, _| {
-        assert!(!v.arrangement_focus.projection.enabled);
+        assert!(!v.timeline_nav.arrangement_focus.projection.enabled);
         assert!(v.arrangement_focus_tints().is_empty());
     });
     assert!(visual.debug_bounds(tint0).is_none());
@@ -1145,7 +1184,7 @@ fn section_focus_tints_arranger_background_per_focused_section_color_and_clears_
         .debug_bounds("arrangement-grid")
         .expect("arrangement grid");
     editor.read_with(&visual, |v, _| {
-        assert!(v.arrangement_focus.projection.enabled);
+        assert!(v.timeline_nav.arrangement_focus.projection.enabled);
         let tints = v.arrangement_focus_tints();
         assert_eq!(tints.len(), 2);
         assert_eq!(tints[0].id, f.sections[0]);
@@ -1164,7 +1203,12 @@ fn section_focus_tints_arranger_background_per_focused_section_color_and_clears_
     // Focusing an empty section (all tracks hidden) still tints that section in the arranger background.
     select_section(&mut visual, 1, false);
     editor.read_with(&visual, |v, _| {
-        assert!(v.arrangement_focus.projection.all_tracks_hidden());
+        assert!(
+            v.timeline_nav
+                .arrangement_focus
+                .projection
+                .all_tracks_hidden()
+        );
         let tints = v.arrangement_focus_tints();
         assert_eq!(tints.len(), 1);
         assert_eq!(tints[0].id, f.sections[1]);
@@ -1181,7 +1225,7 @@ fn section_focus_tints_arranger_background_per_focused_section_color_and_clears_
     visual.simulate_keystrokes("q");
     visual.run_until_parked();
     editor.read_with(&visual, |v, _| {
-        assert!(!v.arrangement_focus.projection.enabled);
+        assert!(!v.timeline_nav.arrangement_focus.projection.enabled);
         assert!(v.arrangement_focus_tints().is_empty());
     });
     assert!(visual.debug_bounds(tint0).is_none());
@@ -1198,8 +1242,8 @@ fn selected_track_cleared_in_section_focus_stays_visible_until_deselected_or_sec
     visual.simulate_keystrokes("q");
     visual.run_until_parked();
     editor.read_with(&visual, |v, _| {
-        assert!(v.arrangement_focus.projection.enabled);
-        assert_eq!(v.arrangement_focus.projection.indices, [1, 3]);
+        assert!(v.timeline_nav.arrangement_focus.projection.enabled);
+        assert_eq!(v.timeline_nav.arrangement_focus.projection.indices, [1, 3]);
     });
 
     // Select tracks[1], then clear its only clip in section 0 (delete):
@@ -1227,7 +1271,7 @@ fn selected_track_cleared_in_section_focus_stays_visible_until_deselected_or_sec
         "empty track must remain visible in section focus while still selected"
     );
     editor.read_with(&visual, |v, _| {
-        assert_eq!(v.arrangement_focus.projection.indices, [1, 3]);
+        assert_eq!(v.timeline_nav.arrangement_focus.projection.indices, [1, 3]);
         assert_eq!(v.arrangement_revealed_track(), Some(f.tracks[1]));
     });
 
@@ -1246,7 +1290,7 @@ fn selected_track_cleared_in_section_focus_stays_visible_until_deselected_or_sec
     );
     editor.read_with(&visual, |v, _| {
         assert_eq!(v.selected_track, Some(f.tracks[3]));
-        assert_eq!(v.arrangement_focus.projection.indices, [3]);
+        assert_eq!(v.timeline_nav.arrangement_focus.projection.indices, [3]);
         assert_eq!(v.arrangement_revealed_track(), None);
     });
 
@@ -1266,13 +1310,19 @@ fn selected_track_cleared_in_section_focus_stays_visible_until_deselected_or_sec
         "selected track whose clip was muted in section focus must stay visible"
     );
     editor.read_with(&visual, |v, _| {
-        assert_eq!(v.arrangement_focus.projection.indices, [3]);
+        assert_eq!(v.timeline_nav.arrangement_focus.projection.indices, [3]);
     });
 
     // Switching to another section retires the pin so the empty track hides.
     select_section(&mut visual, 1, false);
     editor.read_with(&visual, |v, _| {
-        assert!(v.arrangement_focus.projection.indices.is_empty());
+        assert!(
+            v.timeline_nav
+                .arrangement_focus
+                .projection
+                .indices
+                .is_empty()
+        );
         assert_eq!(v.arrangement_revealed_track(), None);
     });
 }

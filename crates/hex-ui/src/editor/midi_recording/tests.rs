@@ -562,7 +562,7 @@ fn overdub_with_selected_clip_stays_open_ended_across_subsequent_clip_boundary(
 
     editor.update(&mut visual, |view, _| {
         view.audio = Some(lifecycle_tests::audio(client));
-        view.computer_keyboard.enabled = true;
+        view.recording.computer_keyboard.enabled = true;
         view.selected_track = Some(track);
         view.selected_clip = Some(clip1);
         if let Some(pending) = view.audio_pub.pending_playback.take() {

@@ -166,13 +166,14 @@ impl EditorView {
         cx: &mut Context<Self>,
     ) {
         let previous_focus = self
+            .interaction
             .context_menu
             .take()
             .and_then(|menu| menu.previous_focus)
             .or_else(|| window.focused(cx));
         let focus = cx.focus_handle();
         window.focus(&focus);
-        self.context_menu = Some(PopupMenu {
+        self.interaction.context_menu = Some(PopupMenu {
             scroll: Default::default(),
             position,
             icon_grid: None,
@@ -194,7 +195,7 @@ impl EditorView {
 
     pub(in crate::editor) fn append_automation_menu(&mut self, owner: Owner) {
         let generation = self.project_generation;
-        if let Some(menu) = &mut self.context_menu {
+        if let Some(menu) = &mut self.interaction.context_menu {
             for (label, action) in [
                 (
                     "automatable parameters…",
@@ -312,9 +313,9 @@ impl EditorView {
                 };
                 let target = entry.target;
                 self.set_mode(crate::editor::EditorMode::Arrangement);
-                self.automation_view.enabled = true;
-                self.gain_lane.selected = None;
-                let lanes = &mut self.automation_view.devices;
+                self.tracks.automation_view.enabled = true;
+                self.tracks.gain_lane.selected = None;
+                let lanes = &mut self.tracks.automation_view.devices;
                 lanes.selected = None;
                 lanes.main.retain(|old| old.target.owner != target.owner);
                 lanes.main.push(entry.clone());
@@ -325,7 +326,7 @@ impl EditorView {
                     lanes.extra.push(entry);
                 }
                 self.focus.focus(window);
-                self.track_scroll.remeasure();
+                self.tracks.scroll.remeasure();
             }
             Action::Pick { owner, .. } => {
                 let Some(state) = &self.state else {
@@ -435,15 +436,15 @@ impl EditorView {
                 let Some(state) = &self.state else {
                     return;
                 };
-                self.automation_view.devices.reveal(
+                self.tracks.automation_view.devices.reveal(
                     &state.project,
                     self.project_generation,
                     Some(owner),
                     used_only,
                 );
                 self.set_mode(crate::editor::EditorMode::Arrangement);
-                self.automation_view.enabled = true;
-                self.track_scroll.remeasure();
+                self.tracks.automation_view.enabled = true;
+                self.tracks.scroll.remeasure();
             }
             Action::HidePreview(target) => {
                 if self.selected_automation_trim() == Some(target)
@@ -451,23 +452,25 @@ impl EditorView {
                 {
                     return;
                 }
-                self.automation_view.devices.clear_main(target.owner);
+                self.tracks.automation_view.devices.clear_main(target.owner);
             }
             Action::Hide(target) => {
                 if self
+                    .tracks
                     .automation_view
                     .devices
                     .selected
                     .as_ref()
                     .is_some_and(|selected| selected.target == target)
                 {
-                    self.automation_view.devices.selected = None;
+                    self.tracks.automation_view.devices.selected = None;
                 }
-                self.automation_view
+                self.tracks
+                    .automation_view
                     .devices
                     .extra
                     .retain(|entry| entry.target != target);
-                self.track_scroll.remeasure();
+                self.tracks.scroll.remeasure();
             }
             Action::Reenable(target) => self.reenable_device_automation(Some(target), cx),
             Action::Override(target) => self.select_device_automation_read(
@@ -508,13 +511,13 @@ impl EditorView {
                 self.commit_device_automation(target, Vec::new(), cx);
             }
             Action::Shape(target, shape) => {
-                let Some(selected) = self.automation_view.devices.selected.clone() else {
+                let Some(selected) = self.tracks.automation_view.devices.selected.clone() else {
                     return;
                 };
                 let Some(state) = &self.state else {
                     return;
                 };
-                let mut points = self.automation_view.devices.points(state, target);
+                let mut points = self.tracks.automation_view.devices.points(state, target);
                 for index in 0..points.len() {
                     if selected.contains(target, PointKey::at(&points, index)) {
                         points[index].outgoing = shape;

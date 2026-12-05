@@ -30,7 +30,7 @@ impl EditorView {
         self.audio_detail.clip_view_open
             && !self.device_panel.active
             && self.midi_editor.velocity.open
-            && self.context_menu.is_none()
+            && self.interaction.context_menu.is_none()
             && self.midi_editor.focus.is_focused(window)
     }
     pub(super) fn capture_velocity_pointer(

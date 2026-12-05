@@ -411,7 +411,7 @@ fn palette_grid_and_resize_invalidate_content_with_current_geometry(cx: &mut Tes
     );
     visual.update(|window, cx| {
         editor.update(cx, |view, cx| {
-            view.snap_grid = SnapGrid::Off;
+            view.timeline_nav.snap_grid = SnapGrid::Off;
             cx.notify();
         });
         window.draw(cx).clear();

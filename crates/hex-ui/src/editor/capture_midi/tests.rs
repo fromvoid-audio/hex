@@ -192,7 +192,8 @@ fn focus_loss_closes_only_the_original_computer_key(cx: &mut TestAppContext) {
     editor.update(&mut visual, |view, _| {
         view.selected_track = Some(track);
         view.capture_key_down(60, 100);
-        view.capture_midi
+        view.recording
+            .capture_midi
             .ingress
             .push_live_event(CaptureMidiEventKind::NoteOn {
                 channel: 0,
@@ -203,8 +204,9 @@ fn focus_loss_closes_only_the_original_computer_key(cx: &mut TestAppContext) {
         view.release_computer_keyboard_on_deactivate();
         view.capture_key_up(60);
         view.tick_capture_midi();
-        let future = view.capture_midi.ingress.now_ns() + 1_000_000_000;
+        let future = view.recording.capture_midi.ingress.now_ns() + 1_000_000_000;
         let phrase = view
+            .recording
             .capture_midi
             .buffer
             .extract_latest_phrase(
@@ -219,9 +221,9 @@ fn focus_loss_closes_only_the_original_computer_key(cx: &mut TestAppContext) {
         assert_eq!(phrase.notes[1].end_ns, future);
         view.selected_track = Some(track);
         view.capture_key_down(62, 100);
-        view.capture_midi.reset();
+        view.recording.capture_midi.reset();
         view.release_capture_keys();
-        assert!(!view.capture_midi.needs_poll());
+        assert!(!view.recording.capture_midi.needs_poll());
     });
 }
 
@@ -232,7 +234,7 @@ fn stop_overrides_deferred_play_without_discarding_the_capture(cx: &mut TestAppC
         editor.update(&mut visual, |view, cx| {
             view.selected_track = Some(track);
             for i in 0..count {
-                view.capture_midi.buffer.push(CaptureMidiEvent {
+                view.recording.capture_midi.buffer.push(CaptureMidiEvent {
                     generation: view.project_generation,
                     track,
                     timestamp_ns: i * 125_000_000,
@@ -249,7 +251,10 @@ fn stop_overrides_deferred_play_without_discarding_the_capture(cx: &mut TestAppC
                 });
             }
             view.capture_midi(cx);
-            assert!(view.capture_midi.planning || view.capture_midi.pending_auto_play);
+            assert!(
+                view.recording.capture_midi.planning
+                    || view.recording.capture_midi.pending_auto_play
+            );
             view.stop();
         });
         visual.run_until_parked();
@@ -257,7 +262,7 @@ fn stop_overrides_deferred_play_without_discarding_the_capture(cx: &mut TestAppC
             pump(&editor, &mut visual);
         }
         editor.read_with(&visual, |view, _| {
-            assert!(!view.capture_midi.pending_auto_play);
+            assert!(!view.recording.capture_midi.pending_auto_play);
             assert!(!view.has_capturable_midi());
             assert_ne!(
                 view.test_probes.last_transport_command,
@@ -283,7 +288,7 @@ fn dense_capture_retries_after_concurrent_edit(cx: &mut TestAppContext) {
     editor.update(&mut visual, |view, cx| {
         view.selected_track = Some(track);
         for i in 0..600 {
-            view.capture_midi.buffer.push(CaptureMidiEvent {
+            view.recording.capture_midi.buffer.push(CaptureMidiEvent {
                 generation: view.project_generation,
                 track,
                 timestamp_ns: i * 125_000_000,
@@ -300,7 +305,7 @@ fn dense_capture_retries_after_concurrent_edit(cx: &mut TestAppContext) {
             });
         }
         view.capture_midi(cx);
-        assert!(view.capture_midi.planning);
+        assert!(view.recording.capture_midi.planning);
         assert!(view.enqueue(Request::Edit(Command::from(
             hex_project::TrackCommand::ToggleMute(track)
         ))));
@@ -308,7 +313,7 @@ fn dense_capture_retries_after_concurrent_edit(cx: &mut TestAppContext) {
     visual.run_until_parked();
     pump(&editor, &mut visual);
     editor.update(&mut visual, |view, cx| {
-        assert!(!view.capture_midi.planning);
+        assert!(!view.recording.capture_midi.planning);
         assert!(view.has_capturable_midi());
         assert!(
             view.state
@@ -342,7 +347,7 @@ fn dense_capture_retries_after_concurrent_edit(cx: &mut TestAppContext) {
         if !view.midi_overdub_enabled() {
             view.toggle_midi_overdub();
         }
-        view.capture_midi.buffer.push(CaptureMidiEvent {
+        view.recording.capture_midi.buffer.push(CaptureMidiEvent {
             generation: view.project_generation,
             track,
             timestamp_ns: 80_000_000_000,
@@ -358,7 +363,7 @@ fn dense_capture_retries_after_concurrent_edit(cx: &mut TestAppContext) {
             },
         });
         view.capture_midi(cx);
-        assert!(view.capture_midi.planning);
+        assert!(view.recording.capture_midi.planning);
     });
     visual.run_until_parked();
     pump(&editor, &mut visual);
@@ -393,7 +398,7 @@ fn stopped_empty_project_capture_detects_tempo_creates_loop_and_starts_playback(
         for beat in 0..8_u64 {
             let start_ns = (beat * 600 + 100) * 1_000_000;
             let end_ns = start_ns + 350 * 1_000_000;
-            view.capture_midi.buffer.push(CaptureMidiEvent {
+            view.recording.capture_midi.buffer.push(CaptureMidiEvent {
                 generation,
                 track,
                 timestamp_ns: start_ns,
@@ -408,7 +413,7 @@ fn stopped_empty_project_capture_detects_tempo_creates_loop_and_starts_playback(
                     velocity: 100,
                 },
             });
-            view.capture_midi.buffer.push(CaptureMidiEvent {
+            view.recording.capture_midi.buffer.push(CaptureMidiEvent {
                 generation,
                 track,
                 timestamp_ns: end_ns,
@@ -491,14 +496,14 @@ fn playing_capture_merges_with_overdub_on_and_computer_keyboard_feeds_ingress(
         assert!(view.midi_overdub_enabled());
 
         // Computer keyboard note press/release feeds the retrospective buffer.
-        view.computer_keyboard.enabled = true;
+        view.recording.computer_keyboard.enabled = true;
         view.capture_key_down(64, 100);
         view.capture_key_up(64);
         assert!(view.tick_capture_midi());
         assert!(view.has_capturable_midi());
 
         // Clear and test playing timeline-aligned capture over existing clip.
-        view.capture_midi.reset();
+        view.recording.capture_midi.reset();
         let generation = view.project_generation;
         let beat1_frame = view
             .state
@@ -516,7 +521,7 @@ fn playing_capture_merges_with_overdub_on_and_computer_keyboard_feeds_ingress(
             .tempo_map()
             .beat_to_frame(BeatTime::from_quarters(2).unwrap())
             .unwrap();
-        view.capture_midi.buffer.push(CaptureMidiEvent {
+        view.recording.capture_midi.buffer.push(CaptureMidiEvent {
             generation,
             track,
             timestamp_ns: 1_000_000_000,
@@ -531,7 +536,7 @@ fn playing_capture_merges_with_overdub_on_and_computer_keyboard_feeds_ingress(
                 velocity: 105,
             },
         });
-        view.capture_midi.buffer.push(CaptureMidiEvent {
+        view.recording.capture_midi.buffer.push(CaptureMidiEvent {
             generation,
             track,
             timestamp_ns: 1_500_000_000,
@@ -589,7 +594,7 @@ fn playing_capture_merges_with_overdub_on_and_computer_keyboard_feeds_ingress(
             .tempo_map()
             .beat_to_frame(BeatTime::from_quarters(2).unwrap())
             .unwrap();
-        view.capture_midi.buffer.push(CaptureMidiEvent {
+        view.recording.capture_midi.buffer.push(CaptureMidiEvent {
             generation,
             track,
             timestamp_ns: 2_000_000_000,
@@ -604,7 +609,7 @@ fn playing_capture_merges_with_overdub_on_and_computer_keyboard_feeds_ingress(
                 velocity: 110,
             },
         });
-        view.capture_midi.buffer.push(CaptureMidiEvent {
+        view.recording.capture_midi.buffer.push(CaptureMidiEvent {
             generation,
             track,
             timestamp_ns: 2_500_000_000,
@@ -636,7 +641,7 @@ fn playing_capture_merges_with_overdub_on_and_computer_keyboard_feeds_ingress(
         assert_eq!(pitches, vec![72], "overdub off must replace existing clip");
 
         // Project replacement resets the retrospective buffer and pending state.
-        view.capture_midi.buffer.push(CaptureMidiEvent {
+        view.recording.capture_midi.buffer.push(CaptureMidiEvent {
             generation: view.project_generation,
             track,
             timestamp_ns: 3_000_000_000,
@@ -652,7 +657,7 @@ fn playing_capture_merges_with_overdub_on_and_computer_keyboard_feeds_ingress(
             },
         });
         assert!(view.has_capturable_midi());
-        view.capture_midi.reset();
+        view.recording.capture_midi.reset();
         assert!(!view.has_capturable_midi());
     });
 }

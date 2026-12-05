@@ -457,7 +457,7 @@ fn drag_source_to_inserted_track(
     for _ in 0..2 {
         editor.update(cx, |view, cx| {
             assert!(view.interaction.active_clip_drag.is_none());
-            assert!(view.pending_clip_move.is_some());
+            assert!(view.interaction.pending_clip_move.is_some());
             cx.notify();
         });
         visual.run_until_parked();
@@ -1128,13 +1128,13 @@ fn assert_drag_handoff_at_grab(
     let before = editor.read_with(&visual, |v, _| v.state.as_ref().unwrap().project.clone());
     if grab_fraction.is_some() {
         editor.update(&mut visual, |view, cx| {
-            view.snap_grid = super::musical_time::SnapGrid::Quarter;
+            view.timeline_nav.snap_grid = super::musical_time::SnapGrid::Quarter;
             cx.notify();
         });
     }
     if let Some(probe) = origin {
         editor.update(&mut visual, |view, cx| {
-            view.snap_grid = probe.grid;
+            view.timeline_nav.snap_grid = probe.grid;
             view.viewport = Some(super::viewport::Viewport {
                 start: 0,
                 length: probe.viewport_length,
@@ -1426,7 +1426,7 @@ fn assert_drag_handoff_at_grab(
     };
     pump_move(&editor, &mut visual);
     editor.read_with(&visual, |v, _| {
-        assert!(v.pending_clip_move.is_none());
+        assert!(v.interaction.pending_clip_move.is_none());
         let cursor = v
             .interaction
             .edit_cursor
@@ -1592,10 +1592,15 @@ fn rendered_audio_trim_updates_the_clip_waveform_geometry_and_commits_release_sn
             .arrangement_bounds
             .map(|bounds| bounds.width - view.track_header_width())
             .unwrap_or(400.0);
-        super::musical_time::grid_lines(&state.project, viewport, width, view.snap_grid)
-            .into_iter()
-            .find(|line| line.frame > 0 && line.frame < 96_000)
-            .map(|line| line.frame)
+        super::musical_time::grid_lines(
+            &state.project,
+            viewport,
+            width,
+            view.timeline_nav.snap_grid,
+        )
+        .into_iter()
+        .find(|line| line.frame > 0 && line.frame < 96_000)
+        .map(|line| line.frame)
     });
     let grid_frame = grid_frame.expect("adaptive grid has an interior line in the audio clip");
     assert!(
@@ -2193,7 +2198,7 @@ fn held_clip_drag_scrolls_preview_without_editing_and_rejects_stale_project(
             start: 0,
             length: TIMELINE_FRAMES / 2,
         });
-        view.snap_grid = SnapGrid::Off;
+        view.timeline_nav.snap_grid = SnapGrid::Off;
         cx.notify();
     });
     let visual = &mut VisualTestContext::from_window(window, cx);
@@ -2334,15 +2339,15 @@ fn vertical_drag_scroll_invalidates_old_rows_before_fast_release(cx: &mut TestAp
         view.state.as_ref().expect("project state").revision
     });
     editor.update(cx, |view, cx| {
-        let before_offset = view.track_scroll.offset().y;
+        let before_offset = view.tracks.scroll.offset().y;
         let generation = view.timeline_caches.drag_layout_generation;
         let now = Instant::now();
         let _ = view.tick_clip_gesture_autoscroll(now, cx);
-        if view.track_scroll.offset().y == before_offset {
+        if view.tracks.scroll.offset().y == before_offset {
             assert!(view.tick_clip_gesture_autoscroll(now + Duration::from_millis(50), cx));
         }
         assert!(
-            view.track_scroll.offset().y < before_offset,
+            view.tracks.scroll.offset().y < before_offset,
             "bottom edge scrolls the actual UniformList"
         );
         assert!(view.timeline_caches.drag_layout_generation > generation);
@@ -2445,12 +2450,12 @@ fn vertical_drag_scroll_retargets_stationary_clip_before_release(cx: &mut TestAp
         (old_track, Instant::now())
     });
     editor.update(cx, |view, cx| {
-        let offset = view.track_scroll.offset().y;
+        let offset = view.tracks.scroll.offset().y;
         let mut moved = false;
         for tick in 0..4 {
             let now = scroll_tick + Duration::from_millis(tick * 50);
             let _ = view.tick_clip_gesture_autoscroll(now, cx);
-            if view.track_scroll.offset().y != offset {
+            if view.tracks.scroll.offset().y != offset {
                 moved = true;
                 break;
             }
@@ -2575,7 +2580,7 @@ fn rendered_move_real_refusal_retires_only_its_matching_fifo_terminal(cx: &mut T
             track,
             start: u64::MAX,
         });
-        v.pending_clip_move = Some(super::pending_clip_move::Pending::new(
+        v.interaction.pending_clip_move = Some(super::pending_clip_move::Pending::new(
             drag,
             invalid.clone(),
             Arc::clone(&v.state.as_ref().unwrap().project),
@@ -2593,7 +2598,7 @@ fn rendered_move_real_refusal_retires_only_its_matching_fifo_terminal(cx: &mut T
         let unrelated = upper_rail_next(&v.service);
         assert!(unrelated.request_complete && unrelated.gesture_request);
         v.receive(unrelated);
-        assert!(v.pending_clip_move.is_some());
+        assert!(v.interaction.pending_clip_move.is_some());
         cx.notify();
     });
     visual.run_until_parked();
@@ -2614,7 +2619,7 @@ fn rendered_move_real_refusal_retires_only_its_matching_fifo_terminal(cx: &mut T
         assert!(refused.request_complete && refused.error.is_some());
         assert_eq!(refused.state.project.snapshot(), before);
         v.receive(refused);
-        assert!(v.pending_clip_move.is_none());
+        assert!(v.interaction.pending_clip_move.is_none());
         cx.notify();
     });
     visual.simulate_mouse_up(end, MouseButton::Left, Modifiers::default());

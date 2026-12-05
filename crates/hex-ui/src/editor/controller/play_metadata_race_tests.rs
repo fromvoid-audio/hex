@@ -105,7 +105,10 @@ fn eq_preview_applied_before_worker_submitted_preserves_preroll_and_allows_toggl
         );
         // Withhold `ResidentSubmitted` / `worker_submitted` events so CoreAudio
         // applies the EQ preview graph before the UI drains submission metadata.
-        let held_rx = std::mem::replace(&mut view.audio_events, std::sync::mpsc::channel().1);
+        let held_rx = std::mem::replace(
+            &mut view.audio_pub.audio_events,
+            std::sync::mpsc::channel().1,
+        );
         let key = view
             .device_panel
             .gesture
@@ -189,7 +192,7 @@ fn eq_preview_applied_before_worker_submitted_preserves_preroll_and_allows_toggl
             "audio callback must enter playing state"
         );
         // Restore withheld `ResidentSubmitted` events and confirm late backfill.
-        view.audio_events = held_rx;
+        view.audio_pub.audio_events = held_rx;
         view.tick(cx);
         assert_eq!(
             view.audio_pub
@@ -217,7 +220,10 @@ fn fast_edit_applied_before_worker_submitted_allows_play_defers_seek_and_clears_
         let initial_revision = view.state.as_ref().unwrap().revision;
         let initial_applied = view.audio_status().unwrap().applied_revision.load(Acquire);
         // Withhold `ResidentSubmitted` so `PublicationApplied` lands first.
-        let held_rx = std::mem::replace(&mut view.audio_events, std::sync::mpsc::channel().1);
+        let held_rx = std::mem::replace(
+            &mut view.audio_pub.audio_events,
+            std::sync::mpsc::channel().1,
+        );
         assert!(view.enqueue(Request::Edit(hex_project::Command::from(
             hex_project::TrackCommand::RenameTrack {
                 track,
@@ -275,7 +281,7 @@ fn fast_edit_applied_before_worker_submitted_allows_play_defers_seek_and_clears_
     // Deliver the withheld `ResidentSubmitted` metadata: confirm it backfills
     // `worker_requires_preroll` and dispatches the deferred seek cleanly.
     editor.update(cx, |view, cx| {
-        view.audio_events = held_rx;
+        view.audio_pub.audio_events = held_rx;
         view.tick(cx);
         assert_eq!(
             view.audio_pub
@@ -313,7 +319,10 @@ fn fast_edit_applied_before_worker_submitted_allows_play_defers_seek_and_clears_
             let track = view.state.as_ref().unwrap().project.tracks()[0].id();
             let rev = view.state.as_ref().unwrap().revision;
             let applied = view.audio_status().unwrap().applied_revision.load(Acquire);
-            let held = std::mem::replace(&mut view.audio_events, std::sync::mpsc::channel().1);
+            let held = std::mem::replace(
+                &mut view.audio_pub.audio_events,
+                std::sync::mpsc::channel().1,
+            );
             assert!(view.enqueue(Request::Edit(hex_project::Command::from(
                 hex_project::TrackCommand::RenameTrack {
                     track,
@@ -370,7 +379,7 @@ fn fast_edit_applied_before_worker_submitted_allows_play_defers_seek_and_clears_
     }
     editor.update(cx, |view, cx| {
         assert!(view.audio_status().unwrap().playing.load(Acquire));
-        view.audio_events = held_rx_2;
+        view.audio_pub.audio_events = held_rx_2;
         view.tick(cx);
         assert!(
             view.audio_pub

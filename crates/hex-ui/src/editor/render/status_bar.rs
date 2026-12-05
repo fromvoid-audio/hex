@@ -35,10 +35,10 @@ impl EditorView {
     /// Live readout for an active automation node drag (device parameter or
     /// track gain), rendered in the bottom status bar in real time.
     pub(in crate::editor) fn automation_drag_status(&self) -> Option<String> {
-        if let Some(status) = self.automation_view.devices.active_drag_status() {
+        if let Some(status) = self.tracks.automation_view.devices.active_drag_status() {
             return Some(status);
         }
-        if let Some((gain, snap)) = self.gain_lane.active_drag_value() {
+        if let Some((gain, snap)) = self.tracks.gain_lane.active_drag_value() {
             let value = super::super::gain_lane::format_gain_db(gain);
             let suffix = match snap {
                 Some(snap) if snap.target.is_some() => " · snapped",
@@ -377,7 +377,9 @@ impl EditorView {
                 },
             ));
         bar = bar.children([self.status_output_meter_element(cx)]);
-        bar = bar.child(disk_overload_slot(&self.diagnostics.disk_overload));
+        bar = bar.child(disk_overload_slot(
+            &self.surfaces.transport.read(cx).state.disk_overload,
+        ));
         if let Some(status) = self.audio_status() {
             let applied_audio = status.applied_revision.load(Relaxed);
             let misses = status.deadline_misses.load(Relaxed);

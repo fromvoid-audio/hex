@@ -59,7 +59,7 @@ fn workspace_generation2_pointer_selected_views_route_actual_tab(cx: &mut TestAp
                     v.session_grid.selected_scene,
                     v.session_grid.selected_cell,
                     v.selected_track,
-                    v.track_scroll.offset(),
+                    v.tracks.scroll.offset(),
                     v.session_grid.track_start,
                     v.viewport,
                     (
@@ -107,7 +107,7 @@ fn workspace_generation2_pointer_selected_views_route_actual_tab(cx: &mut TestAp
                     assert_eq!(v.worker_requests_pending, 0);
                     assert!(v.pending_requests.is_empty());
                     assert_eq!((v.selected_clip_ids(), v.interaction.time_selection, v.session_grid.selected_scene, v.session_grid.selected_cell,
-                        v.selected_track, v.track_scroll.offset(), v.session_grid.track_start, v.viewport,
+                        v.selected_track, v.tracks.scroll.offset(), v.session_grid.track_start, v.viewport,
                         (v.audio_detail.clip_view_open, v.device_panel.active, v.audio_pub.offline_cursor)), view_state);
                 }));
             }
@@ -434,7 +434,7 @@ fn fixture(
                 v.session_grid.selected_cell = Some((track_id, scene));
                 v.selected_track = Some(track_id);
                 v.selected_clip = Some(clip);
-                v.clip_selection.only(track_id, clip);
+                v.interaction.clip_selection.only(track_id, clip);
                 v.interaction.time_selection = Some(super::time_selection::TimeSelection {
                     anchor_track: Some(track_id),
                     end_track: Some(track_id),
@@ -722,11 +722,11 @@ fn workspace_tab_from_track_header_preserves_rename_input_and_returns_to_workspa
     visual
         .update(|window, cx| editor.read_with(cx, |v, _| assert!(v.track_header_focused(window))));
     visual.simulate_keystrokes("cmd-r");
-    editor.read_with(&visual, |v, _| assert!(v.track_name.is_editing()));
+    editor.read_with(&visual, |v, _| assert!(v.tracks.name.is_editing()));
     visual.simulate_keystrokes("tab");
     editor.read_with(&visual, |v, _| assert_eq!(v.mode, EditorMode::Arrangement));
     visual.simulate_keystrokes("escape");
-    editor.read_with(&visual, |v, _| assert!(!v.track_name.is_editing()));
+    editor.read_with(&visual, |v, _| assert!(!v.tracks.name.is_editing()));
     visual.simulate_keystrokes("tab");
     editor.read_with(&visual, |v, _| assert_eq!(v.mode, EditorMode::Session));
     visual.simulate_keystrokes("tab");

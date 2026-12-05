@@ -43,7 +43,7 @@ impl Pending {
         Some(Self {
             generation: view.project_generation,
             revision: view.state.as_ref()?.revision,
-            epoch: view.clip_selection.epoch,
+            epoch: view.interaction.clip_selection.epoch,
             primary: view.selected_clip,
             kind,
             remaining: None,
@@ -224,7 +224,7 @@ impl Pending {
     }
     pub(super) fn is_current(&self, view: &EditorView) -> bool {
         self.generation == view.project_generation
-            && self.epoch == view.clip_selection.epoch
+            && self.epoch == view.interaction.clip_selection.epoch
             && self.primary == view.selected_clip
             && view
                 .state
@@ -291,7 +291,7 @@ impl EditorView {
                     .as_ref()
                     .is_some_and(|edit| p.matches(&edit.request));
                 p.generation != self.project_generation
-                    || p.epoch != self.clip_selection.epoch
+                    || p.epoch != self.interaction.clip_selection.epoch
                     || p.primary != self.selected_clip
                     || self.persistence.opening_project
                     || self.persistence.close_prompt_open

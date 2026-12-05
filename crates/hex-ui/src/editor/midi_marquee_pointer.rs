@@ -90,7 +90,7 @@ impl EditorView {
     fn marquee_pointer_visible(&self, velocity: bool, window: &Window) -> bool {
         self.audio_detail.clip_view_open
             && !self.device_panel.active
-            && self.context_menu.is_none()
+            && self.interaction.context_menu.is_none()
             && self.midi_editor.focus.is_focused(window)
             && if velocity {
                 self.midi_editor.velocity.is_open()

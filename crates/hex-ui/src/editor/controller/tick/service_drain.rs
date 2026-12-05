@@ -112,7 +112,7 @@ impl EditorView {
             self.error = Some("bounce worker stopped".into());
             visible_change = true;
         }
-        if let Some(path) = self.audio_recorder.pending_commit_path.take() {
+        if let Some(path) = self.recording.audio.pending_commit_path.take() {
             self.error = Some(
                 format!(
                     "audio recording commit outcome unknown · take retained at {}",

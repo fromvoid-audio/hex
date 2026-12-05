@@ -160,11 +160,11 @@ pub(super) fn compressor_reading(
 
 /// Keep repainting while a hovered device meter's slow-decay tooltip peak is
 /// still settling, even after transport stops.
-pub(in crate::editor) fn tick_hovered(view: &EditorView) -> bool {
+pub(in crate::editor) fn tick_hovered(view: &EditorView, cx: &gpui::App) -> bool {
     if !view.audio_detail.clip_view_open || !view.device_panel.active {
         return false;
     }
-    let Some(id) = view.device_panel.hovered_meter else {
+    let Some(id) = view.surfaces.device_panel.read(cx).state.hovered_meter else {
         return false;
     };
     view.device_panel
@@ -245,14 +245,20 @@ impl gpui::Render for DeviceMeterView {
             .on_hover(move |hovered: &bool, _, cx| {
                 let hovered = *hovered;
                 let _ = editor.update(cx, |view, cx| {
-                    let changed = if hovered {
-                        view.device_panel.hovered_meter.replace(id) != Some(id)
-                    } else if view.device_panel.hovered_meter == Some(id) {
-                        view.device_panel.hovered_meter = None;
-                        true
-                    } else {
-                        false
-                    };
+                    let changed = view.surfaces.device_panel.update(cx, |surface, cx| {
+                        let changed = if hovered {
+                            surface.state.hovered_meter.replace(id) != Some(id)
+                        } else if surface.state.hovered_meter == Some(id) {
+                            surface.state.hovered_meter = None;
+                            true
+                        } else {
+                            false
+                        };
+                        if changed {
+                            cx.notify();
+                        }
+                        changed
+                    });
                     if changed {
                         cx.notify();
                     }
@@ -284,9 +290,12 @@ pub(in crate::editor) fn tick_hovered_isolated(
     if !view.audio_detail.clip_view_open || !view.device_panel.active {
         return false;
     }
-    let hovered_needs_root = tick_hovered(view)
+    let hovered_needs_root = tick_hovered(view, cx)
         && view
+            .surfaces
             .device_panel
+            .read(cx)
+            .state
             .hovered_meter
             .is_some_and(|id| !view.device_panel.meter_views.contains_key(&id));
     if view.device_panel.meter_views.is_empty() {
@@ -350,7 +359,7 @@ pub(in crate::editor) fn tick_hovered_isolated(
         any_changed |= changed;
     }
     if any_changed {
-        view.playback_subviews.mark_tick_activity();
+        view.audio_pub.playback_subviews.mark_tick_activity();
     }
     hovered_needs_root
 }

@@ -195,7 +195,7 @@ impl EditorView {
             || self.persistence.close_prompt_open
             || self.persistence.saving_project
             || self.persistence.save_dialog_open
-            || (self.gain_recorder.blocks_edits() || self.midi_editor.recorder.blocks_edits())
+            || (self.recording.gain.blocks_edits() || self.midi_editor.recorder.blocks_edits())
         {
             self.error =
                 Some("finish the current project action before opening another project".into());
@@ -253,7 +253,7 @@ impl EditorView {
             || self.persistence.close_prompt_open
             || self.persistence.saving_project
             || self.persistence.save_dialog_open
-            || (self.gain_recorder.blocks_edits() || self.midi_editor.recorder.blocks_edits())
+            || (self.recording.gain.blocks_edits() || self.midi_editor.recorder.blocks_edits())
         {
             return;
         }
@@ -316,7 +316,7 @@ impl EditorView {
         self.audio_pub.pending_audio_commands.clear();
         self.audio_pub.pending_seek_ticket = None;
         self.session_grid.pending_session_ticket = None;
-        self.play_intent.clear();
+        self.audio_pub.play_intent.clear();
         self.status = "opening project · editing paused".into();
         true
     }

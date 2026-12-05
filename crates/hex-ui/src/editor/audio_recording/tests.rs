@@ -30,11 +30,12 @@ fn track_arm_is_exclusive_and_owns_recording_target_until_disarmed(cx: &mut Test
     editor.update(&mut visual, |view, _| {
         view.selected_track = Some(second);
         assert!(
-            view.audio_recorder
+            view.recording
+                .audio
                 .is_audio_armed(view.project_generation, first)
         );
         assert_eq!(
-            view.audio_recorder.target_track(
+            view.recording.audio.target_track(
                 view.project_generation,
                 &view.state.as_ref().unwrap().project,
                 view.selected_track
@@ -46,19 +47,21 @@ fn track_arm_is_exclusive_and_owns_recording_target_until_disarmed(cx: &mut Test
     editor.read_with(&visual, |view, _| {
         assert!(
             !view
-                .audio_recorder
+                .recording
+                .audio
                 .is_audio_armed(view.project_generation, first)
         );
         assert!(
-            view.audio_recorder
+            view.recording
+                .audio
                 .is_audio_armed(view.project_generation, second)
         );
     });
     click_arm(&mut visual, second);
     editor.read_with(&visual, |view, _| {
-        assert!(view.audio_recorder.armed_track.is_none());
+        assert!(view.recording.audio.armed_track.is_none());
         assert_eq!(
-            view.audio_recorder.target_track(
+            view.recording.audio.target_track(
                 view.project_generation,
                 &view.state.as_ref().unwrap().project,
                 view.selected_track
@@ -82,7 +85,7 @@ fn audio_arm_refuses_changes_during_preparation_and_clears_stale_target(cx: &mut
             revision: state.revision,
             active_gesture: false,
         };
-        view.audio_recorder.stage = Stage::Opening {
+        view.recording.audio.stage = Stage::Opening {
             binding: Binding {
                 source: AppliedAudioSource {
                     context: hex_engine::AudioSourceContext {
@@ -99,7 +102,7 @@ fn audio_arm_refuses_changes_during_preparation_and_clears_stale_target(cx: &mut
         };
         view.toggle_audio_arm(second, view.project_generation);
         assert!(
-            view.audio_recorder
+            view.recording.audio
                 .is_audio_armed(view.project_generation, first)
         );
         assert!(
@@ -108,20 +111,20 @@ fn audio_arm_refuses_changes_during_preparation_and_clears_stale_target(cx: &mut
                 .unwrap()
                 .contains("finish the audio recording")
         );
-        view.audio_recorder
+        view.recording.audio
             .reconcile_audio_arm(&hex_project::Project::new(48_000).unwrap(), false);
-        assert!(view.audio_recorder.armed_track.is_none());
-        assert!(matches!(&view.audio_recorder.stage, Stage::Opening { binding, .. } if binding.track == first));
-        view.audio_recorder.stage = Stage::Idle;
+        assert!(view.recording.audio.armed_track.is_none());
+        assert!(matches!(&view.recording.audio.stage, Stage::Opening { binding, .. } if binding.track == first));
+        view.recording.audio.stage = Stage::Idle;
         view.toggle_audio_arm(second, view.project_generation);
         let project = Arc::clone(&view.state.as_ref().unwrap().project);
-        view.audio_recorder.reconcile_audio_arm(&project, true);
-        assert!(view.audio_recorder.armed_track.is_none());
+        view.recording.audio.reconcile_audio_arm(&project, true);
+        assert!(view.recording.audio.armed_track.is_none());
         view.toggle_audio_arm(second, view.project_generation + 1);
-        assert!(view.audio_recorder.armed_track.is_none());
+        assert!(view.recording.audio.armed_track.is_none());
         view.audio_pub.document_audio_mode = hex_session::DocumentAudioMode::VerifiedStreaming;
         view.toggle_audio_arm(second, view.project_generation);
-        assert!(view.audio_recorder.armed_track.is_none());
+        assert!(view.recording.audio.armed_track.is_none());
         assert!(
             view.error
                 .as_ref()
@@ -157,7 +160,7 @@ fn monitored_fixture(
             .control
             .command(hex_engine::PlaybackCommand::Play)
             .unwrap();
-        view.audio_recorder.software_monitor = true;
+        view.recording.audio.software_monitor = true;
     });
     fixture.backend.render(&mut [[0.0; 2]; 64]).unwrap();
     let (binding, reader) = editor.update(cx, |view, _| {
@@ -196,13 +199,13 @@ fn monitored_fixture(
         }))
         .unwrap();
     editor.update(cx, |view, _| {
-        view.audio_recorder.stage = Stage::Opening {
+        view.recording.audio.stage = Stage::Opening {
             binding,
             setup: TakeSetupJob::from_test_parts(Arc::new(AtomicBool::new(false)), result),
         };
         assert!(view.tick_audio_recording());
         assert!(matches!(
-            view.audio_recorder.stage,
+            view.recording.audio.stage,
             Stage::Capturing {
                 monitoring: Monitoring::Waiting,
                 ..
@@ -337,7 +340,7 @@ fn monitor_callback_acknowledgment_gates_recording_and_stop_reclaims(cx: &mut Te
         let capture_started = editor.update(cx, |view, _| {
             view.tick_audio_recording();
             matches!(
-                view.audio_recorder.stage,
+                view.recording.audio.stage,
                 Stage::Capturing { started: true, .. }
             )
         });
@@ -379,8 +382,8 @@ fn monitor_callback_acknowledgment_gates_recording_and_stop_reclaims(cx: &mut Te
         offset += 64;
         let done = editor.update(cx, |view, _| {
             view.tick_audio_recording();
-            matches!(view.audio_recorder.stage, Stage::Idle)
-                && view.audio_recorder.retiring_monitor_output.is_none()
+            matches!(view.recording.audio.stage, Stage::Idle)
+                && view.recording.audio.retiring_monitor_output.is_none()
         });
         if done {
             break;
@@ -416,8 +419,8 @@ fn cancel_before_monitor_ack_never_starts_input_and_retires_owner(cx: &mut TestA
         offset += 64;
         let done = editor.update(cx, |view, _| {
             view.tick_audio_recording();
-            matches!(view.audio_recorder.stage, Stage::Idle)
-                && view.audio_recorder.retiring_monitor_output.is_none()
+            matches!(view.recording.audio.stage, Stage::Idle)
+                && view.recording.audio.retiring_monitor_output.is_none()
         });
         if done {
             break;
@@ -448,8 +451,8 @@ fn output_fault_before_monitor_ack_stops_preparation_and_returns_owner(cx: &mut 
         offset += 64;
         let done = editor.update(cx, |view, _| {
             view.tick_audio_recording();
-            matches!(view.audio_recorder.stage, Stage::Idle)
-                && view.audio_recorder.retiring_monitor_output.is_none()
+            matches!(view.recording.audio.stage, Stage::Idle)
+                && view.recording.audio.retiring_monitor_output.is_none()
         });
         if done {
             break;
@@ -484,7 +487,7 @@ fn monitor_underrun_reports_error_without_discarding_input_take(cx: &mut TestApp
         let capture_started = editor.update(cx, |view, _| {
             view.tick_audio_recording();
             matches!(
-                view.audio_recorder.stage,
+                view.recording.audio.stage,
                 Stage::Capturing { started: true, .. }
             )
         });
@@ -506,7 +509,7 @@ fn monitor_underrun_reports_error_without_discarding_input_take(cx: &mut TestApp
         let failed = editor.update(cx, |view, _| {
             view.tick_audio_recording();
             matches!(
-                view.audio_recorder.stage,
+                view.recording.audio.stage,
                 Stage::Capturing {
                     started: true,
                     stopping: false,
@@ -537,8 +540,8 @@ fn monitor_underrun_reports_error_without_discarding_input_take(cx: &mut TestApp
         offset += 64;
         let done = editor.update(cx, |view, _| {
             view.tick_audio_recording();
-            matches!(view.audio_recorder.stage, Stage::Idle)
-                && view.audio_recorder.retiring_monitor_output.is_none()
+            matches!(view.recording.audio.stage, Stage::Idle)
+                && view.recording.audio.retiring_monitor_output.is_none()
         });
         if done {
             break;
@@ -591,16 +594,16 @@ fn software_monitor_toggle_is_explicit_and_locked_during_setup(cx: &mut TestAppC
     let (window, editor) = editor_window(cx, project, Default::default());
     let mut visual = VisualTestContext::from_window(window, cx);
     editor.update(&mut visual, |view, _| {
-        assert!(!view.audio_recorder.software_monitor);
+        assert!(!view.recording.audio.software_monitor);
         view.toggle_software_monitor();
-        assert!(view.audio_recorder.software_monitor);
+        assert!(view.recording.audio.software_monitor);
         let (_sender, result) = mpsc::sync_channel(1);
         let context = AudioBatchContext {
             project_generation: view.project_generation,
             revision: view.state.as_ref().unwrap().revision,
             active_gesture: false,
         };
-        view.audio_recorder.stage = Stage::Opening {
+        view.recording.audio.stage = Stage::Opening {
             binding: Binding {
                 source: AppliedAudioSource {
                     context: hex_engine::AudioSourceContext {
@@ -616,16 +619,16 @@ fn software_monitor_toggle_is_explicit_and_locked_during_setup(cx: &mut TestAppC
             setup: TakeSetupJob::from_test_parts(Arc::new(AtomicBool::new(false)), result),
         };
         view.toggle_software_monitor();
-        assert!(view.audio_recorder.software_monitor);
+        assert!(view.recording.audio.software_monitor);
         assert!(
             view.error
                 .as_ref()
                 .unwrap()
                 .contains("finish audio recording")
         );
-        view.audio_recorder.stage = Stage::Idle;
-        view.audio_recorder.retiring_monitor_output = Some(2);
-        assert!(view.audio_recorder.needs_poll());
+        view.recording.audio.stage = Stage::Idle;
+        view.recording.audio.retiring_monitor_output = Some(2);
+        assert!(view.recording.audio.needs_poll());
         view.toggle_audio_recording();
         assert!(
             view.error
@@ -634,7 +637,7 @@ fn software_monitor_toggle_is_explicit_and_locked_during_setup(cx: &mut TestAppC
                 .contains("wait for software monitoring")
         );
         view.tick_audio_recording();
-        assert!(!view.audio_recorder.needs_poll());
+        assert!(!view.recording.audio.needs_poll());
     });
 }
 
@@ -671,7 +674,8 @@ fn audio_record_target_refuses_a_group_track(cx: &mut TestAppContext) {
     view.read_with(&visual, |view, _| {
         assert!(
             !view
-                .audio_recorder
+                .recording
+                .audio
                 .is_audio_armed(view.project_generation, group)
         );
     });
@@ -703,9 +707,12 @@ fn input_menu_selects_exact_identity_and_preserves_device_name(cx: &mut TestAppC
                 window,
                 cx,
             );
-            assert_eq!(view.context_menu.as_ref().unwrap().items.len(), 3);
+            assert_eq!(
+                view.interaction.context_menu.as_ref().unwrap().items.len(),
+                3
+            );
             let label = super::super::context_menu::context_item_label(
-                &view.context_menu.as_ref().unwrap().items[2],
+                &view.interaction.context_menu.as_ref().unwrap().items[2],
             );
             assert_eq!(
                 crate::theme::text(label).as_ref(),
@@ -724,11 +731,11 @@ fn input_menu_selects_exact_identity_and_preserves_device_name(cx: &mut TestAppC
     visual.run_until_parked();
     editor.read_with(&visual, |view, _| {
         assert_eq!(
-            view.audio_recorder.input.as_ref().map(|(id, _)| id),
+            view.recording.audio.input.as_ref().map(|(id, _)| id),
             Some(&second)
         );
         assert_eq!(
-            view.audio_recorder.input_label().as_ref(),
+            view.recording.audio.input_label().as_ref(),
             "Studio Input · coreaudio:interface-b"
         );
     });
@@ -745,7 +752,7 @@ fn input_menu_selects_exact_identity_and_preserves_device_name(cx: &mut TestAppC
                 cx,
             );
             assert_eq!(
-                view.audio_recorder.input.as_ref().map(|(id, _)| id),
+                view.recording.audio.input.as_ref().map(|(id, _)| id),
                 Some(&second)
             );
             assert!(
@@ -781,7 +788,7 @@ fn transport_record_control_refuses_unavailable_output(cx: &mut TestAppContext) 
                 .unwrap()
                 .contains("audio output is unavailable")
         );
-        assert!(!view.audio_recorder.blocks_edits());
+        assert!(!view.recording.audio.blocks_edits());
     });
 }
 
@@ -797,7 +804,7 @@ fn close_is_refused_during_audio_preparation(cx: &mut TestAppContext) {
                 revision: view.state.as_ref().unwrap().revision,
                 active_gesture: false,
             };
-            view.audio_recorder.stage = Stage::Opening {
+            view.recording.audio.stage = Stage::Opening {
                 binding: Binding {
                     source: AppliedAudioSource {
                         context: hex_engine::AudioSourceContext {
@@ -847,11 +854,11 @@ fn preparation_cancellation_and_failed_take_do_not_submit_a_clip(cx: &mut TestAp
                 active_gesture: false,
             },
         };
-        view.audio_recorder.stage = Stage::Opening {
+        view.recording.audio.stage = Stage::Opening {
             binding,
             setup: TakeSetupJob::from_test_parts(Arc::clone(&cancel), result),
         };
-        assert!(view.audio_recorder.blocks_edits());
+        assert!(view.recording.audio.blocks_edits());
         view.toggle_midi_recording();
         assert!(!view.midi_editor.recorder.blocks_edits());
         assert!(
@@ -876,7 +883,7 @@ fn preparation_cancellation_and_failed_take_do_not_submit_a_clip(cx: &mut TestAp
         assert!(cancel.load(Acquire));
         sender.send(Err("canceled".into())).unwrap();
         assert!(view.tick_audio_recording());
-        assert!(!view.audio_recorder.blocks_edits());
+        assert!(!view.recording.audio.blocks_edits());
         view.finish_audio_take(
             binding,
             CoordinatedOutcome::Failed {
@@ -893,7 +900,7 @@ fn preparation_cancellation_and_failed_take_do_not_submit_a_clip(cx: &mut TestAp
                 .contains("input recording was interrupted")
         );
         assert!(view.persistence.audio_batch.is_none());
-        assert!(view.audio_recorder.pending_commit_path.is_none());
+        assert!(view.recording.audio.pending_commit_path.is_none());
     });
     assert_eq!(std::fs::read(&path).unwrap(), b"retained");
     std::fs::remove_file(path).unwrap();
@@ -992,7 +999,7 @@ fn recorded_take_commits_at_captured_frame_without_import_auto_warp(cx: &mut Tes
                 .audio_edit()
                 .is_none_or(|edit| !edit.domain.warp_enabled)
         );
-        assert!(view.audio_recorder.pending_commit_path.is_none());
+        assert!(view.recording.audio.pending_commit_path.is_none());
     });
     assert!(path.exists());
 }

@@ -513,13 +513,15 @@ fn device_d_transfers_focus_to_new_copy_for_delete_bypass_fold_compare_and_prese
     visual.run_until_parked();
     editor.read_with(cx, |view, _| {
         assert!(
-            view.context_menu.is_some(),
+            view.interaction.context_menu.is_some(),
             "shift-f10 must open the preset menu on the duplicated copy"
         );
     });
     visual.simulate_keystrokes("escape");
     visual.run_until_parked();
-    editor.read_with(cx, |view, _| assert!(view.context_menu.is_none()));
+    editor.read_with(cx, |view, _| {
+        assert!(view.interaction.context_menu.is_none())
+    });
 
     // Delete (`backspace`) removes the new copy immediately.
     visual.simulate_keystrokes("backspace");

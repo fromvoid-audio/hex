@@ -66,7 +66,8 @@ fn matching_first_ack_does_not_retire_latest_value_while_same_parameter_edits_ar
                 parameter,
                 value: ParameterValue::Bool(first_ack_value),
             });
-        let _panel = super::super::view(view, None, cx);
+        let mut hovered = None;
+        let _panel = super::super::view(view, &mut hovered, None, cx);
         assert_eq!(
             view.device_panel.pending_values.get(&key),
             Some(&ParameterValue::Bool(first_ack_value))
@@ -190,10 +191,13 @@ fn hovering_a_device_meter_updates_its_tooltip_live_and_ticks_while_decaying(
     let quiet_bounds = visual
         .debug_bounds(tooltip_selector)
         .expect("hovered device meter tooltip");
-    editor.read_with(&visual, |view, _| {
-        assert_eq!(view.device_panel.hovered_meter, Some(device));
+    editor.read_with(&visual, |view, cx| {
+        assert_eq!(
+            view.surfaces.device_panel.read(cx).state.hovered_meter,
+            Some(device)
+        );
         assert!(
-            !super::super::tick_hovered_meter(view),
+            !super::super::tick_hovered_meter(view, cx),
             "silent meter needs no decay redraws"
         );
     });
@@ -211,9 +215,9 @@ fn hovering_a_device_meter_updates_its_tooltip_live_and_ticks_while_decaying(
         active_bounds.size.width > quiet_bounds.size.width,
         "expected tooltip width to grow for live dBFS numbers: quiet={quiet_bounds:?}, active={active_bounds:?}"
     );
-    editor.read_with(&visual, |view, _| {
+    editor.read_with(&visual, |view, cx| {
         assert!(
-            super::super::tick_hovered_meter(view),
+            super::super::tick_hovered_meter(view, cx),
             "hovered decaying meter keeps repainting until it settles"
         );
     });
@@ -222,9 +226,12 @@ fn hovering_a_device_meter_updates_its_tooltip_live_and_ticks_while_decaying(
     visual.simulate_mouse_move(point(px(4.0), px(4.0)), None, Modifiers::default());
     visual.run_until_parked();
     assert!(visual.debug_bounds(tooltip_selector).is_none());
-    editor.read_with(&visual, |view, _| {
-        assert_eq!(view.device_panel.hovered_meter, None);
-        assert!(!super::super::tick_hovered_meter(view));
+    editor.read_with(&visual, |view, cx| {
+        assert_eq!(
+            view.surfaces.device_panel.read(cx).state.hovered_meter,
+            None
+        );
+        assert!(!super::super::tick_hovered_meter(view, cx));
     });
 }
 
@@ -275,7 +282,8 @@ fn modulation_panel_omits_note_sources_from_an_effect_without_events(cx: &mut Te
         true,
     );
     assert!(editor.read_with(cx, |view, _| {
-        view.context_menu
+        view.interaction
+            .context_menu
             .as_ref()
             .unwrap()
             .items

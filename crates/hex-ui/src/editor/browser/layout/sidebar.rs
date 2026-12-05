@@ -97,7 +97,7 @@ impl EditorView {
                 ).size(px(18.0)).rounded(px(hex_widgets::TOGGLE_CORNER_RADIUS))
                 .debug_selector(|| "browser-insert-grid".to_owned())
                 .when(
-                    self.input_quantization != hex_project::InputQuantization::Off,
+                    self.recording.input_quantization != hex_project::InputQuantization::Off,
                     |button| button.text_color(rgb(theme::color(theme::PaletteRole::Primary))),
                 ),
             )

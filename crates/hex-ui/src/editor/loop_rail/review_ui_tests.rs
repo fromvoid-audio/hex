@@ -30,7 +30,7 @@ fn off_grid_pure_y_hold_and_modifier_refresh_keep_original_preview_and_scene(
     );
     let mut visual = VisualTestContext::from_window(handle, cx);
     editor.update(&mut visual, |v, cx| {
-        v.snap_grid = SnapGrid::Quarter;
+        v.timeline_nav.snap_grid = SnapGrid::Quarter;
         cx.notify();
     });
     visual.run_until_parked();
@@ -86,7 +86,7 @@ fn narrow_loop_center_drag_preserves_whole_range_at_two_zoom_levels(cx: &mut Tes
             .max(1.0) as u64;
             let original = LoopRegion::new(length / 2, length / 2 + frames, false).unwrap();
             editor.update(&mut visual, |v, _| {
-                v.snap_grid = SnapGrid::Off;
+                v.timeline_nav.snap_grid = SnapGrid::Off;
                 assert!(v.enqueue(Request::Edit(Command::from(
                     hex_project::TrackCommand::SetLoopRegion {
                         start: original.start(),
@@ -163,7 +163,7 @@ fn stationary_command_endpoints_toggle_and_command_edge_drags_remain_free(cx: &m
                 .max(1.0) as u64;
                 let original = LoopRegion::new(length / 2, length / 2 + frames, false).unwrap();
                 editor.update(&mut visual, |v, _| {
-                    v.snap_grid = SnapGrid::Quarter;
+                    v.timeline_nav.snap_grid = SnapGrid::Quarter;
                     assert!(v.enqueue(Request::Edit(Command::from(
                         hex_project::TrackCommand::SetLoopRegion {
                             start: original.start(),
@@ -243,7 +243,7 @@ fn minimum_frame_bar_body_keeps_move_even_when_pointer_rounds_to_end(cx: &mut Te
     let (handle, editor) = fixture(cx, 100, 101, viewport);
     let mut visual = VisualTestContext::from_window(handle, cx);
     editor.update(&mut visual, |v, cx| {
-        v.snap_grid = SnapGrid::Off;
+        v.timeline_nav.snap_grid = SnapGrid::Off;
         cx.notify();
     });
     visual.run_until_parked();
@@ -305,7 +305,7 @@ fn viewport_edge_caps_resize_the_existing_loop_instead_of_painting_a_new_range(
         );
         let mut visual = VisualTestContext::from_window(handle, cx);
         editor.update(&mut visual, |v, cx| {
-            v.snap_grid = SnapGrid::Off;
+            v.timeline_nav.snap_grid = SnapGrid::Off;
             cx.notify();
         });
         visual.run_until_parked();

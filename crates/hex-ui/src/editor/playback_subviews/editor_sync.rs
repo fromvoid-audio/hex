@@ -27,7 +27,7 @@ impl EditorView {
     }
 
     pub(in crate::editor) fn uses_sibling_playback_overlay(&self) -> bool {
-        self.playback_subviews.hosted && !self.has_foreground_overlay()
+        self.audio_pub.playback_subviews.hosted && !self.has_foreground_overlay()
     }
 
     pub(in crate::editor) fn caches_editor_view(&self) -> bool {
@@ -44,16 +44,19 @@ impl EditorView {
         self.focus.contains_focused(window, cx)
             || (self.uses_sibling_playback_overlay()
                 && self
+                    .audio_pub
                     .playback_subviews
                     .device_overlays_focus
                     .contains_focused(window, cx))
     }
 
     pub(in crate::editor) fn refresh_sibling_overlay_flag(&self) {
-        self.playback_subviews
+        self.audio_pub
+            .playback_subviews
             .use_sibling_overlay
             .set(self.uses_sibling_playback_overlay());
-        self.playback_subviews
+        self.audio_pub
+            .playback_subviews
             .cache_editor_view
             .set(self.caches_editor_view());
     }
@@ -102,7 +105,7 @@ impl EditorView {
             theme::color(theme::PaletteRole::Secondary),
             theme::color(theme::PaletteRole::Muted),
         );
-        let entity = self.playback_subviews.cpu_meter.clone();
+        let entity = self.audio_pub.playback_subviews.cpu_meter.clone();
         let changed = entity.update(cx, |view, cx| {
             let changed = view.sync(label, description, fraction, warning, colors);
             if changed && notify {
@@ -111,7 +114,7 @@ impl EditorView {
             changed
         });
         if changed && notify {
-            self.playback_subviews.mark_tick_activity();
+            self.audio_pub.playback_subviews.mark_tick_activity();
         }
         changed
     }
@@ -125,9 +128,9 @@ impl EditorView {
             MeterInput::Offline,
             crate::editor::refresh::AudioFrame::meter_input,
         );
-        let reading = self.track_meters.main_reading();
+        let reading = self.tracks.meters.main_reading();
         let palette = theme::preferences();
-        let entity = self.playback_subviews.output_meter.clone();
+        let entity = self.audio_pub.playback_subviews.output_meter.clone();
         let changed = entity.update(cx, |view, cx| {
             let changed = view.sync(meter_input, reading, palette);
             if changed && notify {
@@ -136,7 +139,7 @@ impl EditorView {
             changed
         });
         if changed && notify {
-            self.playback_subviews.mark_tick_activity();
+            self.audio_pub.playback_subviews.mark_tick_activity();
         }
         changed
     }
@@ -148,7 +151,7 @@ impl EditorView {
     ) -> bool {
         let label = self.position_label();
         let text_color = theme::color(theme::PaletteRole::Text);
-        let readout_entity = self.playback_subviews.position_readout.clone();
+        let readout_entity = self.audio_pub.playback_subviews.position_readout.clone();
         let readout_changed = readout_entity.update(cx, |view, cx| {
             let changed = view.sync(label, text_color);
             if changed && notify {
@@ -158,7 +161,11 @@ impl EditorView {
         });
 
         let arrangement_position = self.state.as_ref().map(|_| self.audible_cursor_position());
-        let arrangement_entity = self.playback_subviews.arrangement_playhead.clone();
+        let arrangement_entity = self
+            .audio_pub
+            .playback_subviews
+            .arrangement_playhead
+            .clone();
         let arrangement_changed = arrangement_entity.update(cx, |view, cx| {
             let changed = view.sync(arrangement_position, text_color);
             if changed && notify {
@@ -169,7 +176,7 @@ impl EditorView {
 
         let piano_beat = self.midi_playhead_source_beat();
         let secondary_color = theme::color(theme::PaletteRole::Secondary);
-        let piano_entity = self.playback_subviews.piano_roll_playhead.clone();
+        let piano_entity = self.audio_pub.playback_subviews.piano_roll_playhead.clone();
         let piano_changed = piano_entity.update(cx, |view, cx| {
             let changed = view.sync(piano_beat, secondary_color);
             if changed && notify {
@@ -179,7 +186,11 @@ impl EditorView {
         });
 
         let audio_detail_fraction = self.audio_detail_playhead_fraction();
-        let audio_detail_entity = self.playback_subviews.audio_detail_playhead.clone();
+        let audio_detail_entity = self
+            .audio_pub
+            .playback_subviews
+            .audio_detail_playhead
+            .clone();
         let audio_detail_changed = audio_detail_entity.update(cx, |view, cx| {
             let changed = view.sync(audio_detail_fraction);
             if changed && notify {
@@ -189,7 +200,7 @@ impl EditorView {
         });
 
         let active_focal = self.active_focal_tracks();
-        let focal_entity = self.playback_subviews.focal_headers.clone();
+        let focal_entity = self.audio_pub.playback_subviews.focal_headers.clone();
         let focal_changed = focal_entity.update(cx, |view, cx| {
             let changed = view.sync(active_focal);
             if changed && notify {
@@ -204,7 +215,7 @@ impl EditorView {
             || audio_detail_changed
             || focal_changed;
         if any && notify {
-            self.playback_subviews.mark_tick_activity();
+            self.audio_pub.playback_subviews.mark_tick_activity();
         }
         any
     }
@@ -215,8 +226,8 @@ impl EditorView {
         notify: bool,
     ) -> bool {
         let palette = theme::preferences();
-        let entity = self.playback_subviews.live_meters.clone();
-        let track_meters = &self.track_meters;
+        let entity = self.audio_pub.playback_subviews.live_meters.clone();
+        let track_meters = &self.tracks.meters;
         let changed = entity.update(cx, |view, cx| {
             let changed = view.sync_from(track_meters, palette);
             if changed && notify {
@@ -225,7 +236,7 @@ impl EditorView {
             changed
         });
         if changed && notify {
-            self.playback_subviews.mark_tick_activity();
+            self.audio_pub.playback_subviews.mark_tick_activity();
         }
         changed
     }
@@ -246,7 +257,11 @@ impl EditorView {
             || theme::locked_time_position_marker_color(0.0),
             |c| c.color(),
         );
-        let entity = self.playback_subviews.arrangement_edit_cursor.clone();
+        let entity = self
+            .audio_pub
+            .playback_subviews
+            .arrangement_edit_cursor
+            .clone();
         entity.update(cx, |view, cx| {
             let changed = view.sync(cursor_color, locked_color);
             if changed && notify {
@@ -276,7 +291,7 @@ impl EditorView {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         if self.uses_sibling_playback_overlay() {
-            let slots = Rc::clone(&self.playback_subviews.slots);
+            let slots = Rc::clone(&self.audio_pub.playback_subviews.slots);
             return div()
                 .relative()
                 .px(px(4.0))
@@ -299,7 +314,8 @@ impl EditorView {
                 .into_any_element();
         }
         self.sync_playhead_and_position_subviews(cx, false);
-        self.playback_subviews
+        self.audio_pub
+            .playback_subviews
             .position_readout
             .clone()
             .into_any_element()
@@ -311,7 +327,7 @@ impl EditorView {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         if self.uses_sibling_playback_overlay() {
-            let slots = Rc::clone(&self.playback_subviews.slots);
+            let slots = Rc::clone(&self.audio_pub.playback_subviews.slots);
             return div()
                 .relative()
                 .w(px(CPU_METER_WIDTH))
@@ -332,7 +348,11 @@ impl EditorView {
                 .into_any_element();
         }
         self.sync_cpu_meter_subview(cx, false);
-        self.playback_subviews.cpu_meter.clone().into_any_element()
+        self.audio_pub
+            .playback_subviews
+            .cpu_meter
+            .clone()
+            .into_any_element()
     }
 
     /// Status-bar stereo output meter element.
@@ -341,7 +361,7 @@ impl EditorView {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         if self.uses_sibling_playback_overlay() {
-            let slots = Rc::clone(&self.playback_subviews.slots);
+            let slots = Rc::clone(&self.audio_pub.playback_subviews.slots);
             return div()
                 .relative()
                 .w(px(OUTPUT_METER_WIDTH))
@@ -362,7 +382,8 @@ impl EditorView {
                 .into_any_element();
         }
         self.sync_output_meter_subview(cx, false);
-        self.playback_subviews
+        self.audio_pub
+            .playback_subviews
             .output_meter
             .clone()
             .into_any_element()
@@ -377,7 +398,8 @@ impl EditorView {
             return div().into_any_element();
         }
         self.sync_playhead_and_position_subviews(cx, false);
-        self.playback_subviews
+        self.audio_pub
+            .playback_subviews
             .arrangement_playhead
             .clone()
             .into_any_element()
@@ -392,7 +414,8 @@ impl EditorView {
             return div().into_any_element();
         }
         self.sync_playhead_and_position_subviews(cx, false);
-        self.playback_subviews
+        self.audio_pub
+            .playback_subviews
             .piano_roll_playhead
             .clone()
             .into_any_element()
@@ -408,7 +431,7 @@ impl EditorView {
         entity: Entity<V>,
     ) -> AnyElement {
         if self.uses_sibling_playback_overlay() {
-            let slots = Rc::clone(&self.playback_subviews.slots);
+            let slots = Rc::clone(&self.audio_pub.playback_subviews.slots);
             let view = AnyView::from(entity);
             return div()
                 .relative()
@@ -436,7 +459,7 @@ impl EditorView {
 
     pub(in crate::editor) fn focal_header_slot_or_inline(&self, track_id: TrackId) -> AnyElement {
         if self.uses_sibling_playback_overlay() {
-            let slots = Rc::clone(&self.playback_subviews.slots);
+            let slots = Rc::clone(&self.audio_pub.playback_subviews.slots);
             return canvas(
                 move |bounds, window, _| {
                     if let Ok(mut slots) = slots.try_borrow_mut() {
@@ -467,7 +490,7 @@ impl EditorView {
 
     pub(in crate::editor) fn meter_slot_or_inline(&self, target: MeterTarget) -> Div {
         if self.uses_sibling_playback_overlay() {
-            let slots = Rc::clone(&self.playback_subviews.slots);
+            let slots = Rc::clone(&self.audio_pub.playback_subviews.slots);
             let mut placeholder = div().relative().w(px(meter_well_width())).flex_shrink_0();
             match target {
                 MeterTarget::ArrangementTrack { height, .. } => {
@@ -506,7 +529,7 @@ impl EditorView {
             MeterTarget::ArrangementTrack { id, height } => {
                 crate::editor::track_meters::render_arrangement(
                     id,
-                    self.track_meters.reading(id),
+                    self.tracks.meters.reading(id),
                     height,
                 )
             }
@@ -514,29 +537,29 @@ impl EditorView {
                 .debug_selector(move || format!("console-track-meter-{}", id.value()))
                 .children([crate::editor::track_meters::render_console(
                     id,
-                    self.track_meters.reading(id),
+                    self.tracks.meters.reading(id),
                     height,
                 )]),
             MeterTarget::ConsoleReturn { id, height } => {
                 crate::editor::track_meters::render_console_return(
                     id,
-                    self.track_meters.return_reading(id),
+                    self.tracks.meters.return_reading(id),
                     height,
                 )
             }
             MeterTarget::ConsoleMain { height } => {
                 crate::editor::track_meters::render_console_main(
-                    self.track_meters.main_reading(),
+                    self.tracks.meters.main_reading(),
                     height,
                 )
             }
             MeterTarget::Return { id, height } => crate::editor::track_meters::render_return(
                 id,
-                self.track_meters.return_reading(id),
+                self.tracks.meters.return_reading(id),
                 height,
             ),
             MeterTarget::Main { height } => {
-                crate::editor::track_meters::render_main(self.track_meters.main_reading(), height)
+                crate::editor::track_meters::render_main(self.tracks.meters.main_reading(), height)
             }
         }
     }
@@ -552,7 +575,7 @@ impl EditorView {
             PeakReadoutTarget::Main => "console-main-peak".to_string(),
         };
         if self.uses_sibling_playback_overlay() {
-            let slots = Rc::clone(&self.playback_subviews.slots);
+            let slots = Rc::clone(&self.audio_pub.playback_subviews.slots);
             return div()
                 .relative()
                 .w(px(width))
@@ -576,9 +599,9 @@ impl EditorView {
                 );
         }
         let reading = match target {
-            PeakReadoutTarget::Track(id) => self.track_meters.reading(id),
-            PeakReadoutTarget::Return(id) => self.track_meters.return_reading(id),
-            PeakReadoutTarget::Main => self.track_meters.main_reading(),
+            PeakReadoutTarget::Track(id) => self.tracks.meters.reading(id),
+            PeakReadoutTarget::Return(id) => self.tracks.meters.return_reading(id),
+            PeakReadoutTarget::Main => self.tracks.meters.main_reading(),
         };
         let peak = reading.peak_hold[0]
             .max(reading.peak_hold[1])

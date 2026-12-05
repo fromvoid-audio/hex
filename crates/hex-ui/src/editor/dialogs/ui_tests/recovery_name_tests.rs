@@ -282,7 +282,7 @@ fn invalid_name_refuses_open_without_consuming_draft(cx: &mut TestAppContext) {
     assert!(!cx.did_prompt_for_paths());
     assert!(visual.debug_bounds("track-name-input").is_some());
     editor.read_with(cx, |view, _| {
-        assert!(view.track_name.is_editing());
+        assert!(view.tracks.name.is_editing());
         assert_eq!(view.state.as_ref().unwrap().project, before);
         assert!(!view.persistence.project_open.busy());
     });

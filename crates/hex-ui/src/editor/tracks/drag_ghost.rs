@@ -341,7 +341,7 @@ impl EditorView {
     pub(in crate::editor) fn drag_available(&self) -> bool {
         !self.track_resize_active()
             && !self.track_reorder_active()
-            && self.clip_name_edit.is_none()
+            && self.interaction.clip_name_edit.is_none()
             && !self.edit_blocked_outside_request_queue()
             && !self.pending_clip_move_active()
     }
@@ -418,7 +418,7 @@ impl EditorView {
                             &state.project,
                             viewport,
                             timeline_width,
-                            self.snap_grid,
+                            self.timeline_nav.snap_grid,
                         ),
                         visible_start,
                         visible_end,
@@ -559,7 +559,7 @@ impl EditorView {
                 position: ClipPosition::Midi { start, length },
                 source_span: Default::default(),
                 viewport,
-                snap_grid: self.snap_grid,
+                snap_grid: self.timeline_nav.snap_grid,
                 ghost_waveform: None,
             },
             lane,

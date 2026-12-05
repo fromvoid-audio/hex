@@ -3,6 +3,7 @@ use super::*;
 
 pub(in crate::editor) fn render_track(
     view: &mut EditorView,
+    hovered_meter: &mut Option<DeviceId>,
     mut window: Option<&mut Window>,
     cx: &mut Context<EditorView>,
     state: &ViewState,
@@ -101,12 +102,8 @@ pub(in crate::editor) fn render_track(
         view.device_panel
             .meter_states
             .retain(|id, _| identities.contains_key(id));
-        if view
-            .device_panel
-            .hovered_meter
-            .is_some_and(|id| !identities.contains_key(&id))
-        {
-            view.device_panel.hovered_meter = None;
+        if hovered_meter.is_some_and(|id| !identities.contains_key(&id)) {
+            *hovered_meter = None;
         }
         let stale_keys: Vec<_> = view
             .device_panel
@@ -674,7 +671,7 @@ pub(in crate::editor) fn render_track(
         let card = source_picker::button(view, window, cx, track_id, None);
         header = header.child(card);
     }
-    if track.is_group() || !view.track_selection.only_or_empty(track_id) {
+    if track.is_group() || !view.tracks.selection.only_or_empty(track_id) {
         header = header.children(std::iter::once(source_manager::button(view, window, cx)));
     }
     header = header.child(track_name_view);

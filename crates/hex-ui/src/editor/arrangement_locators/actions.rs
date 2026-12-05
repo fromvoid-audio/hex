@@ -6,7 +6,8 @@ impl EditorView {
     /// cursor. At either end there is no wrap. Running seeks retain transport.
     pub(in crate::editor) fn navigate_locator(&mut self, forward: bool, window: &Window) {
         if self.mode != EditorMode::Arrangement
-            || !(self.focus.is_focused(window) || self.locators.focus.is_focused(window))
+            || !(self.focus.is_focused(window)
+                || self.timeline_nav.locators.focus.is_focused(window))
             || self.track_header_focused(window)
         {
             return;
@@ -108,36 +109,43 @@ impl EditorView {
 
     pub(in crate::editor) fn refresh_locators(&mut self, state: &ViewState, viewport: Viewport) {
         if self
+            .timeline_nav
             .locators
             .cache
             .as_ref()
             .is_none_or(|(previous, _)| !previous.ptr_eq(&Arc::downgrade(&state.project)))
         {
-            self.locators.cache = Some((
+            self.timeline_nav.locators.cache = Some((
                 Arc::downgrade(&state.project),
                 state.project.arrangement_locator_appearances(),
             ));
         }
         if self
+            .timeline_nav
             .locators
             .drag
             .as_ref()
             .is_some_and(|drag| !drag.source.current(self) || drag.viewport != viewport)
         {
-            self.locators.drag = None;
+            self.timeline_nav.locators.drag = None;
         }
         if self
+            .timeline_nav
             .locators
             .name
             .as_ref()
             .is_some_and(|name| !name.source.current(self))
         {
-            self.locators.name = None;
+            self.timeline_nav.locators.name = None;
         }
     }
 
     pub(super) fn locator_state(&self) -> Option<&Arc<ViewState>> {
-        self.locators.committed.as_ref().or(self.state.as_ref())
+        self.timeline_nav
+            .locators
+            .committed
+            .as_ref()
+            .or(self.state.as_ref())
     }
 
     pub(in crate::editor) fn locator_display_state(&self) -> Option<Arc<ViewState>> {
@@ -177,6 +185,7 @@ impl EditorView {
             return false;
         };
         if !self
+            .timeline_nav
             .locators
             .adds
             .iter()
@@ -184,15 +193,16 @@ impl EditorView {
         {
             return false;
         }
-        self.locators.committed = Some(state);
+        self.timeline_nav.locators.committed = Some(state);
         true
     }
 
     pub(in crate::editor) fn add_locator(&mut self, window: &Window) {
         if self.mode != EditorMode::Arrangement
-            || !(self.focus.is_focused(window) || self.locators.focus.is_focused(window))
+            || !(self.focus.is_focused(window)
+                || self.timeline_nav.locators.focus.is_focused(window))
             || self.track_header_focused(window)
-            || self.computer_keyboard.accepts_key("i")
+            || self.recording.computer_keyboard.accepts_key("i")
             || !self.locator_add_available()
         {
             return;
@@ -210,7 +220,12 @@ impl EditorView {
         let Some(state) = self.state.as_ref() else {
             return;
         };
-        if self.locators.adds.iter().any(|add| add.frame == frame)
+        if self
+            .timeline_nav
+            .locators
+            .adds
+            .iter()
+            .any(|add| add.frame == frame)
             || state
                 .project
                 .arrangement_locators()
@@ -220,14 +235,14 @@ impl EditorView {
             self.status = "locator already exists here".into();
             return;
         }
-        self.locators.adds.push(PendingAdd {
+        self.timeline_nav.locators.adds.push(PendingAdd {
             receipt: Receipt::new(self.project_generation),
             frame,
         });
         if !self.enqueue(Request::Edit(Command::from(
             hex_project::SectionCommand::AddArrangementLocator { frame },
         ))) {
-            self.locators.refuse_add(frame);
+            self.timeline_nav.locators.refuse_add(frame);
         }
     }
 
@@ -238,15 +253,18 @@ impl EditorView {
             && !self.edit_blocked_outside_request_queue()
             && self.worker_requests_pending
                 == self
+                    .timeline_nav
                     .locators
                     .adds
                     .iter()
                     .filter(|add| !add.receipt.is_queued())
                     .count()
-            && self
-                .pending_requests
-                .iter()
-                .all(|request| self.locators.queued_add_frame(request).is_some())
+            && self.pending_requests.iter().all(|request| {
+                self.timeline_nav
+                    .locators
+                    .queued_add_frame(request)
+                    .is_some()
+            })
     }
 
     pub(super) fn locator_edit_available(&self) -> bool {
@@ -260,16 +278,21 @@ impl EditorView {
             || (self.locator_add_available()
                 && self.pending_requests.is_empty()
                 && self.device_panel.gesture_barriers.is_empty()
-                && self.locators.committed.as_ref().is_some_and(|state| {
-                    self.locators.adds.iter().all(|add| {
-                        !add.receipt.is_queued()
-                            && state
-                                .project
-                                .arrangement_locators()
-                                .binary_search_by_key(&add.frame, |locator| locator.frame())
-                                .is_ok()
-                    })
-                }))
+                && self
+                    .timeline_nav
+                    .locators
+                    .committed
+                    .as_ref()
+                    .is_some_and(|state| {
+                        self.timeline_nav.locators.adds.iter().all(|add| {
+                            !add.receipt.is_queued()
+                                && state
+                                    .project
+                                    .arrangement_locators()
+                                    .binary_search_by_key(&add.frame, |locator| locator.frame())
+                                    .is_ok()
+                        })
+                    }))
     }
 
     /// An applied acknowledgement still needs its exact view even when new
@@ -319,7 +342,7 @@ impl EditorView {
             && !status.shutdown_complete.load(Acquire)
             && !status.stopped_edit_pending()
             && status.playing.load(Acquire)
-            && self.play_intent.desired_playing(true)
+            && self.audio_pub.play_intent.desired_playing(true)
     }
 
     pub(in crate::editor) fn committed_locator_seek_source_is_current(
@@ -351,8 +374,8 @@ impl EditorView {
         &self,
         interactive_play: bool,
     ) -> Option<hex_audio::prepared::AppliedAudioSource> {
-        let committed = self.locators.committed.as_ref()?;
-        if self.locators.adds.is_empty()
+        let committed = self.timeline_nav.locators.committed.as_ref()?;
+        if self.timeline_nav.locators.adds.is_empty()
             || !self.locator_committed_action_available()
             || self.audio_pub.document_audio_mode != hex_session::DocumentAudioMode::Resident
             || !self.audio_pub.pending_audio_commands.is_empty()
@@ -408,16 +431,16 @@ impl EditorView {
     }
 
     pub(super) fn locator_controls_available(&self) -> bool {
-        self.locators.pending.is_none()
-            && self.locators.name.is_none()
-            && self.context_menu.is_none()
+        self.timeline_nav.locators.pending.is_none()
+            && self.timeline_nav.locators.name.is_none()
+            && self.interaction.context_menu.is_none()
             && !self.settings.theme.open
             && !self.settings.tuning.open
     }
 
     pub(in crate::editor) fn retire_abandoned_locator_adds(&mut self) -> bool {
-        let before = self.locators.adds.len();
-        self.locators.adds.retain(|add| {
+        let before = self.timeline_nav.locators.adds.len();
+        self.timeline_nav.locators.adds.retain(|add| {
             !add.receipt.is_queued()
                 || self
                     .pending_requests
@@ -432,6 +455,6 @@ impl EditorView {
                     )
                     .any(|request| add.matches(request))
         });
-        self.locators.adds.len() != before
+        self.timeline_nav.locators.adds.len() != before
     }
 }

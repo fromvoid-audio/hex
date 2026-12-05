@@ -50,11 +50,14 @@ impl EditorView {
     /// The device toolbar follows the exact native host lane selected in
     /// Arrangement. The toolbar uses the device panel's existing input owner.
     pub(in crate::editor) fn selected_automation_trim(&self) -> Option<Target> {
-        if !self.automation_view.enabled || self.mode != crate::editor::EditorMode::Arrangement {
+        if !self.tracks.automation_view.enabled
+            || self.mode != crate::editor::EditorMode::Arrangement
+        {
             return None;
         }
         let owner = self.device_panel.owner?;
-        self.automation_view
+        self.tracks
+            .automation_view
             .devices
             .main
             .iter()
@@ -79,7 +82,7 @@ impl EditorView {
         else {
             return false;
         };
-        let main = &mut self.automation_view.devices.main;
+        let main = &mut self.tracks.automation_view.devices.main;
         main.retain(|old| old.target.owner != owner);
         main.push(entry);
         true
@@ -90,11 +93,11 @@ impl EditorView {
             return;
         };
         let stamp = (self.project_generation, state.revision);
-        let lanes = &mut self.automation_view.devices;
+        let lanes = &mut self.tracks.automation_view.devices;
         if replaced {
-            self.automation_view.gain_preview = None;
+            self.tracks.automation_view.gain_preview = None;
             *lanes = Lanes::default();
-            self.track_scroll.remeasure();
+            self.tracks.scroll.remeasure();
             return;
         }
         if lanes.stamp == Some(stamp) {
@@ -183,48 +186,54 @@ impl EditorView {
             };
         }
         if lanes.extra.len() != previous_extra_count {
-            self.track_scroll.remeasure();
+            self.tracks.scroll.remeasure();
         }
     }
 
     pub(in crate::editor) fn pending_device_automation_matches(&self, request: &Request) -> bool {
-        if let Some(pending) = &self.automation_view.devices.read_pending
+        if let Some(pending) = &self.tracks.automation_view.devices.read_pending
             && matches!(request, Request::DeviceAutomationControl { project_generation, revision, edit }
                 if *project_generation == pending.generation && *revision == pending.revision && *edit == pending.edit)
         {
             return true;
         }
-        let Some(pending) = &self.automation_view.devices.pending else {
+        let Some(pending) = &self.tracks.automation_view.devices.pending else {
             return false;
         };
         matches!(request, Request::DeviceAutomation { project_generation, revision, device, target, vst3_class, points } if *project_generation == pending.target.generation && *revision == pending.revision && *device == pending.target.device && *target == pending.target.kind && *vst3_class == pending.target.vst3_class && *points == pending.points)
     }
 
     pub(in crate::editor) fn device_automation_submitted(&mut self) {
-        if let Some(pending) = &mut self.automation_view.devices.read_pending {
+        if let Some(pending) = &mut self.tracks.automation_view.devices.read_pending {
             pending.receipt.submitted(self.worker_requests_pending);
         }
-        if let Some(pending) = &mut self.automation_view.devices.pending {
+        if let Some(pending) = &mut self.tracks.automation_view.devices.pending {
             pending.receipt.submitted(self.worker_requests_pending);
         }
     }
 
     pub(in crate::editor) fn retire_pending_device_automation(&mut self) -> bool {
-        let points = self.automation_view.devices.pending.take().is_some();
-        self.automation_view.devices.read_pending.take().is_some() || points
+        let points = self.tracks.automation_view.devices.pending.take().is_some();
+        self.tracks
+            .automation_view
+            .devices
+            .read_pending
+            .take()
+            .is_some()
+            || points
     }
 
     pub(in crate::editor) fn device_automation_complete(&mut self, event: &Event) {
-        if let Some(pending) = &mut self.automation_view.devices.read_pending
+        if let Some(pending) = &mut self.tracks.automation_view.devices.read_pending
             && pending.receipt.observe(
                 self.project_generation,
                 event.project_replaced,
                 event.request_complete,
             ) != Disposition::Waiting
         {
-            self.automation_view.devices.read_pending = None;
+            self.tracks.automation_view.devices.read_pending = None;
         }
-        let lanes = &mut self.automation_view.devices;
+        let lanes = &mut self.tracks.automation_view.devices;
         let Some(pending) = &mut lanes.pending else {
             return;
         };
@@ -267,7 +276,7 @@ impl EditorView {
         &mut self,
         cx: &mut Context<Self>,
     ) -> bool {
-        let lanes = &mut self.automation_view.devices;
+        let lanes = &mut self.tracks.automation_view.devices;
         let mut changed = lanes.draft.take().is_some() | lanes.curve_draft.take().is_some();
         if let Some(draft) = lanes.transform_draft.take() {
             lanes.range = Some(draft.original_range());
@@ -289,7 +298,7 @@ impl EditorView {
         &mut self,
         cx: &mut Context<Self>,
     ) -> bool {
-        let Some(selected) = self.automation_view.devices.selected.clone() else {
+        let Some(selected) = self.tracks.automation_view.devices.selected.clone() else {
             return false;
         };
         let Some(state) = &self.state else {
@@ -297,6 +306,7 @@ impl EditorView {
         };
         let target = selected.target;
         let points = self
+            .tracks
             .automation_view
             .devices
             .points_ref(&state.project, target);
@@ -307,7 +317,7 @@ impl EditorView {
             .filter(|(index, _)| !selected.contains(target, PointKey::at(points, *index)))
             .map(|(_, point)| point)
             .collect();
-        self.automation_view.devices.selected = None;
+        self.tracks.automation_view.devices.selected = None;
         self.commit_device_automation(target, points, cx);
         true
     }
@@ -319,8 +329,8 @@ impl EditorView {
         cx: &mut Context<Self>,
     ) {
         if self.edit_pending()
-            || self.automation_view.devices.pending.is_some()
-            || self.automation_view.devices.read_pending.is_some()
+            || self.tracks.automation_view.devices.pending.is_some()
+            || self.tracks.automation_view.devices.read_pending.is_some()
         {
             return;
         }
@@ -344,7 +354,7 @@ impl EditorView {
             return;
         }
         let revision = state.revision;
-        self.automation_view.devices.pending = Some(Pending {
+        self.tracks.automation_view.devices.pending = Some(Pending {
             target,
             revision,
             points: points.clone(),

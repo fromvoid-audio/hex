@@ -57,12 +57,12 @@ impl EditorView {
         let content = self.project_spectrum_panel(window, chrome, cx);
         let console = self.mode == EditorMode::Session;
         let main = self.surfaces.timeline.clone();
-        let clip_view =
-            if self.surfaces.detail_plan.open && self.surfaces.detail_plan.device_panel_active {
-                self.surfaces.device_panel.clone().into_any_element()
-            } else {
-                self.surfaces.clip_detail.clone().into_any_element()
-            };
+        let detail_plan = self.surfaces.detail_plan(cx);
+        let clip_view = if detail_plan.open && detail_plan.device_panel_active {
+            self.surfaces.device_panel.clone().into_any_element()
+        } else {
+            self.surfaces.clip_detail.clone().into_any_element()
+        };
         let spectrum_gutter = panel_gutter(
             self.project_spectrum_full_plot_visible(window, chrome)
                 .then(|| {
@@ -130,12 +130,12 @@ impl EditorView {
             || (event.keystroke.modifiers != Modifiers::default() && !reverse)
             || event.is_held
             || !(self.focus.is_focused(window) || self.track_header_focused(window))
-            || self.track_name.is_editing()
-            || self.clip_name_edit.is_some()
+            || self.tracks.name.is_editing()
+            || self.interaction.clip_name_edit.is_some()
             || self.has_blocking_overlay()
             || self.project_tempo_editing(cx)
             || self.gain_numeric_editing(cx)
-            || self.gain_lane.pointer_is_active()
+            || self.tracks.gain_lane.pointer_is_active()
             || self.clip_numeric_editing(cx)
             || self.persistence.close_prompt_open
             || self.persistence.opening_project

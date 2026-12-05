@@ -24,7 +24,7 @@ impl EditorView {
         let mut body = body
             .id("arrangement-content")
             .debug_selector(|| "arrangement-content".to_owned())
-            .when(self.context_menu.is_none(), |body| {
+            .when(self.interaction.context_menu.is_none(), |body| {
                 body.on_click(cx.listener(|view, event: &gpui::ClickEvent, window, cx| {
                     if let gpui::ClickEvent::Mouse(event) = event {
                         view.place_empty_arrangement_cursor(event, window, cx);
@@ -43,7 +43,7 @@ impl EditorView {
             .state
             .as_ref()
             .map(|state| self.visible_viewport(state.timeline_frames));
-        let playhead_slots = std::rc::Rc::clone(&self.playback_subviews.slots);
+        let playhead_slots = std::rc::Rc::clone(&self.audio_pub.playback_subviews.slots);
         let measure_entity = cx.entity();
         body = body.child(
             canvas(
@@ -114,7 +114,7 @@ impl EditorView {
                         }
                         cx.stop_propagation();
                         zoom_entity.update(cx, |view, cx| {
-                            if view.context_menu.is_some()
+                            if view.interaction.context_menu.is_some()
                                 || view.settings.theme.open
                                 || view.settings.tuning.open
                                 || view.is_focal_mark_editor_open()
@@ -210,7 +210,7 @@ impl EditorView {
                         let y = f32::from(event.position.y);
                         let started = cursor_down_entity.update(cx, |view, cx| {
                             // Foreground controls own the press while open.
-                            if view.context_menu.is_some()
+                            if view.interaction.context_menu.is_some()
                                 || view.settings.theme.open
                                 || view.settings.tuning.open
                                 || view.is_focal_mark_editor_open()
@@ -369,7 +369,7 @@ impl EditorView {
                                 }
                                 return false;
                             }
-                            if view.sections.held() {
+                            if view.timeline_nav.sections.held() {
                                 let changed = if event.pressed_button == Some(MouseButton::Left) {
                                     view.update_section_pointer(x, y, event.modifiers)
                                 } else {

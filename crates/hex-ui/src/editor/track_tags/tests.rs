@@ -38,7 +38,8 @@ fn choose(
     find: impl Fn(&Action) -> bool,
 ) {
     let index = view.read_with(visual, |v, _| {
-        v.context_menu
+        v.interaction
+            .context_menu
             .as_ref()
             .unwrap()
             .items
@@ -154,7 +155,10 @@ fn rendered_tag_selection_modifiers_overflow_and_filter_are_view_only(cx: &mut T
     );
     view.read_with(&visual, |v, _| {
         assert_eq!(v.arrangement_track_indices(), [0]);
-        assert_eq!(v.arrangement_focus.projection.console_indices, [0]);
+        assert_eq!(
+            v.timeline_nav.arrangement_focus.projection.console_indices,
+            [0]
+        );
         assert_eq!(
             v.selected_track_ids(),
             [ids[2]],
@@ -175,7 +179,7 @@ fn rendered_tag_selection_modifiers_overflow_and_filter_are_view_only(cx: &mut T
     click(&mut visual, "clear-track-tag-filter", Modifiers::default());
     click(&mut visual, "track-tag-filter-menu", Modifiers::default());
     view.read_with(&visual, |v, _| {
-        assert!(v.context_menu.as_ref().unwrap().items.len() <= PAGE + 3)
+        assert!(v.interaction.context_menu.as_ref().unwrap().items.len() <= PAGE + 3)
     });
     choose(
         &mut visual,
@@ -265,14 +269,14 @@ fn rendered_tag_text_commits_one_worker_edit_and_escape_and_invalid_input_are_sa
     visual.simulate_keystrokes("enter");
     visual.run_until_parked();
     view.read_with(&visual, |v, _| {
-        assert!(v.track_name.is_editing());
+        assert!(v.tracks.name.is_editing());
         assert!(v.error.is_some());
         assert_eq!(v.state.as_ref().unwrap().revision, before);
     });
     visual.simulate_keystrokes("escape");
     visual.run_until_parked();
     view.read_with(&visual, |v, _| {
-        assert!(!v.track_name.is_editing());
+        assert!(!v.tracks.name.is_editing());
         assert_eq!(v.state.as_ref().unwrap().revision, before);
     });
 }
@@ -348,6 +352,7 @@ fn folded_matches_stay_selected_and_filter_applies_to_console_headers(cx: &mut T
     view.read_with(&visual, |v, _| {
         let p = &v.state.as_ref().unwrap().project;
         let visible: Vec<_> = v
+            .timeline_nav
             .arrangement_focus
             .projection
             .console_indices
@@ -364,7 +369,14 @@ fn folded_matches_stay_selected_and_filter_applies_to_console_headers(cx: &mut T
     );
     click(&mut visual, "clear-track-tag-filter", Modifiers::default());
     view.read_with(&visual, |v, _| {
-        assert_eq!(v.arrangement_focus.projection.console_indices.len(), 3)
+        assert_eq!(
+            v.timeline_nav
+                .arrangement_focus
+                .projection
+                .console_indices
+                .len(),
+            3
+        )
     });
     choices(&mut visual, ids[1]);
     choose(&mut visual, &view, |action| {
@@ -410,13 +422,19 @@ fn filter_catalog_pages_are_bounded_and_keep_later_tags_reachable(cx: &mut TestA
     }
     click(&mut visual, "track-tag-filter-menu", Modifiers::default());
     view.read_with(&visual, |v, _| {
-        assert_eq!(v.context_menu.as_ref().unwrap().items.len(), PAGE + 2)
+        assert_eq!(
+            v.interaction.context_menu.as_ref().unwrap().items.len(),
+            PAGE + 2
+        )
     });
     choose(&mut visual, &view, |action| {
         matches!(action, Action::Page { page: 1, .. })
     });
     view.read_with(&visual, |v, _| {
-        assert_eq!(v.context_menu.as_ref().unwrap().items.len(), PAGE + 2)
+        assert_eq!(
+            v.interaction.context_menu.as_ref().unwrap().items.len(),
+            PAGE + 2
+        )
     });
     choose(
         &mut visual,
@@ -454,7 +472,7 @@ fn invalid_tag_blur_retires_the_draft_without_committing_or_blocking_other_heade
     );
     view.read_with(&visual, |v, _| {
         assert!(
-            !v.track_name.is_editing(),
+            !v.tracks.name.is_editing(),
             "a refused blurred tag edit must not leave an active header draft"
         );
         assert!(v.error.is_some());
@@ -489,7 +507,7 @@ fn valid_tag_blur_commits_once_and_history_restores_the_original_assignment(
     );
     receive(&mut visual, &view);
     view.read_with(&visual, |v, _| {
-        assert!(!v.track_name.is_editing());
+        assert!(!v.tracks.name.is_editing());
         assert_eq!(v.worker_requests_pending, 0);
         assert!(v.pending_requests.is_empty());
         assert_eq!(

@@ -80,7 +80,7 @@ fn modal_captures_workspace_gestures_shortcuts_scroll_and_context_lifecycle(
             });
             visual.simulate_mouse_down(padding, MouseButton::Left, Modifiers::default());
             editor.read_with(&visual, |view, _| {
-                assert!(!view.sections.held());
+                assert!(!view.timeline_nav.sections.held());
                 assert!(view.interaction.time_selection_gesture.is_none());
             });
             visual.simulate_mouse_up(padding, MouseButton::Left, Modifiers::default());

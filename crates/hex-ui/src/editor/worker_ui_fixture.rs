@@ -191,7 +191,7 @@ fn open_worker(
         view.service = service;
         view.state = Some(current);
         view.project_generation = 0;
-        view.audio_events = receiver;
+        view.audio_pub.audio_events = receiver;
         view.audio = Some(EditorAudio {
             control: client,
             sample_rate: 48_000,
@@ -805,7 +805,7 @@ mod tests {
         let button = visual.debug_bounds(selector).unwrap().center();
         visual.update(|window, cx| {
             fixture.editor.update(cx, |view, cx| {
-                view.computer_keyboard.enabled = true;
+                view.recording.computer_keyboard.enabled = true;
                 view.focus.focus(window);
                 cx.notify();
             });
@@ -818,16 +818,16 @@ mod tests {
         );
         crate::editor::section_launch::test_section_loop_key(&mut visual, true);
         fixture.editor.read_with(&visual, |view, _| {
-            assert_eq!(view.computer_keyboard.physical_notes().count(), 1);
+            assert_eq!(view.recording.computer_keyboard.physical_notes().count(), 1);
         });
         visual.simulate_click(button, Modifiers::default());
         crate::editor::section_launch::test_section_loop_key(&mut visual, false);
         fixture.editor.update(&mut visual, |view, _| {
-            assert_eq!(view.computer_keyboard.physical_notes().count(), 0);
+            assert_eq!(view.recording.computer_keyboard.physical_notes().count(), 0);
             assert!(view.section_launch_waiting());
             assert!(view.pending_loop_region().is_none());
             view.cancel_section_launch_wait();
-            view.computer_keyboard.enabled = false;
+            view.recording.computer_keyboard.enabled = false;
         });
 
         fixture

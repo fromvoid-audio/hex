@@ -207,10 +207,11 @@ impl EditorView {
         else {
             return false;
         };
-        if self.track_io.input_bounds_epoch != Some(epoch) {
+        if self.tracks.io.input_bounds_epoch != Some(epoch) {
             return false;
         }
-        self.track_io
+        self.tracks
+            .io
             .input_bounds
             .iter()
             .any(|(&track_id, bounds)| track_id != source && bounds.contains(&pointer))
@@ -228,20 +229,20 @@ impl EditorView {
         let track_id = track.id();
         let generation = self.project_generation;
         let epoch = (generation, revision);
-        if self.track_io.input_bounds_epoch != Some(epoch) {
-            self.track_io.input_bounds.clear();
-            self.track_io.input_bounds_epoch = Some(epoch);
+        if self.tracks.io.input_bounds_epoch != Some(epoch) {
+            self.tracks.io.input_bounds.clear();
+            self.tracks.io.input_bounds_epoch = Some(epoch);
         }
         let drag = self.sidechain_drag();
         let drag_verdict = drag
             .map(|(source, _)| evaluate_track_header_input_drop(project, source, track_id).is_ok());
-        let input_open = self.track_io.menu
+        let input_open = self.tracks.io.menu
             == Some(TrackIoMenu {
                 track: track_id,
                 kind: TrackIoMenuKind::Input,
                 generation,
             });
-        let output_open = self.track_io.menu
+        let output_open = self.tracks.io.menu
             == Some(TrackIoMenu {
                 track: track_id,
                 kind: TrackIoMenuKind::Output,
@@ -283,7 +284,7 @@ impl EditorView {
                     generation,
                 };
                 view.session_grid.send_menu_track = None;
-                view.track_io.menu = if view.track_io.menu == Some(next) {
+                view.tracks.io.menu = if view.tracks.io.menu == Some(next) {
                     None
                 } else {
                     Some(next)
@@ -304,11 +305,11 @@ impl EditorView {
                         let mask = window.content_mask().bounds;
                         let clipped = bounds.intersects(&mask).then(|| bounds.intersect(&mask));
                         entity.update(cx, |view, _| {
-                            if view.track_io.input_bounds_epoch == Some(epoch) {
+                            if view.tracks.io.input_bounds_epoch == Some(epoch) {
                                 if let Some(rect) = clipped {
-                                    view.track_io.input_bounds.insert(track_id, rect);
+                                    view.tracks.io.input_bounds.insert(track_id, rect);
                                 } else {
-                                    view.track_io.input_bounds.remove(&track_id);
+                                    view.tracks.io.input_bounds.remove(&track_id);
                                 }
                             }
                         });
@@ -361,7 +362,7 @@ impl EditorView {
                     generation,
                 };
                 view.session_grid.send_menu_track = None;
-                view.track_io.menu = if view.track_io.menu == Some(next) {
+                view.tracks.io.menu = if view.tracks.io.menu == Some(next) {
                     None
                 } else {
                     Some(next)
@@ -461,17 +462,17 @@ impl EditorView {
         let track_id = track.id();
         let generation = self.project_generation;
         let epoch = (generation, revision);
-        if self.track_io.input_bounds_epoch != Some(epoch) {
-            self.track_io.input_bounds.clear();
-            self.track_io.input_bounds_epoch = Some(epoch);
+        if self.tracks.io.input_bounds_epoch != Some(epoch) {
+            self.tracks.io.input_bounds.clear();
+            self.tracks.io.input_bounds_epoch = Some(epoch);
         }
-        let input_open = self.track_io.menu
+        let input_open = self.tracks.io.menu
             == Some(TrackIoMenu {
                 track: track_id,
                 kind: TrackIoMenuKind::Input,
                 generation,
             });
-        let output_open = self.track_io.menu
+        let output_open = self.tracks.io.menu
             == Some(TrackIoMenu {
                 track: track_id,
                 kind: TrackIoMenuKind::Output,
@@ -514,7 +515,7 @@ impl EditorView {
                     generation,
                 };
                 view.session_grid.send_menu_track = None;
-                view.track_io.menu = if view.track_io.menu == Some(next) {
+                view.tracks.io.menu = if view.tracks.io.menu == Some(next) {
                     None
                 } else {
                     Some(next)
@@ -543,11 +544,11 @@ impl EditorView {
                         let mask = window.content_mask().bounds;
                         let clipped = bounds.intersects(&mask).then(|| bounds.intersect(&mask));
                         entity.update(cx, |view, _| {
-                            if view.track_io.input_bounds_epoch == Some(epoch) {
+                            if view.tracks.io.input_bounds_epoch == Some(epoch) {
                                 if let Some(rect) = clipped {
-                                    view.track_io.input_bounds.insert(track_id, rect);
+                                    view.tracks.io.input_bounds.insert(track_id, rect);
                                 } else {
-                                    view.track_io.input_bounds.remove(&track_id);
+                                    view.tracks.io.input_bounds.remove(&track_id);
                                 }
                             }
                         });
@@ -663,7 +664,7 @@ impl EditorView {
                     generation,
                 };
                 view.session_grid.send_menu_track = None;
-                view.track_io.menu = if view.track_io.menu == Some(next) {
+                view.tracks.io.menu = if view.tracks.io.menu == Some(next) {
                     None
                 } else {
                     Some(next)
@@ -724,18 +725,19 @@ impl EditorView {
         window: &mut gpui::Window,
         cx: &mut Context<Self>,
     ) -> Option<gpui::Stateful<Div>> {
-        if self.mode == EditorMode::Session && !self.session_grid.mixer_show_io {
-            self.track_io.menu = None;
+        if self.mode == EditorMode::Session && !self.surfaces.timeline.read(cx).state.mixer_show_io
+        {
+            self.tracks.io.menu = None;
             return None;
         }
-        let menu = self.track_io.menu?;
+        let menu = self.tracks.io.menu?;
         if menu.generation != self.project_generation {
-            self.track_io.menu = None;
+            self.tracks.io.menu = None;
             return None;
         }
         let state = self.state.as_ref().cloned()?;
         let Some(track) = state.project.track(menu.track).cloned() else {
-            self.track_io.menu = None;
+            self.tracks.io.menu = None;
             return None;
         };
         let track_id = track.id();
@@ -745,7 +747,7 @@ impl EditorView {
             None
         };
         let console_anchor = if self.mode == EditorMode::Session {
-            self.track_io.input_bounds.get(&track_id).copied()
+            self.tracks.io.input_bounds.get(&track_id).copied()
         } else {
             None
         };
@@ -1073,7 +1075,7 @@ fn io_menu_item(
             .hover(|style| style.bg(rgb(theme::color(theme::PaletteRole::Hover))))
             .on_click(cx.listener(move |view, _, _, cx| {
                 cx.stop_propagation();
-                view.track_io.menu = None;
+                view.tracks.io.menu = None;
                 device_panel::enqueue_return_edit(view, command.clone(), cx);
                 cx.notify();
             }));
@@ -1100,11 +1102,12 @@ pub(super) fn drop_track_header_on_input(
         return false;
     };
     let epoch = (view.project_generation, state.revision);
-    if view.track_io.input_bounds_epoch != Some(epoch) {
+    if view.tracks.io.input_bounds_epoch != Some(epoch) {
         return false;
     }
     let Some(destination) = view
-        .track_io
+        .tracks
+        .io
         .input_bounds
         .iter()
         .find_map(|(&track_id, bounds)| bounds.contains(&position).then_some(track_id))
@@ -1113,7 +1116,7 @@ pub(super) fn drop_track_header_on_input(
     };
     match evaluate_track_header_input_drop(&state.project, source, destination) {
         Ok(command) => {
-            view.track_io.menu = None;
+            view.tracks.io.menu = None;
             device_panel::enqueue_return_edit(view, command, cx);
             cx.notify();
         }
@@ -1361,7 +1364,7 @@ mod tests {
         visual.simulate_keystrokes("backspace");
         visual.run_until_parked();
         entity.read_with(&visual, |view, _| {
-            assert!(view.track_io.menu.is_some());
+            assert!(view.tracks.io.menu.is_some());
             assert!(
                 view.test_probes.last_enqueued_edit.is_none(),
                 "backspace must not enqueue delete while track I/O menu is open: {:?}",

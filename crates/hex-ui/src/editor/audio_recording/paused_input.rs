@@ -110,7 +110,7 @@ impl PausedInput {
 
 impl EditorView {
     fn paused_input_configuration_matches(&self, target: &Target) -> bool {
-        let recorder = &self.audio_recorder;
+        let recorder = &self.recording.audio;
         let track_monitoring = self
             .state
             .as_ref()
@@ -136,7 +136,7 @@ impl EditorView {
     }
 
     fn paused_input_target(&self) -> Option<Target> {
-        let recorder = &self.audio_recorder;
+        let recorder = &self.recording.audio;
         let (generation, track) = recorder.armed_track?;
         let state = self.state.as_ref()?;
         let track_monitoring = state
@@ -185,18 +185,19 @@ impl EditorView {
     pub(super) fn tick_paused_input(&mut self) -> bool {
         let desired = self.paused_input_target();
         if self
-            .audio_recorder
+            .recording
+            .audio
             .paused_input
             .failed
             .as_ref()
             .zip(desired.as_ref())
             .is_some_and(|(failed, current)| failed != current)
         {
-            self.audio_recorder.paused_input.failed = None;
+            self.recording.audio.paused_input.failed = None;
         }
-        let phase = std::mem::take(&mut self.audio_recorder.paused_input.phase);
+        let phase = std::mem::take(&mut self.recording.audio.paused_input.phase);
         let (phase, changed) = self.advance_paused_input(phase, desired.as_ref());
-        self.audio_recorder.paused_input.phase = phase;
+        self.recording.audio.paused_input.phase = phase;
         changed
     }
 
@@ -204,7 +205,7 @@ impl EditorView {
         match phase {
             Phase::Idle => {
                 let Some(target) = desired.filter(|target| {
-                    Some(*target) != self.audio_recorder.paused_input.failed.as_ref()
+                    Some(*target) != self.recording.audio.paused_input.failed.as_ref()
                 }) else {
                     return (Phase::Idle, false);
                 };
@@ -215,7 +216,7 @@ impl EditorView {
                 }) {
                     Ok(()) => {
                         self.wake_poll();
-                        self.status = self.audio_recorder.input_status("preparing input monitor");
+                        self.status = self.recording.audio.input_status("preparing input monitor");
                         (
                             Phase::Preparing {
                                 target: target.clone(),
@@ -236,7 +237,7 @@ impl EditorView {
             Phase::Preparing { target, reply } => match reply.try_recv() {
                 Err(TryRecvError::Empty) => (Phase::Preparing { target, reply }, false),
                 _ if desired != Some(&target) => (Phase::Idle, false),
-                Ok(Ok(monitor)) => match self.audio_recorder.paused_input.open(&target) {
+                Ok(Ok(monitor)) => match self.recording.audio.paused_input.open(&target) {
                     Ok(input) => (
                         Phase::Opening {
                             target,
@@ -364,8 +365,8 @@ impl EditorView {
                             );
                         }
                     }
-                    let release = (!self.audio_recorder.software_monitor
-                        || self.audio_recorder.armed_track.is_none())
+                    let release = (!self.recording.audio.software_monitor
+                        || self.recording.audio.armed_track.is_none())
                         && interval == Some((target.source(), target.request.transport_epoch));
                     self.retire_input_monitor(target.output(), release);
                     capture.stop_on_control();
@@ -410,7 +411,8 @@ impl EditorView {
                 if became_audible {
                     audible = true;
                     self.status = self
-                        .audio_recorder
+                        .recording
+                        .audio
                         .input_status("monitoring armed audio input");
                 }
                 (
@@ -428,16 +430,16 @@ impl EditorView {
                 mut releasing_output,
             } => {
                 if let Some(output) = releasing_output
-                    && self.audio_recorder.retiring_monitor_output == Some(output)
-                    && self.audio_recorder.software_monitor
-                    && self.audio_recorder.armed_track.is_some()
+                    && self.recording.audio.retiring_monitor_output == Some(output)
+                    && self.recording.audio.software_monitor
+                    && self.recording.audio.armed_track.is_some()
                 {
                     // A new activation should not wait for the old effects.
                     self.stop_recording_monitor(output);
                     releasing_output = None;
                 }
                 if matches!(capture.phase(), InputPhase::Finished(_))
-                    && self.audio_recorder.retiring_monitor_output.is_none()
+                    && self.recording.audio.retiring_monitor_output.is_none()
                 {
                     (Phase::Idle, false)
                 } else {
@@ -454,7 +456,7 @@ impl EditorView {
     }
 
     fn paused_input_failed(&mut self, target: Target, reason: &str) -> (Phase, bool) {
-        self.audio_recorder.paused_input.failed = Some(target);
+        self.recording.audio.paused_input.failed = Some(target);
         self.error = Some(format!("software monitoring unavailable · {reason}").into());
         (Phase::Idle, true)
     }
@@ -512,11 +514,11 @@ mod tests {
             .ok()
             .unwrap();
         fixture.editor.update(cx, |view, _| {
-            view.audio_recorder.paused_input.fixture_input = Some(receive);
+            view.recording.audio.paused_input.fixture_input = Some(receive);
             let track = view.state.as_ref().unwrap().project.tracks()[0].id();
             view.toggle_audio_arm(track, view.project_generation);
             view.toggle_software_monitor();
-            assert!(view.audio_recorder.software_monitor);
+            assert!(view.recording.audio.software_monitor);
         });
         let mut block = [[0.0; 2]; 64];
         let deadline = Instant::now() + Duration::from_millis(500);
@@ -620,10 +622,10 @@ mod tests {
                 .recording_source()
                 .unwrap();
             view.toggle_normal_record();
-            let admitted = view.audio_recorder.record_after_monitor;
+            let admitted = view.recording.audio.record_after_monitor;
             view.toggle_normal_record();
-            assert!(view.audio_recorder.record_after_monitor.is_none());
-            assert!(!view.record_mode.normal_record_enabled());
+            assert!(view.recording.audio.record_after_monitor.is_none());
+            assert!(!view.recording.mode.normal_record_enabled());
             (current, source, admitted)
         });
         let admitted =
@@ -689,24 +691,24 @@ mod tests {
         );
         fixture.editor.update(cx, |view, _| {
             view.toggle_audio_recording();
-            assert!(view.audio_recorder.record_after_monitor.is_some());
+            assert!(view.recording.audio.record_after_monitor.is_some());
             assert_eq!(
-                view.audio_recorder.label(),
+                view.recording.audio.label(),
                 "cancel audio recording preparation"
             );
             view.tick_audio_recording();
-            assert!(view.audio_recorder.record_after_monitor.is_some());
-            assert!(view.audio_recorder.paused_input.pending());
+            assert!(view.recording.audio.record_after_monitor.is_some());
+            assert!(view.recording.audio.paused_input.pending());
             // Cancel before authorizing the real physical recording path.
             view.toggle_audio_recording();
-            assert!(view.audio_recorder.record_after_monitor.is_none());
+            assert!(view.recording.audio.record_after_monitor.is_none());
         });
         let deadline = Instant::now() + Duration::from_millis(500);
         loop {
             fixture.backend.render(&mut block).unwrap();
             let finished = fixture.editor.update(cx, |view, _| {
                 view.tick_audio_recording();
-                !view.audio_recorder.needs_poll()
+                !view.recording.audio.needs_poll()
             });
             if finished {
                 break;
@@ -733,7 +735,7 @@ mod tests {
                 let status = view.audio.as_ref().unwrap().status().unwrap();
                 assert_eq!(status.position.load(Acquire), 0);
                 view.tick_audio_recording();
-                !view.audio_recorder.needs_poll()
+                !view.recording.audio.needs_poll()
             });
             if finished {
                 assert_eq!(block, [[0.0; 2]; 64]);
@@ -765,7 +767,7 @@ mod tests {
             assert!(view.edit_pending());
             view.tick_audio_recording();
             assert!(matches!(
-                view.audio_recorder.paused_input.phase,
+                view.recording.audio.paused_input.phase,
                 Phase::Installed { .. }
             ));
             hex_engine::AudioSourceContext {
@@ -815,7 +817,7 @@ mod tests {
                 MonitorStatus::DrainingGraph
             );
             assert!(matches!(
-                view.audio_recorder.paused_input.phase,
+                view.recording.audio.paused_input.phase,
                 Phase::Installed { .. }
             ));
             view.toggle_software_monitor();
@@ -830,14 +832,14 @@ mod tests {
             .ok()
             .unwrap();
         fixture.editor.update(cx, |view, _| {
-            view.audio_recorder.paused_input.fixture_input = Some(receive);
+            view.recording.audio.paused_input.fixture_input = Some(receive);
         });
         let deadline = Instant::now() + Duration::from_millis(500);
         loop {
             fixture.backend.render(&mut [[0.0; 2]; 64]).unwrap();
             let finished = fixture.editor.update(cx, |view, cx| {
                 view.tick(cx);
-                !view.audio_recorder.needs_poll()
+                !view.recording.audio.needs_poll()
             });
             if finished {
                 break;
@@ -847,13 +849,13 @@ mod tests {
         }
         fixture.editor.update(cx, |view, cx| {
             view.tick(cx);
-            assert!(!view.audio_recorder.needs_poll());
+            assert!(!view.recording.audio.needs_poll());
             assert!(
                 view.error
                     .as_ref()
                     .is_some_and(|error| error.contains("input monitor underrun"))
             );
-            assert!(view.audio_recorder.paused_input.fixture_input.is_some());
+            assert!(view.recording.audio.paused_input.fixture_input.is_some());
         });
     }
 }

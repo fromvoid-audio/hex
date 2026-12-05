@@ -50,7 +50,7 @@ impl EditorView {
             return false;
         };
         if self.mode != super::EditorMode::Arrangement
-            || self.context_menu.is_some()
+            || self.interaction.context_menu.is_some()
             || self.settings.theme.open
             || self.settings.tuning.open
             || super::device_panel::picker_is_open(self)
@@ -126,7 +126,7 @@ impl EditorView {
                 .then_some(next);
         }
         if dy != 0.0 {
-            let base_handle = self.track_scroll.clone();
+            let base_handle = self.tracks.scroll.clone();
             let offset = base_handle.offset();
             let max_offset = base_handle.max_offset();
             let y = (offset.y + px(dy)).clamp(-max_offset.height, px(0.0));
@@ -149,14 +149,15 @@ impl EditorView {
     pub(super) fn arrangement(&mut self, window: &Window, cx: &mut Context<Self>) -> Div {
         let available_width = self.workspace_body_width(window);
         if self
-            .track_layout
+            .tracks
+            .layout
             .available_width
             .is_some_and(|previous| previous != available_width)
         {
             self.cancel_track_resize(cx);
-            self.track_scroll.remeasure();
+            self.tracks.scroll.remeasure();
         }
-        self.track_layout.available_width = Some(available_width);
+        self.tracks.layout.available_width = Some(available_width);
         let Some(state) = self.state.as_ref().cloned() else {
             let viewport = Viewport {
                 start: 0,
@@ -196,20 +197,20 @@ impl EditorView {
         let ruler_width =
             (self.workspace_body_width(window) - self.track_header_width() - LEADING_BUFFER_WIDTH)
                 .max(0.0);
-        if self.track_scroll.list.item_count() == 0 {
+        if self.tracks.scroll.list.item_count() == 0 {
             let empty_viewport = viewport;
             self.refresh_locators(&locator_state, empty_viewport);
             let grid = super::musical_time::grid_lines(
                 &state.project,
                 empty_viewport,
                 ruler_width,
-                self.snap_grid,
+                self.timeline_nav.snap_grid,
             );
             let bands = super::musical_time::adaptive_grid_bands_for_grid(
                 &state.project,
                 empty_viewport,
                 ruler_width,
-                self.snap_grid,
+                self.timeline_nav.snap_grid,
             );
             let upper = div()
                 .flex_1()
@@ -253,9 +254,15 @@ impl EditorView {
                                     .text_xs()
                                     .text_color(rgb(theme::color(theme::PaletteRole::Muted)))
                                     .child(theme::text(
-                                        if self.arrangement_focus.projection.all_tracks_hidden() {
+                                        if self
+                                            .timeline_nav
+                                            .arrangement_focus
+                                            .projection
+                                            .all_tracks_hidden()
+                                        {
                                             "no clips in selected sections · q clears section focus"
                                         } else if self
+                                            .timeline_nav
                                             .arrangement_focus
                                             .projection
                                             .tag_filter()
@@ -301,21 +308,25 @@ impl EditorView {
         }
 
         self.refresh_locators(&locator_state, viewport);
-        let grid: std::rc::Rc<[super::musical_time::GridLine]> =
-            super::musical_time::grid_lines(&state.project, viewport, ruler_width, self.snap_grid)
-                .into();
+        let grid: std::rc::Rc<[super::musical_time::GridLine]> = super::musical_time::grid_lines(
+            &state.project,
+            viewport,
+            ruler_width,
+            self.timeline_nav.snap_grid,
+        )
+        .into();
         let bands = super::musical_time::adaptive_grid_bands_for_grid(
             &state.project,
             viewport,
             ruler_width,
-            self.snap_grid,
+            self.timeline_nav.snap_grid,
         );
         let rows_viewport = viewport;
         let rows_grid = std::rc::Rc::clone(&grid);
         let selected_rows = self.time_selection_track_indices();
         let track_scale_factor = window.scale_factor();
         let rows_entity = cx.entity();
-        let rows = list(self.track_scroll.list.clone(), move |index, _, cx| {
+        let rows = list(self.tracks.scroll.list.clone(), move |index, _, cx| {
             rows_entity
                 .update(cx, |this, cx| {
                     if let Some(proposal) = this.arrangement_proposal_at(index) {

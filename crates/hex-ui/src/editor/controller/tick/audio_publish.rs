@@ -85,7 +85,7 @@ impl EditorView {
         if spectra_changed {
             let (updated, needs_root) = crate::editor::device_panel::push_live_spectra(self, cx);
             if updated {
-                self.playback_subviews.mark_tick_activity();
+                self.audio_pub.playback_subviews.mark_tick_activity();
             }
             needs_root
         } else {

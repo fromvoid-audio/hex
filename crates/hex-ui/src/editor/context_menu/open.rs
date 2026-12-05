@@ -23,13 +23,14 @@ impl EditorView {
         }
         let revision = state.revision;
         let previous_focus = self
+            .interaction
             .context_menu
             .take()
             .and_then(|menu| menu.previous_focus)
             .or_else(|| window.focused(cx));
         let focus = cx.focus_handle();
         window.focus(&focus);
-        self.context_menu = Some(PopupMenu {
+        self.interaction.context_menu = Some(PopupMenu {
             scroll: gpui::ScrollHandle::new(),
             icon_grid: None,
             position,
@@ -62,13 +63,14 @@ impl EditorView {
         };
         let before_track = insertion_anchor(state, after_track);
         let previous_focus = self
+            .interaction
             .context_menu
             .take()
             .and_then(|menu| menu.previous_focus)
             .or_else(|| window.focused(cx));
         let focus = cx.focus_handle();
         window.focus(&focus);
-        self.context_menu = Some(PopupMenu {
+        self.interaction.context_menu = Some(PopupMenu {
             scroll: gpui::ScrollHandle::new(),
             icon_grid: None,
             position,
@@ -97,7 +99,7 @@ impl EditorView {
         });
         let revision = state.revision;
         let generation = self.project_generation;
-        let paste_before = if after_track.is_some_and(|id| self.track_selection.contains(id)) {
+        let paste_before = if after_track.is_some_and(|id| self.tracks.selection.contains(id)) {
             self.track_paste_anchor()
         } else {
             before_track
@@ -105,7 +107,7 @@ impl EditorView {
         if let Some(tracks) = after_track.and_then(|id| self.track_membership(Some(id))) {
             use hex_session::service::TrackClipboardAction as Action;
             let group_tracks = self.track_group_membership(after_track);
-            if let Some(menu) = &mut self.context_menu {
+            if let Some(menu) = &mut self.interaction.context_menu {
                 menu.items.extend(group_tracks.map(|tracks| MenuItem {
                     label: "group tracks",
                     swatch: None,
@@ -175,7 +177,7 @@ impl EditorView {
                     },
                 ),
             ];
-            if let Some(menu) = &mut self.context_menu {
+            if let Some(menu) = &mut self.interaction.context_menu {
                 menu.items
                     .extend(choices.into_iter().map(|(label, action)| MenuItem {
                         label,
@@ -188,7 +190,7 @@ impl EditorView {
                         },
                     }));
             }
-        } else if let Some(menu) = &mut self.context_menu {
+        } else if let Some(menu) = &mut self.interaction.context_menu {
             menu.items.push(MenuItem {
                 label: "paste tracks · cmd+v",
                 swatch: None,
@@ -204,7 +206,7 @@ impl EditorView {
         }
         if let Some(track) = after_track
             && let Some(tracks) = self.track_membership(Some(track))
-            && let Some(menu) = &mut self.context_menu
+            && let Some(menu) = &mut self.interaction.context_menu
         {
             menu.items.push(MenuItem {
                 label: "bounce in place",
@@ -218,7 +220,7 @@ impl EditorView {
             });
         }
         if let Some(track) = after_track {
-            if let Some(menu) = &mut self.context_menu {
+            if let Some(menu) = &mut self.interaction.context_menu {
                 menu.items.push(MenuItem {
                     label: "edit tags · comma separated",
                     swatch: None,
@@ -255,7 +257,7 @@ impl EditorView {
             return;
         };
         self.open_track_context_menu(position, Some(track), window, cx);
-        if let Some(menu) = &mut self.context_menu {
+        if let Some(menu) = &mut self.interaction.context_menu {
             menu.items.push(MenuItem {
                 label: "rename track · cmd+r",
                 swatch: None,
@@ -304,7 +306,7 @@ impl EditorView {
         let revision = state.revision;
         self.open_track_context_menu(position, None, window, cx);
         self.append_automation_menu(device_panel::DevicePanelOwner::Return(id));
-        if let Some(menu) = &mut self.context_menu {
+        if let Some(menu) = &mut self.interaction.context_menu {
             menu.items.push(MenuItem {
                 label: "rename track · cmd+r",
                 swatch: None,
@@ -340,6 +342,7 @@ impl EditorView {
             return;
         };
         let previous_focus = self
+            .interaction
             .context_menu
             .take()
             .and_then(|m| m.previous_focus)
@@ -347,7 +350,7 @@ impl EditorView {
         let focus = cx.focus_handle();
         window.focus(&focus);
         let target = flavor.toggled();
-        self.context_menu = Some(PopupMenu {
+        self.interaction.context_menu = Some(PopupMenu {
             scroll: gpui::ScrollHandle::new(),
             icon_grid: None,
             position,
@@ -397,7 +400,7 @@ impl EditorView {
                     ClipAliasOperation::ApplySettings,
                 ));
             }
-            if let Some(menu) = &mut self.context_menu {
+            if let Some(menu) = &mut self.interaction.context_menu {
                 menu.items
                     .extend(entries.into_iter().map(|(label, operation)| MenuItem {
                         label,
@@ -427,7 +430,7 @@ impl EditorView {
         let Some(owner) = self.device_panel.owner else {
             return;
         };
-        if let Some(menu) = &mut self.context_menu {
+        if let Some(menu) = &mut self.interaction.context_menu {
             menu.items.push(MenuItem {
                 label: if mid_side {
                     "switch to width"
@@ -462,6 +465,7 @@ impl EditorView {
             return;
         };
         let previous_focus = self
+            .interaction
             .context_menu
             .take()
             .and_then(|menu| menu.previous_focus)
@@ -473,7 +477,7 @@ impl EditorView {
         } else {
             ("switch to mid/side", true)
         };
-        self.context_menu = Some(PopupMenu {
+        self.interaction.context_menu = Some(PopupMenu {
             scroll: gpui::ScrollHandle::new(),
             icon_grid: None,
             position,
@@ -500,7 +504,7 @@ impl EditorView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if let Some(menu) = self.context_menu.take() {
+        if let Some(menu) = self.interaction.context_menu.take() {
             window.focus(menu.previous_focus.as_ref().unwrap_or(&self.focus));
             cx.notify();
         }

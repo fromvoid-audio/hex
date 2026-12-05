@@ -150,9 +150,9 @@ pub(super) fn insertion_control(
 impl EditorView {
     pub(super) fn check_device_gesture_admission(&self) -> Result<(), &'static str> {
         device_gesture_admission_error(
-            self.audio_recorder.blocks_edits(),
+            self.recording.audio.blocks_edits(),
             self.persistence.automation_close_preflight.frozen(),
-            self.native_automation_recorder.busy(),
+            self.recording.native_automation.busy(),
         )
     }
 
@@ -1226,18 +1226,20 @@ mod admission_tests {
 
         // 1. Audio recording active
         view.update(&mut visual, |view, _| {
-            view.audio_recorder.set_test_blocks_edits(track, true);
-            assert!(view.audio_recorder.blocks_edits());
+            view.recording.audio.set_test_blocks_edits(track, true);
+            assert!(view.recording.audio.blocks_edits());
             assert_all_refused(view, "finish the audio recording before changing a device");
-            view.audio_recorder.set_test_blocks_edits(track, false);
+            view.recording.audio.set_test_blocks_edits(track, false);
         });
 
         // 2. Native automation touch busy
         view.update(&mut visual, |view, _| {
-            view.native_automation_recorder.set_test_busy(device, true);
-            assert!(view.native_automation_recorder.busy());
+            view.recording.native_automation.set_test_busy(device, true);
+            assert!(view.recording.native_automation.busy());
             assert_all_refused(view, "finish the current automation touch first");
-            view.native_automation_recorder.set_test_busy(device, false);
+            view.recording
+                .native_automation
+                .set_test_busy(device, false);
         });
 
         // 3. Automation close preflight frozen

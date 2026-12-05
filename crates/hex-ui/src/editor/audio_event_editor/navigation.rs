@@ -403,7 +403,7 @@ impl EditorView {
             && !self.edit_pending()
             && self.audio_detail.event.pending.is_none()
             && self.audio_detail.event.gesture.is_none()
-            && self.context_menu.is_none()
+            && self.interaction.context_menu.is_none()
     }
     pub(in crate::editor) fn event_zoom(&mut self, inward: bool) {
         if !self.audio_navigation_idle() {

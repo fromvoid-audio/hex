@@ -169,25 +169,29 @@ fn audio_track_arm_clears_when_the_track_is_removed_or_project_replaced(cx: &mut
             view.receive(event(Arc::clone(&project), 1, true));
             view.toggle_audio_arm(track, view.project_generation);
             assert!(
-                view.audio_recorder
+                view.recording
+                    .audio
                     .is_audio_armed(view.project_generation, track)
             );
             view.receive(event(without, 2, false));
             assert!(
                 !view
-                    .audio_recorder
+                    .recording
+                    .audio
                     .is_audio_armed(view.project_generation, track)
             );
             view.receive(event(Arc::clone(&project), 3, false));
             view.toggle_audio_arm(track, view.project_generation);
             assert!(
-                view.audio_recorder
+                view.recording
+                    .audio
                     .is_audio_armed(view.project_generation, track)
             );
             view.receive(event(project, 4, true));
             assert!(
                 !view
-                    .audio_recorder
+                    .recording
+                    .audio
                     .is_audio_armed(view.project_generation, track)
             );
         })
@@ -651,11 +655,11 @@ fn stopped_restore_installs_fresh_without_replacing_project_or_losing_policy_to_
             let generation = view.project_generation;
             view.audio_pub.stopped_playback_restore =
                 Some(super::super::audio_admission::StoppedPlaybackRestore::Preparing);
-            view.computer_keyboard.enabled = true;
-            view.computer_keyboard.suspended = false;
+            view.recording.computer_keyboard.enabled = true;
+            view.recording.computer_keyboard.suspended = false;
             assert!(view.tick_computer_keyboard());
-            assert!(view.computer_keyboard.suspended);
-            assert!(view.computer_keyboard.target.is_none());
+            assert!(view.recording.computer_keyboard.suspended);
+            assert!(view.recording.computer_keyboard.target.is_none());
             let mut restored = event(Arc::clone(&project), 2, false);
             restored.stopped_playback_restore_complete = true;
             view.receive(restored);
@@ -826,7 +830,7 @@ fn held_endpoint_follows_rebound_and_release_across_generations(cx: &mut TestApp
     let (events, receiver) = std::sync::mpsc::sync_channel(4);
     window
         .update(cx, |view, _, cx| {
-            view.audio_events = receiver;
+            view.audio_pub.audio_events = receiver;
             view.receive(event(Arc::clone(&project), 1, true));
             let generation = view.project_generation;
             view.audio = Some(audio);
@@ -911,7 +915,7 @@ fn delayed_release_closes_matching_endpoint_after_later_replacement(cx: &mut Tes
     let (events, receiver) = std::sync::mpsc::sync_channel(4);
     window
         .update(cx, |view, _, cx| {
-            view.audio_events = receiver;
+            view.audio_pub.audio_events = receiver;
             view.receive(event(Arc::clone(&project), 1, true));
             let generation = view.project_generation;
             view.audio = Some(audio);
@@ -944,7 +948,7 @@ fn project_replacement_holds_resident_endpoint_until_released(cx: &mut TestAppCo
     let (events, receiver) = std::sync::mpsc::sync_channel(4);
     window
         .update(cx, |view, _, cx| {
-            view.audio_events = receiver;
+            view.audio_pub.audio_events = receiver;
             view.receive(event(Arc::clone(&project), 1, true));
             view.audio = Some(audio);
             view.receive(event(Arc::clone(&project), 2, true));

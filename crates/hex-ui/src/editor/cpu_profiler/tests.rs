@@ -185,10 +185,10 @@ fn profiler_ranks_tracks_and_devices_surfaces_degraded_vst3_and_navigates_on_cli
             vec![device.value()],
             vec![(device.value(), "plugin timed out".into())],
         );
-        view.cpu_profiler.playing = true;
+        view.diagnostics.cpu_profiler.playing = true;
         // ImpactTracker verifies progress across two consecutive samples.
         for seq in [1_u16, 2_u16] {
-            view.cpu_profiler.tracks.observe(
+            view.diagnostics.cpu_profiler.tracks.observe(
                 TrackOwnerKey::Track(track_one.value()),
                 ImpactSample {
                     epoch: 1,
@@ -198,7 +198,7 @@ fn profiler_ranks_tracks_and_devices_surfaces_degraded_vst3_and_navigates_on_cli
                 now,
                 0.1,
             );
-            view.cpu_profiler.tracks.observe(
+            view.diagnostics.cpu_profiler.tracks.observe(
                 TrackOwnerKey::Track(track_two.value()),
                 ImpactSample {
                     epoch: 1,
@@ -208,7 +208,7 @@ fn profiler_ranks_tracks_and_devices_surfaces_degraded_vst3_and_navigates_on_cli
                 now,
                 0.1,
             );
-            view.cpu_profiler.devices.observe(
+            view.diagnostics.cpu_profiler.devices.observe(
                 device.value(),
                 ImpactSample {
                     epoch: 1,
@@ -239,9 +239,9 @@ fn profiler_ranks_tracks_and_devices_surfaces_degraded_vst3_and_navigates_on_cli
     // Re-open, re-seed device impact, and click the device row to navigate to `track_one`.
     click_selector(&mut visual, "editor-cpu-meter");
     editor.update(&mut visual, |view, cx| {
-        view.cpu_profiler.playing = true;
+        view.diagnostics.cpu_profiler.playing = true;
         for seq in [1_u16, 2_u16] {
-            view.cpu_profiler.devices.observe(
+            view.diagnostics.cpu_profiler.devices.observe(
                 device.value(),
                 ImpactSample {
                     epoch: 1,
@@ -462,7 +462,7 @@ fn profiler_modal_blocks_arrangement_click_through_and_preserves_reset_and_close
         assert!(view.interaction.time_selection.is_none());
         assert!(view.interaction.clip_paint_gesture.is_none());
         assert!(view.interaction.arrangement_pan.is_none());
-        assert!(view.context_menu.is_none());
+        assert!(view.interaction.context_menu.is_none());
         assert!(view.selected_clip.is_none());
         assert_eq!(
             view.viewport, baseline_viewport,

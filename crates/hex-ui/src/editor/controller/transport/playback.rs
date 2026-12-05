@@ -133,7 +133,7 @@ impl EditorView {
             return;
         }
         let token = match crate::editor::play_intent::prepare_admission(
-            &mut self.play_intent,
+            &mut self.audio_pub.play_intent,
             Some(true),
             self.audio_pub.pending_audio_commands.len(),
             UI_REQUEST_CAPACITY,
@@ -158,7 +158,7 @@ impl EditorView {
         pending.intent_token = Some(token);
         self.audio_pub.pending_audio_commands.push_back(pending);
         self.session_grid.pending_session_ticket = None;
-        self.play_intent.admit(token, true);
+        self.audio_pub.play_intent.admit(token, true);
         self.status = "session launch requested · waiting for audio callback".into();
     }
 
@@ -254,9 +254,9 @@ impl EditorView {
             || self.device_panel.sampler_edit_resume.is_some()
             || self.persistence.opening_project
             || self.persistence.close_prompt_open
-            || self.audio_recorder.blocks_edits()
+            || self.recording.audio.blocks_edits()
             || self.midi_editor.recorder.blocks_edits()
-            || self.gain_recorder.blocks_edits()
+            || self.recording.gain.blocks_edits()
             || self.normal_start_source().is_none()
             || !self.needs_vst3_buffer_reset_before_play()
         {
@@ -296,7 +296,7 @@ impl EditorView {
         self.audio_pub.deferred_metadata_seek = None;
         self.cancel_section_launch_wait();
         self.invalidate_prepared_seek();
-        self.play_intent.priority_stop();
+        self.audio_pub.play_intent.priority_stop();
         self.audio_pub.stopped_playback_restore =
             Some(crate::editor::audio_admission::StoppedPlaybackRestore::Preparing);
         self.audio_pub.deferred_play = Some((
@@ -336,7 +336,7 @@ impl EditorView {
             return;
         }
         let token = match crate::editor::play_intent::prepare_admission(
-            &mut self.play_intent,
+            &mut self.audio_pub.play_intent,
             Some(true),
             0,
             UI_REQUEST_CAPACITY,
@@ -490,7 +490,7 @@ impl EditorView {
         }
         let desired_playing = intent_desired_playing(action);
         let intent_token = match crate::editor::play_intent::prepare_admission(
-            &mut self.play_intent,
+            &mut self.audio_pub.play_intent,
             desired_playing,
             self.audio_pub.pending_audio_commands.len(),
             UI_REQUEST_CAPACITY,
@@ -627,9 +627,9 @@ impl EditorView {
         ticket: Option<u64>,
     ) {
         if let (Some(token), Some(desired)) = (pending.intent_token, desired_playing) {
-            self.play_intent.admit(token, desired);
+            self.audio_pub.play_intent.admit(token, desired);
             if let Some(ticket) = ticket {
-                self.play_intent.attach_ticket(token, ticket);
+                self.audio_pub.play_intent.attach_ticket(token, ticket);
             }
         }
     }
@@ -639,9 +639,9 @@ impl EditorView {
     }
 
     pub(in crate::editor) fn stop(&mut self) {
-        self.capture_midi.stop_auto_play();
+        self.recording.capture_midi.stop_auto_play();
         self.settings.playback.pending = None;
-        self.record_mode.disarm_normal_record();
+        self.recording.mode.disarm_normal_record();
         self.interaction.escape_stop_armed = false;
         if self.finish_audio_recording_before_stop() {
             return;
@@ -670,7 +670,7 @@ impl EditorView {
 
     pub(in super::super) fn stop_transport(&mut self, stop_output: bool) {
         self.settings.playback.pending = None;
-        self.record_mode.disarm_normal_record();
+        self.recording.mode.disarm_normal_record();
         self.audio_pub.paused_republish = None;
         self.cancel_native_automation_touch();
         use crate::editor::audio_admission::LatencyRebuild;
@@ -767,7 +767,7 @@ impl EditorView {
         self.audio_pub.pending_metronome_ticket = None;
         self.audio_pub.pending_seek_ticket = None;
         self.session_grid.pending_session_ticket = None;
-        self.play_intent.priority_stop();
+        self.audio_pub.play_intent.priority_stop();
         self.audio_pub.deferred_play = None;
         self.audio_pub.deferred_toggle_play = None;
         self.audio_pub.deferred_metadata_seek = None;

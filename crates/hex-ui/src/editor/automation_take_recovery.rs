@@ -229,7 +229,7 @@ impl Recovery {
 
 impl EditorView {
     pub(super) fn automation_recovery_status(&self) -> Option<(&'static str, bool)> {
-        match &self.automation_take_recovery.phase {
+        match &self.recording.take_recovery.phase {
             Phase::Idle if self.retained_native_recovery_scope().is_some() => {
                 Some(("save automation recovery copy", true))
             }
@@ -252,9 +252,9 @@ impl EditorView {
     }
 
     fn saved_automation_take_available(&self) -> bool {
-        self.automation_take_recovery.saved.is_some()
+        self.recording.take_recovery.saved.is_some()
             && self.state.is_some()
-            && !self.native_automation_recorder.busy()
+            && !self.recording.native_automation.busy()
             && !self.device_gesture_pending()
     }
 
@@ -262,12 +262,12 @@ impl EditorView {
         if self.persistence.automation_close_preflight.frozen() || self.update_preparing() {
             return;
         }
-        let phase = std::mem::take(&mut self.automation_take_recovery.phase);
+        let phase = std::mem::take(&mut self.recording.take_recovery.phase);
         if matches!(phase, Phase::Idle)
             && self.saved_automation_take_available()
-            && let Some(selected) = self.automation_take_recovery.saved.take()
+            && let Some(selected) = self.recording.take_recovery.saved.take()
         {
-            self.automation_take_recovery.phase = Phase::Applying(selected);
+            self.recording.take_recovery.phase = Phase::Applying(selected);
             self.wake_poll();
             cx.notify();
             return;
@@ -276,24 +276,24 @@ impl EditorView {
             Phase::Idle => self.retained_native_recovery_scope(),
             Phase::NeedsCopy(scope) => Some(scope),
             Phase::Verified { scope, copy } => {
-                self.automation_take_recovery.phase = Phase::Keeping { scope, copy };
+                self.recording.take_recovery.phase = Phase::Keeping { scope, copy };
                 self.wake_poll();
                 cx.notify();
                 return;
             }
             phase => {
-                self.automation_take_recovery.phase = phase;
+                self.recording.take_recovery.phase = phase;
                 None
             }
         };
         let Some(scope) = scope else { return };
-        let Ok(picker) = self.native_automation_recorder.reserve_request() else {
-            self.automation_take_recovery.phase = Phase::NeedsCopy(scope);
+        let Ok(picker) = self.recording.native_automation.reserve_request() else {
+            self.recording.take_recovery.phase = Phase::NeedsCopy(scope);
             self.error = Some("automation request limit reached".into());
             cx.notify();
             return;
         };
-        self.automation_take_recovery.phase = Phase::Choosing { scope, picker };
+        self.recording.take_recovery.phase = Phase::Choosing { scope, picker };
         let fallback = self
             .state
             .as_ref()
@@ -302,7 +302,7 @@ impl EditorView {
             .unwrap_or_else(|| Path::new("."))
             .to_path_buf();
         self.with_project_picker_directory(cx, move |view, directory, cx| {
-            if !view.automation_take_recovery.matches_picker(scope, picker) {
+            if !view.recording.take_recovery.matches_picker(scope, picker) {
                 return;
             }
             let prompt = cx.prompt_for_new_path(
@@ -312,7 +312,7 @@ impl EditorView {
             cx.spawn(async move |this, cx| {
                 let result = prompt.await;
                 let _ = this.update(cx, |view, cx| {
-                    if !view.automation_take_recovery.matches_picker(scope, picker) {
+                    if !view.recording.take_recovery.matches_picker(scope, picker) {
                         return;
                     }
                     let destination = match result {
@@ -327,7 +327,8 @@ impl EditorView {
                         }
                         _ => None,
                     };
-                    view.automation_take_recovery
+                    view.recording
+                        .take_recovery
                         .finish_picker(scope, picker, destination);
                     view.wake_poll();
                     cx.notify();
@@ -343,20 +344,20 @@ impl EditorView {
             || self.persistence.project_open.busy()
             || self.persistence.save_dialog_open
             || self.persistence.close_prompt_open
-            || self.native_automation_recorder.busy()
+            || self.recording.native_automation.busy()
             || self.device_gesture_pending()
-            || !matches!(self.automation_take_recovery.phase, Phase::Idle)
+            || !matches!(self.recording.take_recovery.phase, Phase::Idle)
         {
             self.error = Some("finish the current action before opening a recovery take".into());
             cx.notify();
             return;
         }
-        let Ok(picker) = self.native_automation_recorder.reserve_request() else {
+        let Ok(picker) = self.recording.native_automation.reserve_request() else {
             self.error = Some("automation request limit reached".into());
             cx.notify();
             return;
         };
-        self.automation_take_recovery.phase = Phase::ChoosingFile { picker };
+        self.recording.take_recovery.phase = Phase::ChoosingFile { picker };
         let directory = hex_session::service::automation_draft::default_directory().ok();
         let response = cx.prompt_for_paths_with_directory(
             PathPromptOptions {
@@ -370,15 +371,15 @@ impl EditorView {
         cx.spawn(async move |this, cx| {
             let result = response.await;
             let _ = this.update(cx, |view, cx| {
-                if !matches!(view.automation_take_recovery.phase, Phase::ChoosingFile { picker: id } if id == picker) {
+                if !matches!(view.recording.take_recovery.phase, Phase::ChoosingFile { picker: id } if id == picker) {
                     return;
                 }
-                view.automation_take_recovery.phase = match result {
+                view.recording.take_recovery.phase = match result {
                     Ok(Ok(Some(paths))) if !view.persistence.automation_close_preflight.frozen() => {
                         if let [path] = paths.as_slice() {
                             // An explicit new file replaces the former choice,
                             // even if inspection later refuses its contents.
-                            view.automation_take_recovery.saved = None;
+                            view.recording.take_recovery.saved = None;
                             Phase::InspectingFile { path: path.clone() }
                         } else {
                             view.error = Some("select one automation recovery file".into());
@@ -399,34 +400,34 @@ impl EditorView {
     }
 
     pub(super) fn probe_failed_plugin_automation(&mut self) {
-        if self.automation_take_recovery.request.is_none()
-            && matches!(self.automation_take_recovery.phase, Phase::Idle)
-            && !self.native_automation_recorder.busy()
+        if self.recording.take_recovery.request.is_none()
+            && matches!(self.recording.take_recovery.phase, Phase::Idle)
+            && !self.recording.native_automation.busy()
             && let Some(until) = Instant::now().checked_add(Duration::from_secs(5))
         {
-            self.automation_take_recovery.phase = Phase::Discover { until };
+            self.recording.take_recovery.phase = Phase::Discover { until };
             self.wake_poll();
         }
     }
 
     pub(super) fn tick_automation_take_recovery(&mut self) -> bool {
         if matches!(
-            self.automation_take_recovery.phase,
+            self.recording.take_recovery.phase,
             Phase::Discover { until } if Instant::now() >= until
         ) {
-            self.automation_take_recovery.phase = Phase::Idle;
-            self.automation_take_recovery.request = None;
+            self.recording.take_recovery.phase = Phase::Idle;
+            self.recording.take_recovery.request = None;
             return true;
         }
         if self.persistence.automation_close_preflight.frozen()
-            || self.automation_take_recovery.request.is_some()
-            || !self.automation_take_recovery.phase.is_work()
+            || self.recording.take_recovery.request.is_some()
+            || !self.recording.take_recovery.phase.is_work()
         {
             return false;
         }
-        let Ok(request_id) = self.native_automation_recorder.reserve_request() else {
+        let Ok(request_id) = self.recording.native_automation.reserve_request() else {
             self.error = Some("automation request limit reached".into());
-            self.automation_take_recovery.retry_current();
+            self.recording.take_recovery.retry_current();
             return true;
         };
         let take = |scope, action| Request::DeviceAutomationTake {
@@ -434,13 +435,13 @@ impl EditorView {
             scope,
             action,
         };
-        let request = match &self.automation_take_recovery.phase {
+        let request = match &self.recording.take_recovery.phase {
             Phase::Discover { .. } => Request::QueryFailedPluginAutomation { request_id },
             Phase::Preparing { scope, .. } => take(*scope, Action::PrepareNativeRecovery),
             Phase::Copying { scope, destination } if scope.target.native().is_some() => {
                 let Some(continuation) = self.native_recovery_continuation(*scope) else {
                     self.error = Some("retained automation take changed".into());
-                    self.automation_take_recovery.phase = Phase::Idle;
+                    self.recording.take_recovery.phase = Phase::Idle;
                     return true;
                 };
                 take(
@@ -482,7 +483,7 @@ impl EditorView {
             },
             Phase::Applying(selected) => {
                 let Some(state) = self.state.as_ref() else {
-                    self.automation_take_recovery.retry_current();
+                    self.recording.take_recovery.retry_current();
                     return true;
                 };
                 Request::RecoverDeviceAutomationTake {
@@ -499,10 +500,10 @@ impl EditorView {
             }
             _ => return false,
         };
-        self.automation_take_recovery.request = Some(request_id);
-        if !self.enqueue(request) && self.automation_take_recovery.matches_request(request_id) {
-            self.automation_take_recovery.request = None;
-            self.automation_take_recovery.retry_current();
+        self.recording.take_recovery.request = Some(request_id);
+        if !self.enqueue(request) && self.recording.take_recovery.matches_request(request_id) {
+            self.recording.take_recovery.request = None;
+            self.recording.take_recovery.retry_current();
         }
         true
     }
@@ -519,10 +520,10 @@ impl EditorView {
         else {
             return;
         };
-        if self.automation_take_recovery.matches_request(*request_id) {
-            self.automation_take_recovery.request = None;
+        if self.recording.take_recovery.matches_request(*request_id) {
+            self.recording.take_recovery.request = None;
             if closed {
-                self.automation_take_recovery.retry_current();
+                self.recording.take_recovery.retry_current();
             }
         }
     }
@@ -532,7 +533,8 @@ impl EditorView {
             return;
         };
         match self
-            .automation_take_recovery
+            .recording
+            .take_recovery
             .settle(completion.request_id, &completion.progress)
         {
             Some(Resolution::Kept(scope)) => {
@@ -542,7 +544,7 @@ impl EditorView {
             }
             Some(Resolution::Selected) => {
                 self.error = None;
-                if let Some(selected) = self.automation_take_recovery.saved.as_ref() {
+                if let Some(selected) = self.recording.take_recovery.saved.as_ref() {
                     self.status = format!(
                         "automation recovery file selected · {}",
                         hex_session::service::text::verbatim(selected.path.display())

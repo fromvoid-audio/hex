@@ -9,17 +9,17 @@ impl EditorView {
             cx.notify();
             return;
         }
-        if self.controller_input.handle.is_none() {
-            self.controller_input.handle = cx
+        if self.recording.controller_input.handle.is_none() {
+            self.recording.controller_input.handle = cx
                 .try_global::<crate::controller_input::ControllerWorker>()
                 .map(|worker| worker.0.clone());
         }
-        let Some(request_id) = self.controller_input.discovery.checked_add(1) else {
+        let Some(request_id) = self.recording.controller_input.discovery.checked_add(1) else {
             self.error = Some("controller discovery identity exhausted".into());
             return;
         };
-        self.controller_input.discovery = request_id;
-        match &self.controller_input.handle {
+        self.recording.controller_input.discovery = request_id;
+        match &self.recording.controller_input.handle {
             Some(handle) => {
                 if let Err(error) = handle.send(hex_midi::Command::Discover { request_id }) {
                     self.error = Some(error.into());
@@ -34,35 +34,47 @@ impl EditorView {
             self.sync_controller_selectors(cx);
             return;
         }
-        self.controller_input.cancel();
-        self.controller_input.step_faulted = false;
-        let all_ports_index = self.controller_input.ports.len() + 1;
-        if !self.controller_input.ports.is_empty() && index == all_ports_index {
-            self.controller_input.selected_port = None;
-            self.controller_input.all_ports = true;
-            self.controller_input.preferences.value.port = None;
-            self.controller_input.preferences.value.ports.clear();
-            self.controller_input.preferences.value.all_ports = true;
+        self.recording.controller_input.cancel();
+        self.recording.controller_input.step_faulted = false;
+        let all_ports_index = self.recording.controller_input.ports.len() + 1;
+        if !self.recording.controller_input.ports.is_empty() && index == all_ports_index {
+            self.recording.controller_input.selected_port = None;
+            self.recording.controller_input.all_ports = true;
+            self.recording.controller_input.preferences.value.port = None;
+            self.recording
+                .controller_input
+                .preferences
+                .value
+                .ports
+                .clear();
+            self.recording.controller_input.preferences.value.all_ports = true;
         } else {
-            self.controller_input.all_ports = false;
-            self.controller_input.selected_port = index
+            self.recording.controller_input.all_ports = false;
+            self.recording.controller_input.selected_port = index
                 .checked_sub(1)
-                .and_then(|index| self.controller_input.ports.get(index))
+                .and_then(|index| self.recording.controller_input.ports.get(index))
                 .cloned();
-            self.controller_input.preferences.value.all_ports = false;
-            self.controller_input.preferences.value.ports.clear();
-            self.controller_input.preferences.value.port =
-                self.controller_input.selected_port.as_ref().map(|port| {
-                    hex_preferences::MidiInputPort {
-                        id: port.id,
-                        name: port.name.clone(),
-                    }
+            self.recording.controller_input.preferences.value.all_ports = false;
+            self.recording
+                .controller_input
+                .preferences
+                .value
+                .ports
+                .clear();
+            self.recording.controller_input.preferences.value.port = self
+                .recording
+                .controller_input
+                .selected_port
+                .as_ref()
+                .map(|port| hex_preferences::MidiInputPort {
+                    id: port.id,
+                    name: port.name.clone(),
                 });
         }
         self.save_controller_preferences(cx);
-        self.controller_input.failed_expression_revision = None;
-        self.computer_keyboard.suspended = false;
-        self.computer_keyboard.hardware_retry_blocked = false;
+        self.recording.controller_input.failed_expression_revision = None;
+        self.recording.computer_keyboard.suspended = false;
+        self.recording.computer_keyboard.hardware_retry_blocked = false;
         self.tick_controller_input(cx);
         cx.notify();
     }
@@ -71,48 +83,51 @@ impl EditorView {
         ports: Vec<hex_midi::Port>,
         cx: &mut Context<Self>,
     ) {
-        self.controller_input.cancel();
-        let want_all =
-            self.controller_input.all_ports || self.controller_input.preferences.value.all_ports;
+        self.recording.controller_input.cancel();
+        let want_all = self.recording.controller_input.all_ports
+            || self.recording.controller_input.preferences.value.all_ports;
         if want_all && !ports.is_empty() {
-            self.controller_input.selected_port = None;
-            self.controller_input.all_ports = true;
+            self.recording.controller_input.selected_port = None;
+            self.recording.controller_input.all_ports = true;
         } else {
-            self.controller_input.all_ports = false;
+            self.recording.controller_input.all_ports = false;
             let restore = self
+                .recording
                 .controller_input
                 .selected_port
                 .as_ref()
                 .map(|port| port.id)
                 .or_else(|| {
-                    self.controller_input
+                    self.recording
+                        .controller_input
                         .preferences
                         .value
                         .selected_ports()
                         .first()
                         .map(|port| port.id)
                 });
-            self.controller_input.selected_port =
+            self.recording.controller_input.selected_port =
                 ports.iter().find(|port| Some(port.id) == restore).cloned();
         }
-        self.controller_input.step_faulted = false;
-        self.controller_input.ports = ports;
-        self.controller_input.subscriptions.clear();
+        self.recording.controller_input.step_faulted = false;
+        self.recording.controller_input.ports = ports;
+        self.recording.controller_input.subscriptions.clear();
         let mut choices: Vec<_> = std::iter::once(theme::text("off"))
             .chain(
-                self.controller_input
+                self.recording
+                    .controller_input
                     .ports
                     .iter()
                     .map(|port| theme::text(&port.name)),
             )
             .collect();
-        if !self.controller_input.ports.is_empty() {
+        if !self.recording.controller_input.ports.is_empty() {
             choices.push(theme::text("all ports"));
         }
         let port_config = SelectorConfig::new(
             "controller-input-port",
             choices,
-            self.controller_input.port_selector_index(),
+            self.recording.controller_input.port_selector_index(),
             theme::control_style(),
         );
         let channel_choices = (1..=16)
@@ -121,7 +136,7 @@ impl EditorView {
         let channel_config = SelectorConfig::new(
             "controller-input-channel",
             channel_choices,
-            self.controller_input.channel_selector_index(),
+            self.recording.controller_input.channel_selector_index(),
             theme::control_style(),
         );
         let mpe_zone_choices = [
@@ -132,7 +147,7 @@ impl EditorView {
         let mpe_zone_config = SelectorConfig::new(
             "controller-input-mpe-zone",
             mpe_zone_choices,
-            self.controller_input.mpe_zone_selector_index(),
+            self.recording.controller_input.mpe_zone_selector_index(),
             theme::control_style(),
         );
         let mpe_members_choices = (1_u8..=15).map(|count| {
@@ -145,19 +160,23 @@ impl EditorView {
         let mpe_members_config = SelectorConfig::new(
             "controller-input-mpe-members",
             mpe_members_choices,
-            self.controller_input.mpe_members_selector_index(),
+            self.recording.controller_input.mpe_members_selector_index(),
             theme::control_style(),
         );
         let mpe_member_bend_config = SelectorConfig::new(
             "controller-input-mpe-member-bend",
             MPE_MEMBER_BEND_CHOICES.map(|st| theme::text(format!("member bend ±{st} st"))),
-            self.controller_input.mpe_member_bend_selector_index(),
+            self.recording
+                .controller_input
+                .mpe_member_bend_selector_index(),
             theme::control_style(),
         );
         let mpe_master_bend_config = SelectorConfig::new(
             "controller-input-mpe-master-bend",
             MPE_MASTER_BEND_CHOICES.map(|st| theme::text(format!("master bend ±{st} st"))),
-            self.controller_input.mpe_master_bend_selector_index(),
+            self.recording
+                .controller_input
+                .mpe_master_bend_selector_index(),
             theme::control_style(),
         );
         let (
@@ -194,20 +213,20 @@ impl EditorView {
                     view.sync_controller_selectors(cx);
                     return;
                 }
-                view.controller_input.cancel();
-                view.controller_input.step_faulted = false;
+                view.recording.controller_input.cancel();
+                view.recording.controller_input.step_faulted = false;
                 if event.index == 16 {
-                    view.controller_input.omni = true;
-                    view.controller_input.preferences.value.omni = true;
+                    view.recording.controller_input.omni = true;
+                    view.recording.controller_input.preferences.value.omni = true;
                 } else {
-                    view.controller_input.omni = false;
-                    view.controller_input.channel = event.index as u8;
-                    view.controller_input.preferences.value.omni = false;
-                    view.controller_input.preferences.value.channel = event.index as u8;
+                    view.recording.controller_input.omni = false;
+                    view.recording.controller_input.channel = event.index as u8;
+                    view.recording.controller_input.preferences.value.omni = false;
+                    view.recording.controller_input.preferences.value.channel = event.index as u8;
                 }
                 view.save_controller_preferences(cx);
-                view.controller_input.failed_expression_revision = None;
-                view.computer_keyboard.hardware_retry_blocked = false;
+                view.recording.controller_input.failed_expression_revision = None;
+                view.recording.computer_keyboard.hardware_retry_blocked = false;
                 view.tick_controller_input(cx);
                 cx.notify();
             });
@@ -227,7 +246,7 @@ impl EditorView {
             cx.subscribe(&mpe_master_bend, |view, _, event: &SelectorChanged, cx| {
                 view.select_controller_mpe_master_bend(event.index, cx)
             });
-        self.controller_input.subscriptions.extend([
+        self.recording.controller_input.subscriptions.extend([
             port_subscription,
             channel_subscription,
             mpe_zone_subscription,
@@ -235,23 +254,26 @@ impl EditorView {
             mpe_member_bend_subscription,
             mpe_master_bend_subscription,
         ]);
-        self.controller_input.port_selector = Some(port);
-        self.controller_input.channel_selector = Some(channel);
-        self.controller_input.mpe_zone_selector = Some(mpe_zone);
-        self.controller_input.mpe_members_selector = Some(mpe_members);
-        self.controller_input.mpe_member_bend_selector = Some(mpe_member_bend);
-        self.controller_input.mpe_master_bend_selector = Some(mpe_master_bend);
+        self.recording.controller_input.port_selector = Some(port);
+        self.recording.controller_input.channel_selector = Some(channel);
+        self.recording.controller_input.mpe_zone_selector = Some(mpe_zone);
+        self.recording.controller_input.mpe_members_selector = Some(mpe_members);
+        self.recording.controller_input.mpe_member_bend_selector = Some(mpe_member_bend);
+        self.recording.controller_input.mpe_master_bend_selector = Some(mpe_master_bend);
     }
     pub(super) fn select_controller_mpe_zone(&mut self, index: usize, cx: &mut Context<Self>) {
         if !self.controller_preferences_editable() || index > 2 {
             self.sync_controller_selectors(cx);
             return;
         }
-        self.controller_input.cancel();
-        self.controller_input.step_faulted = false;
-        let members = self.controller_input.effective_mpe_member_channels();
-        let member_bend = self.controller_input.effective_mpe_member_bend();
-        let master_bend = self.controller_input.effective_mpe_master_bend();
+        self.recording.controller_input.cancel();
+        self.recording.controller_input.step_faulted = false;
+        let members = self
+            .recording
+            .controller_input
+            .effective_mpe_member_channels();
+        let member_bend = self.recording.controller_input.effective_mpe_member_bend();
+        let master_bend = self.recording.controller_input.effective_mpe_master_bend();
         let next = match index {
             0 => None,
             1 => Some(hex_preferences::MidiInputMpeZone {
@@ -268,8 +290,8 @@ impl EditorView {
             }),
             _ => return,
         };
-        self.controller_input.mpe_zone = next;
-        self.controller_input.preferences.value.mpe_zone = next;
+        self.recording.controller_input.mpe_zone = next;
+        self.recording.controller_input.preferences.value.mpe_zone = next;
         self.save_controller_preferences(cx);
         self.sync_controller_selectors(cx);
         self.tick_controller_input(cx);
@@ -281,12 +303,12 @@ impl EditorView {
             return;
         }
         let members = (index + 1) as u8;
-        self.controller_input.cancel();
-        self.controller_input.step_faulted = false;
-        self.controller_input.mpe_member_channels = members;
-        if let Some(zone) = &mut self.controller_input.mpe_zone {
+        self.recording.controller_input.cancel();
+        self.recording.controller_input.step_faulted = false;
+        self.recording.controller_input.mpe_member_channels = members;
+        if let Some(zone) = &mut self.recording.controller_input.mpe_zone {
             zone.member_channels = members;
-            self.controller_input.preferences.value.mpe_zone = Some(*zone);
+            self.recording.controller_input.preferences.value.mpe_zone = Some(*zone);
             self.save_controller_preferences(cx);
         }
         self.sync_controller_selectors(cx);
@@ -294,16 +316,16 @@ impl EditorView {
         cx.notify();
     }
     pub(super) fn apply_live_mpe_bend_range_update(&mut self) {
-        let Some(zone) = self.controller_input.mpe_zone else {
+        let Some(zone) = self.recording.controller_input.mpe_zone else {
             return;
         };
-        if self.controller_input.connected
-            && let Some(handle) = &self.controller_input.handle
+        if self.recording.controller_input.connected
+            && let Some(handle) = &self.recording.controller_input.handle
         {
             // Live configuration transition: update member/master bend ranges on the
             // active worker without disconnecting or resetting sounding notes.
             if let Err(error) = handle.send(hex_midi::Command::SetMpePitchBendRanges {
-                activation: self.controller_input.activation,
+                activation: self.recording.controller_input.activation,
                 member_semitones: zone.member_pitch_bend_semitones,
                 master_semitones: zone.master_pitch_bend_semitones,
             }) {
@@ -324,10 +346,10 @@ impl EditorView {
             self.sync_controller_selectors(cx);
             return;
         }
-        self.controller_input.mpe_member_bend_semitones = semitones;
-        if let Some(zone) = &mut self.controller_input.mpe_zone {
+        self.recording.controller_input.mpe_member_bend_semitones = semitones;
+        if let Some(zone) = &mut self.recording.controller_input.mpe_zone {
             zone.member_pitch_bend_semitones = semitones;
-            self.controller_input.preferences.value.mpe_zone = Some(*zone);
+            self.recording.controller_input.preferences.value.mpe_zone = Some(*zone);
             self.save_controller_preferences(cx);
             self.apply_live_mpe_bend_range_update();
         }
@@ -347,10 +369,10 @@ impl EditorView {
             self.sync_controller_selectors(cx);
             return;
         }
-        self.controller_input.mpe_master_bend_semitones = semitones;
-        if let Some(zone) = &mut self.controller_input.mpe_zone {
+        self.recording.controller_input.mpe_master_bend_semitones = semitones;
+        if let Some(zone) = &mut self.recording.controller_input.mpe_zone {
             zone.master_pitch_bend_semitones = semitones;
-            self.controller_input.preferences.value.mpe_zone = Some(*zone);
+            self.recording.controller_input.preferences.value.mpe_zone = Some(*zone);
             self.save_controller_preferences(cx);
             self.apply_live_mpe_bend_range_update();
         }
@@ -358,45 +380,51 @@ impl EditorView {
         cx.notify();
     }
     pub(super) fn sync_controller_selectors(&mut self, cx: &mut Context<Self>) {
-        let index = self.controller_input.port_selector_index();
-        if let Some(selector) = &self.controller_input.port_selector {
+        let index = self.recording.controller_input.port_selector_index();
+        if let Some(selector) = &self.recording.controller_input.port_selector {
             selector.update(cx, |selector, cx| {
                 let _ = selector.set_selected(index, cx);
             });
         }
-        if let Some(selector) = &self.controller_input.channel_selector {
-            let channel_index = self.controller_input.channel_selector_index();
+        if let Some(selector) = &self.recording.controller_input.channel_selector {
+            let channel_index = self.recording.controller_input.channel_selector_index();
             selector.update(cx, |selector, cx| {
                 let _ = selector.set_selected(channel_index, cx);
             });
         }
-        if let Some(selector) = &self.controller_input.mpe_zone_selector {
-            let zone_index = self.controller_input.mpe_zone_selector_index();
+        if let Some(selector) = &self.recording.controller_input.mpe_zone_selector {
+            let zone_index = self.recording.controller_input.mpe_zone_selector_index();
             selector.update(cx, |selector, cx| {
                 let _ = selector.set_selected(zone_index, cx);
             });
         }
-        if let Some(selector) = &self.controller_input.mpe_members_selector {
-            let members_index = self.controller_input.mpe_members_selector_index();
+        if let Some(selector) = &self.recording.controller_input.mpe_members_selector {
+            let members_index = self.recording.controller_input.mpe_members_selector_index();
             selector.update(cx, |selector, cx| {
                 let _ = selector.set_selected(members_index, cx);
             });
         }
-        if let Some(selector) = &self.controller_input.mpe_member_bend_selector {
-            let bend_index = self.controller_input.mpe_member_bend_selector_index();
+        if let Some(selector) = &self.recording.controller_input.mpe_member_bend_selector {
+            let bend_index = self
+                .recording
+                .controller_input
+                .mpe_member_bend_selector_index();
             selector.update(cx, |selector, cx| {
                 let _ = selector.set_selected(bend_index, cx);
             });
         }
-        if let Some(selector) = &self.controller_input.mpe_master_bend_selector {
-            let bend_index = self.controller_input.mpe_master_bend_selector_index();
+        if let Some(selector) = &self.recording.controller_input.mpe_master_bend_selector {
+            let bend_index = self
+                .recording
+                .controller_input
+                .mpe_master_bend_selector_index();
             selector.update(cx, |selector, cx| {
                 let _ = selector.set_selected(bend_index, cx);
             });
         }
     }
     pub(super) fn reset_controller_selector(&mut self, cx: &mut Context<Self>) {
-        if let Some(selector) = &self.controller_input.port_selector {
+        if let Some(selector) = &self.recording.controller_input.port_selector {
             selector.update(cx, |selector, cx| {
                 let _ = selector.set_selected(0, cx);
             });
@@ -404,12 +432,12 @@ impl EditorView {
     }
     pub(in crate::editor) fn tick_controller_input(&mut self, cx: &mut Context<Self>) -> bool {
         if self.audio_pub.document_audio_mode == hex_session::DocumentAudioMode::VerifiedStreaming {
-            if !self.controller_input.blocked_for_streaming {
-                let active = self.controller_input.has_selected_ports()
-                    || self.controller_input.input.is_some();
-                self.controller_input.cancel();
-                self.controller_input.clear_selection();
-                self.controller_input.blocked_for_streaming = true;
+            if !self.recording.controller_input.blocked_for_streaming {
+                let active = self.recording.controller_input.has_selected_ports()
+                    || self.recording.controller_input.input.is_some();
+                self.recording.controller_input.cancel();
+                self.recording.controller_input.clear_selection();
+                self.recording.controller_input.blocked_for_streaming = true;
                 self.reset_controller_selector(cx);
                 if active {
                     self.error =
@@ -419,17 +447,18 @@ impl EditorView {
             }
             return false;
         }
-        self.controller_input.blocked_for_streaming = false;
+        self.recording.controller_input.blocked_for_streaming = false;
         let mut changed = false;
         for _ in 0..4 {
             let event = self
+                .recording
                 .controller_input
                 .handle
                 .as_ref()
                 .and_then(|handle| handle.try_event().ok());
             match event {
                 Some(hex_midi::Event::Ports { request_id, result }) => {
-                    if request_id == self.controller_input.discovery {
+                    if request_id == self.recording.controller_input.discovery {
                         match result {
                             Ok(ports) => self.install_controller_selectors(ports, cx),
                             Err(error) => self.error = Some(theme::text(error).to_string().into()),
@@ -438,7 +467,10 @@ impl EditorView {
                     }
                 }
                 Some(hex_midi::Event::Connection { activation, result }) => {
-                    if let Some(error) = self.controller_input.connection_event(activation, result)
+                    if let Some(error) = self
+                        .recording
+                        .controller_input
+                        .connection_event(activation, result)
                     {
                         self.error = Some(theme::text(error).to_string().into());
                     }
@@ -449,20 +481,22 @@ impl EditorView {
         }
         let target = self.controller_target();
         let revision = self.state.as_ref().map_or(0, |state| state.revision);
-        let same_target = target == self.controller_input.target;
+        let same_target = target == self.recording.controller_input.target;
         let held_cancelled = self
+            .recording
             .controller_input
             .held_notes
             .as_ref()
             .is_some_and(|notes| notes.is_cancelled());
-        if same_target && let Some((input, activation)) = self.controller_input.note_input.as_ref()
+        if same_target
+            && let Some((input, activation)) = self.recording.controller_input.note_input.as_ref()
         {
             if input.is_cancelled() && !input.rejected() && !held_cancelled {
                 // Audio-graph root retirement (for example fresh VST3 runtime
                 // publication or output restart) is not a CoreMIDI port fault.
                 // Cancel the old sink while preserving the user's configured port(s)
                 // so the next prepared root reconnects automatically.
-                self.controller_input.cancel();
+                self.recording.controller_input.cancel();
                 return true;
             }
             if input.is_cancelled()
@@ -471,21 +505,22 @@ impl EditorView {
                     .is_none_or(|notes| !notes.same_current_activation(*activation))
             {
                 self.error = Some("controller note input stopped · reconnect the port".into());
-                self.controller_input.cancel();
-                self.controller_input.clear_selection();
+                self.recording.controller_input.cancel();
+                self.recording.controller_input.clear_selection();
                 self.reset_controller_selector(cx);
                 return true;
             }
         }
         if same_target && held_cancelled {
             self.error = Some("controller note input stopped · reconnect the port".into());
-            self.controller_input.cancel();
-            self.controller_input.step_faulted = true;
-            self.controller_input.clear_selection();
+            self.recording.controller_input.cancel();
+            self.recording.controller_input.step_faulted = true;
+            self.recording.controller_input.clear_selection();
             self.reset_controller_selector(cx);
             return true;
         }
         if self
+            .recording
             .controller_input
             .input
             .as_ref()
@@ -495,18 +530,18 @@ impl EditorView {
             // advances (e.g. while an edit that retired the lease is delivering R+1, or
             // after an actual PrepareLiveExpression failure on this revision).
             if same_target && let Some((generation, track, instrument)) = target {
-                self.controller_input.failed_expression_revision =
+                self.recording.controller_input.failed_expression_revision =
                     Some((generation, track, instrument, revision));
             }
-            self.controller_input.cancel();
+            self.recording.controller_input.cancel();
             return true;
         }
-        if !self.controller_input.has_selected_ports() {
+        if !self.recording.controller_input.has_selected_ports() {
             self.reset_controller_selector(cx);
             return changed;
         }
-        let note_only_state_changed = self.controller_input.note_only
-            && target == self.controller_input.target
+        let note_only_state_changed = self.recording.controller_input.note_only
+            && target == self.recording.controller_input.target
             && self
                 .state
                 .as_ref()
@@ -515,28 +550,30 @@ impl EditorView {
                     state.project.track(track)?.instrument()
                 })
                 .is_some_and(|instrument| {
-                    self.controller_input.note_only_state.as_ref() != Some(instrument.state())
+                    self.recording.controller_input.note_only_state.as_ref()
+                        != Some(instrument.state())
                 });
-        if target != self.controller_input.target || note_only_state_changed {
+        if target != self.recording.controller_input.target || note_only_state_changed {
             let failed_same = target.is_some_and(|(generation, track, instrument)| {
-                self.controller_input.failed_expression_revision
+                self.recording.controller_input.failed_expression_revision
                     == Some((generation, track, instrument, revision))
             });
             if failed_same {
                 return changed;
             }
-            self.controller_input.failed_expression_revision = None;
-            self.controller_input.cancel();
+            self.recording.controller_input.failed_expression_revision = None;
+            self.recording.controller_input.cancel();
             let Some((generation, track, instrument)) = target else {
                 return true;
             };
-            if self.controller_input.activation == u64::MAX {
+            if self.recording.controller_input.activation == u64::MAX {
                 self.error = Some("controller activation identity exhausted".into());
                 return true;
             }
-            self.controller_input.held_notes = Some(Arc::new(hex_midi::HeldNoteInput::default()));
+            self.recording.controller_input.held_notes =
+                Some(Arc::new(hex_midi::HeldNoteInput::default()));
             if self.controller_target_uses_vst3_notes() {
-                self.controller_input.target = target;
+                self.recording.controller_input.target = target;
                 self.connect_prepared_controller();
                 return true;
             }
@@ -546,15 +583,15 @@ impl EditorView {
                 revision,
             }) {
                 input.cancel();
-                self.controller_input.cancel();
-                self.controller_input.failed_expression_revision =
+                self.recording.controller_input.cancel();
+                self.recording.controller_input.failed_expression_revision =
                     Some((generation, track, instrument, revision));
                 return true;
             }
             // Preparation must complete before opening a hardware port. The tick
             // below observes the same lease only after the worker's event returns.
-            self.controller_input.target = target;
-            self.controller_input.input = Some(input);
+            self.recording.controller_input.target = target;
+            self.recording.controller_input.input = Some(input);
             return true;
         }
         self.connect_prepared_controller();
@@ -567,11 +604,12 @@ impl EditorView {
         let current_target = self.controller_target();
         self.audio_pub.document_audio_mode == hex_session::DocumentAudioMode::Resident
             && self
+                .recording
                 .controller_input
                 .input
                 .as_ref()
                 .is_some_and(|current| Arc::ptr_eq(current, input))
-            && self.controller_input.target == current_target
+            && self.recording.controller_input.target == current_target
             && current_target == Some((input.project_generation, input.track, input.instrument))
             && !input.is_cancelled()
     }
@@ -582,24 +620,26 @@ impl EditorView {
         let current_target = self.controller_target();
         self.audio_pub.document_audio_mode == hex_session::DocumentAudioMode::Resident
             && self
+                .recording
                 .controller_input
                 .input
                 .as_ref()
                 .is_some_and(|current| Arc::ptr_eq(current, input))
-            && self.controller_input.target == current_target
+            && self.recording.controller_input.target == current_target
             && current_target == Some((input.project_generation, input.track, input.instrument))
     }
     pub(in crate::editor) fn connect_prepared_controller(&mut self) {
         let note_only = self.controller_target_is_note_only();
-        let Some((generation, track, _)) = self.controller_input.target else {
+        let Some((generation, track, _)) = self.recording.controller_input.target else {
             return;
         };
-        if self.controller_input.connected
-            || self.controller_input.connecting
-            || (!note_only && !self.controller_input.expression_prepared)
-            || !self.computer_keyboard.prepared
-            || self.controller_input.target != self.controller_target()
+        if self.recording.controller_input.connected
+            || self.recording.controller_input.connecting
+            || (!note_only && !self.recording.controller_input.expression_prepared)
+            || !self.recording.computer_keyboard.prepared
+            || self.recording.controller_input.target != self.controller_target()
             || !self
+                .recording
                 .computer_keyboard
                 .target
                 .is_some_and(|(owner, _, selected)| owner == generation && selected == track)
@@ -607,6 +647,7 @@ impl EditorView {
             return;
         }
         let Some(note_input) = self
+            .recording
             .computer_keyboard
             .input
             .as_ref()
@@ -616,6 +657,7 @@ impl EditorView {
         };
         let note_input = Arc::clone(note_input);
         let expression = self
+            .recording
             .controller_input
             .input
             .as_ref()
@@ -624,26 +666,26 @@ impl EditorView {
         if !note_only && expression.is_none() {
             return;
         }
-        let ports = self.controller_input.active_ports();
+        let ports = self.recording.controller_input.active_ports();
         if ports.is_empty() {
             return;
         }
-        let Some(handle) = &self.controller_input.handle else {
+        let Some(handle) = &self.recording.controller_input.handle else {
             return;
         };
-        let Some(notes) = self.controller_input.held_notes.as_ref() else {
+        let Some(notes) = self.recording.controller_input.held_notes.as_ref() else {
             return;
         };
-        let mpe_config = match self.controller_input.mpe_config() {
+        let mpe_config = match self.recording.controller_input.mpe_config() {
             Ok(config) => config,
             Err(error) => {
-                self.controller_input.cancel();
+                self.recording.controller_input.cancel();
                 self.error = Some(error.into());
                 return;
             }
         };
         if mpe_config.is_some() && !self.controller_target_supports_mpe_pitch() {
-            self.controller_input.cancel();
+            self.recording.controller_input.cancel();
             self.error =
                 Some("mpe per-note pitch is unsupported on the selected instrument".into());
             return;
@@ -660,13 +702,14 @@ impl EditorView {
             }
         };
         let held = Arc::clone(notes);
-        self.controller_input.note_input = Some((Arc::clone(&note_input), activation));
+        self.recording.controller_input.note_input = Some((Arc::clone(&note_input), activation));
         let capture = crate::editor::capture_midi::HardwareCapture::new(
-            self.capture_midi.ingress(),
+            self.recording.capture_midi.ingress(),
             generation,
             track,
         );
         if let Some(old) = self
+            .recording
             .controller_input
             .note_capture
             .replace(Arc::clone(&capture))
@@ -675,34 +718,34 @@ impl EditorView {
         }
         let sink =
             monitoring::sink_with_capture(expression, held, note_input, activation, Some(capture));
-        self.controller_input.connecting = true;
+        self.recording.controller_input.connecting = true;
         let command = if let Some(config) = mpe_config {
             hex_midi::Command::ConnectMpe {
-                activation: self.controller_input.activation,
+                activation: self.recording.controller_input.activation,
                 ports,
                 config,
                 sink,
             }
-        } else if ports.len() == 1 && !self.controller_input.omni {
+        } else if ports.len() == 1 && !self.recording.controller_input.omni {
             hex_midi::Command::Connect {
-                activation: self.controller_input.activation,
+                activation: self.recording.controller_input.activation,
                 port: ports.into_iter().next().unwrap_or(hex_midi::Port {
                     id: 0,
                     name: String::new(),
                 }),
-                channel: self.controller_input.channel,
+                channel: self.recording.controller_input.channel,
                 sink,
             }
         } else {
             hex_midi::Command::ConnectPorts {
-                activation: self.controller_input.activation,
+                activation: self.recording.controller_input.activation,
                 ports,
-                channel_filter: self.controller_input.channel_filter(),
+                channel_filter: self.recording.controller_input.channel_filter(),
                 sink,
             }
         };
         if let Err(error) = handle.send(command) {
-            self.controller_input.connecting = false;
+            self.recording.controller_input.connecting = false;
             self.error = Some(error.into());
         }
     }

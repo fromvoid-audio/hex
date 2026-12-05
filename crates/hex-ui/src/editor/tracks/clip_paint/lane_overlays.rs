@@ -34,7 +34,8 @@ impl EditorView {
         let group = group_owner.map(|d| d.group.borrow());
         let hides_group_member = |id| {
             group.as_ref().is_some_and(|g| {
-                ((g.ids.len() > 1 && !g.previews().is_empty()) || self.pending_clip_move.is_some())
+                ((g.ids.len() > 1 && !g.previews().is_empty())
+                    || self.interaction.pending_clip_move.is_some())
                     && g.ids.binary_search(&id).is_ok()
             })
         };
@@ -67,7 +68,7 @@ impl EditorView {
 
             let has_potential_overlays = exclusions.iter().any(Option::is_some)
                 || group.is_some()
-                || self.clip_name_edit.is_some()
+                || self.interaction.clip_name_edit.is_some()
                 || self.interaction.pending_trim.is_some()
                 || self.interaction.active_trim_drag.is_some()
                 || self.midi_editor.active_trim_drag.is_some()

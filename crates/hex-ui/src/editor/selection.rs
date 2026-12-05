@@ -121,18 +121,21 @@ impl super::EditorView {
     pub(super) fn select_lane_track(&mut self, track: TrackId) {
         // Time drags update on every frame; rebuild membership only on a change.
         if self.selected_track == Some(track)
-            && self.track_selection.ids.len() == 1
-            && self.track_selection.contains(track)
+            && self.tracks.selection.ids.len() == 1
+            && self.tracks.selection.contains(track)
         {
             return;
         }
         if let Some(state) = self.state.as_ref()
             && self
-                .track_selection
+                .tracks
+                .selection
                 .select(&state.project, track, false, false)
         {
             self.selected_track = Some(track);
-            self.arrangement_focus.observe_active_track(Some(track));
+            self.timeline_nav
+                .arrangement_focus
+                .observe_active_track(Some(track));
             self.update_track_selection_status();
         }
     }
@@ -155,19 +158,21 @@ impl super::EditorView {
             .iter()
             .filter(|track| self.arrangement_track_visible(track.id()));
         if self.selected_track == Some(end)
-            && self.track_selection.anchor == Some(anchor)
-            && visible.clone().count() == self.track_selection.ids.len()
+            && self.tracks.selection.anchor == Some(anchor)
+            && visible.clone().count() == self.tracks.selection.ids.len()
             && visible
                 .clone()
-                .all(|track| self.track_selection.contains(track.id()))
+                .all(|track| self.tracks.selection.contains(track.id()))
         {
             return;
         }
         let ids = visible.map(|track| track.id()).collect();
-        self.track_selection.ids = ids;
-        self.track_selection.anchor = Some(anchor);
+        self.tracks.selection.ids = ids;
+        self.tracks.selection.anchor = Some(anchor);
         self.selected_track = Some(end);
-        self.arrangement_focus.observe_active_track(Some(end));
+        self.timeline_nav
+            .arrangement_focus
+            .observe_active_track(Some(end));
         self.update_track_selection_status();
     }
 
@@ -196,36 +201,39 @@ impl super::EditorView {
         // members are limited to visible Console columns.
         let previous =
             (self.mode == super::EditorMode::Session && modifiers.shift && modifiers.platform)
-                .then(|| self.track_selection.ids.clone());
+                .then(|| self.tracks.selection.ids.clone());
         if self
-            .track_selection
+            .tracks
+            .selection
             .select(&state.project, track, modifiers.shift, modifiers.platform)
         {
             if modifiers.shift && self.mode == super::EditorMode::Session {
                 let visible: std::collections::BTreeSet<_> = self
+                    .timeline_nav
                     .arrangement_focus
                     .projection
                     .console_indices
                     .iter()
                     .filter_map(|index| state.project.tracks().get(*index).map(|track| track.id()))
                     .collect();
-                self.track_selection.ids.retain(|id| {
+                self.tracks.selection.ids.retain(|id| {
                     visible.contains(id) || previous.as_ref().is_some_and(|ids| ids.contains(id))
                 });
             }
             if modifiers.shift
                 && self.mode == super::EditorMode::Arrangement
-                && (self.arrangement_focus.projection.enabled
-                    || self.arrangement_focus.projection.filtering())
+                && (self.timeline_nav.arrangement_focus.projection.enabled
+                    || self.timeline_nav.arrangement_focus.projection.filtering())
             {
                 let ids = self
-                    .track_selection
+                    .tracks
+                    .selection
                     .ids
                     .iter()
                     .copied()
                     .filter(|id| self.arrangement_track_visible(*id))
                     .collect();
-                self.track_selection.ids = ids;
+                self.tracks.selection.ids = ids;
             }
             self.focus_selected_track(track, window);
         }
@@ -243,14 +251,14 @@ impl super::EditorView {
             return;
         }
         let Some(state) = &self.state else { return };
-        self.track_selection.select_tag(
+        self.tracks.selection.select_tag(
             &state.project,
             tag,
             modifiers.shift,
             modifiers.platform,
             preferred,
         );
-        let ids = self.track_selection.ordered(&state.project);
+        let ids = self.tracks.selection.ordered(&state.project);
         let active = preferred
             .filter(|id| ids.contains(id))
             .or_else(|| self.selected_track.filter(|id| ids.contains(id)))
@@ -267,7 +275,7 @@ impl super::EditorView {
     /// and focused-clip state never promote unrelated tracks into this selection.
     pub(super) fn selected_track_ids(&self) -> Vec<TrackId> {
         self.state.as_ref().map_or_else(Vec::new, |state| {
-            self.track_selection.ordered(&state.project)
+            self.tracks.selection.ordered(&state.project)
         })
     }
 }

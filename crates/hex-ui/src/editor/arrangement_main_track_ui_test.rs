@@ -141,7 +141,7 @@ fn return_section_is_bounded_and_pinned_above_main_at_minimum_size(cx: &mut Test
     assert!(content.size.height > px(1.0));
     assert!(visual.debug_bounds("return-track-row-1").is_some());
     editor.update(&mut visual, |view, cx| {
-        view.track_scroll.set_offset(point(px(0.0), px(-500.0)));
+        view.tracks.scroll.set_offset(point(px(0.0), px(-500.0)));
         cx.notify();
     });
     visual.run_until_parked();
@@ -935,7 +935,7 @@ fn clips_and_main_sections_share_grid_endpoints_through_fractional_pan_and_resiz
             visual.simulate_resize(size(px(width), px(800.0)));
             editor.update(&mut visual, |v, cx| {
                 v.viewport = Some(viewport);
-                v.snap_grid = SnapGrid::Quarter;
+                v.timeline_nav.snap_grid = SnapGrid::Quarter;
                 cx.notify();
             });
             visual.run_until_parked();

@@ -41,7 +41,7 @@ impl ActiveGestureContext {
 
 impl EditorView {
     pub(in crate::editor) fn discard_capture_gesture(&mut self, key: GestureKey) {
-        let capture = &mut self.capture_automation;
+        let capture = &mut self.recording.capture_automation;
         if capture
             .active_gesture
             .as_ref()
@@ -58,7 +58,7 @@ impl EditorView {
     /// GestureClient matches the in-flight key, phase and sequence before this
     /// call. A retained terminal keeps the last accepted preview for retry.
     pub(in crate::editor) fn settle_capture_gesture(&mut self, ack: &GestureAck) {
-        let capture = &mut self.capture_automation;
+        let capture = &mut self.recording.capture_automation;
         if capture
             .active_gesture
             .as_ref()
@@ -91,22 +91,23 @@ impl EditorView {
     /// Stage one in-flight update at submission time, before worker latency
     /// can shift its transport position or cross a loop boundary.
     pub(in crate::editor) fn stage_capture_gesture(&mut self, request: &GestureRequest) {
-        self.capture_automation.submitted.clear();
-        self.capture_automation.submitted_project = None;
+        self.recording.capture_automation.submitted.clear();
+        self.recording.capture_automation.submitted_project = None;
         if self.automation_capture_suppressed() {
             return;
         }
         match *request {
             GestureRequest::Begin { key, target } => {
-                self.capture_automation.active_gesture =
+                self.recording.capture_automation.active_gesture =
                     Some(ActiveGestureContext::Single { key, target });
             }
             GestureRequest::BeginTrackGains { key, group } => {
                 self.push_capture_gains(Some(key), group.entries());
-                self.capture_automation.active_gesture = Some(ActiveGestureContext::TrackGains {
-                    key,
-                    group: Box::new(group),
-                });
+                self.recording.capture_automation.active_gesture =
+                    Some(ActiveGestureContext::TrackGains {
+                        key,
+                        group: Box::new(group),
+                    });
             }
             GestureRequest::BeginPlugin {
                 key,
@@ -114,7 +115,7 @@ impl EditorView {
                 recording,
             } => {
                 if recording {
-                    self.capture_automation.active_gesture = None;
+                    self.recording.capture_automation.active_gesture = None;
                     return;
                 }
                 let discrete =
@@ -133,21 +134,22 @@ impl EditorView {
                     origin.initial.normalized() as f32,
                     discrete,
                 );
-                self.capture_automation.active_gesture = Some(ActiveGestureContext::Plugin {
-                    key,
-                    target,
-                    discrete,
-                });
+                self.recording.capture_automation.active_gesture =
+                    Some(ActiveGestureContext::Plugin {
+                        key,
+                        target,
+                        discrete,
+                    });
             }
             GestureRequest::BeginSnapshot { key, device, .. } => {
-                self.capture_automation.active_gesture =
+                self.recording.capture_automation.active_gesture =
                     Some(ActiveGestureContext::Snapshot { key, device });
             }
             GestureRequest::Change { key, value, .. }
             | GestureRequest::Commit { key, value, .. } => {
                 // Borrow the frozen cohort while appending into the reusable
                 // submission buffer. Keep ownership until the worker settles.
-                let active = self.capture_automation.active_gesture.take();
+                let active = self.recording.capture_automation.active_gesture.take();
                 match &active {
                     Some(ActiveGestureContext::Single {
                         key: active_key,
@@ -165,7 +167,7 @@ impl EditorView {
                     }
                     _ => {}
                 }
-                self.capture_automation.active_gesture = active;
+                self.recording.capture_automation.active_gesture = active;
             }
             GestureRequest::ChangePair { key, value, .. }
             | GestureRequest::CommitPair { key, value, .. } => {
@@ -177,7 +179,7 @@ impl EditorView {
                             first,
                             second,
                         },
-                }) = self.capture_automation.active_gesture
+                }) = self.recording.capture_automation.active_gesture
                     && active_key == key
                 {
                     self.push_capture_device_params(
@@ -193,7 +195,7 @@ impl EditorView {
                     key: active_key,
                     target,
                     discrete,
-                }) = self.capture_automation.active_gesture
+                }) = self.recording.capture_automation.active_gesture
                     && active_key == key
                 {
                     self.push_capture_automation_sample(
@@ -219,7 +221,7 @@ impl EditorView {
                 if let Some(ActiveGestureContext::Snapshot {
                     key: active_key,
                     device,
-                }) = self.capture_automation.active_gesture
+                }) = self.recording.capture_automation.active_gesture
                     && active_key == key
                     && let Ok(ids) = touched_parameters.ids(&snapshot)
                 {
@@ -231,7 +233,7 @@ impl EditorView {
                 }
             }
             GestureRequest::BeginEqCreation { .. } => {
-                self.capture_automation.active_gesture = None;
+                self.recording.capture_automation.active_gesture = None;
             }
             _ => {}
         }

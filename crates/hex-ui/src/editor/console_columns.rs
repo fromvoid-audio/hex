@@ -129,7 +129,11 @@ impl ColumnFrame {
             window: window.window_handle().window_id(),
             size: window.bounds().size,
             page: view.session_grid.track_start,
-            fold_revision: view.arrangement_focus.projection.fold_revision(),
+            fold_revision: view
+                .timeline_nav
+                .arrangement_focus
+                .projection
+                .fold_revision(),
         }
     }
     pub(super) fn current(self, view: &EditorView, window: &Window) -> bool {
@@ -147,7 +151,12 @@ impl ColumnFrame {
                 .state
                 .as_ref()
                 .is_some_and(|state| state.revision == self.revision)
-            && self.fold_revision == view.arrangement_focus.projection.fold_revision()
+            && self.fold_revision
+                == view
+                    .timeline_nav
+                    .arrangement_focus
+                    .projection
+                    .fold_revision()
     }
     pub(super) fn current_transition(
         self,
@@ -332,10 +341,10 @@ impl EditorView {
             && self.device_panel.gesture_barriers.is_empty()
             && self.device_panel.gesture.snapshot().is_none()
             && !self.device_panel.has_pending_draft(cx)
-            && !self.track_gain_controls.has_pending_draft(cx)
+            && !self.tracks.gain_controls.has_pending_draft(cx)
             && !self.gain_numeric_editing(cx)
-            && self.gain_lane.draft.is_none()
-            && !self.gain_recorder.blocks_edits()
+            && self.tracks.gain_lane.draft.is_none()
+            && !self.recording.gain.blocks_edits()
             && !self.midi_editor.recorder.blocks_edits()
     }
 }

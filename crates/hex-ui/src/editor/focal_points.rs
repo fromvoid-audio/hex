@@ -184,25 +184,25 @@ pub(super) fn build_header_focal_overlay(track_id: TrackId, accent: u32) -> gpui
 
 impl EditorView {
     pub(in crate::editor) fn is_focal_mark_editor_open(&self) -> bool {
-        self.focal_delete.is_editor_open()
+        self.interaction.focal_delete.is_editor_open()
     }
 
     pub(in crate::editor) fn is_mark_brush_mode(&self) -> bool {
-        self.focal_delete.brush_active
+        self.interaction.focal_delete.brush_active
             && self.mode == EditorMode::Arrangement
             && !self.has_blocking_overlay()
-            && !self.focal_delete.is_picker_open()
+            && !self.interaction.focal_delete.is_picker_open()
     }
 
     pub(super) fn remember_active_mark_target(&mut self, target: FocalMarkTarget) {
         match target {
             FocalMarkTarget::Existing(id) => {
-                self.focal_delete.active_mark_type = Some(id);
-                self.focal_delete.pending_active_starter = None;
+                self.interaction.focal_delete.active_mark_type = Some(id);
+                self.interaction.focal_delete.pending_active_starter = None;
             }
             FocalMarkTarget::Starter(index) => {
-                self.focal_delete.active_mark_type = None;
-                self.focal_delete.pending_active_starter = Some(index);
+                self.interaction.focal_delete.active_mark_type = None;
+                self.interaction.focal_delete.pending_active_starter = Some(index);
             }
         }
     }
@@ -223,16 +223,16 @@ impl EditorView {
 
     pub(super) fn set_mark_brush_active(&mut self, active: bool, cx: &mut Context<Self>) {
         if active {
-            if !self.focal_delete.show_marks {
+            if !self.interaction.focal_delete.show_marks {
                 self.set_track_marks_visible(true, cx);
             }
-            self.focal_delete.brush_active = true;
+            self.interaction.focal_delete.brush_active = true;
             let (_, _, name) = self.active_brush_visual();
             self.status = format!("mark brush: {name} · drag to paint · hold ' to pick");
         } else {
-            self.focal_delete.brush_active = false;
+            self.interaction.focal_delete.brush_active = false;
             self.cancel_focal_brush();
-            self.focal_delete.hovered = None;
+            self.interaction.focal_delete.hovered = None;
         }
         cx.notify();
     }
@@ -254,11 +254,11 @@ impl EditorView {
     /// Toolbar toggle button to show or hide all visual track marks (left-click),
     /// open the mark-type editor modal (right-click), and indicate active brush mode.
     pub(super) fn track_marks_toggle(&mut self, cx: &mut Context<Self>) -> gpui::Stateful<Div> {
-        if self.focal_delete.marks_toggle.is_none() {
+        if self.interaction.focal_delete.marks_toggle.is_none() {
             let Ok(config) = ToggleConfig::new(
                 "track-marks-toggle",
                 theme::text("'"),
-                self.focal_delete.show_marks,
+                self.interaction.focal_delete.show_marks,
                 theme::control_style(),
             ) else {
                 return div().id("track-marks-toolbar-group");
@@ -268,20 +268,20 @@ impl EditorView {
             });
             toggle.update(cx, |toggle, cx| toggle.set_tab_navigation(true, cx));
             let sub = cx.subscribe(&toggle, |view, _, event: &ToggleChanged, cx| {
-                if view.focal_delete.show_marks != event.checked {
+                if view.interaction.focal_delete.show_marks != event.checked {
                     view.set_track_marks_visible(event.checked, cx);
                 }
             });
-            self.focal_delete.marks_toggle = Some(toggle);
-            self.focal_delete.marks_toggle_subscription = Some(sub);
+            self.interaction.focal_delete.marks_toggle = Some(toggle);
+            self.interaction.focal_delete.marks_toggle_subscription = Some(sub);
         }
-        if let Some(toggle) = &self.focal_delete.marks_toggle {
+        if let Some(toggle) = &self.interaction.focal_delete.marks_toggle {
             toggle.update(cx, |toggle, cx| {
-                toggle.set_checked(self.focal_delete.show_marks, cx);
+                toggle.set_checked(self.interaction.focal_delete.show_marks, cx);
                 let _ = toggle.set_external_style(theme::control_style(), cx);
             });
         }
-        let tooltip_label = if self.focal_delete.show_marks {
+        let tooltip_label = if self.interaction.focal_delete.show_marks {
             "hide track marks · ' brush · hold ' pick · right-click edit"
         } else {
             "show track marks · ' brush · hold ' pick · right-click edit"
@@ -301,7 +301,7 @@ impl EditorView {
                     .border_1()
                     .border_color(rgb(brush_accent))
             })
-            .children(self.focal_delete.marks_toggle.clone())
+            .children(self.interaction.focal_delete.marks_toggle.clone())
             .tooltip(move |_, cx| {
                 cx.new(|_| MiniTooltip {
                     kind: crate::tooltips::Kind::Identification,
@@ -385,17 +385,17 @@ impl EditorView {
     }
 
     pub(super) fn set_track_marks_visible(&mut self, visible: bool, cx: &mut Context<Self>) {
-        if self.focal_delete.show_marks == visible {
+        if self.interaction.focal_delete.show_marks == visible {
             return;
         }
-        self.focal_delete.show_marks = visible;
+        self.interaction.focal_delete.show_marks = visible;
         if !visible {
-            self.focal_delete.brush_active = false;
+            self.interaction.focal_delete.brush_active = false;
             self.cancel_focal_brush();
-            self.focal_delete.hovered = None;
+            self.interaction.focal_delete.hovered = None;
         }
         let active = self.active_focal_tracks();
-        let focal_entity = self.playback_subviews.focal_headers.clone();
+        let focal_entity = self.audio_pub.playback_subviews.focal_headers.clone();
         focal_entity.update(cx, |view, cx| {
             if view.sync(active) {
                 cx.notify();
@@ -431,7 +431,7 @@ impl EditorView {
     /// Active marked tracks and their resolved RGB accent colors at
     /// [`Self::focal_reference_frame`]. Empty when track marks are hidden.
     pub(super) fn active_focal_tracks(&self) -> BTreeMap<TrackId, u32> {
-        if !self.focal_delete.show_marks {
+        if !self.interaction.focal_delete.show_marks {
             return BTreeMap::new();
         }
         let Some(state) = self.state.as_ref() else {
@@ -455,7 +455,7 @@ impl EditorView {
     }
 
     pub(super) fn current_track_focal_color(&self, track_id: TrackId) -> Option<u32> {
-        if !self.focal_delete.show_marks {
+        if !self.interaction.focal_delete.show_marks {
             return None;
         }
         let state = self.state.as_ref()?;
@@ -471,12 +471,12 @@ impl EditorView {
 
     fn default_focal_mark_target(&self) -> FocalMarkTarget {
         if let Some(state) = self.state.as_ref() {
-            if let Some(active) = self.focal_delete.active_mark_type
+            if let Some(active) = self.interaction.focal_delete.active_mark_type
                 && state.project.mark_type(active).is_some()
             {
                 return FocalMarkTarget::Existing(active);
             }
-            if let Some(starter) = self.focal_delete.pending_active_starter
+            if let Some(starter) = self.interaction.focal_delete.pending_active_starter
                 && state.project.mark_types().is_empty()
                 && starter < hex_project::DEFAULT_MARK_TYPES.len()
             {
@@ -486,7 +486,12 @@ impl EditorView {
                 return FocalMarkTarget::Existing(first.id());
             }
         }
-        FocalMarkTarget::Starter(self.focal_delete.pending_active_starter.unwrap_or(0))
+        FocalMarkTarget::Starter(
+            self.interaction
+                .focal_delete
+                .pending_active_starter
+                .unwrap_or(0),
+        )
     }
 
     /// Toggle mark brush mode via the `ToggleFocalPoint` action.
@@ -494,7 +499,7 @@ impl EditorView {
         if !self.focal_key_context_valid(window, cx) {
             return false;
         }
-        self.set_mark_brush_active(!self.focal_delete.brush_active, cx);
+        self.set_mark_brush_active(!self.interaction.focal_delete.brush_active, cx);
         true
     }
 
@@ -508,7 +513,7 @@ impl EditorView {
             || self.interaction.active_trim_drag.is_some()
             || self.interaction.time_selection_gesture.is_some()
             || self.interaction.clip_paint_gesture.is_some()
-            || self.sections.held()
+            || self.timeline_nav.sections.held()
         {
             return false;
         }
@@ -532,7 +537,7 @@ impl EditorView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
-        if self.focal_delete.is_editing() {
+        if self.interaction.focal_delete.is_editing() {
             if event.keystroke.modifiers == gpui::Modifiers::default() {
                 if event.keystroke.key == "enter" {
                     self.commit_mark_type_edit(window, cx);
@@ -546,7 +551,7 @@ impl EditorView {
             return false;
         }
 
-        if self.focal_delete.is_editor_open() {
+        if self.interaction.focal_delete.is_editor_open() {
             if event.keystroke.key == "escape" {
                 self.close_mark_type_editor(window, cx);
                 return true;
@@ -554,9 +559,9 @@ impl EditorView {
             return false;
         }
 
-        if self.focal_delete.key_hold.is_some() {
+        if self.interaction.focal_delete.key_hold.is_some() {
             if event.keystroke.key == "escape" {
-                self.focal_delete.key_hold = None;
+                self.interaction.focal_delete.key_hold = None;
                 self.focus.focus(window);
                 return true;
             }
@@ -573,7 +578,7 @@ impl EditorView {
         if event.keystroke.key != "'" || event.keystroke.modifiers != gpui::Modifiers::default() {
             return false;
         }
-        if let Some(hold) = &mut self.focal_delete.key_hold {
+        if let Some(hold) = &mut self.interaction.focal_delete.key_hold {
             if event.is_held && !hold.picker_open && !hold.committed {
                 hold.picker_open = true;
                 hold._hold_task = None;
@@ -587,12 +592,16 @@ impl EditorView {
         let items = self.mark_menu_items();
         let highlighted = self.active_mark_menu_index(&items);
         let anchor = window.mouse_position();
-        self.focal_delete.hold_generation = self.focal_delete.hold_generation.wrapping_add(1);
-        let generation = self.focal_delete.hold_generation;
+        self.interaction.focal_delete.hold_generation = self
+            .interaction
+            .focal_delete
+            .hold_generation
+            .wrapping_add(1);
+        let generation = self.interaction.focal_delete.hold_generation;
         let hold_task = cx.spawn(async move |view, cx| {
             cx.background_executor().timer(HOLD_PICKER_DELAY).await;
             let _ = view.update(cx, |view, cx| {
-                if let Some(hold) = &mut view.focal_delete.key_hold
+                if let Some(hold) = &mut view.interaction.focal_delete.key_hold
                     && hold.generation == generation
                     && !hold.picker_open
                     && !hold.committed
@@ -603,7 +612,7 @@ impl EditorView {
                 }
             });
         });
-        self.focal_delete.key_hold = Some(FocalKeyHold {
+        self.interaction.focal_delete.key_hold = Some(FocalKeyHold {
             anchor,
             picker_open: false,
             highlighted,
@@ -623,7 +632,7 @@ impl EditorView {
         if event.keystroke.key != "'" {
             return false;
         }
-        let Some(hold) = self.focal_delete.key_hold.take() else {
+        let Some(hold) = self.interaction.focal_delete.key_hold.take() else {
             return false;
         };
         if hold.committed || self.mode != EditorMode::Arrangement {
@@ -637,7 +646,7 @@ impl EditorView {
                 .unwrap_or_else(|| self.default_focal_mark_target());
             self.select_mark_brush_target(target, true, cx);
         } else {
-            self.set_mark_brush_active(!self.focal_delete.brush_active, cx);
+            self.set_mark_brush_active(!self.interaction.focal_delete.brush_active, cx);
         }
         true
     }
@@ -646,17 +655,22 @@ impl EditorView {
     /// without clearing persistent brush mode or an open mark-type editor modal.
     pub(super) fn cancel_focal_transient(&mut self) -> bool {
         let stroke_cancelled = self.cancel_focal_brush();
-        self.focal_delete.key_hold.take().is_some()
-            || self.focal_delete.hovered.take().is_some()
-            || std::mem::take(&mut self.focal_delete.consumed_mouse_down)
+        self.interaction.focal_delete.key_hold.take().is_some()
+            || self.interaction.focal_delete.hovered.take().is_some()
+            || std::mem::take(&mut self.interaction.focal_delete.consumed_mouse_down)
             || stroke_cancelled
     }
 
     /// Cancel all focal UI state when leaving Arrangement mode.
     pub(super) fn cancel_focal_on_mode_change(&mut self) -> bool {
         let transient = self.cancel_focal_transient();
-        let modal = self.focal_delete.editor_modal.take().is_some();
-        let pending = self.focal_delete.pending_starter_action.take().is_some();
+        let modal = self.interaction.focal_delete.editor_modal.take().is_some();
+        let pending = self
+            .interaction
+            .focal_delete
+            .pending_starter_action
+            .take()
+            .is_some();
         transient || modal || pending
     }
 
@@ -667,22 +681,22 @@ impl EditorView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
-        if self.focal_delete.is_editing() {
+        if self.interaction.focal_delete.is_editing() {
             self.cancel_mark_type_edit(window, cx);
             return true;
         }
-        if self.focal_delete.is_editor_open() {
+        if self.interaction.focal_delete.is_editor_open() {
             self.close_mark_type_editor(window, cx);
             return true;
         }
-        if self.focal_delete.key_hold.take().is_some() {
+        if self.interaction.focal_delete.key_hold.take().is_some() {
             self.focus.focus(window);
             return true;
         }
         if self.cancel_focal_brush() {
             return true;
         }
-        if self.focal_delete.brush_active {
+        if self.interaction.focal_delete.brush_active {
             self.set_mark_brush_active(false, cx);
             return true;
         }
@@ -692,10 +706,10 @@ impl EditorView {
     /// Hit-test visible Arrangement mark ranges at window pointer `(x, y)`
     /// using the exact lane and viewport geometry rendered by [`Self::focal_lane_overlays`].
     pub(super) fn hit_test_focal_range(&self, x: f32, y: f32) -> Option<FocalRangeTarget> {
-        if !self.focal_delete.show_marks
+        if !self.interaction.focal_delete.show_marks
             || self.mode != EditorMode::Arrangement
             || self.has_blocking_overlay()
-            || self.context_menu.is_some()
+            || self.interaction.context_menu.is_some()
             || self.settings.theme.open
             || self.settings.tuning.open
             || super::device_panel::picker_is_open(self)
@@ -749,8 +763,8 @@ impl EditorView {
         } else {
             None
         };
-        if self.focal_delete.hovered != next {
-            self.focal_delete.hovered = next;
+        if self.interaction.focal_delete.hovered != next {
+            self.interaction.focal_delete.hovered = next;
             true
         } else {
             false
@@ -758,7 +772,7 @@ impl EditorView {
     }
 
     pub(super) fn finish_focal_delete_mouse_up(&mut self) -> bool {
-        std::mem::take(&mut self.focal_delete.consumed_mouse_down)
+        std::mem::take(&mut self.interaction.focal_delete.consumed_mouse_down)
     }
 
     /// Lane overlays highlighting every visible mark range on `track` in its
@@ -771,7 +785,7 @@ impl EditorView {
         viewport: Viewport,
         scale_factor: f32,
     ) -> Vec<AnyElement> {
-        if !self.focal_delete.show_marks {
+        if !self.interaction.focal_delete.show_marks {
             return Vec::new();
         }
         let ranges = track.focal_ranges();
@@ -784,7 +798,8 @@ impl EditorView {
         let tempo = state.project.tempo_map();
         let brush_mode = self.is_mark_brush_mode();
         let hovered_range = if brush_mode && !self.focal_brush_held() {
-            self.focal_delete
+            self.interaction
+                .focal_delete
                 .hovered
                 .filter(|target| target.track == track.id())
                 .map(|target| target.range)

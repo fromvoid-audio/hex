@@ -87,7 +87,7 @@ pub(in crate::editor) fn select_main(
     }
     view.session_grid.focused_return = None;
     view.selected_track = None;
-    view.track_selection = Default::default();
+    view.tracks.selection = Default::default();
     view.selected_clip = None;
     view.audio_detail.detail_context = None;
     view.session_grid.selected_cell = None;

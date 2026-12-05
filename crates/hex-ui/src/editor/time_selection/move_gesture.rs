@@ -46,10 +46,10 @@ impl EditorView {
         if !self.interaction.time_selection_project_scope
             || self.mode != EditorMode::Arrangement
             || self.edit_pending()
-            || self.clip_name_edit.is_some()
-            || self.sections.naming()
-            || self.track_name.is_editing()
-            || self.context_menu.is_some()
+            || self.interaction.clip_name_edit.is_some()
+            || self.timeline_nav.sections.naming()
+            || self.tracks.name.is_editing()
+            || self.interaction.context_menu.is_some()
             || self.persistence.opening_project
             || self.persistence.close_prompt_open
             || self.persistence.save_dialog_open
@@ -89,10 +89,10 @@ impl EditorView {
     pub(in super::super) fn begin_time_range_move_gesture(&mut self, x: f32, y: f32) -> bool {
         if self.mode != EditorMode::Arrangement
             || self.edit_pending()
-            || self.clip_name_edit.is_some()
-            || self.sections.naming()
-            || self.track_name.is_editing()
-            || self.context_menu.is_some()
+            || self.interaction.clip_name_edit.is_some()
+            || self.timeline_nav.sections.naming()
+            || self.tracks.name.is_editing()
+            || self.interaction.context_menu.is_some()
             || self.persistence.opening_project
             || self.persistence.close_prompt_open
             || self.persistence.save_dialog_open
@@ -171,10 +171,10 @@ impl EditorView {
         if self.mode != EditorMode::Arrangement
             || gesture.generation != self.project_generation
             || gesture.revision != state.revision
-            || self.clip_name_edit.is_some()
-            || self.sections.naming()
-            || self.track_name.is_editing()
-            || self.context_menu.is_some()
+            || self.interaction.clip_name_edit.is_some()
+            || self.timeline_nav.sections.naming()
+            || self.tracks.name.is_editing()
+            || self.interaction.context_menu.is_some()
             || self.persistence.close_prompt_open
             || self.persistence.opening_project
             || self.persistence.save_dialog_open
@@ -219,12 +219,12 @@ impl EditorView {
             return true;
         };
         let candidate_frame = pointer_frame.saturating_sub(gesture.grab_frame_offset);
-        let Some(candidate_frame) = self.snap_grid.with_platform_modifier(free).snap_frame(
-            &state.project,
-            candidate_frame,
-            viewport,
-            lane.width,
-        ) else {
+        let Some(candidate_frame) = self
+            .timeline_nav
+            .snap_grid
+            .with_platform_modifier(free)
+            .snap_frame(&state.project, candidate_frame, viewport, lane.width)
+        else {
             self.interaction.time_range_move_gesture = Some(gesture);
             return true;
         };
@@ -258,10 +258,10 @@ impl EditorView {
                 .state
                 .as_ref()
                 .is_none_or(|state| state.revision != gesture.revision)
-            || self.clip_name_edit.is_some()
-            || self.sections.naming()
-            || self.track_name.is_editing()
-            || self.context_menu.is_some()
+            || self.interaction.clip_name_edit.is_some()
+            || self.timeline_nav.sections.naming()
+            || self.tracks.name.is_editing()
+            || self.interaction.context_menu.is_some()
             || self.persistence.opening_project
             || self.persistence.close_prompt_open
             || self.persistence.save_dialog_open
@@ -327,7 +327,7 @@ impl EditorView {
                 frame: destination.start(),
             })
         }
-        .with_locked_automation(self.automation_view.locked);
+        .with_locked_automation(self.tracks.automation_view.locked);
         let Some(selection_intent_epoch) = self.interaction.selection_intent_epoch else {
             self.error = Some(
                 "selection intent exhausted · reopen the editor before moving or copying time"
@@ -396,7 +396,7 @@ impl EditorView {
                         frame: pending.range.start(),
                         range: pending.source.clone(),
                     })
-                    .with_locked_automation(self.automation_view.locked),
+                    .with_locked_automation(self.tracks.automation_view.locked),
                 );
                 self.interaction.pending_time_range_move = Some(pending);
                 if !self.recover_before_graph_edit(

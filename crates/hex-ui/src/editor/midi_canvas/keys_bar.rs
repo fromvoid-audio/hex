@@ -146,7 +146,7 @@ impl EditorView {
                 v.midi_editor.audition.enabled = !v.midi_editor.audition.enabled;
                 v.cancel_midi_audition();
                 if v.midi_editor.audition.enabled {
-                    v.computer_keyboard.suspended = false;
+                    v.recording.computer_keyboard.suspended = false;
                     v.wake_poll();
                 }
                 v.midi_editor.focus.focus(window);

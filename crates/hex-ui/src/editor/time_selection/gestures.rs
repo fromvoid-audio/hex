@@ -67,11 +67,11 @@ impl EditorView {
 
     pub(super) fn range_input_available(&self) -> bool {
         self.mode == EditorMode::Arrangement
-            && (!self.automation_view.enabled || self.interaction.time_selection_key_held)
-            && self.clip_name_edit.is_none()
-            && !self.sections.naming()
-            && !self.track_name.is_editing()
-            && self.context_menu.is_none()
+            && (!self.tracks.automation_view.enabled || self.interaction.time_selection_key_held)
+            && self.interaction.clip_name_edit.is_none()
+            && !self.timeline_nav.sections.naming()
+            && !self.tracks.name.is_editing()
+            && self.interaction.context_menu.is_none()
             && !self.persistence.opening_project
             && !self.persistence.close_prompt_open
             && !self.persistence.save_dialog_open
@@ -99,7 +99,7 @@ impl EditorView {
             || !self.range_input_available()
             || self.interaction.time_selection_gesture.is_some()
             || self.interaction.time_range_move_gesture.is_some()
-            || self.sections.held()
+            || self.timeline_nav.sections.held()
             || self.interaction.loop_rail_gesture.is_some()
             || self.locked_play_start_drag_active()
             || self.interaction.arrangement_pan.is_some()
@@ -169,12 +169,12 @@ impl EditorView {
         else {
             return false;
         };
-        let Some(frame) = self.snap_grid.with_platform_modifier(free).snap_frame(
-            &state.project,
-            frame,
-            viewport,
-            lane.width,
-        ) else {
+        let Some(frame) = self
+            .timeline_nav
+            .snap_grid
+            .with_platform_modifier(free)
+            .snap_frame(&state.project, frame, viewport, lane.width)
+        else {
             return false;
         };
         let anchor = self.time_selection_cursor_anchor(extend).or_else(|| {
@@ -235,11 +235,11 @@ impl EditorView {
         self.interaction.suppress_cursor_click = false;
         if self.mode != EditorMode::Arrangement
             || self.has_blocking_overlay()
-            || self.clip_name_edit.is_some()
-            || self.sections.naming()
-            || self.track_name.is_editing()
-            || self.locators.naming()
-            || self.locators.is_dragging()
+            || self.interaction.clip_name_edit.is_some()
+            || self.timeline_nav.sections.naming()
+            || self.tracks.name.is_editing()
+            || self.timeline_nav.locators.naming()
+            || self.timeline_nav.locators.is_dragging()
             || self.persistence.opening_project
             || self.persistence.close_prompt_open
             || self.persistence.save_dialog_open
@@ -256,7 +256,7 @@ impl EditorView {
             || self.locked_play_start_drag_active()
             || self.scrub_active()
             || self.interaction.arrangement_pan.is_some()
-            || self.sections.held()
+            || self.timeline_nav.sections.held()
             || self.track_resize_active()
             || self.track_reorder_active()
             || !x.is_finite()
@@ -276,9 +276,9 @@ impl EditorView {
         let generation = self.project_generation;
         let revision = state.revision;
         self.clear_timeline_cursor_hover(None);
-        self.locators.clear_selected();
-        self.duplicate_intent.cancel_chain();
-        if self.automation_view.enabled && !self.interaction.time_selection_key_held {
+        self.timeline_nav.locators.clear_selected();
+        self.interaction.duplicate_intent.cancel_chain();
+        if self.tracks.automation_view.enabled && !self.interaction.time_selection_key_held {
             self.place_automation_edit_cursor(frame);
             return true;
         }
@@ -299,11 +299,13 @@ impl EditorView {
             self.interaction.time_selection_project_scope = false;
             self.selected_clip = None;
             self.selected_track = None;
-            self.arrangement_focus.observe_active_track(None);
+            self.timeline_nav
+                .arrangement_focus
+                .observe_active_track(None);
             self.session_grid.focused_return = None;
             self.device_panel.main_selected = None;
             self.audio_detail.detail_context = None;
-            self.track_selection = Default::default();
+            self.tracks.selection = Default::default();
             self.cancel_midi_note_gesture();
             return true;
         };
@@ -351,11 +353,13 @@ impl EditorView {
         });
         self.selected_clip = None;
         self.selected_track = None;
-        self.arrangement_focus.observe_active_track(None);
+        self.timeline_nav
+            .arrangement_focus
+            .observe_active_track(None);
         self.session_grid.focused_return = None;
         self.device_panel.main_selected = None;
         self.audio_detail.detail_context = None;
-        self.track_selection = Default::default();
+        self.tracks.selection = Default::default();
         self.cancel_midi_note_gesture();
         true
     }
@@ -370,7 +374,7 @@ impl EditorView {
         if !self.range_input_available()
             || self.interaction.time_selection_gesture.is_some()
             || self.interaction.time_range_move_gesture.is_some()
-            || self.sections.held()
+            || self.timeline_nav.sections.held()
             || self.interaction.loop_rail_gesture.is_some()
             || self.locked_play_start_drag_active()
             || self.interaction.arrangement_pan.is_some()
@@ -423,10 +427,10 @@ impl EditorView {
     ) -> bool {
         self.interaction.suppress_cursor_click = false;
         if self.mode != EditorMode::Arrangement
-            || self.clip_name_edit.is_some()
-            || self.sections.naming()
-            || self.track_name.is_editing()
-            || self.context_menu.is_some()
+            || self.interaction.clip_name_edit.is_some()
+            || self.timeline_nav.sections.naming()
+            || self.tracks.name.is_editing()
+            || self.interaction.context_menu.is_some()
             || self.persistence.opening_project
             || self.persistence.close_prompt_open
             || self.persistence.save_dialog_open
@@ -455,12 +459,12 @@ impl EditorView {
         let inside_selection = self.normalized_time_selection().is_some_and(|range| {
             range.tracks().contains(&track) && frame >= range.start() && frame < range.end()
         });
-        let Some(frame) = self.snap_grid.with_platform_modifier(free).snap_frame(
-            &state.project,
-            frame,
-            viewport,
-            lane.width,
-        ) else {
+        let Some(frame) = self
+            .timeline_nav
+            .snap_grid
+            .with_platform_modifier(free)
+            .snap_frame(&state.project, frame, viewport, lane.width)
+        else {
             return false;
         };
         let (ordinary_handle, priority_control, _, _) =
@@ -548,10 +552,10 @@ impl EditorView {
         if self.mode != EditorMode::Arrangement
             || gesture.generation != self.project_generation
             || gesture.revision != state.revision
-            || self.clip_name_edit.is_some()
-            || self.sections.naming()
-            || self.track_name.is_editing()
-            || self.context_menu.is_some()
+            || self.interaction.clip_name_edit.is_some()
+            || self.timeline_nav.sections.naming()
+            || self.tracks.name.is_editing()
+            || self.interaction.context_menu.is_some()
             || self.persistence.close_prompt_open
             || self.persistence.opening_project
             || self.persistence.save_dialog_open
@@ -580,12 +584,12 @@ impl EditorView {
         else {
             return false;
         };
-        let Some(frame) = self.snap_grid.with_platform_modifier(free).snap_frame(
-            &state.project,
-            frame,
-            viewport,
-            lane.width,
-        ) else {
+        let Some(frame) = self
+            .timeline_nav
+            .snap_grid
+            .with_platform_modifier(free)
+            .snap_frame(&state.project, frame, viewport, lane.width)
+        else {
             return false;
         };
         let next = TimeSelection {

@@ -100,15 +100,15 @@ impl Recorder {
 }
 impl EditorView {
     fn toggle_gain_recording(&mut self, track: TrackId, cx: &mut Context<Self>) {
-        if self.gain_recorder.mode != Mode::Idle {
+        if self.recording.gain.mode != Mode::Idle {
             self.cancel_gain_recording();
             cx.notify();
             return;
         }
-        if self.gain_lane.draft.is_some()
-            || self.gain_lane.numeric_draft_active()
+        if self.tracks.gain_lane.draft.is_some()
+            || self.tracks.gain_lane.numeric_draft_active()
             || self.device_panel.sampler_parameter.numeric_draft_active()
-            || self.automation_view.devices.point_draft_active()
+            || self.tracks.automation_view.devices.point_draft_active()
         {
             self.error = Some("finish local drafts before arming gain recording".into());
             return;
@@ -139,14 +139,14 @@ impl EditorView {
         }) {
             return;
         }
-        self.gain_recorder.mode = Mode::Arming;
-        self.gain_recorder.track = Some(track);
-        self.gain_recorder.generation = self.project_generation;
-        self.gain_recorder.revision = state.revision;
-        self.gain_recorder.audio_revision = None;
-        self.gain_recorder.cancelled = false;
-        self.gain_recorder.pending_gain = None;
-        self.gain_recorder.binding = None;
+        self.recording.gain.mode = Mode::Arming;
+        self.recording.gain.track = Some(track);
+        self.recording.gain.generation = self.project_generation;
+        self.recording.gain.revision = state.revision;
+        self.recording.gain.audio_revision = None;
+        self.recording.gain.cancelled = false;
+        self.recording.gain.pending_gain = None;
+        self.recording.gain.binding = None;
         self.status = "preparing gain recording · playback starts before touch".into();
         if let Some(audio) = self.audio.as_mut()
             && audio
@@ -159,14 +159,15 @@ impl EditorView {
         cx.notify();
     }
     fn begin_gain_touch(&mut self, gain: f32) {
-        if self.gain_recorder.mode != Mode::Ready {
+        if self.recording.gain.mode != Mode::Ready {
             return;
         }
         let Some(state) = self.state.as_ref() else {
             return;
         };
         let Some(track) = self
-            .gain_recorder
+            .recording
+            .gain
             .track
             .and_then(|id| state.project.track(id))
         else {
@@ -175,7 +176,7 @@ impl EditorView {
         let Some(audio) = self.audio.as_mut() else {
             return;
         };
-        let Some(audio_revision) = self.gain_recorder.audio_revision else {
+        let Some(audio_revision) = self.recording.gain.audio_revision else {
             return;
         };
         let Some(status) = audio.control.status() else {
@@ -191,14 +192,15 @@ impl EditorView {
             self.error = Some("gain recording epoch exhausted".into());
             return;
         };
-        let Some(serial) = self.gain_recorder.serial.checked_add(1) else {
+        let Some(serial) = self.recording.gain.serial.checked_add(1) else {
             self.error = Some("gain recording gesture identity exhausted".into());
             return;
         };
-        self.gain_recorder.events.clear();
-        self.gain_recorder.pending_gain = None;
+        self.recording.gain.events.clear();
+        self.recording.gain.pending_gain = None;
         if self
-            .gain_recorder
+            .recording
+            .gain
             .events
             .try_reserve_exact(hex_audio::gain_recording::MAX_TAKE_EVENTS as usize)
             .is_err()
@@ -219,10 +221,10 @@ impl EditorView {
         };
         match audio.control.gain_begin(target, gain) {
             Ok(()) => {
-                self.gain_recorder.serial = serial;
-                self.gain_recorder.target = Some(target);
-                self.gain_recorder.mode = Mode::Touching;
-                self.gain_recorder.cancelled = false;
+                self.recording.gain.serial = serial;
+                self.recording.gain.target = Some(target);
+                self.recording.gain.mode = Mode::Touching;
+                self.recording.gain.cancelled = false;
                 self.status = "recording gain touch · release to return to read".into();
             }
             Err(reason) => self.error = Some(reason.into()),
@@ -251,9 +253,9 @@ impl EditorView {
         if self.persistence.automation_close_preflight.frozen() {
             return Err("close is pending · automation recording is unavailable");
         }
-        if self.gain_recorder.mode != Mode::Idle
-            || self.gain_recorder.has_retained_take()
-            || self.native_automation_recorder.busy()
+        if self.recording.gain.mode != Mode::Idle
+            || self.recording.gain.has_retained_take()
+            || self.recording.native_automation.busy()
         {
             return Err("finish the current automation touch first");
         }
@@ -301,14 +303,16 @@ impl EditorView {
             MixerRecordingControl::Balance | MixerRecordingControl::Send(_) => 1,
         };
         let serial = self
-            .gain_recorder
+            .recording
+            .gain
             .serial
             .checked_add(1)
             .ok_or("gain recording gesture identity exhausted")?;
-        self.gain_recorder.events.clear();
-        self.gain_recorder.pending_gain = None;
+        self.recording.gain.events.clear();
+        self.recording.gain.pending_gain = None;
         if self
-            .gain_recorder
+            .recording
+            .gain
             .events
             .try_reserve_exact(hex_audio::gain_recording::MAX_TAKE_EVENTS as usize)
             .is_err()
@@ -327,15 +331,15 @@ impl EditorView {
             sample_rate: state.project.sample_rate(),
         };
         audio.control.gain_begin(target, initial)?;
-        self.gain_recorder.serial = serial;
-        self.gain_recorder.track = Some(track_id);
-        self.gain_recorder.generation = self.project_generation;
-        self.gain_recorder.revision = state.revision;
-        self.gain_recorder.audio_revision = Some(source.audio_revision);
-        self.gain_recorder.target = Some(target);
-        self.gain_recorder.gesture_target = Some(gesture);
-        self.gain_recorder.mode = Mode::Touching;
-        self.gain_recorder.cancelled = false;
+        self.recording.gain.serial = serial;
+        self.recording.gain.track = Some(track_id);
+        self.recording.gain.generation = self.project_generation;
+        self.recording.gain.revision = state.revision;
+        self.recording.gain.audio_revision = Some(source.audio_revision);
+        self.recording.gain.target = Some(target);
+        self.recording.gain.gesture_target = Some(gesture);
+        self.recording.gain.mode = Mode::Touching;
+        self.recording.gain.cancelled = false;
         self.status = "recording mixer automation · release to commit".into();
         Ok(Some(GestureKey {
             generation: self.project_generation,
@@ -348,9 +352,9 @@ impl EditorView {
         gesture: hex_session::device_gesture::GestureTarget,
         key: hex_session::device_gesture::GestureKey,
     ) -> bool {
-        self.gain_recorder.mode == Mode::Touching
-            && self.gain_recorder.gesture_target == Some(gesture)
-            && self.gain_recorder.target.is_some_and(|target| {
+        self.recording.gain.mode == Mode::Touching
+            && self.recording.gain.gesture_target == Some(gesture)
+            && self.recording.gain.target.is_some_and(|target| {
                 target.project_generation == key.generation && target.gesture_serial == key.token
             })
     }
@@ -360,14 +364,14 @@ impl EditorView {
         track: TrackId,
         target: hex_session::device_gesture::GestureTarget,
     ) -> bool {
-        if self.gain_recorder.owns_active_gesture(target) {
+        if self.recording.gain.owns_active_gesture(target) {
             return true;
         }
         self.automation_record_enabled()
             && self.is_track_armed(track)
             && self.audio_pub.document_audio_mode == hex_session::DocumentAudioMode::Resident
-            && !self.gain_recorder.blocks_edits()
-            && !self.native_automation_recorder.busy()
+            && !self.recording.gain.blocks_edits()
+            && !self.recording.native_automation.busy()
             && self
                 .audio_status()
                 .is_some_and(|status| status.playing.load(Acquire))
@@ -397,8 +401,8 @@ impl EditorView {
         }
     }
     fn change_gain_touch(&mut self, gain: f32) {
-        if self.gain_recorder.mode == Mode::Touching {
-            self.gain_recorder.pending_gain = Some(gain);
+        if self.recording.gain.mode == Mode::Touching {
+            self.recording.gain.pending_gain = Some(gain);
             self.flush_gain_touch();
         }
     }
@@ -406,67 +410,68 @@ impl EditorView {
         let Some(audio) = self.audio.as_mut() else {
             return;
         };
-        if let Some(gain) = self.gain_recorder.pending_gain {
+        if let Some(gain) = self.recording.gain.pending_gain {
             match audio.control.gain_change(gain) {
-                Ok(()) => self.gain_recorder.pending_gain = None,
+                Ok(()) => self.recording.gain.pending_gain = None,
                 Err(reason) => {
                     self.error = Some(reason.into());
                     if reason == "gain take is full; release to save it" {
-                        self.gain_recorder.pending_gain = None;
-                        self.gain_recorder.mode = Mode::Finishing;
+                        self.recording.gain.pending_gain = None;
+                        self.recording.gain.mode = Mode::Finishing;
                     } else {
                         return;
                     }
                 }
             }
         }
-        if self.gain_recorder.mode == Mode::Finishing
-            && !self.gain_recorder.cancelled
+        if self.recording.gain.mode == Mode::Finishing
+            && !self.recording.gain.cancelled
             && let Err(reason) = audio.control.gain_release()
         {
             self.error = Some(reason.into());
         }
     }
     fn end_gain_touch(&mut self) {
-        if self.gain_recorder.mode == Mode::Touching {
-            self.gain_recorder.mode = Mode::Finishing;
+        if self.recording.gain.mode == Mode::Touching {
+            self.recording.gain.mode = Mode::Finishing;
             self.flush_gain_touch();
             self.status = "gain touch release pending · original lane retained until commit".into();
         }
     }
     pub(super) fn cancel_gain_recording(&mut self) {
-        if self.gain_recorder.has_retained_take() {
+        if self.recording.gain.has_retained_take() {
             self.error = Some(
                 "gain take retained · wait for acknowledgment or retry/discard explicitly".into(),
             );
             return;
         }
-        self.gain_recorder.pending_gain = None;
-        self.gain_recorder.cancelled = true;
-        if self.gain_recorder.target.is_some() {
+        self.recording.gain.pending_gain = None;
+        self.recording.gain.cancelled = true;
+        if self.recording.gain.target.is_some() {
             if let Some(audio) = self.audio.as_mut()
                 && let Err(reason) = audio.control.gain_cancel()
             {
                 self.error = Some(reason.into());
             }
-            self.gain_recorder.mode = Mode::Finishing;
+            self.recording.gain.mode = Mode::Finishing;
         } else {
-            self.gain_recorder.mode = Mode::Idle;
-            self.gain_recorder.binding = None;
+            self.recording.gain.mode = Mode::Idle;
+            self.recording.gain.binding = None;
         }
         self.status = "gain take cancelled · original lane retained".into();
     }
     pub(super) fn tick_gain_recording(&mut self) -> bool {
         let retired_changed = self.poll_retired_gain_receipts();
-        self.gain_recorder
+        self.recording
+            .gain
             .deferred_takes
             .retain(|entry| entry.take.project_generation() == self.project_generation);
-        if self.gain_recorder.mode == Mode::Idle {
-            if !self.gain_recorder.has_retained_take()
-                && !self.gain_recorder.deferred_takes.is_empty()
+        if self.recording.gain.mode == Mode::Idle {
+            if !self.recording.gain.has_retained_take()
+                && !self.recording.gain.deferred_takes.is_empty()
                 && !self.midi_editor.recorder.blocks_edits()
-                && !self.audio_recorder.blocks_edits()
-                && !self.native_automation_recorder.has_deferred_or_busy()
+                && !self.recording.audio.blocks_edits()
+                && !self.recording.native_automation.has_deferred_or_busy()
                 && self.worker_requests_pending == 0
                 && self.pending_requests.is_empty()
                 && self.audio_pub.stopped_playback_restore.is_none()
@@ -475,7 +480,7 @@ impl EditorView {
                 && !self.persistence.close_prompt_open
                 && self.device_panel.gesture.snapshot().is_none()
                 && let Some(state) = self.state.as_ref()
-                && let Some(mut next) = self.gain_recorder.deferred_takes.pop_front()
+                && let Some(mut next) = self.recording.gain.deferred_takes.pop_front()
             {
                 let track_gain_epoch = state
                     .project
@@ -486,30 +491,32 @@ impl EditorView {
                     state.revision,
                     track_gain_epoch,
                 );
-                self.gain_recorder.track = Some(next.track);
-                self.gain_recorder.events = next.events;
-                self.gain_recorder.sealed = Some(next.take);
-                self.gain_recorder.mode = Mode::Retained;
+                self.recording.gain.track = Some(next.track);
+                self.recording.gain.events = next.events;
+                self.recording.gain.sealed = Some(next.take);
+                self.recording.gain.mode = Mode::Retained;
                 self.retry_gain_take();
                 return true;
             }
             return retired_changed;
         }
-        if self.gain_recorder.has_retained_take() {
+        if self.recording.gain.has_retained_take() {
             let ready_deferred = self
-                .gain_recorder
+                .recording
+                .gain
                 .sealed
                 .as_ref()
                 .is_some_and(|take| take.is_deferred_for_normal_record())
                 && !self.midi_editor.recorder.blocks_edits()
-                && !self.audio_recorder.blocks_edits()
-                && !self.native_automation_recorder.has_deferred_or_busy();
+                && !self.recording.audio.blocks_edits()
+                && !self.recording.native_automation.has_deferred_or_busy();
             if ready_deferred {
                 if let Some(state) = self.state.as_ref()
-                    && let Some(take) = self.gain_recorder.sealed.as_mut()
+                    && let Some(take) = self.recording.gain.sealed.as_mut()
                 {
                     let track_gain_epoch = self
-                        .gain_recorder
+                        .recording
+                        .gain
                         .track
                         .and_then(|id| state.project.track(id))
                         .map(|track| track.gain_lane().recording_epoch());
@@ -527,10 +534,10 @@ impl EditorView {
         let Some(state) = self.state.as_ref() else {
             return retired_changed;
         };
-        let source_changed = self.project_generation != self.gain_recorder.generation
-            || state.revision != self.gain_recorder.revision;
+        let source_changed = self.project_generation != self.recording.gain.generation
+            || state.revision != self.recording.gain.revision;
         let Some(audio) = self.audio.as_mut() else {
-            self.gain_recorder.audio_lost();
+            self.recording.gain.audio_lost();
             self.error = Some(
                 "audio unavailable · incomplete gain take retained for explicit discard".into(),
             );
@@ -540,11 +547,11 @@ impl EditorView {
             // Invalidate unfinished capture without treating an already queued
             // Finished receipt as an explicit user discard.
             let _ = audio.control.gain_cancel();
-            self.gain_recorder.pending_gain = None;
-            if self.gain_recorder.target.is_some() {
-                self.gain_recorder.mode = Mode::Finishing;
+            self.recording.gain.pending_gain = None;
+            if self.recording.gain.target.is_some() {
+                self.recording.gain.mode = Mode::Finishing;
             } else {
-                self.gain_recorder.audio_lost();
+                self.recording.gain.audio_lost();
                 return true;
             }
         }
@@ -565,10 +572,10 @@ impl EditorView {
                 status.gain_recording_fault.load(Acquire),
             )
         });
-        if self.gain_recorder.mode == Mode::Arming
+        if self.recording.gain.mode == Mode::Arming
             && status_values.is_some_and(
                 |(revision, ready, device_fault, render_fault, recording_fault)| {
-                    self.gain_recorder.audio_revision == Some(revision)
+                    self.recording.gain.audio_revision == Some(revision)
                         && ready
                         && !device_fault
                         && !render_fault
@@ -576,7 +583,7 @@ impl EditorView {
                 },
             )
         {
-            self.gain_recorder.mode = Mode::Ready;
+            self.recording.gain.mode = Mode::Ready;
             self.status = "gain recording ready · drag touch gain; release returns to read".into();
             changed = true;
         }
@@ -594,16 +601,16 @@ impl EditorView {
             // Process already-delivered Finished below before retiring capture.
             // Device loss cannot erase a completed take awaiting control polling.
         }
-        if self.gain_recorder.mode == Mode::Arming
+        if self.recording.gain.mode == Mode::Arming
             && let Some((revision, reason)) = audio
                 .control
                 .status()
                 .and_then(|status| status.rejected_revision())
-            && self.gain_recorder.audio_revision == Some(revision)
+            && self.recording.gain.audio_revision == Some(revision)
         {
-            self.gain_recorder.mode = Mode::Idle;
-            self.gain_recorder.pending_gain = None;
-            self.gain_recorder.binding = None;
+            self.recording.gain.mode = Mode::Idle;
+            self.recording.gain.pending_gain = None;
+            self.recording.gain.binding = None;
             self.error = Some(format!("gain recording arm refused · {}", reason.message()).into());
             return true;
         }
@@ -614,10 +621,10 @@ impl EditorView {
         if audio_failed {
             // Keep the target until the output's quiescent retirement transfer.
             // A late sink Finished may still be delivered after this status read.
-            self.gain_recorder.pending_gain = None;
-            self.gain_recorder.binding = None;
-            if self.gain_recorder.target.is_none() && !self.gain_recorder.has_retained_take() {
-                self.gain_recorder.audio_lost();
+            self.recording.gain.pending_gain = None;
+            self.recording.gain.binding = None;
+            if self.recording.gain.target.is_none() && !self.recording.gain.has_retained_take() {
+                self.recording.gain.audio_lost();
                 self.error =
                     Some("audio failed · gain recording stopped · restart audio to retry".into());
             } else {
@@ -631,7 +638,7 @@ impl EditorView {
         changed
     }
     fn gain_receipt(&mut self, receipt: Receipt) {
-        if Some(receipt.target()) != self.gain_recorder.target {
+        if Some(receipt.target()) != self.recording.gain.target {
             return;
         }
         match receipt {
@@ -643,10 +650,10 @@ impl EditorView {
                 gain,
                 ..
             } => {
-                if self.gain_recorder.events.len()
+                if self.recording.gain.events.len()
                     < hex_audio::gain_recording::MAX_TAKE_EVENTS as usize
                 {
-                    self.gain_recorder.events.push(AppliedGain {
+                    self.recording.gain.events.push(AppliedGain {
                         sequence,
                         performance_frame,
                         content_frame,
@@ -666,8 +673,8 @@ impl EditorView {
                 content_frame,
                 loop_pass,
             } => {
-                if self.gain_recorder.cancelled {
-                    self.gain_recorder.discard();
+                if self.recording.gain.cancelled {
+                    self.recording.gain.discard();
                 } else {
                     self.seal_gain_take(
                         target,
@@ -680,12 +687,12 @@ impl EditorView {
                 }
             }
             Receipt::Aborted { reason, .. } => {
-                let expected_cancel = self.gain_recorder.cancelled
+                let expected_cancel = self.recording.gain.cancelled
                     && reason == hex_audio::gain_recording::AbortReason::Cancelled;
-                if self.gain_recorder.cancelled {
-                    self.gain_recorder.discard();
+                if self.recording.gain.cancelled {
+                    self.recording.gain.discard();
                 } else {
-                    self.gain_recorder.audio_lost();
+                    self.recording.gain.audio_lost();
                 }
                 if !expected_cancel {
                     self.error = Some(
@@ -706,12 +713,13 @@ pub(super) fn retained_controls(
     view: &mut EditorView,
     cx: &mut Context<EditorView>,
 ) -> gpui::AnyElement {
-    if !view.gain_recorder.has_retained_take() {
+    if !view.recording.gain.has_retained_take() {
         return div().into_any_element();
     }
     let retry_available = view.gain_take_retry_available();
     let waiting = view
-        .gain_recorder
+        .recording
+        .gain
         .sealed
         .as_ref()
         .is_some_and(SealedTake::awaiting_commit);
@@ -721,10 +729,11 @@ pub(super) fn retained_controls(
         .items_center()
         .child(theme::text(if waiting {
             "saving gain take"
-        } else if view.gain_recorder.retired.is_some() {
+        } else if view.recording.gain.retired.is_some() {
             "recovering gain take"
         } else if view
-            .gain_recorder
+            .recording
+            .gain
             .sealed
             .as_ref()
             .is_some_and(|take| !take.complete())
@@ -765,11 +774,11 @@ pub(super) fn retained_controls(
 }
 
 pub(super) fn controls(view: &mut EditorView, track: TrackId, cx: &mut Context<EditorView>) -> Div {
-    let armed = view.gain_recorder.mode != Mode::Idle;
+    let armed = view.recording.gain.mode != Mode::Idle;
     let mut controls = div().flex().items_center().gap_1().child(
         super::waveform::button(
             if armed { "■" } else { "●" },
-            if view.gain_recorder.has_retained_take() {
+            if view.recording.gain.has_retained_take() {
                 "gain take retained · use the transport retry/discard controls"
             } else {
                 "arm gain touch recording · stop cancels the uncommitted take"
@@ -778,10 +787,11 @@ pub(super) fn controls(view: &mut EditorView, track: TrackId, cx: &mut Context<E
         )
         .on_click(cx.listener(move |view, _, _, cx| view.toggle_gain_recording(track, cx))),
     );
-    if !armed || view.gain_recorder.track != Some(track) || view.gain_recorder.has_retained_take() {
+    if !armed || view.recording.gain.track != Some(track) || view.recording.gain.has_retained_take()
+    {
         return controls;
     }
-    if view.gain_recorder.binding.is_none() {
+    if view.recording.gain.binding.is_none() {
         let gain = view
             .state
             .as_ref()
@@ -832,20 +842,20 @@ pub(super) fn controls(view: &mut EditorView, track: TrackId, cx: &mut Context<E
                 NumericEventPhase::Cancel => {
                     // Disabling a full take cancels the local widget gesture,
                     // but its reserved release is already saving delivered data.
-                    if matches!(view.gain_recorder.mode, Mode::Ready | Mode::Touching) {
+                    if matches!(view.recording.gain.mode, Mode::Ready | Mode::Touching) {
                         view.cancel_gain_recording();
                     }
                 }
             }
             cx.notify();
         });
-        view.gain_recorder.binding = Some(Binding {
+        view.recording.gain.binding = Some(Binding {
             entity,
             _subscription: subscription,
         });
     }
-    if let Some(binding) = view.gain_recorder.binding.as_ref() {
-        if view.gain_recorder.mode == Mode::Ready {
+    if let Some(binding) = view.recording.gain.binding.as_ref() {
+        if view.recording.gain.mode == Mode::Ready {
             let read_gain = view
                 .state
                 .as_ref()
@@ -859,7 +869,7 @@ pub(super) fn controls(view: &mut EditorView, track: TrackId, cx: &mut Context<E
                 });
             }
         }
-        let enabled = matches!(view.gain_recorder.mode, Mode::Ready | Mode::Touching);
+        let enabled = matches!(view.recording.gain.mode, Mode::Ready | Mode::Touching);
         binding
             .entity
             .update(cx, |numeric, cx| numeric.set_enabled(enabled, cx));
@@ -934,7 +944,7 @@ mod tests {
         // The widget was enabled at the last render. Arming can happen before
         // its next render; admission must still reject the direct gesture.
         editor.update(cx, |view, _| {
-            view.gain_recorder.mode = Mode::Ready;
+            view.recording.gain.mode = Mode::Ready;
         });
         visual.simulate_mouse_down(
             rail.center(),
@@ -984,12 +994,12 @@ mod tests {
             super::super::clip_drag_ui_test::editor_window(cx, project.clone(), Arc::default());
         entity.update(cx, |view, _| {
             let revision = view.state.as_ref().unwrap().revision;
-            view.gain_recorder.mode = Mode::Touching;
-            view.gain_recorder.track = Some(track);
-            view.gain_recorder.generation = view.project_generation;
-            view.gain_recorder.revision = revision;
-            view.gain_recorder.serial = 7;
-            view.gain_recorder.target = Some(Target {
+            view.recording.gain.mode = Mode::Touching;
+            view.recording.gain.track = Some(track);
+            view.recording.gain.generation = view.project_generation;
+            view.recording.gain.revision = revision;
+            view.recording.gain.serial = 7;
+            view.recording.gain.target = Some(Target {
                 track_id: track.value(),
                 control: hex_engine::MixerRecordingControl::Gain,
                 project_generation: view.project_generation,
@@ -1000,23 +1010,23 @@ mod tests {
                 gesture_serial: 7,
                 sample_rate: 48_000,
             });
-            view.gain_recorder.pending_gain = Some(1.5);
-            view.gain_recorder.events.push(AppliedGain {
+            view.recording.gain.pending_gain = Some(1.5);
+            view.recording.gain.events.push(AppliedGain {
                 sequence: 1,
                 performance_frame: 1,
                 content_frame: 1,
                 loop_pass: 0,
                 gain: 0.5,
             });
-            assert!(view.gain_recorder.blocks_edits());
+            assert!(view.recording.gain.blocks_edits());
             assert!(view.tick_gain_recording());
-            assert!(view.gain_recorder.blocks_edits());
-            assert!(view.gain_recorder.pending_gain.is_none());
-            assert_eq!(view.gain_recorder.events.len(), 1);
-            assert!(!view.gain_recorder.sealed.as_ref().unwrap().complete());
+            assert!(view.recording.gain.blocks_edits());
+            assert!(view.recording.gain.pending_gain.is_none());
+            assert_eq!(view.recording.gain.events.len(), 1);
+            assert!(!view.recording.gain.sealed.as_ref().unwrap().complete());
             assert!(!view.gain_take_retry_available());
             assert_eq!(
-                view.gain_recorder.serial, 7,
+                view.recording.gain.serial, 7,
                 "discard never reuses gesture identity"
             );
             assert_eq!(view.state.as_ref().unwrap().project.as_ref(), &project);
@@ -1028,9 +1038,9 @@ mod tests {
                     .contains("incomplete gain take retained")
             );
             view.discard_gain_take();
-            assert!(!view.gain_recorder.blocks_edits());
-            assert!(view.gain_recorder.events.is_empty());
-            assert_eq!(view.gain_recorder.serial, 7);
+            assert!(!view.recording.gain.blocks_edits());
+            assert!(view.recording.gain.events.is_empty());
+            assert_eq!(view.recording.gain.serial, 7);
         });
     }
 }

@@ -117,7 +117,7 @@ fn drag_console_scene_to_main_track_places_linked_scene_repeats_undoes_and_persi
     visual.run_until_parked();
     editor.read_with(&visual, |view, _| {
         assert!(
-            view.sections.pending(),
+            view.timeline_nav.sections.pending(),
             "frozen preview receipt must stay pending until exact acknowledgement"
         );
         assert!(
@@ -143,7 +143,7 @@ fn drag_console_scene_to_main_track_places_linked_scene_repeats_undoes_and_persi
     });
     visual.run_until_parked();
     editor.read_with(&visual, |view, _| {
-        assert!(!view.sections.pending());
+        assert!(!view.timeline_nav.sections.pending());
         let sections = view.state.as_ref().unwrap().project.arrangement_sections();
         assert_eq!(sections.len(), 1);
         assert_eq!(sections[0].linked_scene(), Some(chorus));
@@ -344,7 +344,7 @@ fn console_scene_drop_rejects_main_bus_other_track_overlap_cancel_stale_and_repl
             f32::from(main_lane.center().y),
             Modifiers::default(),
         ));
-        assert!(!view.sections.pending());
+        assert!(!view.timeline_nav.sections.pending());
         assert_eq!(view.state.as_ref().unwrap().revision, initial_revision);
         assert!(
             view.state

@@ -30,7 +30,7 @@ fn beyond_end_move_and_copy_keep_gap_selection_music_and_exact_pending_ack(
         visual.simulate_mouse_move(to, MouseButton::Left, modifiers);
         visual.run_until_parked();
         let appearance = editor.read_with(cx, |v, _| {
-            let g = v.sections.gesture.as_ref().unwrap();
+            let g = v.timeline_nav.sections.gesture.as_ref().unwrap();
             assert_eq!(v.state.as_ref().unwrap().project.snapshot(), before);
             assert!(matches!(&g.command,
                 Some(Command::AppendArrangementSectionCopy { start, .. } | Command::MoveArrangementSectionBeyondEnd { start, .. }) if *start == beat(14)));
@@ -42,7 +42,13 @@ fn beyond_end_move_and_copy_keep_gap_selection_music_and_exact_pending_ack(
             visual.simulate_modifiers_change(modifiers);
             editor.read_with(cx, |v, _| {
                 assert_eq!(
-                    v.sections.gesture.as_ref().unwrap().gap_appearance.as_ref(),
+                    v.timeline_nav
+                        .sections
+                        .gesture
+                        .as_ref()
+                        .unwrap()
+                        .gap_appearance
+                        .as_ref(),
                     Some(&appearance)
                 )
             });
@@ -50,7 +56,7 @@ fn beyond_end_move_and_copy_keep_gap_selection_music_and_exact_pending_ack(
         visual.simulate_mouse_up(to, MouseButton::Left, modifiers);
         visual.run_until_parked();
         let (index, gap_index, layout) = editor.read_with(cx, |v, _| {
-            let p = v.sections.pending.as_ref().unwrap();
+            let p = v.timeline_nav.sections.pending.as_ref().unwrap();
             assert!(v.section_install_pending());
             let index = p
                 .display
@@ -110,8 +116,8 @@ fn beyond_end_move_and_copy_keep_gap_selection_music_and_exact_pending_ack(
         }
         let after = editor.update(cx, |v, cx| {
             v.receive(terminal);
-            assert!(v.sections.pending.is_none());
-            assert_eq!(v.sections.selected, Some(moved_or_copy));
+            assert!(v.timeline_nav.sections.pending.is_none());
+            assert_eq!(v.timeline_nav.sections.selected, Some(moved_or_copy));
             let project = &v.state.as_ref().unwrap().project;
             assert_eq!(
                 project.snapshot(),
@@ -170,7 +176,7 @@ fn beyond_end_move_obeys_grid_inversion_and_marker_only_latch(cx: &mut TestAppCo
     visual.simulate_mouse_down(from, MouseButton::Left, Modifiers::default());
     visual.simulate_mouse_move(to, MouseButton::Left, Modifiers::default());
     editor.read_with(cx, |v, _| {
-        assert!(matches!(v.sections.gesture.as_ref().unwrap().command, Some(Command::MoveArrangementSectionBeyondEnd { start, .. }) if start == beat(14)));
+        assert!(matches!(v.timeline_nav.sections.gesture.as_ref().unwrap().command, Some(Command::MoveArrangementSectionBeyondEnd { start, .. }) if start == beat(14)));
     });
     visual.simulate_modifiers_change(Modifiers {
         platform: true,
@@ -179,7 +185,7 @@ fn beyond_end_move_obeys_grid_inversion_and_marker_only_latch(cx: &mut TestAppCo
     editor.read_with(cx, |v, _| {
         let expected = v.section_pointer(f32::from(to.x), f32::from(to.y), true).unwrap();
         assert_ne!(expected, beat(14));
-        assert!(matches!(v.sections.gesture.as_ref().unwrap().command, Some(Command::MoveArrangementSectionBeyondEnd { start, .. }) if start == expected));
+        assert!(matches!(v.timeline_nav.sections.gesture.as_ref().unwrap().command, Some(Command::MoveArrangementSectionBeyondEnd { start, .. }) if start == expected));
     });
     visual.simulate_modifiers_change(Modifiers {
         platform: true,
@@ -188,7 +194,7 @@ fn beyond_end_move_obeys_grid_inversion_and_marker_only_latch(cx: &mut TestAppCo
     });
     visual.simulate_modifiers_change(Modifiers::default());
     editor.read_with(cx, |v, _| {
-        let g = v.sections.gesture.as_ref().unwrap();
+        let g = v.timeline_nav.sections.gesture.as_ref().unwrap();
         assert!(matches!(g.mode, Mode::Move(_)));
         assert!(matches!(
             g.command,

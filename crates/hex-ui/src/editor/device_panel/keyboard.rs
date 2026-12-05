@@ -855,7 +855,7 @@ fn remove_selected_device(
     // through its existing terminal barrier before this exact removal.
     if view.persistence.opening_project
         || view.persistence.close_prompt_open
-        || view.gain_recorder.blocks_edits()
+        || view.recording.gain.blocks_edits()
         || !view.pending_requests.is_empty()
         || !view.device_panel.gesture_barriers.is_empty()
         || view.worker_requests_pending > 1
@@ -957,7 +957,7 @@ pub(super) fn activation_card(
                 }
                 if view.persistence.opening_project
                     || view.persistence.close_prompt_open
-                    || view.gain_recorder.blocks_edits()
+                    || view.recording.gain.blocks_edits()
                     || ((!view.pending_requests.is_empty()
                         || !view.device_panel.gesture_barriers.is_empty()
                         || view.worker_requests_pending > 1

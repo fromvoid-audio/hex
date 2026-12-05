@@ -32,7 +32,7 @@ fn play_menu_preserves_history_through_delayed_ack_and_completed_repaints(cx: &m
     visual.run_until_parked();
     editor.read_with(&visual, |view, _| {
         assert_eq!(
-            view.context_menu.as_ref().unwrap().items[0].label,
+            view.interaction.context_menu.as_ref().unwrap().items[0].label,
             "play with history"
         );
         assert!(
@@ -43,7 +43,7 @@ fn play_menu_preserves_history_through_delayed_ack_and_completed_repaints(cx: &m
     visual.simulate_keystrokes("enter");
     visual.run_until_parked();
     editor.read_with(&visual, |view, _| {
-        assert!(view.context_menu.is_none());
+        assert!(view.interaction.context_menu.is_none());
         let pending = view
             .audio_pub
             .prepared_seek
@@ -376,7 +376,7 @@ fn playback_menu_order_session_availability_and_keyboard_save_keep_history_indep
     let mut visual = VisualTestContext::from_window(handle, cx);
     open_play_menu(&mut visual);
     editor.read_with(&visual, |view, _| {
-        let menu = view.context_menu.as_ref().unwrap();
+        let menu = view.interaction.context_menu.as_ref().unwrap();
         assert_eq!(
             menu.items.iter().map(|item| item.label).collect::<Vec<_>>(),
             ["play with history", "note chase"]
@@ -402,7 +402,7 @@ fn playback_menu_order_session_availability_and_keyboard_save_keep_history_indep
     });
     open_play_menu(&mut visual);
     editor.read_with(&visual, |view, _| {
-        let menu = view.context_menu.as_ref().unwrap();
+        let menu = view.interaction.context_menu.as_ref().unwrap();
         assert_eq!(menu.items.len(), 1);
         assert_eq!(menu.items[0].label, "note chase");
         assert!(!menu.items[0].checked);
@@ -443,10 +443,10 @@ fn disabled_popup_row_ignores_pointer_enter_and_navigation_skips_it(cx: &mut Tes
     open_play_menu(&mut visual);
     visual.simulate_keystrokes("down");
     editor.read_with(&visual, |view, _| {
-        assert_eq!(view.context_menu.as_ref().unwrap().selected, 0);
+        assert_eq!(view.interaction.context_menu.as_ref().unwrap().selected, 0);
     });
     editor.update(&mut visual, |view, cx| {
-        view.context_menu.as_mut().unwrap().selected = 1;
+        view.interaction.context_menu.as_mut().unwrap().selected = 1;
         cx.notify();
     });
     visual.run_until_parked();
@@ -459,7 +459,7 @@ fn disabled_popup_row_ignores_pointer_enter_and_navigation_skips_it(cx: &mut Tes
     visual.simulate_mouse_up(position, MouseButton::Left, Modifiers::default());
     editor.read_with(&visual, |view, _| {
         assert!(view.settings.playback.preferences.note_chase);
-        assert!(view.context_menu.is_some());
+        assert!(view.interaction.context_menu.is_some());
         assert!(view.audio_pub.prepared_seek.is_none());
     });
 }

@@ -49,7 +49,7 @@ fn bounds_of(bounds: Bounds<gpui::Pixels>) -> CanvasBounds {
 }
 impl EditorView {
     fn midi_ruler_context(&self, bounds: CanvasBounds) -> Option<Context> {
-        if self.edit_pending() || self.context_menu.is_some() {
+        if self.edit_pending() || self.interaction.context_menu.is_some() {
             return None;
         }
         let state = self.state.as_ref()?;

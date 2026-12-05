@@ -359,13 +359,17 @@ impl EditorView {
         &mut self,
         plan: super::surface_views::DetailSurfacePlan,
         device_panel: bool,
+        hovered_meter: Option<&mut Option<hex_project::DeviceId>>,
+        clip_detail_state: super::surface_views::ClipDetailSurfaceState,
         window: &mut gpui::Window,
         cx: &mut Context<Self>,
     ) -> Div {
         let detail = if plan.open {
             if device_panel {
+                let mut fallback_hover = None;
+                let hovered = hovered_meter.unwrap_or(&mut fallback_hover);
                 Some(
-                    super::device_panel::view(self, Some(window), cx)
+                    super::device_panel::view(self, hovered, Some(window), cx)
                         .map(|element| div().child(element)),
                 )
             } else if plan.has_session_audio {
@@ -374,7 +378,7 @@ impl EditorView {
                 self.midi_editor(window, cx)
                     .map(|element| div().child(element))
             } else if self.mode == EditorMode::Arrangement {
-                super::arrangement_audio_panel::view(self, window, cx)
+                super::arrangement_audio_panel::view(self, clip_detail_state, window, cx)
                     .map(|element| div().child(element))
             } else {
                 None

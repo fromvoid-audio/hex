@@ -296,8 +296,8 @@ impl EditorView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.track_name.is_editing()
-            || self.clip_name_edit.is_some()
+        if self.tracks.name.is_editing()
+            || self.interaction.clip_name_edit.is_some()
             || self.track_reorder_active()
             || self.track_resize_active()
             || self.interaction.active_clip_drag.is_some()
@@ -325,7 +325,7 @@ impl EditorView {
     }
 
     fn navigate_context_menu(&mut self, forward: bool, cx: &mut Context<Self>) {
-        if let Some(menu) = &mut self.context_menu {
+        if let Some(menu) = &mut self.interaction.context_menu {
             let count = menu.items.len();
             if count > 0 {
                 for _ in 0..count {
@@ -361,9 +361,9 @@ impl EditorView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<Div> {
-        if self.context_menu.as_ref().is_some_and(|menu| {
+        if self.interaction.context_menu.as_ref().is_some_and(|menu| {
             menu.items.iter().any(|item| match &item.action {
-                EditorContextAction::AudioInput { .. } => self.audio_recorder.blocks_edits(),
+                EditorContextAction::AudioInput { .. } => self.recording.audio.blocks_edits(),
                 EditorContextAction::SourcePicker(choice) => !choice.current(self),
                 EditorContextAction::SourceManager(action) => !action.current(self),
                 EditorContextAction::HistoryPlayback(action) => {
@@ -498,7 +498,7 @@ impl EditorView {
             self.dismiss_context_menu(window, cx);
             return None;
         }
-        self.context_menu.as_ref().map(|menu| {
+        self.interaction.context_menu.as_ref().map(|menu| {
             if !menu.items.iter().any(|item| {
                 matches!(
                     item.action,

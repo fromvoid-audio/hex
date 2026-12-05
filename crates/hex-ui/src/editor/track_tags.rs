@@ -121,12 +121,20 @@ impl EditorView {
         if !self.track_view_change_available(cx) {
             return;
         }
-        self.arrangement_focus.projection.set_tag_filter(tag);
+        self.timeline_nav
+            .arrangement_focus
+            .projection
+            .set_tag_filter(tag);
         self.reconcile_arrangement_focus();
-        self.status = self.arrangement_focus.projection.tag_filter().map_or_else(
-            || "tag filter cleared".into(),
-            |tag| format!("tag filter: {}", tag.as_str()),
-        );
+        self.status = self
+            .timeline_nav
+            .arrangement_focus
+            .projection
+            .tag_filter()
+            .map_or_else(
+                || "tag filter cleared".into(),
+                |tag| format!("tag filter: {}", tag.as_str()),
+            );
         cx.notify();
     }
     fn tag_menu(
@@ -144,7 +152,7 @@ impl EditorView {
         let previous_focus = window.focused(cx);
         let focus = cx.focus_handle();
         window.focus(&focus);
-        self.context_menu = Some(PopupMenu {
+        self.interaction.context_menu = Some(PopupMenu {
             scroll: gpui::ScrollHandle::new(),
             position,
             icon_grid: None,
@@ -182,7 +190,11 @@ impl EditorView {
                 generation,
                 tag: None,
             },
-            self.arrangement_focus.projection.tag_filter().is_none(),
+            self.timeline_nav
+                .arrangement_focus
+                .projection
+                .tag_filter()
+                .is_none(),
         )];
         items.extend(
             self.timeline_nav
@@ -193,7 +205,8 @@ impl EditorView {
                 .take(PAGE)
                 .cloned()
                 .map(|tag| {
-                    let checked = self.arrangement_focus.projection.tag_filter() == Some(&tag);
+                    let checked =
+                        self.timeline_nav.arrangement_focus.projection.tag_filter() == Some(&tag);
                     item(
                         Action::Filter {
                             generation,
@@ -262,7 +275,7 @@ impl EditorView {
                     generation,
                     tag: Some(tag.clone()),
                 },
-                self.arrangement_focus.projection.tag_filter() == Some(tag),
+                self.timeline_nav.arrangement_focus.projection.tag_filter() == Some(tag),
             ));
         }
         self.tag_menu(items, position, window, cx);
@@ -349,7 +362,12 @@ impl EditorView {
         &mut self,
         cx: &mut Context<Self>,
     ) -> gpui::Stateful<Div> {
-        let active = self.arrangement_focus.projection.tag_filter().cloned();
+        let active = self
+            .timeline_nav
+            .arrangement_focus
+            .projection
+            .tag_filter()
+            .cloned();
         let label = active
             .as_ref()
             .map_or_else(|| "tags".into(), |tag| format!("tag: {}", tag.as_str()));

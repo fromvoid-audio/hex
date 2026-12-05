@@ -276,7 +276,7 @@ impl EditorView {
             || self.interaction.active_clip_drag.is_some()
             || self.browser.active_audio_drag.is_some()
             || self.device_panel.active_native_drag.is_some()
-            || self.audio_recorder.pending_commit_path.is_some()
+            || self.recording.audio.pending_commit_path.is_some()
     }
 
     fn admit_browser_insertion(

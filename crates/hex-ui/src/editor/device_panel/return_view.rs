@@ -3,6 +3,7 @@ use super::*;
 
 pub(super) fn render(
     view: &mut EditorView,
+    hovered_meter: &mut Option<DeviceId>,
     window: Option<&mut Window>,
     cx: &mut Context<EditorView>,
     state: &ViewState,
@@ -88,12 +89,8 @@ pub(super) fn render(
     view.device_panel
         .meter_states
         .retain(|id, _| alive.contains(id));
-    if view
-        .device_panel
-        .hovered_meter
-        .is_some_and(|id| !alive.contains(&id))
-    {
-        view.device_panel.hovered_meter = None;
+    if hovered_meter.is_some_and(|id| !alive.contains(&id)) {
+        *hovered_meter = None;
     }
     retire_transfer_previews(&mut view.device_panel, |id| {
         devices

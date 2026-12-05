@@ -104,7 +104,11 @@ fn right_click_linked_arrangement_scene_opens_exact_console_scene_and_propagates
     );
     visual.run_until_parked();
     editor.read_with(&visual, |view, _| {
-        let menu = view.context_menu.as_ref().expect("standalone menu");
+        let menu = view
+            .interaction
+            .context_menu
+            .as_ref()
+            .expect("standalone menu");
         assert!(
             !menu
                 .items
@@ -118,7 +122,7 @@ fn right_click_linked_arrangement_scene_opens_exact_console_scene_and_propagates
     visual.simulate_keystrokes("escape");
     visual.run_until_parked();
     editor.read_with(&visual, |view, _| {
-        assert!(view.context_menu.is_none());
+        assert!(view.interaction.context_menu.is_none());
     });
 
     // 2. Right-click repeated placement #2 (`second`) and choose lowercase `edit scene in console`.
@@ -133,12 +137,16 @@ fn right_click_linked_arrangement_scene_opens_exact_console_scene_and_propagates
     visual.run_until_parked();
 
     let edit_item = editor.read_with(&visual, |view, _| {
-        let menu = view.context_menu.as_ref().expect("linked section menu");
+        let menu = view
+            .interaction
+            .context_menu
+            .as_ref()
+            .expect("linked section menu");
         assert_eq!(menu.items[0].label, "edit scene in console");
         menu.items[0].action.clone()
     });
     editor.update_in(&mut visual, |view, window, cx| {
-        view.context_menu = None;
+        view.interaction.context_menu = None;
         if let crate::editor::context_menu::EditorContextAction::Section(action) = edit_item {
             view.section_menu_action(action, window, cx);
         } else {
@@ -151,7 +159,7 @@ fn right_click_linked_arrangement_scene_opens_exact_console_scene_and_propagates
     editor.read_with(&visual, |view, _| {
         assert_eq!(view.mode, EditorMode::Session);
         assert_eq!(view.session_grid.selected_scene, Some(chorus));
-        assert!(view.context_menu.is_none());
+        assert!(view.interaction.context_menu.is_none());
         assert!(view.error.is_none());
         assert_eq!(view.state.as_ref().unwrap().revision, revision_before);
         assert_eq!(view.state.as_ref().unwrap().project.scenes().len(), 1);
@@ -208,7 +216,7 @@ fn edit_scene_in_console_refuses_stale_deleted_and_replaced_projects_without_mut
     );
     visual.run_until_parked();
     let captured_action = editor.read_with(&visual, |view, _| {
-        let menu = view.context_menu.as_ref().expect("linked menu");
+        let menu = view.interaction.context_menu.as_ref().expect("linked menu");
         match menu.items[0].action.clone() {
             crate::editor::context_menu::EditorContextAction::Section(a) => a,
             _ => panic!("expected section action"),
@@ -217,7 +225,7 @@ fn edit_scene_in_console_refuses_stale_deleted_and_replaced_projects_without_mut
 
     // Simulate project replacement (generation bump) before invoking the captured action.
     editor.update_in(&mut visual, |view, window, cx| {
-        view.context_menu = None;
+        view.interaction.context_menu = None;
         view.project_generation = view.project_generation.wrapping_add(1);
         view.section_menu_action(captured_action.clone(), window, cx);
     });

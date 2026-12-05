@@ -56,7 +56,7 @@ impl EditorView {
             .device(target.device)?
             .automation_target(target.kind)?
             .read_selection;
-        if let Some(pending) = &self.automation_view.devices.read_pending
+        if let Some(pending) = &self.tracks.automation_view.devices.read_pending
             && pending.generation == self.project_generation
             && self
                 .state
@@ -85,7 +85,8 @@ impl EditorView {
     }
     pub(in crate::editor) fn has_overridden_device_automation(&self) -> bool {
         self.automation_read_project().is_some_and(|project| {
-            self.automation_view
+            self.tracks
+                .automation_view
                 .devices
                 .read_summary
                 .has_overrides(project)
@@ -138,8 +139,8 @@ impl EditorView {
         cx: &mut Context<Self>,
     ) {
         if self.edit_pending()
-            || self.automation_view.devices.pending.is_some()
-            || self.automation_view.devices.read_pending.is_some()
+            || self.tracks.automation_view.devices.pending.is_some()
+            || self.tracks.automation_view.devices.read_pending.is_some()
             || !super::super::device_panel::finalize_controls(self, cx)
         {
             return;
@@ -175,14 +176,14 @@ impl EditorView {
             revision,
             edit: edit.clone(),
         };
-        self.automation_view.devices.read_pending = Some(PendingRead {
+        self.tracks.automation_view.devices.read_pending = Some(PendingRead {
             generation,
             revision,
             edit,
             receipt: Receipt::new(generation),
         });
         if !self.enqueue(request) {
-            self.automation_view.devices.read_pending = None;
+            self.tracks.automation_view.devices.read_pending = None;
         }
         cx.notify();
     }

@@ -234,7 +234,8 @@ pub(crate) fn parameter_display_override(
     key: ParameterKey,
 ) -> Option<ParameterValue> {
     if let Some(value) = view
-        .native_automation_recorder
+        .recording
+        .native_automation
         .value(GestureTarget::DeviceParameter {
             device: key.device,
             parameter: key.parameter,
@@ -604,8 +605,10 @@ pub(super) fn render_parameter(
                     // This press selects view state before the child decides
                     // whether a value-edit gesture has actually begun.
                     if view.remember_automation_parameter(key.device, target) {
-                        if view.automation_view.enabled && view.mode == EditorMode::Arrangement {
-                            view.track_scroll.remeasure();
+                        if view.tracks.automation_view.enabled
+                            && view.mode == EditorMode::Arrangement
+                        {
+                            view.tracks.scroll.remeasure();
                         }
                         cx.notify();
                     }

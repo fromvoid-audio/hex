@@ -193,7 +193,7 @@ fn fixture_with_recovery(
                 start: 0,
                 length: 384_000,
             });
-            view.snap_grid = super::super::musical_time::SnapGrid::Off;
+            view.timeline_nav.snap_grid = super::super::musical_time::SnapGrid::Off;
             view.focus.focus(window);
             cx.notify();
         })
@@ -1392,7 +1392,7 @@ fn leading_silence_copy_with_a_note_on_the_destination_edge_survives_real_worker
             view.state.as_ref().unwrap().project.snapshot()
         });
         editor.update(&mut visual, |view, cx| {
-            view.snap_grid = super::super::musical_time::SnapGrid::Eighth;
+            view.timeline_nav.snap_grid = super::super::musical_time::SnapGrid::Eighth;
             view.viewport = Some(super::super::viewport::Viewport {
                 start: 0,
                 length: 384_000,

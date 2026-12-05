@@ -48,7 +48,7 @@ impl DeliveredFixture {
         loop {
             let pending = self.editor.update(&mut self.visual, |view, _| {
                 view.tick_gain_recording();
-                view.gain_recorder.retired.is_some()
+                view.recording.gain.retired.is_some()
             });
             if !pending {
                 break;
@@ -200,14 +200,14 @@ fn delivered_fixture(cx: &mut TestAppContext, release: bool) -> DeliveredFixture
         });
         view.audio_pub.pending_playback = None;
         view.audio_pub.playback_candidates.clear();
-        view.gain_recorder.mode = Mode::Touching;
-        view.gain_recorder.track = Some(track);
-        view.gain_recorder.generation = 0;
-        view.gain_recorder.revision = canonical.revision;
-        view.gain_recorder.audio_revision = Some(audio_revision);
-        view.gain_recorder.target = Some(target);
+        view.recording.gain.mode = Mode::Touching;
+        view.recording.gain.track = Some(track);
+        view.recording.gain.generation = 0;
+        view.recording.gain.revision = canonical.revision;
+        view.recording.gain.audio_revision = Some(audio_revision);
+        view.recording.gain.target = Some(target);
         assert!(view.tick_gain_recording());
-        assert_eq!(view.gain_recorder.events.len(), 1);
+        assert_eq!(view.recording.gain.events.len(), 1);
         if release {
             view.end_gain_touch();
         }
@@ -255,7 +255,7 @@ fn delivered_source_race(cx: &mut TestAppContext, install_source_first: bool) {
         }
         assert!(view.tick_gain_recording());
         assert_eq!(
-            view.gain_recorder.events.len(),
+            view.recording.gain.events.len(),
             1,
             "Finished must transfer custody, never erase delivered events before commit acceptance"
         );
@@ -270,7 +270,7 @@ fn delivered_source_race(cx: &mut TestAppContext, install_source_first: bool) {
             view.receive(refused);
         }
         assert_eq!(
-            view.gain_recorder.events.len(),
+            view.recording.gain.events.len(),
             1,
             "worker refusal must retain the sealed take for recovery"
         );
@@ -291,10 +291,10 @@ fn delivered_source_race(cx: &mut TestAppContext, install_source_first: bool) {
             view.worker_requests_pending, pending,
             "source changes must not restamp or resubmit a retained take"
         );
-        view.gain_recorder.audio_lost();
-        assert_eq!(view.gain_recorder.events.len(), 1);
+        view.recording.gain.audio_lost();
+        assert_eq!(view.recording.gain.events.len(), 1);
         view.discard_gain_take();
-        assert!(view.gain_recorder.events.is_empty());
+        assert!(view.recording.gain.events.is_empty());
         view.audio.take().unwrap().control.close();
     });
     backend.close();
@@ -339,11 +339,11 @@ fn draft_window(
         view.pending_requests.clear();
         view.audio_pub.pending_playback = None;
         view.project_generation = 0;
-        view.gain_recorder.track = Some(track);
-        view.gain_recorder.generation = 0;
-        view.gain_recorder.revision = target.canonical_revision;
-        view.gain_recorder.mode = Mode::Finishing;
-        view.gain_recorder.events.push(AppliedGain {
+        view.recording.gain.track = Some(track);
+        view.recording.gain.generation = 0;
+        view.recording.gain.revision = target.canonical_revision;
+        view.recording.gain.mode = Mode::Finishing;
+        view.recording.gain.events.push(AppliedGain {
             sequence: 1,
             performance_frame: 0,
             content_frame: 0,
@@ -370,11 +370,11 @@ fn unexpected_gain_abort_remains_visible_and_keeps_its_custody_contract(cx: &mut
             (false, AbortReason::Cancelled, "cancelled"),
             (true, AbortReason::OutputFailed, "the audio output failed"),
         ] {
-            view.gain_recorder = Recorder::default();
-            view.gain_recorder.track = Some(track);
-            view.gain_recorder.target = Some(target);
-            view.gain_recorder.mode = Mode::Finishing;
-            view.gain_recorder.cancelled = explicit_cancel;
+            view.recording.gain = Recorder::default();
+            view.recording.gain.track = Some(track);
+            view.recording.gain.target = Some(target);
+            view.recording.gain.mode = Mode::Finishing;
+            view.recording.gain.cancelled = explicit_cancel;
             view.error = None;
             view.gain_receipt(Receipt::Aborted { target, reason });
             assert!(
@@ -383,17 +383,17 @@ fn unexpected_gain_abort_remains_visible_and_keeps_its_custody_contract(cx: &mut
                     .is_some_and(|error| error.contains(expected))
             );
             if explicit_cancel {
-                assert!(!view.gain_recorder.blocks_edits());
+                assert!(!view.recording.gain.blocks_edits());
             } else {
-                assert!(view.gain_recorder.blocks_edits());
-                assert!(!view.gain_recorder.sealed.as_ref().unwrap().complete());
+                assert!(view.recording.gain.blocks_edits());
+                assert!(!view.recording.gain.sealed.as_ref().unwrap().complete());
             }
         }
-        view.gain_recorder = Recorder::default();
-        view.gain_recorder.track = Some(track);
-        view.gain_recorder.target = Some(target);
-        view.gain_recorder.mode = Mode::Touching;
-        view.gain_recorder.events = vec![
+        view.recording.gain = Recorder::default();
+        view.recording.gain.track = Some(track);
+        view.recording.gain.target = Some(target);
+        view.recording.gain.mode = Mode::Touching;
+        view.recording.gain.events = vec![
             AppliedGain {
                 sequence: 1,
                 performance_frame: 0,
@@ -421,7 +421,7 @@ fn unexpected_gain_abort_remains_visible_and_keeps_its_custody_contract(cx: &mut
                 .as_deref()
                 .is_some_and(|error| error.contains("event limit"))
         );
-        assert!(!view.gain_recorder.blocks_edits());
+        assert!(!view.recording.gain.blocks_edits());
     });
 }
 
@@ -432,7 +432,7 @@ fn sealed_gain_take_waits_through_repaints_and_exact_install_then_one_undo(
     let (mut visual, editor, target, track) = draft_window(cx);
     let terminal = editor.update(&mut visual, |view, _| {
         view.seal_gain_take(target, end());
-        assert!(view.gain_recorder.has_retained_take());
+        assert!(view.recording.gain.has_retained_take());
         assert_eq!(view.worker_requests_pending, 1);
         let terminal = next(&view.service);
         assert!(terminal.error.is_none());
@@ -440,21 +440,21 @@ fn sealed_gain_take_waits_through_repaints_and_exact_install_then_one_undo(
         view.retry_gain_take();
         view.discard_gain_take();
         assert_eq!(view.worker_requests_pending, pending);
-        assert_eq!(view.gain_recorder.events.len(), 1);
+        assert_eq!(view.recording.gain.events.len(), 1);
         terminal
     });
     for _ in 0..2 {
         visual.run_until_parked();
         editor.update(&mut visual, |view, cx| {
-            assert_eq!(view.gain_recorder.events.len(), 1);
-            assert!(view.gain_recorder.has_retained_take());
+            assert_eq!(view.recording.gain.events.len(), 1);
+            assert!(view.recording.gain.has_retained_take());
             cx.notify();
         });
     }
     editor.update(&mut visual, |view, _| {
         view.receive(terminal);
-        assert!(!view.gain_recorder.has_retained_take());
-        assert!(view.gain_recorder.events.is_empty());
+        assert!(!view.recording.gain.has_retained_take());
+        assert!(view.recording.gain.events.is_empty());
         assert_eq!(
             view.state
                 .as_ref()
@@ -511,8 +511,8 @@ fn worker_refusal_keeps_same_source_take_retryable_and_explicit_discard_is_requi
                 .is_some_and(|reason| reason.contains("device edit"))
         );
         view.receive(refused);
-        assert_eq!(view.gain_recorder.events.len(), 1);
-        assert!(view.gain_recorder.blocks_edits());
+        assert_eq!(view.recording.gain.events.len(), 1);
+        assert!(view.recording.gain.blocks_edits());
         view.service
             .submit(Request::device_gesture(GestureRequest::Cancel { key }))
             .unwrap();
@@ -523,7 +523,7 @@ fn worker_refusal_keeps_same_source_take_retryable_and_explicit_discard_is_requi
         let accepted = next(&view.service);
         assert!(accepted.error.is_none());
         view.receive(accepted);
-        assert!(view.gain_recorder.events.is_empty());
+        assert!(view.recording.gain.events.is_empty());
         assert!(view.enqueue(Request::Undo));
         let undone = next(&view.service);
         assert!(undone.error.is_none());
@@ -551,12 +551,12 @@ fn failed_conversion_and_audio_source_loss_keep_clean_document_close_guarded(
         target.recording_epoch = 2;
         view.seal_gain_take(target, end());
         assert_eq!(view.worker_requests_pending, 0);
-        assert_eq!(view.gain_recorder.events.len(), 1);
-        view.gain_recorder.audio_lost();
+        assert_eq!(view.recording.gain.events.len(), 1);
+        view.recording.gain.audio_lost();
         view.project_generation += 1;
         view.retry_gain_take();
         assert_eq!(view.worker_requests_pending, 0);
-        assert_eq!(view.gain_recorder.events.len(), 1);
+        assert_eq!(view.recording.gain.events.len(), 1);
     });
     let state = editor.read_with(&visual, |view, _| Arc::clone(view.state.as_ref().unwrap()));
     let clean = hex_session::service::ViewState {
@@ -580,10 +580,10 @@ fn failed_conversion_and_audio_source_loss_keep_clean_document_close_guarded(
         editor.update(cx, |view, cx| {
             assert!(!view.request_window_close(window, cx));
             view.request_quit(window, cx);
-            assert_eq!(view.gain_recorder.events.len(), 1);
+            assert_eq!(view.recording.gain.events.len(), 1);
             view.discard_gain_take();
-            assert!(!view.gain_recorder.blocks_edits());
-            assert!(view.gain_recorder.events.is_empty());
+            assert!(!view.recording.gain.blocks_edits());
+            assert!(view.recording.gain.events.is_empty());
         });
     });
 }
@@ -600,8 +600,8 @@ fn local_queue_refusal_keeps_gain_take_until_explicit_retry(cx: &mut TestAppCont
         }
         view.seal_gain_take(target, end());
         assert_eq!(view.worker_requests_pending, 0);
-        assert_eq!(view.gain_recorder.events.len(), 1);
-        assert!(view.gain_recorder.has_retained_take());
+        assert_eq!(view.recording.gain.events.len(), 1);
+        assert!(view.recording.gain.has_retained_take());
         // No queued take was admitted: clearing only this test's pressure lets
         // the explicit retry submit the unchanged captured take exactly once.
         view.pending_requests.clear();
@@ -610,8 +610,8 @@ fn local_queue_refusal_keeps_gain_take_until_explicit_retry(cx: &mut TestAppCont
         let accepted = next(&view.service);
         assert!(accepted.error.is_none());
         view.receive(accepted);
-        assert!(!view.gain_recorder.has_retained_take());
-        assert!(view.gain_recorder.events.is_empty());
+        assert!(!view.recording.gain.has_retained_take());
+        assert!(view.recording.gain.events.is_empty());
     });
 }
 
@@ -635,13 +635,13 @@ fn queued_gain_take_ignores_earlier_terminal_before_its_own_install(cx: &mut Tes
         let earlier = next(&view.service);
         assert!(earlier.error.is_none());
         view.receive(earlier);
-        assert_eq!(view.gain_recorder.events.len(), 1);
-        assert!(view.gain_recorder.has_retained_take());
+        assert_eq!(view.recording.gain.events.len(), 1);
+        assert!(view.recording.gain.has_retained_take());
         let terminal = next(&view.service);
         assert!(terminal.error.is_none());
         view.receive(terminal);
-        assert!(view.gain_recorder.events.is_empty());
-        assert!(!view.gain_recorder.has_retained_take());
+        assert!(view.recording.gain.events.is_empty());
+        assert!(!view.recording.gain.has_retained_take());
     });
 }
 
@@ -675,16 +675,16 @@ fn fault_disarms_gain_without_an_admitted_take(cx: &mut TestAppContext) {
             spectrum_error: None,
             mode: hex_session::DocumentAudioMode::Resident,
         });
-        view.gain_recorder.mode = Mode::Ready;
-        view.gain_recorder.track = Some(track);
-        view.gain_recorder.generation = view.project_generation;
-        view.gain_recorder.revision = view.state.as_ref().unwrap().revision;
+        view.recording.gain.mode = Mode::Ready;
+        view.recording.gain.track = Some(track);
+        view.recording.gain.generation = view.project_generation;
+        view.recording.gain.revision = view.state.as_ref().unwrap().revision;
     });
     backend.report_device_error().unwrap();
     editor.update(&mut visual, |view, _| {
         assert!(view.tick_gain_recording());
-        assert!(view.gain_recorder.mode == Mode::Idle);
-        assert!(!view.gain_recorder.blocks_edits());
+        assert!(view.recording.gain.mode == Mode::Idle);
+        assert!(!view.recording.gain.blocks_edits());
         assert_eq!(view.state.as_ref().unwrap().project.as_ref(), &original);
     });
     backend.close();
@@ -730,7 +730,7 @@ fn gain_fault_keeps_take_and_cursor(cx: &mut TestAppContext, render_fault: bool)
                 .recovery_position(),
             cursor
         );
-        assert_eq!(view.gain_recorder.events.len(), 1);
+        assert_eq!(view.recording.gain.events.len(), 1);
         assert_eq!(view.state.as_ref().unwrap().project.snapshot(), before);
     });
     let mut frames = [[1.0; 2]; 16];
@@ -752,11 +752,11 @@ fn gain_fault_keeps_take_and_cursor(cx: &mut TestAppContext, render_fault: bool)
                 .recovery_position(),
             cursor
         );
-        assert!(view.gain_recorder.has_retained_take());
-        assert_eq!(view.gain_recorder.events.len(), 1);
+        assert!(view.recording.gain.has_retained_take());
+        assert_eq!(view.recording.gain.events.len(), 1);
         assert_eq!(view.state.as_ref().unwrap().project.snapshot(), before);
         view.discard_gain_take();
-        assert!(!view.gain_recorder.blocks_edits());
+        assert!(!view.recording.gain.blocks_edits());
     });
 }
 
@@ -785,15 +785,15 @@ fn finished_gain_receipts_survive_all_current_output_retirement_paths(cx: &mut T
                 }
             }
             assert!(view.audio.is_none());
-            assert!(view.gain_recorder.retired.is_some());
-            assert_eq!(view.gain_recorder.events.len(), 1);
+            assert!(view.recording.gain.retired.is_some());
+            assert_eq!(view.recording.gain.events.len(), 1);
             assert!(!view.gain_take_retry_available());
-            assert!(view.gain_recorder.blocks_edits());
+            assert!(view.recording.gain.blocks_edits());
         });
         fixture.quiesce_and_poll();
         fixture.editor.update(&mut fixture.visual, |view, _| {
-            assert_eq!(view.gain_recorder.events.len(), 1);
-            assert!(view.gain_recorder.sealed.as_ref().unwrap().complete());
+            assert_eq!(view.recording.gain.events.len(), 1);
+            assert!(view.recording.gain.sealed.as_ref().unwrap().complete());
             if retirement == "project replacement" {
                 assert!(!view.gain_take_retry_available());
                 let pending = view.worker_requests_pending;
@@ -804,7 +804,7 @@ fn finished_gain_receipts_survive_all_current_output_retirement_paths(cx: &mut T
                 // The canonical take is now admitted: explicit discard cannot
                 // cancel it, even though the old audio endpoint is gone.
                 view.discard_gain_take();
-                assert_eq!(view.gain_recorder.events.len(), 1);
+                assert_eq!(view.recording.gain.events.len(), 1);
                 while view.worker_requests_pending != 0 {
                     let event = next(&view.service);
                     view.receive(event);
@@ -822,8 +822,8 @@ fn finished_gain_receipts_survive_all_current_output_retirement_paths(cx: &mut T
                     1
                 );
             }
-            assert!(view.gain_recorder.events.is_empty());
-            assert!(!view.gain_recorder.has_retained_take());
+            assert!(view.recording.gain.events.is_empty());
+            assert!(!view.recording.gain.has_retained_take());
         });
     }
 }
@@ -835,11 +835,11 @@ fn redo_cancels_delivered_gain_take_and_preserves_project(cx: &mut TestAppContex
     let mut fixture = delivered_fixture(cx, false);
     let (before, mut next_target) = fixture.editor.update(&mut fixture.visual, |view, cx| {
         let before = view.state.as_ref().unwrap().project.snapshot();
-        let target = view.gain_recorder.target.unwrap();
+        let target = view.recording.gain.target.unwrap();
         view.history_action(Request::Redo, cx);
         assert_eq!(view.worker_requests_pending, 0);
-        assert!(view.gain_recorder.blocks_edits());
-        assert_eq!(view.gain_recorder.events.len(), 1);
+        assert!(view.recording.gain.blocks_edits());
+        assert_eq!(view.recording.gain.events.len(), 1);
         (before, target)
     });
     let mut frames = [[0.0; 2]; 16];
@@ -850,8 +850,8 @@ fn redo_cancels_delivered_gain_take_and_preserves_project(cx: &mut TestAppContex
         .unwrap();
     fixture.editor.update(&mut fixture.visual, |view, _| {
         assert!(view.tick_gain_recording());
-        assert!(!view.gain_recorder.blocks_edits());
-        assert!(view.gain_recorder.events.is_empty());
+        assert!(!view.recording.gain.blocks_edits());
+        assert!(view.recording.gain.events.is_empty());
         assert!(view.error.is_none(), "successful cancel: {:?}", view.error);
         assert_eq!(view.worker_requests_pending, 0);
         assert!(view.pending_requests.is_empty());
@@ -897,14 +897,14 @@ fn interrupted_gain_capture_retains_incomplete_events_without_inventing_end_cloc
     let mut fixture = delivered_fixture(cx, false);
     fixture.editor.update(&mut fixture.visual, |view, _| {
         view.retire_audio_preserving_gain_take();
-        assert!(view.gain_recorder.retired.is_some());
-        assert_eq!(view.gain_recorder.events.len(), 1);
+        assert!(view.recording.gain.retired.is_some());
+        assert_eq!(view.recording.gain.events.len(), 1);
     });
     fixture.quiesce_and_poll();
     fixture.editor.update(&mut fixture.visual, |view, _| {
-        assert_eq!(view.gain_recorder.events.len(), 1);
-        assert!(!view.gain_recorder.sealed.as_ref().unwrap().complete());
-        assert!(view.gain_recorder.blocks_edits());
+        assert_eq!(view.recording.gain.events.len(), 1);
+        assert!(!view.recording.gain.sealed.as_ref().unwrap().complete());
+        assert!(view.recording.gain.blocks_edits());
         let pending = view.worker_requests_pending;
         view.retry_gain_take();
         assert_eq!(view.worker_requests_pending, pending);
@@ -921,8 +921,8 @@ fn interrupted_gain_capture_retains_incomplete_events_without_inventing_end_cloc
                 .is_empty()
         );
         view.discard_gain_take();
-        assert!(!view.gain_recorder.blocks_edits());
-        assert!(view.gain_recorder.events.is_empty());
+        assert!(!view.recording.gain.blocks_edits());
+        assert!(view.recording.gain.events.is_empty());
     });
 }
 
@@ -935,11 +935,11 @@ fn explicit_discard_can_release_unresolved_capture_receipts_without_committing(
     let mut fixture = delivered_fixture(cx, true);
     fixture.editor.update(&mut fixture.visual, |view, _| {
         view.retire_audio_preserving_gain_take();
-        assert!(view.gain_recorder.retired.is_some());
+        assert!(view.recording.gain.retired.is_some());
         assert_eq!(view.worker_requests_pending, 0);
         view.discard_gain_take();
-        assert!(view.gain_recorder.retired.is_none());
-        assert!(view.gain_recorder.events.is_empty());
+        assert!(view.recording.gain.retired.is_none());
+        assert!(view.recording.gain.events.is_empty());
     });
     fixture.quiesce_and_poll();
     fixture.editor.update(&mut fixture.visual, |view, _| {
@@ -963,7 +963,7 @@ fn os_quit_during_active_gain_recording_is_cancelled_with_the_error(cx: &mut Tes
     let (mut visual, editor, _, _) = draft_window(cx);
     visual.update(|_, cx| super::super::close::install_quit_gate(cx));
     editor.update(&mut visual, |view, _| {
-        view.gain_recorder.mode = Mode::Touching
+        view.recording.gain.mode = Mode::Touching
     });
     assert!(visual.simulate_should_quit());
     visual.run_until_parked();
@@ -975,7 +975,7 @@ fn os_quit_during_active_gain_recording_is_cancelled_with_the_error(cx: &mut Tes
             view.error.as_deref(),
             Some("finish pending work or recover the automation take before closing")
         );
-        view.gain_recorder.mode = Mode::Idle;
+        view.recording.gain.mode = Mode::Idle;
     });
 }
 
@@ -1017,7 +1017,7 @@ fn arming_gain_recording_preserves_active_sampler_text(cx: &mut TestAppContext) 
             crate::editor::sampler_parameter::tests::sampler_text(view, cx),
             "invalid"
         );
-        assert!(view.gain_recorder.mode == Mode::Idle);
+        assert!(view.recording.gain.mode == Mode::Idle);
         assert_eq!(view.worker_requests_pending, 0);
     });
 }
@@ -1031,8 +1031,8 @@ fn arming_gain_recording_preserves_active_gain_text(cx: &mut TestAppContext) {
         window_with_gain(cx, "hex.utility", Slot::Track, true, None);
     editor.update(&mut visual, |view, cx| {
         view.audio_detail.clip_view_open = false;
-        view.gain_lane.track = Some(track);
-        view.gain_lane.selected = Some(hex_project::BeatTime::from_raw(2));
+        view.tracks.gain_lane.track = Some(track);
+        view.tracks.gain_lane.selected = Some(hex_project::BeatTime::from_raw(2));
         cx.notify();
     });
     visual.run_until_parked();
@@ -1051,7 +1051,7 @@ fn arming_gain_recording_preserves_active_gain_text(cx: &mut TestAppContext) {
             Some("finish local drafts before arming gain recording")
         );
         assert!(view.gain_numeric_editing(cx));
-        assert!(view.gain_recorder.mode == Mode::Idle);
+        assert!(view.recording.gain.mode == Mode::Idle);
         assert_eq!(view.worker_requests_pending, 0);
     });
 }

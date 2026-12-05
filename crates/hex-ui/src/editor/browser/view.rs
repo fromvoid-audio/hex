@@ -93,7 +93,7 @@ impl EditorView {
                             &state.project,
                             viewport,
                             timeline_width,
-                            self.snap_grid,
+                            self.timeline_nav.snap_grid,
                         ),
                         visible_start,
                         visible_end,
@@ -222,11 +222,12 @@ impl EditorView {
 
     pub(in crate::editor) fn browser_view(
         &mut self,
+        audition_gain: f32,
         window: &Window,
         cx: &mut Context<Self>,
     ) -> Div {
         let width = self.browser_content_width(window);
-        let content = self.browser_content_view(window, cx);
+        let content = self.browser_content_view(audition_gain, window, cx);
         hex_widgets::panel_frame(theme::workspace_panel_style(), content)
             .w(px(width))
             .flex_shrink_0()
@@ -295,7 +296,12 @@ impl EditorView {
             .child(resize)
     }
 
-    pub(super) fn browser_content_view(&mut self, window: &Window, cx: &mut Context<Self>) -> Div {
+    pub(super) fn browser_content_view(
+        &mut self,
+        audition_gain: f32,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> Div {
         self.browser.scrollbar.begin_render();
         if !self.browser.open {
             let rail = div()
@@ -764,7 +770,7 @@ impl EditorView {
                     .child(theme::text(status)),
             );
         }
-        let preview = self.browser_selection_preview(cx);
+        let preview = self.browser_selection_preview(audition_gain, cx);
         let sidebar = self.browser_sidebar(pane_width, cx);
         let editor = self.browser_tag_editor(pane_width, cx);
         let editor_width = self.browser.layout.editor_width(pane_width);

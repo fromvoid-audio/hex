@@ -296,8 +296,9 @@ fn presentation(
 }
 impl EditorView {
     pub(super) fn gain_numeric_editing(&self, cx: &gpui::App) -> bool {
-        self.gain_recorder.numeric_editing(cx)
+        self.recording.gain.numeric_editing(cx)
             || self
+                .tracks
                 .gain_lane
                 .gain
                 .as_ref()
@@ -305,29 +306,33 @@ impl EditorView {
     }
 
     fn gain_action_admitted(&mut self, cx: &Context<Self>) -> bool {
-        let busy = [&self.gain_lane.gain].into_iter().flatten().any(|binding| {
-            binding.entity.read(cx).is_interacting() || binding.entity.read(cx).is_editing()
-        });
+        let busy = [&self.tracks.gain_lane.gain]
+            .into_iter()
+            .flatten()
+            .any(|binding| {
+                binding.entity.read(cx).is_interacting() || binding.entity.read(cx).is_editing()
+            });
         if busy
-            || self.gain_lane.point_draft_active()
-            || self.gain_lane.marquee.is_some()
-            || self.gain_lane.pending.is_some()
+            || self.tracks.gain_lane.point_draft_active()
+            || self.tracks.gain_lane.marquee.is_some()
+            || self.tracks.gain_lane.pending.is_some()
         {
-            self.gain_lane.error = Some("finish or cancel the local draft first".into());
+            self.tracks.gain_lane.error = Some("finish or cancel the local draft first".into());
             return false;
         }
         true
     }
 
     pub(super) fn select_touched_track_gain_lane(&mut self, track: TrackId) {
-        if !self.automation_view.enabled {
+        if !self.tracks.automation_view.enabled {
             return;
         }
-        self.automation_view
+        self.tracks
+            .automation_view
             .devices
             .clear_main(super::device_panel::DevicePanelOwner::Track(track));
-        let changed = self.gain_lane.track != Some(track);
-        self.gain_lane.track = Some(track);
+        let changed = self.tracks.gain_lane.track != Some(track);
+        self.tracks.gain_lane.track = Some(track);
         if changed {
             let first = self
                 .state
@@ -335,12 +340,12 @@ impl EditorView {
                 .and_then(|state| state.project.track(track))
                 .and_then(|source| source.gain_envelope().first())
                 .map(|point| point.beat);
-            self.gain_lane.set_single_selection(first);
-            self.gain_lane.draft = None;
-            self.gain_lane.group_draft = None;
-            self.gain_lane.marquee = None;
-            self.gain_lane.gain = None;
-            self.gain_lane.error = None;
+            self.tracks.gain_lane.set_single_selection(first);
+            self.tracks.gain_lane.draft = None;
+            self.tracks.gain_lane.group_draft = None;
+            self.tracks.gain_lane.marquee = None;
+            self.tracks.gain_lane.gain = None;
+            self.tracks.gain_lane.error = None;
         }
     }
 
@@ -348,7 +353,8 @@ impl EditorView {
     /// recovery preview first, then canonical track gain. Keeps the released
     /// gesture value across repaints until the exact terminal installs state.
     pub(super) fn live_track_gain_display(&self, track: TrackId, canonical: f32) -> f32 {
-        self.track_gain_controls
+        self.tracks
+            .gain_controls
             .displayed_track_gain(self.project_generation, track)
             .or_else(|| {
                 self.device_panel
@@ -372,54 +378,59 @@ impl EditorView {
         // This compact editor replaces the open detail body, leaving real track rows at minimum size.
         self.audio_detail.clip_view_open = false;
         self.select_track(track, window);
-        self.automation_view
+        self.tracks
+            .automation_view
             .devices
             .clear_main(super::device_panel::DevicePanelOwner::Track(track));
-        self.gain_lane.track = Some(track);
-        self.gain_lane.selected = self
+        self.tracks.gain_lane.track = Some(track);
+        self.tracks.gain_lane.selected = self
             .state
             .as_ref()
             .and_then(|state| state.project.track(track))
             .and_then(|track| track.gain_envelope().first())
             .map(|point| point.beat);
-        self.gain_lane.gain = None;
-        self.gain_lane.error = None;
+        self.tracks.gain_lane.gain = None;
+        self.tracks.gain_lane.error = None;
         cx.notify();
     }
     pub(super) fn cancel_gain_draft(&mut self, cx: &mut Context<Self>) -> bool {
         if self.cancel_device_automation_draft(cx) {
             return true;
         }
-        if self.gain_recorder.blocks_edits() {
+        if self.recording.gain.blocks_edits() {
             self.cancel_gain_recording();
             cx.notify();
             return true;
         }
-        let interacting = [&self.gain_lane.gain].into_iter().flatten().any(|binding| {
-            binding.entity.read(cx).is_interacting() || binding.entity.read(cx).is_editing()
-        });
-        let marquee_cancelled = if let Some(marquee) = self.gain_lane.marquee.take() {
-            self.gain_lane
+        let interacting = [&self.tracks.gain_lane.gain]
+            .into_iter()
+            .flatten()
+            .any(|binding| {
+                binding.entity.read(cx).is_interacting() || binding.entity.read(cx).is_editing()
+            });
+        let marquee_cancelled = if let Some(marquee) = self.tracks.gain_lane.marquee.take() {
+            self.tracks
+                .gain_lane
                 .set_selection(marquee.base_selection, marquee.base_primary);
             true
         } else {
             false
         };
-        let group_cancelled = self.gain_lane.group_draft.take().is_some();
-        let changed = self.gain_lane.draft.take().is_some()
+        let group_cancelled = self.tracks.gain_lane.group_draft.take().is_some();
+        let changed = self.tracks.gain_lane.draft.take().is_some()
             || group_cancelled
             || marquee_cancelled
             || interacting;
         if changed {
             // Dropping the local bindings cancels their text/gesture drafts without a commit event.
-            self.gain_lane.gain = None;
-            self.gain_lane.error = None;
+            self.tracks.gain_lane.gain = None;
+            self.tracks.gain_lane.error = None;
             cx.notify();
         }
         changed
     }
     fn gain_point(&self) -> Option<GainPoint> {
-        let lane = &self.gain_lane;
+        let lane = &self.tracks.gain_lane;
         self.state
             .as_ref()?
             .project
@@ -433,7 +444,7 @@ impl EditorView {
         let Some(state) = self.state.as_ref() else {
             return false;
         };
-        let Some(track) = self.gain_lane.track else {
+        let Some(track) = self.tracks.gain_lane.track else {
             return false;
         };
         if state
@@ -441,21 +452,21 @@ impl EditorView {
             .track(track)
             .is_some_and(|source| !source.gain_lane().spans().is_empty())
         {
-            self.gain_lane.error = Some(
+            self.tracks.gain_lane.error = Some(
                 "recorded touch spans are read-only · clear lane before editing the base curve"
                     .into(),
             );
             return false;
         }
         if self.edit_pending()
-            || self.gain_lane.pending.is_some()
+            || self.tracks.gain_lane.pending.is_some()
             || self.persistence.opening_project
             || self.persistence.close_prompt_open
             || self.device_panel.gesture.snapshot().is_some()
         {
             return false;
         }
-        self.gain_lane.draft = Some(Draft {
+        self.tracks.gain_lane.draft = Some(Draft {
             generation: self.project_generation,
             revision: state.revision,
             track,
@@ -465,11 +476,11 @@ impl EditorView {
             snap: None,
             snap_release_pos: None,
         });
-        self.gain_lane.error = None;
+        self.tracks.gain_lane.error = None;
         true
     }
     fn finish_gain_draft(&mut self) {
-        let Some(draft) = self.gain_lane.draft.take() else {
+        let Some(draft) = self.tracks.gain_lane.draft.take() else {
             return;
         };
         let Some(state) = self.state.as_ref() else {
@@ -477,9 +488,9 @@ impl EditorView {
         };
         if draft.generation != self.project_generation
             || draft.revision != state.revision
-            || self.gain_lane.track != Some(draft.track)
+            || self.tracks.gain_lane.track != Some(draft.track)
         {
-            self.gain_lane.error = Some("gain draft refused · project changed".into());
+            self.tracks.gain_lane.error = Some("gain draft refused · project changed".into());
             return;
         }
         let Some(track) = state.project.track(draft.track) else {
@@ -490,15 +501,15 @@ impl EditorView {
             .and_then(|beat| track.gain_envelope().iter().find(|p| p.beat == beat))
             == Some(&draft.point)
         {
-            self.gain_lane.selected = Some(draft.point.beat);
-            self.gain_lane.gain = None;
+            self.tracks.gain_lane.selected = Some(draft.point.beat);
+            self.tracks.gain_lane.gain = None;
             return;
         }
         let points = match replacement(track.gain_envelope(), draft.from, draft.point) {
             Ok(points) => points,
             Err(reason) => {
-                self.gain_lane.error = Some(reason.into());
-                self.gain_lane.draft = Some(draft);
+                self.tracks.gain_lane.error = Some(reason.into());
+                self.tracks.gain_lane.draft = Some(draft);
                 return;
             }
         };
@@ -515,9 +526,11 @@ impl EditorView {
         } else {
             GainLaneEdit::Replace(points)
         };
-        self.gain_lane.set_single_selection(Some(draft.point.beat));
-        self.gain_lane.gain = None;
-        self.gain_lane.pending = Some(PendingGain::new(draft, edit.clone()));
+        self.tracks
+            .gain_lane
+            .set_single_selection(Some(draft.point.beat));
+        self.tracks.gain_lane.gain = None;
+        self.tracks.gain_lane.pending = Some(PendingGain::new(draft, edit.clone()));
         if !self.enqueue(Request::GainLane {
             project_generation: draft.generation,
             revision: draft.revision,
@@ -529,10 +542,10 @@ impl EditorView {
     }
     pub(super) fn gain_edit(&mut self, edit: GainLaneEdit, cx: &Context<Self>) {
         if !self.gain_action_admitted(cx) || self.edit_pending() {
-            self.gain_lane.error = Some("finish or cancel the local draft first".into());
+            self.tracks.gain_lane.error = Some("finish or cancel the local draft first".into());
             return;
         }
-        let Some(track) = self.gain_lane.track else {
+        let Some(track) = self.tracks.gain_lane.track else {
             return;
         };
         let Some(state) = self.state.as_ref() else {
@@ -549,11 +562,12 @@ impl EditorView {
         if !self.gain_action_admitted(cx) {
             return;
         }
-        let Some(track) = self
-            .state
-            .as_ref()
-            .and_then(|state| self.gain_lane.track.and_then(|id| state.project.track(id)))
-        else {
+        let Some(track) = self.state.as_ref().and_then(|state| {
+            self.tracks
+                .gain_lane
+                .track
+                .and_then(|id| state.project.track(id))
+        }) else {
             return;
         };
         let points = track.gain_envelope();
@@ -562,28 +576,29 @@ impl EditorView {
         }
         let index = points
             .iter()
-            .position(|point| Some(point.beat) == self.gain_lane.selected)
+            .position(|point| Some(point.beat) == self.tracks.gain_lane.selected)
             .unwrap_or(0);
         let index = if forward {
             (index + 1) % points.len()
         } else {
             (index + points.len() - 1) % points.len()
         };
-        self.gain_lane
+        self.tracks
+            .gain_lane
             .set_single_selection(Some(points[index].beat));
-        self.gain_lane.gain = None;
+        self.tracks.gain_lane.gain = None;
     }
 
     pub(super) fn delete_selected_gain_points(&mut self, cx: &Context<Self>) -> bool {
-        let selected = self.gain_lane.effective_selected();
+        let selected = self.tracks.gain_lane.effective_selected();
         if selected.is_empty() {
             return false;
         }
         if !self.gain_action_admitted(cx) || self.edit_pending() {
-            self.gain_lane.error = Some("finish or cancel the local draft first".into());
+            self.tracks.gain_lane.error = Some("finish or cancel the local draft first".into());
             return false;
         }
-        let Some(track_id) = self.gain_lane.track else {
+        let Some(track_id) = self.tracks.gain_lane.track else {
             return false;
         };
         let Some(state) = self.state.as_ref() else {
@@ -593,7 +608,7 @@ impl EditorView {
             return false;
         };
         if !track.gain_lane().spans().is_empty() {
-            self.gain_lane.error = Some(
+            self.tracks.gain_lane.error = Some(
                 "recorded touch spans are read-only · clear lane before editing the base curve"
                     .into(),
             );
@@ -615,15 +630,15 @@ impl EditorView {
                 GainLaneEdit::Clear
             } else {
                 if let Err(reason) = hex_project::validate_gain_envelope(&remaining) {
-                    self.gain_lane.error = Some(reason.0.into());
+                    self.tracks.gain_lane.error = Some(reason.0.into());
                     return false;
                 }
                 GainLaneEdit::Replace(remaining)
             }
         };
-        self.gain_lane.clear_selection();
-        self.gain_lane.gain = None;
-        self.gain_lane.error = None;
+        self.tracks.gain_lane.clear_selection();
+        self.tracks.gain_lane.gain = None;
+        self.tracks.gain_lane.error = None;
         self.gain_edit(edit, cx);
         true
     }
@@ -639,7 +654,7 @@ impl EditorView {
         let pos = [f32::from(event.position.x), f32::from(event.position.y)];
         let click_count = event.click_count;
         let modifiers = event.modifiers;
-        let Some(track_id) = self.gain_lane.track else {
+        let Some(track_id) = self.tracks.gain_lane.track else {
             return false;
         };
         let Some(track) = state.project.track(track_id) else {
@@ -655,7 +670,7 @@ impl EditorView {
             return false;
         }
         let free = modifiers.platform;
-        let selected = self.gain_lane.selected;
+        let selected = self.tracks.gain_lane.selected;
         let hit = track
             .gain_envelope()
             .iter()
@@ -670,23 +685,23 @@ impl EditorView {
         if let Some(hit_point) = hit {
             if click_count == 2 && !modifiers.shift && !modifiers.platform && !modifiers.alt {
                 if !track.gain_lane().spans().is_empty() {
-                    self.gain_lane.error = Some(
+                    self.tracks.gain_lane.error = Some(
                         "recorded touch spans are read-only · clear lane before editing the base curve"
                             .into(),
                     );
                     return false;
                 }
                 if self.edit_pending()
-                    || self.gain_lane.pending.is_some()
+                    || self.tracks.gain_lane.pending.is_some()
                     || self.persistence.opening_project
                     || self.persistence.close_prompt_open
                     || self.device_panel.gesture.snapshot().is_some()
                 {
                     return false;
                 }
-                self.gain_lane.clear_selection();
-                self.gain_lane.gain = None;
-                self.gain_lane.error = None;
+                self.tracks.gain_lane.clear_selection();
+                self.tracks.gain_lane.gain = None;
+                self.tracks.gain_lane.error = None;
                 self.gain_edit(GainLaneEdit::Remove(hit_point.beat), cx);
                 return true;
             }
@@ -696,29 +711,29 @@ impl EditorView {
                 } else {
                     hex_widgets::MarqueeMode::Add
                 };
-                let base = self.gain_lane.effective_selected();
+                let base = self.tracks.gain_lane.effective_selected();
                 let next = mode.combine(&base, &[hit_point.beat]);
                 let primary = if next.binary_search(&hit_point.beat).is_ok() {
                     Some(hit_point.beat)
                 } else {
                     next.first().copied()
                 };
-                self.gain_lane.set_selection(next, primary);
-                self.gain_lane.gain = None;
-                self.gain_lane.error = None;
+                self.tracks.gain_lane.set_selection(next, primary);
+                self.tracks.gain_lane.gain = None;
+                self.tracks.gain_lane.error = None;
                 return true;
             }
-            let current_selected = self.gain_lane.effective_selected();
-            if current_selected.len() > 1 && self.gain_lane.is_selected(hit_point.beat) {
+            let current_selected = self.tracks.gain_lane.effective_selected();
+            if current_selected.len() > 1 && self.tracks.gain_lane.is_selected(hit_point.beat) {
                 if !track.gain_lane().spans().is_empty() {
-                    self.gain_lane.error = Some(
+                    self.tracks.gain_lane.error = Some(
                         "recorded touch spans are read-only · clear lane before editing the base curve"
                             .into(),
                     );
                     return false;
                 }
                 if self.edit_pending()
-                    || self.gain_lane.pending.is_some()
+                    || self.tracks.gain_lane.pending.is_some()
                     || self.persistence.opening_project
                     || self.persistence.close_prompt_open
                     || self.device_panel.gesture.snapshot().is_some()
@@ -734,7 +749,7 @@ impl EditorView {
                         rest.push(pt);
                     }
                 }
-                self.gain_lane.group_draft = Some(GroupDraft {
+                self.tracks.gain_lane.group_draft = Some(GroupDraft {
                     generation: self.project_generation,
                     revision: state.revision,
                     track: track_id,
@@ -750,16 +765,18 @@ impl EditorView {
                     snap: None,
                     snap_release_pos: None,
                 });
-                self.gain_lane.gain = None;
-                self.gain_lane.error = None;
+                self.tracks.gain_lane.gain = None;
+                self.tracks.gain_lane.error = None;
                 return true;
             }
             if !self.begin_gain_draft(Some(hit_point.beat), hit_point) {
                 return false;
             }
-            self.gain_lane.set_single_selection(Some(hit_point.beat));
-            self.gain_lane.gain = None;
-            if let Some(draft) = self.gain_lane.draft.as_mut() {
+            self.tracks
+                .gain_lane
+                .set_single_selection(Some(hit_point.beat));
+            self.tracks.gain_lane.gain = None;
+            if let Some(draft) = self.tracks.gain_lane.draft.as_mut() {
                 draft.pointer = Some((pos, viewport, rect));
             }
             return true;
@@ -778,12 +795,12 @@ impl EditorView {
             hex_widgets::MarqueeMode::Replace
         };
         let explicit = modifiers.shift || modifiers.platform;
-        let base_selection = self.gain_lane.effective_selected();
-        let base_primary = self.gain_lane.selected;
+        let base_selection = self.tracks.gain_lane.effective_selected();
+        let base_primary = self.tracks.gain_lane.selected;
         if !explicit {
             let Some(beat) = pointer_beat(
                 &state.project,
-                self.snap_grid.with_platform_modifier(free),
+                self.timeline_nav.snap_grid.with_platform_modifier(free),
                 viewport,
                 rect,
                 pos[0],
@@ -794,7 +811,7 @@ impl EditorView {
                 incoming_gain: None,
                 beat,
                 gain: pointer_gain(rect, pos[1]),
-                outgoing: if self.automation_view.step_mode {
+                outgoing: if self.tracks.automation_view.step_mode {
                     hex_project::GainInterpolation::Step
                 } else {
                     hex_project::GainInterpolation::Linear
@@ -803,13 +820,13 @@ impl EditorView {
             if !self.begin_gain_draft(None, point) {
                 return false;
             }
-            self.gain_lane.set_single_selection(Some(point.beat));
-            self.gain_lane.gain = None;
-            if let Some(draft) = self.gain_lane.draft.as_mut() {
+            self.tracks.gain_lane.set_single_selection(Some(point.beat));
+            self.tracks.gain_lane.gain = None;
+            if let Some(draft) = self.tracks.gain_lane.draft.as_mut() {
                 draft.pointer = Some((pos, viewport, rect));
             }
         }
-        self.gain_lane.marquee = Some(MarqueeDraft {
+        self.tracks.gain_lane.marquee = Some(MarqueeDraft {
             generation: self.project_generation,
             revision: state.revision,
             track: track_id,
@@ -826,10 +843,10 @@ impl EditorView {
 
     /// Enters vertical value-snap mode while dragging a track gain automation node or group.
     pub(in crate::editor) fn begin_gain_automation_snap(&mut self, pos: [f32; 2]) -> bool {
-        if self.gain_lane.marquee.is_some() {
+        if self.tracks.gain_lane.marquee.is_some() {
             return false;
         }
-        if let Some(group_draft) = self.gain_lane.group_draft.as_mut() {
+        if let Some(group_draft) = self.tracks.gain_lane.group_draft.as_mut() {
             if group_draft.snap.is_some() {
                 return true;
             }
@@ -847,7 +864,7 @@ impl EditorView {
             self.move_gain_pointer(cursor, false);
             return true;
         }
-        if let Some(draft) = self.gain_lane.draft.as_mut()
+        if let Some(draft) = self.tracks.gain_lane.draft.as_mut()
             && let Some((origin, _, _)) = draft.pointer
         {
             if draft.snap.is_some() {
@@ -872,7 +889,7 @@ impl EditorView {
 
     /// Exits vertical value-snap mode while preserving the snapped position until further drag motion.
     pub(in crate::editor) fn end_gain_automation_snap(&mut self, pos: [f32; 2]) -> bool {
-        if let Some(group_draft) = self.gain_lane.group_draft.as_mut()
+        if let Some(group_draft) = self.tracks.gain_lane.group_draft.as_mut()
             && let Some(snap) = group_draft.snap.take()
         {
             group_draft.snap_release_pos = Some(if pos.iter().all(|v| v.is_finite()) {
@@ -882,7 +899,7 @@ impl EditorView {
             });
             return true;
         }
-        if let Some(draft) = self.gain_lane.draft.as_mut()
+        if let Some(draft) = self.tracks.gain_lane.draft.as_mut()
             && let Some(snap) = draft.snap.take()
         {
             draft.snap_release_pos = Some(if pos.iter().all(|v| v.is_finite()) {
@@ -902,11 +919,11 @@ impl EditorView {
         let Some(state) = self.state.as_ref().cloned() else {
             return false;
         };
-        if let Some(marquee_draft) = self.gain_lane.marquee.as_mut() {
+        if let Some(marquee_draft) = self.tracks.gain_lane.marquee.as_mut() {
             marquee_draft.marquee.update(pos);
             if marquee_draft.explicit || marquee_draft.marquee.crossed_threshold() {
                 // Dragging across blank space promotes from blank-click add to marquee selection.
-                self.gain_lane.draft = None;
+                self.tracks.gain_lane.draft = None;
                 let track_id = marquee_draft.track;
                 let viewport = marquee_draft.viewport;
                 let rect = marquee_draft.rect;
@@ -921,14 +938,14 @@ impl EditorView {
                         Some((point.beat, [x, y]))
                     }));
                     let combined = mode.combine(&base_selection, &hits);
-                    self.gain_lane.set_selection(combined, None);
-                    self.gain_lane.gain = None;
-                    self.gain_lane.error = None;
+                    self.tracks.gain_lane.set_selection(combined, None);
+                    self.tracks.gain_lane.gain = None;
+                    self.tracks.gain_lane.error = None;
                 }
                 return true;
             }
         }
-        if let Some(group_draft) = self.gain_lane.group_draft.as_mut() {
+        if let Some(group_draft) = self.tracks.gain_lane.group_draft.as_mut() {
             let origin = group_draft.origin;
             let viewport = group_draft.viewport;
             let rect = group_draft.rect;
@@ -963,7 +980,7 @@ impl EditorView {
                     let new_beat = if (pos[0] - origin[0]).abs() > 2.0 {
                         let Some(beat) = pointer_beat(
                             &state.project,
-                            self.snap_grid.with_platform_modifier(free),
+                            self.timeline_nav.snap_grid.with_platform_modifier(free),
                             viewport,
                             rect,
                             pos[0],
@@ -991,7 +1008,8 @@ impl EditorView {
                     .checked_add(beat_delta)
                     .and_then(|v| u64::try_from(v).ok())
                 else {
-                    self.gain_lane.error = Some("group move refused · beat out of range".into());
+                    self.tracks.gain_lane.error =
+                        Some("group move refused · beat out of range".into());
                     return true;
                 };
                 let beat = BeatTime::from_raw(raw);
@@ -1019,20 +1037,20 @@ impl EditorView {
                 .windows(2)
                 .any(|pair| pair[0].beat == pair[1].beat);
             if has_duplicate_beat {
-                self.gain_lane.error = Some("group move refused · beat is occupied".into());
+                self.tracks.gain_lane.error = Some("group move refused · beat is occupied".into());
                 return true;
             }
             if let Err(reason) = hex_project::validate_gain_envelope(&candidate) {
-                self.gain_lane.error = Some(reason.0.into());
+                self.tracks.gain_lane.error = Some(reason.0.into());
                 return true;
             }
             group_draft.preview = candidate;
             group_draft.selected_after = moved_beats;
             group_draft.primary_after = new_beat;
-            self.gain_lane.error = None;
+            self.tracks.gain_lane.error = None;
             return true;
         }
-        let Some(draft) = self.gain_lane.draft.as_mut() else {
+        let Some(draft) = self.tracks.gain_lane.draft.as_mut() else {
             return false;
         };
         let Some((origin, viewport, rect)) = draft.pointer else {
@@ -1069,7 +1087,7 @@ impl EditorView {
             if (pos[0] - origin[0]).abs() > 2.0 {
                 let Some(beat) = pointer_beat(
                     &state.project,
-                    self.snap_grid.with_platform_modifier(free),
+                    self.timeline_nav.snap_grid.with_platform_modifier(free),
                     viewport,
                     rect,
                     pos[0],
@@ -1082,7 +1100,7 @@ impl EditorView {
                 draft.point.gain = pointer_gain(rect, pos[1]);
             }
         }
-        self.gain_lane.error = state
+        self.tracks.gain_lane.error = state
             .project
             .track(draft.track)
             .and_then(|track| replacement(track.gain_envelope(), draft.from, draft.point).err())
@@ -1091,11 +1109,11 @@ impl EditorView {
     }
 
     fn finish_gain_pointer(&mut self, pos: [f32; 2], free: bool) -> bool {
-        if let Some(marquee_draft) = self.gain_lane.marquee.take() {
+        if let Some(marquee_draft) = self.tracks.gain_lane.marquee.take() {
             let mut marquee = marquee_draft.marquee;
             marquee.update(pos);
             if marquee_draft.explicit || marquee.crossed_threshold() {
-                self.gain_lane.draft = None;
+                self.tracks.gain_lane.draft = None;
                 if let Some(state) = self.state.as_ref()
                     && let Some(track) = state.project.track(marquee_draft.track)
                 {
@@ -1110,17 +1128,17 @@ impl EditorView {
                     let combined = marquee_draft
                         .mode
                         .combine(&marquee_draft.base_selection, &hits);
-                    self.gain_lane.set_selection(combined, None);
-                    self.gain_lane.gain = None;
-                    self.gain_lane.error = None;
+                    self.tracks.gain_lane.set_selection(combined, None);
+                    self.tracks.gain_lane.gain = None;
+                    self.tracks.gain_lane.error = None;
                 }
                 return true;
             }
             // Blank click below marquee threshold: fall through to commit the blank-click point draft.
         }
-        if self.gain_lane.group_draft.is_some() {
+        if self.tracks.gain_lane.group_draft.is_some() {
             self.move_gain_pointer(pos, free);
-            let Some(group_draft) = self.gain_lane.group_draft.take() else {
+            let Some(group_draft) = self.tracks.gain_lane.group_draft.take() else {
                 return false;
             };
             let Some(state) = self.state.as_ref() else {
@@ -1128,9 +1146,9 @@ impl EditorView {
             };
             if group_draft.generation != self.project_generation
                 || group_draft.revision != state.revision
-                || self.gain_lane.track != Some(group_draft.track)
+                || self.tracks.gain_lane.track != Some(group_draft.track)
             {
-                self.gain_lane.error = Some("gain draft refused · project changed".into());
+                self.tracks.gain_lane.error = Some("gain draft refused · project changed".into());
                 return true;
             }
             let Some(track) = state.project.track(group_draft.track) else {
@@ -1138,17 +1156,19 @@ impl EditorView {
             };
             if group_draft.preview == track.gain_envelope() {
                 // Zero-motion click on a member of a multi-selection collapses to that point.
-                self.gain_lane
+                self.tracks
+                    .gain_lane
                     .set_single_selection(Some(group_draft.grabbed.beat));
-                self.gain_lane.gain = None;
-                self.gain_lane.error = None;
+                self.tracks.gain_lane.gain = None;
+                self.tracks.gain_lane.error = None;
                 return true;
             }
             let edit = GainLaneEdit::Replace(group_draft.preview.clone());
-            self.gain_lane
+            self.tracks
+                .gain_lane
                 .set_selection(group_draft.selected_after, Some(group_draft.primary_after));
-            self.gain_lane.gain = None;
-            self.gain_lane.pending = Some(PendingGain::new_group(
+            self.tracks.gain_lane.gain = None;
+            self.tracks.gain_lane.pending = Some(PendingGain::new_group(
                 group_draft.generation,
                 group_draft.revision,
                 group_draft.track,
@@ -1165,7 +1185,12 @@ impl EditorView {
             }
             return true;
         }
-        if self.gain_lane.draft.is_none_or(|d| d.pointer.is_none()) {
+        if self
+            .tracks
+            .gain_lane
+            .draft
+            .is_none_or(|d| d.pointer.is_none())
+        {
             return false;
         }
         self.move_gain_pointer(pos, free);

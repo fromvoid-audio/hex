@@ -426,7 +426,7 @@ impl EditorView {
                         },
                         source_span: Default::default(),
                         viewport,
-                        snap_grid: self.snap_grid,
+                        snap_grid: self.timeline_nav.snap_grid,
                         ghost_waveform: if clip.audio_edit().is_none() {
                             state.waveforms.get(&clip.asset()).cloned()
                         } else {
@@ -528,7 +528,7 @@ impl EditorView {
         // Held/acknowledged fade editing paints after every clip body. Keep the
         // overlay in this lane so automation opacity and clipping still apply.
         let raise_fade = !narrow
-            && !self.automation_view.enabled
+            && !self.tracks.automation_view.enabled
             && active
             && (self.interaction.fade_key_held || self.fade_curve_active(clip_id));
         let mut foreground = div().absolute().inset_0();

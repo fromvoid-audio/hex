@@ -107,7 +107,7 @@ pub(in crate::editor) fn focus_from_workspace(view: &EditorView, window: &mut Wi
     let visible = match view.device_panel.owner {
         None => true,
         Some(DevicePanelOwner::Track(track)) => {
-            !view.track_selection.only_or_empty(track)
+            !view.tracks.selection.only_or_empty(track)
                 || (view.selected_track() == Some(track)
                     && view.state.as_ref().is_some_and(|state| {
                         state
@@ -301,13 +301,14 @@ fn show(
     cx: &mut Context<EditorView>,
 ) {
     let previous_focus = view
+        .interaction
         .context_menu
         .take()
         .and_then(|menu| menu.previous_focus)
         .or_else(|| window.focused(cx));
     let focus = cx.focus_handle();
     window.focus(&focus);
-    view.context_menu = Some(PopupMenu {
+    view.interaction.context_menu = Some(PopupMenu {
         scroll: gpui::ScrollHandle::new(),
         icon_grid: None,
         position,

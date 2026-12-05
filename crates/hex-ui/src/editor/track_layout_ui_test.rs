@@ -73,7 +73,7 @@ fn waveform_detail_starts_at_the_partially_scrolled_track(cx: &mut TestAppContex
     let (mut visual, editor) = project_window(cx, model.project().clone());
     for first in [24, 0] {
         editor.update(&mut visual, |view, cx| {
-            view.track_scroll.list.scroll_to(gpui::ListOffset {
+            view.tracks.scroll.list.scroll_to(gpui::ListOffset {
                 item_ix: first,
                 offset_in_item: px(7.0),
             });
@@ -82,7 +82,7 @@ fn waveform_detail_starts_at_the_partially_scrolled_track(cx: &mut TestAppContex
         visual.run_until_parked();
         editor.read_with(&visual, |view, _| {
             let state = view.state.as_ref().unwrap();
-            let top = view.track_scroll.list.logical_scroll_top();
+            let top = view.tracks.scroll.list.logical_scroll_top();
             assert_eq!(top.item_ix, first);
             let first_height = view.arrangement_list_row_height(first).unwrap();
             let second_height = view.arrangement_list_row_height(first + 1).unwrap();
@@ -105,7 +105,7 @@ fn track_meter_uses_own_peak_and_stays_inside_compact_header(cx: &mut TestAppCon
     let (mut visual, editor, tracks) = fixture(cx, 2);
     visual.update(|_, cx| {
         editor.update(cx, |view, cx| {
-            view.track_meters.set_test_level(tracks[0], [0.5, 0.125]);
+            view.tracks.meters.set_test_level(tracks[0], [0.5, 0.125]);
             cx.notify();
         })
     });
@@ -486,7 +486,8 @@ fn variable_rows_keep_scroll_anchor_and_reset_measurements_for_reused_project_id
     let handle = bounds(&mut visual, "track-height-resize", track).center();
     drag(&mut visual, handle, point(handle.x, handle.y + px(80.0)));
     editor.update(&mut visual, |view, cx| {
-        view.track_scroll
+        view.tracks
+            .scroll
             .scroll_to_item(12, gpui::ScrollStrategy::Top);
         cx.notify();
     });
@@ -517,7 +518,7 @@ fn variable_rows_keep_scroll_anchor_and_reset_measurements_for_reused_project_id
         let total = tracks.iter().map(|id| view.track_height(*id)).sum::<f32>();
         let height = view.timeline_caches.arrangement_bounds.unwrap().height;
         assert!(
-            (f32::from(view.track_scroll.max_offset().height)
+            (f32::from(view.tracks.scroll.max_offset().height)
                 - (total + height * 0.2 - height).max(0.0))
             .abs()
                 <= 1.0,
@@ -599,7 +600,9 @@ fn selected_lane_paint_tracks_virtualized_scrolling_and_compact_window(cx: &mut 
     };
     assert!(!visual.rendered_filled_quads(tint(tracks[0])).is_empty());
     editor.update(&mut visual, |v, cx| {
-        v.track_scroll.scroll_to_item(20, gpui::ScrollStrategy::Top);
+        v.tracks
+            .scroll
+            .scroll_to_item(20, gpui::ScrollStrategy::Top);
         cx.notify();
     });
     visual.run_until_parked();
@@ -612,7 +615,7 @@ fn selected_lane_paint_tracks_virtualized_scrolling_and_compact_window(cx: &mut 
     visual.run_until_parked();
     assert!(!visual.rendered_filled_quads(tint(tracks[20])).is_empty());
     editor.update(&mut visual, |v, cx| {
-        v.track_scroll.scroll_to_item(0, gpui::ScrollStrategy::Top);
+        v.tracks.scroll.scroll_to_item(0, gpui::ScrollStrategy::Top);
         cx.notify();
     });
     visual.run_until_parked();
@@ -1012,7 +1015,7 @@ fn command_h_overview_defers_to_text_numeric_modal_nested_focus_and_resize_captu
     let name = bounds(&mut visual, "track-name", track).center();
     visual.simulate_click(name, Modifiers::default());
     visual.simulate_keystrokes("cmd-r cmd-h");
-    editor.read_with(&visual, |view, _| assert!(view.track_name.is_editing()));
+    editor.read_with(&visual, |view, _| assert!(view.tracks.name.is_editing()));
     assert_heights(&mut visual, &tracks, &[44.0]);
     visual.simulate_keystrokes("escape");
     super::tempo_input_ui_test::begin(&mut visual);
@@ -1085,7 +1088,7 @@ fn h_enabled_keyboard_owns_note_69_and_release_while_pending_edits_block_overvie
             view.worker_requests_pending, before,
             "MIDI note must not add a track"
         );
-        let notes: Vec<_> = view.computer_keyboard.physical_notes().collect();
+        let notes: Vec<_> = view.recording.computer_keyboard.physical_notes().collect();
         assert_eq!(notes.len(), 1);
         assert_eq!(notes[0].pitch, 66);
     });
@@ -1097,11 +1100,11 @@ fn h_enabled_keyboard_owns_note_69_and_release_while_pending_edits_block_overvie
         is_held: false,
     });
     let input = editor.read_with(&visual, |view, _| {
-        assert!(view.computer_keyboard.enabled);
-        let notes: Vec<_> = view.computer_keyboard.physical_notes().collect();
+        assert!(view.recording.computer_keyboard.enabled);
+        let notes: Vec<_> = view.recording.computer_keyboard.physical_notes().collect();
         assert_eq!(notes.len(), 1);
         assert_eq!((notes[0].pitch, notes[0].velocity), (69, 100));
-        let input = view.computer_keyboard.input.as_ref().unwrap();
+        let input = view.recording.computer_keyboard.input.as_ref().unwrap();
         assert_eq!((input.key_word(9).unwrap() & 255) - 1, 69);
         Arc::clone(input)
     });
@@ -1112,7 +1115,7 @@ fn h_enabled_keyboard_owns_note_69_and_release_while_pending_edits_block_overvie
         is_held: true,
     });
     editor.read_with(&visual, |view, _| {
-        assert_eq!(view.computer_keyboard.physical_notes().count(), 1)
+        assert_eq!(view.recording.computer_keyboard.physical_notes().count(), 1)
     });
     assert_eq!(
         input.key_word(9),
@@ -1123,12 +1126,12 @@ fn h_enabled_keyboard_owns_note_69_and_release_while_pending_edits_block_overvie
         keystroke: Keystroke::parse("shift-h").unwrap(),
     });
     editor.read_with(&visual, |view, _| {
-        assert_eq!(view.computer_keyboard.physical_notes().count(), 0)
+        assert_eq!(view.recording.computer_keyboard.physical_notes().count(), 0)
     });
     assert_eq!(input.key_word(9), Some(0));
     visual.simulate_keystrokes("m");
     editor.update(&mut visual, |view, _| {
-        assert!(!view.computer_keyboard.enabled);
+        assert!(!view.recording.computer_keyboard.enabled);
         assert!(view.enqueue(Request::Edit(Command::from(
             hex_project::TrackCommand::AddTrack {
                 name: "pending".into()
@@ -1215,7 +1218,8 @@ mod main_size_tests;
 fn arrangement_z_fits_selected_track_span_and_v_restores_both_axes(cx: &mut TestAppContext) {
     let (mut visual, editor, tracks) = fixture(cx, 12);
     editor.update(&mut visual, |view, cx| {
-        view.track_scroll
+        view.tracks
+            .scroll
             .scroll_to_item(6, gpui::ScrollStrategy::Top);
         cx.notify();
     });
@@ -1224,7 +1228,7 @@ fn arrangement_z_fits_selected_track_span_and_v_restores_both_axes(cx: &mut Test
     drag(&mut visual, resize, point(resize.x, resize.y + px(40.0)));
     let before = editor.update(&mut visual, |view, cx| {
         view.selected_track = Some(tracks[7]);
-        view.track_selection.replace(&tracks[6..8]);
+        view.tracks.selection.replace(&tracks[6..8]);
         view.interaction.time_selection = Some(super::time_selection::TimeSelection {
             anchor_track: Some(tracks[6]),
             end_track: Some(tracks[7]),
@@ -1235,7 +1239,7 @@ fn arrangement_z_fits_selected_track_span_and_v_restores_both_axes(cx: &mut Test
             start: 24_000,
             length: 192_000,
         });
-        view.track_scroll.list.scroll_to(gpui::ListOffset {
+        view.tracks.scroll.list.scroll_to(gpui::ListOffset {
             item_ix: 2,
             offset_in_item: px(7.0),
         });
@@ -1250,7 +1254,7 @@ fn arrangement_z_fits_selected_track_span_and_v_restores_both_axes(cx: &mut Test
     });
     visual.run_until_parked();
     let scroll = editor.read_with(&visual, |view, _| {
-        view.track_scroll.list.logical_scroll_top()
+        view.tracks.scroll.list.logical_scroll_top()
     });
     visual.update(|window, cx| editor.update(cx, |view, _| view.focus.focus(window)));
     visual.simulate_keystrokes("z");
@@ -1291,7 +1295,7 @@ fn arrangement_z_fits_selected_track_span_and_v_restores_both_axes(cx: &mut Test
         assert_eq!(view.track_body_height(tracks[7]), before.1);
         assert_eq!(view.main_track_height(), before.2);
         assert_eq!(view.viewport, before.3);
-        let restored = view.track_scroll.list.logical_scroll_top();
+        let restored = view.tracks.scroll.list.logical_scroll_top();
         assert_eq!(
             (restored.item_ix, restored.offset_in_item),
             (scroll.item_ix, scroll.offset_in_item)
@@ -1344,8 +1348,10 @@ fn bottom_scroll_keeps_empty_track_space_without_synthetic_tracks(cx: &mut TestA
                 visual.simulate_resize(size(px(width), px(height)));
                 visual.run_until_parked();
                 editor.update(&mut visual, |view, cx| {
-                    let maximum = view.track_scroll.max_offset();
-                    view.track_scroll.set_offset(point(px(0.), -maximum.height));
+                    let maximum = view.tracks.scroll.max_offset();
+                    view.tracks
+                        .scroll
+                        .set_offset(point(px(0.), -maximum.height));
                     cx.notify();
                 });
                 visual.run_until_parked();
@@ -1355,20 +1361,20 @@ fn bottom_scroll_keeps_empty_track_space_without_synthetic_tracks(cx: &mut TestA
                     *tracks.last().unwrap(),
                 );
                 editor.read_with(&visual, |view, _| {
-                    let viewport = view.track_scroll.list.viewport_bounds();
+                    let viewport = view.tracks.scroll.list.viewport_bounds();
                     let gap = f32::from(viewport.bottom() - last.bottom());
                     let reserve = f32::from(viewport.size.height) * 0.2;
                     assert!(
                         gap >= reserve - 1.,
                         "bottom gap {gap} must retain at least {reserve} pixels"
                     );
-                    if view.track_scroll.max_offset().height > px(0.) {
+                    if view.tracks.scroll.max_offset().height > px(0.) {
                         assert!(
                             (gap - reserve).abs() <= 1.,
                             "scrollable bottom gap must match viewport reserve: {gap} vs {reserve}"
                         );
                     }
-                    assert_eq!(view.track_scroll.list.item_count(), tracks.len());
+                    assert_eq!(view.tracks.scroll.list.item_count(), tracks.len());
                     assert_eq!(view.state.as_ref().unwrap().project.snapshot(), original);
                 });
             }
@@ -1603,7 +1609,7 @@ fn per_track_resize_draft_and_rename_do_not_invalidate_unrelated_track_headers(
     visual.simulate_keystrokes("cmd-r");
     visual.run_until_parked();
     assert!(
-        editor.read_with(&visual, |view, _| view.track_name.is_editing()),
+        editor.read_with(&visual, |view, _| view.tracks.name.is_editing()),
         "cmd-r on focused track header must enter inline rename mode"
     );
     let after_open_rename_counts = counts(&visual);

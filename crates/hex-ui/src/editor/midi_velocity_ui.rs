@@ -579,7 +579,7 @@ impl EditorView {
                             }
                             down.update(cx, |view, cx| {
                                 if view.edit_pending()
-                                    || view.context_menu.is_some()
+                                    || view.interaction.context_menu.is_some()
                                     || view
                                         .velocity_context(captured.bounds)
                                         .is_none_or(|current| current != captured)

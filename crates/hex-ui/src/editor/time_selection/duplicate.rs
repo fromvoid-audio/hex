@@ -98,10 +98,10 @@ impl EditorView {
             || self.persistence.automation_close_preflight.frozen()
             || self.interaction.time_selection_gesture.is_some()
             || self.interaction.time_range_move_gesture.is_some()
-            || self.clip_name_edit.is_some()
-            || self.sections.naming()
-            || self.track_name.is_editing()
-            || self.context_menu.is_some()
+            || self.interaction.clip_name_edit.is_some()
+            || self.timeline_nav.sections.naming()
+            || self.tracks.name.is_editing()
+            || self.interaction.context_menu.is_some()
             || self.persistence.save_dialog_open
             || self.persistence.export_dialog_open
     }
@@ -129,7 +129,7 @@ impl EditorView {
             track: range.tracks()[0],
             frame: range.end(),
         })
-        .with_locked_automation(self.automation_view.locked);
+        .with_locked_automation(self.tracks.automation_view.locked);
         let Some(selection_intent_epoch) = self.interaction.selection_intent_epoch else {
             self.error = Some(
                 "selection intent exhausted · reopen the editor before moving or copying time"
@@ -356,7 +356,7 @@ impl EditorView {
             track: source.tracks()[0],
             frame: source.end(),
         })
-        .with_locked_automation(self.automation_view.locked);
+        .with_locked_automation(self.tracks.automation_view.locked);
         self.interaction.ahead_time_range_move = Some(PendingTimeRangeMove {
             source,
             range,

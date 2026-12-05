@@ -209,8 +209,8 @@ impl EditorView {
                 device_duplicate: self.device_panel.pending_duplicate_matches(request),
                 midi_drag: self.pending_midi_drag_matches(request),
                 fade: self.pending_fade_matches(request),
-                locator_move: self.locators.matches(request),
-                locator_add: self.locators.queued_add_frame(request),
+                locator_move: self.timeline_nav.locators.matches(request),
+                locator_add: self.timeline_nav.locators.queued_add_frame(request),
                 clip_gain: self.clip_gain_matches(request),
                 clip_activation: self.clip_activation_matches(request),
                 gain: self.pending_gain_matches(request),
@@ -357,10 +357,13 @@ impl EditorView {
             self.midi_drag_submitted();
         }
         if kinds.locator_move {
-            self.locators.submitted(self.worker_requests_pending);
+            self.timeline_nav
+                .locators
+                .submitted(self.worker_requests_pending);
         }
         if let Some(frame) = kinds.locator_add {
-            self.locators
+            self.timeline_nav
+                .locators
                 .add_submitted(frame, self.worker_requests_pending);
         }
         if kinds.fade {
@@ -543,7 +546,7 @@ impl EditorView {
             visible |= self.device_panel.pending_duplicate.take().is_some();
         }
         if kinds.duplicate {
-            visible |= self.duplicate_intent.reject();
+            visible |= self.interaction.duplicate_intent.reject();
         }
         if kinds.midi_drag {
             visible |= self.retire_unsubmitted_midi_drag(request);
@@ -552,10 +555,10 @@ impl EditorView {
             visible |= self.retire_pending_fade();
         }
         if kinds.locator_move {
-            visible |= self.locators.refuse();
+            visible |= self.timeline_nav.locators.refuse();
         }
         if let Some(frame) = kinds.locator_add {
-            visible |= self.locators.refuse_add(frame);
+            visible |= self.timeline_nav.locators.refuse_add(frame);
         }
         if kinds.clip_gain {
             visible |= self.retire_clip_gain();

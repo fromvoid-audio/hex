@@ -316,7 +316,8 @@ fn selected_sources_unchanged(
 
 impl EditorView {
     pub(in crate::editor) fn pending_clip_move_active(&self) -> bool {
-        self.pending_clip_move
+        self.interaction
+            .pending_clip_move
             .as_ref()
             .is_some_and(|p| p.current(self))
     }
@@ -324,7 +325,8 @@ impl EditorView {
     /// Rendering can borrow the held capture or its released successor. Pending
     /// display never passes the held-drag admission check (work is now in flight).
     pub(super) fn displayed_clip_drag(&self) -> Option<&ClipDrag> {
-        self.pending_clip_move
+        self.interaction
+            .pending_clip_move
             .as_ref()
             .filter(|p| p.current(self))
             .map(|p| &p.drag)
@@ -341,6 +343,7 @@ impl EditorView {
     /// The same borrowed payload survives release until its own receipt settles.
     pub(super) fn displayed_clip_move_guide_frame(&self, viewport: Viewport) -> Option<u64> {
         let drag = self
+            .interaction
             .pending_clip_move
             .as_ref()
             .filter(|p| p.current(self))
@@ -355,9 +358,9 @@ impl EditorView {
                         && drag.project_generation == self.project_generation
                         && drag.effective_revision() == state.revision
                         && drag.viewport() == viewport
-                        && drag.snap_grid == self.snap_grid
+                        && drag.snap_grid == self.timeline_nav.snap_grid
                         && (group.ids.len() <= 1
-                            || group.selection_epoch == Some(self.clip_selection.epoch))
+                            || group.selection_epoch == Some(self.interaction.clip_selection.epoch))
                 })
             })?;
         drag.cursor_position().map(|(_, frame)| frame)
@@ -374,8 +377,8 @@ impl EditorView {
         &self,
     ) -> Option<(hex_session::service::ClipMovePreviewDestination, u64)> {
         let drag = self.interaction.active_clip_drag.as_ref()?;
-        let (audio_revision, applied) = self.applied_clip_preview?;
-        let desired = self.expected_clip_preview?;
+        let (audio_revision, applied) = self.interaction.applied_clip_preview?;
+        let desired = self.interaction.expected_clip_preview?;
         let state = self.state.as_ref()?;
         if !self.drag_start_is_current(drag)
             || self
@@ -401,13 +404,14 @@ impl EditorView {
     }
 
     pub(super) fn pending_clip_move_matches(&self, request: &Request) -> bool {
-        self.pending_clip_move
+        self.interaction
+            .pending_clip_move
             .as_ref()
             .is_some_and(|p| p.matches(request))
     }
 
     pub(super) fn clip_move_submitted(&mut self) {
-        if let Some(p) = self.pending_clip_move.as_mut() {
+        if let Some(p) = self.interaction.pending_clip_move.as_mut() {
             p.receipt.submitted(self.worker_requests_pending);
         }
     }
@@ -435,7 +439,7 @@ impl EditorView {
                 group.rebased_revision = Some(event.state.revision);
             }
         }
-        let p = self.pending_clip_move.as_mut()?;
+        let p = self.interaction.pending_clip_move.as_mut()?;
         if p.deferred_submission {
             if event.project_replaced || p.drag.project_generation != self.project_generation {
                 self.retire_pending_clip_move();
@@ -457,10 +461,10 @@ impl EditorView {
             p.observe_source(&event.state.project);
             return None;
         }
-        let pending = self.pending_clip_move.take()?;
+        let pending = self.interaction.pending_clip_move.take()?;
         self.service.retire_arrangement_move_audition();
-        self.expected_clip_preview = None;
-        self.applied_clip_preview = None;
+        self.interaction.expected_clip_preview = None;
+        self.interaction.applied_clip_preview = None;
         let cursor = (disposition == Disposition::Terminal)
             .then(|| committed_drop_cursor(&pending.drag, pending.cursor_epoch, event))
             .flatten();
@@ -487,6 +491,7 @@ impl EditorView {
     /// in flight, once the worker queue drains and the source clips remain intact.
     pub(super) fn submit_deferred_clip_move(&mut self) -> bool {
         let ready = self
+            .interaction
             .pending_clip_move
             .as_ref()
             .is_some_and(|p| p.deferred_submission);
@@ -498,7 +503,7 @@ impl EditorView {
         };
         let revision = state.revision;
         let project = Arc::clone(&state.project);
-        let Some(p) = self.pending_clip_move.as_mut() else {
+        let Some(p) = self.interaction.pending_clip_move.as_mut() else {
             return false;
         };
         p.observe_source(&project);
@@ -540,23 +545,27 @@ impl EditorView {
     }
 
     pub(super) fn retire_pending_clip_move(&mut self) -> bool {
-        let Some(pending) = self.pending_clip_move.take() else {
+        let Some(pending) = self.interaction.pending_clip_move.take() else {
             return false;
         };
         self.service.retire_arrangement_move_audition();
-        self.expected_clip_preview = None;
-        self.applied_clip_preview = None;
+        self.interaction.expected_clip_preview = None;
+        self.interaction.applied_clip_preview = None;
         pending.drag.retire();
         true
     }
 
     pub(super) fn retire_abandoned_clip_move(&mut self) -> bool {
-        let abandoned = self.pending_clip_move.as_ref().is_some_and(|p| {
-            !p.current(self)
-                || (!p.deferred_submission
-                    && p.receipt.is_queued()
-                    && !self.queued_requests().any(|r| p.matches(r)))
-        });
+        let abandoned = self
+            .interaction
+            .pending_clip_move
+            .as_ref()
+            .is_some_and(|p| {
+                !p.current(self)
+                    || (!p.deferred_submission
+                        && p.receipt.is_queued()
+                        && !self.queued_requests().any(|r| p.matches(r)))
+            });
         if abandoned {
             self.retire_pending_clip_move();
         }

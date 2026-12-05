@@ -20,7 +20,7 @@ pub(in crate::editor) fn owns_native_automation(
 ) -> bool {
     match lease.get() {
         Some(NumericGestureKey::NativeAutomation(key)) => {
-            view.native_automation_recorder.owns(target, Some(key))
+            view.recording.native_automation.owns(target, Some(key))
         }
         _ => false,
     }

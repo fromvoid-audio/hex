@@ -80,7 +80,7 @@ impl Drag {
             && !view.persistence.export_dialog_open
             && !view.settings.theme.open
             && !view.settings.tuning.open
-            && view.context_menu.is_none()
+            && view.interaction.context_menu.is_none()
             && view.state.as_ref().is_some_and(|s| {
                 s.revision == self.revision
                     && view.visible_viewport(s.timeline_frames) == self.viewport

@@ -51,11 +51,10 @@ impl EditorView {
             .child(theme::text(label))
     }
 
-    fn audition_volume(&self, cx: &mut Context<Self>) -> gpui::Stateful<Div> {
+    fn audition_volume(&self, gain: f32, cx: &mut Context<Self>) -> gpui::Stateful<Div> {
         let entity = cx.entity();
         let owner = entity.entity_id();
         let style = theme::control_style();
-        let gain = self.browser.audition_gain;
         div()
             .id("browser-audition-volume")
             .debug_selector(|| "browser-audition-volume".to_owned())
@@ -93,7 +92,7 @@ impl EditorView {
                     |_, _, _| (),
                     move |_, _, window, cx| {
                         let view = entity.read(cx);
-                        if view.browser.audition_gain_dragging
+                        if view.surfaces.browser.read(cx).state.audition_gain_dragging
                             && view.browser.results_focus.is_focused(window)
                         {
                             window.renew_pointer_capture(owner, CursorStyle::ResizeRow);
@@ -122,7 +121,7 @@ impl EditorView {
         {
             return;
         }
-        let initial = self.browser.audition_gain;
+        let initial = self.surfaces.browser.read(cx).state.audition_gain;
         let owner = cx.entity().downgrade();
         let cancelled = owner.clone();
         let captured_project_key = project_sample_key.clone();
@@ -142,7 +141,7 @@ impl EditorView {
                     return;
                 };
                 let _ = owner.update(cx, |view, cx| {
-                    if !view.browser.audition_gain_dragging {
+                    if !view.surfaces.browser.read(cx).state.audition_gain_dragging {
                         return;
                     }
                     if view.browser.open
@@ -155,18 +154,22 @@ impl EditorView {
                         && y.is_finite()
                     {
                         let gain = (initial + (down - y) / AUDITION_ROW_HEIGHT).clamp(0.0, 1.0);
-                        view.set_browser_audition_gain(gain);
+                        view.set_browser_audition_gain(gain, cx);
                     }
                     if released.is_some() {
-                        view.browser.audition_gain_dragging = false;
+                        view.surfaces.browser.update(cx, |surface, cx| {
+                            surface.state.audition_gain_dragging = false;
+                            cx.notify();
+                        });
                     }
-                    cx.notify();
                 });
             },
             move |_, cx| {
                 let _ = cancelled.update(cx, |view, cx| {
-                    view.browser.audition_gain_dragging = false;
-                    cx.notify();
+                    view.surfaces.browser.update(cx, |surface, cx| {
+                        surface.state.audition_gain_dragging = false;
+                        cx.notify();
+                    });
                 });
             },
             cx,
@@ -174,8 +177,10 @@ impl EditorView {
             return;
         }
         self.browser.results_focus.focus(window);
-        self.browser.audition_gain_dragging = true;
-        cx.notify();
+        self.surfaces.browser.update(cx, |surface, cx| {
+            surface.state.audition_gain_dragging = true;
+            cx.notify();
+        });
     }
 
     fn browser_audition_entry(&self, cx: &App) -> Option<LibraryEntry> {
@@ -203,7 +208,11 @@ impl EditorView {
         }
     }
 
-    pub(super) fn browser_audition_row(&mut self, cx: &mut Context<Self>) -> Div {
+    pub(super) fn browser_audition_row(
+        &mut self,
+        audition_gain: f32,
+        cx: &mut Context<Self>,
+    ) -> Div {
         let entry = self.browser_audition_entry(cx);
         let fallback = entry.as_ref().map_or_else(
             || self.browser_selected_label(cx),
@@ -219,7 +228,8 @@ impl EditorView {
             .as_ref()
             .and_then(|key| self.project_sample_waveform(key));
         let project_key = selected_project_key;
-        let volume = (sample.is_some() || project_key.is_some()).then(|| self.audition_volume(cx));
+        let volume = (sample.is_some() || project_key.is_some())
+            .then(|| self.audition_volume(audition_gain, cx));
         let stops_audition = |phase| matches!(phase, Phase::Preparing | Phase::Playing);
         let active = stops_audition(self.browser.playback_phase);
         let generation = self.browser.playback_generation;

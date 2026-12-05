@@ -109,6 +109,7 @@ fn adaptive_grid_menu_right_click_keyboard_choice_and_cancel_preserve_project_an
     visual.run_until_parked();
     let fine_index = editor.read_with(cx, |view, _| {
         let menu = view
+            .interaction
             .context_menu
             .as_ref()
             .expect("actual arranger right click opens menu");
@@ -141,8 +142,11 @@ fn adaptive_grid_menu_right_click_keyboard_choice_and_cancel_preserve_project_an
     }
     visual.simulate_keystrokes("enter");
     editor.read_with(cx, |view, app| {
-        assert_eq!(view.snap_grid.density(), AdaptiveGridDensity::Fine);
-        assert!(view.context_menu.is_none());
+        assert_eq!(
+            view.timeline_nav.snap_grid.density(),
+            AdaptiveGridDensity::Fine
+        );
+        assert!(view.interaction.context_menu.is_none());
         assert_eq!(*view.state.as_ref().unwrap().project, original);
         assert!(view.test_probes.last_enqueued_edit.is_none());
         let _ = app;
@@ -154,13 +158,13 @@ fn adaptive_grid_menu_right_click_keyboard_choice_and_cancel_preserve_project_an
     visual.simulate_mouse_up(position, MouseButton::Right, Modifiers::default());
     visual.simulate_keystrokes("down down escape");
     assert_eq!(
-        editor.read_with(cx, |view, _| view.snap_grid.density()),
+        editor.read_with(cx, |view, _| view.timeline_nav.snap_grid.density()),
         AdaptiveGridDensity::Fine
     );
     visual.simulate_mouse_down(position, MouseButton::Right, Modifiers::default());
     visual.simulate_mouse_up(position, MouseButton::Right, Modifiers::default());
     let index = editor.read_with(cx, |view, _| {
-        let menu = view.context_menu.as_ref().unwrap();
+        let menu = view.interaction.context_menu.as_ref().unwrap();
         let checked = menu
             .items
             .iter()
@@ -192,7 +196,7 @@ fn adaptive_grid_menu_right_click_keyboard_choice_and_cancel_preserve_project_an
         Modifiers::default(),
     );
     assert_eq!(
-        editor.read_with(cx, |view, _| view.snap_grid.density()),
+        editor.read_with(cx, |view, _| view.timeline_nav.snap_grid.density()),
         AdaptiveGridDensity::Coarse
     );
 }
@@ -217,6 +221,7 @@ fn arrangement_waveform_scale_toggle_is_view_local_and_checked(cx: &mut TestAppC
             );
             view.open_arranger_grid_context_menu(position, window, cx);
             let choice = view
+                .interaction
                 .context_menu
                 .as_ref()
                 .unwrap()
@@ -245,6 +250,7 @@ fn arrangement_waveform_scale_toggle_is_view_local_and_checked(cx: &mut TestAppC
             );
             view.open_arranger_grid_context_menu(position, window, cx);
             let choice = view
+                .interaction
                 .context_menu
                 .as_ref()
                 .unwrap()
@@ -281,7 +287,7 @@ fn adaptive_grid_menu_disabled_choice_and_stale_project_refusal_are_ui_only(
     visual.run_until_parked();
     visual.update(|window, cx| {
         editor.update(cx, |view, cx| {
-            view.snap_grid = SnapGrid::Off;
+            view.timeline_nav.snap_grid = SnapGrid::Off;
             view.open_arranger_grid_context_menu(gpui::point(px(400.0), px(100.0)), window, cx);
             let generation = view.project_generation;
             view.select_context_item(
@@ -292,11 +298,17 @@ fn adaptive_grid_menu_disabled_choice_and_stale_project_refusal_are_ui_only(
                 window,
                 cx,
             );
-            assert!(view.snap_grid.is_off());
-            assert_eq!(view.snap_grid.density(), AdaptiveGridDensity::Coarse);
+            assert!(view.timeline_nav.snap_grid.is_off());
+            assert_eq!(
+                view.timeline_nav.snap_grid.density(),
+                AdaptiveGridDensity::Coarse
+            );
             view.toggle_snap_grid();
-            assert!(!view.snap_grid.is_off());
-            assert_eq!(view.snap_grid.density(), AdaptiveGridDensity::Coarse);
+            assert!(!view.timeline_nav.snap_grid.is_off());
+            assert_eq!(
+                view.timeline_nav.snap_grid.density(),
+                AdaptiveGridDensity::Coarse
+            );
             view.select_context_item(
                 EditorContextAction::AdaptiveGrid {
                     generation: generation.wrapping_sub(1),
@@ -305,7 +317,10 @@ fn adaptive_grid_menu_disabled_choice_and_stale_project_refusal_are_ui_only(
                 window,
                 cx,
             );
-            assert_eq!(view.snap_grid.density(), AdaptiveGridDensity::Coarse);
+            assert_eq!(
+                view.timeline_nav.snap_grid.density(),
+                AdaptiveGridDensity::Coarse
+            );
             assert!(view.test_probes.last_enqueued_edit.is_none());
         })
     });
@@ -376,7 +391,7 @@ fn adaptive_grid_menu_empty_arranger_choice_survives_keyboard_snap_toggle(cx: &m
     visual.simulate_mouse_down(body.center(), MouseButton::Right, Modifiers::default());
     visual.simulate_mouse_up(body.center(), MouseButton::Right, Modifiers::default());
     editor.read_with(cx, |view, _| {
-        let menu = view.context_menu.as_ref().unwrap();
+        let menu = view.interaction.context_menu.as_ref().unwrap();
         assert_eq!(menu.items.len(), 8);
         assert_eq!(menu.items[0].label, "insert track");
         assert!(matches!(
@@ -390,14 +405,17 @@ fn adaptive_grid_menu_empty_arranger_choice_survives_keyboard_snap_toggle(cx: &m
     });
     visual.simulate_keystrokes("up up up enter");
     assert_eq!(
-        editor.read_with(cx, |view, _| view.snap_grid.density()),
+        editor.read_with(cx, |view, _| view.timeline_nav.snap_grid.density()),
         AdaptiveGridDensity::Coarse
     );
     for off in [true, false] {
         visual.simulate_keystrokes("cmd-4");
         editor.read_with(cx, |view, _| {
-            assert_eq!(view.snap_grid.is_off(), off);
-            assert_eq!(view.snap_grid.density(), AdaptiveGridDensity::Coarse);
+            assert_eq!(view.timeline_nav.snap_grid.is_off(), off);
+            assert_eq!(
+                view.timeline_nav.snap_grid.density(),
+                AdaptiveGridDensity::Coarse
+            );
             assert_eq!(*view.state.as_ref().unwrap().project, original);
             assert!(view.test_probes.last_enqueued_edit.is_none());
         });
@@ -534,7 +552,7 @@ fn plus_minus_adjust_adaptive_density_with_clamped_limits_and_visible_snap_landm
             visual.simulate_keystrokes(key);
             visual.run_until_parked();
             let next = editor.read_with(&visual, |view, _| {
-                assert_eq!(view.snap_grid.density(), density);
+                assert_eq!(view.timeline_nav.snap_grid.density(), density);
                 assert_eq!(view.state.as_ref().unwrap().project.snapshot(), original);
                 assert_eq!(view.viewport, Some(Viewport::fit(length)));
                 assert!(view.test_probes.last_enqueued_edit.is_none());
@@ -564,8 +582,11 @@ fn plus_minus_adjust_adaptive_density_with_clamped_limits_and_visible_snap_landm
         visual.run_until_parked();
         visual.simulate_keystrokes("+");
         editor.read_with(&visual, |view, _| {
-            assert!(view.snap_grid.is_off());
-            assert_eq!(view.snap_grid.density(), AdaptiveGridDensity::Coarse);
+            assert!(view.timeline_nav.snap_grid.is_off());
+            assert_eq!(
+                view.timeline_nav.snap_grid.density(),
+                AdaptiveGridDensity::Coarse
+            );
         });
         editor.update(&mut visual, |view, cx| {
             view.toggle_snap_grid();
@@ -635,7 +656,11 @@ fn plus_minus_preserve_text_numeric_piano_and_session_input_and_command_zoom(
         visual.simulate_keystrokes("+ -");
         visual.run_until_parked();
         editor.read_with(&visual, |view, cx| {
-            assert_eq!(view.snap_grid, SnapGrid::Adaptive, "input target {target}");
+            assert_eq!(
+                view.timeline_nav.snap_grid,
+                SnapGrid::Adaptive,
+                "input target {target}"
+            );
             assert_eq!(view.midi_editor.snap_grid, piano_grid);
             assert!(view.test_probes.last_enqueued_edit.is_none());
             if target == 0 {
@@ -668,14 +693,14 @@ fn plus_minus_preserve_text_numeric_piano_and_session_input_and_command_zoom(
     visual.simulate_keystrokes("cmd-+");
     visual.run_until_parked();
     let zoomed = editor.read_with(&visual, |view, _| {
-        assert_eq!(view.snap_grid, SnapGrid::Adaptive);
+        assert_eq!(view.timeline_nav.snap_grid, SnapGrid::Adaptive);
         assert_ne!(view.viewport, before);
         view.viewport
     });
     visual.simulate_keystrokes("cmd--");
     visual.run_until_parked();
     editor.read_with(&visual, |view, _| {
-        assert_eq!(view.snap_grid, SnapGrid::Adaptive);
+        assert_eq!(view.timeline_nav.snap_grid, SnapGrid::Adaptive);
         assert_ne!(view.viewport, zoomed);
     });
 }

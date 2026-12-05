@@ -379,7 +379,7 @@ fn clip_titles_paint_inherited_flavor_colors_through_selection_and_recolor(
         }
     }
     f.editor.read_with(&visual, |v, _| {
-        assert!(v.clip_name_edit.is_none());
+        assert!(v.interaction.clip_name_edit.is_none());
         let project = &v.state.as_ref().unwrap().project;
         assert_eq!(project.clip(f.audio).unwrap(), &original_audio);
         assert_eq!(project.midi_clip(f.midi).unwrap(), &original_midi);

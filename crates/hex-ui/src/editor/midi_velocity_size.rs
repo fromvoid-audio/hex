@@ -27,7 +27,7 @@ impl EditorView {
                 || !self.audio_detail.clip_view_open
                 || self.device_panel.active
                 || !self.midi_editor.velocity.open
-                || self.context_menu.is_some()
+                || self.interaction.context_menu.is_some()
                 || !self.midi_editor.focus.is_focused(window)
                 || !r.gesture.matches_window(window)
         });
@@ -54,7 +54,7 @@ impl EditorView {
                 if !self.audio_detail.clip_view_open
                     || self.device_panel.active
                     || !self.midi_editor.velocity.open
-                    || self.context_menu.is_some()
+                    || self.interaction.context_menu.is_some()
                     || !self.midi_editor.velocity.height.is_finite()
                 {
                     return false;

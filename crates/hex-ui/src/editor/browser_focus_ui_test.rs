@@ -434,6 +434,7 @@ fn cmd_f_works_globally_from_sibling_overlay_modals_and_unfocused_window(cx: &mu
         window.activate_window();
         let overlay_focus = editor
             .read(cx)
+            .audio_pub
             .playback_subviews
             .device_overlays_focus
             .clone();
@@ -542,7 +543,7 @@ fn painted_sample_actions_refuse_a_directory_now_at_the_same_path(cx: &mut TestA
                 before,
                 "obsolete {button:?} handler acted on replacement directory"
             );
-            assert!(view.context_menu.is_none());
+            assert!(view.interaction.context_menu.is_none());
         });
     }
 }

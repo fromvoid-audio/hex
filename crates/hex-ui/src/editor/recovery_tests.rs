@@ -1994,7 +1994,7 @@ fn second_limiter_while_playing_applies_without_stopping(cx: &mut gpui::TestAppC
         view.service = service;
         view.state = Some(current);
         view.project_generation = 0;
-        view.audio_events = receiver;
+        view.audio_pub.audio_events = receiver;
         view.audio = Some(EditorAudio {
             control: client,
             sample_rate: 48_000,
@@ -2320,7 +2320,7 @@ fn recovered_cursor(cx: &mut gpui::TestAppContext, result: RecoveryResult) {
         view.state = Some(current);
         view.project_generation = 0;
         view.mode = super::super::EditorMode::Session;
-        view.audio_events = receiver;
+        view.audio_pub.audio_events = receiver;
         view.audio = Some(EditorAudio {
             control: client,
             sample_rate: 48_000,
@@ -4130,7 +4130,7 @@ fn save_offers_a_committed_copy_without_retrying_a_stranded_pair(app: &mut gpui:
             }
             // Drive the receipt here. The normal poll also handles audio and
             // session events, either of which can replace the status text.
-            editor.update(app, |v, _| v.poll_cadence = Default::default());
+            editor.update(app, |v, _| v.diagnostics.poll_cadence = Default::default());
             let destination = files.root().join("copy.hex");
             app.simulate_new_path_selection(|_| Some(destination));
             app.run_until_parked();

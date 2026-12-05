@@ -14,10 +14,10 @@ fn lane_cursor_splits_only_markers_and_holds_preview_until_exact_ack(cx: &mut Te
     assert!(visual.debug_bounds("section-insertion-preview").is_none());
     editor.read_with(cx, |v, _| {
         assert_eq!(
-            v.sections.cursor.unwrap().beat,
+            v.timeline_nav.sections.cursor.unwrap().beat,
             BeatTime::from_quarters(2).unwrap()
         );
-        assert!(v.sections.pending.is_none());
+        assert!(v.timeline_nav.sections.pending.is_none());
     });
     visual.simulate_keystrokes("e");
     let preview = [bounds(&mut visual, 0), bounds(&mut visual, 1)];
@@ -28,7 +28,9 @@ fn lane_cursor_splits_only_markers_and_holds_preview_until_exact_ack(cx: &mut Te
         visual.update(|window, _| window.refresh());
         visual.run_until_parked();
         assert_eq!([bounds(&mut visual, 0), bounds(&mut visual, 1)], preview);
-        editor.read_with(cx, |v, _| assert!(v.sections.pending.is_some()));
+        editor.read_with(cx, |v, _| {
+            assert!(v.timeline_nav.sections.pending.is_some())
+        });
     }
     editor.update(cx, |v, cx| {
         v.receive(event);
@@ -45,7 +47,7 @@ fn lane_cursor_splits_only_markers_and_holds_preview_until_exact_ack(cx: &mut Te
         after.next_id = before.next_id;
         after.arrangement_sections = before.arrangement_sections.clone();
         assert_eq!(after, before);
-        assert!(v.sections.pending.is_none());
+        assert!(v.timeline_nav.sections.pending.is_none());
     });
     visual.simulate_keystrokes("cmd-z");
     let event = editor.update(cx, |v, _| next(&v.service));
@@ -75,7 +77,7 @@ fn lane_cursor_gap_endpoint_stale_and_text_context_refuse_without_clip_fallthrou
         assert!(visual.debug_bounds("section-edit-cursor").is_some());
         visual.simulate_keystrokes("e");
         editor.read_with(cx, |v, _| {
-            assert!(v.sections.pending.is_none());
+            assert!(v.timeline_nav.sections.pending.is_none());
             assert_eq!(v.state.as_ref().unwrap().project.snapshot(), before);
             assert!(
                 v.error
@@ -87,10 +89,12 @@ fn lane_cursor_gap_endpoint_stale_and_text_context_refuse_without_clip_fallthrou
     let at = editor.read_with(cx, |v, _| position(v, 2));
     visual.simulate_mouse_down(at, MouseButton::Left, Modifiers::default());
     visual.simulate_mouse_up(at, MouseButton::Left, Modifiers::default());
-    editor.update(cx, |v, _| v.sections.cursor.as_mut().unwrap().revision += 1);
+    editor.update(cx, |v, _| {
+        v.timeline_nav.sections.cursor.as_mut().unwrap().revision += 1
+    });
     visual.simulate_keystrokes("e");
     editor.read_with(cx, |v, _| {
-        assert!(v.sections.pending.is_none());
+        assert!(v.timeline_nav.sections.pending.is_none());
         assert!(
             v.error
                 .as_ref()
@@ -99,11 +103,21 @@ fn lane_cursor_gap_endpoint_stale_and_text_context_refuse_without_clip_fallthrou
     });
     visual.simulate_keystrokes("cmd-r");
     visual.run_until_parked();
-    editor.read_with(cx, |v, _| assert!(v.sections.naming()));
+    editor.read_with(cx, |v, _| assert!(v.timeline_nav.sections.naming()));
     visual.simulate_keystrokes("cmd-a e");
     editor.read_with(cx, |v, cx| {
-        assert!(v.sections.pending.is_none());
-        assert_eq!(v.sections.name.as_ref().unwrap().input.read(cx).text(), "e");
+        assert!(v.timeline_nav.sections.pending.is_none());
+        assert_eq!(
+            v.timeline_nav
+                .sections
+                .name
+                .as_ref()
+                .unwrap()
+                .input
+                .read(cx)
+                .text(),
+            "e"
+        );
         assert_eq!(v.state.as_ref().unwrap().project.snapshot(), before);
     });
     visual.simulate_keystrokes("escape");
@@ -117,7 +131,7 @@ fn lane_cursor_gap_endpoint_stale_and_text_context_refuse_without_clip_fallthrou
     visual.simulate_mouse_down(at, MouseButton::Left, Modifiers::default());
     visual.simulate_mouse_up(at, MouseButton::Left, Modifiers::default());
     visual.run_until_parked();
-    editor.read_with(cx, |v, _| assert!(v.sections.cursor.is_none()));
+    editor.read_with(cx, |v, _| assert!(v.timeline_nav.sections.cursor.is_none()));
     visual.simulate_keystrokes("e");
     let event = editor.update(cx, |v, _| next(&v.service));
     assert!(event.error.is_none(), "{:?}", event.error);
@@ -132,7 +146,7 @@ fn lane_cursor_snap_inversion_and_empty_project_clicks(cx: &mut TestAppContext) 
     visual.run_until_parked();
     let mut beats = Vec::new();
     for grid in [SnapGrid::Quarter, SnapGrid::Off] {
-        editor.update(cx, |v, _| v.snap_grid = grid);
+        editor.update(cx, |v, _| v.timeline_nav.snap_grid = grid);
         for free in [false, true] {
             let at = editor.read_with(cx, |v, _| {
                 let a = position(v, 2);
@@ -146,9 +160,9 @@ fn lane_cursor_snap_inversion_and_empty_project_clicks(cx: &mut TestAppContext) 
             visual.simulate_mouse_down(at, MouseButton::Left, modifiers);
             visual.simulate_mouse_up(at, MouseButton::Left, modifiers);
             editor.read_with(cx, |v, _| {
-                let beat = v.sections.cursor.unwrap().beat;
+                let beat = v.timeline_nav.sections.cursor.unwrap().beat;
                 beats.push(beat);
-                assert!(v.sections.pending.is_none());
+                assert!(v.timeline_nav.sections.pending.is_none());
             });
         }
     }
@@ -274,13 +288,13 @@ fn shift_click_selects_section_blocks_in_header_and_body_without_time_ranges(
         editor.read_with(cx, |view, _| {
             assert!(view.interaction.time_selection.is_none());
             assert!(!view.interaction.time_selection_project_scope);
-            assert_eq!(view.sections.selection, vec![ids[0], ids[1]]);
-            assert_eq!(view.sections.selected, Some(ids[0]));
+            assert_eq!(view.timeline_nav.sections.selection, vec![ids[0], ids[1]]);
+            assert_eq!(view.timeline_nav.sections.selected, Some(ids[0]));
             assert!(view.selected_clip_ids().is_empty());
             assert!(
-                view.sections.gesture.is_none()
-                    && view.sections.pending.is_none()
-                    && view.sections.cursor.is_none()
+                view.timeline_nav.sections.gesture.is_none()
+                    && view.timeline_nav.sections.pending.is_none()
+                    && view.timeline_nav.sections.cursor.is_none()
             );
             assert!(view.interaction.time_selection_gesture.is_none());
             assert!(view.test_probes.last_enqueued_edit.is_none());
@@ -299,7 +313,10 @@ fn shift_click_selects_section_blocks_in_header_and_body_without_time_ranges(
                 ),
                 (before.can_undo, before.can_redo)
             );
-            assert_eq!(view.arrangement_focus.projection.enabled, focused);
+            assert_eq!(
+                view.timeline_nav.arrangement_focus.projection.enabled,
+                focused
+            );
         });
         let toggle = Modifiers {
             shift: true,
@@ -310,8 +327,8 @@ fn shift_click_selects_section_blocks_in_header_and_body_without_time_ranges(
         visual.simulate_mouse_up(at, MouseButton::Left, toggle);
         visual.run_until_parked();
         editor.read_with(cx, |view, _| {
-            assert_eq!(view.sections.selection, vec![ids[1]]);
-            assert_eq!(view.sections.selected, Some(ids[1]));
+            assert_eq!(view.timeline_nav.sections.selection, vec![ids[1]]);
+            assert_eq!(view.timeline_nav.sections.selected, Some(ids[1]));
             assert!(view.interaction.time_selection.is_none());
         });
     }
@@ -360,8 +377,8 @@ fn shift_click_selects_every_section_between_anchor_and_click(cx: &mut TestAppCo
         editor.read_with(&visual, |view, _| {
             assert!(view.interaction.time_selection.is_none());
             (
-                view.sections.selected_ids().to_vec(),
-                view.sections.selected,
+                view.timeline_nav.sections.selected_ids().to_vec(),
+                view.timeline_nav.sections.selected,
             )
         })
     };
@@ -386,7 +403,7 @@ fn menu_merge_click_over_the_lane_merges_and_undo_restores(cx: &mut TestAppConte
     // One selected section: g explains instead of silently consuming input.
     visual.simulate_keystrokes("g");
     editor.read_with(cx, |v, _| {
-        assert!(v.sections.pending.is_none());
+        assert!(v.timeline_nav.sections.pending.is_none());
         assert!(
             v.error
                 .as_ref()
@@ -409,7 +426,7 @@ fn menu_merge_click_over_the_lane_merges_and_undo_restores(cx: &mut TestAppConte
     visual.run_until_parked();
     editor.read_with(cx, |v, _| {
         assert_eq!(
-            v.context_menu.as_ref().unwrap().items[0].label,
+            v.interaction.context_menu.as_ref().unwrap().items[0].label,
             "merge selected span · g"
         )
     });
@@ -420,9 +437,9 @@ fn menu_merge_click_over_the_lane_merges_and_undo_restores(cx: &mut TestAppConte
     visual.simulate_mouse_up(row, MouseButton::Left, Modifiers::default());
     visual.run_until_parked();
     let event = editor.update(cx, |v, _| {
-        assert!(v.context_menu.is_none());
+        assert!(v.interaction.context_menu.is_none());
         assert!(matches!(
-            v.sections.pending.as_ref().map(|p| &p.command),
+            v.timeline_nav.sections.pending.as_ref().map(|p| &p.command),
             Some(Command::MergeArrangementSections(_))
         ));
         next(&v.service)
@@ -488,8 +505,8 @@ fn section_copy_paints_committed_rows_before_the_terminal(cx: &mut TestAppContex
     );
 
     editor.update(cx, |view, cx| {
-        assert!(view.arrangement_focus.projection.enabled);
-        assert_eq!(view.sections.selected, Some(ids[0]));
+        assert!(view.timeline_nav.arrangement_focus.projection.enabled);
+        assert_eq!(view.timeline_nav.sections.selected, Some(ids[0]));
         for (generation, revision) in [
             (observed.project_generation + 1, observed.previous_revision),
             (observed.project_generation, observed.previous_revision + 1),
@@ -564,9 +581,9 @@ fn consecutive_keyboard_section_copies_keep_both_receipts_and_latest_rows(cx: &m
     let first_state = first_view.state.upgrade().unwrap();
     editor.update(&mut visual, |view, cx| {
         // A refused, still-queued successor must not retire its predecessor.
-        let primary = view.sections.pending.as_ref().unwrap();
+        let primary = view.timeline_nav.sections.pending.as_ref().unwrap();
         let command = primary.command.clone();
-        view.sections.ahead = Some(Pending {
+        view.timeline_nav.sections.ahead = Some(Pending {
             generation: primary.generation,
             revision: initial + 1,
             command: command.clone(),
@@ -584,12 +601,12 @@ fn consecutive_keyboard_section_copies_keep_both_receipts_and_latest_rows(cx: &m
             revision: initial + 1,
             command,
         }));
-        assert!(view.sections.pending.is_some());
-        assert!(view.sections.ahead.is_none());
+        assert!(view.timeline_nav.sections.pending.is_some());
+        assert!(view.timeline_nav.sections.ahead.is_none());
         assert!(view.observe_duplicate_view(first_view));
-        assert!(view.sections.pending.is_some());
+        assert!(view.timeline_nav.sections.pending.is_some());
         assert!(
-            view.sections.ahead.is_some(),
+            view.timeline_nav.sections.ahead.is_some(),
             "successor admitted before first terminal"
         );
         cx.notify();
@@ -670,7 +687,7 @@ fn consecutive_keyboard_section_copies_keep_both_receipts_and_latest_rows(cx: &m
             &second_state
         ));
         assert!(
-            view.sections.pending.is_some(),
+            view.timeline_nav.sections.pending.is_some(),
             "warning cannot retire an admitted successor"
         );
         cx.notify();
@@ -681,7 +698,7 @@ fn consecutive_keyboard_section_copies_keep_both_receipts_and_latest_rows(cx: &m
     editor.update(&mut visual, |view, cx| {
         view.receive(second_terminal);
         assert!(Arc::ptr_eq(view.state.as_ref().unwrap(), &second_state));
-        assert!(view.sections.pending.is_none());
+        assert!(view.timeline_nav.sections.pending.is_none());
         cx.notify();
     });
     visual.run_until_parked();
@@ -764,10 +781,10 @@ fn pointer_copy_keeps_a_different_queued_duplicate_ordered(cx: &mut TestAppConte
     editor.update(&mut visual, |view, _| {
         assert!(view.observe_duplicate_view(first));
         assert!(
-            view.sections.ahead.is_none(),
+            view.timeline_nav.sections.ahead.is_none(),
             "different source must not be admitted ahead"
         );
-        assert!(view.sections.queued.is_some());
+        assert!(view.timeline_nav.sections.queued.is_some());
         view.receive(terminal);
     });
 }
@@ -815,7 +832,10 @@ fn project_replacement_retires_both_section_receipts(cx: &mut TestAppContext) {
     let stale_revision = second.previous_revision;
     editor.update(&mut visual, |view, _| {
         assert!(view.observe_duplicate_view(second));
-        assert!(view.sections.pending.is_some() && view.sections.ahead.is_some());
+        assert!(
+            view.timeline_nav.sections.pending.is_some()
+                && view.timeline_nav.sections.ahead.is_some()
+        );
         view.service
             .submit(Request::NewWithAudioMode {
                 mode: hex_session::DocumentAudioMode::Resident,
@@ -827,7 +847,10 @@ fn project_replacement_retires_both_section_receipts(cx: &mut TestAppContext) {
     assert!(replacement.project_replaced && replacement.error.is_none());
     editor.update(&mut visual, |view, _| {
         view.receive(replacement);
-        assert!(view.sections.pending.is_none() && view.sections.ahead.is_none());
+        assert!(
+            view.timeline_nav.sections.pending.is_none()
+                && view.timeline_nav.sections.ahead.is_none()
+        );
         assert!(
             !view.observe_duplicate_view(ArrangementEditViewObservation {
                 project_generation: stale_generation,
@@ -913,7 +936,7 @@ fn play_uses_applied_successor_while_both_section_receipts_wait(cx: &mut TestApp
     }
     editor.update(&mut visual, |view, cx| {
         assert!(view.observe_duplicate_view(first));
-        assert!(view.sections.ahead.is_some());
+        assert!(view.timeline_nav.sections.ahead.is_some());
         cx.notify();
     });
     let second = loop {

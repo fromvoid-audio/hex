@@ -92,7 +92,7 @@ impl TrackLaneCanvas {
         // clips, emit one narrow span for the whole bin in O(1). Scoping selection
         // per track keeps LOD active across all unselected tracks.
         let track_has_selected_clip = view.track_has_selected_clip(track);
-        let use_lod = !view.arrangement_focus.projection.enabled
+        let use_lod = !view.timeline_nav.arrangement_focus.projection.enabled
             && self.excluded.is_empty()
             && !track_has_selected_clip
             && hovered_clip.is_none();

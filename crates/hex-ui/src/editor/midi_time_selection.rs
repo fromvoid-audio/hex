@@ -347,7 +347,7 @@ impl EditorView {
             && g.context.generation == self.project_generation
             && clip == g.context.clip
             && !self.edit_pending()
-            && self.context_menu.is_none()
+            && self.interaction.context_menu.is_none()
             && self.midi_editor.piano_beat_start == g.context.start
             && self.midi_editor.piano_beat_span.raw() == g.context.span
             && self.midi_editor.snap_grid == g.context.grid

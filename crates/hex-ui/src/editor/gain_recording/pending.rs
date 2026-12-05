@@ -132,18 +132,18 @@ impl Recorder {
 }
 impl EditorView {
     pub(super) fn seal_gain_take(&mut self, target: Target, end: GainTakeEnd) {
-        if self.gain_recorder.events.is_empty() {
+        if self.recording.gain.events.is_empty() {
             // A touch wholly superseded before rendering has no delivered work.
-            self.gain_recorder.discard();
+            self.recording.gain.discard();
             self.status = "empty gain touch · project unchanged".into();
             return;
         }
-        self.gain_recorder.target = None;
-        self.gain_recorder.pending_gain = None;
-        self.gain_recorder.binding = None;
-        self.gain_recorder.gesture_target = None;
+        self.recording.gain.target = None;
+        self.recording.gain.pending_gain = None;
+        self.recording.gain.binding = None;
+        self.recording.gain.gesture_target = None;
         let defer = self.midi_editor.recorder.capture_active_on_audio()
-            || self.audio_recorder.capture_active_on_audio();
+            || self.recording.audio.capture_active_on_audio();
         let sealed = SealedTake {
             target,
             end: Some(end),
@@ -154,22 +154,22 @@ impl EditorView {
             deferred_for_normal_record: defer,
         };
         if defer
-            && let Some(track) = self.gain_recorder.track
-            && self.gain_recorder.deferred_takes.len() < MAX_DEFERRED_MIXER_TAKES
+            && let Some(track) = self.recording.gain.track
+            && self.recording.gain.deferred_takes.len() < MAX_DEFERRED_MIXER_TAKES
         {
-            let events = std::mem::take(&mut self.gain_recorder.events);
-            self.gain_recorder.deferred_takes.push_back(DeferredTake {
+            let events = std::mem::take(&mut self.recording.gain.events);
+            self.recording.gain.deferred_takes.push_back(DeferredTake {
                 track,
                 take: sealed,
                 events,
             });
-            self.gain_recorder.track = None;
-            self.gain_recorder.mode = Mode::Idle;
+            self.recording.gain.track = None;
+            self.recording.gain.mode = Mode::Idle;
             self.status = "mixer automation captured · commits when recording ends".into();
             return;
         }
-        self.gain_recorder.mode = Mode::Retained;
-        self.gain_recorder.sealed = Some(sealed);
+        self.recording.gain.mode = Mode::Retained;
+        self.recording.gain.sealed = Some(sealed);
         if defer {
             self.status = "mixer automation captured · commits when recording ends".into();
         } else {
@@ -177,7 +177,7 @@ impl EditorView {
         }
     }
     pub(super) fn gain_take_retry_available(&self) -> bool {
-        self.gain_recorder.sealed.as_ref().is_some_and(|take| {
+        self.recording.gain.sealed.as_ref().is_some_and(|take| {
             take.complete()
                 && !take.awaiting_commit()
                 && !take.outcome_unknown
@@ -201,7 +201,7 @@ impl EditorView {
         })
     }
     pub(super) fn retry_gain_take(&mut self) {
-        let Some(take) = self.gain_recorder.sealed.as_ref() else {
+        let Some(take) = self.recording.gain.sealed.as_ref() else {
             return;
         };
         let Some(end) = take.end else {
@@ -231,7 +231,8 @@ impl EditorView {
             return;
         }
         let Some(track) = self
-            .gain_recorder
+            .recording
+            .gain
             .track
             .filter(|track| track.value() == take.target.track_id)
         else {
@@ -253,7 +254,8 @@ impl EditorView {
                     gesture_serial: take.target.gesture_serial,
                     sample_rate: take.target.sample_rate,
                     loop_pass: self
-                        .gain_recorder
+                        .recording
+                        .gain
                         .events
                         .first()
                         .map_or(end.loop_pass, |event| event.loop_pass),
@@ -263,7 +265,7 @@ impl EditorView {
                     track,
                     expected_epoch,
                     context,
-                    &self.gain_recorder.events,
+                    &self.recording.gain.events,
                     end,
                 ) {
                     Ok(spans) if !spans.is_empty() => spans,
@@ -328,7 +330,7 @@ impl EditorView {
                     track,
                     mixer_target,
                     take.target.sample_rate,
-                    &self.gain_recorder.events,
+                    &self.recording.gain.events,
                     end,
                 ) {
                     Ok(points) => points,
@@ -354,29 +356,31 @@ impl EditorView {
             }
         };
         let generation = take.target.project_generation;
-        let Some(take) = self.gain_recorder.sealed.as_mut() else {
+        let Some(take) = self.recording.gain.sealed.as_mut() else {
             return;
         };
         take.proposal = Some(proposal);
         take.pending = Some(EditReceipt::new(generation));
-        self.gain_recorder.mode = Mode::Committing;
+        self.recording.gain.mode = Mode::Committing;
         if !self.enqueue(request) {
-            if let Some(take) = self.gain_recorder.sealed.as_mut() {
+            if let Some(take) = self.recording.gain.sealed.as_mut() {
                 take.pending = None;
             }
-            self.gain_recorder.mode = Mode::Retained;
+            self.recording.gain.mode = Mode::Retained;
             self.status = "gain take retained · retry or discard".into();
         }
     }
     pub(in crate::editor) fn pending_gain_take_matches(&self, request: &Request) -> bool {
-        self.gain_recorder
+        self.recording
+            .gain
             .sealed
             .as_ref()
             .is_some_and(|take| take.matches(request))
     }
     pub(in crate::editor) fn gain_take_submitted(&mut self) {
         if let Some(receipt) = self
-            .gain_recorder
+            .recording
+            .gain
             .sealed
             .as_mut()
             .and_then(|take| take.pending.as_mut())
@@ -386,25 +390,25 @@ impl EditorView {
     }
     pub(in crate::editor) fn gain_take_not_submitted(&mut self, request: &Request) {
         if self.pending_gain_take_matches(request) {
-            if let Some(take) = self.gain_recorder.sealed.as_mut() {
+            if let Some(take) = self.recording.gain.sealed.as_mut() {
                 take.pending = None;
             }
-            self.gain_recorder.mode = Mode::Retained;
+            self.recording.gain.mode = Mode::Retained;
             self.status = "gain take retained · retry or discard".into();
         }
     }
     pub(in crate::editor) fn gain_take_service_disconnected(&mut self) {
-        if let Some(take) = self.gain_recorder.sealed.as_mut() {
+        if let Some(take) = self.recording.gain.sealed.as_mut() {
             if let Some(receipt) = take.pending.take() {
                 take.outcome_unknown = !receipt.is_queued();
             }
             take.accepted_state = None;
-            self.gain_recorder.mode = Mode::Retained;
+            self.recording.gain.mode = Mode::Retained;
             self.status = "project worker stopped · gain take retained".into();
         }
     }
     pub(in crate::editor) fn gain_take_request_complete(&mut self, event: &Event) {
-        let Some(take) = self.gain_recorder.sealed.as_mut() else {
+        let Some(take) = self.recording.gain.sealed.as_mut() else {
             return;
         };
         let Some(receipt) = take.pending.as_mut() else {
@@ -450,12 +454,12 @@ impl EditorView {
         {
             take.accepted_state = Some(Arc::clone(&event.state));
         } else {
-            self.gain_recorder.mode = Mode::Retained;
+            self.recording.gain.mode = Mode::Retained;
             self.status = "gain take retained · retry or discard".into();
         }
     }
     pub(in crate::editor) fn gain_take_state_installed(&mut self) {
-        let committed = self.gain_recorder.sealed.as_ref().is_some_and(|take| {
+        let committed = self.recording.gain.sealed.as_ref().is_some_and(|take| {
             self.project_generation == take.target.project_generation
                 && take
                     .accepted_state
@@ -464,13 +468,14 @@ impl EditorView {
                     .is_some_and(|(accepted, installed)| Arc::ptr_eq(accepted, installed))
         });
         if committed {
-            self.gain_recorder.discard();
+            self.recording.gain.discard();
             self.status = "gain take committed".into();
         }
     }
     pub(super) fn discard_gain_take(&mut self) {
         if self
-            .gain_recorder
+            .recording
+            .gain
             .sealed
             .as_ref()
             .is_some_and(SealedTake::awaiting_commit)
@@ -479,8 +484,8 @@ impl EditorView {
                 Some("gain take is applying · discarding cannot cancel an admitted edit".into());
             return;
         }
-        if self.gain_recorder.has_retained_take() {
-            self.gain_recorder.discard();
+        if self.recording.gain.has_retained_take() {
+            self.recording.gain.discard();
             self.status = "retained gain take discarded".into();
         }
     }

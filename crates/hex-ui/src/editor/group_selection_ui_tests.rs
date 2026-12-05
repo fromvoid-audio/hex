@@ -235,7 +235,7 @@ fn g_respects_text_midi_and_computer_keyboard_focus(cx: &mut TestAppContext) {
     visual.update(|window, cx| {
         editor.update(cx, |view, _| {
             view.focus.focus(window);
-            view.computer_keyboard.enabled = true;
+            view.recording.computer_keyboard.enabled = true;
         });
     });
     visual.simulate_keystrokes("g");

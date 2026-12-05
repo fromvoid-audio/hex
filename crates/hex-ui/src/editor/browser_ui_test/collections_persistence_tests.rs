@@ -911,7 +911,7 @@ fn queued_collection_delete_cannot_remove_the_new_occupant_of_a_sidebar_row(
         visual.simulate_mouse_up(row.center(), MouseButton::Right, Modifiers::default());
         visual.simulate_keystrokes("up");
         editor.read_with(visual, |view, _| {
-            let menu = view.context_menu.as_ref().unwrap();
+            let menu = view.interaction.context_menu.as_ref().unwrap();
             assert_eq!(menu.items[menu.selected].label, "delete collection");
         });
     };
@@ -934,7 +934,9 @@ fn queued_collection_delete_cannot_remove_the_new_occupant_of_a_sidebar_row(
         cx.notify();
     });
     visual.run_until_parked();
-    editor.read_with(&visual, |view, _| assert!(view.context_menu.is_none()));
+    editor.read_with(&visual, |view, _| {
+        assert!(view.interaction.context_menu.is_none())
+    });
     open_delete(&mut visual);
     visual.simulate_keystrokes("enter");
     editor.read_with(&visual, |view, _| {

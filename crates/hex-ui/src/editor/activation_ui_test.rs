@@ -48,7 +48,7 @@ fn activation_c_and_slash_toggle_mixed_clips_atomically_with_history(cx: &mut Te
             assert_eq!(visual.rendered_background(selector), Some(background));
         }
         editor.read_with(&visual, |v, _| {
-            assert!(!v.automation_view.enabled);
+            assert!(!v.tracks.automation_view.enabled);
             let p = &v.state.as_ref().unwrap().project;
             assert_eq!(p.clip_active(audio), Some(expected));
             assert_eq!(p.clip_active(midi), Some(expected));
@@ -170,7 +170,7 @@ fn activation_session_cells_and_typing_focus_do_not_fall_back_to_track(cx: &mut 
         editor.read_with(&visual, |v, _| {
             assert_eq!(v.state.as_ref().unwrap().project.snapshot(), before);
             assert!(
-                !v.automation_view.enabled,
+                !v.tracks.automation_view.enabled,
                 "console focus does not toggle arranger mode"
             );
         });

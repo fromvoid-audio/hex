@@ -128,7 +128,7 @@ fn fixture_with_note(
                     start: 0,
                     length: 384_000,
                 });
-                v.snap_grid = SnapGrid::Off;
+                v.timeline_nav.snap_grid = SnapGrid::Off;
                 v.focus.focus(window);
                 cx.notify();
             });
@@ -307,7 +307,7 @@ fn fresh_midi_left_extension_grid_modifier_release_keeps_the_same_canonical_cand
     let (_environment, handle, editor, clip) = fixture(cx);
     let mut visual = VisualTestContext::from_window(handle, cx);
     editor.update(&mut visual, |v, cx| {
-        v.snap_grid = SnapGrid::Quarter;
+        v.timeline_nav.snap_grid = SnapGrid::Quarter;
         cx.notify();
     });
     visual.run_until_parked();

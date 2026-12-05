@@ -137,7 +137,7 @@ fn isolated_section_trailing_handle_owns_its_exact_endpoint(cx: &mut TestAppCont
     visual.simulate_mouse_down(down, MouseButton::Left, Modifiers::default());
     visual.simulate_mouse_move(to, MouseButton::Left, Modifiers::default());
     editor.read_with(&visual,|view,_| {
-        assert!(matches!(view.sections.gesture.as_ref().and_then(|gesture| gesture.command.as_ref()),
+        assert!(matches!(view.timeline_nav.sections.gesture.as_ref().and_then(|gesture| gesture.command.as_ref()),
             Some(Command::ResizeArrangementSectionEdge{section,edge:hex_project::TrimEdge::Right,boundary})
             if *section==ids[0] && *boundary==BeatTime::from_quarters(5).unwrap()));
     });
@@ -173,7 +173,7 @@ fn stationary_non_grid_content_edge_click_does_not_change_music(cx: &mut TestApp
     visual.simulate_mouse_down(down, MouseButton::Left, Modifiers::default());
     visual.simulate_mouse_up(down, MouseButton::Left, Modifiers::default());
     editor.read_with(cx, |v, _| {
-        assert!(v.sections.pending.is_none());
+        assert!(v.timeline_nav.sections.pending.is_none());
         assert_eq!(v.worker_requests_pending, 0);
     });
 }
@@ -188,7 +188,7 @@ fn stationary_click_near_snapped_end_does_not_move_song(cx: &mut TestAppContext)
     visual.simulate_mouse_down(down, MouseButton::Left, Modifiers::default());
     visual.simulate_mouse_up(down, MouseButton::Left, Modifiers::default());
     editor.read_with(cx, |v, _| {
-        assert!(v.sections.pending.is_none());
+        assert!(v.timeline_nav.sections.pending.is_none());
         assert_eq!(v.worker_requests_pending, 0);
     });
 }
@@ -244,12 +244,12 @@ fn reorder_pending_keeps_completed_frames_until_its_exact_terminal(cx: &mut Test
     // then deliver real earlier-work and refused section Service events.
     // The separate success test exercises real release/enqueue stamping.
     editor.update(cx, |v, _| {
-        let g = v.sections.gesture.take().unwrap();
+        let g = v.timeline_nav.sections.gesture.take().unwrap();
         let command = g.command.unwrap();
         assert!(matches!((command).as_section(), Some(hex_project::SectionCommand::ReorderSectionBefore { section, before }) if section == ids[1] && before == ids[0]));
         let mut receipt = Receipt::new(v.project_generation);
         assert!(receipt.submitted(2));
-        v.sections.pending = Some(Pending {
+        v.timeline_nav.sections.pending = Some(Pending {
             selection_intent_epoch: v.interaction.selection_intent_epoch,
             generation: v.project_generation,
             revision: g.revision,
@@ -283,7 +283,7 @@ fn reorder_pending_keeps_completed_frames_until_its_exact_terminal(cx: &mut Test
         next(&v.service)
     });
     let terminal = editor.update(cx, |v, _| {
-        let p = v.sections.pending.as_ref().unwrap();
+        let p = v.timeline_nav.sections.pending.as_ref().unwrap();
         v.service
             .submit(Request::EditArrangementSection {
                 project_generation: p.generation,
@@ -308,7 +308,9 @@ fn reorder_pending_keeps_completed_frames_until_its_exact_terminal(cx: &mut Test
     });
     visual.run_until_parked();
     assert!(visual.debug_bounds("section-insertion-preview").is_none());
-    editor.read_with(cx, |v, _| assert!(v.sections.pending.is_none()));
+    editor.read_with(cx, |v, _| {
+        assert!(v.timeline_nav.sections.pending.is_none())
+    });
 }
 
 #[gpui::test]
@@ -326,7 +328,15 @@ fn pending_reorder_draws_final_clips_until_exact_terminal_and_refusal_restores(
     visual.run_until_parked();
     visual.simulate_mouse_up(to, MouseButton::Left, Modifiers::default());
     let terminal = editor.update(cx, |v, _| {
-        assert!(v.sections.pending.as_ref().unwrap().layout.is_some());
+        assert!(
+            v.timeline_nav
+                .sections
+                .pending
+                .as_ref()
+                .unwrap()
+                .layout
+                .is_some()
+        );
         next(&v.service)
     });
     assert!(terminal.error.is_none(), "{:?}", terminal.error);
@@ -342,7 +352,7 @@ fn pending_reorder_draws_final_clips_until_exact_terminal_and_refusal_restores(
     }
     editor.update(cx, |v, cx| {
         v.receive(terminal);
-        assert!(v.sections.pending.is_none());
+        assert!(v.timeline_nav.sections.pending.is_none());
         cx.notify();
     });
     visual.run_until_parked();
@@ -374,7 +384,7 @@ fn pending_reorder_draws_final_clips_until_exact_terminal_and_refusal_restores(
     editor.update(cx, |v, cx| {
         // The refusal carries the newer canonical state (the rename).
         v.receive(refused);
-        assert!(v.sections.pending.is_none());
+        assert!(v.timeline_nav.sections.pending.is_none());
         cx.notify();
     });
     visual.run_until_parked();
@@ -505,13 +515,14 @@ fn section_name_palette_delete_and_text_focus_are_guarded(cx: &mut TestAppContex
     visual.simulate_keystrokes("cmd-r");
     visual.run_until_parked();
     editor.read_with(cx, |v, _| {
-        assert!(v.sections.naming());
-        assert!(v.clip_name_edit.is_none());
+        assert!(v.timeline_nav.sections.naming());
+        assert!(v.interaction.clip_name_edit.is_none());
     });
     visual.simulate_keystrokes("backspace");
     editor.read_with(cx, |v, cx| {
         assert!(
-            v.sections
+            v.timeline_nav
+                .sections
                 .name
                 .as_ref()
                 .unwrap()
@@ -532,10 +543,10 @@ fn section_name_palette_delete_and_text_focus_are_guarded(cx: &mut TestAppContex
     visual.update(|window, cx| {
         editor.update(cx, |v, cx| {
             assert!(!v.finalize_section_name_for_open(window, cx));
-            assert!(v.sections.naming());
+            assert!(v.timeline_nav.sections.naming());
             v.new_project(hex_session::DocumentAudioMode::Resident, window, cx);
             assert!(!v.persistence.project_open.busy());
-            assert!(v.sections.naming());
+            assert!(v.timeline_nav.sections.naming());
             assert!(!v.persistence.opening_project);
         })
     });
@@ -544,7 +555,7 @@ fn section_name_palette_delete_and_text_focus_are_guarded(cx: &mut TestAppContex
     visual.simulate_mouse_down(down, MouseButton::Right, Modifiers::default());
     visual.run_until_parked();
     editor.read_with(cx, |v, _| {
-        let menu = v.context_menu.as_ref().unwrap();
+        let menu = v.interaction.context_menu.as_ref().unwrap();
         let choices: Vec<_> = menu
             .items
             .iter()
@@ -570,7 +581,14 @@ fn section_name_palette_delete_and_text_focus_are_guarded(cx: &mut TestAppContex
     visual.simulate_input("Bridge X");
     visual.run_until_parked();
     editor.read_with(cx, |v, cx| {
-        let input = v.sections.name.as_ref().unwrap().input.read(cx);
+        let input = v
+            .timeline_nav
+            .sections
+            .name
+            .as_ref()
+            .unwrap()
+            .input
+            .read(cx);
         assert_eq!(input.text(), "Bridge X");
         assert_eq!(input.painted_text(), Some("bridge x"));
     });
@@ -596,7 +614,8 @@ fn section_name_palette_delete_and_text_focus_are_guarded(cx: &mut TestAppContex
     visual.simulate_mouse_down(down, MouseButton::Right, Modifiers::default());
     visual.run_until_parked();
     let green = editor.read_with(cx, |v, _| {
-        v.context_menu
+        v.interaction
+            .context_menu
             .as_ref()
             .unwrap()
             .items
@@ -656,7 +675,7 @@ fn section_name_palette_delete_and_text_focus_are_guarded(cx: &mut TestAppContex
         };
         v.project_generation += 1;
         assert!(v.section_menu_stale(&action));
-        assert!(v.sections.pending.is_none());
+        assert!(v.timeline_nav.sections.pending.is_none());
     });
 }
 
@@ -678,8 +697,9 @@ fn painted_section_release_uses_stamped_queue_and_keeps_success_preview(cx: &mut
     let preview = bounds(&mut visual, 2);
     visual.simulate_mouse_up(end, MouseButton::Left, Modifiers::default());
     let terminal = editor.update(cx, |v, _| {
-        assert!(!v.sections.held());
+        assert!(!v.timeline_nav.sections.held());
         let p = v
+            .timeline_nav
             .sections
             .pending
             .as_ref()
@@ -698,7 +718,7 @@ fn painted_section_release_uses_stamped_queue_and_keeps_success_preview(cx: &mut
     }
     editor.update(cx, |v, cx| {
         v.receive(terminal);
-        assert!(v.sections.pending.is_none());
+        assert!(v.timeline_nav.sections.pending.is_none());
         assert_eq!(
             v.state
                 .as_ref()
@@ -782,13 +802,13 @@ fn empty_track_list_can_paint_sections_and_queue_refusal_retires_display(cx: &mu
     // Held gesture then queue saturation between update and submission:
     // the immediate refusal must retire released paint synchronously.
     editor.update(cx, |v, cx| {
-        let g = v.sections.gesture.take().unwrap();
+        let g = v.timeline_nav.sections.gesture.take().unwrap();
         let command = g.command.unwrap();
         for _ in 0..super::super::super::UI_REQUEST_CAPACITY {
             v.pending_requests.push_back(Request::Undo);
         }
         v.submit_section(command, g.display, g.generation, g.revision);
-        assert!(v.sections.pending.is_none());
+        assert!(v.timeline_nav.sections.pending.is_none());
         v.pending_requests.clear();
         cx.notify();
     });
@@ -804,7 +824,9 @@ fn ordinary_clip_and_text_focus_release_section_keyboard_ownership(cx: &mut Test
     let section = editor.read_with(cx, |v, _| position(v, 2));
     visual.simulate_mouse_down(section, MouseButton::Left, Modifiers::default());
     visual.simulate_mouse_up(section, MouseButton::Left, Modifiers::default());
-    editor.read_with(cx, |v, _| assert_eq!(v.sections.selected, Some(ids[0])));
+    editor.read_with(cx, |v, _| {
+        assert_eq!(v.timeline_nav.sections.selected, Some(ids[0]))
+    });
     let clip = editor.read_with(cx, |v, _| {
         v.state.as_ref().unwrap().project.tracks()[0].midi_clips()[0].id()
     });
@@ -817,14 +839,14 @@ fn ordinary_clip_and_text_focus_release_section_keyboard_ownership(cx: &mut Test
     visual.simulate_mouse_up(header.center(), MouseButton::Left, Modifiers::default());
     visual.run_until_parked();
     editor.read_with(cx, |v, _| {
-        assert!(v.sections.selected.is_none());
+        assert!(v.timeline_nav.sections.selected.is_none());
         assert_eq!(v.selected_clip, Some(clip));
     });
     visual.simulate_keystrokes("cmd-r");
     visual.run_until_parked();
     editor.read_with(cx, |v, _| {
-        assert!(v.clip_name_edit.is_some());
-        assert!(!v.sections.naming());
+        assert!(v.interaction.clip_name_edit.is_some());
+        assert!(!v.timeline_nav.sections.naming());
     });
     visual.simulate_keystrokes("escape backspace");
     let terminal = editor.update(cx, |v, _| next(&v.service));
@@ -840,16 +862,20 @@ fn ordinary_clip_and_text_focus_release_section_keyboard_ownership(cx: &mut Test
     let section = editor.read_with(cx, |v, _| position(v, 2));
     visual.simulate_mouse_down(section, MouseButton::Left, Modifiers::default());
     visual.simulate_mouse_up(section, MouseButton::Left, Modifiers::default());
-    editor.read_with(cx, |v, _| assert_eq!(v.sections.selected, Some(ids[0])));
+    editor.read_with(cx, |v, _| {
+        assert_eq!(v.timeline_nav.sections.selected, Some(ids[0]))
+    });
     visual.update(|window, cx| {
         editor.read_with(cx, |v, cx| v.browser.search.read(cx).focus(window));
         window.refresh();
     });
     visual.run_until_parked();
-    editor.read_with(cx, |v, _| assert!(v.sections.selected.is_none()));
+    editor.read_with(cx, |v, _| {
+        assert!(v.timeline_nav.sections.selected.is_none())
+    });
     visual.simulate_keystrokes("cmd-r backspace");
     editor.read_with(cx, |v, _| {
-        assert!(!v.sections.naming());
+        assert!(!v.timeline_nav.sections.naming());
         assert_eq!(
             v.state
                 .as_ref()
@@ -889,12 +915,14 @@ fn ordinary_clip_and_text_focus_release_section_keyboard_ownership(cx: &mut Test
             assert!(!v.section_has_focus(window));
             assert!(!v.delete_section(window));
             assert!(!v.section_name_begin(window, cx));
-            assert!(v.sections.pending.is_none());
+            assert!(v.timeline_nav.sections.pending.is_none());
             cx.notify();
         })
     });
     visual.run_until_parked();
-    editor.read_with(cx, |v, _| assert!(v.sections.selected.is_none()));
+    editor.read_with(cx, |v, _| {
+        assert!(v.timeline_nav.sections.selected.is_none())
+    });
     visual.update(|window, cx| {
         editor.update(cx, |v, cx| {
             v.select_section_metadata(Some(ids[0]));
@@ -964,7 +992,7 @@ fn command_snap_changes_live_without_entering_marker_mode(cx: &mut TestAppContex
         editor.read_with(cx, |v, _| {
             let Some(Command::ResizeArrangementSectionEdge {
                 section, boundary, ..
-            }) = &v.sections.gesture.as_ref().unwrap().command
+            }) = &v.timeline_nav.sections.gesture.as_ref().unwrap().command
             else {
                 panic!("command must invert snapping without selecting marker editing");
             };
@@ -978,7 +1006,9 @@ fn command_snap_changes_live_without_entering_marker_mode(cx: &mut TestAppContex
         });
     }
     visual.simulate_keystrokes("escape");
-    editor.read_with(cx, |v, _| assert!(v.sections.gesture.is_none()));
+    editor.read_with(cx, |v, _| {
+        assert!(v.timeline_nav.sections.gesture.is_none())
+    });
 }
 
 #[gpui::test]
@@ -1005,6 +1035,7 @@ fn control_alias_inverts_snap_and_option_command_selects_marker_resize(cx: &mut 
             visual.simulate_mouse_move(to, MouseButton::Left, modifiers);
             editor.read_with(cx, |v, _| {
                 let command = v
+                    .timeline_nav
                     .sections
                     .gesture
                     .as_ref()
@@ -1060,6 +1091,7 @@ fn shared_seam_drags_publish_both_edges_atomically_and_option_command_preserves_
         visual.run_until_parked();
         editor.read_with(cx, |v, _| {
             let command = v
+                .timeline_nav
                 .sections
                 .gesture
                 .as_ref()

@@ -7,7 +7,7 @@ use hex_project::{Command, RoutingOwner};
 impl EditorView {
     pub(super) fn routing_controls(&self, cx: &mut Context<Self>) -> gpui::Stateful<Div> {
         let mut panel = div().id("routing-controls").flex_shrink_0();
-        if !self.session_grid.routing_open {
+        if !self.surfaces.timeline.read(cx).state.routing_open {
             return panel;
         }
         let Some(state) = self.state.as_ref() else {
@@ -73,7 +73,13 @@ impl EditorView {
         let count =
             state.project.tracks().len().saturating_sub(1) + state.project.return_tracks().len();
         let last_page = count.saturating_sub(1) / 16;
-        let page = self.session_grid.routing_page.min(last_page);
+        let page = self
+            .surfaces
+            .timeline
+            .read(cx)
+            .state
+            .routing_page
+            .min(last_page);
         if last_page != 0 {
             panel = panel.child(
                 div()
@@ -83,7 +89,10 @@ impl EditorView {
                     .child(
                         button("◀", "previous routing sources", "routing-previous".into())
                             .on_click(cx.listener(move |view, _, _, cx| {
-                                view.session_grid.routing_page = page.saturating_sub(1);
+                                view.surfaces.timeline.update(cx, |surface, cx| {
+                                    surface.state.routing_page = page.saturating_sub(1);
+                                    cx.notify();
+                                });
                                 cx.notify();
                             })),
                     )
@@ -95,7 +104,10 @@ impl EditorView {
                     .child(
                         button("▶", "next routing sources", "routing-next".into()).on_click(
                             cx.listener(move |view, _, _, cx| {
-                                view.session_grid.routing_page = (page + 1).min(last_page);
+                                view.surfaces.timeline.update(cx, |surface, cx| {
+                                    surface.state.routing_page = (page + 1).min(last_page);
+                                    cx.notify();
+                                });
                                 cx.notify();
                             }),
                         ),
@@ -319,7 +331,10 @@ mod tests {
             Arc::default(),
         );
         entity.update(cx, |view, cx| {
-            view.session_grid.routing_open = true;
+            view.surfaces.timeline.update(cx, |surface, cx| {
+                surface.state.routing_open = true;
+                cx.notify();
+            });
             view.selected_track = Some(destination);
             view.audio_detail.clip_view_open = false;
             cx.notify();

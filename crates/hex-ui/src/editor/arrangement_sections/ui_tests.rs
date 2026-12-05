@@ -111,7 +111,7 @@ fn section_test_window(
             editor.update(cx, |view, cx| {
                 view.state = Some(state);
                 view.focus.focus(window);
-                view.snap_grid = SnapGrid::Quarter;
+                view.timeline_nav.snap_grid = SnapGrid::Quarter;
                 cx.notify();
             });
             editor
@@ -191,7 +191,9 @@ fn settle(editor: &Entity<EditorView>, visual: &mut VisualTestContext) {
     loop {
         let idle = editor.update(visual, |v, cx| {
             v.tick(cx);
-            !v.edit_pending() && v.sections.pending.is_none() && v.sections.queued.is_none()
+            !v.edit_pending()
+                && v.timeline_nav.sections.pending.is_none()
+                && v.timeline_nav.sections.queued.is_none()
         });
         if idle {
             break;
@@ -238,13 +240,13 @@ fn newer_selection_rejects_ahead_section_copy(cx: &mut TestAppContext, pointer_f
         view.select_section_metadata(Some(ids[1]));
         assert!(view.observe_duplicate_view(first));
         assert!(
-            view.sections.ahead.is_none(),
+            view.timeline_nav.sections.ahead.is_none(),
             "newer selection must not admit a successor"
         );
         view.receive(terminal);
-        assert_eq!(view.sections.selected, Some(ids[1]));
+        assert_eq!(view.timeline_nav.sections.selected, Some(ids[1]));
         // The already requested command remains in the ordinary queue.
-        assert!(view.sections.queued.is_some());
+        assert!(view.timeline_nav.sections.queued.is_some());
     });
 }
 
@@ -394,7 +396,7 @@ fn held_recovery_allows_queued_duplicate(cx: &mut TestAppContext, copy_kind: u8)
     });
     editor.update(&mut visual, |view, cx| {
         assert!(view.observe_duplicate_view(first.take().unwrap()));
-        assert!(view.sections.ahead.is_some());
+        assert!(view.timeline_nav.sections.ahead.is_some());
         cx.notify();
     });
     let second = loop {
@@ -816,7 +818,7 @@ fn g_merge_case(cx: &mut TestAppContext, focused: bool, leftward: bool) {
     visual.simulate_mouse_up(b, MouseButton::Left, shift);
     visual.run_until_parked();
     editor.read_with(cx, |v, _| {
-        let mut selection = v.sections.selection.clone();
+        let mut selection = v.timeline_nav.sections.selection.clone();
         selection.sort();
         let mut expected = ids.to_vec();
         expected.sort();
@@ -826,7 +828,7 @@ fn g_merge_case(cx: &mut TestAppContext, focused: bool, leftward: bool) {
     editor.read_with(cx, |v, _| {
         assert!(
             matches!(
-                v.sections.pending.as_ref().map(|p| &p.command),
+                v.timeline_nav.sections.pending.as_ref().map(|p| &p.command),
                 Some(Command::MergeArrangementSections(_))
             ),
             "error={:?} status={:?} track={:?} clip={:?} time={:?} main={:?}",
@@ -986,7 +988,7 @@ fn launch_action_geometry_matches_raw_exclusion_without_enlarging_tiny_sections(
                     view.error.as_deref(),
                     Some("section playback source is unavailable")
                 );
-                assert!(!view.sections.held());
+                assert!(!view.timeline_nav.sections.held());
                 assert!(view.interaction.time_selection_gesture.is_none());
                 assert_eq!(view.state.as_ref().unwrap().project.snapshot(), before);
             });
@@ -1043,7 +1045,14 @@ fn launch_action_geometry_matches_raw_exclusion_without_enlarging_tiny_sections(
         visual.run_until_parked();
         visual.update(|window, cx| {
             let view = editor.read(cx);
-            assert!(!view.sections.launch_focus.borrow().contains_key(&ids[1]));
+            assert!(
+                !view
+                    .timeline_nav
+                    .sections
+                    .launch_focus
+                    .borrow()
+                    .contains_key(&ids[1])
+            );
             assert!(view.focus.is_focused(window));
         });
     }
@@ -1174,7 +1183,7 @@ fn section_autoplay_click_dispatches_stateless_loop_and_toggle_off_cancels(
             section.quantization,
             hex_engine::LaunchQuantization::QuarterTriplet
         );
-        assert_eq!(view.sections.selected, Some(ids[0]));
+        assert_eq!(view.timeline_nav.sections.selected, Some(ids[0]));
         assert_eq!(
             view.state.as_ref().unwrap().project,
             source,
@@ -1209,6 +1218,7 @@ fn section_autoplay_click_dispatches_stateless_loop_and_toggle_off_cancels(
                 .load(std::sync::atomic::Ordering::Acquire)
         );
         let gesture = view
+            .timeline_nav
             .sections
             .gesture
             .as_ref()
@@ -1232,7 +1242,7 @@ fn section_autoplay_click_dispatches_stateless_loop_and_toggle_off_cancels(
         .debug_bounds(selector)
         .expect("explicit section launch")
         .center();
-    let selected = editor.read_with(cx, |view, _| view.sections.selected);
+    let selected = editor.read_with(cx, |view, _| view.timeline_nav.sections.selected);
     visual
         .update(|window, cx| editor.read(cx).sections.launch_focus.borrow()[&ids[0]].focus(window));
     visual.simulate_keystrokes("enter");
@@ -1245,8 +1255,8 @@ fn section_autoplay_click_dispatches_stateless_loop_and_toggle_off_cancels(
             hex_project::LoopRegion::new(0, 96_000, false).unwrap()
         );
         assert!(!view.timeline_nav.section_autoplay);
-        assert!(!view.sections.held());
-        assert_eq!(view.sections.selected, selected);
+        assert!(!view.timeline_nav.sections.held());
+        assert_eq!(view.timeline_nav.sections.selected, selected);
         assert_eq!(view.state.as_ref().unwrap().project, source);
     });
     editor.update(cx, |view, _| {
@@ -1307,7 +1317,7 @@ fn section_lower_body_paints_all_tracks_without_section_edit_even_when_focused(
         visual.simulate_mouse_up(header, MouseButton::Left, Modifiers::default());
         visual.run_until_parked();
         editor.read_with(cx, |view, _| {
-            assert_eq!(view.sections.selected, Some(ids[0]))
+            assert_eq!(view.timeline_nav.sections.selected, Some(ids[0]))
         });
         if focused {
             visual.simulate_keystrokes("q");
@@ -1327,12 +1337,12 @@ fn section_lower_body_paints_all_tracks_without_section_edit_even_when_focused(
         visual.simulate_mouse_down(start, MouseButton::Left, Modifiers::default());
         editor.read_with(cx, |view, _| {
             assert!(
-                view.sections.gesture.is_none(),
+                view.timeline_nav.sections.gesture.is_none(),
                 "lower section body must delegate to the time-selection owner"
             );
             assert!(view.interaction.time_selection_gesture.is_some());
             assert!(
-                view.sections.cursor.is_none(),
+                view.timeline_nav.sections.cursor.is_none(),
                 "body range must not retain a second section edit cursor"
             );
         });
@@ -1363,12 +1373,15 @@ fn section_lower_body_paints_all_tracks_without_section_edit_even_when_focused(
                     .collect::<Vec<_>>()
             );
             assert!(view.interaction.time_selection_project_scope);
-            assert!(view.sections.pending.is_none());
+            assert!(view.timeline_nav.sections.pending.is_none());
             assert!(view.test_probes.last_enqueued_edit.is_none());
             assert_eq!(view.state.as_ref().unwrap().project, before);
-            assert_eq!(view.arrangement_focus.projection.enabled, focused);
+            assert_eq!(
+                view.timeline_nav.arrangement_focus.projection.enabled,
+                focused
+            );
             assert!(
-                !focused || view.sections.selected == Some(ids[0]),
+                !focused || view.timeline_nav.sections.selected == Some(ids[0]),
                 "focus retains its section driver while range scope includes hidden tracks"
             );
         });

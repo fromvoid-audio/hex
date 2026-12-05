@@ -277,7 +277,7 @@ fn rendered_copy_action_can_cancel_without_releasing_the_close_fence(
             });
             editor.update(cx, |view, cx| {
                 view.receive(initial);
-                view.automation_take_recovery.phase = Phase::NeedsCopy(plugin_scope());
+                view.recording.take_recovery.phase = Phase::NeedsCopy(plugin_scope());
                 cx.notify();
             });
             editor
@@ -306,7 +306,7 @@ fn rendered_copy_action_can_cancel_without_releasing_the_close_fence(
                 view.automation_recovery_status(),
                 Some(("save automation recovery copy", true))
             );
-            assert!(view.automation_take_recovery.unresolved());
+            assert!(view.recording.take_recovery.unresolved());
             view.request_window_close(window, cx);
             assert!(view.error.as_ref().unwrap().contains("recover"));
         });
@@ -410,8 +410,8 @@ fn file_action_selects_a_finished_take_without_applying_it(cx: &mut gpui::TestAp
     visual.simulate_paths_selection(None);
     visual.run_until_parked();
     editor.read_with(&visual, |view, _| {
-        assert!(view.automation_take_recovery.saved.is_none());
-        assert!(!view.automation_take_recovery.unresolved());
+        assert!(view.recording.take_recovery.saved.is_none());
+        assert!(!view.recording.take_recovery.unresolved());
     });
     visual.dispatch_action(crate::editor::OpenAutomationRecovery);
     assert!(visual.did_prompt_for_paths());
@@ -423,8 +423,8 @@ fn file_action_selects_a_finished_take_without_applying_it(cx: &mut gpui::TestAp
             let done = editor.update(visual, |view, cx| {
                 view.tick(cx);
                 cx.notify();
-                matches!(view.automation_take_recovery.phase, Phase::Idle)
-                    && !view.automation_take_recovery.polling()
+                matches!(view.recording.take_recovery.phase, Phase::Idle)
+                    && !view.recording.take_recovery.polling()
             });
             visual.run_until_parked();
             if done {
@@ -442,8 +442,8 @@ fn file_action_selects_a_finished_take_without_applying_it(cx: &mut gpui::TestAp
         let state = view.state.as_ref().unwrap();
         assert_eq!(state.revision, revision);
         assert_eq!(state.project, before);
-        assert!(!view.automation_take_recovery.unresolved());
-        let selected = view.automation_take_recovery.saved.as_ref().unwrap();
+        assert!(!view.recording.take_recovery.unresolved());
+        let selected = view.recording.take_recovery.saved.as_ref().unwrap();
         assert_eq!(selected.path, path);
         assert!(matches!(
             selected.identity,
@@ -464,7 +464,7 @@ fn file_action_selects_a_finished_take_without_applying_it(cx: &mut gpui::TestAp
         assert_eq!(state.revision, revision);
         assert_eq!(state.project, before);
         assert!(view.error.is_some());
-        assert!(view.automation_take_recovery.saved.is_none());
+        assert!(view.recording.take_recovery.saved.is_none());
         assert!(view.automation_recovery_status().is_none());
     });
     assert_eq!(std::fs::read(&path).unwrap(), original);

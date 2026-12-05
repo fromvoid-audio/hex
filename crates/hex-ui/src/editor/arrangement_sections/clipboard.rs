@@ -15,22 +15,23 @@ impl EditorView {
         if !self.section_has_focus(window) {
             return false;
         }
-        if !self.sections_available() || self.sections.held() {
+        if !self.sections_available() || self.timeline_nav.sections.held() {
             self.error = Some("finish the current edit before copying a section".into());
             return true;
         }
         let Some(state) = self.state.as_ref() else {
             return true;
         };
-        let Some(section) = self.sections.selected.filter(|id| {
-            self.sections.selection.len() <= 1 && state.project.arrangement_section(*id).is_some()
+        let Some(section) = self.timeline_nav.sections.selected.filter(|id| {
+            self.timeline_nav.sections.selection.len() <= 1
+                && state.project.arrangement_section(*id).is_some()
         }) else {
             self.error = Some("select one section to copy".into());
             return true;
         };
         match state.project.capture_arrangement_section(section) {
             Ok(captured) => {
-                self.sections.clipboard = Some(Captured {
+                self.timeline_nav.sections.clipboard = Some(Captured {
                     generation: self.project_generation,
                     clipboard: Arc::new(captured),
                 });
@@ -51,15 +52,16 @@ impl EditorView {
         if !self.section_has_focus(window) {
             return false;
         }
-        if !self.sections_available() || self.sections.held() {
+        if !self.sections_available() || self.timeline_nav.sections.held() {
             self.error = Some("finish the current edit before cutting a section".into());
             return true;
         }
         let Some(state) = self.state.as_ref() else {
             return true;
         };
-        let Some(section) = self.sections.selected.filter(|id| {
-            self.sections.selection.len() <= 1 && state.project.arrangement_section(*id).is_some()
+        let Some(section) = self.timeline_nav.sections.selected.filter(|id| {
+            self.timeline_nav.sections.selection.len() <= 1
+                && state.project.arrangement_section(*id).is_some()
         }) else {
             self.error = Some("select one section to cut".into());
             return true;
@@ -85,7 +87,7 @@ impl EditorView {
         self.section_metadata(Command::from(
             hex_project::SectionCommand::DeleteArrangementSection(section),
         ));
-        if let Some(pending) = self.sections.pending.as_mut()
+        if let Some(pending) = self.timeline_nav.sections.pending.as_mut()
             && matches!(
                 pending.command.as_section(),
                 Some(hex_project::SectionCommand::DeleteArrangementSection(id)) if *id == section
@@ -104,11 +106,12 @@ impl EditorView {
         if !self.section_has_focus(window) {
             return false;
         }
-        if !self.sections_available() || self.sections.held() {
+        if !self.sections_available() || self.timeline_nav.sections.held() {
             self.error = Some("finish the current edit before pasting a section".into());
             return true;
         }
         let Some(captured) = self
+            .timeline_nav
             .sections
             .clipboard
             .as_ref()
@@ -121,7 +124,7 @@ impl EditorView {
         let Some(state) = self.state.as_ref() else {
             return true;
         };
-        let Some(cursor) = self.sections.cursor.filter(|cursor| {
+        let Some(cursor) = self.timeline_nav.sections.cursor.filter(|cursor| {
             cursor.generation == self.project_generation && cursor.revision == state.revision
         }) else {
             self.error = Some("click the section lane to place the paste cursor".into());

@@ -209,7 +209,7 @@ fn session_key_dispatch_navigates_without_edits_and_enter_refuses_offline_playba
         );
         assert!(view.pending_requests.is_empty());
         assert!(view.audio_pub.pending_audio_commands.is_empty());
-        assert!(!view.play_intent.desired_playing(false));
+        assert!(!view.audio_pub.play_intent.desired_playing(false));
         assert_eq!(
             view.error.as_deref(),
             Some("session playback requires an audio output")
@@ -686,7 +686,9 @@ fn computer_keyboard_dispatch_reserves_notes_and_toggle_without_edit_shortcuts(
     let mut visual = VisualTestContext::from_window(handle, cx);
     visual.run_until_parked();
     visual.simulate_keystrokes("m");
-    editor.read_with(&visual, |view, _| assert!(view.computer_keyboard.enabled));
+    editor.read_with(&visual, |view, _| {
+        assert!(view.recording.computer_keyboard.enabled)
+    });
     for key in ["s", "l", "w"] {
         visual.simulate_event(gpui::KeyDownEvent {
             keystroke: gpui::Keystroke::parse(key).unwrap(),
@@ -694,9 +696,18 @@ fn computer_keyboard_dispatch_reserves_notes_and_toggle_without_edit_shortcuts(
         });
     }
     editor.read_with(&visual, |view, _| {
-        assert_eq!(view.computer_keyboard.held()[1].unwrap().pitch, 61);
-        assert_eq!(view.computer_keyboard.held()[2].unwrap().pitch, 62);
-        assert_eq!(view.computer_keyboard.held()[14].unwrap().pitch, 74);
+        assert_eq!(
+            view.recording.computer_keyboard.held()[1].unwrap().pitch,
+            61
+        );
+        assert_eq!(
+            view.recording.computer_keyboard.held()[2].unwrap().pitch,
+            62
+        );
+        assert_eq!(
+            view.recording.computer_keyboard.held()[14].unwrap().pitch,
+            74
+        );
         assert!(
             view.test_probes.last_enqueued_edit.is_none(),
             "s, l and w must remain notes without solo or loop edits"
@@ -710,12 +721,18 @@ fn computer_keyboard_dispatch_reserves_notes_and_toggle_without_edit_shortcuts(
         keystroke: gpui::Keystroke::parse("shift-s").unwrap(),
     });
     editor.read_with(&visual, |view, _| {
-        assert!(view.computer_keyboard.held()[2].is_none())
+        assert!(view.recording.computer_keyboard.held()[2].is_none())
     });
     visual.simulate_keystrokes("m");
     editor.read_with(&visual, |view, _| {
-        assert!(!view.computer_keyboard.enabled);
-        assert!(view.computer_keyboard.held().iter().all(Option::is_none));
+        assert!(!view.recording.computer_keyboard.enabled);
+        assert!(
+            view.recording
+                .computer_keyboard
+                .held()
+                .iter()
+                .all(Option::is_none)
+        );
     });
 }
 
@@ -736,7 +753,12 @@ fn computer_keyboard_preserves_text_focus_and_cancels_on_focus_loss(cx: &mut Tes
         is_held: false,
     });
     let lease = editor.read_with(&visual, |view, _| {
-        view.computer_keyboard.input.as_ref().unwrap().clone()
+        view.recording
+            .computer_keyboard
+            .input
+            .as_ref()
+            .unwrap()
+            .clone()
     });
     visual.update(|_, cx| {
         editor.update(cx, |view, cx| {
@@ -757,20 +779,26 @@ fn computer_keyboard_preserves_text_focus_and_cancels_on_focus_loss(cx: &mut Tes
         "focus loss must immediately cancel the active audio lease"
     );
     editor.read_with(&visual, |view, _| {
-        assert!(view.computer_keyboard.held().iter().all(Option::is_none));
-        assert!(view.computer_keyboard.suspended);
+        assert!(
+            view.recording
+                .computer_keyboard
+                .held()
+                .iter()
+                .all(Option::is_none)
+        );
+        assert!(view.recording.computer_keyboard.suspended);
     });
     visual.simulate_input("asmzcv");
     editor.read_with(&visual, |view, cx| {
         assert!(
-            view.computer_keyboard.enabled,
+            view.recording.computer_keyboard.enabled,
             "typing m must not toggle the keyboard"
         );
         assert_eq!(view.browser.search.read(cx).text(), "asmzcv");
         assert_eq!(
             (
-                view.computer_keyboard.base_pitch,
-                view.computer_keyboard.velocity
+                view.recording.computer_keyboard.base_pitch,
+                view.recording.computer_keyboard.velocity
             ),
             (60, 100)
         );
@@ -783,7 +811,7 @@ fn computer_keyboard_preserves_text_focus_and_cancels_on_focus_loss(cx: &mut Tes
     });
     editor.read_with(&visual, |view, _| {
         assert!(
-            view.computer_keyboard.held()[0].is_none(),
+            view.recording.computer_keyboard.held()[0].is_none(),
             "focus reset must not retrigger repeat"
         )
     });

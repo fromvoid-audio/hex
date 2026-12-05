@@ -60,14 +60,28 @@ pub(super) fn db_scale_ruler(meter_height: f32, width: f32) -> Div {
 }
 
 impl EditorView {
-    pub(super) fn console_mixer_shows_sends(
+    pub(super) fn console_mixer_shows_sends_with(
         &self,
+        mixer_show_sends: bool,
         visible_return_count: usize,
         cx: &gpui::App,
     ) -> bool {
         visible_return_count > 0
-            && (self.session_grid.mixer_show_sends
-                || super::device_panel::pending_send(self, cx).is_some())
+            && (mixer_show_sends || super::device_panel::pending_send(self, cx).is_some())
+    }
+
+    pub(super) fn console_mixer_sections_above_fader_with(
+        &self,
+        mixer_show_io: bool,
+        mixer_show_sends: bool,
+        visible_return_count: usize,
+        cx: &gpui::App,
+    ) -> f32 {
+        sections_above_fader_height(
+            mixer_show_io,
+            self.console_mixer_shows_sends_with(mixer_show_sends, visible_return_count, cx),
+            visible_return_count,
+        )
     }
 
     pub(super) fn console_mixer_sections_above_fader(
@@ -75,10 +89,12 @@ impl EditorView {
         visible_return_count: usize,
         cx: &gpui::App,
     ) -> f32 {
-        sections_above_fader_height(
-            self.session_grid.mixer_show_io,
-            self.console_mixer_shows_sends(visible_return_count, cx),
+        let timeline = &self.surfaces.timeline.read(cx).state;
+        self.console_mixer_sections_above_fader_with(
+            timeline.mixer_show_io,
+            timeline.mixer_show_sends,
             visible_return_count,
+            cx,
         )
     }
 
@@ -136,7 +152,11 @@ impl EditorView {
                         .is_some_and(|track| track.id() == id)
             });
         }
-        let indices = &self.arrangement_focus.projection.console_indices;
+        let indices = &self
+            .timeline_nav
+            .arrangement_focus
+            .projection
+            .console_indices;
         let range = visible_track_range(
             indices.len(),
             self.session_grid.track_start,
@@ -205,11 +225,13 @@ impl EditorView {
         column_width: f32,
         scene_width: f32,
         returns: &super::console_returns::Page,
+        timeline: &super::surface_views::TimelineSurfaceState,
         cx: &mut Context<Self>,
     ) -> Div {
         super::track_gain::retire_stale(self, cx);
-        let show_io = self.session_grid.mixer_show_io;
-        let show_sends = self.console_mixer_shows_sends(returns.range.len(), cx);
+        let show_io = timeline.mixer_show_io;
+        let show_sends =
+            self.console_mixer_shows_sends_with(timeline.mixer_show_sends, returns.range.len(), cx);
         let fader_height = self.console_mixer_fader_height();
         let meter_height = meter_travel_height(fader_height);
         let border = theme::color(theme::PaletteRole::Border);

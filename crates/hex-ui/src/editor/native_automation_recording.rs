@@ -439,7 +439,8 @@ impl Recorder {
 
 impl EditorView {
     pub(super) fn retained_native_recovery_scope(&self) -> Option<DeviceAutomationTakeScope> {
-        self.native_automation_recorder
+        self.recording
+            .native_automation
             .touch
             .as_ref()
             .filter(|touch| touch.phase == Phase::Retained)
@@ -451,7 +452,8 @@ impl EditorView {
         scope: DeviceAutomationTakeScope,
     ) -> Option<NativeRecoveryContinuation> {
         let touch = self
-            .native_automation_recorder
+            .recording
+            .native_automation
             .touch
             .as_ref()
             .filter(|touch| touch.phase == Phase::Retained && touch.scope == scope)?;
@@ -472,7 +474,7 @@ impl EditorView {
 
     pub(super) fn release_native_recovery(&mut self, scope: DeviceAutomationTakeScope) {
         if self.retained_native_recovery_scope() == Some(scope) {
-            self.native_automation_recorder.touch = None;
+            self.recording.native_automation.touch = None;
         }
     }
 
@@ -481,7 +483,7 @@ impl EditorView {
         device: DeviceId,
         kind: DeviceAutomationTarget,
     ) -> bool {
-        self.native_automation_recorder.arm.is_some_and(|arm| {
+        self.recording.native_automation.arm.is_some_and(|arm| {
             arm.target == (ArmTarget::Native { device, kind })
                 && arm.generation == self.project_generation
                 && self
@@ -497,11 +499,11 @@ impl EditorView {
         kind: DeviceAutomationTarget,
     ) {
         if self.persistence.automation_close_preflight.frozen()
-            || self.automation_take_recovery.unresolved()
-            || self.native_automation_recorder.busy()
-            || self.gain_recorder.blocks_edits()
+            || self.recording.take_recovery.unresolved()
+            || self.recording.native_automation.busy()
+            || self.recording.gain.blocks_edits()
             || self.midi_editor.recorder.blocks_edits()
-            || self.audio_recorder.blocks_edits()
+            || self.recording.audio.blocks_edits()
             || self.device_gesture_pending()
             || self.edit_pending()
         {
@@ -526,14 +528,14 @@ impl EditorView {
             revision: state.revision,
             target: ArmTarget::Native { device, kind },
         };
-        let selected = self.native_automation_recorder.arm != Some(arm);
+        let selected = self.recording.native_automation.arm != Some(arm);
         if self.enqueue(Request::ArmNativeParameterRecording {
             project_generation: arm.generation,
             revision: arm.revision,
             target: selected.then_some((device, kind)),
         }) {
-            self.native_automation_recorder.editor_arm = None;
-            self.native_automation_recorder.arm = selected.then_some(arm);
+            self.recording.native_automation.editor_arm = None;
+            self.recording.native_automation.arm = selected.then_some(arm);
         }
     }
 
@@ -543,7 +545,7 @@ impl EditorView {
         class: [u8; 16],
         parameter: u32,
     ) -> bool {
-        self.native_automation_recorder.arm.is_some_and(|arm| {
+        self.recording.native_automation.arm.is_some_and(|arm| {
             arm.target
                 == (ArmTarget::Vst3 {
                     device,
@@ -565,11 +567,11 @@ impl EditorView {
         parameter: u32,
     ) {
         if self.persistence.automation_close_preflight.frozen()
-            || self.automation_take_recovery.unresolved()
-            || self.native_automation_recorder.busy()
-            || self.gain_recorder.blocks_edits()
+            || self.recording.take_recovery.unresolved()
+            || self.recording.native_automation.busy()
+            || self.recording.gain.blocks_edits()
             || self.midi_editor.recorder.blocks_edits()
-            || self.audio_recorder.blocks_edits()
+            || self.recording.audio.blocks_edits()
             || self.device_gesture_pending()
             || self.edit_pending()
         {
@@ -594,7 +596,7 @@ impl EditorView {
                 parameter,
             },
         };
-        if self.native_automation_recorder.arm.is_some_and(|current| {
+        if self.recording.native_automation.arm.is_some_and(|current| {
             matches!(current.target, ArmTarget::Native { .. })
                 && current.generation == arm.generation
                 && current.revision == arm.revision
@@ -605,9 +607,9 @@ impl EditorView {
         }) {
             return;
         }
-        self.native_automation_recorder.editor_arm = None;
-        self.native_automation_recorder.arm =
-            (self.native_automation_recorder.arm != Some(arm)).then_some(arm);
+        self.recording.native_automation.editor_arm = None;
+        self.recording.native_automation.arm =
+            (self.recording.native_automation.arm != Some(arm)).then_some(arm);
     }
 
     pub(super) fn begin_vst3_parameter_gesture(
@@ -617,7 +619,7 @@ impl EditorView {
         if self.persistence.automation_close_preflight.frozen() {
             return Err("close is pending · automation recording is unavailable");
         }
-        if self.native_automation_recorder.busy() || self.automation_take_recovery.unresolved() {
+        if self.recording.native_automation.busy() || self.recording.take_recovery.unresolved() {
             return Err("finish or recover the current automation take first");
         }
         let class = self
@@ -630,10 +632,10 @@ impl EditorView {
             .as_ref()
             .and_then(|audio| audio.status())
             .is_some_and(|status| status.playing.load(Acquire));
-        let desired_playing = self.play_intent.desired_playing(playing);
+        let desired_playing = self.audio_pub.play_intent.desired_playing(playing);
         let automation_record_armed_track =
             self.automation_record_enabled() && self.device_belongs_to_armed_track(origin.device);
-        self.native_automation_recorder.begin_plugin_for_mode(
+        self.recording.native_automation.begin_plugin_for_mode(
             &mut self.device_panel.gesture,
             origin,
             class,
@@ -644,13 +646,14 @@ impl EditorView {
     }
 
     pub(super) fn disarm_automation_record_idle_targets(&mut self) {
-        if self.native_automation_recorder.editor_take.is_none() {
-            self.native_automation_recorder.editor_arm = None;
+        if self.recording.native_automation.editor_take.is_none() {
+            self.recording.native_automation.editor_arm = None;
         }
     }
 
     pub(super) fn owns_vst3_recording(&self, key: GestureKey) -> bool {
-        self.native_automation_recorder
+        self.recording
+            .native_automation
             .plugin_take
             .is_some_and(|(recording, _)| recording == key)
     }
@@ -662,11 +665,11 @@ impl EditorView {
         active: bool,
         revision: u64,
     ) {
-        let Some((key, mut arm)) = self.native_automation_recorder.plugin_take else {
+        let Some((key, mut arm)) = self.recording.native_automation.plugin_take else {
             return;
         };
         if project_replaced {
-            self.native_automation_recorder.plugin_take = None;
+            self.recording.native_automation.plugin_take = None;
             return;
         }
         let Some(ack) = ack.filter(|ack| ack.key == key) else {
@@ -675,14 +678,14 @@ impl EditorView {
         if active {
             return;
         }
-        self.native_automation_recorder.plugin_take = None;
+        self.recording.native_automation.plugin_take = None;
         if ack.accepted
             && ack.phase == GesturePhase::Commit
             && arm.revision.checked_add(1) == Some(revision)
-            && self.native_automation_recorder.arm == Some(arm)
+            && self.recording.native_automation.arm == Some(arm)
         {
             arm.revision = revision;
-            self.native_automation_recorder.arm = Some(arm);
+            self.recording.native_automation.arm = Some(arm);
         }
     }
 
@@ -714,14 +717,14 @@ impl EditorView {
         if self.persistence.automation_close_preflight.frozen() {
             return Err("close is pending · automation recording is unavailable");
         }
-        if self.native_automation_recorder.busy() {
+        if self.recording.native_automation.busy() {
             return Err("finish the current automation touch first");
         }
         let GestureTarget::DeviceParameter { device, parameter } = gesture else {
             return Ok(None);
         };
         let kind = automation_target(parameter);
-        let explicit_arm = self.native_automation_recorder.arm.filter(|arm| {
+        let explicit_arm = self.recording.native_automation.arm.filter(|arm| {
             arm.target == (ArmTarget::Native { device, kind })
                 && arm.generation == self.project_generation
         });
@@ -739,16 +742,16 @@ impl EditorView {
             .status()
             .ok_or("automation recording output is unavailable")?;
         let playing = status.playing.load(Acquire);
-        if self.play_intent.desired_playing(playing) != playing {
+        if self.audio_pub.play_intent.desired_playing(playing) != playing {
             return Err("wait for playback to settle before recording automation");
         }
         if !playing {
             return Ok(None);
         }
-        if self.automation_take_recovery.unresolved() {
+        if self.recording.take_recovery.unresolved() {
             return Err("finish or recover the current automation take first");
         }
-        if self.device_gesture_pending() || self.gain_recorder.blocks_edits() {
+        if self.device_gesture_pending() || self.recording.gain.blocks_edits() {
             return Err("another gesture owns the current source");
         }
         let state = self
@@ -790,12 +793,14 @@ impl EditorView {
             return Err("automation transport is not ready");
         }
         let serial = self
-            .native_automation_recorder
+            .recording
+            .native_automation
             .serial
             .checked_add(1)
             .ok_or("automation gesture limit reached")?;
         let request = self
-            .native_automation_recorder
+            .recording
+            .native_automation
             .request
             .checked_add(1)
             .ok_or("automation request limit reached")?;
@@ -843,9 +848,9 @@ impl EditorView {
             return Err("automation take could not start");
         }
         let key = touch.key();
-        self.native_automation_recorder.serial = serial;
-        self.native_automation_recorder.request = request;
-        self.native_automation_recorder.touch = Some(touch);
+        self.recording.native_automation.serial = serial;
+        self.recording.native_automation.request = request;
+        self.recording.native_automation.touch = Some(touch);
         Ok(Some(key))
     }
 
@@ -854,7 +859,7 @@ impl EditorView {
         phase: NumericEventPhase,
         value: ParameterValue,
     ) -> Result<(), &'static str> {
-        let Some(touch) = self.native_automation_recorder.touch.as_mut() else {
+        let Some(touch) = self.recording.native_automation.touch.as_mut() else {
             return Ok(());
         };
         if phase == NumericEventPhase::Cancel {
@@ -872,7 +877,7 @@ impl EditorView {
     }
 
     pub(super) fn cancel_native_automation_touch(&mut self) {
-        if let Some(touch) = self.native_automation_recorder.touch.as_mut()
+        if let Some(touch) = self.recording.native_automation.touch.as_mut()
             && touch.phase != Phase::Sealing
         {
             touch.end = Some(End::Cancel);
@@ -881,7 +886,8 @@ impl EditorView {
 
     pub(super) fn retire_native_automation_client(&mut self, client: &mut Client) -> bool {
         let Some(touch) = self
-            .native_automation_recorder
+            .recording
+            .native_automation
             .touch
             .as_mut()
             .filter(|touch| {
@@ -902,10 +908,10 @@ impl EditorView {
         if self.plugin_editor_take_completion(event, completion) {
             return;
         }
-        if self.native_automation_recorder.deferred_in_flight == Some(completion.request_id) {
-            self.native_automation_recorder.deferred_in_flight = None;
+        if self.recording.native_automation.deferred_in_flight == Some(completion.request_id) {
+            self.recording.native_automation.deferred_in_flight = None;
             if completion.progress != Progress::Pending {
-                self.native_automation_recorder.deferred_scopes.pop_front();
+                self.recording.native_automation.deferred_scopes.pop_front();
             }
             if let Progress::Retained(path) = &completion.progress
                 && event.error.is_none()
@@ -920,15 +926,15 @@ impl EditorView {
             }
             return;
         }
-        let Some(mut touch) = self.native_automation_recorder.touch.take() else {
+        let Some(mut touch) = self.recording.native_automation.touch.take() else {
             return;
         };
         let Some((id, kind)) = touch.in_flight else {
-            self.native_automation_recorder.touch = Some(touch);
+            self.recording.native_automation.touch = Some(touch);
             return;
         };
         if id != completion.request_id {
-            self.native_automation_recorder.touch = Some(touch);
+            self.recording.native_automation.touch = Some(touch);
             return;
         }
         touch.in_flight = None;
@@ -964,14 +970,15 @@ impl EditorView {
             (Submission::Terminal, _) => touch.retain_after_refusal(),
             (Submission::Poll, Progress::Pending) => {}
             (Submission::Poll, Progress::Deferred) => {
-                self.native_automation_recorder
+                self.recording
+                    .native_automation
                     .deferred_scopes
                     .push_back(touch.scope);
                 self.status = "device automation captured · commits when recording ends".into();
                 return;
             }
             (Submission::Poll, Progress::Committed) => {
-                if let Some(arm) = self.native_automation_recorder.arm.as_mut()
+                if let Some(arm) = self.recording.native_automation.arm.as_mut()
                     && arm.generation == touch.scope.stamp.project_generation
                     && arm.revision == touch.scope.stamp.editor_revision
                     && arm.target
@@ -1011,7 +1018,7 @@ impl EditorView {
             }
             (Submission::Poll, _) => return,
         }
-        self.native_automation_recorder.touch = Some(touch);
+        self.recording.native_automation.touch = Some(touch);
     }
 
     pub(super) fn native_automation_request_not_submitted(
@@ -1025,15 +1032,16 @@ impl EditorView {
         let Request::DeviceAutomationTake { request_id, .. } = request else {
             return;
         };
-        if self.native_automation_recorder.deferred_in_flight == Some(*request_id) {
-            self.native_automation_recorder.deferred_in_flight = None;
+        if self.recording.native_automation.deferred_in_flight == Some(*request_id) {
+            self.recording.native_automation.deferred_in_flight = None;
             if worker_closed {
-                self.native_automation_recorder.deferred_scopes.clear();
+                self.recording.native_automation.deferred_scopes.clear();
             }
             return;
         }
         let Some(touch) = self
-            .native_automation_recorder
+            .recording
+            .native_automation
             .touch
             .as_mut()
             .filter(|touch| touch.in_flight.is_some_and(|(id, _)| id == *request_id))
@@ -1041,7 +1049,7 @@ impl EditorView {
             return;
         };
         if touch.phase == Phase::Starting {
-            self.native_automation_recorder.touch = None;
+            self.recording.native_automation.touch = None;
         } else if worker_closed {
             // Submission refusal is not a writer receipt. Retain originals
             // while releasing the actual endpoint and awaiting recovery.
@@ -1055,14 +1063,19 @@ impl EditorView {
 
     pub(super) fn tick_native_automation_recording(&mut self) -> bool {
         let mut changed = self.tick_plugin_editor_recording();
-        self.native_automation_recorder
+        self.recording
+            .native_automation
             .deferred_scopes
             .retain(|scope| scope.stamp.project_generation == self.project_generation);
         let defer_commit = self.midi_editor.recorder.capture_active_on_audio()
-            || self.audio_recorder.capture_active_on_audio();
-        let Some(mut touch) = self.native_automation_recorder.touch.take() else {
+            || self.recording.audio.capture_active_on_audio();
+        let Some(mut touch) = self.recording.native_automation.touch.take() else {
             if !defer_commit
-                && self.native_automation_recorder.deferred_in_flight.is_none()
+                && self
+                    .recording
+                    .native_automation
+                    .deferred_in_flight
+                    .is_none()
                 && self.worker_requests_pending == 0
                 && self.pending_requests.is_empty()
                 && self.audio_pub.stopped_playback_restore.is_none()
@@ -1070,12 +1083,12 @@ impl EditorView {
                 && !self.persistence.opening_project
                 && !self.persistence.close_prompt_open
                 && self.device_panel.gesture.snapshot().is_none()
-                && !self.gain_recorder.blocks_edits()
-                && let Some(&scope) = self.native_automation_recorder.deferred_scopes.front()
-                && let Some(id) = self.native_automation_recorder.request.checked_add(1)
+                && !self.recording.gain.blocks_edits()
+                && let Some(&scope) = self.recording.native_automation.deferred_scopes.front()
+                && let Some(id) = self.recording.native_automation.request.checked_add(1)
             {
-                self.native_automation_recorder.request = id;
-                self.native_automation_recorder.deferred_in_flight = Some(id);
+                self.recording.native_automation.request = id;
+                self.recording.native_automation.deferred_in_flight = Some(id);
                 if self.enqueue(Request::DeviceAutomationTake {
                     request_id: id,
                     scope,
@@ -1083,7 +1096,7 @@ impl EditorView {
                 }) {
                     changed = true;
                 } else {
-                    self.native_automation_recorder.deferred_in_flight = None;
+                    self.recording.native_automation.deferred_in_flight = None;
                 }
             }
             return changed;
@@ -1124,21 +1137,21 @@ impl EditorView {
             }
         });
         let scope = touch.scope;
-        self.native_automation_recorder.touch = Some(touch);
+        self.recording.native_automation.touch = Some(touch);
         if let Some((kind, action)) = proposal
-            && let Some(id) = self.native_automation_recorder.request.checked_add(1)
+            && let Some(id) = self.recording.native_automation.request.checked_add(1)
         {
-            if let Some(touch) = self.native_automation_recorder.touch.as_mut() {
+            if let Some(touch) = self.recording.native_automation.touch.as_mut() {
                 touch.in_flight = Some((id, kind));
             }
-            self.native_automation_recorder.request = id;
+            self.recording.native_automation.request = id;
             if self.enqueue(Request::DeviceAutomationTake {
                 request_id: id,
                 scope,
                 action,
             }) {
                 changed = true;
-            } else if let Some(touch) = self.native_automation_recorder.touch.as_mut() {
+            } else if let Some(touch) = self.recording.native_automation.touch.as_mut() {
                 touch.in_flight = None;
             }
         }
@@ -1258,7 +1271,7 @@ mod tests {
                     Progress::CommittedWithRetainedCustody(path.clone()),
                 ] {
                     view.error = None;
-                    view.native_automation_recorder.set_test_busy(device, true);
+                    view.recording.native_automation.set_test_busy(device, true);
                     event.device_automation_take_complete = Some(DeviceAutomationTakeCompletion {
                         request_id: 1,
                         progress,
@@ -1310,16 +1323,16 @@ mod tests {
                         sequence: 1,
                         application,
                     });
-                    view.native_automation_recorder.touch = Some(capture);
+                    view.recording.native_automation.touch = Some(capture);
                     if worker_closed {
-                        let capture = view.native_automation_recorder.touch.as_ref().unwrap();
+                        let capture = view.recording.native_automation.touch.as_ref().unwrap();
                         let request = Request::DeviceAutomationTake {
                             request_id: 2,
                             scope: capture.scope,
                             action: Action::Append(Arc::from(capture.batch.as_slice())),
                         };
                         view.native_automation_request_not_submitted(&request, false);
-                        let capture = view.native_automation_recorder.touch.as_mut().unwrap();
+                        let capture = view.recording.native_automation.touch.as_mut().unwrap();
                         let Some((Submission::Append, Action::Append(retry))) =
                             capture.next_submission()
                         else {
@@ -1331,7 +1344,7 @@ mod tests {
                     } else {
                         view.native_automation_take_completion(&event);
                     }
-                    let capture = view.native_automation_recorder.touch.as_mut().unwrap();
+                    let capture = view.recording.native_automation.touch.as_mut().unwrap();
                     assert_eq!(capture.batch, [(1, application)]);
                     assert!(capture.end == Some(End::Cancel));
                     let late = NativeParameterApplication {
@@ -1350,8 +1363,8 @@ mod tests {
                         reason: AbortReason::Cancelled,
                     });
                     view.tick_native_automation_recording();
-                    assert!(view.native_automation_recorder.busy());
-                    let capture = view.native_automation_recorder.touch.as_ref().unwrap();
+                    assert!(view.recording.native_automation.busy());
+                    let capture = view.recording.native_automation.touch.as_ref().unwrap();
                     assert_eq!(capture.batch.len(), 2);
                     assert!(capture.terminal.is_some());
                     assert!(capture.next_submission().is_none());
@@ -1369,10 +1382,10 @@ mod tests {
                 capture.phase = Phase::Delivering;
                 capture.in_flight = Some((2, Submission::Terminal));
                 capture.terminal = Some(terminal);
-                view.native_automation_recorder.touch = Some(capture);
+                view.recording.native_automation.touch = Some(capture);
                 view.native_automation_take_completion(&event);
-                assert!(view.native_automation_recorder.busy());
-                let capture = view.native_automation_recorder.touch.as_ref().unwrap();
+                assert!(view.recording.native_automation.busy());
+                let capture = view.recording.native_automation.touch.as_ref().unwrap();
                 assert!(matches!(capture.terminal, Some(Action::Abort(_))));
                 assert!(capture.next_submission().is_none());
             });
@@ -1381,7 +1394,7 @@ mod tests {
                 let scope = capture.scope;
                 capture.phase = Phase::Sealing;
                 capture.in_flight = Some((3, Submission::Poll));
-                view.native_automation_recorder.touch = Some(capture);
+                view.recording.native_automation.touch = Some(capture);
                 event.device_automation_take_complete = Some(DeviceAutomationTakeCompletion {
                     request_id: 4,
                     progress: Progress::NativeWriterRetained {
@@ -1390,7 +1403,7 @@ mod tests {
                     },
                 });
                 view.native_automation_take_completion(&event);
-                let capture = view.native_automation_recorder.touch.as_ref().unwrap();
+                let capture = view.recording.native_automation.touch.as_ref().unwrap();
                 assert!(capture.phase == Phase::Sealing && capture.in_flight.is_some());
                 event
                     .device_automation_take_complete
@@ -1398,11 +1411,11 @@ mod tests {
                     .unwrap()
                     .request_id = 3;
                 view.native_automation_take_completion(&event);
-                let capture = view.native_automation_recorder.touch.as_ref().unwrap();
+                let capture = view.recording.native_automation.touch.as_ref().unwrap();
                 assert_eq!(capture.scope, scope);
                 assert!(capture.phase == Phase::Retained);
                 assert!(capture.in_flight.is_none());
-                assert!(view.native_automation_recorder.busy());
+                assert!(view.recording.native_automation.busy());
                 assert!(view.error.as_ref().unwrap().contains("writer refused"));
             });
             window.remove_window();
@@ -1438,20 +1451,23 @@ mod tests {
             std::thread::yield_now();
         };
         editor.update(cx, |view, _| {
-            view.audio_recorder.set_test_blocks_edits(audio_track, true);
-            assert!(view.audio_recorder.capture_active_on_audio());
+            view.recording
+                .audio
+                .set_test_blocks_edits(audio_track, true);
+            assert!(view.recording.audio.capture_active_on_audio());
 
             let mut capture = touch();
             capture.scope.stamp.project_generation = view.project_generation;
             capture.phase = Phase::Sealing;
             capture.in_flight = None;
             let scope = capture.scope;
-            view.native_automation_recorder.touch = Some(capture);
+            view.recording.native_automation.touch = Some(capture);
 
             // While audio capture is active, Sealing must submit PollDeferred (not immediate Poll).
             assert!(view.tick_native_automation_recording());
             let (poll_req_id, kind) = view
-                .native_automation_recorder
+                .recording
+                .native_automation
                 .touch
                 .as_ref()
                 .unwrap()
@@ -1479,19 +1495,20 @@ mod tests {
             });
             view.native_automation_take_completion(&event);
             assert!(
-                !view.native_automation_recorder.busy(),
+                !view.recording.native_automation.busy(),
                 "deferred touch must clear active touch slot"
             );
-            assert!(view.native_automation_recorder.has_deferred());
+            assert!(view.recording.native_automation.has_deferred());
             assert_eq!(
-                view.native_automation_recorder.deferred_scopes.front(),
+                view.recording.native_automation.deferred_scopes.front(),
                 Some(&scope)
             );
 
             // Once audio capture ends and pending requests clear, CommitDeferred is submitted
             // even while MIDI recording is in Mode::Ready waiting for deferred automation
             // commits to flush first (must not deadlock on edit_pending()).
-            view.audio_recorder
+            view.recording
+                .audio
                 .set_test_blocks_edits(audio_track, false);
             view.midi_editor.recorder.set_test_ready_deferred();
             assert!(view.midi_editor.recorder.blocks_edits());
@@ -1500,7 +1517,10 @@ mod tests {
             view.pending_requests.clear();
             assert!(view.tick_native_automation_recording());
             assert!(
-                view.native_automation_recorder.deferred_in_flight.is_some(),
+                view.recording
+                    .native_automation
+                    .deferred_in_flight
+                    .is_some(),
                 "CommitDeferred must submit while MIDI take waits in Mode::Ready"
             );
             assert!(

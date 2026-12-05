@@ -32,7 +32,8 @@ fn stale_group_delete_action_cannot_remove_newer_project_tracks(cx: &mut TestApp
     let action = visual.update(|window, cx| {
         editor.update(cx, |view, cx| {
             view.open_track_context_menu(point(px(100.0), px(100.0)), Some(group), window, cx);
-            view.context_menu
+            view.interaction
+                .context_menu
                 .as_ref()
                 .unwrap()
                 .items
@@ -71,7 +72,8 @@ fn stale_group_action_cannot_edit_newer_project(cx: &mut TestAppContext) {
     let action = visual.update(|window, cx| {
         editor.update(cx, |view, cx| {
             view.open_track_context_menu(point(px(100.0), px(100.0)), Some(ids[0]), window, cx);
-            view.context_menu
+            view.interaction
+                .context_menu
                 .as_ref()
                 .unwrap()
                 .items
@@ -109,7 +111,8 @@ fn group_action_refuses_during_track_name_edit(cx: &mut TestAppContext) {
     let action = visual.update(|window, cx| {
         editor.update(cx, |view, cx| {
             view.open_track_context_menu(point(px(100.0), px(100.0)), Some(ids[0]), window, cx);
-            view.context_menu
+            view.interaction
+                .context_menu
                 .as_ref()
                 .unwrap()
                 .items
@@ -126,12 +129,12 @@ fn group_action_refuses_during_track_name_edit(cx: &mut TestAppContext) {
     visual.simulate_mouse_up(at, MouseButton::Left, Modifiers::default());
     visual.simulate_keystrokes("cmd-r");
     visual.run_until_parked();
-    assert!(editor.read_with(&visual, |view, _| view.track_name.is_editing()));
+    assert!(editor.read_with(&visual, |view, _| view.tracks.name.is_editing()));
     visual.update(|window, cx| {
         editor.update(cx, |view, cx| view.select_context_item(action, window, cx))
     });
     editor.read_with(&visual, |view, _| {
-        assert!(view.track_name.is_editing());
+        assert!(view.tracks.name.is_editing());
         assert!(!view.state.as_ref().unwrap().project.has_group_tracks());
         assert_eq!(view.worker_requests_pending, 0);
     });
@@ -175,7 +178,7 @@ fn clip_right_click_toggles_flavor_without_track_insertion(cx: &mut TestAppConte
         visual.simulate_mouse_up(point, MouseButton::Right, Modifiers::default());
         visual.run_until_parked();
         editor.read_with(cx, |view, _| {
-            let menu = view.context_menu.as_ref().expect("clip menu");
+            let menu = view.interaction.context_menu.as_ref().expect("clip menu");
             assert!(menu.items.iter().all(|item| matches!(
                 &item.action,
                 EditorContextAction::ClipFlavor { .. }
@@ -188,7 +191,7 @@ fn clip_right_click_toggles_flavor_without_track_insertion(cx: &mut TestAppConte
         });
         visual.simulate_keystrokes("enter");
         editor.read_with(cx, |view, _| {
-            assert!(view.context_menu.is_none());
+            assert!(view.interaction.context_menu.is_none());
             assert!(matches!(view.test_probes.last_enqueued_edit, Some(Command::SetClipFlavor { clip: id, flavor: ClipFlavor::Accent }) if id == clip));
             assert_eq!(view.state.as_ref().unwrap().project.track(track).unwrap().color(), original_color);
         });
@@ -269,7 +272,7 @@ fn global_launch_dropdown_renders_all_choices_and_restores_focus_without_project
     visual.simulate_mouse_up(position, MouseButton::Left, Modifiers::default());
     visual.run_until_parked();
     editor.read_with(cx, |view, _| {
-        let menu = view.context_menu.as_ref().unwrap();
+        let menu = view.interaction.context_menu.as_ref().unwrap();
         assert_eq!(
             menu.items.iter().map(|item| item.label).collect::<Vec<_>>(),
             [
@@ -289,7 +292,7 @@ fn global_launch_dropdown_renders_all_choices_and_restores_focus_without_project
     visual.simulate_keystrokes("up up up up enter");
     visual.run_until_parked();
     editor.read_with(cx, |view, _| {
-        assert!(view.context_menu.is_none());
+        assert!(view.interaction.context_menu.is_none());
         assert_eq!(
             view.session_grid.quantization,
             hex_engine::LaunchQuantization::Immediate
@@ -342,7 +345,7 @@ fn track_header_offers_eight_non_blue_swatches_and_stale_clip_action_is_ignored(
     visual.simulate_mouse_up(position, MouseButton::Right, Modifiers::default());
     visual.run_until_parked();
     editor.read_with(cx, |view, _| {
-        let menu = view.context_menu.as_ref().expect("track menu");
+        let menu = view.interaction.context_menu.as_ref().expect("track menu");
         assert_eq!(
             menu.items
                 .iter()
@@ -381,7 +384,10 @@ fn track_header_offers_eight_non_blue_swatches_and_stale_clip_action_is_ignored(
                 }
             })
             .collect();
-        assert_eq!(checked_densities, vec![view.snap_grid.density()]);
+        assert_eq!(
+            checked_densities,
+            vec![view.timeline_nav.snap_grid.density()]
+        );
         assert_eq!(menu.items.iter().filter(|item| item.checked).count(), 2);
         assert!(
             checked_colors[0].label
@@ -449,7 +455,7 @@ fn right_click_track_inserts_below_clicked_track(cx: &mut TestAppContext) {
     visual.simulate_mouse_down(click, MouseButton::Left, Modifiers::default());
     visual.simulate_mouse_up(click, MouseButton::Left, Modifiers::default());
     editor.read_with(cx, |view, _| {
-        assert!(view.context_menu.is_none());
+        assert!(view.interaction.context_menu.is_none());
         assert!(matches!(view.test_probes.last_enqueued_edit, Some(Command::InsertDefaultTrackWithGain { before_track: Some(anchor), .. }) if anchor == target));
     });
 }
@@ -470,7 +476,7 @@ fn menu_escape_outside_click_and_enter_do_not_leak_to_editor(cx: &mut TestAppCon
     open(&mut visual);
     visual.simulate_keystrokes("escape");
     editor.read_with(cx, |view, _| {
-        assert!(view.context_menu.is_none());
+        assert!(view.interaction.context_menu.is_none());
         assert!(view.test_probes.last_enqueued_edit.is_none());
     });
     open(&mut visual);
@@ -485,13 +491,13 @@ fn menu_escape_outside_click_and_enter_do_not_leak_to_editor(cx: &mut TestAppCon
         Modifiers::default(),
     );
     editor.read_with(cx, |view, _| {
-        assert!(view.context_menu.is_none());
+        assert!(view.interaction.context_menu.is_none());
         assert!(view.test_probes.last_enqueued_edit.is_none());
     });
     open(&mut visual);
     visual.simulate_keystrokes("down up enter");
     editor.read_with(cx, |view, _| {
-        assert!(view.context_menu.is_none());
+        assert!(view.interaction.context_menu.is_none());
         assert!(matches!(
             view.test_probes.last_enqueued_edit,
             Some(Command::InsertDefaultTrackWithGain {
@@ -549,7 +555,8 @@ fn context_rename_uses_clicked_ordinary_or_return_identity_and_real_history(
         visual.run_until_parked();
         let index = editor.read_with(&visual, |view, _| {
             assert_eq!(view.selected_track, Some(first));
-            view.context_menu
+            view.interaction
+                .context_menu
                 .as_ref()
                 .expect("clicked row menu")
                 .items
@@ -668,7 +675,8 @@ fn context_rename_stale_revision_deleted_target_and_replaced_document_are_noops(
             visual.simulate_mouse_up(hit, MouseButton::Right, Modifiers::default());
             visual.run_until_parked();
             let answer = editor.read_with(&visual, |view, _| {
-                view.context_menu
+                view.interaction
+                    .context_menu
                     .as_ref()
                     .unwrap()
                     .items
@@ -696,7 +704,10 @@ fn context_rename_stale_revision_deleted_target_and_replaced_document_are_noops(
             pump(&editor, &mut visual);
             let before = editor.read_with(&visual, |view, _| {
                 let state = view.state.as_ref().unwrap();
-                assert!(view.context_menu.is_none(), "stale menu retires");
+                assert!(
+                    view.interaction.context_menu.is_none(),
+                    "stale menu retires"
+                );
                 (
                     state.project.clone(),
                     state.revision,
@@ -711,7 +722,7 @@ fn context_rename_stale_revision_deleted_target_and_replaced_document_are_noops(
             visual.run_until_parked();
             editor.read_with(&visual, |view, _| {
                 let state = view.state.as_ref().unwrap();
-                assert!(!view.track_name.is_editing());
+                assert!(!view.tracks.name.is_editing());
                 assert_eq!(view.worker_requests_pending, 0);
                 assert_eq!(
                     (
@@ -760,7 +771,7 @@ fn track_menu_inserts_return_with_real_history_and_saved_routing(
     visual.simulate_mouse_up(header.center(), MouseButton::Right, Modifiers::default());
     visual.run_until_parked();
     editor.read_with(&visual, |view, _| {
-        let menu = view.context_menu.as_ref().unwrap();
+        let menu = view.interaction.context_menu.as_ref().unwrap();
         assert_eq!(menu.items[0].label, "insert track");
         assert_eq!(menu.items[1].label, "insert return track");
         assert!(
@@ -786,7 +797,7 @@ fn track_menu_inserts_return_with_real_history_and_saved_routing(
         assert_eq!(p.return_tracks()[0].name(), "return 1");
         assert_eq!(p.return_tracks()[0].gain(), 0.5);
         assert!(p.return_tracks()[0].devices().is_empty());
-        assert!(view.context_menu.is_none());
+        assert!(view.interaction.context_menu.is_none());
         p.clone()
     });
     editor.update(&mut visual, |view, _| assert!(view.enqueue(Request::Undo)));
@@ -847,7 +858,8 @@ fn return_menu_refuses_unavailable_defaults_without_an_edit(cx: &mut TestAppCont
         let action = visual.update(|window, cx| {
             editor.update(cx, |view, cx| {
                 view.open_track_context_menu(point(px(600.0), px(100.0)), None, window, cx);
-                view.context_menu
+                view.interaction
+                    .context_menu
                     .as_ref()
                     .unwrap()
                     .items
@@ -881,7 +893,8 @@ fn return_insertion_refuses_stale_menu_and_capacity_consumed_after_open(cx: &mut
     let action = visual.update(|window, cx| {
         editor.update(cx, |view, cx| {
             view.open_track_context_menu(point(px(600.0), px(100.0)), None, window, cx);
-            view.context_menu
+            view.interaction
+                .context_menu
                 .as_ref()
                 .unwrap()
                 .items
@@ -922,7 +935,8 @@ fn return_insertion_refuses_stale_menu_and_capacity_consumed_after_open(cx: &mut
     let action = visual.update(|window, cx| {
         editor.update(cx, |view, cx| {
             view.open_track_context_menu(point(px(600.0), px(100.0)), None, window, cx);
-            view.context_menu
+            view.interaction
+                .context_menu
                 .as_ref()
                 .unwrap()
                 .items
@@ -950,7 +964,7 @@ fn return_insertion_refuses_stale_menu_and_capacity_consumed_after_open(cx: &mut
             view.select_context_item(action, window, cx);
             assert_eq!(view.error.as_deref(), Some("return track limit reached"));
             assert_eq!(view.worker_requests_pending, 0);
-            assert!(view.context_menu.is_none());
+            assert!(view.interaction.context_menu.is_none());
             assert_eq!(view.state.as_ref().unwrap().project, full);
         })
     });
@@ -990,7 +1004,7 @@ fn alias_menu_applies_local_settings_and_refuses_captured_stale_action(cx: &mut 
     });
     visual.run_until_parked();
     let apply = editor.read_with(&visual, |view, _| {
-        let menu = view.context_menu.as_ref().unwrap();
+        let menu = view.interaction.context_menu.as_ref().unwrap();
         for label in [
             "duplicate · d",
             "duplicate alias · cmd+d",
@@ -1032,7 +1046,8 @@ fn alias_menu_applies_local_settings_and_refuses_captured_stale_action(cx: &mut 
         })
     });
     let stale = editor.read_with(&visual, |view, _| {
-        view.context_menu
+        view.interaction
+            .context_menu
             .as_ref()
             .unwrap()
             .items

@@ -69,7 +69,7 @@ impl EditorView {
     ) -> gpui::AnyElement {
         let track_id = track.id();
         let selected = self.selected_track() == Some(track_id);
-        let track_selected = self.track_selection.contains(track_id);
+        let track_selected = self.tracks.selection.contains(track_id);
         let track_name = track.name().to_owned();
         let name_colors = theme::element_colors(track.color());
         let (name_fill, name_text) = if track_selected {
@@ -107,7 +107,11 @@ impl EditorView {
             .relative()
             .debug_selector(|| format!("track-name-{}", track_id.value()))
             .children(is_group.then(|| {
-                let folded = self.arrangement_focus.projection.folded(track_id);
+                let folded = self
+                    .timeline_nav
+                    .arrangement_focus
+                    .projection
+                    .folded(track_id);
                 div()
                     .id(("group-fold", track_id.value()))
                     .debug_selector(move || format!("group-fold-{}", track_id.value()))
@@ -128,7 +132,10 @@ impl EditorView {
                                 .and_then(|state| state.project.track(track_id))
                                 .is_some_and(Track::is_group)
                         {
-                            view.arrangement_focus.projection.toggle_fold(track_id);
+                            view.timeline_nav
+                                .arrangement_focus
+                                .projection
+                                .toggle_fold(track_id);
                             view.reconcile_arrangement_focus();
                             cx.notify();
                         }
@@ -351,7 +358,7 @@ impl EditorView {
             .enumerate()
             .map(|(depth, &(ancestor, color))| {
                 let identity = theme::element_colors(color);
-                let fill = if self.track_selection.contains(ancestor) {
+                let fill = if self.tracks.selection.contains(ancestor) {
                     identity.accent
                 } else {
                     identity.muted

@@ -47,7 +47,7 @@ impl EditorView {
             {
                 return None;
             }
-            let selected = self.sections.selected_ids();
+            let selected = self.timeline_nav.sections.selected_ids();
             return project
                 .arrangement_sections()
                 .iter()
@@ -74,7 +74,7 @@ impl EditorView {
         let scope = (
             self.project_generation,
             state.revision,
-            self.clip_selection.epoch,
+            self.interaction.clip_selection.epoch,
             primary,
         );
         if let Some(cached) = self.interaction.selected_clip_play_start.get()
@@ -153,7 +153,7 @@ mod tests {
         visual.simulate_mouse_up(down, MouseButton::Left, Modifiers::default());
         visual.run_until_parked();
         let expected = editor.read_with(&visual, |view, _| {
-            assert_eq!(view.sections.selected_ids(), &[ids[1]]);
+            assert_eq!(view.timeline_nav.sections.selected_ids(), &[ids[1]]);
             assert_eq!(
                 view.test_probes.last_transport_command, None,
                 "selection never dispatches a transport jump"
@@ -190,7 +190,7 @@ mod tests {
         visual.simulate_mouse_up(first, MouseButton::Left, shift);
         visual.run_until_parked();
         editor.read_with(&visual, |view, _| {
-            assert_eq!(view.sections.selected_ids().len(), 2);
+            assert_eq!(view.timeline_nav.sections.selected_ids().len(), 2);
             assert_eq!(
                 view.playback_start_frame(),
                 0,
@@ -242,7 +242,7 @@ mod tests {
                 None,
             );
             assert_eq!(view.playback_start_frame(), 48_000);
-            assert_eq!(view.sections.selected_ids().len(), 2);
+            assert_eq!(view.timeline_nav.sections.selected_ids().len(), 2);
             view.advance_selection_intent();
             assert_eq!(view.playback_start_frame(), 0);
         });
@@ -282,7 +282,7 @@ mod tests {
         });
         visual.run_until_parked();
         let copy = editor.read_with(&visual, |view, _| {
-            let copy = view.sections.selected.unwrap();
+            let copy = view.timeline_nav.sections.selected.unwrap();
             assert_ne!(copy, ids[0]);
             assert_eq!(
                 view.state
@@ -325,7 +325,7 @@ mod tests {
         });
         visual.run_until_parked();
         editor.read_with(&visual, |view, _| {
-            assert_eq!(view.sections.selected, Some(copy));
+            assert_eq!(view.timeline_nav.sections.selected, Some(copy));
             assert_eq!(view.playback_start_frame(), 15 * 24_000);
             assert_eq!(
                 view.test_probes.last_transport_command, None,
@@ -342,7 +342,7 @@ mod tests {
         visual.run_until_parked();
         editor.read_with(&visual, |view, _| {
             assert_eq!(
-                view.sections.selected,
+                view.timeline_nav.sections.selected,
                 Some(copy),
                 "ordinary duplicate preserves its existing selection contract"
             );

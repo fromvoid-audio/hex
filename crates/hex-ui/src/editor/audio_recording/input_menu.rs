@@ -17,10 +17,10 @@ impl EditorView {
         window: &mut gpui::Window,
         cx: &mut gpui::Context<Self>,
     ) {
-        if self.audio_recorder.blocks_edits() || self.audio_recorder.listing_inputs {
+        if self.recording.audio.blocks_edits() || self.recording.audio.listing_inputs {
             return;
         }
-        self.audio_recorder.listing_inputs = true;
+        self.recording.audio.listing_inputs = true;
         self.status = "scanning audio inputs".into();
         let position = window.mouse_position();
         cx.spawn_in(window, async move |this, cx| {
@@ -29,10 +29,11 @@ impl EditorView {
                 .spawn(async { input_devices_on_control() })
                 .await;
             let _ = this.update_in(cx, |view, window, cx| {
-                view.audio_recorder.listing_inputs = false;
+                view.recording.audio.listing_inputs = false;
                 match result {
                     Ok(inputs)
-                        if !view.audio_recorder.blocks_edits() && view.context_menu.is_none() =>
+                        if !view.recording.audio.blocks_edits()
+                            && view.interaction.context_menu.is_none() =>
                     {
                         view.show_audio_input_menu(inputs.devices().to_vec(), position, window, cx);
                     }
@@ -59,8 +60,8 @@ impl EditorView {
         let focus = cx.focus_handle();
         let previous_focus = window.focused(cx);
         focus.focus(window);
-        let selected = self.audio_recorder.input.as_ref().map(|(id, _)| id);
-        if let Some((id, name)) = &self.audio_recorder.input
+        let selected = self.recording.audio.input.as_ref().map(|(id, _)| id);
+        if let Some((id, name)) = &self.recording.audio.input
             && !inputs.iter().any(|device| &device.id == id)
         {
             self.error = Some(
@@ -101,7 +102,7 @@ impl EditorView {
             }
         }));
         let selected = items.iter().position(|item| item.checked).unwrap_or(0);
-        self.context_menu = Some(PopupMenu {
+        self.interaction.context_menu = Some(PopupMenu {
             scroll: gpui::ScrollHandle::new(),
             position,
             icon_grid: None,
@@ -118,11 +119,11 @@ impl EditorView {
         id: Option<InputDeviceId>,
         name: gpui::SharedString,
     ) {
-        if self.audio_recorder.blocks_edits() {
+        if self.recording.audio.blocks_edits() {
             return;
         }
-        self.audio_recorder.input = id.map(|id| (id, name.clone()));
-        self.audio_recorder.paused_input.user_changed_target();
+        self.recording.audio.input = id.map(|id| (id, name.clone()));
+        self.recording.audio.paused_input.user_changed_target();
         self.error = None;
         self.status = format!(
             "audio input · {}",
@@ -132,13 +133,13 @@ impl EditorView {
     }
 
     pub(in crate::editor) fn toggle_software_monitor(&mut self) {
-        if self.audio_recorder.blocks_edits() {
+        if self.recording.audio.blocks_edits() {
             self.error = Some("finish audio recording before changing monitoring".into());
             return;
         }
-        self.audio_recorder.software_monitor = !self.audio_recorder.software_monitor;
-        self.audio_recorder.paused_input.user_changed_target();
-        self.status = if self.audio_recorder.software_monitor {
+        self.recording.audio.software_monitor = !self.recording.audio.software_monitor;
+        self.recording.audio.paused_input.user_changed_target();
+        self.status = if self.recording.audio.software_monitor {
             "software monitoring enabled"
         } else {
             "hardware monitoring during recording"

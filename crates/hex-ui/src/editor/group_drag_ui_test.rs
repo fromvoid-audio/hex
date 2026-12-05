@@ -187,7 +187,7 @@ pub(in crate::editor) fn fixture_with_service(
                 assert_eq!(v.browser.directory, directory.join("samples"));
                 assert_eq!(v.browser.places, vec![directory.join("samples")]);
                 v.state = Some(event.state);
-                v.snap_grid = SnapGrid::default().with_platform_modifier(true);
+                v.timeline_nav.snap_grid = SnapGrid::default().with_platform_modifier(true);
                 v.focus.focus(window);
                 cx.notify();
             });
@@ -369,11 +369,11 @@ fn group_pending_or_actual_revision_change_refuses_all_members_without_losing_in
             visual.simulate_mouse_up(target, MouseButton::Left, Modifiers::default());
             editor.update(&mut visual, |v, cx| {
                 v.receive(event);
-                assert!(v.pending_clip_move.is_some());
+                assert!(v.interaction.pending_clip_move.is_some());
                 let refused = next_with_error(&v.service);
                 assert!(refused.error.as_ref().unwrap().contains("project changed"));
                 v.receive(refused);
-                assert!(v.pending_clip_move.is_none());
+                assert!(v.interaction.pending_clip_move.is_none());
                 cx.notify();
             });
         } else {
@@ -411,7 +411,7 @@ fn stationary_group_snap_modifier_uses_one_anchor_delta_and_authoritative_releas
     let (_files, handle, editor, clips) = fixture(cx);
     let mut visual = VisualTestContext::from_window(handle, cx);
     editor.update(&mut visual, |v, cx| {
-        v.snap_grid = SnapGrid::default();
+        v.timeline_nav.snap_grid = SnapGrid::default();
         cx.notify();
     });
     let before = editor.read_with(&visual, |v, _| v.state.as_ref().unwrap().project.snapshot());
@@ -711,15 +711,15 @@ fn group_vertical_autoscroll_invalidates_all_previews_before_repaint(cx: &mut Te
                 .len(),
             3
         );
-        let offset = v.track_scroll.offset().y;
+        let offset = v.tracks.scroll.offset().y;
         let generation = v.timeline_caches.drag_layout_generation;
         let now = Instant::now();
         v.tick_clip_gesture_autoscroll(now, cx);
-        if v.track_scroll.offset().y == offset {
+        if v.tracks.scroll.offset().y == offset {
             assert!(v.tick_clip_gesture_autoscroll(now + Duration::from_millis(50), cx));
         }
         assert!(
-            v.track_scroll.offset().y < offset,
+            v.tracks.scroll.offset().y < offset,
             "actual UniformList scroll occurred"
         );
         assert!(v.timeline_caches.drag_layout_generation > generation);
@@ -787,7 +787,7 @@ fn group_capture_checks_source_allocation_and_selection_epoch(cx: &mut TestAppCo
             v.state = Some(with_project_view(old, project));
             if case == 2 {
                 let track = v.state.as_ref().unwrap().project.tracks()[0].id();
-                v.clip_selection.only(track, clips[0]);
+                v.interaction.clip_selection.only(track, clips[0]);
             }
             cx.notify();
         });
@@ -1913,12 +1913,14 @@ fn alias_group_drag_selects_worker_births_and_survives_delayed_ack(cx: &mut Test
     assert!(visual.debug_bounds("clip-alias-drag-indicator").is_some());
     visual.simulate_mouse_up(target, MouseButton::Left, alias);
     visual.run_until_parked();
-    editor.read_with(&visual, |v, _| assert!(v.pending_clip_move.is_some()));
+    editor.read_with(&visual, |v, _| {
+        assert!(v.interaction.pending_clip_move.is_some())
+    });
     assert!(visual.debug_bounds("clip-alias-drag-indicator").is_some());
     pump(&editor, &mut visual);
     let after = editor.read_with(&visual, |v, _| {
         assert!(v.error.is_none(), "{:?}", v.error);
-        assert!(v.pending_clip_move.is_none());
+        assert!(v.interaction.pending_clip_move.is_none());
         let p = &v.state.as_ref().unwrap().project;
         let copies = v.selected_clip_ids();
         assert_eq!(copies.len(), clips.len());
@@ -1998,7 +2000,9 @@ fn alias_drag_to_new_track_keeps_insertion_preview_and_selects_birth(cx: &mut Te
     assert!(visual.debug_bounds("clip-alias-drag-indicator").is_some());
     visual.simulate_mouse_up(target, MouseButton::Left, alias);
     visual.run_until_parked();
-    editor.read_with(&visual, |v, _| assert!(v.pending_clip_move.is_some()));
+    editor.read_with(&visual, |v, _| {
+        assert!(v.interaction.pending_clip_move.is_some())
+    });
     assert!(visual.debug_bounds("track-insert-preview").is_some());
     pump(&editor, &mut visual);
     editor.read_with(&visual, |v, _| {

@@ -297,7 +297,7 @@ impl EditorView {
                         .map(|_| gpui::CursorStyle::Crosshair)
                 })
         });
-        let hover_allowed = self.context_menu.is_none()
+        let hover_allowed = self.interaction.context_menu.is_none()
             && !self.midi_canvas_edit_blocked()
             && draw_previews.is_empty()
             && draw_groups.is_empty()
@@ -324,7 +324,7 @@ impl EditorView {
             .debug_selector(|| "midi-note-roll".into());
         let entity = cx.entity();
         let canvas_scene_events = std::sync::Arc::clone(&scene);
-        let playhead_slots = std::rc::Rc::clone(&self.playback_subviews.slots);
+        let playhead_slots = std::rc::Rc::clone(&self.audio_pub.playback_subviews.slots);
         let playhead_raw_span = beat_span.raw();
         let paint_input = RollPaintInput {
             entity: entity.clone(),

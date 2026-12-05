@@ -109,7 +109,7 @@ fn fixture_with_source_frames(
                 assert_eq!(v.browser.directory, directory.join("samples"));
                 assert_eq!(v.browser.places, vec![directory.join("samples")]);
                 v.state = Some(event.state);
-                v.snap_grid = SnapGrid::default().with_platform_modifier(true);
+                v.timeline_nav.snap_grid = SnapGrid::default().with_platform_modifier(true);
                 v.focus.focus(window);
                 cx.notify();
             });

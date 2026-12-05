@@ -178,15 +178,15 @@ impl EditorView {
     }
     pub(super) fn zoom_fit_toggle_key(&mut self, window: &Window, cx: &Context<Self>) -> bool {
         if self.track_resize_active()
-            || self.computer_keyboard.enabled
-            || self.track_name.is_editing()
-            || self.clip_name_edit.is_some()
+            || self.recording.computer_keyboard.enabled
+            || self.tracks.name.is_editing()
+            || self.interaction.clip_name_edit.is_some()
             || self.project_tempo_editing(cx)
             || self.gain_numeric_editing(cx)
             || self.clip_numeric_editing(cx)
             || self.settings.tuning.open
             || self.settings.theme.open
-            || self.context_menu.is_some()
+            || self.interaction.context_menu.is_some()
             || self.controller_input_is_open()
             || self.persistence.opening_project
             || self.persistence.close_prompt_open
@@ -326,7 +326,7 @@ impl EditorView {
                 .map(|r| (r.start(), r.end()))
                 .or_else(|| self.selected_clip.and_then(clip_range))
                 .or_else(|| {
-                    self.sections.selected.and_then(|id| {
+                    self.timeline_nav.sections.selected.and_then(|id| {
                         let section = project.arrangement_section(id)?;
                         Some((
                             project.tempo_map().beat_to_frame(section.start()).ok()?,

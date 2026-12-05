@@ -74,13 +74,14 @@ impl EditorView {
             .and_then(|id| ICONS.iter().position(|(candidate, _, _)| *candidate == id))
             .map_or(0, |index| index + 1);
         let previous_focus = self
+            .interaction
             .context_menu
             .take()
             .and_then(|menu| menu.previous_focus)
             .or_else(|| window.focused(cx));
         let focus = cx.focus_handle();
         focus.focus(window);
-        self.context_menu = Some(PopupMenu {
+        self.interaction.context_menu = Some(PopupMenu {
             scroll: gpui::ScrollHandle::new(),
             position,
             icon_grid: Some(ICONS.iter().map(|(_, path, _)| *path).collect()),
@@ -312,13 +313,14 @@ impl EditorView {
             .and_then(|id| ICONS.iter().position(|(candidate, _, _)| *candidate == id))
             .map_or(0, |pos| pos + 1);
         let previous_focus = self
+            .interaction
             .context_menu
             .take()
             .and_then(|menu| menu.previous_focus)
             .or_else(|| window.focused(cx));
         let focus = cx.focus_handle();
         focus.focus(window);
-        self.context_menu = Some(PopupMenu {
+        self.interaction.context_menu = Some(PopupMenu {
             scroll: gpui::ScrollHandle::new(),
             position,
             icon_grid: Some(ICONS.iter().map(|(_, path, _)| *path).collect()),
@@ -397,6 +399,7 @@ impl EditorView {
         let len = self.browser.layout.collections.len();
         self.cancel_time_selection_gesture();
         let previous_focus = self
+            .interaction
             .context_menu
             .take()
             .and_then(|menu| menu.previous_focus)
@@ -449,7 +452,7 @@ impl EditorView {
             checked: false,
             action: menu_action(CollectionMenuAction::Delete),
         });
-        self.context_menu = Some(PopupMenu {
+        self.interaction.context_menu = Some(PopupMenu {
             scroll: gpui::ScrollHandle::new(),
             position,
             icon_grid: None,
@@ -508,13 +511,14 @@ impl EditorView {
         }
         self.cancel_time_selection_gesture();
         let previous_focus = self
+            .interaction
             .context_menu
             .take()
             .and_then(|menu| menu.previous_focus)
             .or_else(|| window.focused(cx));
         let focus = cx.focus_handle();
         focus.focus(window);
-        self.context_menu = Some(PopupMenu {
+        self.interaction.context_menu = Some(PopupMenu {
             scroll: gpui::ScrollHandle::new(),
             position,
             icon_grid: None,

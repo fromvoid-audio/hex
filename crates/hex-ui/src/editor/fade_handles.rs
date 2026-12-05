@@ -235,7 +235,7 @@ impl EditorView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
-        if self.automation_view.enabled
+        if self.tracks.automation_view.enabled
             && self.mode == super::EditorMode::Arrangement
             && self.focus.is_focused(window)
         {
@@ -281,10 +281,10 @@ impl EditorView {
             || event.keystroke.modifiers.modified()
             || !self.focus.is_focused(window)
             || self.mode != super::EditorMode::Arrangement
-            || self.computer_keyboard.enabled
+            || self.recording.computer_keyboard.enabled
             || self.settings.theme.open
             || self.settings.tuning.open
-            || self.context_menu.is_some()
+            || self.interaction.context_menu.is_some()
             || self.gain_numeric_editing(cx)
             || self.persistence.opening_project
             || self.persistence.close_prompt_open
@@ -319,7 +319,7 @@ impl EditorView {
             && !self.persistence.export_dialog_open
             && !self.settings.theme.open
             && !self.settings.tuning.open
-            && self.context_menu.is_none()
+            && self.interaction.context_menu.is_none()
             && self.state.as_ref().is_some_and(|state| {
                 self.project_generation == drag.generation
                     && state.revision == drag.revision
@@ -860,7 +860,7 @@ impl EditorView {
                 moved: false,
                 preview_clip: None,
                 trim_frame: None,
-                snap_grid: self.snap_grid,
+                snap_grid: self.timeline_nav.snap_grid,
             };
             handles.push(
                 div()

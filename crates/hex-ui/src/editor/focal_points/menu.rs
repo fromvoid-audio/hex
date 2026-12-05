@@ -52,14 +52,14 @@ impl EditorView {
     }
 
     pub(super) fn active_mark_menu_index(&self, items: &[MarkMenuEntry]) -> usize {
-        if let Some(active) = self.focal_delete.active_mark_type
+        if let Some(active) = self.interaction.focal_delete.active_mark_type
             && let Some(index) = items
                 .iter()
                 .position(|entry| entry.target == FocalMarkTarget::Existing(active))
         {
             return index;
         }
-        if let Some(starter) = self.focal_delete.pending_active_starter
+        if let Some(starter) = self.interaction.focal_delete.pending_active_starter
             && let Some(index) = items
                 .iter()
                 .position(|entry| entry.target == FocalMarkTarget::Starter(starter))
@@ -70,7 +70,7 @@ impl EditorView {
     }
 
     pub(super) fn highlight_mark_menu_index(&mut self, index: usize, cx: &mut Context<Self>) {
-        let Some(hold) = &mut self.focal_delete.key_hold else {
+        let Some(hold) = &mut self.interaction.focal_delete.key_hold else {
             return;
         };
         if hold.picker_open && hold.highlighted != index {
@@ -84,7 +84,7 @@ impl EditorView {
         if count == 0 {
             return false;
         }
-        let Some(hold) = &mut self.focal_delete.key_hold else {
+        let Some(hold) = &mut self.interaction.focal_delete.key_hold else {
             return false;
         };
         hold.picker_open = true;
@@ -104,7 +104,7 @@ impl EditorView {
             return;
         };
         let target = entry.target;
-        if let Some(hold) = &mut self.focal_delete.key_hold {
+        if let Some(hold) = &mut self.interaction.focal_delete.key_hold {
             hold.picker_open = false;
             hold.committed = true;
             hold._hold_task = None;
@@ -127,15 +127,15 @@ impl EditorView {
             return;
         }
         self.cancel_focal_transient();
-        self.context_menu = None;
-        self.focal_delete.editor_modal = Some(MarkTypeEditorModal { editing: None });
+        self.interaction.context_menu = None;
+        self.interaction.focal_delete.editor_modal = Some(MarkTypeEditorModal { editing: None });
         self.focus.focus(window);
         cx.notify();
     }
 
     pub(super) fn close_mark_type_editor(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let had_modal = self.focal_delete.editor_modal.take().is_some();
-        self.focal_delete.pending_starter_action = None;
+        let had_modal = self.interaction.focal_delete.editor_modal.take().is_some();
+        self.interaction.focal_delete.pending_starter_action = None;
         if had_modal {
             self.focus.focus(window);
             cx.notify();
@@ -152,7 +152,7 @@ impl EditorView {
         let color = next_unused_mark_color(&items);
         let input = cx.new(|cx| browser_input::mark_type_name(None, cx));
         let focus = input.read(cx).focus_handle().clone();
-        if let Some(modal) = &mut self.focal_delete.editor_modal {
+        if let Some(modal) = &mut self.interaction.focal_delete.editor_modal {
             modal.editing = Some(MarkTypeInlineEdit::Add { color, input });
         }
         focus.focus(window);
@@ -174,7 +174,7 @@ impl EditorView {
                 self.open_rename_mark_type(mark_type, &entry.name, entry.color, window, cx);
             }
             FocalMarkTarget::Starter(starter_index) => {
-                self.focal_delete.pending_starter_action =
+                self.interaction.focal_delete.pending_starter_action =
                     Some(PendingStarterAction::Edit(starter_index));
                 self.enqueue(Request::Edit(Command::from(
                     hex_project::TrackCommand::SeedDefaultMarkTypes,
@@ -194,7 +194,7 @@ impl EditorView {
     ) {
         let input = cx.new(|cx| browser_input::mark_type_name(Some(name), cx));
         let focus = input.read(cx).focus_handle().clone();
-        if let Some(modal) = &mut self.focal_delete.editor_modal {
+        if let Some(modal) = &mut self.interaction.focal_delete.editor_modal {
             modal.editing = Some(MarkTypeInlineEdit::Rename {
                 mark_type,
                 color,
@@ -210,7 +210,7 @@ impl EditorView {
         let Some(entry) = items.get(index) else {
             return;
         };
-        if let Some(modal) = &mut self.focal_delete.editor_modal
+        if let Some(modal) = &mut self.interaction.focal_delete.editor_modal
             && matches!(
                 &modal.editing,
                 Some(MarkTypeInlineEdit::Rename { mark_type, .. })
@@ -221,15 +221,15 @@ impl EditorView {
         }
         match entry.target {
             FocalMarkTarget::Existing(mark_type) => {
-                if self.focal_delete.active_mark_type == Some(mark_type) {
-                    self.focal_delete.active_mark_type = None;
+                if self.interaction.focal_delete.active_mark_type == Some(mark_type) {
+                    self.interaction.focal_delete.active_mark_type = None;
                 }
                 self.enqueue(Request::Edit(Command::from(
                     hex_project::TrackCommand::RemoveMarkType(mark_type),
                 )));
             }
             FocalMarkTarget::Starter(starter_index) => {
-                self.focal_delete.pending_starter_action =
+                self.interaction.focal_delete.pending_starter_action =
                     Some(PendingStarterAction::Delete(starter_index));
                 self.enqueue(Request::Edit(Command::from(
                     hex_project::TrackCommand::SeedDefaultMarkTypes,
@@ -240,7 +240,7 @@ impl EditorView {
     }
 
     pub(super) fn set_editing_mark_color(&mut self, color: ElementColor, cx: &mut Context<Self>) {
-        let Some(modal) = &mut self.focal_delete.editor_modal else {
+        let Some(modal) = &mut self.interaction.focal_delete.editor_modal else {
             return;
         };
         let Some(editing) = &mut modal.editing else {
@@ -256,7 +256,7 @@ impl EditorView {
     }
 
     pub(super) fn cancel_mark_type_edit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if let Some(modal) = &mut self.focal_delete.editor_modal {
+        if let Some(modal) = &mut self.interaction.focal_delete.editor_modal {
             modal.editing = None;
         }
         self.focus.focus(window);
@@ -264,7 +264,7 @@ impl EditorView {
     }
 
     pub(super) fn commit_mark_type_edit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(modal) = &mut self.focal_delete.editor_modal else {
+        let Some(modal) = &mut self.interaction.focal_delete.editor_modal else {
             return;
         };
         let Some(editing) = modal.editing.take() else {
@@ -285,7 +285,7 @@ impl EditorView {
                     .is_some_and(|s| !s.project.mark_types().is_empty());
                 if !already_seeded {
                     // Preserve starter types when adding the first custom mark type.
-                    self.focal_delete.pending_starter_action =
+                    self.interaction.focal_delete.pending_starter_action =
                         Some(PendingStarterAction::Add { name: raw, color });
                     self.enqueue(Request::Edit(Command::from(
                         hex_project::TrackCommand::SeedDefaultMarkTypes,
@@ -330,7 +330,7 @@ impl EditorView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if let Some(modal) = &self.focal_delete.editor_modal
+        if let Some(modal) = &self.interaction.focal_delete.editor_modal
             && let Some(editing) = &modal.editing
         {
             match editing {
@@ -345,19 +345,20 @@ impl EditorView {
             return;
         };
         let types = state.project.mark_types();
-        if let Some(starter_index) = self.focal_delete.pending_active_starter
+        if let Some(starter_index) = self.interaction.focal_delete.pending_active_starter
             && !types.is_empty()
         {
-            self.focal_delete.active_mark_type = types.get(starter_index).map(|mt| mt.id());
-            self.focal_delete.pending_active_starter = None;
+            self.interaction.focal_delete.active_mark_type =
+                types.get(starter_index).map(|mt| mt.id());
+            self.interaction.focal_delete.pending_active_starter = None;
         }
-        if let Some(active) = self.focal_delete.active_mark_type
+        if let Some(active) = self.interaction.focal_delete.active_mark_type
             && state.project.mark_type(active).is_none()
         {
-            self.focal_delete.active_mark_type = types.first().map(|mt| mt.id());
+            self.interaction.focal_delete.active_mark_type = types.first().map(|mt| mt.id());
         }
         if !types.is_empty()
-            && let Some(action) = self.focal_delete.pending_starter_action.take()
+            && let Some(action) = self.interaction.focal_delete.pending_starter_action.take()
         {
             match action {
                 PendingStarterAction::Edit(index) => {
@@ -384,7 +385,7 @@ impl EditorView {
             }
         }
         let count = self.mark_menu_items().len();
-        if let Some(hold) = &mut self.focal_delete.key_hold {
+        if let Some(hold) = &mut self.interaction.focal_delete.key_hold {
             if count == 0 {
                 hold.highlighted = 0;
             } else if hold.highlighted >= count {
@@ -419,6 +420,7 @@ impl EditorView {
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
         let hold = self
+            .interaction
             .focal_delete
             .key_hold
             .as_ref()
@@ -547,7 +549,7 @@ impl EditorView {
         &self,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
-        let modal = self.focal_delete.editor_modal.as_ref()?;
+        let modal = self.interaction.focal_delete.editor_modal.as_ref()?;
         let items = self.mark_menu_items();
         let active_index = self.active_mark_menu_index(&items);
         let surface = theme::color(theme::PaletteRole::Surface);

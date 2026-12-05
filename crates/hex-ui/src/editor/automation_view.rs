@@ -57,8 +57,8 @@ impl EditorView {
     }
 
     pub(super) fn toggle_automation_step_mode(&mut self, cx: &mut Context<Self>) -> bool {
-        self.automation_view.step_mode = !self.automation_view.step_mode;
-        self.status = if self.automation_view.step_mode {
+        self.tracks.automation_view.step_mode = !self.tracks.automation_view.step_mode;
+        self.status = if self.tracks.automation_view.step_mode {
             "automation step mode"
         } else {
             "automation curve mode"
@@ -69,10 +69,10 @@ impl EditorView {
     }
 
     pub(super) fn toggle_automation_lock(&mut self, cx: &mut Context<Self>) -> bool {
-        self.automation_view.locked = !self.automation_view.locked;
+        self.tracks.automation_view.locked = !self.tracks.automation_view.locked;
         self.service
-            .set_automation_locked(self.automation_view.locked);
-        self.status = if self.automation_view.locked {
+            .set_automation_locked(self.tracks.automation_view.locked);
+        self.status = if self.tracks.automation_view.locked {
             "automation locked"
         } else {
             "automation unlocked"
@@ -89,45 +89,48 @@ impl EditorView {
         {
             return false;
         }
-        if self.automation_view.enabled {
-            self.automation_view.enabled = false;
+        if self.tracks.automation_view.enabled {
+            self.tracks.automation_view.enabled = false;
             self.clear_automation_range();
-            self.automation_view.gain_preview = self.gain_lane.track;
-            if !self.automation_view.gain_panel_was_open {
-                self.gain_lane.track = None;
-                self.gain_lane.selected = None;
+            self.tracks.automation_view.gain_preview = self.tracks.gain_lane.track;
+            if !self.tracks.automation_view.gain_panel_was_open {
+                self.tracks.gain_lane.track = None;
+                self.tracks.gain_lane.selected = None;
             }
         } else {
             self.enable_automation_view();
         }
-        self.track_scroll.remeasure();
+        self.tracks.scroll.remeasure();
         cx.notify();
         true
     }
 
     fn enable_automation_view(&mut self) {
-        self.automation_view.gain_panel_was_open = self.gain_lane.track.is_some();
-        if self.gain_lane.track.is_none() {
-            self.gain_lane.track = self.automation_view.gain_preview.filter(|id| {
+        self.tracks.automation_view.gain_panel_was_open = self.tracks.gain_lane.track.is_some();
+        if self.tracks.gain_lane.track.is_none() {
+            self.tracks.gain_lane.track = self.tracks.automation_view.gain_preview.filter(|id| {
                 self.state
                     .as_ref()
                     .is_some_and(|state| state.project.track(*id).is_some())
             });
         }
-        self.automation_view.enabled = true;
+        self.tracks.automation_view.enabled = true;
     }
 
     pub(super) fn reveal_arrangement_automation(&mut self, cx: &mut Context<Self>) -> bool {
         let Some(state) = &self.state else {
             return false;
         };
-        self.automation_view
-            .devices
-            .reveal(&state.project, self.project_generation, None, false);
-        if !self.automation_view.enabled {
+        self.tracks.automation_view.devices.reveal(
+            &state.project,
+            self.project_generation,
+            None,
+            false,
+        );
+        if !self.tracks.automation_view.enabled {
             self.enable_automation_view();
         }
-        self.track_scroll.remeasure();
+        self.tracks.scroll.remeasure();
         cx.notify();
         true
     }
@@ -138,7 +141,7 @@ impl EditorView {
         cx: &mut Context<Self>,
     ) -> bool {
         if self.mode != EditorMode::Arrangement
-            || !self.automation_view.enabled
+            || !self.tracks.automation_view.enabled
             || !self.focus.is_focused(window)
         {
             return false;

@@ -6,7 +6,7 @@ impl EditorView {
     /// Plain L/W remain musical notes while typing is enabled and retain the
     /// existing Session toggle. Command-L toggles the active transport loop.
     pub(super) fn loop_selection_key(&mut self, window: &Window, cx: &Context<Self>) {
-        if self.computer_keyboard.enabled || !self.loop_shortcut_clear() {
+        if self.recording.computer_keyboard.enabled || !self.loop_shortcut_clear() {
             return;
         }
         if self.clip_loop_key(window) || !self.focus.is_focused(window) {
@@ -20,9 +20,9 @@ impl EditorView {
     }
 
     pub(super) fn loop_shortcut_clear(&self) -> bool {
-        !self.sections.naming()
-            && !self.track_name.is_editing()
-            && self.clip_name_edit.is_none()
+        !self.timeline_nav.sections.naming()
+            && !self.tracks.name.is_editing()
+            && self.interaction.clip_name_edit.is_none()
             && !self.has_blocking_overlay()
             && !self.persistence.save_dialog_open
             && !self.persistence.export_dialog_open
@@ -61,7 +61,7 @@ impl EditorView {
     pub(super) fn loop_edit_gates(&self) -> [(&'static str, bool); 29] {
         [
             ("edit_pending", self.edit_pending()),
-            ("gain_recording", self.gain_recorder.blocks_edits()),
+            ("gain_recording", self.recording.gain.blocks_edits()),
             ("midi_recording", self.midi_editor.recorder.blocks_edits()),
             (
                 "sampler_parameter_pending",
@@ -75,10 +75,13 @@ impl EditorView {
                 self.interaction.arrangement_pan.is_some(),
             ),
             ("scrub", self.scrub_active()),
-            ("gain_lane_pointer", self.gain_lane.pointer_is_active()),
+            (
+                "gain_lane_pointer",
+                self.tracks.gain_lane.pointer_is_active(),
+            ),
             (
                 "device_automation_pointer",
-                self.automation_view.devices.pointer_active(),
+                self.tracks.automation_view.devices.pointer_active(),
             ),
             (
                 "device_gesture",
@@ -129,7 +132,7 @@ impl EditorView {
                 "locked_play_start_drag",
                 self.locked_play_start_drag_active(),
             ),
-            ("section_held", self.sections.held()),
+            ("section_held", self.timeline_nav.sections.held()),
             ("section_install_pending", self.section_install_pending()),
         ]
     }
@@ -149,7 +152,7 @@ impl EditorView {
             section_view_blocked,
             self.worker_requests_pending,
             self.pending_requests.len(),
-            self.sections.pending(),
+            self.timeline_nav.sections.pending(),
             self.audio
                 .as_ref()
                 .and_then(|audio| audio.control.status())

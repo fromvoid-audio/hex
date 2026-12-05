@@ -485,7 +485,7 @@ fn terminal_uses_current_loop_and_open_gain_lane_display_extent(cx: &mut TestApp
         let mut visual = VisualTestContext::from_window(f.window, cx);
         f.editor.update(&mut visual, |v, _| {
             let extent = if gain {
-                v.gain_lane.track = Some(f.track);
+                v.tracks.gain_lane.track = Some(f.track);
                 Command::from(hex_project::AutomationCommand::UpsertTrackGainPoint {
                     track: f.track,
                     point: hex_project::GainPoint {

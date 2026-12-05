@@ -103,10 +103,11 @@ impl EditorView {
                 .as_ref()
                 .is_some_and(|candidate| candidate.audio_revision != applied)
                 || self
+                    .interaction
                     .applied_clip_preview
                     .is_some_and(|(revision, _)| revision != applied)
                 || (self.audio_pub.audible_playback.is_none()
-                    && self.applied_clip_preview.is_none()
+                    && self.interaction.applied_clip_preview.is_none()
                     && self.audio_pub.applied_project_revision.is_some()
                     && self
                         .audio_pub
@@ -121,7 +122,7 @@ impl EditorView {
                 .any(|candidate| candidate.audio_revision == applied)
         {
             visible_change |= self.audio_pub.applied_project_revision.take().is_some();
-            visible_change |= self.applied_clip_preview.take().is_some();
+            visible_change |= self.interaction.applied_clip_preview.take().is_some();
             visible_change |= self.audio_pub.audible_playback.take().is_some();
             visible_change |= self.audio_pub.audio_admission.preview_applied(applied);
         }
@@ -164,7 +165,7 @@ impl EditorView {
                     applied,
                     self.project_generation,
                     self.state.as_ref().map(|state| state.revision),
-                    self.expected_clip_preview,
+                    self.interaction.expected_clip_preview,
                 )
             } else if candidate.seek_request_id.is_some_and(|request_id| {
                 current_seek_source != Some((request_id, candidate.device_preview_identity))
@@ -198,11 +199,11 @@ impl EditorView {
                             .map(|identity| (applied, identity))
                     })
                     .flatten();
-                visible_change |= self.applied_clip_preview != actual;
-                self.applied_clip_preview = actual;
+                visible_change |= self.interaction.applied_clip_preview != actual;
+                self.interaction.applied_clip_preview = actual;
                 visible_change |= self.audio_pub.audible_playback.take().is_some();
             } else if source == AppliedCandidateSource::Current {
-                visible_change |= self.applied_clip_preview.take().is_some();
+                visible_change |= self.interaction.applied_clip_preview.take().is_some();
                 if candidate.tuning_preview_identity.is_some() {
                     self.settings.tuning.broadcast.observe(
                         candidate.project_generation,
@@ -257,7 +258,7 @@ impl EditorView {
                         .map(|snapshot| (snapshot.key, snapshot.sequence)),
                 )
             {
-                visible_change |= self.applied_clip_preview.take().is_some();
+                visible_change |= self.interaction.applied_clip_preview.take().is_some();
                 self.audio_pub.audible_playback = Some(candidate);
             } else if source == AppliedCandidateSource::InvalidPreview {
                 visible_change |= replace_error(

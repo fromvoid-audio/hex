@@ -105,16 +105,16 @@ impl EditorView {
     fn play_start_interaction_available(&self, cx: &Context<Self>) -> bool {
         self.mode == EditorMode::Arrangement
             && !self.has_blocking_overlay()
-            && !self.track_name.is_editing()
-            && self.clip_name_edit.is_none()
-            && !self.sections.naming()
-            && !self.sections.held()
-            && !self.locators.naming()
+            && !self.tracks.name.is_editing()
+            && self.interaction.clip_name_edit.is_none()
+            && !self.timeline_nav.sections.naming()
+            && !self.timeline_nav.sections.held()
+            && !self.timeline_nav.locators.naming()
             && !self.project_tempo_editing(cx)
             && !self.gain_numeric_editing(cx)
             && !self.clip_numeric_editing(cx)
             && !self.device_panel.sampler_parameter.numeric_draft_active()
-            && !self.track_gain_controls.has_pending_draft(cx)
+            && !self.tracks.gain_controls.has_pending_draft(cx)
             && crate::editor::device_panel::pending_send(self, cx).is_none()
             && !self.persistence.opening_project
             && !self.persistence.project_open.busy()
@@ -124,8 +124,8 @@ impl EditorView {
             && !self.persistence.export_dialog_open
             && !self.device_panel.preset_dialog_open
             && self.interaction.pointer_down.is_none()
-            && !self.gain_lane.pointer_is_active()
-            && !self.automation_view.devices.pointer_active()
+            && !self.tracks.gain_lane.pointer_is_active()
+            && !self.tracks.automation_view.devices.pointer_active()
             && !self.device_panel.project_spectrum.resize_is_active()
             && !self.audio_detail.detail_resize.is_active()
             && !self.device_panel.navigation.is_active()
@@ -167,8 +167,8 @@ impl EditorView {
         kind_valid
             && self.mode == EditorMode::Arrangement
             && !self.has_blocking_overlay()
-            && !self.locators.naming()
-            && !self.sections.held()
+            && !self.timeline_nav.locators.naming()
+            && !self.timeline_nav.sections.held()
             && !self.persistence.opening_project
             && !self.persistence.project_open.busy()
             && self.persistence.pending_open_path.is_none()
@@ -199,12 +199,11 @@ impl EditorView {
             timeline_width,
             viewport,
         )?;
-        let frame = self.snap_grid.with_platform_modifier(free).snap_frame(
-            &state.project,
-            candidate,
-            viewport,
-            timeline_width,
-        )?;
+        let frame = self
+            .timeline_nav
+            .snap_grid
+            .with_platform_modifier(free)
+            .snap_frame(&state.project, candidate, viewport, timeline_width)?;
         Some(frame.clamp(viewport.start, viewport_end))
     }
 

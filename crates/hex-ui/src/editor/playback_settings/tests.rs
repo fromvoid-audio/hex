@@ -320,7 +320,7 @@ fn plugin_space_uses_saved_off_after_real_load_and_callback(cx: &mut TestAppCont
             pulse_started: std::time::Instant::now(),
         });
         let (sender, receiver) = std::sync::mpsc::channel();
-        view.audio_events = receiver;
+        view.audio_pub.audio_events = receiver;
         sender
             .send(crate::EditorAudioEvent::PluginTransportToggle {
                 project_generation: view.project_generation,

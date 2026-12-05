@@ -6,18 +6,23 @@
 //! state lives directly on [`super::device_panel::DevicePanelState`].
 
 use super::{
-    PendingSceneDuplicate, arrangement_audio_panel, arranger_navigation, audio_event_editor,
-    changelog, clip_detail_resize, clip_loop, clip_view, console_returns, cpu_meter,
-    detail_context, dialogs, disk_overload, group_selection, issue_report, leftover_recovery,
-    midi_audition, midi_created_selection, midi_creation, midi_drag, midi_group_drag,
-    midi_loop_notes, midi_origin_view, midi_pan, midi_pending_drag,
+    PendingSceneDuplicate, arrangement_audio_panel, arrangement_focus, arrangement_locators,
+    arrangement_sections, arranger_navigation, audio_event_editor, audio_recording,
+    automation_take_recovery, automation_view, capture_automation, capture_midi, changelog,
+    clip_detail_resize, clip_loop, clip_name, clip_selection, clip_view, computer_keyboard,
+    console_returns, context_menu, controller_input, cpu_meter, cpu_profiler, detail_context,
+    dialogs, focal_points, gain_lane, gain_recording, group_selection, issue_report,
+    leftover_recovery, midi_audition, midi_created_selection, midi_creation, midi_drag,
+    midi_group_drag, midi_loop_notes, midi_origin_view, midi_pan, midi_pending_drag,
     midi_pitch_viewport::PitchViewport, midi_pitch_zoom, midi_recording, midi_ruler, midi_scene,
     midi_selection, midi_step, midi_stroke, midi_velocity_randomize, midi_velocity_ui,
-    missing_media, musical_audio_controls, playback_settings, project_directory,
-    project_rate_settings, recent_devices, recent_projects, refresh, save, section_launch,
-    session_route_view, tempo_input, theme_settings, track_defaults, track_hierarchy_indent,
-    track_performance, track_tags, trim, truncated_import, tuning, update_flow, waveform_geometry,
-    waveform_zoom, zoom_fit,
+    missing_media, musical_audio_controls, musical_time, native_automation_recording,
+    pending_clip_move, play_intent, playback_settings, playback_subviews, poll_cadence,
+    project_directory, project_rate_settings, recent_devices, recent_projects, record_mode,
+    refresh, save, section_launch, selection, session_route_view, theme_settings, track_defaults,
+    track_gain, track_hierarchy_indent, track_io, track_layout, track_meters, track_name,
+    track_performance, track_reorder, track_tags, trim, truncated_import, tuning, update_flow,
+    waveform_geometry, waveform_zoom, zoom_fit,
 };
 use gpui::{FocusHandle, Subscription};
 use hex_project::{ClipId, SceneId, TrackId};
@@ -124,12 +129,9 @@ pub(in crate::editor) struct AudioEventEditorState {
     pub(in crate::editor) warp_sliders: musical_audio_controls::sliders::Sliders,
     pub(in crate::editor) clip_loop: clip_loop::State,
     pub(in crate::editor) clip_view_open: bool,
-    pub(in crate::editor) markers_open: bool,
-    pub(in crate::editor) source_gain_open: bool,
     pub(in crate::editor) detail_body_height: f32,
     pub(in crate::editor) detail_resize: clip_detail_resize::State,
     pub(in crate::editor) waveform_geometry_cache: Rc<waveform_geometry::WaveformViewCache>,
-    pub(in crate::editor) point_page: usize,
     pub(in crate::editor) detail_context: Option<detail_context::DetailContext>,
 }
 
@@ -148,12 +150,9 @@ impl AudioEventEditorState {
             warp_sliders: Default::default(),
             clip_loop: clip_loop::State::default(),
             clip_view_open: true,
-            markers_open: false,
-            source_gain_open: false,
             detail_body_height: clip_view::CLIP_DETAIL_BODY_HEIGHT,
             detail_resize: clip_detail_resize::State::default(),
             waveform_geometry_cache,
-            point_page: 0,
             detail_context: None,
         }
     }
@@ -177,12 +176,7 @@ pub(in crate::editor) struct SessionGridState {
     pub(in crate::editor) console_returns: console_returns::State,
     pub(in crate::editor) focused_return: Option<hex_project::ReturnId>,
     pub(in crate::editor) send_menu_track: Option<TrackId>,
-    pub(in crate::editor) routing_open: bool,
-    pub(in crate::editor) routing_page: usize,
     pub(in crate::editor) mixer_resize: super::console_mixer_resize::State,
-    pub(in crate::editor) mixer_show_io: bool,
-    pub(in crate::editor) mixer_show_sends: bool,
-    pub(in crate::editor) console_body_height: Rc<std::cell::Cell<f32>>,
 }
 
 impl Default for SessionGridState {
@@ -204,12 +198,7 @@ impl Default for SessionGridState {
             console_returns: console_returns::State::default(),
             focused_return: None,
             send_menu_track: None,
-            routing_open: false,
-            routing_page: 0,
             mixer_resize: super::console_mixer_resize::State::default(),
-            mixer_show_io: false,
-            mixer_show_sends: true,
-            console_body_height: Rc::new(std::cell::Cell::new(0.0)),
         }
     }
 }
@@ -300,6 +289,9 @@ pub(in crate::editor) struct EditorTestProbes {
 
 /// Audio publication, recovery, deferred transport and seek tracking state owned by [`super::EditorView`].
 pub(in crate::editor) struct AudioPublicationState {
+    pub(in crate::editor) audio_events: std::sync::mpsc::Receiver<crate::EditorAudioEvent>,
+    pub(in crate::editor) play_intent: play_intent::Tracker,
+    pub(in crate::editor) playback_subviews: playback_subviews::PlaybackSubviews,
     pub(in crate::editor) retired_action_outcomes: Option<hex_audio::prepared::ActionOutcomeReader>,
     pub(in crate::editor) retired_action_message: Option<String>,
     pub(in crate::editor) source_reservation: Option<hex_session::SourcePlanReservation>,
@@ -356,9 +348,15 @@ pub(in crate::editor) struct AudioPublicationState {
     pub(in crate::editor) observed_rejected_revision: u64,
 }
 
-impl Default for AudioPublicationState {
-    fn default() -> Self {
+impl AudioPublicationState {
+    pub(in crate::editor) fn new(
+        editor: gpui::WeakEntity<super::EditorView>,
+        cx: &mut gpui::Context<super::EditorView>,
+    ) -> Self {
         Self {
+            audio_events: std::sync::mpsc::channel().1,
+            play_intent: play_intent::Tracker::default(),
+            playback_subviews: playback_subviews::PlaybackSubviews::new(editor, cx),
             retired_action_outcomes: None,
             retired_action_message: None,
             source_reservation: None,
@@ -529,10 +527,23 @@ pub(in crate::editor) struct ArrangementInteractionState {
     pub(in crate::editor) ahead_time_range_move:
         Option<super::time_selection::PendingTimeRangeMove>,
     pub(in crate::editor) suppress_cursor_click: bool,
+    pub(in crate::editor) duplicate_intent: super::DuplicateIntent,
+    pub(in crate::editor) pending_clip_move: Option<pending_clip_move::Pending>,
+    /// The latest held move intent; only an exact callback revision can make it audible.
+    pub(in crate::editor) expected_clip_preview:
+        Option<hex_session::service::ClipMovePreviewIdentity>,
+    pub(in crate::editor) applied_clip_preview:
+        Option<(u64, hex_session::service::ClipMovePreviewIdentity)>,
+    pub(in crate::editor) clip_selection: clip_selection::ClipSelection,
+    pub(in crate::editor) clip_name_edit: Option<clip_name::NameEdit>,
+    pub(in crate::editor) focal_delete: focal_points::FocalDeleteState,
+    pub(in crate::editor) context_menu:
+        Option<crate::context_menu::PopupMenu<context_menu::EditorContextAction>>,
+    pub(in crate::editor) _scrub_focus_lifecycle: Subscription,
 }
 
-impl Default for ArrangementInteractionState {
-    fn default() -> Self {
+impl ArrangementInteractionState {
+    pub(in crate::editor) fn new(scrub_focus_lifecycle: Subscription) -> Self {
         Self {
             loop_rail_gesture: None,
             loop_rail_bounds: None,
@@ -580,13 +591,24 @@ impl Default for ArrangementInteractionState {
             pending_time_range_move: None,
             ahead_time_range_move: None,
             suppress_cursor_click: false,
+            duplicate_intent: super::DuplicateIntent::default(),
+            pending_clip_move: None,
+            expected_clip_preview: None,
+            applied_clip_preview: None,
+            clip_selection: clip_selection::ClipSelection::default(),
+            clip_name_edit: None,
+            focal_delete: focal_points::FocalDeleteState::default(),
+            context_menu: None,
+            _scrub_focus_lifecycle: scrub_focus_lifecycle,
         }
     }
 }
 
 /// Diagnostics, recovery, telemetry, and performance metering state owned by [`super::EditorView`].
-#[derive(Default)]
 pub(in crate::editor) struct EditorDiagnosticsState {
+    pub(in crate::editor) poll_cadence: poll_cadence::PollCadence,
+    pub(in crate::editor) redraw_gate: super::RedrawGate,
+    pub(in crate::editor) cpu_profiler: cpu_profiler::State,
     pub(in crate::editor) track_switch_observation:
         Option<hex_session::service::TrackSwitchViewObservation>,
     pub(in crate::editor) transport_trace: Option<crate::diagnostics::TransportTrace>,
@@ -596,15 +618,41 @@ pub(in crate::editor) struct EditorDiagnosticsState {
     pub(in crate::editor) recovery_failure: Option<Arc<hex_session::service::RecoveryFailure>>,
     pub(in crate::editor) recovery_prompt_open: bool,
     pub(in crate::editor) output_meter_frame: Option<refresh::AudioFrame>,
-    pub(in crate::editor) disk_overload: disk_overload::DiskOverload,
     pub(in crate::editor) show_track_latency: bool,
     pub(in crate::editor) track_performance: track_performance::State,
     pub(in crate::editor) cpu_meter: cpu_meter::CpuMeter,
 }
 
-/// Arrangement navigation, zoom, section-launch, hierarchy, and tempo-header state owned by [`super::EditorView`].
-#[derive(Default)]
+impl EditorDiagnosticsState {
+    pub(in crate::editor) fn new(
+        poll_cadence: poll_cadence::PollCadence,
+        cx: &mut gpui::Context<super::EditorView>,
+    ) -> Self {
+        Self {
+            poll_cadence,
+            redraw_gate: super::RedrawGate::default(),
+            cpu_profiler: cpu_profiler::State::new(cx),
+            track_switch_observation: None,
+            transport_trace: crate::diagnostics::TransportTrace::from_app(cx),
+            leftover_recovery: leftover_recovery::State::default(),
+            truncated_import: truncated_import::State::default(),
+            stream_source_warning: false,
+            recovery_failure: None,
+            recovery_prompt_open: false,
+            output_meter_frame: None,
+            show_track_latency: false,
+            track_performance: track_performance::State::default(),
+            cpu_meter: cpu_meter::CpuMeter::default(),
+        }
+    }
+}
+
+/// Arrangement navigation, zoom, section-launch, locators, grid, hierarchy, and track-tag state owned by [`super::EditorView`].
 pub(in crate::editor) struct TimelineNavigationState {
+    pub(in crate::editor) sections: arrangement_sections::Sections,
+    pub(in crate::editor) locators: arrangement_locators::Locators,
+    pub(in crate::editor) snap_grid: musical_time::SnapGrid,
+    pub(in crate::editor) arrangement_focus: arrangement_focus::State,
     pub(in crate::editor) arranger_navigation: arranger_navigation::Extent,
     pub(in crate::editor) waveform_zoom: waveform_zoom::State,
     pub(in crate::editor) zoom_fit: zoom_fit::State,
@@ -614,5 +662,91 @@ pub(in crate::editor) struct TimelineNavigationState {
     pub(in crate::editor) section_marker_only_modifier: bool,
     pub(in crate::editor) group_selection_history: group_selection::SelectionHistory,
     pub(in crate::editor) track_tags: track_tags::State,
-    pub(in crate::editor) project_tempo_control: Option<tempo_input::Binding>,
+}
+
+impl TimelineNavigationState {
+    pub(in crate::editor) fn new(cx: &mut gpui::Context<super::EditorView>) -> Self {
+        Self {
+            sections: arrangement_sections::Sections::default(),
+            locators: arrangement_locators::Locators::new(cx),
+            snap_grid: musical_time::SnapGrid::default(),
+            arrangement_focus: arrangement_focus::State::default(),
+            arranger_navigation: arranger_navigation::Extent::default(),
+            waveform_zoom: waveform_zoom::State::default(),
+            zoom_fit: zoom_fit::State::default(),
+            track_hierarchy_indent: track_hierarchy_indent::HierarchyIndent::default(),
+            section_autoplay: false,
+            section_loop_key: section_launch::SectionLoopKey::default(),
+            section_marker_only_modifier: false,
+            group_selection_history: group_selection::SelectionHistory::default(),
+            track_tags: track_tags::State::default(),
+        }
+    }
+}
+
+/// Track list selection, naming, gain/meters, layout/scroll, reorder, I/O, and automation lane state.
+pub(in crate::editor) struct TrackWorkspaceState {
+    pub(in crate::editor) selection: selection::TrackSelection,
+    pub(in crate::editor) name: track_name::TrackNameState,
+    pub(in crate::editor) gain_controls: track_gain::Controls,
+    pub(in crate::editor) meters: track_meters::State,
+    pub(in crate::editor) scroll: track_layout::TrackScroll,
+    pub(in crate::editor) layout: track_layout::TrackLayout,
+    pub(in crate::editor) reorder: track_reorder::TrackReorder,
+    pub(in crate::editor) io: track_io::TrackIoUiState,
+    pub(in crate::editor) gain_lane: gain_lane::GainLane,
+    pub(in crate::editor) automation_view: automation_view::AutomationView,
+}
+
+impl Default for TrackWorkspaceState {
+    fn default() -> Self {
+        Self {
+            selection: selection::TrackSelection::default(),
+            name: track_name::TrackNameState::default(),
+            gain_controls: track_gain::Controls::default(),
+            meters: track_meters::State::default(),
+            scroll: track_layout::TrackScroll::new(),
+            layout: track_layout::TrackLayout::default(),
+            reorder: track_reorder::TrackReorder::default(),
+            io: track_io::TrackIoUiState::default(),
+            gain_lane: gain_lane::GainLane::default(),
+            automation_view: automation_view::AutomationView::default(),
+        }
+    }
+}
+
+/// Live input routing and audio/MIDI/automation recording & capture state owned by [`super::EditorView`].
+pub(in crate::editor) struct RecordingState {
+    pub(in crate::editor) audio: audio_recording::Recorder,
+    pub(in crate::editor) mode: record_mode::RecordMode,
+    pub(in crate::editor) capture_midi: capture_midi::CaptureMidiState,
+    pub(in crate::editor) capture_automation: capture_automation::CaptureAutomationState,
+    pub(in crate::editor) gain: gain_recording::Recorder,
+    pub(in crate::editor) native_automation: native_automation_recording::Recorder,
+    pub(in crate::editor) take_recovery: automation_take_recovery::Recovery,
+    pub(in crate::editor) input_quantization: hex_project::InputQuantization,
+    pub(in crate::editor) computer_keyboard: computer_keyboard::ComputerKeyboard,
+    pub(in crate::editor) controller_input: controller_input::ControllerInput,
+    pub(in crate::editor) _computer_keyboard_keys: Subscription,
+}
+
+impl RecordingState {
+    pub(in crate::editor) fn new(
+        controller_input: controller_input::ControllerInput,
+        computer_keyboard_keys: Subscription,
+    ) -> Self {
+        Self {
+            audio: audio_recording::Recorder::default(),
+            mode: record_mode::RecordMode::default(),
+            capture_midi: capture_midi::CaptureMidiState::new(),
+            capture_automation: capture_automation::CaptureAutomationState::new(),
+            gain: gain_recording::Recorder::default(),
+            native_automation: native_automation_recording::Recorder::default(),
+            take_recovery: automation_take_recovery::Recovery::default(),
+            input_quantization: hex_project::InputQuantization::Sixteenth,
+            computer_keyboard: computer_keyboard::ComputerKeyboard::default(),
+            controller_input,
+            _computer_keyboard_keys: computer_keyboard_keys,
+        }
+    }
 }

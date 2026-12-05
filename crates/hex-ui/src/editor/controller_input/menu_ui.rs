@@ -3,16 +3,17 @@ use super::*;
 
 impl EditorView {
     pub(in crate::editor) fn controller_input_is_open(&self) -> bool {
-        self.controller_input.menu_focus.is_some()
+        self.recording.controller_input.menu_focus.is_some()
     }
     pub(in crate::editor) fn close_controller_input_menu(
         &mut self,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.controller_input.menu_focus = None;
+        self.recording.controller_input.menu_focus = None;
         window.focus(
-            self.controller_input
+            self.recording
+                .controller_input
                 .previous_focus
                 .take()
                 .as_ref()
@@ -30,10 +31,10 @@ impl EditorView {
             return;
         }
         self.invalidate_hardware_step();
-        self.controller_input.previous_focus = window.focused(cx);
+        self.recording.controller_input.previous_focus = window.focused(cx);
         let focus = cx.focus_handle();
         window.focus(&focus);
-        self.controller_input.menu_focus = Some(focus);
+        self.recording.controller_input.menu_focus = Some(focus);
         cx.notify();
     }
     /// Ableton Live-style global MIDI input activity rect in the top-right toolbar.
@@ -43,19 +44,20 @@ impl EditorView {
         &self,
         cx: &mut Context<Self>,
     ) -> gpui::Stateful<Div> {
-        let lit = self.controller_input.activity.is_lit();
-        let enabled = self.controller_input.has_selected_ports();
-        let port_summary =
-            if self.controller_input.all_ports && !self.controller_input.ports.is_empty() {
-                "all ports".to_string()
-            } else if let Some(port) = &self.controller_input.selected_port {
-                hex_session::service::text::verbatim(&port.name)
-            } else {
-                String::new()
-            };
+        let lit = self.recording.controller_input.activity.is_lit();
+        let enabled = self.recording.controller_input.has_selected_ports();
+        let port_summary = if self.recording.controller_input.all_ports
+            && !self.recording.controller_input.ports.is_empty()
+        {
+            "all ports".to_string()
+        } else if let Some(port) = &self.recording.controller_input.selected_port {
+            hex_session::service::text::verbatim(&port.name)
+        } else {
+            String::new()
+        };
         let description = if !enabled {
             theme::text("midi in off · click to choose a port")
-        } else if self.controller_input.connected {
+        } else if self.recording.controller_input.connected {
             theme::text(format!("midi in · {port_summary} · click to configure"))
         } else {
             theme::text(format!(
@@ -113,10 +115,10 @@ impl EditorView {
     }
 
     pub(in crate::editor) fn controller_input_row(&self, cx: &mut Context<Self>) -> Div {
-        let connection = if self.controller_input.connected {
+        let connection = if self.recording.controller_input.connected {
             "connected"
-        } else if self.controller_input.has_selected_ports()
-            && self.controller_input.target.is_some()
+        } else if self.recording.controller_input.has_selected_ports()
+            && self.recording.controller_input.target.is_some()
         {
             "pending"
         } else {
@@ -124,7 +126,7 @@ impl EditorView {
         };
         let monitoring = if self.controller_target_uses_vst3_notes() {
             "hardware notes play the selected vst3 instrument"
-        } else if self.controller_input.note_only {
+        } else if self.recording.controller_input.note_only {
             "hardware notes play the selected instrument"
         } else {
             "hardware notes, pressure, pitch bend and mod wheel for the selected instrument"
@@ -140,11 +142,13 @@ impl EditorView {
             .items_center()
             .justify_center()
             .cursor_pointer()
-            .text_color(rgb(theme::color(if self.controller_input.connected {
-                theme::PaletteRole::Primary
-            } else {
-                theme::PaletteRole::Muted
-            })))
+            .text_color(rgb(theme::color(
+                if self.recording.controller_input.connected {
+                    theme::PaletteRole::Primary
+                } else {
+                    theme::PaletteRole::Muted
+                },
+            )))
             .child(theme::text("midi"))
             .tooltip(move |_, cx| {
                 cx.new(|_| crate::editor::transport::MiniTooltip {
@@ -165,22 +169,23 @@ impl EditorView {
             == hex_session::DocumentAudioMode::VerifiedStreaming
         {
             "unsupported (streaming)"
-        } else if self.controller_input.preferences.loading {
+        } else if self.recording.controller_input.preferences.loading {
             "loading"
-        } else if self.controller_input.preferences.saving {
+        } else if self.recording.controller_input.preferences.saving {
             "saving"
-        } else if self.controller_input.preferences.unwritable {
+        } else if self.recording.controller_input.preferences.unwritable {
             "settings unavailable"
-        } else if self.controller_input.mpe_config().is_err() {
+        } else if self.recording.controller_input.mpe_config().is_err() {
             "invalid mpe zone"
-        } else if self.controller_input.mpe_zone.is_some()
+        } else if self.recording.controller_input.mpe_zone.is_some()
             && self.controller_target().is_some()
             && !self.controller_target_supports_mpe_pitch()
         {
             "mpe unsupported on target"
-        } else if !self.controller_input.has_selected_ports()
-            && (self.controller_input.preferences.value.all_ports
+        } else if !self.recording.controller_input.has_selected_ports()
+            && (self.recording.controller_input.preferences.value.all_ports
                 || !self
+                    .recording
                     .controller_input
                     .preferences
                     .value
@@ -188,34 +193,38 @@ impl EditorView {
                     .is_empty())
         {
             if self
+                .recording
                 .controller_input
                 .preferences
                 .value
                 .selected_ports()
                 .iter()
                 .any(|saved| {
-                    self.controller_input
+                    self.recording
+                        .controller_input
                         .ports
                         .iter()
                         .any(|port| port.id == saved.id)
                 })
-                || (self.controller_input.preferences.value.all_ports
-                    && !self.controller_input.ports.is_empty())
+                || (self.recording.controller_input.preferences.value.all_ports
+                    && !self.recording.controller_input.ports.is_empty())
             {
                 "stopped"
             } else {
                 "saved port unavailable"
             }
-        } else if self.controller_input.connected {
+        } else if self.recording.controller_input.connected {
             "connected"
-        } else if self.controller_input.has_selected_ports() && self.controller_target().is_none() {
+        } else if self.recording.controller_input.has_selected_ports()
+            && self.controller_target().is_none()
+        {
             "no active instrument"
-        } else if self.controller_input.has_selected_ports() {
+        } else if self.recording.controller_input.has_selected_ports() {
             "preparing"
         } else {
             "off"
         };
-        let mpe_summary = self.controller_input.mpe_zone_summary();
+        let mpe_summary = self.recording.controller_input.mpe_zone_summary();
         div()
             .id("midi-input-settings")
             .debug_selector(|| "midi-input-settings".into())
@@ -234,28 +243,41 @@ impl EditorView {
                     .child(theme::text(format!("midi input · {status} · refresh ↻")))
                     .on_click(cx.listener(|view, _, _, cx| view.refresh_controller_inputs(cx))),
             )
-            .children(self.controller_input.port_selector.clone())
-            .children(self.controller_input.channel_selector.clone())
-            .children(self.controller_input.mpe_zone_selector.clone())
+            .children(self.recording.controller_input.port_selector.clone())
+            .children(self.recording.controller_input.channel_selector.clone())
+            .children(self.recording.controller_input.mpe_zone_selector.clone())
             .children(
-                self.controller_input
+                self.recording
+                    .controller_input
                     .mpe_zone
                     .is_some()
-                    .then(|| self.controller_input.mpe_members_selector.clone())
+                    .then(|| self.recording.controller_input.mpe_members_selector.clone())
                     .flatten(),
             )
             .children(
-                self.controller_input
+                self.recording
+                    .controller_input
                     .mpe_zone
                     .is_some()
-                    .then(|| self.controller_input.mpe_member_bend_selector.clone())
+                    .then(|| {
+                        self.recording
+                            .controller_input
+                            .mpe_member_bend_selector
+                            .clone()
+                    })
                     .flatten(),
             )
             .children(
-                self.controller_input
+                self.recording
+                    .controller_input
                     .mpe_zone
                     .is_some()
-                    .then(|| self.controller_input.mpe_master_bend_selector.clone())
+                    .then(|| {
+                        self.recording
+                            .controller_input
+                            .mpe_master_bend_selector
+                            .clone()
+                    })
                     .flatten(),
             )
             .children(mpe_summary.map(|summary| {
@@ -274,7 +296,8 @@ impl EditorView {
                     .child(theme::text(text))
             }))
             .children(
-                self.controller_input
+                self.recording
+                    .controller_input
                     .preferences
                     .error
                     .as_ref()
@@ -282,7 +305,7 @@ impl EditorView {
             )
     }
     pub(in crate::editor) fn prepare_controller_settings(&mut self, cx: &mut Context<Self>) {
-        if self.controller_input.port_selector.is_none() {
+        if self.recording.controller_input.port_selector.is_none() {
             self.install_controller_selectors(Vec::new(), cx);
         }
         self.refresh_controller_inputs(cx);
@@ -294,7 +317,7 @@ impl EditorView {
         if self.settings.theme.open {
             return None;
         }
-        let focus = self.controller_input.menu_focus.as_ref()?;
+        let focus = self.recording.controller_input.menu_focus.as_ref()?;
         let panel = div()
             .id("controller-input-panel")
             .debug_selector(|| "controller-input-panel".into())
@@ -326,12 +349,12 @@ impl EditorView {
                     // Once closed, Escape dismisses the containing menu even
                     // while that selector retains keyboard focus.
                     let selector_open = [
-                        &view.controller_input.port_selector,
-                        &view.controller_input.channel_selector,
-                        &view.controller_input.mpe_zone_selector,
-                        &view.controller_input.mpe_members_selector,
-                        &view.controller_input.mpe_member_bend_selector,
-                        &view.controller_input.mpe_master_bend_selector,
+                        &view.recording.controller_input.port_selector,
+                        &view.recording.controller_input.channel_selector,
+                        &view.recording.controller_input.mpe_zone_selector,
+                        &view.recording.controller_input.mpe_members_selector,
+                        &view.recording.controller_input.mpe_member_bend_selector,
+                        &view.recording.controller_input.mpe_master_bend_selector,
                     ]
                     .into_iter()
                     .flatten()

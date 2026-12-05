@@ -37,7 +37,7 @@ impl EditorView {
         y: f32,
         delta: f32,
     ) -> bool {
-        if self.context_menu.is_some()
+        if self.interaction.context_menu.is_some()
             || self.midi_clip().is_none()
             || !delta.is_finite()
             || delta == 0.0
@@ -71,7 +71,7 @@ impl EditorView {
         x: f32,
         delta: f32,
     ) -> bool {
-        if self.context_menu.is_some() || !delta.is_finite() || delta == 0.0 {
+        if self.interaction.context_menu.is_some() || !delta.is_finite() || delta == 0.0 {
             return false;
         }
         let Some(length) = self

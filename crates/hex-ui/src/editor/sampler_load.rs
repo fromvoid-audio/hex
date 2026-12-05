@@ -215,13 +215,14 @@ impl EditorView {
             )
         };
         let previous_focus = self
+            .interaction
             .context_menu
             .take()
             .and_then(|m| m.previous_focus)
             .or_else(|| window.focused(cx));
         let focus = cx.focus_handle();
         window.focus(&focus);
-        self.context_menu = Some(PopupMenu {
+        self.interaction.context_menu = Some(PopupMenu {
             scroll: gpui::ScrollHandle::new(),
             position,
             icon_grid: None,

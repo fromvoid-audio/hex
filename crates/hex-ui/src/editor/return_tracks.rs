@@ -53,7 +53,7 @@ impl EditorView {
         };
         let row_index = self.arrangement_list_row(row_index);
         let body = self.timeline_caches.arrangement_bounds?;
-        let scroll_y = f32::from(self.track_scroll.offset().y);
+        let scroll_y = f32::from(self.tracks.scroll.offset().y);
         let expected_top = body.top
             + (0..row_index)
                 .filter_map(|row| self.arrangement_list_row_height(row))
@@ -67,7 +67,8 @@ impl EditorView {
                 self.session_grid.send_menu_track = None;
                 self.focus.focus(window);
             } else {
-                self.track_scroll
+                self.tracks
+                    .scroll
                     .scroll_to_item(row_index, gpui::ScrollStrategy::Top);
             }
             cx.notify();
@@ -126,11 +127,12 @@ impl EditorView {
         };
         let returns = state.project.return_tracks();
         let viewport = self.visible_viewport(state.timeline_frames);
-        let extra = if self.automation_view.enabled {
+        let extra = if self.tracks.automation_view.enabled {
             returns
                 .iter()
                 .map(|track| {
-                    self.automation_view
+                    self.tracks
+                        .automation_view
                         .devices
                         .extra_height(super::device_panel::DevicePanelOwner::Return(track.id()))
                 })

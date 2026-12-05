@@ -72,7 +72,7 @@ fn applied_locator_actions_survive_held_recovery(cx: &mut TestAppContext) {
     let mut visual = VisualTestContext::from_window(fixture.handle, cx);
     editor.update(&mut visual, |view, cx| {
         view.session_grid.quantization = LaunchQuantization::Immediate;
-        view.computer_keyboard.enabled = false;
+        view.recording.computer_keyboard.enabled = false;
         view.place_locator_play_start(24_000);
         cx.notify();
     });
@@ -80,7 +80,9 @@ fn applied_locator_actions_survive_held_recovery(cx: &mut TestAppContext) {
     visual.run_until_parked();
     let mut gate = hex_session::service::hold_next_checkpoint(recovery).unwrap();
     visual.simulate_keystrokes("i");
-    editor.read_with(&visual, |view, _| assert_eq!(view.locators.adds.len(), 1));
+    editor.read_with(&visual, |view, _| {
+        assert_eq!(view.timeline_nav.locators.adds.len(), 1)
+    });
     let deadline = Instant::now() + Duration::from_secs(2);
     let mut entered = false;
     let mut observation = None;
@@ -335,7 +337,7 @@ fn stateful_locator_actions_survive_held_checkpoint(cx: &mut TestAppContext) {
     let editor = fixture.editor.clone();
     let mut visual = VisualTestContext::from_window(fixture.handle, cx);
     editor.update(&mut visual, |view, cx| {
-        view.computer_keyboard.enabled = false;
+        view.recording.computer_keyboard.enabled = false;
         view.place_locator_play_start(24_000);
         cx.notify();
     });
@@ -466,10 +468,10 @@ fn stateful_locator_actions_survive_held_checkpoint(cx: &mut TestAppContext) {
             .unwrap()
             .playing
             .store(true, std::sync::atomic::Ordering::Release);
-        let previous_intent = std::mem::take(&mut view.play_intent);
-        view.play_intent.priority_stop();
+        let previous_intent = std::mem::take(&mut view.audio_pub.play_intent);
+        view.audio_pub.play_intent.priority_stop();
         assert!(!view.committed_locator_seek_context_is_current(source));
-        view.play_intent = previous_intent;
+        view.audio_pub.play_intent = previous_intent;
         view.session_grid.quantization = hex_engine::LaunchQuantization::Immediate;
         view.test_probes.last_transport_command = None;
     });
@@ -633,7 +635,7 @@ fn quantized_committed_locator_applies_at_captured_boundary_while_checkpoint_hel
     let editor = fixture.editor.clone();
     let mut visual = VisualTestContext::from_window(fixture.handle, cx);
     editor.update(&mut visual, |view, cx| {
-        view.computer_keyboard.enabled = false;
+        view.recording.computer_keyboard.enabled = false;
         view.place_locator_play_start(24_000);
         cx.notify();
     });
@@ -835,15 +837,17 @@ fn stopped_navigation_uses_only_complete_committed_locator_views(cx: &mut TestAp
             view.pending_requests.pop_back(),
             Some(Request::Undo)
         ));
-        let token = view.play_intent.reserve_token().unwrap();
-        view.play_intent.admit(token, true);
+        let token = view.audio_pub.play_intent.reserve_token().unwrap();
+        view.audio_pub.play_intent.admit(token, true);
     });
     visual.simulate_keystrokes("cmd-alt-right");
     editor.read_with(&visual, |view, _| {
         assert_eq!(view.playback_start_frame(), 0);
         assert!(view.audio_pub.pending_seek_ticket.is_none());
     });
-    editor.update(&mut visual, |view, _| view.play_intent = Default::default());
+    editor.update(&mut visual, |view, _| {
+        view.audio_pub.play_intent = Default::default()
+    });
     visual.simulate_keystrokes("cmd-alt-right");
     editor.read_with(&visual, |view, _| {
         assert_eq!(view.playback_start_frame(), 48_000)
@@ -887,14 +891,28 @@ fn refused_locator_rename_retains_draft_for_retry(cx: &mut TestAppContext) {
                 id: state.project.arrangement_locators()[0].id(),
             };
             view.begin_locator_name(source, window, cx);
-            let input = view.locators.name.as_ref().unwrap().input.clone();
+            let input = view
+                .timeline_nav
+                .locators
+                .name
+                .as_ref()
+                .unwrap()
+                .input
+                .clone();
             input.update(cx, |input, cx| input.set_text("chorus", cx));
             for _ in 0..super::super::UI_REQUEST_CAPACITY {
                 view.pending_requests.push_back(Request::Undo);
             }
             assert!(view.finish_locator_name(true, window, cx));
             assert_eq!(
-                view.locators.name.as_ref().unwrap().input.read(cx).text(),
+                view.timeline_nav
+                    .locators
+                    .name
+                    .as_ref()
+                    .unwrap()
+                    .input
+                    .read(cx)
+                    .text(),
                 "chorus"
             );
             assert!(view.error.is_some());
@@ -914,7 +932,7 @@ fn refused_locator_rename_retains_draft_for_retry(cx: &mut TestAppContext) {
             view.state.as_ref().unwrap().project.arrangement_locators()[0].name(),
             Some("chorus")
         );
-        assert!(view.locators.name.is_none());
+        assert!(view.timeline_nav.locators.name.is_none());
     });
 }
 
@@ -996,7 +1014,7 @@ fn committed_locators_paint_and_accept_naming_before_terminals(cx: &mut TestAppC
     visual.simulate_mouse_down(first_name, MouseButton::Left, Modifiers::default());
     visual.simulate_mouse_up(first_name, MouseButton::Left, Modifiers::default());
     editor.update(&mut visual, |view, cx| {
-        let selected = view.locators.selected;
+        let selected = view.timeline_nav.locators.selected;
         assert_eq!(selected, Some((view.project_generation, ids[0])));
         let wrong_identity = hex_session::service::ArrangementEditViewObservation {
             project_generation: second_view.project_generation,
@@ -1011,7 +1029,7 @@ fn committed_locators_paint_and_accept_naming_before_terminals(cx: &mut TestAppC
         );
         assert!(view.observe_locator_add_view(second_view));
         assert_eq!(
-            view.locators.selected, selected,
+            view.timeline_nav.locators.selected, selected,
             "a later view cannot steal selection"
         );
         cx.notify();
@@ -1020,9 +1038,11 @@ fn committed_locators_paint_and_accept_naming_before_terminals(cx: &mut TestAppC
     let mut read_only = terminals.remove(0);
     read_only.plugin_parameter_observation = true;
     editor.update(&mut visual, |view, _| {
-        view.locators.observe(view.project_generation, &read_only);
+        view.timeline_nav
+            .locators
+            .observe(view.project_generation, &read_only);
         assert_eq!(
-            view.locators.adds.len(),
+            view.timeline_nav.locators.adds.len(),
             2,
             "a read-only observation cannot complete an add receipt"
         );
@@ -1061,7 +1081,7 @@ fn committed_locators_paint_and_accept_naming_before_terminals(cx: &mut TestAppC
     visual.run_until_parked();
     editor.read_with(&visual, |view, _| {
         assert!(
-            view.locators.name.is_some(),
+            view.timeline_nav.locators.name.is_some(),
             "name edit opens before terminal"
         )
     });
@@ -1074,7 +1094,7 @@ fn committed_locators_paint_and_accept_naming_before_terminals(cx: &mut TestAppC
         visual.run_until_parked();
         editor.read_with(&visual, |view, _| {
             assert!(
-                view.locators.name.is_some(),
+                view.timeline_nav.locators.name.is_some(),
                 "name edit survives each earlier terminal"
             )
         });
@@ -1147,8 +1167,8 @@ fn committed_locator_view_retires_on_replacement_or_disconnect(cx: &mut TestAppC
                     .unwrap();
                 view.tick(cx);
             }
-            assert!(view.locators.committed.is_none());
-            assert!(view.locators.adds.is_empty());
+            assert!(view.timeline_nav.locators.committed.is_none());
+            assert!(view.timeline_nav.locators.adds.is_empty());
             cx.notify();
         });
         drop(held);
@@ -1238,7 +1258,7 @@ fn refused_and_replaced_locator_adds_release_their_previews(cx: &mut TestAppCont
     });
     visual.simulate_keystrokes("i");
     editor.update(&mut visual, |view, cx| {
-        assert_eq!(view.locators.adds.len(), 1);
+        assert_eq!(view.timeline_nav.locators.adds.len(), 1);
         let refused = next_terminal(view);
         assert!(
             refused
@@ -1248,7 +1268,7 @@ fn refused_and_replaced_locator_adds_release_their_previews(cx: &mut TestAppCont
                 .contains("outside the arrangement")
         );
         view.receive(refused);
-        assert!(view.locators.adds.is_empty());
+        assert!(view.timeline_nav.locators.adds.is_empty());
         assert!(view.enqueue(Request::NewWithAudioMode {
             mode: hex_session::DocumentAudioMode::Resident,
             reservation: None,
@@ -1260,17 +1280,17 @@ fn refused_and_replaced_locator_adds_release_their_previews(cx: &mut TestAppCont
         assert!(replacement.project_replaced && replacement.error.is_none());
         // Simulate a locally queued preview left when the source changes.
         let frame = 48_000;
-        view.locators.adds.push(PendingAdd {
+        view.timeline_nav.locators.adds.push(PendingAdd {
             receipt: Receipt::new(view.project_generation),
             frame,
         });
         view.pending_requests.push_back(Request::Edit(Command::from(
             hex_project::SectionCommand::AddArrangementLocator { frame },
         )));
-        view.locators.review_frames.insert(frame);
+        view.timeline_nav.locators.review_frames.insert(frame);
         view.receive(replacement);
-        assert!(view.locators.review_frames.is_empty());
-        assert!(view.locators.adds.is_empty());
+        assert!(view.timeline_nav.locators.review_frames.is_empty());
+        assert!(view.timeline_nav.locators.adds.is_empty());
         assert!(view.pending_requests.is_empty());
         assert!(
             view.state
@@ -1478,9 +1498,9 @@ fn locator_shortcuts_navigate_stopped_and_running_without_stealing_text_focus(
             "no wrap before first locator"
         );
     });
-    fixture
-        .editor
-        .update(&mut visual, |view, _| view.computer_keyboard.enabled = true);
+    fixture.editor.update(&mut visual, |view, _| {
+        view.recording.computer_keyboard.enabled = true
+    });
     visual.simulate_keystrokes("cmd-alt-right");
     visual.simulate_keystrokes("cmd-alt-right");
     visual.simulate_keystrokes("cmd-alt-right");
@@ -1490,15 +1510,15 @@ fn locator_shortcuts_navigate_stopped_and_running_without_stealing_text_focus(
             3_000,
             "no wrap after last locator"
         );
-        assert!(view.computer_keyboard.enabled);
+        assert!(view.recording.computer_keyboard.enabled);
     });
     fixture.editor.update(&mut visual, |view, _| {
-        view.computer_keyboard.enabled = false
+        view.recording.computer_keyboard.enabled = false
     });
     visual.update(|window, cx| {
-        fixture
-            .editor
-            .update(cx, |view, _| window.focus(&view.locators.focus));
+        fixture.editor.update(cx, |view, _| {
+            window.focus(&view.timeline_nav.locators.focus)
+        });
     });
     visual.simulate_keystrokes("cmd-alt-left");
     fixture.editor.read_with(&visual, |view, _| {
@@ -1603,16 +1623,16 @@ fn locator_shortcuts_navigate_stopped_and_running_without_stealing_text_focus(
         });
     });
     visual.run_until_parked();
-    fixture
-        .editor
-        .read_with(&visual, |view, _| assert!(view.locators.name.is_some()));
+    fixture.editor.read_with(&visual, |view, _| {
+        assert!(view.timeline_nav.locators.name.is_some())
+    });
     let before = fixture.editor.read_with(&visual, |view, _| {
         view.audio_status().unwrap().position.load(Acquire)
     });
     visual.simulate_keystrokes("cmd-alt-right");
     fixture.backend.render(&mut [[0.0; 2]; 64]).unwrap();
     fixture.editor.read_with(&visual, |view, _| {
-        assert!(view.locators.name.is_some());
+        assert!(view.timeline_nav.locators.name.is_some());
         assert_eq!(
             view.audio_status().unwrap().position.load(Acquire),
             before + 64
@@ -1677,7 +1697,7 @@ fn rendered_locator_add_play_move_rename_delete_and_cull(cx: &mut TestAppContext
             Some("playback source is unavailable · retry playback when audio is ready")
         );
         view.error = None;
-        view.snap_grid = SnapGrid::Quarter;
+        view.timeline_nav.snap_grid = SnapGrid::Quarter;
     });
 
     let strip = visual.debug_bounds("arrangement-locator-strip").unwrap();
@@ -1691,6 +1711,7 @@ fn rendered_locator_add_play_move_rename_delete_and_cull(cx: &mut TestAppContext
             + f64::from(f32::from(delta) / width) * viewport.length as f64)
             .round() as u64;
         let frame = view
+            .timeline_nav
             .snap_grid
             .snap_frame(&state.project, raw, viewport, width)
             .unwrap();
@@ -1703,7 +1724,12 @@ fn rendered_locator_add_play_move_rename_delete_and_cull(cx: &mut TestAppContext
     let preview = bounds(&mut visual, "locator-play", id);
     visual.simulate_mouse_up(release, MouseButton::Left, Modifiers::default());
     let terminal = editor.update(&mut visual, |view, cx| {
-        let pending = view.locators.pending.as_ref().expect("released preview");
+        let pending = view
+            .timeline_nav
+            .locators
+            .pending
+            .as_ref()
+            .expect("released preview");
         assert_eq!(pending.frame, expected);
         let deadline = crate::test_wait::hang_deadline();
         loop {
@@ -1728,7 +1754,7 @@ fn rendered_locator_add_play_move_rename_delete_and_cull(cx: &mut TestAppContext
     }
     editor.update(&mut visual, |view, cx| {
         view.receive(terminal);
-        assert!(view.locators.pending.is_none());
+        assert!(view.timeline_nav.locators.pending.is_none());
         assert_eq!(
             view.state
                 .as_ref()
@@ -1869,7 +1895,8 @@ fn review_markers_follow_the_audible_playhead_and_either_handle_removes_only_its
     visual.simulate_keystrokes("cmd-i cmd-i");
     editor.read_with(&visual, |view, _| {
         assert_eq!(
-            view.locators
+            view.timeline_nav
+                .locators
                 .review_frames
                 .iter()
                 .copied()
@@ -1886,7 +1913,11 @@ fn review_markers_follow_the_audible_playhead_and_either_handle_removes_only_its
         is_held: true,
     });
     assert_eq!(
-        editor.read_with(&visual, |view, _| view.locators.review_frames.len()),
+        editor.read_with(&visual, |view, _| view
+            .timeline_nav
+            .locators
+            .review_frames
+            .len()),
         1
     );
     visual.simulate_keystrokes("cmd-i");
@@ -1910,9 +1941,9 @@ fn review_markers_follow_the_audible_playhead_and_either_handle_removes_only_its
     let surface = visual.debug_bounds("arrangement-surface").unwrap();
     editor.read_with(&visual, |view, _| {
         assert!(
-            view.locators.review_frames.is_empty(),
+            view.timeline_nav.locators.review_frames.is_empty(),
             "remaining {:?} after clicks at {:?} and {:?} on {:?}",
-            view.locators.review_frames,
+            view.timeline_nav.locators.review_frames,
             top.center(),
             second,
             surface

@@ -182,7 +182,7 @@ impl EditorView {
         self.device_panel.select_only(Some(target.owner.device));
         let focus = cx.focus_handle();
         focus.focus(window);
-        self.context_menu = Some(PopupMenu {
+        self.interaction.context_menu = Some(PopupMenu {
             scroll: gpui::ScrollHandle::new(),
             position,
             icon_grid: None,

@@ -63,7 +63,7 @@ impl Choice {
                 .audio_status()
                 .is_none_or(|status| !status.playing.load(std::sync::atomic::Ordering::Acquire)))
             && view.selected_track() == Some(self.track)
-            && view.track_selection.only_or_empty(self.track)
+            && view.tracks.selection.only_or_empty(self.track)
             && view.device_panel.owner == Some(DevicePanelOwner::Track(self.track))
             && view
                 .state
@@ -218,14 +218,16 @@ pub(super) fn navigate_to_track(
                 .and_then(|index| view.arrangement_row_index(index))
         });
         if let Some(row) = row {
-            view.track_scroll
+            view.tracks
+                .scroll
                 .scroll_to_item(view.arrangement_list_row(row), gpui::ScrollStrategy::Top);
         } else {
             view.status = "track selected · hidden by the current view".into();
         }
     } else {
         let visible = view.state.as_ref().is_some_and(|state| {
-            view.arrangement_focus
+            view.timeline_nav
+                .arrangement_focus
                 .projection
                 .console_indices
                 .iter()
@@ -252,7 +254,7 @@ pub(in crate::editor) fn focus_from_workspace(view: &EditorView, window: &mut Wi
     if !view.audio_detail.clip_view_open
         || !view.device_panel.active
         || view.device_panel.owner != Some(DevicePanelOwner::Track(track))
-        || !view.track_selection.only_or_empty(track)
+        || !view.tracks.selection.only_or_empty(track)
         || !view.state.as_ref().is_some_and(|state| {
             !state.project.native_sources().is_empty()
                 && state
@@ -277,7 +279,7 @@ fn open(
     window: &mut Window,
     cx: &mut Context<EditorView>,
 ) {
-    if !view.track_selection.only_or_empty(track) {
+    if !view.tracks.selection.only_or_empty(track) {
         view.error = Some("select one track to choose a source".into());
         cx.notify();
         return;
@@ -580,13 +582,14 @@ fn open(
         return;
     }
     let previous_focus = view
+        .interaction
         .context_menu
         .take()
         .and_then(|menu| menu.previous_focus)
         .or_else(|| window.focused(cx));
     let focus = cx.focus_handle();
     window.focus(&focus);
-    view.context_menu = Some(PopupMenu {
+    view.interaction.context_menu = Some(PopupMenu {
         scroll: gpui::ScrollHandle::new(),
         icon_grid: None,
         position,
@@ -606,7 +609,7 @@ pub(super) fn button(
     summary: Option<Stateful<Div>>,
 ) -> Stateful<Div> {
     let bound = summary.is_some();
-    let single_track = view.track_selection.only_or_empty(track);
+    let single_track = view.tracks.selection.only_or_empty(track);
     let available = single_track
         && view
             .state

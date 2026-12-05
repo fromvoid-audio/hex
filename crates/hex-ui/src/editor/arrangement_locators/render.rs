@@ -3,11 +3,13 @@ use super::*;
 
 impl EditorView {
     pub(in crate::editor) fn delete_locator(&mut self, window: &Window) -> bool {
-        if self.mode != EditorMode::Arrangement || !self.locators.focus.is_focused(window) {
+        if self.mode != EditorMode::Arrangement
+            || !self.timeline_nav.locators.focus.is_focused(window)
+        {
             return false;
         }
         if self.locator_edit_available()
-            && let Some((generation, id)) = self.locators.selected
+            && let Some((generation, id)) = self.timeline_nav.locators.selected
             && generation == self.project_generation
             && self
                 .state
@@ -17,7 +19,7 @@ impl EditorView {
                 hex_project::SectionCommand::RemoveArrangementLocator(id),
             )))
         {
-            self.locators.selected = None;
+            self.timeline_nav.locators.selected = None;
         }
         true
     }
@@ -27,10 +29,12 @@ impl EditorView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
-        if self.mode != EditorMode::Arrangement || !self.locators.focus.is_focused(window) {
+        if self.mode != EditorMode::Arrangement
+            || !self.timeline_nav.locators.focus.is_focused(window)
+        {
             return false;
         }
-        if let Some((generation, id)) = self.locators.selected
+        if let Some((generation, id)) = self.timeline_nav.locators.selected
             && let Some(state) = self.locator_state()
         {
             self.begin_locator_name(
@@ -66,7 +70,7 @@ impl EditorView {
         let blur = cx.on_blur(&focus, window, |view, _, cx| {
             view.commit_locator_name(cx);
         });
-        self.locators.name = Some(NameEdit {
+        self.timeline_nav.locators.name = Some(NameEdit {
             source,
             input,
             _blur: blur,
@@ -76,7 +80,7 @@ impl EditorView {
     }
 
     pub(super) fn commit_locator_name(&mut self, cx: &mut Context<Self>) -> bool {
-        let Some(edit) = self.locators.name.take() else {
+        let Some(edit) = self.timeline_nav.locators.name.take() else {
             return true;
         };
         let accepted = if edit.source.current(self) {
@@ -91,7 +95,7 @@ impl EditorView {
             true
         };
         if !accepted {
-            self.locators.name = Some(edit);
+            self.timeline_nav.locators.name = Some(edit);
         }
         cx.notify();
         accepted
@@ -102,7 +106,7 @@ impl EditorView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
-        let Some(edit) = &self.locators.name else {
+        let Some(edit) = &self.timeline_nav.locators.name else {
             return true;
         };
         let name = edit.input.read(cx).text();
@@ -115,7 +119,7 @@ impl EditorView {
             return false;
         }
         self.finish_locator_name(true, window, cx);
-        self.locators.name.is_none()
+        self.timeline_nav.locators.name.is_none()
     }
 
     pub(in crate::editor) fn finish_locator_name(
@@ -124,7 +128,7 @@ impl EditorView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
-        if self.locators.name.is_none() {
+        if self.timeline_nav.locators.name.is_none() {
             return false;
         }
         if commit {
@@ -132,22 +136,22 @@ impl EditorView {
                 return true;
             }
         } else {
-            self.locators.name = None;
+            self.timeline_nav.locators.name = None;
         }
-        self.locators.focus.focus(window);
+        self.timeline_nav.locators.focus.focus(window);
         cx.notify();
         true
     }
 
     pub(super) fn update_locator_drag(&mut self, pointer: gpui::Point<gpui::Pixels>, invert: bool) {
-        let Some(drag) = &self.locators.drag else {
+        let Some(drag) = &self.timeline_nav.locators.drag else {
             return;
         };
         if !drag.source.current(self)
             || !f32::from(pointer.x).is_finite()
             || !f32::from(pointer.y).is_finite()
         {
-            self.locators.drag = None;
+            self.timeline_nav.locators.drag = None;
             return;
         }
         let delta = f32::from(pointer.x - drag.pointer.x);
@@ -162,12 +166,12 @@ impl EditorView {
                     drag.viewport.start as f64,
                     drag.viewport.end().unwrap_or(drag.frame).saturating_sub(1) as f64,
                 ) as u64;
-            if let Some(frame) = self.snap_grid.with_platform_modifier(invert).snap_frame(
-                &state.project,
-                candidate,
-                drag.viewport,
-                drag.width,
-            ) && frame >= drag.viewport.start
+            if let Some(frame) = self
+                .timeline_nav
+                .snap_grid
+                .with_platform_modifier(invert)
+                .snap_frame(&state.project, candidate, drag.viewport, drag.width)
+                && frame >= drag.viewport.start
                 && drag.viewport.end().is_some_and(|end| frame < end)
                 && frame <= hex_project::MAX_SPARSE_AUDIO_TIMELINE_FRAMES
                 && !state
@@ -179,7 +183,7 @@ impl EditorView {
                 preview = frame;
             }
         }
-        if let Some(drag) = &mut self.locators.drag {
+        if let Some(drag) = &mut self.timeline_nav.locators.drag {
             drag.moved = moved;
             drag.click_disqualified |= vertical >= DRAG_THRESHOLD;
             drag.preview = preview;
@@ -187,7 +191,7 @@ impl EditorView {
     }
 
     pub(super) fn finish_locator_drag(&mut self) {
-        let Some(drag) = self.locators.drag.take() else {
+        let Some(drag) = self.timeline_nav.locators.drag.take() else {
             return;
         };
         if !drag.source.current(self)
@@ -196,7 +200,7 @@ impl EditorView {
         {
             return;
         }
-        if self.locators.committed.is_some() {
+        if self.timeline_nav.locators.committed.is_some() {
             let playing = self
                 .audio_status()
                 .is_some_and(|status| status.playing.load(Acquire));
@@ -218,7 +222,7 @@ impl EditorView {
         if !drag.moved && !drag.click_disqualified {
             self.launch_locator(drag.frame);
         } else if drag.preview != drag.frame && self.locator_edit_available() {
-            self.locators.pending = Some(Pending {
+            self.timeline_nav.locators.pending = Some(Pending {
                 receipt: Receipt::new(drag.source.generation),
                 id: drag.source.id,
                 frame: drag.preview,
@@ -229,7 +233,7 @@ impl EditorView {
                     frame: drag.preview,
                 },
             ))) {
-                self.locators.refuse();
+                self.timeline_nav.locators.refuse();
             }
         }
     }
@@ -274,18 +278,29 @@ impl EditorView {
             .bottom_0()
             .left_0()
             .right(px(header_width))
-            .children(self.locators.visible(viewport).iter().map(|row| {
-                let frame = self.locators.preview_frame(row.id, row.frame);
-                let id = row.id.value();
-                line(frame, self.locator_color(row, frame))
-                    .id((prefix, id))
-                    .debug_selector(move || format!("{prefix}-{id}"))
-            }))
-            .children(self.locators.visible_adds(viewport).map(|frame| {
-                line(frame, self.locator_color_at_frame(frame))
-                    .id(("pending-locator-line", frame))
-                    .debug_selector(move || format!("{prefix}-pending-{frame}"))
-            }))
+            .children(
+                self.timeline_nav
+                    .locators
+                    .visible(viewport)
+                    .iter()
+                    .map(|row| {
+                        let frame = self.timeline_nav.locators.preview_frame(row.id, row.frame);
+                        let id = row.id.value();
+                        line(frame, self.locator_color(row, frame))
+                            .id((prefix, id))
+                            .debug_selector(move || format!("{prefix}-{id}"))
+                    }),
+            )
+            .children(
+                self.timeline_nav
+                    .locators
+                    .visible_adds(viewport)
+                    .map(|frame| {
+                        line(frame, self.locator_color_at_frame(frame))
+                            .id(("pending-locator-line", frame))
+                            .debug_selector(move || format!("{prefix}-pending-{frame}"))
+                    }),
+            )
     }
 
     pub(in crate::editor) fn locator_strip(
@@ -295,7 +310,9 @@ impl EditorView {
         width: f32,
         cx: &mut Context<Self>,
     ) -> Option<Div> {
-        if state.project.arrangement_locators().is_empty() && self.locators.adds.is_empty() {
+        if state.project.arrangement_locators().is_empty()
+            && self.timeline_nav.locators.adds.is_empty()
+        {
             return None;
         }
         let entity = cx.entity();
@@ -355,13 +372,13 @@ impl EditorView {
                         return;
                     }
                     let handled = moving.update(cx, |view, cx| {
-                        if view.locators.drag.is_some() {
+                        if view.timeline_nav.locators.drag.is_some() {
                             if event.pressed_button == Some(MouseButton::Left)
-                                && view.locators.focus.is_focused(window)
+                                && view.timeline_nav.locators.focus.is_focused(window)
                             {
                                 view.update_locator_drag(event.position, event.modifiers.platform);
                             } else {
-                                view.locators.drag = None;
+                                view.timeline_nav.locators.drag = None;
                             }
                             cx.notify();
                             return true;
@@ -397,14 +414,14 @@ impl EditorView {
                         return;
                     }
                     let handled = releasing.update(cx, |view, cx| {
-                        if view.locators.drag.is_none() {
+                        if view.timeline_nav.locators.drag.is_none() {
                             return false;
                         }
-                        if view.locators.focus.is_focused(window) {
+                        if view.timeline_nav.locators.focus.is_focused(window) {
                             view.update_locator_drag(event.position, event.modifiers.platform);
                             view.finish_locator_drag();
                         } else {
-                            view.locators.drag = None;
+                            view.timeline_nav.locators.drag = None;
                         }
                         cx.notify();
                         true
@@ -417,7 +434,7 @@ impl EditorView {
         )
         .absolute()
         .inset_0();
-        let markers = self.locators.visible(viewport);
+        let markers = self.timeline_nav.locators.visible(viewport);
         let lane = div()
             .id("arrangement-locator-strip")
             .relative()
@@ -425,7 +442,7 @@ impl EditorView {
             .overflow_hidden()
             .cursor(self.time_selection_pointer_cursor(gpui::CursorStyle::IBeam))
             .debug_selector(|| "arrangement-locator-strip".into())
-            .track_focus(&self.locators.focus)
+            .track_focus(&self.timeline_nav.locators.focus)
             .tooltip(|_, cx| {
                 cx.new(|_| crate::editor::transport::MiniTooltip {
                     kind: crate::tooltips::Kind::Help,
@@ -440,7 +457,7 @@ impl EditorView {
                 crate::editor::edit_cursor::TimelineHoverSurface::LocatorStrip,
                 viewport,
             ))
-            .children(self.locators.visible_adds(viewport).map(|frame| {
+            .children(self.timeline_nav.locators.visible_adds(viewport).map(|frame| {
                 div()
                     .id(("pending-locator-play", frame))
                     .debug_selector(move || format!("locator-play-pending-{frame}"))
@@ -462,7 +479,7 @@ impl EditorView {
                     revision: state.revision,
                     id: row.id,
                 };
-                let frame = self.locators.preview_frame(row.id, row.frame);
+                let frame = self.timeline_nav.locators.preview_frame(row.id, row.frame);
                 let original = row.frame;
                 let id = row.id.value();
                 let x = position(frame, viewport);
@@ -470,9 +487,9 @@ impl EditorView {
                     .get(index + 1)
                     .map_or(1.0, |next| position(next.frame, viewport));
                 let available = ((next - x) * width - 13.0).clamp(0.0, 160.0);
-                let selected = self.locators.selected == Some((source.generation, source.id));
+                let selected = self.timeline_nav.locators.selected == Some((source.generation, source.id));
                 let name_edit = self
-                    .locators
+                    .timeline_nav.locators
                     .name
                     .as_ref()
                     .filter(|edit| edit.source.id == row.id && edit.source.current(self));
@@ -501,8 +518,8 @@ impl EditorView {
                                     return;
                                 }
                                 if source.current(view) {
-                                    view.locators.selected = Some((source.generation, source.id));
-                                    view.locators.focus.focus(window);
+                                    view.timeline_nav.locators.selected = Some((source.generation, source.id));
+                                    view.timeline_nav.locators.focus.focus(window);
                                     if event.click_count >= 2 {
                                         view.begin_locator_name(source, window, cx);
                                     }
@@ -549,14 +566,14 @@ impl EditorView {
                                         && width > 0.0
                                         && !view.persistence.opening_project
                                         && !view.persistence.close_prompt_open
-                                        && view.locators.pending.is_none()
-                                        && view.locators.name.is_none()
+                                        && view.timeline_nav.locators.pending.is_none()
+                                        && view.timeline_nav.locators.name.is_none()
                                     {
                                         view.clear_timeline_cursor_hover(None);
-                                        view.locators.selected =
+                                        view.timeline_nav.locators.selected =
                                             Some((source.generation, source.id));
-                                        view.locators.focus.focus(window);
-                                        view.locators.drag = Some(Drag {
+                                        view.timeline_nav.locators.focus.focus(window);
+                                        view.timeline_nav.locators.drag = Some(Drag {
                                             source,
                                             viewport,
                                             width,

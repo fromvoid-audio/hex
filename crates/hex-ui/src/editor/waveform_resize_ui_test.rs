@@ -305,7 +305,7 @@ fn resize_waveforms(cx: &mut TestAppContext, stretch: bool) {
                         unsaved: old.unsaved,
                         document_path: old.document_path.clone(),
                     }));
-                    view.snap_grid = SnapGrid::Off;
+                    view.timeline_nav.snap_grid = SnapGrid::Off;
                     cx.notify();
                 });
                 let mut visual = VisualTestContext::from_window(handle, cx);
@@ -509,7 +509,7 @@ fn check_silent_left_prefix_through_ack(
                 start: 0,
                 length: 192_000,
             });
-            v.snap_grid = SnapGrid::Off;
+            v.timeline_nav.snap_grid = SnapGrid::Off;
             let state = v.state.as_ref().unwrap();
             let source = if once {
                 Arc::clone(

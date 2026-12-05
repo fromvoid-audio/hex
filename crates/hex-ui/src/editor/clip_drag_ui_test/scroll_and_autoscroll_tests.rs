@@ -154,15 +154,15 @@ fn rendered_move_cancel_and_stale_controls_restore_source(cx: &mut TestAppContex
         if control == 2 {
             editor.update(&mut visual, |v, cx| {
                 assert_eq!(v.worker_requests_pending, 2);
-                assert!(v.pending_clip_move.is_some());
+                assert!(v.interaction.pending_clip_move.is_some());
                 let renamed = upper_rail_next(&v.service);
                 assert!(renamed.error.is_none());
                 v.receive(renamed);
-                assert!(v.pending_clip_move.is_some());
+                assert!(v.interaction.pending_clip_move.is_some());
                 let refused = upper_rail_terminal(&v.service);
                 assert!(refused.error.as_ref().unwrap().contains("project changed"));
                 v.receive(refused);
-                assert!(v.pending_clip_move.is_none());
+                assert!(v.interaction.pending_clip_move.is_none());
                 cx.notify();
             });
         }
@@ -174,7 +174,10 @@ fn rendered_move_cancel_and_stale_controls_restore_source(cx: &mut TestAppContex
         assert!(visual.debug_bounds("clip-move-guide-bottom").is_none());
         assert!(visual.debug_bounds("clip-move-guide-line").is_none());
         editor.read_with(&visual, |v, _| {
-            assert!(v.pending_clip_move.is_none() && v.interaction.active_clip_drag.is_none());
+            assert!(
+                v.interaction.pending_clip_move.is_none()
+                    && v.interaction.active_clip_drag.is_none()
+            );
             if control < 2 {
                 assert_eq!(v.state.as_ref().unwrap().project.snapshot(), before);
             } else {
@@ -247,7 +250,7 @@ fn alias_drag_preview_and_release_follow_live_modifiers_for_audio_and_midi(
         visual.run_until_parked();
         editor.read_with(cx, |view, _| {
             assert!(matches!(view.test_probes.last_enqueued_edit.as_ref(), Some(Command::DuplicateAliasClipsAt { clips, anchor, track, .. }) if clips == &[clip] && *anchor == clip && *track == target));
-            assert!(view.pending_clip_move.is_some(), "preview remains in custody until the worker reply");
+            assert!(view.interaction.pending_clip_move.is_some(), "preview remains in custody until the worker reply");
         });
         assert!(visual.debug_bounds("clip-alias-drag-indicator").is_some());
     }
@@ -515,9 +518,12 @@ fn held_midi_move_submits_and_observes_exact_worker_audition(cx: &mut TestAppCon
     visual.run_until_parked();
     let (_, destination) = drag_source_to_target(cx, &mut visual, &editor, clip, 1, 90.0);
     let identity = editor.read_with(&visual, |view, _| {
-        let identity = view.expected_clip_preview.expect("held target submitted");
+        let identity = view
+            .interaction
+            .expected_clip_preview
+            .expect("held target submitted");
         assert!(
-            view.applied_clip_preview.is_none(),
+            view.interaction.applied_clip_preview.is_none(),
             "submission is not a callback ACK"
         );
         identity
@@ -527,7 +533,8 @@ fn held_midi_move_submits_and_observes_exact_worker_audition(cx: &mut TestAppCon
         fixture.backend.render(&mut [[0.0; 2]; 64]).unwrap();
         let applied = editor.update(&mut visual, |view, cx| {
             view.tick(cx);
-            view.applied_clip_preview
+            view.interaction
+                .applied_clip_preview
                 .is_some_and(|(revision, current)| {
                     current == identity
                         && view.audio_status().unwrap().applied_revision.load(Acquire) == revision
@@ -559,20 +566,21 @@ fn held_midi_move_submits_and_observes_exact_worker_audition(cx: &mut TestAppCon
     );
     visual.run_until_parked();
     let (next_identity, marker_fraction) = editor.update(&mut visual, |view, cx| {
-        let expected = view.expected_clip_preview.unwrap();
+        let expected = view.interaction.expected_clip_preview.unwrap();
         assert_ne!(expected.position, identity.position);
         assert_ne!(expected.destination, identity.destination);
         let (track, frame) = view
             .audible_clip_move_anchor()
             .expect("actual A while B prepares");
         assert_eq!(Some(track), identity.destination.existing_track());
-        let saved = view.applied_clip_preview;
-        view.applied_clip_preview = saved.map(|(revision, actual)| (revision + 1, actual));
+        let saved = view.interaction.applied_clip_preview;
+        view.interaction.applied_clip_preview =
+            saved.map(|(revision, actual)| (revision + 1, actual));
         assert!(
             view.audible_clip_move_anchor().is_none(),
             "another output revision is not audible evidence"
         );
-        view.applied_clip_preview = saved.map(|(revision, mut actual)| {
+        view.interaction.applied_clip_preview = saved.map(|(revision, mut actual)| {
             actual.context.project_generation += 1;
             (revision, actual)
         });
@@ -580,7 +588,7 @@ fn held_midi_move_submits_and_observes_exact_worker_audition(cx: &mut TestAppCon
             view.audible_clip_move_anchor().is_none(),
             "another project cannot be displayed"
         );
-        view.applied_clip_preview = saved;
+        view.interaction.applied_clip_preview = saved;
         let viewport = view.visible_viewport(view.state.as_ref().unwrap().timeline_frames);
         let fraction = viewport.fraction(frame).unwrap();
         cx.notify();
@@ -602,10 +610,10 @@ fn held_midi_move_submits_and_observes_exact_worker_audition(cx: &mut TestAppCon
         assert!((f32::from(marker.top()) - lane.top).abs() < 2.0);
     });
     let saved_actual = editor.update(&mut visual, |view, cx| {
-        let saved = view.applied_clip_preview.unwrap();
+        let saved = view.interaction.applied_clip_preview.unwrap();
         let mut offscreen = saved.1;
         offscreen.position = hex_project::ClipGroupPosition::Audio(u64::MAX);
-        view.applied_clip_preview = Some((saved.0, offscreen));
+        view.interaction.applied_clip_preview = Some((saved.0, offscreen));
         cx.notify();
         saved
     });
@@ -616,7 +624,7 @@ fn held_midi_move_submits_and_observes_exact_worker_audition(cx: &mut TestAppCon
             .is_none()
     );
     editor.update(&mut visual, |view, cx| {
-        view.applied_clip_preview = Some(saved_actual);
+        view.interaction.applied_clip_preview = Some(saved_actual);
         cx.notify();
     });
     visual.run_until_parked();
@@ -633,7 +641,8 @@ fn held_midi_move_submits_and_observes_exact_worker_audition(cx: &mut TestAppCon
             if changed {
                 cx.notify();
             }
-            view.applied_clip_preview
+            view.interaction
+                .applied_clip_preview
                 .is_some_and(|(_, actual)| actual == next_identity)
         });
         if applied {
@@ -641,7 +650,7 @@ fn held_midi_move_submits_and_observes_exact_worker_audition(cx: &mut TestAppCon
         }
         if Instant::now() >= deadline {
             editor.read_with(&visual, |view, _| {
-                panic!("new placement did not reach callback: desired={:?}, expected={:?}, actual={:?}, status={:?}, error={:?}", next_identity, view.expected_clip_preview, view.applied_clip_preview, view.audio_status().map(|status| (status.applied_revision.load(Acquire), status.rejected_revision())), view.error);
+                panic!("new placement did not reach callback: desired={:?}, expected={:?}, actual={:?}, status={:?}, error={:?}", next_identity, view.interaction.expected_clip_preview, view.interaction.applied_clip_preview, view.audio_status().map(|status| (status.applied_revision.load(Acquire), status.rejected_revision())), view.error);
             });
         }
         std::thread::yield_now();
@@ -664,9 +673,11 @@ fn held_midi_move_submits_and_observes_exact_worker_audition(cx: &mut TestAppCon
         let drag = view.interaction.active_clip_drag.as_ref().unwrap().clone();
         drag.copy_modifier.set(true);
         view.sync_held_clip_move_audition();
-        let copy = view.expected_clip_preview.unwrap();
+        let copy = view.interaction.expected_clip_preview.unwrap();
         assert_eq!(
-            view.applied_clip_preview.map(|(_, applied)| applied),
+            view.interaction
+                .applied_clip_preview
+                .map(|(_, applied)| applied),
             Some(identity),
             "the prior callback remains audible while the copy prepares"
         );
@@ -685,13 +696,13 @@ fn held_midi_move_submits_and_observes_exact_worker_audition(cx: &mut TestAppCon
         );
         view.sync_held_clip_move_audition();
         assert_eq!(
-            view.expected_clip_preview,
+            view.interaction.expected_clip_preview,
             Some(copy),
             "unchanged target coalesces"
         );
         drag.snap_modifier.set(true);
         view.sync_held_clip_move_audition();
-        let alias = view.expected_clip_preview.unwrap();
+        let alias = view.interaction.expected_clip_preview.unwrap();
         assert!(alias.sequence > copy.sequence);
         assert_eq!(
             view.interaction
@@ -709,8 +720,8 @@ fn held_midi_move_submits_and_observes_exact_worker_audition(cx: &mut TestAppCon
             view.sync_held_clip_move_audition(),
             "cancellation requests a repaint"
         );
-        assert!(view.expected_clip_preview.is_none());
-        assert!(view.applied_clip_preview.is_none());
+        assert!(view.interaction.expected_clip_preview.is_none());
+        assert!(view.interaction.applied_clip_preview.is_none());
         cx.notify();
     });
     visual.run_until_parked();
@@ -729,7 +740,7 @@ fn held_midi_move_submits_and_observes_exact_worker_audition(cx: &mut TestAppCon
         fixture.backend.render(&mut [[0.0; 2]; 64]).unwrap();
         let settled = editor.update(&mut visual, |view, cx| {
             view.tick(cx);
-            view.pending_clip_move.is_none() && view.worker_requests_pending == 0
+            view.interaction.pending_clip_move.is_none() && view.worker_requests_pending == 0
         });
         if settled {
             break;
@@ -742,7 +753,7 @@ fn held_midi_move_submits_and_observes_exact_worker_audition(cx: &mut TestAppCon
             view.state.as_ref().unwrap().project.as_ref(),
             original.as_ref()
         );
-        assert!(view.expected_clip_preview.is_none());
+        assert!(view.interaction.expected_clip_preview.is_none());
     });
     drop(visual);
     fixture.finish(cx);
@@ -856,7 +867,7 @@ fn held_group_audition_reuses_all_selected_members(cx: &mut TestAppContext) {
         assert!(next.sequence > previous.sequence);
         assert_eq!(next.mode, hex_session::service::ArrangementMoveMode::Copy);
         assert!(view.retire_active_clip_drag());
-        assert!(view.expected_clip_preview.is_none());
+        assert!(view.interaction.expected_clip_preview.is_none());
     });
     drop(visual);
     fixture.finish(cx);
@@ -927,7 +938,9 @@ fn held_clip_audition_admission_latency(cx: &mut TestAppContext) {
     visual.run_until_parked();
     let (_, destination) = drag_source_to_target(cx, &mut visual, &editor, clip, 0, 90.0);
     let mut samples = Vec::new();
-    let mut prior = editor.read_with(&visual, |view, _| view.expected_clip_preview.unwrap());
+    let mut prior = editor.read_with(&visual, |view, _| {
+        view.interaction.expected_clip_preview.unwrap()
+    });
     for iteration in 0..16 {
         let x = destination.x + px(if iteration % 2 == 0 { 50.0 } else { 110.0 });
         let started = Instant::now();
@@ -936,7 +949,9 @@ fn held_clip_audition_admission_latency(cx: &mut TestAppContext) {
             MouseButton::Left,
             Modifiers::default(),
         );
-        let target = editor.read_with(&visual, |view, _| view.expected_clip_preview.unwrap());
+        let target = editor.read_with(&visual, |view, _| {
+            view.interaction.expected_clip_preview.unwrap()
+        });
         assert_eq!(target.gesture, prior.gesture);
         assert!(
             target.sequence > prior.sequence,
@@ -947,10 +962,13 @@ fn held_clip_audition_admission_latency(cx: &mut TestAppContext) {
             fixture.backend.render(&mut [[0.0; 2]; 64]).unwrap();
             let applied = editor.update(&mut visual, |view, cx| {
                 view.tick(cx);
-                view.applied_clip_preview.is_some_and(|(revision, actual)| {
-                    actual == target
-                        && view.audio_status().unwrap().applied_revision.load(Acquire) == revision
-                })
+                view.interaction
+                    .applied_clip_preview
+                    .is_some_and(|(revision, actual)| {
+                        actual == target
+                            && view.audio_status().unwrap().applied_revision.load(Acquire)
+                                == revision
+                    })
             });
             if applied {
                 break;
@@ -1086,7 +1104,10 @@ fn held_new_track_audition_uses_captured_defaults_for_release_and_undo(cx: &mut 
         visual.run_until_parked();
         let identity = editor.update(&mut visual, |view, _| {
             view.sync_held_clip_move_audition();
-            let identity = view.expected_clip_preview.expect("new-track target");
+            let identity = view
+                .interaction
+                .expected_clip_preview
+                .expect("new-track target");
             assert!(matches!(
                 identity.destination,
                 hex_session::service::ClipMovePreviewDestination::NewTrack { before_track: None }
@@ -1105,10 +1126,10 @@ fn held_new_track_audition_uses_captured_defaults_for_release_and_undo(cx: &mut 
             let destination = drag.destination.get();
             drag.destination.set(None);
             assert!(view.sync_held_clip_move_audition());
-            assert!(view.expected_clip_preview.is_none());
+            assert!(view.interaction.expected_clip_preview.is_none());
             drag.destination.set(destination);
             assert!(view.sync_held_clip_move_audition());
-            let identity = view.expected_clip_preview.unwrap();
+            let identity = view.interaction.expected_clip_preview.unwrap();
             view.settings
                 .track_defaults
                 .set_test_state(0.25, false, true);
@@ -1127,7 +1148,8 @@ fn held_new_track_audition_uses_captured_defaults_for_release_and_undo(cx: &mut 
                 if view.tick(cx) {
                     cx.notify();
                 }
-                view.applied_clip_preview
+                view.interaction
+                    .applied_clip_preview
                     .is_some_and(|(_, actual)| actual == identity)
             }) {
                 break;
@@ -1149,8 +1171,8 @@ fn held_new_track_audition_uses_captured_defaults_for_release_and_undo(cx: &mut 
                 .expect("callback-applied new-track marker")
         });
         let saved = editor.update(&mut visual, |view, cx| {
-            let saved = view.applied_clip_preview.unwrap();
-            view.applied_clip_preview = Some((saved.0 + 1, saved.1));
+            let saved = view.interaction.applied_clip_preview.unwrap();
+            view.interaction.applied_clip_preview = Some((saved.0 + 1, saved.1));
             cx.notify();
             saved
         });
@@ -1163,7 +1185,7 @@ fn held_new_track_audition_uses_captured_defaults_for_release_and_undo(cx: &mut 
         editor.update(&mut visual, |view, cx| {
             let mut wrong_source = saved.1;
             wrong_source.context.project_generation += 1;
-            view.applied_clip_preview = Some((saved.0, wrong_source));
+            view.interaction.applied_clip_preview = Some((saved.0, wrong_source));
             cx.notify();
         });
         visual.run_until_parked();
@@ -1173,7 +1195,7 @@ fn held_new_track_audition_uses_captured_defaults_for_release_and_undo(cx: &mut 
                 .is_none()
         );
         editor.update(&mut visual, |view, cx| {
-            view.applied_clip_preview = Some(saved);
+            view.interaction.applied_clip_preview = Some(saved);
             cx.notify();
         });
         visual.run_until_parked();
@@ -1196,7 +1218,7 @@ fn held_new_track_audition_uses_captured_defaults_for_release_and_undo(cx: &mut 
         visual.run_until_parked();
         let next = editor.update(&mut visual, |view, cx| {
             view.sync_held_clip_move_audition();
-            let next = view.expected_clip_preview.unwrap();
+            let next = view.interaction.expected_clip_preview.unwrap();
             assert_ne!(next, identity);
             assert!(matches!(next.destination, hex_session::service::ClipMovePreviewDestination::NewTrack { before_track: Some(track) } if track == second));
             cx.notify();
@@ -1214,7 +1236,8 @@ fn held_new_track_audition_uses_captured_defaults_for_release_and_undo(cx: &mut 
                 if view.tick(cx) {
                     cx.notify();
                 }
-                view.applied_clip_preview
+                view.interaction
+                    .applied_clip_preview
                     .is_some_and(|(_, actual)| actual == next)
             }) {
                 break;
@@ -1261,7 +1284,7 @@ fn held_new_track_audition_uses_captured_defaults_for_release_and_undo(cx: &mut 
             fixture.backend.render(&mut [[0.0; 2]; 64]).unwrap();
             if editor.update(&mut visual, |view, cx| {
                 view.tick(cx);
-                view.pending_clip_move.is_none() && view.worker_requests_pending == 0
+                view.interaction.pending_clip_move.is_none() && view.worker_requests_pending == 0
             }) {
                 break;
             }
