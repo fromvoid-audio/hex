@@ -133,7 +133,7 @@ impl Control {
     }
 
     pub fn action_with_ticket(&mut self, action: PlaybackAction) -> Result<u64, PlaybackAction> {
-        endpoints::legacy_enqueue(self, action)
+        endpoints::ordinary_enqueue(self, action)
     }
 
     /// Control-only input allocation; retains only the scalar output activation clock.

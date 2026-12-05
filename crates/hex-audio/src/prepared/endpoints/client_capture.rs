@@ -1,0 +1,453 @@
+//! Monitoring, recording, spectrum, gain/MIDI capture, and route transitions on `Client`.
+use super::*;
+
+impl Client {
+    /// Access monitor state and reclamation, including after an output fault.
+    /// A queued publication is stopped by the callback when the output faults.
+    pub fn input_monitor(&mut self) -> Option<&mut input_monitor::Control> {
+        self.endpoints
+            .owner_mut()
+            .map(|owner| &mut owner.input_monitor)
+    }
+
+    pub fn start_sample_recording(
+        &mut self,
+        project_generation: u64,
+        outputs: &[crate::sample_recording::OutputCaptureId],
+        main: bool,
+    ) -> Result<crate::sample_recording::Reader, Invalid> {
+        let endpoints = self
+            .endpoints
+            .owner_mut()
+            .ok_or(Invalid("audio client is closed"))?;
+        if endpoints.status.closing.load(Acquire) || endpoints.status.device_fault.load(Acquire) {
+            return Err(Invalid("sample recording output is unavailable"));
+        }
+        endpoints
+            .sample_recording
+            .start(project_generation, outputs, main)
+    }
+
+    /// Reserve output timing for exactly the currently applied source. The
+    /// returned reader contains timing and clock evidence, not PCM sources.
+    /// Callback validation remains authoritative if the source changes after admission.
+    pub fn start_bound_output_recording(
+        &mut self,
+        source: AppliedAudioSource,
+    ) -> Result<crate::sample_recording::Reader, Invalid> {
+        let generation = self.project_generation;
+        let endpoints = self
+            .endpoints
+            .owner_mut()
+            .ok_or(Invalid("audio client is closed"))?;
+        if endpoints.status.closing.load(Acquire)
+            || endpoints.status.device_fault.load(Acquire)
+            || generation != Some(source.context.project_generation)
+            || endpoints.status.recording_source() != Some(source)
+        {
+            return Err(Invalid("audio recording source is unavailable or changed"));
+        }
+        endpoints.sample_recording.start_bound(source)
+    }
+
+    pub fn sample_recording_phase(&self) -> Option<crate::sample_recording::Phase> {
+        self.endpoints.owner_ref()?.sample_recording.phase()
+    }
+
+    pub fn stop_sample_recording(&self) {
+        if let Some(endpoints) = self.endpoints.owner_ref() {
+            endpoints.sample_recording.stop();
+        }
+    }
+
+    pub fn reclaim_sample_recording(&mut self) {
+        if let Some(endpoints) = self.endpoints.owner_mut() {
+            endpoints.sample_recording.reclaim();
+        }
+    }
+
+    pub fn start_rolling_recording(
+        &mut self,
+        project_generation: u64,
+        source: crate::rolling_recorder::RollingSource,
+    ) -> Result<crate::rolling_recorder::Reader, Invalid> {
+        let endpoints = self
+            .endpoints
+            .owner_mut()
+            .ok_or(Invalid("audio client is closed"))?;
+        if endpoints.status.closing.load(Acquire) || endpoints.status.device_fault.load(Acquire) {
+            return Err(Invalid("rolling audio recorder output is unavailable"));
+        }
+        endpoints.rolling_recorder.start(project_generation, source)
+    }
+
+    pub fn set_rolling_source(
+        &mut self,
+        project_generation: u64,
+        source: crate::rolling_recorder::RollingSource,
+    ) -> Result<u64, Invalid> {
+        let endpoints = self
+            .endpoints
+            .owner_mut()
+            .ok_or(Invalid("audio client is closed"))?;
+        if endpoints.status.closing.load(Acquire) || endpoints.status.device_fault.load(Acquire) {
+            return Err(Invalid("rolling audio recorder output is unavailable"));
+        }
+        endpoints
+            .rolling_recorder
+            .set_source(project_generation, source)
+    }
+
+    pub fn stop_rolling_recording(&mut self) {
+        if let Some(endpoints) = self.endpoints.owner_mut() {
+            endpoints.rolling_recorder.stop();
+        }
+    }
+
+    pub fn reclaim_rolling_recording(&mut self) {
+        if let Some(endpoints) = self.endpoints.owner_mut() {
+            endpoints.rolling_recorder.reclaim();
+        }
+    }
+
+    pub fn midi_target(&self) -> Option<crate::midi_recording::Target> {
+        self.endpoints
+            .owner_ref()
+            .and_then(|e| e.midi_recording.target())
+    }
+    pub fn midi_begin(
+        &mut self,
+        target: crate::midi_recording::Target,
+    ) -> Result<(), &'static str> {
+        self.endpoints
+            .owner_mut()
+            .ok_or("audio client is closed")?
+            .midi_recording
+            .begin(target)
+    }
+    pub fn midi_finish(&self) {
+        if let Some(e) = self.endpoints.owner_ref() {
+            e.midi_recording.finish();
+        }
+    }
+    pub fn midi_cancel(&self) {
+        if let Some(e) = self.endpoints.owner_ref() {
+            e.midi_recording.cancel();
+        }
+    }
+    pub fn midi_receipt(&mut self) -> Option<crate::midi_recording::Receipt> {
+        self.endpoints
+            .owner_mut()
+            .and_then(|e| e.midi_recording.try_receipt())
+    }
+    /// Drain callback-delivered applied Session route transitions into `out`.
+    pub fn drain_session_route_transitions(
+        &mut self,
+        out: &mut [SessionRouteTransitionObservation],
+    ) -> SessionRouteTransitionDrain {
+        let Some(endpoints) = self.endpoints.owner_mut() else {
+            return SessionRouteTransitionDrain {
+                count: 0,
+                overflowed: false,
+                dropped_total: 0,
+            };
+        };
+        endpoints.route_transitions.drain(&endpoints.status, out)
+    }
+    pub fn session_route_transitions_overflowed(&self) -> bool {
+        self.endpoints
+            .owner_ref()
+            .is_some_and(|e| e.status.route_transition_overflowed.load(Acquire))
+    }
+    pub fn session_route_transitions_dropped(&self) -> u64 {
+        self.endpoints
+            .owner_ref()
+            .map_or(0, |e| e.status.route_transition_dropped.load(Acquire))
+    }
+    pub fn native_parameter_target(&self) -> Option<crate::native_parameter_input::Target> {
+        self.endpoints
+            .owner_ref()
+            .and_then(|e| e.native_parameter_input.target())
+    }
+    pub fn native_parameter_begin(
+        &mut self,
+        target: crate::native_parameter_input::Target,
+        value: hex_lattice::NativeTransientValue,
+    ) -> Result<(), &'static str> {
+        self.endpoints
+            .owner_mut()
+            .ok_or("audio client is closed")?
+            .native_parameter_input
+            .begin(target, value)
+    }
+    pub fn native_parameter_change(
+        &mut self,
+        value: hex_lattice::NativeTransientValue,
+    ) -> Result<(), &'static str> {
+        self.endpoints
+            .owner_mut()
+            .ok_or("audio client is closed")?
+            .native_parameter_input
+            .change(value)
+    }
+    pub fn native_parameter_release(&mut self) -> Result<(), &'static str> {
+        self.endpoints
+            .owner_mut()
+            .ok_or("audio client is closed")?
+            .native_parameter_input
+            .release()
+    }
+    pub fn native_parameter_cancel(&mut self) -> Result<(), &'static str> {
+        self.endpoints
+            .owner_mut()
+            .ok_or("audio client is closed")?
+            .native_parameter_input
+            .cancel()
+    }
+    pub fn native_parameter_receipt(&mut self) -> Option<crate::native_parameter_input::Receipt> {
+        self.endpoints
+            .owner_mut()?
+            .native_parameter_input
+            .try_receipt()
+    }
+    pub fn gain_target(&self) -> Option<crate::gain_recording::Target> {
+        self.endpoints
+            .owner_ref()
+            .and_then(|e| e.gain_recording.target())
+    }
+    pub fn gain_begin(
+        &mut self,
+        target: crate::gain_recording::Target,
+        gain: f32,
+    ) -> Result<(), &'static str> {
+        self.endpoints
+            .owner_mut()
+            .ok_or("audio client is closed")?
+            .gain_recording
+            .begin(target, gain)
+    }
+    pub fn gain_change(&mut self, gain: f32) -> Result<(), &'static str> {
+        self.endpoints
+            .owner_mut()
+            .ok_or("audio client is closed")?
+            .gain_recording
+            .change(gain)
+    }
+    pub fn gain_release(&mut self) -> Result<(), &'static str> {
+        self.endpoints
+            .owner_mut()
+            .ok_or("audio client is closed")?
+            .gain_recording
+            .release()
+    }
+    pub fn gain_cancel(&mut self) -> Result<(), &'static str> {
+        self.endpoints
+            .owner_mut()
+            .ok_or("audio client is closed")?
+            .gain_recording
+            .cancel()
+    }
+    pub fn gain_receipt(&mut self) -> Option<crate::gain_recording::Receipt> {
+        self.endpoints
+            .owner_mut()
+            .and_then(|e| e.gain_recording.try_receipt())
+    }
+    pub fn spectrum_latest(&mut self) -> Option<crate::spectrum_worker::PublishedSpectrum> {
+        self.endpoints
+            .owner_mut()?
+            .spectrum_reader
+            .as_mut()?
+            .try_latest()
+    }
+    pub fn project_spectrum_available(&self) -> bool {
+        self.endpoints
+            .owner_ref()
+            .and_then(|e| e.spectrum_reader.as_ref())
+            .is_some_and(|r| r.project_available())
+    }
+    pub fn project_spectrum_select(
+        &self,
+        tracks: &[u64],
+        generation: u64,
+        floor: u64,
+        rate: u32,
+    ) -> Result<crate::spectrum_worker::ProjectSelection, &'static str> {
+        if !self.project_spectrum_available() {
+            return Err("project spectrum unavailable");
+        }
+        self.endpoints
+            .owner_ref()
+            .ok_or("audio client is closed")?
+            .status
+            .project_spectrum
+            .select(tracks, generation, floor, rate)
+    }
+    pub fn project_spectrum_clear(&self) -> Result<(), &'static str> {
+        self.endpoints
+            .owner_ref()
+            .ok_or("audio client is closed")?
+            .status
+            .project_spectrum
+            .clear()
+    }
+    pub fn project_spectrum_desired(&self) -> Option<crate::spectrum_worker::ProjectSelection> {
+        self.endpoints
+            .owner_ref()?
+            .status
+            .project_spectrum
+            .read()
+            .filter(|s| s.active)
+    }
+    pub fn project_spectrum_latest(
+        &mut self,
+    ) -> Option<crate::spectrum_worker::PublishedProjectSpectrum> {
+        let endpoints = self.endpoints.owner_mut()?;
+        let selection = endpoints
+            .status
+            .project_spectrum
+            .read()
+            .filter(|s| s.active)?;
+        endpoints
+            .spectrum_reader
+            .as_mut()?
+            .try_latest_project_at(Instant::now(), selection)
+    }
+    /// One fresh, aligned pair; input is absent for legacy output-only captures.
+    pub fn spectrum_latest_pair(&mut self) -> Option<crate::spectrum_worker::PublishedSpectra> {
+        self.endpoints
+            .owner_mut()?
+            .spectrum_reader
+            .as_mut()?
+            .try_latest_pair()
+    }
+    pub fn spectrum_desired(&self) -> Option<spectrum_target::SpectrumTarget> {
+        self.endpoints
+            .owner_ref()
+            .and_then(|e| e.spectrum_target.desired())
+    }
+    /// Current complete analyzer membership for this guarded output incarnation.
+    pub fn spectrum_desired_targets(&self) -> Option<&spectrum_target::SpectrumTargets> {
+        self.endpoints
+            .owner_ref()
+            .map(|e| e.spectrum_target.desired_targets())
+    }
+    pub fn spectrum_set_targets(
+        &mut self,
+        requests: &[spectrum_target::SpectrumTargetRequest],
+    ) -> Result<spectrum_target::TargetUpdate, spectrum_target::TargetError> {
+        self.endpoints
+            .owner_mut()
+            .ok_or(spectrum_target::TargetError::OutputClosed)?
+            .spectrum_target
+            .set_targets(requests)
+    }
+    /// Fresh independent pairs, filtered by this endpoint's exact desired tokens,
+    /// generation, rate and publication floors. The bounded cache lives on control.
+    pub fn spectrum_latest_pairs(&mut self) -> Vec<crate::spectrum_worker::PublishedSpectra> {
+        let mut pairs = Vec::new();
+        self.spectrum_latest_pairs_into(&mut pairs);
+        pairs
+    }
+    /// Replace `out` with the latest fresh pairs, reusing its capacity. A
+    /// closed output or absent reader leaves it empty.
+    pub fn spectrum_latest_pairs_into(
+        &mut self,
+        out: &mut Vec<crate::spectrum_worker::PublishedSpectra>,
+    ) {
+        out.clear();
+        let Some(endpoints) = self.endpoints.owner_mut() else {
+            return;
+        };
+        let Some(reader) = endpoints.spectrum_reader.as_mut() else {
+            return;
+        };
+        reader.try_latest_pairs_into(
+            Instant::now(),
+            endpoints.spectrum_target.desired_targets(),
+            out,
+        );
+    }
+    pub fn spectrum_select(
+        &mut self,
+        identity: PostNodeIdentity,
+        generation: u64,
+        floor: u64,
+        rate: u32,
+    ) -> Result<
+        (
+            spectrum_target::SpectrumTarget,
+            spectrum_target::TargetUpdate,
+        ),
+        spectrum_target::TargetError,
+    > {
+        self.endpoints
+            .owner_mut()
+            .ok_or(spectrum_target::TargetError::OutputClosed)?
+            .spectrum_target
+            .select(identity, generation, floor, rate)
+    }
+    pub fn spectrum_clear(
+        &mut self,
+    ) -> Result<spectrum_target::TargetUpdate, spectrum_target::TargetError> {
+        self.endpoints
+            .owner_mut()
+            .ok_or(spectrum_target::TargetError::OutputClosed)?
+            .spectrum_target
+            .clear()
+    }
+    pub fn spectrum_retry_pending(&mut self) -> Option<spectrum_target::TargetUpdate> {
+        self.endpoints
+            .owner_mut()
+            .map(|e| e.spectrum_target.retry_pending())
+    }
+    pub fn audition_desired(&self) -> Option<processor_audition::ProcessorAuditionTarget> {
+        self.endpoints
+            .owner_ref()
+            .and_then(|e| e.processor_audition.desired())
+    }
+    pub fn audition_select(
+        &mut self,
+        target: processor_audition::ProcessorAuditionTarget,
+    ) -> Result<processor_audition::TargetUpdate, processor_audition::TargetError> {
+        self.endpoints
+            .owner_mut()
+            .ok_or(processor_audition::TargetError::OutputClosed)?
+            .processor_audition
+            .select(
+                target.identity,
+                target.project_generation,
+                target.activation_floor,
+                target.sample_rate_hz,
+                target.selection,
+            )
+            .map(|(_, update)| update)
+    }
+    pub fn audition_release(
+        &mut self,
+    ) -> Result<processor_audition::TargetUpdate, processor_audition::TargetError> {
+        self.endpoints
+            .owner_mut()
+            .ok_or(processor_audition::TargetError::OutputClosed)?
+            .processor_audition
+            .release()
+    }
+    pub fn audition_cancel(
+        &mut self,
+    ) -> Result<processor_audition::TargetUpdate, processor_audition::TargetError> {
+        self.endpoints
+            .owner_mut()
+            .ok_or(processor_audition::TargetError::OutputClosed)?
+            .processor_audition
+            .cancel_immediately()
+    }
+    pub fn audition_retry_pending(&mut self) -> Option<processor_audition::TargetUpdate> {
+        self.endpoints
+            .owner_mut()
+            .map(|e| e.processor_audition.retry_pending())
+    }
+}
+impl Drop for Client {
+    fn drop(&mut self) {
+        self.close();
+    }
+}

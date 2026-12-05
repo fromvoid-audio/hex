@@ -412,7 +412,7 @@ impl PublicationControl {
         if let (Some(insert), Some(receipt)) = (insert, cancellation.as_ref()) {
             (insert.bind)(receipt);
         }
-        if let Err(mut publication) = enqueue_legacy(&mut self.publications, publication) {
+        if let Err(mut publication) = enqueue_ordinary(&mut self.publications, publication) {
             publication.release_streams_on_control(&self.candidate_root);
             self.status.publication_pending.store(false, Release);
             return Err(PublishError {

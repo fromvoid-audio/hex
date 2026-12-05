@@ -234,7 +234,7 @@ pub(crate) enum ReturnedPublication {
 }
 // A refused queue returns the same already-boxed control carrier unchanged,
 // performing zero additional failure allocations.
-pub(super) fn enqueue_legacy(
+pub(super) fn enqueue_ordinary(
     queue: &mut Producer<QueuedPublication>,
     value: Box<Publication>,
 ) -> Result<(), Box<Publication>> {
