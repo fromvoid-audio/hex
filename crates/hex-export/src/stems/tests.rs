@@ -396,6 +396,34 @@ fn changed_stem_is_not_written_after_eviction() {
 }
 
 #[test]
+fn failed_metadata_during_stage_slot_leaves_zero_orphaned_temp_files() {
+    let root = crate::test_temp::TempDir::new("hex-stem-stage-fail");
+    let mut stage = Staging::new(&root.join("batch")).unwrap();
+    let staging_dir = stage.path.clone();
+    let stem_path = staging_dir.join("stem.wav");
+    let mut pool = StemFilePool::new(2, IO_BUFFER_BYTES);
+
+    let err = pool
+        .stage_slot_with_metadata(&mut stage, stem_path.clone(), 64, |_| {
+            Err(io::Error::other("simulated metadata failure"))
+        })
+        .unwrap_err();
+    assert_eq!(err.kind(), io::ErrorKind::Other);
+    assert!(stem_path.exists());
+    // Dropping pool & staging must clean up both the temp file and staging directory.
+    drop(pool);
+    drop(stage);
+    assert!(
+        !stem_path.exists(),
+        "staged temp file leaked on metadata error"
+    );
+    assert!(
+        !staging_dir.exists(),
+        "staging directory leaked on metadata error"
+    );
+}
+
+#[test]
 fn stem_file_pool_caps_open_handles_and_preserves_random_access_seeks() {
     for mode in [
         StemFilePool::new(4, IO_BUFFER_BYTES),

@@ -203,15 +203,33 @@ impl StemFilePool {
         path: PathBuf,
         expected_len: u64,
     ) -> io::Result<usize> {
+        self.stage_slot_with_metadata(staging, path, expected_len, |file| file.metadata())
+    }
+
+    fn stage_slot_with_metadata(
+        &mut self,
+        staging: &mut Staging,
+        path: PathBuf,
+        expected_len: u64,
+        inspect: impl FnOnce(&File) -> io::Result<fs::Metadata>,
+    ) -> io::Result<usize> {
         let index = self.create_slot(path.clone())?;
-        let writer = self.slots[index].writer.as_ref().expect("new stem is open");
-        let metadata = writer.get_ref().metadata()?;
+        // Register the newly created temp file before inspecting metadata so any
+        // subsequent I/O failure still cleans up the staged file on Staging::drop.
+        let staged_idx = staging.files.len();
         staging.files.push(StagedStem {
             path,
-            identity: StemIdentity::of(&metadata),
+            identity: None,
             closed: Arc::clone(&self.slots[index].closed),
             expected_len,
         });
+        let writer = self
+            .slots
+            .get(index)
+            .and_then(|slot| slot.writer.as_ref())
+            .ok_or_else(|| io::Error::other("new stem slot is not open"))?;
+        let metadata = inspect(writer.get_ref())?;
+        staging.files[staged_idx].identity = Some(StemIdentity::of(&metadata));
         Ok(index)
     }
 
@@ -554,14 +572,18 @@ impl StemIdentity {
 
 struct StagedStem {
     path: PathBuf,
-    identity: StemIdentity,
+    identity: Option<StemIdentity>,
     closed: Arc<OnceLock<ClosedStem>>,
     expected_len: u64,
 }
 impl StagedStem {
     fn metadata(&self) -> io::Result<fs::Metadata> {
         let current = fs::symlink_metadata(&self.path)?;
-        if !current.is_file() || StemIdentity::of(&current) != self.identity {
+        let expected = self
+            .identity
+            .as_ref()
+            .ok_or_else(|| io::Error::other("staged stem identity missing"))?;
+        if !current.is_file() || StemIdentity::of(&current) != *expected {
             return Err(io::Error::other("staged stem replaced"));
         }
         if self
@@ -572,6 +594,14 @@ impl StagedStem {
             return Err(io::Error::other("closed stem changed"));
         }
         Ok(current)
+    }
+
+    fn removable_for_cleanup(&self) -> bool {
+        if self.identity.is_some() {
+            self.metadata().is_ok()
+        } else {
+            fs::symlink_metadata(&self.path).is_ok_and(|current| current.is_file())
+        }
     }
 }
 
@@ -650,7 +680,7 @@ impl Drop for Staging {
     fn drop(&mut self) {
         if !self.published && self.owns_directory() {
             for file in &self.files {
-                if file.metadata().is_ok() {
+                if file.removable_for_cleanup() {
                     let _ = fs::remove_file(&file.path);
                 }
             }

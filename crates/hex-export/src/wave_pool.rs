@@ -79,6 +79,7 @@ struct WorkerBatch {
     completed: usize,
     clock_mode: BatchClockMode,
     uniform_base: Option<WaveUniformClock>,
+    clock_error: Option<&'static str>,
 }
 
 impl WorkerBatch {
@@ -91,6 +92,7 @@ impl WorkerBatch {
             completed: 0,
             clock_mode: BatchClockMode::UniformDelta(0),
             uniform_base: None,
+            clock_error: None,
         }
     }
 }
@@ -176,47 +178,70 @@ fn worker_loop(shared: Arc<WaveShared>, worker_index: usize) {
             let mut batch = lock_unpoison(&ch.batch);
             let count = batch.len;
             batch.completed = 0;
+            batch.clock_error = None;
             let clock_mode =
                 std::mem::replace(&mut batch.clock_mode, BatchClockMode::UniformDelta(0));
-            let active_uniform = match &clock_mode {
+            match clock_mode {
                 BatchClockMode::UniformDelta(delta) => {
-                    local_uniform_base.and_then(|base| base.advanced(*delta))
+                    if let Some(uniform) = local_uniform_base.and_then(|base| base.advanced(delta))
+                    {
+                        for k in 0..count {
+                            if let Some(task) = batch.slots[k].as_deref_mut() {
+                                if sample {
+                                    let t0 = Instant::now();
+                                    task.run_uniform(&uniform);
+                                    let ns =
+                                        t0.elapsed().as_nanos().min(u128::from(u32::MAX)) as u32;
+                                    batch.last_ns[k] = ns;
+                                } else {
+                                    task.run_uniform(&uniform);
+                                }
+                            }
+                            batch.completed = k + 1;
+                        }
+                    } else {
+                        batch.clock_error = Some("uniform wave clock advance overflow");
+                        shared.degraded.store(true, Release);
+                    }
                 }
                 BatchClockMode::UniformBase => {
                     local_uniform_base = batch.uniform_base;
-                    batch.uniform_base
-                }
-                BatchClockMode::General(_) => None,
-            };
-            if let Some(uniform) = active_uniform {
-                for k in 0..count {
-                    if let Some(task) = batch.slots[k].as_deref_mut() {
-                        if sample {
-                            let t0 = Instant::now();
-                            task.run_uniform(&uniform);
-                            let ns = t0.elapsed().as_nanos().min(u128::from(u32::MAX)) as u32;
-                            batch.last_ns[k] = ns;
-                        } else {
-                            task.run_uniform(&uniform);
+                    if let Some(uniform) = batch.uniform_base {
+                        for k in 0..count {
+                            if let Some(task) = batch.slots[k].as_deref_mut() {
+                                if sample {
+                                    let t0 = Instant::now();
+                                    task.run_uniform(&uniform);
+                                    let ns =
+                                        t0.elapsed().as_nanos().min(u128::from(u32::MAX)) as u32;
+                                    batch.last_ns[k] = ns;
+                                } else {
+                                    task.run_uniform(&uniform);
+                                }
+                            }
+                            batch.completed = k + 1;
                         }
+                    } else {
+                        batch.clock_error = Some("missing uniform wave clock base");
+                        shared.degraded.store(true, Release);
                     }
-                    batch.completed = k + 1;
                 }
-            } else if let BatchClockMode::General(clock) = clock_mode {
-                for k in 0..count {
-                    if let Some(task) = batch.slots[k].as_deref_mut() {
-                        if sample {
-                            let t0 = Instant::now();
-                            task.run(&clock);
-                            let ns = t0.elapsed().as_nanos().min(u128::from(u32::MAX)) as u32;
-                            batch.last_ns[k] = ns;
-                        } else {
-                            task.run(&clock);
+                BatchClockMode::General(clock) => {
+                    for k in 0..count {
+                        if let Some(task) = batch.slots[k].as_deref_mut() {
+                            if sample {
+                                let t0 = Instant::now();
+                                task.run(&clock);
+                                let ns = t0.elapsed().as_nanos().min(u128::from(u32::MAX)) as u32;
+                                batch.last_ns[k] = ns;
+                            } else {
+                                task.run(&clock);
+                            }
                         }
+                        batch.completed = k + 1;
                     }
-                    batch.completed = k + 1;
+                    drop(clock);
                 }
-                drop(clock);
             }
             drop(batch);
             guard.active_epoch = None;
@@ -295,6 +320,7 @@ pub(crate) struct OfflineWaveExecutor {
     lpt_cached_worker_lens: [usize; MAX_WORKERS],
     lpt_cached_worker_slots: [[u8; MAX_WAVE_TASKS]; MAX_WORKERS],
     last_dispatched_lpt: bool,
+    last_clock_error: Option<&'static str>,
 }
 
 impl OfflineWaveExecutor {
@@ -402,7 +428,13 @@ impl OfflineWaveExecutor {
             lpt_cached_worker_lens: [0; MAX_WORKERS],
             lpt_cached_worker_slots: [[0; MAX_WAVE_TASKS]; MAX_WORKERS],
             last_dispatched_lpt: false,
+            last_clock_error: None,
         })
+    }
+
+    #[cfg(test)]
+    fn clock_error(&self) -> Option<&'static str> {
+        self.last_clock_error
     }
 
     fn execute_inline(&mut self) {
@@ -687,10 +719,11 @@ impl WaveExecutor for OfflineWaveExecutor {
             }
             batch.clock_mode = match current_uniform {
                 Some(uniform) => {
-                    if let Some(delta) = self.worker_uniform_bases[w]
-                        .as_ref()
-                        .and_then(|base| uniform.frame_delta_from(base))
-                    {
+                    if let Some(delta) = self.worker_uniform_bases[w].as_ref().and_then(|base| {
+                        let delta = uniform.frame_delta_from(base)?;
+                        base.advanced(delta)?;
+                        Some(delta)
+                    }) {
                         BatchClockMode::UniformDelta(delta)
                     } else {
                         self.worker_uniform_bases[w] = Some(uniform);
@@ -765,6 +798,11 @@ impl WaveExecutor for OfflineWaveExecutor {
             let mut batch = lock_unpoison(&ch.batch);
             let count = batch.len;
             let completed = batch.completed;
+            if let Some(err) = batch.clock_error.take() {
+                self.last_clock_error = Some(err);
+                self.worker_uniform_bases[w] = None;
+                degraded = true;
+            }
             for k in 0..count {
                 let idx = usize::from(batch.slot_indices[k]);
                 if sample && k < completed {
@@ -1109,5 +1147,65 @@ mod tests {
         let pb = SessionPlayback::new_linear_arrangement_export(rev).unwrap();
         assert_eq!(pb.max_parallel_wave_tasks(), 0);
         assert!(OfflineWaveExecutor::for_playback(&pb, 48_000).is_none());
+    }
+
+    #[test]
+    fn uniform_delta_clock_overflow_reports_explicit_error_and_degrades_pool() {
+        let mut exec = OfflineWaveExecutor::new(1, 2).unwrap();
+        let audio = [[0.25_f32, -0.5_f32]; 16];
+        let s0 = exec
+            .push_task(0, NativeRuntimeChain::empty(), &audio, 0, 0, 0, false, &[])
+            .ok()
+            .unwrap();
+        let s1 = exec
+            .push_task(1, NativeRuntimeChain::empty(), &audio, 0, 0, 0, false, &[])
+            .ok()
+            .unwrap();
+        // Force a UniformDelta dispatch onto worker 0 without a compatible base so
+        // `local_uniform_base.and_then(|b| b.advanced(delta))` overflows / returns None.
+        let ch = &exec.shared.channels[0];
+        {
+            let mut batch = lock_unpoison(&ch.batch);
+            batch.len = 1;
+            batch.completed = 0;
+            batch.slot_indices[0] = s1 as u8;
+            batch.slots[0] = exec.local_slots[s1].take();
+            batch.clock_mode = BatchClockMode::UniformDelta(u64::MAX);
+        }
+        exec.worker_epochs[0] = 1;
+        ch.epoch.store(1, Release);
+        fence(SeqCst);
+        {
+            let _guard = lock_unpoison(&exec.shared.park_lock);
+            exec.shared.park_cvar.notify_all();
+        }
+        while ch.done_epoch.0.load(Acquire) != 1 {
+            std::hint::spin_loop();
+        }
+        let mut batch = lock_unpoison(&ch.batch);
+        assert_eq!(batch.completed, 0);
+        assert_eq!(
+            batch.clock_error,
+            Some("uniform wave clock advance overflow")
+        );
+        assert!(exec.shared.degraded.load(Acquire));
+        assert_eq!(exec.worker_count(), 0);
+        exec.last_clock_error = batch.clock_error.take();
+        exec.local_slots[s1] = batch.slots[0].take();
+        batch.len = 0;
+        drop(batch);
+        assert_eq!(
+            exec.clock_error(),
+            Some("uniform wave clock advance overflow")
+        );
+        // Subsequent execution degrades safely to inline execution with zero dropped tasks.
+        exec.execute_staged();
+        let mut out0 = [[0.0_f32; 2]; 16];
+        let mut out1 = [[0.0_f32; 2]; 16];
+        assert!(exec.reclaim_task(s0, &mut out0).2.is_none());
+        assert!(exec.reclaim_task(s1, &mut out1).2.is_none());
+        assert_eq!(out0, audio);
+        assert_eq!(out1, audio);
+        exec.finish_wave();
     }
 }
