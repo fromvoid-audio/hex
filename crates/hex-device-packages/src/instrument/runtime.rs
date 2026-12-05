@@ -6,9 +6,7 @@ use crate::*;
 
 pub(super) struct InstalledInstrumentRuntime {
     pub(super) instance: Option<PackageInstance>,
-    pub(super) sample_rate: u32,
     pub(super) capabilities: u64,
-    pub(super) identity_digest: [u8; 32],
     pub(super) supports_borrowed_resources: bool,
     pub(super) required_resource_count: usize,
     pub(super) max_release_tail_frames: u64,
@@ -30,9 +28,7 @@ pub(super) struct InstalledInstrumentRuntime {
 
 pub(super) struct InstrumentRuntimeInit {
     pub(super) instance: Option<PackageInstance>,
-    pub(super) sample_rate: u32,
     pub(super) capabilities: u64,
-    pub(super) identity_digest: [u8; 32],
     pub(super) max_release_tail_frames: u64,
     pub(super) required_resource_count: usize,
     pub(super) param_count: usize,
@@ -45,9 +41,7 @@ impl InstalledInstrumentRuntime {
     pub(super) fn new(init: InstrumentRuntimeInit) -> Self {
         Self {
             instance: init.instance,
-            sample_rate: init.sample_rate,
             capabilities: init.capabilities,
-            identity_digest: init.identity_digest,
             supports_borrowed_resources: (init.capabilities & CAP_BORROWED_RESOURCES) != 0,
             required_resource_count: init.required_resource_count,
             max_release_tail_frames: init.max_release_tail_frames,
@@ -413,23 +407,18 @@ impl MutableInstrumentRuntime for InstalledInstrumentRuntime {
         self.active_occurrences.iter().all(Option::is_none) && self.tail_frames_remaining == 0
     }
 
-    fn can_copy_history_from(&self, previous: &dyn MutableInstrumentRuntime) -> bool {
-        previous.as_any().downcast_ref::<Self>().is_some_and(|src| {
-            src.sample_rate == self.sample_rate && src.identity_digest == self.identity_digest
-        })
+    fn can_copy_history_from(&self, _previous: &dyn MutableInstrumentRuntime) -> bool {
+        // Opaque C ABI DSP voices cannot be serialized or cloned on the audio thread.
+        false
     }
 
-    fn copy_history_from(&mut self, previous: &dyn MutableInstrumentRuntime) {
-        // Pure real-time metadata copy with zero control-side `get_state` / `set_state`
-        // FFI calls. Any parameter delta against `applied_values` is synced automatically
-        // via RT `AbiParamEvent`s on the next `process` call.
-        if let Some(src) = previous.as_any().downcast_ref::<Self>() {
-            self.active_occurrences = src.active_occurrences;
-            self.tail_frames_remaining = src.tail_frames_remaining;
-            self.current_values = src.current_values;
-            self.faulted = src.faulted;
-        }
+    fn supports_speculative_clone(&self) -> bool {
+        // Drive `primary` in place after preflight so consecutive audio blocks
+        // never swap to an unseeded silent C instance on `commit_block`.
+        false
     }
+
+    fn copy_history_from(&mut self, _previous: &dyn MutableInstrumentRuntime) {}
 
     fn fixed_storage_bytes(&self) -> usize {
         std::mem::size_of::<Self>()

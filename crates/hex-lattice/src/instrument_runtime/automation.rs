@@ -356,15 +356,13 @@ impl NativeInstrumentRuntimePair {
             self.max_events_per_block,
             self.note_pressure,
         )?;
-        self.scratch
-            .preflight_events(events, frames.len(), resources)?;
-        self.scratch
-            .preflight_clock(clock, frames.len(), resources)?;
+        let active = self.active_runtime_mut();
+        active.preflight_events(events, frames.len(), resources)?;
+        active.preflight_clock(clock, frames.len(), resources)?;
         if !gains.is_empty() {
-            self.scratch.preflight_occurrence_gains(events, gains)?;
+            active.preflight_occurrence_gains(events, gains)?;
         }
-        let view = self
-            .scratch
+        let view = active
             .parameter_automation()
             .ok_or(NativeInstrumentRuntimeError::IncompatibleTwins)?;
         validate_values(view, values, frames.len())?;

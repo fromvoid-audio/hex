@@ -501,6 +501,17 @@ pub trait MutableInstrumentRuntime: Any + Send {
     /// random-generator state, and any other state that can affect output.
     /// The answer must remain invariant for each runtime's lifetime.
     fn can_copy_history_from(&self, previous: &dyn MutableInstrumentRuntime) -> bool;
+    /// Whether this runtime supports cloning complete DSP state from `primary`
+    /// into a speculative `scratch` twin on the audio thread.
+    ///
+    /// Pure-Rust runtimes return `true` and use `NativeInstrumentRuntimePair`'s
+    /// dual-twin swap semantics. Opaque FFI runtimes (e.g. C ABI `.hexdevice`
+    /// packages) whose state cannot be serialized on the audio callback return
+    /// `false`; `NativeInstrumentRuntimePair` validates preflight and drives
+    /// `primary` in place without swapping to an unseeded twin on `commit_block`.
+    fn supports_speculative_clone(&self) -> bool {
+        true
+    }
     /// Copy the complete future-sample state from a compatible runtime.
     /// After copying, processing the same events with the same frame
     /// partitioning must produce sample-identical output. Implementations must
