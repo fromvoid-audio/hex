@@ -65,14 +65,26 @@ pub fn same_existing_file(left: &Path, right: &Path) -> bool {
     )
 }
 
-/// Opaque exact-byte content snapshot, shared cheaply between owners.
+/// Maximum raw document size retained inline inside [`FileToken`].
+/// Larger documents (up to 512 MiB) retain only their exact byte length, SHA-256
+/// digest, and schema/capability metadata so opening a large project never pins
+/// hundreds of megabytes of raw JSON bytes in RAM for the session lifetime.
+pub(crate) const INLINE_TOKEN_BYTES_LIMIT: usize = 256 * 1024;
+
+/// Opaque exact-content snapshot, shared cheaply between owners.
 /// This is a content check, not a filesystem lock, identity or overwrite permit.
 #[derive(Clone)]
 pub struct FileToken(pub(super) Arc<TokenData>);
 
-pub(super) struct TokenData {
+struct InlineTokenBytes {
     bytes: Box<[u8]>,
     payload_start: usize,
+}
+
+pub(super) struct TokenData {
+    byte_len: usize,
+    sha256: [u8; 32],
+    inline_bytes: Option<InlineTokenBytes>,
     version: Option<u32>,
     capabilities: Option<Vec<String>>,
 }
@@ -80,14 +92,55 @@ pub(super) struct TokenData {
 impl std::fmt::Debug for FileToken {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("FileToken")
-            .field("byte_count", &self.bytes().len())
+            .field("byte_count", &self.byte_len())
             .finish_non_exhaustive()
     }
 }
 
 impl FileToken {
+    pub(super) fn byte_len(&self) -> usize {
+        self.0.byte_len
+    }
+
+    pub(super) fn sha256(&self) -> [u8; 32] {
+        self.0.sha256
+    }
+
+    pub(super) fn inline_bytes(&self) -> Option<&[u8]> {
+        self.0
+            .inline_bytes
+            .as_ref()
+            .map(|inline| &inline.bytes[inline.payload_start..])
+    }
+
+    /// Compare an in-memory encoded document against this token without requiring
+    /// raw bytes to be retained inline for large documents.
+    pub(super) fn matches_slice(&self, bytes: &[u8]) -> bool {
+        if bytes.len() != self.byte_len() {
+            return false;
+        }
+        match self.inline_bytes() {
+            Some(inline) => inline == bytes,
+            None => {
+                use sha2::{Digest, Sha256};
+                let digest: [u8; 32] = Sha256::digest(bytes).into();
+                digest == self.sha256()
+            }
+        }
+    }
+
+    #[cfg(test)]
     pub(super) fn bytes(&self) -> &[u8] {
-        &self.0.bytes[self.0.payload_start..]
+        self.inline_bytes()
+            .expect("inline bytes retained only for documents <= INLINE_TOKEN_BYTES_LIMIT")
+    }
+
+    #[cfg(test)]
+    pub(super) fn retained_inline_bytes(&self) -> usize {
+        self.0
+            .inline_bytes
+            .as_ref()
+            .map_or(0, |inline| inline.bytes.len())
     }
 
     /// True when the file is older than [`crate::CURRENT_SCHEMA_VERSION`], so
@@ -160,7 +213,54 @@ impl FileToken {
         limit: usize,
     ) -> Result<bool, StorageError> {
         Ok(self.requires_schema_upgrade_for(project)
-            || (self.bytes().len() <= limit && encode(project)?.len() > limit))
+            || (self.byte_len() <= limit && encode(project)?.len() > limit))
+    }
+
+    /// Construct a token from an already-decoded document without re-parsing JSON.
+    /// Documents exceeding [`INLINE_TOKEN_BYTES_LIMIT`] drop their raw byte buffer
+    /// immediately after hashing so RAM usage stays bounded.
+    pub(super) fn from_decoded(
+        bytes: Box<[u8]>,
+        payload_start: usize,
+        version: u32,
+        capabilities: Option<Vec<String>>,
+    ) -> Self {
+        Self::build(bytes, payload_start, Some(version), capabilities)
+    }
+
+    /// Construct a token from bytes freshly encoded from `project` without re-parsing JSON.
+    pub(super) fn from_encoded(bytes: Box<[u8]>, project: &Project) -> Self {
+        let version = crate::schema_version_for(project);
+        let capabilities = (version >= crate::CAPABILITY_MANIFEST_SCHEMA_VERSION).then(|| {
+            crate::capabilities_for(project)
+                .into_iter()
+                .map(str::to_owned)
+                .collect()
+        });
+        Self::build(bytes, 0, Some(version), capabilities)
+    }
+
+    fn build(
+        bytes: Box<[u8]>,
+        payload_start: usize,
+        version: Option<u32>,
+        capabilities: Option<Vec<String>>,
+    ) -> Self {
+        use sha2::{Digest, Sha256};
+        let payload = &bytes[payload_start..];
+        let byte_len = payload.len();
+        let sha256: [u8; 32] = Sha256::digest(payload).into();
+        let inline_bytes = (byte_len <= INLINE_TOKEN_BYTES_LIMIT).then_some(InlineTokenBytes {
+            bytes,
+            payload_start,
+        });
+        Self(Arc::new(TokenData {
+            byte_len,
+            sha256,
+            inline_bytes,
+            version,
+            capabilities,
+        }))
     }
 
     pub(super) fn from_validated_bytes(bytes: Box<[u8]>) -> Self {
@@ -170,24 +270,26 @@ impl FileToken {
     /// Recovery payloads are the complete suffix of a validated sidecar.
     /// Keeping its small header avoids copying the whole project.
     pub(super) fn from_validated_suffix(bytes: Box<[u8]>, payload_start: usize) -> Self {
+        let payload = &bytes[payload_start..];
+        if let Some((_, version)) = crate::inspect_document_header(payload)
+            && version < crate::CAPABILITY_MANIFEST_SCHEMA_VERSION
+        {
+            return Self::build(bytes, payload_start, Some(version), None);
+        }
         #[derive(serde::Deserialize)]
         struct Header {
             version: u32,
             #[serde(default)]
             capabilities: Option<Vec<String>>,
         }
-        let parsed = serde_json::from_slice::<Header>(&bytes[payload_start..]).ok();
+        crate::record_json_parse();
+        let parsed = serde_json::from_slice::<Header>(payload).ok();
         let version = parsed.as_ref().map(|header| header.version);
         let capabilities = parsed.and_then(|header| header.capabilities);
-        Self(Arc::new(TokenData {
-            bytes,
-            payload_start,
-            version,
-            capabilities,
-        }))
+        Self::build(bytes, payload_start, version, capabilities)
     }
 
-    /// Compare the current document with the captured bytes without modifying it.
+    /// Compare the current document with the captured content without modifying it.
     /// Byte-identical replacement is accepted. A later noncooperating write can
     /// still race any future publication; this method is not a compare-and-swap.
     pub fn check_unchanged(&self, path: impl AsRef<Path>) -> Result<(), StorageError> {
@@ -197,10 +299,15 @@ impl FileToken {
         if metadata.len() > limit as u64 {
             return Err(document_too_large(path, limit).into());
         }
-        if metadata.len() == self.bytes().len() as u64
-            && matches_bytes(&file, self.bytes())?
-            && read_still_current(path, &file, &metadata)?
-        {
+        let content_matches = if metadata.len() == self.byte_len() as u64 {
+            match self.inline_bytes() {
+                Some(bytes) => matches_bytes(&file, bytes)?,
+                None => matches_digest(&file, self.byte_len(), self.sha256())?,
+            }
+        } else {
+            false
+        };
+        if content_matches && read_still_current(path, &file, &metadata)? {
             Ok(())
         } else {
             Err(StorageError::Conflict {
@@ -209,22 +316,22 @@ impl FileToken {
         }
     }
 
-    /// True when the original on-disk document bytes already contain `needle`.
+    /// True when an inline captured document contains `needle`.
     pub fn contains_bytes(&self, needle: &[u8]) -> bool {
         !needle.is_empty()
             && self
-                .bytes()
-                .windows(needle.len())
-                .any(|window| window == needle)
+                .inline_bytes()
+                .is_some_and(|bytes| bytes.windows(needle.len()).any(|window| window == needle))
     }
 }
 
-/// Decode and capture the same single read, preserving original saved-format
-/// bytes including whitespace rather than re-encoding the decoded project.
+/// Decode and capture the same single read in a single JSON parse pass,
+/// preserving exact-content verification without pinning large files in RAM.
 pub fn load_with_token(path: impl AsRef<Path>) -> Result<(Project, FileToken), StorageError> {
     let bytes = read_document(path.as_ref())?;
-    let project = decode(&bytes)?;
-    Ok((project, FileToken::from_validated_bytes(bytes.into())))
+    let decoded = crate::decode_with_metadata(&bytes)?;
+    let token = FileToken::from_decoded(bytes.into(), 0, decoded.version, decoded.capabilities);
+    Ok((decoded.project, token))
 }
 
 /// Read a project document or recovery sidecar of at most
@@ -296,6 +403,37 @@ fn document_too_large(path: &Path, limit: usize) -> std::io::Error {
             limit / (1024 * 1024)
         ),
     )
+}
+
+/// Stream-verify a reader's exact byte length and SHA-256 digest using a fixed
+/// 64 KiB scratch buffer (used for large files exceeding [`INLINE_TOKEN_BYTES_LIMIT`]).
+pub(super) fn matches_digest(
+    mut reader: impl Read,
+    expected_len: usize,
+    expected_sha256: [u8; 32],
+) -> std::io::Result<bool> {
+    use sha2::{Digest, Sha256};
+    let mut buffer = [0; 64 * 1024];
+    let mut hasher = Sha256::new();
+    let mut total = 0usize;
+    loop {
+        let count = match reader.read(&mut buffer) {
+            Err(error) if error.kind() == std::io::ErrorKind::Interrupted => continue,
+            result => result?,
+        };
+        if count == 0 {
+            if total != expected_len {
+                return Ok(false);
+            }
+            let digest: [u8; 32] = hasher.finalize().into();
+            return Ok(digest == expected_sha256);
+        }
+        total = total.saturating_add(count);
+        if total > expected_len {
+            return Ok(false);
+        }
+        hasher.update(&buffer[..count]);
+    }
 }
 
 /// Compare all bytes, including EOF, with fixed scratch and early mismatch.
@@ -501,7 +639,7 @@ fn save_with_hooks(
         .map(|(operation, source)| ReplaceWarning { operation, source });
     Ok(SaveNewOutcome {
         path: path.to_path_buf(),
-        token: FileToken::from_validated_bytes(bytes.into()),
+        token: FileToken::from_encoded(bytes.into(), project),
         warning,
         retained_stage,
     })
@@ -1392,5 +1530,79 @@ mod tests {
         assert!(!same_existing_file(&original, &copy));
         assert!(!same_existing_file(&original, &missing));
         assert!(!same_existing_file(&missing, &missing));
+    }
+
+    #[test]
+    fn load_with_token_parses_manifest_project_at_most_once() {
+        let dir = TestDir::new();
+        let path = dir.0.join("single-parse.hex");
+        let mut editor = hex_project::Editor::new(Project::new(48_000).unwrap(), 16).unwrap();
+        editor
+            .execute(hex_project::Command::AddTrack {
+                name: "track 1".into(),
+            })
+            .unwrap();
+        let project = editor.project().clone();
+        // Force a capability-manifest schema (schema 126+) document.
+        let bytes = crate::schema::manifest::encode(&project).unwrap();
+        fs::write(&path, &bytes).unwrap();
+
+        crate::reset_json_parse_count();
+        let (loaded, token) = load_with_token(&path).unwrap();
+        assert_eq!(
+            crate::json_parse_count(),
+            1,
+            "load_with_token must parse a manifest project JSON document at most once"
+        );
+        assert_eq!(loaded, project);
+        token.check_unchanged(&path).unwrap();
+        assert!(!token.requires_schema_upgrade_for(&loaded));
+    }
+
+    #[test]
+    fn large_file_token_bounds_ram_and_preserves_conflict_and_recovery_custody() {
+        let dir = TestDir::new();
+        let path = dir.0.join("large-project.hex");
+        let project = Project::new(48_000).unwrap();
+        let mut bytes = crate::schema::manifest::encode(&project).unwrap();
+        // Pad valid JSON with trailing spaces past INLINE_TOKEN_BYTES_LIMIT (256 KiB).
+        let target_len = INLINE_TOKEN_BYTES_LIMIT + 4096;
+        bytes.resize(target_len, b' ');
+        fs::write(&path, &bytes).unwrap();
+
+        let (loaded, token) = load_with_token(&path).unwrap();
+        assert_eq!(loaded, project);
+        assert_eq!(token.byte_len(), target_len);
+        assert_eq!(
+            token.retained_inline_bytes(),
+            0,
+            "large project FileToken must not retain raw bytes in RAM"
+        );
+        token.check_unchanged(&path).unwrap();
+
+        // Mutating a single trailing byte must still trigger Conflict via streaming SHA-256.
+        let mut mutated = bytes.clone();
+        mutated[target_len - 1] = b'\n';
+        fs::write(&path, &mutated).unwrap();
+        assert!(matches!(
+            token.check_unchanged(&path),
+            Err(StorageError::Conflict { .. })
+        ));
+
+        // Restoring original bytes allows replace_project to stream-copy verified bytes
+        // into the recovery sidecar without holding raw bytes in RAM.
+        fs::write(&path, &bytes).unwrap();
+        let mut editor = hex_project::Editor::new(loaded, 16).unwrap();
+        editor
+            .execute(hex_project::Command::AddTrack {
+                name: "added".into(),
+            })
+            .unwrap();
+        let updated = editor.project().clone();
+        let outcome = crate::replace_existing(&path, &token, &updated).unwrap();
+        assert_eq!(load(&path).unwrap(), updated);
+        let recovery_bytes = fs::read(&outcome.recovery_path).unwrap();
+        let (_, payload) = crate::replacement::parse_envelope(&recovery_bytes).unwrap();
+        assert_eq!(payload, bytes.as_slice());
     }
 }

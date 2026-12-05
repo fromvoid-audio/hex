@@ -225,13 +225,16 @@ pub(crate) fn encode(project: &Project) -> Result<Vec<u8>, StorageError> {
     )
 }
 
-/// Decode a unified schema 126 or 127 document in a single parse + validation pass.
-pub(crate) fn decode(bytes: &[u8]) -> Result<Project, StorageError> {
+/// Decode a unified capability-manifest document in a single parse + validation
+/// pass, returning the decoded project together with its schema version and
+/// declared capability list so callers never re-parse the JSON for `FileToken`.
+pub(crate) fn decode_with_metadata(bytes: &[u8]) -> Result<crate::DecodedDocument, StorageError> {
     if bytes.len() > MAX_PROJECT_DOCUMENT_BYTES {
         return Err(StorageError::Invalid(
             "project exceeds the document size limit",
         ));
     }
+    crate::record_json_parse();
     let document: DocumentDe<'_> = serde_json::from_slice(bytes)?;
     if document.format != "hex-project"
         || !matches!(
@@ -650,5 +653,9 @@ pub(crate) fn decode(bytes: &[u8]) -> Result<Project, StorageError> {
             "project capability manifest disagrees with decoded project features; original file unchanged",
         ));
     }
-    Ok(project)
+    Ok(crate::DecodedDocument {
+        project,
+        version: document.version,
+        capabilities: Some(document.capabilities),
+    })
 }

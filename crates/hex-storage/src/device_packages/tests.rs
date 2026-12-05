@@ -892,3 +892,75 @@ fn immutable_generation_update_uninstall_quiescence_and_tamper_quarantine() {
             .quarantined
     );
 }
+
+#[test]
+fn catalog_lock_uses_nonblocking_shared_reads_refuses_symlinks_and_unlocks_on_drop() {
+    use fs2::FileExt;
+
+    let tmp = TempLib::new("catalog_lock");
+    let catalog = DevicePackageCatalog::open_and_recover(&tmp.0).unwrap();
+    let lock_path = tmp.0.join(".installer.lock");
+    assert!(lock_path.is_file());
+
+    // 1. Holding a shared lock allows concurrent read-only list() / default_generation_for()
+    //    while causing mutating open_and_recover() to fail non-blockingly with WouldBlock.
+    let shared_holder = fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .open(&lock_path)
+        .unwrap();
+    FileExt::try_lock_shared(&shared_holder).unwrap();
+    assert!(catalog.list().unwrap().is_empty());
+    assert!(
+        catalog
+            .default_generation_for("hex.pkg.utility")
+            .unwrap()
+            .is_none()
+    );
+    let err = DevicePackageCatalog::open_and_recover(&tmp.0)
+        .err()
+        .unwrap();
+    assert!(
+        matches!(err, PackageInstallError::Io(ref io) if io.kind() == std::io::ErrorKind::WouldBlock),
+        "expected non-blocking WouldBlock under shared lock, got {err:?}"
+    );
+    FileExt::unlock(&shared_holder).unwrap();
+    drop(shared_holder);
+
+    // 2. Holding an exclusive lock makes even read-only list() fail non-blockingly.
+    let excl_holder = fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .open(&lock_path)
+        .unwrap();
+    FileExt::try_lock_exclusive(&excl_holder).unwrap();
+    let list_err = catalog.list().unwrap_err();
+    assert!(
+        matches!(list_err, PackageInstallError::Io(ref io) if io.kind() == std::io::ErrorKind::WouldBlock),
+        "expected non-blocking WouldBlock under exclusive lock, got {list_err:?}"
+    );
+    FileExt::unlock(&excl_holder).unwrap();
+    drop(excl_holder);
+
+    // After release, exclusive open_and_recover succeeds immediately and releases on return.
+    let _recovered = DevicePackageCatalog::open_and_recover(&tmp.0).unwrap();
+    let probe = fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .open(&lock_path)
+        .unwrap();
+    FileExt::try_lock_exclusive(&probe).unwrap();
+    FileExt::unlock(&probe).unwrap();
+    drop(probe);
+
+    // 3. On Unix, a symlink at .installer.lock is refused via O_NOFOLLOW.
+    #[cfg(unix)]
+    {
+        let decoy = tmp.0.join("decoy.txt");
+        fs::write(&decoy, b"untouched").unwrap();
+        fs::remove_file(&lock_path).unwrap();
+        std::os::unix::fs::symlink(&decoy, &lock_path).unwrap();
+        assert!(matches!(catalog.list(), Err(PackageInstallError::Io(_))));
+        assert_eq!(fs::read(&decoy).unwrap(), b"untouched");
+    }
+}

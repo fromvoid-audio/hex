@@ -945,16 +945,141 @@ fn document_ceiling_stops_serialization_at_the_first_oversized_write() {
 /// duplicate-field check) and each frozen layer adapts that single value in
 /// place; those layers never re-serialize the document for the next one.
 /// Schemas80 through87 materialize a compatible predecessor envelope before using that chain.
+pub(crate) struct DecodedDocument {
+    pub(crate) project: Project,
+    pub(crate) version: u32,
+    pub(crate) capabilities: Option<Vec<String>>,
+}
+
+#[cfg(test)]
+thread_local! {
+    static JSON_PARSE_COUNT: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+#[inline]
+pub(crate) fn record_json_parse() {
+    #[cfg(test)]
+    JSON_PARSE_COUNT.with(|count| count.set(count.get() + 1));
+}
+
+#[cfg(test)]
+pub(crate) fn reset_json_parse_count() {
+    JSON_PARSE_COUNT.with(|count| count.set(0));
+}
+
+#[cfg(test)]
+pub(crate) fn json_parse_count() -> usize {
+    JSON_PARSE_COUNT.with(std::cell::Cell::get)
+}
+
+/// Zero-allocation prefix scanner that extracts top-level `"format"` and `"version"`
+/// scalar fields from the beginning of a JSON project document without parsing the
+/// entire JSON tree. Returns `None` if fields are out of order, escaped, or preceded
+/// by another key so callers cleanly fall back to full `serde_json` deserialization.
+pub(crate) fn inspect_document_header(bytes: &[u8]) -> Option<(&str, u32)> {
+    fn skip_ws(bytes: &[u8], mut pos: usize) -> usize {
+        while pos < bytes.len() && matches!(bytes[pos], b' ' | b'\t' | b'\r' | b'\n') {
+            pos += 1;
+        }
+        pos
+    }
+    fn read_simple_str(bytes: &[u8], mut pos: usize) -> Option<(&str, usize)> {
+        if *bytes.get(pos)? != b'"' {
+            return None;
+        }
+        pos += 1;
+        let start = pos;
+        while pos < bytes.len() {
+            let b = bytes[pos];
+            if b == b'"' {
+                let s = std::str::from_utf8(&bytes[start..pos]).ok()?;
+                return Some((s, pos + 1));
+            }
+            if b == b'\\' || b < 0x20 {
+                return None;
+            }
+            pos += 1;
+        }
+        None
+    }
+    fn read_u32(bytes: &[u8], mut pos: usize) -> Option<(u32, usize)> {
+        let start = pos;
+        while pos < bytes.len() && bytes[pos].is_ascii_digit() {
+            pos += 1;
+        }
+        if pos == start {
+            return None;
+        }
+        // Reject leading zero followed by digits or fractional/exponent parts.
+        if pos - start > 1 && bytes[start] == b'0' {
+            return None;
+        }
+        if matches!(bytes.get(pos), Some(b'.' | b'e' | b'E')) {
+            return None;
+        }
+        let s = std::str::from_utf8(&bytes[start..pos]).ok()?;
+        let val = s.parse::<u32>().ok()?;
+        Some((val, pos))
+    }
+
+    let mut pos = skip_ws(bytes, 0);
+    if *bytes.get(pos)? != b'{' {
+        return None;
+    }
+    pos += 1;
+
+    let mut format: Option<&str> = None;
+    let mut version: Option<u32> = None;
+    for _ in 0..2 {
+        pos = skip_ws(bytes, pos);
+        let (key, next) = read_simple_str(bytes, pos)?;
+        pos = skip_ws(bytes, next);
+        if *bytes.get(pos)? != b':' {
+            return None;
+        }
+        pos = skip_ws(bytes, pos + 1);
+        match key {
+            "format" if format.is_none() => {
+                let (val, after) = read_simple_str(bytes, pos)?;
+                format = Some(val);
+                pos = after;
+            }
+            "version" if version.is_none() => {
+                let (val, after) = read_u32(bytes, pos)?;
+                version = Some(val);
+                pos = after;
+            }
+            _ => return None,
+        }
+        pos = skip_ws(bytes, pos);
+        if let (Some(fmt), Some(ver)) = (format, version) {
+            if matches!(bytes.get(pos), Some(b',' | b'}')) {
+                return Some((fmt, ver));
+            }
+            return None;
+        }
+        if *bytes.get(pos)? != b',' {
+            return None;
+        }
+        pos += 1;
+    }
+    None
+}
+
 pub fn decode(bytes: &[u8]) -> Result<Project, StorageError> {
+    decode_impl(bytes, false).map(|decoded| decoded.project)
+}
+
+pub(crate) fn decode_with_metadata(bytes: &[u8]) -> Result<DecodedDocument, StorageError> {
     decode_impl(bytes, false)
 }
 
 /// Decode an inner envelope that the top-level reader will validate.
 fn decode_base(bytes: &[u8]) -> Result<Project, StorageError> {
-    decode_impl(bytes, true)
+    decode_impl(bytes, true).map(|decoded| decoded.project)
 }
 
-fn decode_impl(bytes: &[u8], inside_envelope: bool) -> Result<Project, StorageError> {
+fn decode_impl(bytes: &[u8], inside_envelope: bool) -> Result<DecodedDocument, StorageError> {
     decode_impl_within(bytes, inside_envelope, MAX_PROJECT_DOCUMENT_BYTES)
 }
 
@@ -962,7 +1087,7 @@ fn decode_impl_within(
     bytes: &[u8],
     inside_envelope: bool,
     max_document_bytes: usize,
-) -> Result<Project, StorageError> {
+) -> Result<DecodedDocument, StorageError> {
     use schema::long_granular::{self, LongWarpSchema};
     if bytes.len() > max_document_bytes {
         return Err(StorageError::Invalid(
@@ -974,12 +1099,18 @@ fn decode_impl_within(
         format: &'a str,
         version: u32,
     }
-    let header: CurrentHeader<'_> = serde_json::from_slice(bytes)?;
-    if header.format != "hex-project" {
+    let (format, version) = if let Some(fast) = inspect_document_header(bytes) {
+        fast
+    } else {
+        record_json_parse();
+        let header: CurrentHeader<'_> = serde_json::from_slice(bytes)?;
+        (header.format, header.version)
+    };
+    if format != "hex-project" {
         return Err(StorageError::Invalid("unsupported project format"));
     }
     if matches!(
-        header.version,
+        version,
         CAPABILITY_MANIFEST_SCHEMA_VERSION
             | MIDI_EXPRESSION_SCHEMA_VERSION
             | AUTOMATION_CURVES_AND_FREEZE_SCHEMA_VERSION
@@ -996,46 +1127,99 @@ fn decode_impl_within(
             | CLAP_DEVICE_STATE_SCHEMA_VERSION
     ) && !inside_envelope
     {
-        return schema::manifest::decode(bytes);
+        return schema::manifest::decode_with_metadata(bytes);
     }
+    let header = CurrentHeader { format, version };
     if header.version == LARGE_VST3_STATE_SCHEMA_VERSION && !inside_envelope {
-        return schema::large_vst3_state::decode(bytes);
+        return Ok(DecodedDocument {
+            project: schema::large_vst3_state::decode(bytes)?,
+            version: header.version,
+            capabilities: None,
+        });
     }
     if header.version == EVENT_WARP_SOURCE_SCHEMA_VERSION && !inside_envelope {
-        return schema::event_warp_sources::decode(bytes);
+        return Ok(DecodedDocument {
+            project: schema::event_warp_sources::decode(bytes)?,
+            version: header.version,
+            capabilities: None,
+        });
     }
     if header.version == SCOPED_MUSICAL_EVENTS_SCHEMA_VERSION && !inside_envelope {
-        return schema::musical_event_source::decode_scoped(bytes);
+        return Ok(DecodedDocument {
+            project: schema::musical_event_source::decode_scoped(bytes)?,
+            version: header.version,
+            capabilities: None,
+        });
     }
     if header.version == OUTER_CLIP_FADE_SCHEMA_VERSION && !inside_envelope {
-        return schema::outer_clip_fades::decode(bytes);
+        return Ok(DecodedDocument {
+            project: schema::outer_clip_fades::decode(bytes)?,
+            version: header.version,
+            capabilities: None,
+        });
     }
     if header.version == LONG_INACTIVE_WARP_SCHEMA_VERSION && !inside_envelope {
-        return long_granular::decode(bytes, LongWarpSchema::Inactive);
+        return Ok(DecodedDocument {
+            project: long_granular::decode(bytes, LongWarpSchema::Inactive)?,
+            version: header.version,
+            capabilities: None,
+        });
     }
     if header.version == LONG_GRANULAR_SCHEMA_VERSION && !inside_envelope {
-        return long_granular::decode(bytes, LongWarpSchema::Granular);
+        return Ok(DecodedDocument {
+            project: long_granular::decode(bytes, LongWarpSchema::Granular)?,
+            version: header.version,
+            capabilities: None,
+        });
     }
     if header.version == LONG_PITCH_FADE_SCHEMA_VERSION && !inside_envelope {
-        return schema::long_pitch_fade::decode(bytes);
+        return Ok(DecodedDocument {
+            project: schema::long_pitch_fade::decode(bytes)?,
+            version: header.version,
+            capabilities: None,
+        });
     }
     if header.version == SILENT_REPEAT_SCHEMA_VERSION && !inside_envelope {
-        return schema::silent_repeat::decode(bytes);
+        return Ok(DecodedDocument {
+            project: schema::silent_repeat::decode(bytes)?,
+            version: header.version,
+            capabilities: None,
+        });
     }
     if header.version == LONG_PITCH_SCHEMA_VERSION && !inside_envelope {
-        return schema::long_pitch::decode(bytes);
+        return Ok(DecodedDocument {
+            project: schema::long_pitch::decode(bytes)?,
+            version: header.version,
+            capabilities: None,
+        });
     }
     if header.version == LONG_REVERSE_SCHEMA_VERSION && !inside_envelope {
-        return schema::long_reverse::decode(bytes);
+        return Ok(DecodedDocument {
+            project: schema::long_reverse::decode(bytes)?,
+            version: header.version,
+            capabilities: None,
+        });
     }
     if header.version == COINCIDENT_AUTOMATION_SCHEMA_VERSION && !inside_envelope {
-        return schema::coincident_automation::decode(bytes);
+        return Ok(DecodedDocument {
+            project: schema::coincident_automation::decode(bytes)?,
+            version: header.version,
+            capabilities: None,
+        });
     }
     if header.version == ARRANGEMENT_LOCATOR_SCHEMA_VERSION && !inside_envelope {
-        return schema::arrangement_locators::decode(bytes);
+        return Ok(DecodedDocument {
+            project: schema::arrangement_locators::decode(bytes)?,
+            version: header.version,
+            capabilities: None,
+        });
     }
     if header.version == S_CURVE_FADE_SCHEMA_VERSION && !inside_envelope {
-        return schema::s_curve_fades::decode(bytes);
+        return Ok(DecodedDocument {
+            project: schema::s_curve_fades::decode(bytes)?,
+            version: header.version,
+            capabilities: None,
+        });
     }
     let project = match header.version {
         NATIVE_SOURCE_EFFECT_TOUCH_SCHEMA_VERSION
@@ -1260,7 +1444,11 @@ fn decode_impl_within(
             "recorded source effect touches require their current project schema",
         ));
     }
-    Ok(project)
+    Ok(DecodedDocument {
+        project,
+        version: header.version,
+        capabilities: None,
+    })
 }
 
 /// Historical schemas admitted retained processing and outer placements as

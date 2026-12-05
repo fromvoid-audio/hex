@@ -7,7 +7,6 @@ use super::{
     AdmissionPolicy, InstallOutcome, InstalledPackageRecord, MAX_ARCHIVE_BYTES,
     PackageInstallError, PackageOrigin, PackageResolution, UnavailablePackageReason,
 };
-use fs2::FileExt;
 use hex_lattice_contract::NativeDeviceState;
 use hex_lattice_contract::package_abi::PackageIdentityEnvelope;
 use serde::{Deserialize, Serialize};
@@ -93,6 +92,18 @@ fn decode_pinned_state(
     Ok((expected, raw))
 }
 
+/// RAII guard for the package catalog advisory lock file that explicitly unlocks
+/// on drop instead of relying solely on descriptor close timing.
+struct CatalogLockGuard {
+    file: File,
+}
+
+impl Drop for CatalogLockGuard {
+    fn drop(&mut self) {
+        let _ = fs2::FileExt::unlock(&self.file);
+    }
+}
+
 /// Control-side immutable device package installer and catalog.
 pub struct DevicePackageCatalog {
     root: PathBuf,
@@ -121,7 +132,7 @@ impl DevicePackageCatalog {
     /// List all committed installed package generations from disk, including
     /// pending-removal generations still pinned by live owners.
     pub fn list(&self) -> Result<Vec<InstalledPackageRecord>, PackageInstallError> {
-        let _lock = self.lock_exclusive()?;
+        let _lock = self.lock_shared()?;
         let file = self.read_catalog_unlocked()?;
         Ok(file.packages)
     }
@@ -144,7 +155,7 @@ impl DevicePackageCatalog {
         &self,
         type_id: &str,
     ) -> Result<Option<InstalledPackageRecord>, PackageInstallError> {
-        let _lock = self.lock_exclusive()?;
+        let _lock = self.lock_shared()?;
         let mut catalog = self.read_catalog_unlocked()?;
         Ok(catalog
             .default_index(type_id)
@@ -705,16 +716,59 @@ impl DevicePackageCatalog {
         Ok(InstallOutcome::Installed(record))
     }
 
-    fn lock_exclusive(&self) -> Result<File, PackageInstallError> {
+    fn open_lock_file(&self) -> Result<File, PackageInstallError> {
         let lock_path = self.root.join(".installer.lock");
+        #[cfg(unix)]
+        let file = {
+            use rustix::fs::{Mode, OFlags, open};
+            let fd = open(
+                &lock_path,
+                OFlags::CREATE | OFlags::RDWR | OFlags::NOFOLLOW,
+                Mode::from_raw_mode(0o600),
+            )
+            .map_err(|errno| std::io::Error::from_raw_os_error(errno.raw_os_error()))?;
+            File::from(fd)
+        };
+        #[cfg(not(unix))]
         let file = OpenOptions::new()
             .create(true)
             .read(true)
             .write(true)
             .truncate(false)
-            .open(lock_path)?;
-        file.lock_exclusive()?;
+            .open(&lock_path)?;
+        if !file.metadata()?.is_file() {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::InvalidInput,
+                "package catalog lock path is not a regular file",
+            )
+            .into());
+        }
         Ok(file)
+    }
+
+    fn lock_shared(&self) -> Result<CatalogLockGuard, PackageInstallError> {
+        let file = self.open_lock_file()?;
+        fs2::FileExt::try_lock_shared(&file)?;
+        Ok(CatalogLockGuard { file })
+    }
+
+    fn lock_exclusive(&self) -> Result<CatalogLockGuard, PackageInstallError> {
+        let file = self.open_lock_file()?;
+        // Bounded non-blocking acquisition: lets brief cooperating concurrent installs
+        // serialize cleanly while never hanging indefinitely on an abandoned/foreign lock.
+        let deadline = std::time::Instant::now() + std::time::Duration::from_millis(100);
+        loop {
+            match fs2::FileExt::try_lock_exclusive(&file) {
+                Ok(()) => return Ok(CatalogLockGuard { file }),
+                Err(err) if err.kind() == io::ErrorKind::WouldBlock => {
+                    if std::time::Instant::now() >= deadline {
+                        return Err(err.into());
+                    }
+                    std::thread::yield_now();
+                }
+                Err(err) => return Err(err.into()),
+            }
+        }
     }
 
     fn clean_abandoned_stages(&self) -> Result<(), PackageInstallError> {
