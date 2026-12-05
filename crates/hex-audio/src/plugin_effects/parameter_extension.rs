@@ -88,7 +88,7 @@ impl NativeEffect {
         id: u32,
         steps: u32,
         query: hex_plugin_host::protocol::ParameterPageQuery,
-    ) -> Result<NativeWorkerControllerQuery, &'static str> {
+    ) -> Result<NativeWorkerControllerQuery, crate::prepared::NativeControlError> {
         self.inner
             .worker
             .begin_authored_parameter_extension_on_control(class, id, steps, query)
@@ -97,17 +97,20 @@ impl NativeEffect {
         &mut self,
         token: &NativeWorkerControllerQuery,
         facts: Option<&CapturedCanonicalBases>,
-    ) -> Result<Progress, &'static str> {
+    ) -> Result<Progress, crate::prepared::NativeControlError> {
+        use crate::prepared::NativeControlError;
         let progress = self
             .inner
             .worker
             .poll_authored_parameter_extension_on_control(token)?;
         if let (Progress::Armed { id, steps, .. }, Some(facts)) = (progress, facts) {
-            let next = extended(&self.callback.inner.configuration, facts, id, steps)?;
+            let next = extended(&self.callback.inner.configuration, facts, id, steps)
+                .map_err(NativeControlError::failed)?;
             self.callback
                 .inner
                 .configuration
-                .reserve_program_revision_on_control()?;
+                .reserve_program_revision_on_control()
+                .map_err(NativeControlError::failed)?;
             self.inner.source_metadata.authored_bases = bases(&next);
             self.callback.inner.configuration.authored = next;
         }

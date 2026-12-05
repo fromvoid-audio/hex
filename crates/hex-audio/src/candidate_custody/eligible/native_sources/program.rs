@@ -6,11 +6,18 @@ impl Custody {
     pub(in crate::candidate_custody) fn reserve_native_program_revision(
         &self,
         binding: Binding,
-    ) -> Result<std::num::NonZeroU64, &'static str> {
+    ) -> Result<std::num::NonZeroU64, crate::prepared::NativeControlError> {
+        use crate::prepared::NativeControlError;
         self.with_live_capture(binding, |owner| match owner {
-            Owner::Effect(effect) => effect.reserve_program_revision_on_control(),
-            Owner::Loaned(control) => control.reserve_program_revision_on_control(),
-            _ => Err("native automation program source is unavailable"),
+            Owner::Effect(effect) => effect
+                .reserve_program_revision_on_control()
+                .map_err(NativeControlError::failed),
+            Owner::Loaned(control) => control
+                .reserve_program_revision_on_control()
+                .map_err(NativeControlError::failed),
+            _ => Err(NativeControlError::failed(
+                "native automation program source is unavailable",
+            )),
         })
     }
 }
@@ -20,18 +27,22 @@ impl CandidateRoot {
     pub(crate) fn try_native_source_committed_quantum(
         &self,
         binding: Binding,
-    ) -> Result<Option<crate::plugin_worker::CommittedQuantum>, &'static str> {
+    ) -> Result<Option<crate::plugin_worker::CommittedQuantum>, crate::prepared::NativeControlError>
+    {
+        use crate::prepared::NativeControlError;
         self.require_native_source_control_open()?;
         self.try_with_native_source_endpoint(binding, |loaned, endpoint| {
             if !loaned || !endpoint.transport_is_live_on_control() {
-                return Err("native callback source is not live and loaned");
+                return Err(NativeControlError::failed(
+                    "native callback source is not live and loaned",
+                ));
             }
             Ok(endpoint.committed_quantum_on_control())
         })?
     }
     /// Observation from the exact live, loaned original endpoint; no custody
     /// or graph membership is conveyed to the reader.
-    pub(crate) fn try_native_source_quantum_observation_typed(
+    pub(crate) fn try_native_source_quantum_observation(
         &self,
         binding: Binding,
     ) -> Result<
@@ -39,9 +50,8 @@ impl CandidateRoot {
         crate::prepared::NativeControlError,
     > {
         use crate::prepared::NativeControlError;
-        self.require_native_source_control_open()
-            .map_err(NativeControlError::failed)?;
-        self.try_with_native_source_endpoint_typed(binding, |loaned, endpoint| {
+        self.require_native_source_control_open()?;
+        self.try_with_native_source_endpoint(binding, |loaned, endpoint| {
             if !loaned || !endpoint.transport_is_live_on_control() {
                 return Err(NativeControlError::failed(
                     "native callback source is not live and loaned",
@@ -50,22 +60,10 @@ impl CandidateRoot {
             Ok(endpoint.quantum_observation_on_control())
         })?
     }
-    pub(crate) fn try_native_source_quantum_observation(
-        &self,
-        binding: Binding,
-    ) -> Result<Option<hex_plugin_host::transport::QuantumObservation>, &'static str> {
-        self.require_native_source_control_open()?;
-        self.try_with_native_source_endpoint(binding, |loaned, endpoint| {
-            if !loaned || !endpoint.transport_is_live_on_control() {
-                return Err("native callback source is not live and loaned");
-            }
-            Ok(endpoint.quantum_observation_on_control())
-        })?
-    }
     pub(crate) fn reserve_native_program_revision(
         &self,
         binding: Binding,
-    ) -> Result<std::num::NonZeroU64, &'static str> {
+    ) -> Result<std::num::NonZeroU64, crate::prepared::NativeControlError> {
         self.require_native_source_control_open()?;
         let revision = self.0.eligible.reserve_native_program_revision(binding)?;
         self.require_native_source_control_open()?;
@@ -82,39 +80,30 @@ impl CandidateRoot {
     pub(crate) fn try_native_source_received_program(
         &self,
         binding: Binding,
-    ) -> Result<Option<crate::plugin_worker::ReceivedProgram>, &'static str> {
+    ) -> Result<Option<crate::plugin_worker::ReceivedProgram>, crate::prepared::NativeControlError>
+    {
+        use crate::prepared::NativeControlError;
         self.require_native_source_control_open()?;
         self.try_with_native_source_endpoint(binding, |_, endpoint| {
-            if !endpoint.transport_is_live_on_control() {
-                return Err("native automation transport is not live");
-            }
-            Ok(endpoint.received_program_on_control())
-        })?
-    }
-    pub(crate) fn try_native_source_program_frontier_typed(
-        &self,
-        binding: Binding,
-    ) -> Result<hex_engine::ForeignProgramFrontier, crate::prepared::NativeControlError> {
-        use crate::prepared::NativeControlError;
-        self.require_native_source_control_open()
-            .map_err(NativeControlError::failed)?;
-        self.try_with_native_source_endpoint_typed(binding, |_, endpoint| {
             if !endpoint.transport_is_live_on_control() {
                 return Err(NativeControlError::failed(
                     "native automation transport is not live",
                 ));
             }
-            Ok(endpoint.program_frontier_on_control())
+            Ok(endpoint.received_program_on_control())
         })?
     }
     pub(crate) fn try_native_source_program_frontier(
         &self,
         binding: Binding,
-    ) -> Result<hex_engine::ForeignProgramFrontier, &'static str> {
+    ) -> Result<hex_engine::ForeignProgramFrontier, crate::prepared::NativeControlError> {
+        use crate::prepared::NativeControlError;
         self.require_native_source_control_open()?;
         self.try_with_native_source_endpoint(binding, |_, endpoint| {
             if !endpoint.transport_is_live_on_control() {
-                return Err("native automation transport is not live");
+                return Err(NativeControlError::failed(
+                    "native automation transport is not live",
+                ));
             }
             Ok(endpoint.program_frontier_on_control())
         })?
@@ -234,11 +223,11 @@ mod tests {
             .with_native_source_work_held_on_control(|| {
                 assert_eq!(
                     outer.try_native_source_received_program(binding),
-                    Err("native preparation is busy")
+                    Err(crate::prepared::NativeControlError::PreparationBusy)
                 );
                 assert_eq!(
                     outer.try_native_source_committed_quantum(binding),
-                    Err("native preparation is busy")
+                    Err(crate::prepared::NativeControlError::PreparationBusy)
                 );
             })
             .unwrap();
@@ -369,7 +358,9 @@ mod tests {
         revoked_bank.reject_rendering();
         assert_eq!(
             outer.try_native_source_program_frontier(binding),
-            Err("native automation transport is not live")
+            Err(crate::prepared::NativeControlError::failed(
+                "native automation transport is not live"
+            ))
         );
         assert!(
             outer.try_native_source_committed_quantum(binding).is_err(),

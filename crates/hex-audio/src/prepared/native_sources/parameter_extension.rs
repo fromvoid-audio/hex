@@ -18,9 +18,11 @@ impl PublicationControl {
         id: u32,
         steps: u32,
         query: hex_plugin_host::protocol::ParameterPageQuery,
-    ) -> Result<NativeWorkerControllerQuery, &'static str> {
+    ) -> Result<NativeWorkerControllerQuery, NativeControlError> {
         if !self.native_custody || self.status.closing.load(Acquire) {
-            return Err("native extension output is closing");
+            return Err(NativeControlError::failed(
+                "native extension output is closing",
+            ));
         }
         self.candidate_root
             .begin_native_parameter_extension(binding, class, id, steps, query)
@@ -34,7 +36,7 @@ impl PublicationControl {
         binding: Binding,
         token: &NativeWorkerControllerQuery,
         constructor: &CapturedCanonicalBases,
-    ) -> Result<Progress, &'static str> {
+    ) -> Result<Progress, NativeControlError> {
         let (source, epoch, playing) = constructor.source();
         let matches = || {
             self.native_custody
@@ -43,7 +45,9 @@ impl PublicationControl {
                 && self.status.native_parameter_source(playing) == Some((source, epoch))
         };
         if binding != constructor.binding() || !matches() {
-            return Err("native extension source changed");
+            return Err(NativeControlError::failed(
+                "native extension source changed",
+            ));
         }
         let result = self.candidate_root.complete_native_parameter_extension(
             binding,
@@ -51,7 +55,9 @@ impl PublicationControl {
             Some(constructor),
         )?;
         if !matches() {
-            return Err("native extension source changed");
+            return Err(NativeControlError::failed(
+                "native extension source changed",
+            ));
         }
         Ok(result)
     }
@@ -64,30 +70,42 @@ impl PublicationControl {
         facts: &CapturedCanonicalBases,
         selection: &crate::plugin_effects::AuthoredSelection,
         playing: bool,
-    ) -> Result<CapturedCanonicalBases, &'static str> {
+    ) -> Result<CapturedCanonicalBases, NativeControlError> {
         if !self.native_custody || self.status.closing.load(Acquire) {
-            return Err("native extension output is closing");
+            return Err(NativeControlError::failed(
+                "native extension output is closing",
+            ));
         }
         let Some((source, epoch)) = self.status.native_parameter_source(playing) else {
-            return Err("native extension source changed");
+            return Err(NativeControlError::failed(
+                "native extension source changed",
+            ));
         };
         if self.output_identity() != Some(source.output_identity)
             || facts.binding().root != source.output_identity
         {
-            return Err("native extension source changed");
+            return Err(NativeControlError::failed(
+                "native extension source changed",
+            ));
         }
         if !self
             .candidate_root
             .matches_native_constructor_bases(facts)?
         {
-            return Err("native extension requires exact isolated constructor bases");
+            return Err(NativeControlError::failed(
+                "native extension requires exact isolated constructor bases",
+            ));
         }
         if self.status.closing.load(Acquire)
             || self.status.native_parameter_source(playing) != Some((source, epoch))
         {
-            return Err("native extension source changed");
+            return Err(NativeControlError::failed(
+                "native extension source changed",
+            ));
         }
-        facts.with_rebound_source((source, epoch, playing), selection)
+        facts
+            .with_rebound_source((source, epoch, playing), selection)
+            .map_err(NativeControlError::failed)
     }
 
     /// Consume an abandoned SDK operation without publishing graph-visible
@@ -97,15 +115,19 @@ impl PublicationControl {
         &mut self,
         binding: Binding,
         token: &NativeWorkerControllerQuery,
-    ) -> Result<Progress, &'static str> {
+    ) -> Result<Progress, NativeControlError> {
         if !self.native_custody || self.status.closing.load(Acquire) {
-            return Err("native extension output is closing");
+            return Err(NativeControlError::failed(
+                "native extension output is closing",
+            ));
         }
         let result = self
             .candidate_root
             .complete_native_parameter_extension(binding, token, None)?;
         if self.status.closing.load(Acquire) {
-            return Err("native extension output is closing");
+            return Err(NativeControlError::failed(
+                "native extension output is closing",
+            ));
         }
         Ok(result)
     }

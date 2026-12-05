@@ -1,6 +1,7 @@
 //! Actual Root admission and late close around original worker result delivery.
 use super::super::tests::{dispose, root, source_reservation, start};
 use super::*;
+use crate::prepared::NativeControlError;
 use std::time::{Duration, Instant};
 
 #[test]
@@ -80,7 +81,8 @@ fn admitted_sequenced_capture_survives_close_during_admission() {
     loop {
         match root.poll_native_parameter_change(binding, &input) {
             Ok(NativeWorkerParameterProgress::Processed(_)) => break,
-            Ok(NativeWorkerParameterProgress::Pending) | Err("native preparation is busy") => {}
+            Ok(NativeWorkerParameterProgress::Pending)
+            | Err(NativeControlError::PreparationBusy) => {}
             other => panic!("parameter terminal: {other:?}"),
         }
         assert!(Instant::now() < until);
@@ -168,7 +170,8 @@ fn parameter_close_admission(hold: bool) {
         };
         match result {
             Ok(token) => break token,
-            Err("native preparation is busy" | "native parameter mailbox is busy") => {}
+            Err(NativeControlError::PreparationBusy | NativeControlError::ParameterMailboxBusy) => {
+            }
             Err(reason) => panic!("admitted parameter token was lost: {reason}"),
         }
         assert!(Instant::now() < until);
@@ -231,7 +234,9 @@ fn admitted_controller_query_survives_close_during_admission() {
             .controller_query_admission(binding, ParameterPageQuery::default(), || root.close())
         {
             Ok(request) => break request,
-            Err("native preparation is busy" | "native controller mailbox is busy") => {}
+            Err(
+                NativeControlError::PreparationBusy | NativeControlError::ControllerMailboxBusy,
+            ) => {}
             Err(reason) => panic!("admitted controller token was lost: {reason}"),
         }
         assert!(Instant::now() < until);
@@ -314,7 +319,7 @@ fn actual_root_controller_query_requires_original_worker_and_suppresses_late_clo
         let _work = root.work.try_lock().unwrap();
         assert!(matches!(
             root.begin_native_controller_query(binding, ParameterPageQuery::default()),
-            Err("native preparation is busy")
+            Err(NativeControlError::PreparationBusy)
         ));
     }
     let request = root
@@ -339,7 +344,11 @@ fn actual_root_controller_query_requires_original_worker_and_suppresses_late_clo
             Ok(result)
         });
         match result {
-            Err("native capture source is closing") => break,
+            Err(NativeControlError::Failed(ref reason))
+                if reason == "native capture source is closing" =>
+            {
+                break;
+            }
             Ok(NativeWorkerControllerProgress::Pending) => {}
             _ => panic!("close must suppress actual controller data"),
         }
@@ -391,7 +400,7 @@ fn actual_root_live_capture_refuses_pending_stale_and_close_after_result() {
         let _work = root.work.try_lock().unwrap();
         assert!(matches!(
             root.begin_live_native_capture(binding),
-            Err("native preparation is busy")
+            Err(NativeControlError::PreparationBusy)
         ));
     }
     let request = root.begin_live_native_capture(binding).unwrap();
@@ -409,7 +418,11 @@ fn actual_root_live_capture_refuses_pending_stale_and_close_after_result() {
             Ok(result)
         });
         match result {
-            Err("native capture source is closing") => break,
+            Err(NativeControlError::Failed(ref reason))
+                if reason == "native capture source is closing" =>
+            {
+                break;
+            }
             Ok(NativeWorkerCaptureProgress::Pending) => {
                 assert!(Instant::now() < until);
                 std::thread::yield_now();
@@ -465,7 +478,8 @@ fn actual_root_live_capture_sdk_refusal_retains_confirmed_state_and_disposal() {
     loop {
         match root.poll_live_native_capture(binding, &request) {
             Ok(NativeWorkerCaptureProgress::Failed) => break,
-            Ok(NativeWorkerCaptureProgress::Pending) | Err("native preparation is busy") => {
+            Ok(NativeWorkerCaptureProgress::Pending)
+            | Err(NativeControlError::PreparationBusy) => {
                 assert!(Instant::now() < until);
                 std::thread::yield_now();
             }
@@ -559,7 +573,9 @@ fn live_recovery_receipt_survives_close_after_consumption() {
                     break;
                 }
             }
-            Ok(None) | Err("native preparation is busy" | "native edit observation is busy") => {}
+            Ok(None)
+            | Err(NativeControlError::PreparationBusy | NativeControlError::EditObservationBusy) => {
+            }
             Err(reason) => panic!("live recovery receipt was lost: {reason}"),
         }
         assert!(Instant::now() < until, "original edit receipts must arrive");
@@ -645,7 +661,9 @@ fn live_parameter_receipt_survives_close_after_consumption() {
         });
         match result {
             Ok(Some(batch)) if closed.get() => break batch,
-            Ok(_) | Err("native preparation is busy" | "native edit observation is busy") => {}
+            Ok(_)
+            | Err(NativeControlError::PreparationBusy | NativeControlError::EditObservationBusy) => {
+            }
             Err(reason) => panic!("live parameter receipt was lost: {reason}"),
         }
         assert!(Instant::now() < until, "original edit receipt must arrive");
@@ -743,7 +761,7 @@ fn admitted_stopped_edit_survives_source_revocation_and_racing_close() {
                 );
                 assert!(root.native_recovery_edits(binding, true).unwrap().is_none());
             }
-            Ok(None) | Err("native preparation is busy") => {}
+            Ok(None) | Err(NativeControlError::PreparationBusy) => {}
             Err(reason) => panic!("receipt observation failed: {reason}"),
         }
         assert!(
@@ -762,7 +780,8 @@ fn admitted_stopped_edit_survives_source_revocation_and_racing_close() {
         }) {
             Ok(StoppedEditProgress::Completed(batch)) => break batch,
             Ok(StoppedEditProgress::Pending)
-            | Err("native preparation is busy" | "native edit observation is busy") => {}
+            | Err(NativeControlError::PreparationBusy | NativeControlError::EditObservationBusy) => {
+            }
             Err(reason) => panic!("stopped edit read failed: {reason}"),
         }
         assert!(Instant::now() < until, "stopped read did not finish");

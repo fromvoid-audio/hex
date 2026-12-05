@@ -1,7 +1,7 @@
 //! Independent stopped monitor sources use the original Root's worker and
 //! endpoint custody. Only immutable graph state is restored into each worker.
 use super::*;
-use hex_audio::prepared::{AppliedAudioSource, PublicationControl};
+use hex_audio::prepared::{AppliedAudioSource, NativeControlError, PublicationControl};
 use hex_engine::{PausedMonitorForeignBinding, PausedTrackMonitor};
 use hex_session::service::{PausedInputMonitorRequest, RequestCancellation};
 use std::time::{Duration, Instant};
@@ -38,7 +38,7 @@ impl<'a> PausedMonitorPreparation<'a> {
     fn wait<T>(
         &self,
         control: &mut PublicationControl,
-        mut attempt: impl FnMut(&mut PublicationControl) -> Result<Option<T>, String>,
+        mut attempt: impl FnMut(&mut PublicationControl) -> Result<Option<T>, NativeControlError>,
     ) -> Result<T, String> {
         loop {
             if self
@@ -55,21 +55,20 @@ impl<'a> PausedMonitorPreparation<'a> {
                 Ok(Some(value)) => return Ok(value),
                 Ok(None) => {}
                 Err(error) if paused_monitor_busy(&error) => {}
-                Err(error) => return Err(bounded_error(error)),
+                Err(error) => return Err(bounded_error(error.to_string())),
             }
             edits::poll_control(control);
         }
     }
 }
 
-pub(in crate::native_audio) fn paused_monitor_busy(error: &str) -> bool {
+pub(in crate::native_audio) fn paused_monitor_busy(error: &NativeControlError) -> bool {
     matches!(
         error,
-        "native preparation is busy"
-            | "native source is busy"
-            | "native endpoint publication is busy"
-            | "native effect preparation is busy"
-            | "native effect selection is busy"
+        NativeControlError::PreparationBusy
+            | NativeControlError::SourceBusy
+            | NativeControlError::EndpointPublicationBusy
+            | NativeControlError::SelectionBusy
     )
 }
 
@@ -97,7 +96,7 @@ impl PausedEffects {
         control: &mut PublicationControl,
         revision: &PreparedRevision,
         scope: (AppliedAudioSource, u64),
-    ) -> Result<bool, String> {
+    ) -> Result<bool, NativeControlError> {
         if self.replacements.len() < self.count {
             self.prepare_one(plugins, control, revision)?;
             return Ok(false);
@@ -111,30 +110,31 @@ impl PausedEffects {
         plugins: &mut Plugins,
         control: &mut PublicationControl,
         revision: &PreparedRevision,
-    ) -> Result<(), String> {
+    ) -> Result<(), NativeControlError> {
         let host = plugins
             .host
             .as_ref()
-            .ok_or("qualified vst3 helper unavailable")?;
+            .ok_or_else(|| NativeControlError::failed("qualified vst3 helper unavailable"))?;
         let node = PausedTrackMonitor::foreign_effect_nodes_on_control(revision)
             .nth(self.replacements.len())
-            .ok_or("paused vst3 monitor graph changed")?;
-        let effect = node
-            .foreign_processor()
-            .ok_or("paused vst3 monitor effect identity differs")?;
+            .ok_or_else(|| NativeControlError::failed("paused vst3 monitor graph changed"))?;
+        let effect = node.foreign_processor().ok_or_else(|| {
+            NativeControlError::failed("paused vst3 monitor effect identity differs")
+        })?;
         if effect.is_instrument_profile()
             || node.automation.foreign().is_some()
             || node.modulation.is_some()
         {
-            return Err("paused vst3 monitoring requires an effect without source-bound automation or modulation".into());
+            return Err(NativeControlError::failed(
+                "paused vst3 monitoring requires an effect without source-bound automation or modulation",
+            ));
         }
-        let state = node
-            .configuration
-            .as_deref()
-            .ok_or("paused vst3 monitor effect state unavailable")?;
-        let original = effect
-            .binding()
-            .ok_or("paused vst3 monitor original binding unavailable")?;
+        let state = node.configuration.as_deref().ok_or_else(|| {
+            NativeControlError::failed("paused vst3 monitor effect state unavailable")
+        })?;
+        let original = effect.binding().ok_or_else(|| {
+            NativeControlError::failed("paused vst3 monitor original binding unavailable")
+        })?;
         let Some(binding) = self.preparing else {
             let metadata = control.native_source_metadata(original)?;
             let binding = host.begin_on_control(
@@ -176,9 +176,11 @@ impl PausedEffects {
                 }
             }
             Some(Progress::Failed | Progress::Retiring | Progress::Complete) => {
-                return Err(control
-                    .try_native_source_preparation_error(binding)?
-                    .unwrap_or_else(|| "paused vst3 effect preparation refused".into()));
+                return Err(NativeControlError::failed(
+                    control
+                        .try_native_source_preparation_error(binding)?
+                        .unwrap_or_else(|| "paused vst3 effect preparation refused".into()),
+                ));
             }
             Some(Progress::Preparing) | None => {}
         }
@@ -192,7 +194,7 @@ impl PausedEffectInstallation {
         control: &mut PublicationControl,
         (source, epoch): (AppliedAudioSource, u64),
         bindings: &[Binding],
-    ) -> Result<bool, String> {
+    ) -> Result<bool, NativeControlError> {
         let Some(&binding) = bindings.get(self.installed) else {
             return Ok(true);
         };
@@ -204,7 +206,9 @@ impl PausedEffectInstallation {
         if let Some((loaned, live)) = control.native_source_endpoint_status(binding)
             && (!loaned || !live)
         {
-            return Err("paused vst3 monitor endpoint returned or stopped".into());
+            return Err(NativeControlError::failed(
+                "paused vst3 monitor endpoint returned or stopped",
+            ));
         }
         if control.native_source_endpoint_installed(binding) == Some(true) {
             self.installed += 1;
@@ -249,30 +253,36 @@ impl Plugins {
         &self,
         control: &PublicationControl,
         revision: &PreparedRevision,
-    ) -> Result<PausedEffects, String> {
+    ) -> Result<PausedEffects, NativeControlError> {
         if !self.paused_monitor_sources.is_empty() {
-            return Err("native source is busy".into());
+            return Err(NativeControlError::SourceBusy);
         }
         let count = PausedTrackMonitor::foreign_effect_nodes_on_control(revision).count();
         let mut replacements = Vec::new();
         if count != 0 {
             self.host
                 .as_ref()
-                .ok_or("qualified vst3 helper unavailable")?;
+                .ok_or_else(|| NativeControlError::failed("qualified vst3 helper unavailable"))?;
             if !self.configured || count > self.paused_monitor_sources.capacity() {
-                return Err("vst3 monitor sources exceed the reserved capacity".into());
+                return Err(NativeControlError::failed(
+                    "vst3 monitor sources exceed the reserved capacity",
+                ));
             }
-            let needed = count
-                .checked_add(self.scratch_capacity)
-                .ok_or("vst3 monitor source capacity overflow")?;
+            let needed = count.checked_add(self.scratch_capacity).ok_or_else(|| {
+                NativeControlError::failed("vst3 monitor source capacity overflow")
+            })?;
             if !control.has_vacant_native_source_slots_on_control(needed) {
-                return Err("vst3 monitor source capacity is unavailable".into());
+                return Err(NativeControlError::failed(
+                    "vst3 monitor source capacity is unavailable",
+                ));
             }
-            replacements
-                .try_reserve_exact(count)
-                .map_err(|_| "vst3 monitor effect storage unavailable")?;
+            replacements.try_reserve_exact(count).map_err(|_| {
+                NativeControlError::failed("vst3 monitor effect storage unavailable")
+            })?;
             if replacements.capacity() != count {
-                return Err("vst3 monitor effect storage differs from its reservation".into());
+                return Err(NativeControlError::failed(
+                    "vst3 monitor effect storage differs from its reservation",
+                ));
             }
         }
         Ok(PausedEffects {
@@ -295,7 +305,9 @@ impl Plugins {
                 Ok(self.paused_monitor_sources.is_empty().then_some(()))
             })?;
         }
-        let mut effects = self.begin_paused_effects(control, revision)?;
+        let mut effects = self
+            .begin_paused_effects(control, revision)
+            .map_err(|error| bounded_error(error.to_string()))?;
         preparation.wait(control, |control| {
             if effects.replacements.len() == effects.count {
                 return Ok(Some(()));
@@ -317,5 +329,37 @@ impl Plugins {
                 .poll(control, preparation.scope, &self.paused_monitor_sources)
                 .map(|ready| ready.then_some(()))
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn paused_monitor_busy_retries_only_expected_typed_busy_variants() {
+        for retryable in [
+            NativeControlError::PreparationBusy,
+            NativeControlError::SourceBusy,
+            NativeControlError::EndpointPublicationBusy,
+            NativeControlError::SelectionBusy,
+        ] {
+            assert!(
+                paused_monitor_busy(&retryable),
+                "expected retryable busy for {retryable:?}"
+            );
+        }
+        for immediate_fail in [
+            NativeControlError::ControllerMailboxBusy,
+            NativeControlError::ParameterMailboxBusy,
+            NativeControlError::CaptureMailboxBusy,
+            NativeControlError::failed("native source differs"),
+            NativeControlError::failed("terminal failure mentioning busy"),
+        ] {
+            assert!(
+                !paused_monitor_busy(&immediate_fail),
+                "expected immediate terminal failure for {immediate_fail:?}"
+            );
+        }
     }
 }

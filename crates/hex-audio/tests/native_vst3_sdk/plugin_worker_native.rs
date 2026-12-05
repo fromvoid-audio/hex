@@ -237,7 +237,7 @@ fn slow_exchange_sample_survives_worker_retirement() {
                 conversion: None,
             }) {
                 Ok(query) => break query,
-                Err("native controller mailbox is busy") => {
+                Err(crate::prepared::NativeControlError::ControllerMailboxBusy) => {
                     assert!(Instant::now() < until, "controller mailbox stayed busy");
                     thread::yield_now();
                 }

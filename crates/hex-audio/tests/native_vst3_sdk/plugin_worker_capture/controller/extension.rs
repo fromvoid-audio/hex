@@ -1,6 +1,7 @@
 //! Actual original worker completion, distinct from Root capability publication.
 use super::*;
 use crate::plugin_worker::NativeWorkerAuthoredParameterProgress as Progress;
+use crate::prepared::NativeControlError;
 
 fn begin_extension(
     owner: &mut NativeWorker,
@@ -13,10 +14,10 @@ fn begin_extension(
         match owner.begin_authored_parameter_extension_on_control(class, 7, steps, q) {
             Ok(token) => return token,
             Err(
-                "native controller mailbox is busy"
-                | "native preparation is busy"
-                | "native controller query is already pending",
+                NativeControlError::ControllerMailboxBusy | NativeControlError::PreparationBusy,
             ) => {}
+            Err(NativeControlError::Failed(ref reason))
+                if reason == "native controller query is already pending" => {}
             Err(reason) => panic!("extension admission: {reason}"),
         }
         assert!(Instant::now() < until);

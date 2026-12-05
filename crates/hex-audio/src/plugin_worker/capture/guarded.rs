@@ -36,8 +36,10 @@ impl NativeWorker {
     pub fn begin_state_capture_after_guarded_write_on_control(
         &mut self,
         input: &NativeWorkerControllerQuery,
-    ) -> Result<NativeWorkerCapture, &'static str> {
-        let ordinal = self.guarded_write_ordinal(input)?;
+    ) -> Result<NativeWorkerCapture, crate::prepared::NativeControlError> {
+        let ordinal = self
+            .guarded_write_ordinal(input)
+            .map_err(crate::prepared::NativeControlError::failed)?;
         self.begin_state_capture(Some(CaptureAfter::GuardedWrite(ordinal)))
     }
 
@@ -45,10 +47,12 @@ impl NativeWorker {
     pub fn poll_state_capture_after_guarded_write_on_control(
         &mut self,
         request: &NativeWorkerCapture,
-    ) -> Result<NativeWorkerGuardedCaptureProgress, &'static str> {
+    ) -> Result<NativeWorkerGuardedCaptureProgress, crate::prepared::NativeControlError> {
         use NativeWorkerGuardedCaptureProgress as Progress;
         let Some(CapturedInput::GuardedWrite(parameter_ordinal)) = request.after else {
-            return Err("native guarded editor capture differs");
+            return Err(crate::prepared::NativeControlError::failed(
+                "native guarded editor capture differs",
+            ));
         };
         Ok(match self.poll_state_capture(request)? {
             NativeWorkerCaptureProgress::Pending => Progress::Pending,

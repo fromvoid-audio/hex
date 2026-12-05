@@ -136,7 +136,9 @@ fn actual_input_over_native_allowance_refuses_before_cancellation_or_child_const
     );
     assert_eq!(
         result.unwrap_err(),
-        "native source input exceeds retained data reservation"
+        crate::prepared::NativeControlError::failed(
+            "native source input exceeds retained data reservation"
+        )
     );
     assert!(!lock(&root.bank).sources.occupied());
     assert_eq!(lock(&root.bank).sources.next_epoch, 1);
@@ -176,7 +178,9 @@ fn actual_preparation_retained_bound_is_checked_before_reservation_or_child() {
     );
     assert_eq!(
         result.unwrap_err(),
-        "native preparation exceeds retained data reservation"
+        crate::prepared::NativeControlError::failed(
+            "native preparation exceeds retained data reservation"
+        )
     );
     assert_eq!(root.usage(), before);
     let bank = lock(&root.bank);
@@ -208,7 +212,9 @@ fn actual_protocol_peak_is_reserved_before_cancellation_or_child() {
     );
     assert_eq!(
         result.unwrap_err(),
-        "native preparation exceeds known peak data reservation"
+        crate::prepared::NativeControlError::failed(
+            "native preparation exceeds known peak data reservation"
+        )
     );
     assert_eq!(root.usage(), before);
     let bank = lock(&root.bank);
@@ -247,7 +253,9 @@ fn actual_revalidation_workspace_is_charged_before_cancellation_or_child() {
     );
     assert_eq!(
         result.unwrap_err(),
-        "native preparation exceeds known peak data reservation"
+        crate::prepared::NativeControlError::failed(
+            "native preparation exceeds known peak data reservation"
+        )
     );
     assert_eq!(root.usage(), before);
     let bank = lock(&root.bank);
@@ -453,7 +461,7 @@ fn actual_root_refused_native_request_retains_original_failure_through_cleanup()
         ));
         assert_eq!(
             root.try_native_source_error(binding),
-            Err("native preparation is busy"),
+            Err(crate::prepared::NativeControlError::PreparationBusy),
             "a contended diagnostic is not an observed absence of error"
         );
     }
@@ -467,7 +475,9 @@ fn actual_root_refused_native_request_retains_original_failure_through_cleanup()
             epoch: binding.epoch + 1,
             ..binding
         }),
-        Err("native source differs")
+        Err(crate::prepared::NativeControlError::failed(
+            "native source differs"
+        ))
     );
     dispose(&root, binding);
     let returned = root.recover_native_source(binding).unwrap();

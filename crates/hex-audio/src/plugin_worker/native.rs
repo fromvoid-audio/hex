@@ -305,7 +305,7 @@ impl NativeWorker {
         }
         if self
             .editor_seal_query_pending_on_control()
-            .map_err(hex_plugin_host::Error::Protocol)?
+            .map_err(|error| hex_plugin_host::Error::Source(error.to_string()))?
         {
             return Err(hex_plugin_host::Error::Protocol(
                 "native editor seal query is pending",
@@ -313,7 +313,7 @@ impl NativeWorker {
         }
         if self
             .parameter_change_pending_on_control()
-            .map_err(hex_plugin_host::Error::Protocol)?
+            .map_err(|error| hex_plugin_host::Error::Source(error.to_string()))?
         {
             return Err(hex_plugin_host::Error::Protocol(
                 "native parameter input terminal is pending",

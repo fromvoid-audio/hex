@@ -430,34 +430,44 @@ impl Custody {
     pub(in crate::candidate_custody) fn loan_native_endpoint(
         &self,
         binding: Binding,
-    ) -> Result<NativeEndpointEnvelope, &'static str> {
+    ) -> Result<NativeEndpointEnvelope, crate::prepared::NativeControlError> {
+        use crate::prepared::NativeControlError;
         let mut work = self
             .work
             .try_lock()
-            .map_err(|_| "native preparation is busy")?;
+            .map_err(|_| NativeControlError::PreparationBusy)?;
         let index = {
             let mut bank = lock(&self.bank);
             if bank.closing {
-                return Err("native preparation is closing");
+                return Err(NativeControlError::failed("native preparation is closing"));
             }
-            let index = bank.sources.index(binding).ok_or("native source differs")?;
+            let index = bank
+                .sources
+                .index(binding)
+                .ok_or_else(|| NativeControlError::failed("native source differs"))?;
             let limits = bank
                 .sources
                 .limits
-                .ok_or("native source data is not reserved")?;
+                .ok_or_else(|| NativeControlError::failed("native source data is not reserved"))?;
             let slot = &mut bank.sources.slots[index];
             if slot.phase != Phase::Accepted
                 || slot.retiring
                 || slot.starting
                 || slot.endpoint_loaned
             {
-                return Err("native endpoint is not available");
+                return Err(NativeControlError::failed(
+                    "native endpoint is not available",
+                ));
             }
             let Some(Owner::Effect(effect)) = work.sources.cells[index].owner.as_ref() else {
-                return Err("native effect source owner differs");
+                return Err(NativeControlError::failed(
+                    "native effect source owner differs",
+                ));
             };
             if effect.binding() != binding || slot.identity != Some(effect.identity()) {
-                return Err("native effect source binding differs");
+                return Err(NativeControlError::failed(
+                    "native effect source binding differs",
+                ));
             }
             let bytes = effect
                 .constructor_storage_on_control()
@@ -467,12 +477,16 @@ impl Custody {
                         .checked_add(std::mem::size_of::<EndpointSignal>())
                 })
                 .and_then(|n| n.checked_add(hex_plugin_host::NATIVE_DIAGNOSTIC_DATA_BYTES))
-                .ok_or("native endpoint data overflow")?;
+                .ok_or_else(|| NativeControlError::failed("native endpoint data overflow"))?;
             if bytes > limits.max_retained_data_bytes {
-                return Err("native endpoint data reservation exceeded");
+                return Err(NativeControlError::failed(
+                    "native endpoint data reservation exceeded",
+                ));
             }
             if slot.cancellation.is_none() {
-                return Err("native cancellation owner missing");
+                return Err(NativeControlError::failed(
+                    "native cancellation owner missing",
+                ));
             }
             slot.starting = true;
             index
@@ -509,7 +523,9 @@ impl Custody {
         let Ok(loaned) = outcome else {
             cell.first_panic = outcome.err();
             self.fail_native_source(index);
-            return Err("native endpoint construction failed");
+            return Err(NativeControlError::failed(
+                "native endpoint construction failed",
+            ));
         };
         cell.pending = false;
         let mut bank = lock(&self.bank);
@@ -523,7 +539,9 @@ impl Custody {
             slot.endpoint_return = Some(signal);
         }
         if !loaned {
-            return Err("native effect pair is unavailable");
+            return Err(NativeControlError::failed(
+                "native effect pair is unavailable",
+            ));
         }
         Ok(envelope)
     }
@@ -605,7 +623,7 @@ impl CandidateRoot {
     pub(crate) fn loan_native_endpoint(
         &self,
         binding: Binding,
-    ) -> Result<NativeEndpointEnvelope, &'static str> {
+    ) -> Result<NativeEndpointEnvelope, crate::prepared::NativeControlError> {
         self.require_native_source_control_open()?;
         self.0.eligible.loan_native_endpoint(binding)
     }
@@ -698,7 +716,7 @@ mod tests {
             let _work = lock(&root.work);
             assert!(matches!(
                 root.native_parameter_edits(binding),
-                Err("native preparation is busy")
+                Err(crate::prepared::NativeControlError::PreparationBusy)
             ));
         }
         std::fs::write(
@@ -716,7 +734,7 @@ mod tests {
                         break;
                     }
                 }
-                Ok(None) | Err("native edit observation is busy") => {}
+                Ok(None) | Err(crate::prepared::NativeControlError::EditObservationBusy) => {}
                 Err(error) => panic!("original edit observation: {error}"),
             }
             assert!(Instant::now() < until);
@@ -744,7 +762,7 @@ mod tests {
         while edits.len() < 3 {
             match root.native_parameter_edits(binding) {
                 Ok(Some(batch)) => edits.extend_from_slice(batch.as_slice()),
-                Ok(None) | Err("native edit observation is busy") => {}
+                Ok(None) | Err(crate::prepared::NativeControlError::EditObservationBusy) => {}
                 Err(error) => panic!("original applied observation: {error}"),
             }
             assert!(Instant::now() < until);
@@ -1121,7 +1139,7 @@ mod tests {
             let _work = lock(&root.work);
             assert!(matches!(
                 root.native_parameter_values(binding),
-                Err("native preparation is busy")
+                Err(crate::prepared::NativeControlError::PreparationBusy)
             ));
         }
         bank.begin_rendering(8).unwrap();

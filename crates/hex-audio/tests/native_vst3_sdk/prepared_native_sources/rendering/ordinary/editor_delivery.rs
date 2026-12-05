@@ -110,7 +110,7 @@ fn verify_editor_delivery(reading: bool) {
         };
         match armed {
             Ok(target) => break target,
-            Err("native preparation is busy") => {}
+            Err(crate::prepared::NativeControlError::PreparationBusy) => {}
             Err(reason) => panic!("{reason}"),
         }
         assert!(Instant::now() < until);
@@ -136,7 +136,11 @@ fn verify_editor_delivery(reading: bool) {
                     return true;
                 }
             }
-            Ok(None) | Err("native preparation is busy" | "native edit observation is busy") => {}
+            Ok(None)
+            | Err(
+                crate::prepared::NativeControlError::PreparationBusy
+                | crate::prepared::NativeControlError::EditObservationBusy,
+            ) => {}
             Err(reason) => panic!("{reason}"),
         }
         kind != ParameterEditKind::Begin && ordered.iter().any(|point| point.kind == kind)
@@ -472,7 +476,10 @@ fn paired_editor_values_and_independent_restores_are_confirmed_only_at_main() {
                         }
                     }
                     Ok(None)
-                    | Err("native preparation is busy" | "native edit observation is busy") => {
+                    | Err(
+                        crate::prepared::NativeControlError::PreparationBusy
+                        | crate::prepared::NativeControlError::EditObservationBusy,
+                    ) => {
                         false
                     }
                     Err(reason) => panic!("{reason}"),

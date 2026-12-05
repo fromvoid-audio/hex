@@ -204,7 +204,7 @@ impl NativeWorker {
         id: u32,
         steps: u32,
         query: ParameterPageQuery,
-    ) -> Result<NativeWorkerControllerQuery, &'static str> {
+    ) -> Result<NativeWorkerControllerQuery, crate::prepared::NativeControlError> {
         self.begin_query(Operation::extend(class, id, steps, query))
     }
 
@@ -213,14 +213,19 @@ impl NativeWorker {
     pub fn poll_authored_parameter_extension_on_control(
         &mut self,
         request: &NativeWorkerControllerQuery,
-    ) -> Result<NativeWorkerAuthoredParameterProgress, &'static str> {
+    ) -> Result<NativeWorkerAuthoredParameterProgress, crate::prepared::NativeControlError> {
+        use crate::prepared::NativeControlError;
         if request.kind != Kind::Extension {
-            return Err("native controller operation kind differs");
+            return Err(NativeControlError::failed(
+                "native controller operation kind differs",
+            ));
         }
         match self.poll_reply(request, |reply| reply.extension)? {
             Poll::Pending => Ok(NativeWorkerAuthoredParameterProgress::Pending),
             Poll::Failed => Ok(NativeWorkerAuthoredParameterProgress::Failed),
-            Poll::Ready(reply) => reply.ok_or("native extension terminal differs"),
+            Poll::Ready(reply) => {
+                reply.ok_or_else(|| NativeControlError::failed("native extension terminal differs"))
+            }
         }
     }
 }

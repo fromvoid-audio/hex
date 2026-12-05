@@ -43,8 +43,8 @@ pub enum PublishErrorKind {
     Other,
 }
 
-/// Typed classification for control-side native source/effect operations that
-/// may encounter transient contention on Root's `Work` or `Bank` locks.
+/// Typed classification for control-side native source, candidate, effect,
+/// and worker mailbox operations that may encounter transient contention.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum NativeControlError {
     /// Root's control preparation (`Work`) lock is temporarily held.
@@ -53,21 +53,54 @@ pub enum NativeControlError {
     SelectionBusy,
     /// Root's native source (`Bank`) lock is temporarily held.
     SourceBusy,
-    /// Non-retryable failure reason.
-    Failed(String),
+    /// Root's candidate preparation (`Work`) lock is temporarily held.
+    CandidatePreparationBusy,
+    /// The native worker controller mailbox lock is temporarily held.
+    ControllerMailboxBusy,
+    /// The native worker parameter mailbox lock or input slot is temporarily busy.
+    ParameterMailboxBusy,
+    /// The native worker capture mailbox lock is temporarily held.
+    CaptureMailboxBusy,
+    /// The native endpoint publication ring is temporarily full.
+    EndpointPublicationBusy,
+    /// The native epoch publication ring is temporarily full.
+    EpochPublicationBusy,
+    /// The native worker edit observation mailbox is temporarily held.
+    EditObservationBusy,
+    /// The native worker parameter observation mailbox is temporarily held.
+    ParameterObservationBusy,
+    /// A prior stopped control operation on the worker is still in flight.
+    StoppedControlBusy,
+    /// A capture or parameter change is already in flight while admitting a guarded editor write.
+    GuardedEditorWriteBusy,
+    /// Non-retryable failure reason. Uses `Cow<'static, str>` so static control
+    /// refusals preserve zero heap allocation on allocation-probed paths.
+    Failed(std::borrow::Cow<'static, str>),
 }
 
 impl NativeControlError {
-    /// Returns true for transient lock contention that callers may retry after
+    /// Returns true for transient contention that callers may retry after
     /// polling control reclamation within a bounded deadline.
     pub fn is_busy(&self) -> bool {
         matches!(
             self,
-            Self::PreparationBusy | Self::SelectionBusy | Self::SourceBusy
+            Self::PreparationBusy
+                | Self::SelectionBusy
+                | Self::SourceBusy
+                | Self::CandidatePreparationBusy
+                | Self::ControllerMailboxBusy
+                | Self::ParameterMailboxBusy
+                | Self::CaptureMailboxBusy
+                | Self::EndpointPublicationBusy
+                | Self::EpochPublicationBusy
+                | Self::EditObservationBusy
+                | Self::ParameterObservationBusy
+                | Self::StoppedControlBusy
+                | Self::GuardedEditorWriteBusy
         )
     }
 
-    pub fn failed(message: impl Into<String>) -> Self {
+    pub fn failed(message: impl Into<std::borrow::Cow<'static, str>>) -> Self {
         Self::Failed(message.into())
     }
 }
@@ -78,10 +111,22 @@ impl std::fmt::Display for NativeControlError {
             Self::PreparationBusy => f.write_str("native preparation is busy"),
             Self::SelectionBusy => f.write_str("native effect selection is busy"),
             Self::SourceBusy => f.write_str("native source is busy"),
+            Self::CandidatePreparationBusy => f.write_str("candidate preparation is busy"),
+            Self::ControllerMailboxBusy => f.write_str("native controller mailbox is busy"),
+            Self::ParameterMailboxBusy => f.write_str("native parameter mailbox is busy"),
+            Self::CaptureMailboxBusy => f.write_str("native capture mailbox is busy"),
+            Self::EndpointPublicationBusy => f.write_str("native endpoint publication is busy"),
+            Self::EpochPublicationBusy => f.write_str("native epoch publication is busy"),
+            Self::EditObservationBusy => f.write_str("native edit observation is busy"),
+            Self::ParameterObservationBusy => f.write_str("native parameter observation is busy"),
+            Self::StoppedControlBusy => f.write_str("native stopped control operation is busy"),
+            Self::GuardedEditorWriteBusy => f.write_str("native guarded editor write is busy"),
             Self::Failed(message) => f.write_str(message),
         }
     }
 }
+
+impl std::error::Error for NativeControlError {}
 
 /// Failed publication retains the candidate so the caller can retry or dispose
 /// of it off the callback. Revisions advance only after successful publication.
@@ -278,5 +323,71 @@ mod tests {
                 NATIVE_ENDPOINT_QUEUE_CAPACITY
             );
         }
+    }
+
+    #[test]
+    fn native_control_error_classifies_all_busy_variants_and_terminal_failures() {
+        let busy_cases = [
+            (
+                NativeControlError::PreparationBusy,
+                "native preparation is busy",
+            ),
+            (
+                NativeControlError::SelectionBusy,
+                "native effect selection is busy",
+            ),
+            (NativeControlError::SourceBusy, "native source is busy"),
+            (
+                NativeControlError::CandidatePreparationBusy,
+                "candidate preparation is busy",
+            ),
+            (
+                NativeControlError::ControllerMailboxBusy,
+                "native controller mailbox is busy",
+            ),
+            (
+                NativeControlError::ParameterMailboxBusy,
+                "native parameter mailbox is busy",
+            ),
+            (
+                NativeControlError::CaptureMailboxBusy,
+                "native capture mailbox is busy",
+            ),
+            (
+                NativeControlError::EndpointPublicationBusy,
+                "native endpoint publication is busy",
+            ),
+            (
+                NativeControlError::EpochPublicationBusy,
+                "native epoch publication is busy",
+            ),
+            (
+                NativeControlError::EditObservationBusy,
+                "native edit observation is busy",
+            ),
+            (
+                NativeControlError::ParameterObservationBusy,
+                "native parameter observation is busy",
+            ),
+            (
+                NativeControlError::StoppedControlBusy,
+                "native stopped control operation is busy",
+            ),
+            (
+                NativeControlError::GuardedEditorWriteBusy,
+                "native guarded editor write is busy",
+            ),
+        ];
+        for (error, expected_display) in busy_cases {
+            assert!(error.is_busy(), "expected busy for {error:?}");
+            assert_eq!(error.to_string(), expected_display);
+            let as_std_error: &dyn std::error::Error = &error;
+            assert_eq!(as_std_error.to_string(), expected_display);
+        }
+        let terminal = NativeControlError::failed("native source differs");
+        assert!(!terminal.is_busy());
+        assert_eq!(terminal.to_string(), "native source differs");
+        // Terminal `Failed` never classifies as busy even if its message text mentions "busy".
+        assert!(!NativeControlError::failed("native preparation is busy").is_busy());
     }
 }

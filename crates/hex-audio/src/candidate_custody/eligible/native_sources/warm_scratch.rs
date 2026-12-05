@@ -315,7 +315,10 @@ impl Custody {
         binding: Binding,
         state: NativeDeviceState,
         is_cancelled: &mut dyn FnMut() -> bool,
-    ) -> Result<Option<(hex_plugin_host::protocol::Facts, u16, u8)>, &'static str> {
+    ) -> Result<
+        Option<(hex_plugin_host::protocol::Facts, u16, u8)>,
+        crate::prepared::NativeControlError,
+    > {
         self.with_quiescent_native_source(binding, |owner| {
             let owner = owner.restore_state_retained_while_on_control(state, is_cancelled)?;
             let facts = owner.facts();
@@ -331,7 +334,10 @@ impl Custody {
         class: ClassId,
         ids: &[u32],
         is_cancelled: &mut dyn FnMut() -> bool,
-    ) -> Result<Option<hex_plugin_host::native::AuthoredParameterMetadata>, &'static str> {
+    ) -> Result<
+        Option<hex_plugin_host::native::AuthoredParameterMetadata>,
+        crate::prepared::NativeControlError,
+    > {
         self.with_quiescent_native_source(binding, |owner| {
             owner.read_authored_parameter_metadata_retained_while_on_control(
                 class,
@@ -381,7 +387,10 @@ impl CandidateRoot {
         binding: Binding,
         state: NativeDeviceState,
         is_cancelled: &mut dyn FnMut() -> bool,
-    ) -> Result<Option<(hex_plugin_host::protocol::Facts, u16, u8)>, &'static str> {
+    ) -> Result<
+        Option<(hex_plugin_host::protocol::Facts, u16, u8)>,
+        crate::prepared::NativeControlError,
+    > {
         self.require_native_source_control_open()?;
         let result = self
             .0
@@ -398,7 +407,10 @@ impl CandidateRoot {
         class: ClassId,
         ids: &[u32],
         is_cancelled: &mut dyn FnMut() -> bool,
-    ) -> Result<Option<hex_plugin_host::native::AuthoredParameterMetadata>, &'static str> {
+    ) -> Result<
+        Option<hex_plugin_host::native::AuthoredParameterMetadata>,
+        crate::prepared::NativeControlError,
+    > {
         self.require_native_source_control_open()?;
         let result =
             self.0

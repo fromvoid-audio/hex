@@ -373,7 +373,7 @@ fn actual_native_endpoint_moves_through_callback_and_returns_before_worker_dispo
     allocation_free(|| {
         assert_eq!(
             control.publish_native_source_endpoint(binding),
-            Err("native endpoint publication is busy")
+            Err(crate::prepared::NativeControlError::EndpointPublicationBusy)
         )
     });
     assert_eq!(

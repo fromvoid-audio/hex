@@ -295,7 +295,8 @@ fn actual_root_reserves_and_reports_the_exact_dense_raw_parameter() {
             assert_eq!(metadata.authored_base_values().next().unwrap().0, 0);
             assert!(matches!(
                 root.begin_native_parameter_change(binding, 0, 0.75, false),
-                Err("vst3 parameter is owned by its dense modulation lane")
+                Err(crate::prepared::NativeControlError::Failed(ref reason))
+                    if reason == "vst3 parameter is owned by its dense modulation lane"
             ));
             {
                 let work = root.work.try_lock().unwrap();

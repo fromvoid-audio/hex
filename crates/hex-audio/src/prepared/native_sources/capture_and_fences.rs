@@ -16,9 +16,11 @@ impl PublicationControl {
     pub fn begin_native_source_state_capture_on_control(
         &mut self,
         binding: Binding,
-    ) -> Result<crate::plugin_worker::NativeWorkerCapture, &'static str> {
+    ) -> Result<crate::plugin_worker::NativeWorkerCapture, NativeControlError> {
         if !self.native_custody || self.status.closing.load(Acquire) {
-            return Err("native capture output is closing");
+            return Err(NativeControlError::failed(
+                "native capture output is closing",
+            ));
         }
         self.candidate_root.begin_live_native_capture(binding)
     }
@@ -30,15 +32,19 @@ impl PublicationControl {
         &mut self,
         binding: Binding,
         request: &crate::plugin_worker::NativeWorkerCapture,
-    ) -> Result<crate::plugin_worker::NativeWorkerCaptureProgress, &'static str> {
+    ) -> Result<crate::plugin_worker::NativeWorkerCaptureProgress, NativeControlError> {
         if !self.native_custody || self.status.closing.load(Acquire) {
-            return Err("native capture output is closing");
+            return Err(NativeControlError::failed(
+                "native capture output is closing",
+            ));
         }
         let result = self
             .candidate_root
             .poll_live_native_capture(binding, request)?;
         if self.status.closing.load(Acquire) {
-            return Err("native capture output is closing");
+            return Err(NativeControlError::failed(
+                "native capture output is closing",
+            ));
         }
         Ok(result)
     }
@@ -48,9 +54,11 @@ impl PublicationControl {
         &mut self,
         binding: Binding,
         input: &crate::plugin_worker::NativeWorkerParameterChange,
-    ) -> Result<crate::plugin_worker::NativeWorkerCapture, &'static str> {
+    ) -> Result<crate::plugin_worker::NativeWorkerCapture, NativeControlError> {
         if !self.native_custody || self.status.closing.load(Acquire) {
-            return Err("native capture output is closing");
+            return Err(NativeControlError::failed(
+                "native capture output is closing",
+            ));
         }
         self.candidate_root
             .begin_capture_after_parameter(binding, input)
@@ -60,9 +68,11 @@ impl PublicationControl {
         &mut self,
         binding: Binding,
         input: &NativeWorkerControllerQuery,
-    ) -> Result<NativeWorkerCapture, &'static str> {
+    ) -> Result<NativeWorkerCapture, NativeControlError> {
         if !self.native_custody || self.status.closing.load(Acquire) {
-            return Err("native capture output is closing");
+            return Err(NativeControlError::failed(
+                "native capture output is closing",
+            ));
         }
         self.candidate_root
             .begin_capture_after_guarded_write(binding, input)
@@ -73,15 +83,19 @@ impl PublicationControl {
         &mut self,
         binding: Binding,
         request: &NativeWorkerCapture,
-    ) -> Result<NativeWorkerGuardedCaptureProgress, &'static str> {
+    ) -> Result<NativeWorkerGuardedCaptureProgress, NativeControlError> {
         if !self.native_custody || self.status.closing.load(Acquire) {
-            return Err("native capture output is closing");
+            return Err(NativeControlError::failed(
+                "native capture output is closing",
+            ));
         }
         let result = self
             .candidate_root
             .poll_capture_after_guarded_write(binding, request)?;
         if self.status.closing.load(Acquire) {
-            return Err("native capture output is closing");
+            return Err(NativeControlError::failed(
+                "native capture output is closing",
+            ));
         }
         Ok(result)
     }
@@ -91,9 +105,11 @@ impl PublicationControl {
         &mut self,
         binding: Binding,
         input: &crate::plugin_worker::NativeWorkerParameterChange,
-    ) -> Result<crate::plugin_worker::NativeWorkerCapture, &'static str> {
+    ) -> Result<crate::plugin_worker::NativeWorkerCapture, NativeControlError> {
         if !self.native_custody || self.status.closing.load(Acquire) {
-            return Err("native capture output is closing");
+            return Err(NativeControlError::failed(
+                "native capture output is closing",
+            ));
         }
         self.candidate_root
             .begin_capture_after_idle_parameter(binding, input)
@@ -102,15 +118,20 @@ impl PublicationControl {
         &mut self,
         binding: Binding,
         request: &crate::plugin_worker::NativeWorkerCapture,
-    ) -> Result<crate::plugin_worker::NativeWorkerSequencedCaptureProgress, &'static str> {
+    ) -> Result<crate::plugin_worker::NativeWorkerSequencedCaptureProgress, NativeControlError>
+    {
         if !self.native_custody || self.status.closing.load(Acquire) {
-            return Err("native capture output is closing");
+            return Err(NativeControlError::failed(
+                "native capture output is closing",
+            ));
         }
         let result = self
             .candidate_root
             .poll_capture_after_parameter(binding, request)?;
         if self.status.closing.load(Acquire) {
-            return Err("native capture output is closing");
+            return Err(NativeControlError::failed(
+                "native capture output is closing",
+            ));
         }
         Ok(result)
     }
@@ -118,15 +139,19 @@ impl PublicationControl {
         &mut self,
         binding: Binding,
         fact: &crate::plugin_worker::NativeWorkerStateAfterParameter,
-    ) -> Result<bool, &'static str> {
+    ) -> Result<bool, NativeControlError> {
         if !self.native_custody || self.status.closing.load(Acquire) {
-            return Err("native capture output is closing");
+            return Err(NativeControlError::failed(
+                "native capture output is closing",
+            ));
         }
         let result = self
             .candidate_root
             .sequenced_capture_is_current(binding, fact)?;
         if self.status.closing.load(Acquire) {
-            return Err("native capture output is closing");
+            return Err(NativeControlError::failed(
+                "native capture output is closing",
+            ));
         }
         Ok(result)
     }
@@ -138,15 +163,19 @@ impl PublicationControl {
         &mut self,
         binding: Binding,
         fact: &crate::plugin_worker::NativeWorkerStateAfterParameter,
-    ) -> Result<Option<hex_plugin_host::transport::ParameterInputSource>, &'static str> {
+    ) -> Result<Option<hex_plugin_host::transport::ParameterInputSource>, NativeControlError> {
         if !self.native_custody || self.status.closing.load(Acquire) {
-            return Err("native capture output is closing");
+            return Err(NativeControlError::failed(
+                "native capture output is closing",
+            ));
         }
         let result = self
             .candidate_root
             .observe_sequenced_capture_input(binding, fact)?;
         if self.status.closing.load(Acquire) {
-            return Err("native capture output is closing");
+            return Err(NativeControlError::failed(
+                "native capture output is closing",
+            ));
         }
         Ok(result)
     }
@@ -308,7 +337,7 @@ impl PublicationControl {
         &mut self,
         ticket: &crate::AudioCandidateTicket,
         fence: StoppedEditFence,
-    ) -> Result<(), &'static str> {
+    ) -> Result<(), NativeControlError> {
         if !self.native_custody
             || self.status.closing.load(Acquire)
             || self.status.publication_pending.load(Acquire)
@@ -319,15 +348,19 @@ impl PublicationControl {
                 .is_none()
             || self.stopped_edit_fence_state(fence) != StoppedEditFenceState::Ready
         {
-            return Err("native epoch requires an observed stopped source fence");
+            return Err(NativeControlError::failed(
+                "native epoch requires an observed stopped source fence",
+            ));
         }
         let target = ticket
             .native_epoch_target(self.candidate_root.root_id())
-            .ok_or("native epoch runtime belongs to another output")?;
+            .ok_or_else(|| {
+                NativeControlError::failed("native epoch runtime belongs to another output")
+            })?;
         let chunk = self
             .publications
             .write_chunk_uninit(1)
-            .map_err(|_| "native epoch publication is busy")?;
+            .map_err(|_| NativeControlError::EpochPublicationBusy)?;
         chunk.fill_from_iter(std::iter::once(QueuedPublication::NativeEpoch {
             target: NativeEpochRuntimeTarget::Constructor(target),
             fence,
@@ -341,7 +374,7 @@ impl PublicationControl {
         &mut self,
         source: AppliedAudioSource,
         fence: StoppedEditFence,
-    ) -> Result<(), &'static str> {
+    ) -> Result<(), NativeControlError> {
         // The same still-held operation may need another fresh epoch when Stop
         // revokes a newly prepared cohort before successor installation. There
         // is no current graph in that case, but actual endpoint return is still
@@ -361,12 +394,14 @@ impl PublicationControl {
             || source.output_identity != self.candidate_root.root_id()
             || self.status.sampler_edit.native_epoch_context(fence) != Some(source.context)
         {
-            return Err("ordinary native epoch requires its observed stopped source");
+            return Err(NativeControlError::failed(
+                "ordinary native epoch requires its observed stopped source",
+            ));
         }
         let chunk = self
             .publications
             .write_chunk_uninit(1)
-            .map_err(|_| "native epoch publication is busy")?;
+            .map_err(|_| NativeControlError::EpochPublicationBusy)?;
         chunk.fill_from_iter(std::iter::once(QueuedPublication::NativeEpoch {
             target: NativeEpochRuntimeTarget::Ordinary(source),
             fence,
@@ -381,9 +416,9 @@ impl PublicationControl {
         &mut self,
         previous: Binding,
         graph: u64,
-    ) -> Result<Binding, &'static str> {
+    ) -> Result<Binding, NativeControlError> {
         if !self.native_custody || self.status.closing.load(Acquire) {
-            return Err("native epoch output is closing");
+            return Err(NativeControlError::failed("native epoch output is closing"));
         }
         self.candidate_root
             .quiesce_native_source_preparation(previous, graph, None)
@@ -398,9 +433,9 @@ impl PublicationControl {
         previous: Binding,
         graph: u64,
         lease: &mut crate::RetiringEditLease,
-    ) -> Result<Binding, &'static str> {
+    ) -> Result<Binding, NativeControlError> {
         if !self.native_custody || self.status.closing.load(Acquire) {
-            return Err("native epoch output is closing");
+            return Err(NativeControlError::failed("native epoch output is closing"));
         }
         self.candidate_root
             .quiesce_native_source_preparation(previous, graph, Some(lease))
@@ -414,13 +449,17 @@ impl PublicationControl {
     pub fn reactivate_native_source_on_control(
         &mut self,
         binding: Binding,
-    ) -> Result<Option<hex_plugin_host::protocol::Facts>, &'static str> {
+    ) -> Result<Option<hex_plugin_host::protocol::Facts>, NativeControlError> {
         if !self.native_custody || self.status.closing.load(Acquire) {
-            return Err("native reactivation output is closing");
+            return Err(NativeControlError::failed(
+                "native reactivation output is closing",
+            ));
         }
         let result = self.candidate_root.reactivate_native_source(binding)?;
         if self.status.closing.load(Acquire) {
-            return Err("native reactivation output is closing");
+            return Err(NativeControlError::failed(
+                "native reactivation output is closing",
+            ));
         }
         Ok(result)
     }
@@ -429,9 +468,11 @@ impl PublicationControl {
     pub fn settle_native_latency_on_control(
         &mut self,
         binding: Binding,
-    ) -> Result<Option<hex_plugin_host::protocol::Facts>, &'static str> {
+    ) -> Result<Option<hex_plugin_host::protocol::Facts>, NativeControlError> {
         if !self.native_custody || self.status.closing.load(Acquire) {
-            return Err("native reactivation output is closing");
+            return Err(NativeControlError::failed(
+                "native reactivation output is closing",
+            ));
         }
         self.candidate_root.settle_native_latency(binding)
     }
@@ -446,9 +487,11 @@ impl PublicationControl {
         &mut self,
         binding: Binding,
         is_cancelled: &mut dyn FnMut() -> bool,
-    ) -> Result<Option<NativeDeviceState>, &'static str> {
+    ) -> Result<Option<NativeDeviceState>, NativeControlError> {
         if !self.native_custody || self.status.closing.load(Acquire) {
-            return Err("native capture output is closing");
+            return Err(NativeControlError::failed(
+                "native capture output is closing",
+            ));
         }
         self.candidate_root
             .capture_native_source_state(binding, is_cancelled)
@@ -465,9 +508,11 @@ impl PublicationControl {
         binding: Binding,
         parameters: &hex_plugin_host::transport::Parameters,
         is_cancelled: &mut dyn FnMut() -> bool,
-    ) -> Result<Option<hex_plugin_host::protocol::FlushedParameters>, &'static str> {
+    ) -> Result<Option<hex_plugin_host::protocol::FlushedParameters>, NativeControlError> {
         if !self.native_custody || self.status.closing.load(Acquire) {
-            return Err("native parameter output is closing");
+            return Err(NativeControlError::failed(
+                "native parameter output is closing",
+            ));
         }
         let result = self.candidate_root.flush_native_source_parameters(
             binding,
@@ -475,7 +520,9 @@ impl PublicationControl {
             is_cancelled,
         )?;
         if self.status.closing.load(Acquire) {
-            return Err("native parameter output is closing");
+            return Err(NativeControlError::failed(
+                "native parameter output is closing",
+            ));
         }
         Ok(result)
     }
@@ -517,15 +564,19 @@ impl PublicationControl {
         binding: Binding,
         state: NativeDeviceState,
         is_cancelled: &mut dyn FnMut() -> bool,
-    ) -> Result<Option<(hex_plugin_host::protocol::Facts, u16, u8)>, &'static str> {
+    ) -> Result<Option<(hex_plugin_host::protocol::Facts, u16, u8)>, NativeControlError> {
         if !self.native_custody || self.status.closing.load(Acquire) {
-            return Err("native restore output is closing");
+            return Err(NativeControlError::failed(
+                "native restore output is closing",
+            ));
         }
         let result =
             self.candidate_root
                 .restore_native_source_state(binding, state, is_cancelled)?;
         if self.status.closing.load(Acquire) {
-            return Err("native restore output is closing");
+            return Err(NativeControlError::failed(
+                "native restore output is closing",
+            ));
         }
         Ok(result)
     }
@@ -536,9 +587,12 @@ impl PublicationControl {
         class: hex_plugin_state::ClassId,
         ids: &[u32],
         is_cancelled: &mut dyn FnMut() -> bool,
-    ) -> Result<Option<hex_plugin_host::native::AuthoredParameterMetadata>, &'static str> {
+    ) -> Result<Option<hex_plugin_host::native::AuthoredParameterMetadata>, NativeControlError>
+    {
         if !self.native_custody || self.status.closing.load(Acquire) {
-            return Err("native metadata output is closing");
+            return Err(NativeControlError::failed(
+                "native metadata output is closing",
+            ));
         }
         let result = self.candidate_root.read_quiescent_authored_metadata(
             binding,
@@ -547,7 +601,9 @@ impl PublicationControl {
             is_cancelled,
         )?;
         if self.status.closing.load(Acquire) {
-            return Err("native metadata output is closing");
+            return Err(NativeControlError::failed(
+                "native metadata output is closing",
+            ));
         }
         Ok(result)
     }

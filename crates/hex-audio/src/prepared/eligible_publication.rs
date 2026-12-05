@@ -271,12 +271,16 @@ impl PublicationControl {
         token: crate::AudioCandidatePreparationToken,
         context: hex_engine::AudioSourceContext,
         cell: &mut Option<hex_engine::AudioCandidatePreparation>,
-    ) -> Result<(), &'static str> {
+    ) -> Result<(), NativeControlError> {
         if !self.native_custody || self.status.closing.load(Acquire) {
-            return Err("candidate native custody unavailable");
+            return Err(NativeControlError::failed(
+                "candidate native custody unavailable",
+            ));
         }
         if self.status.ordinary_owner_active.load(Acquire) {
-            return Err("verified publication ended after ordinary handoff");
+            return Err(NativeControlError::failed(
+                "verified publication ended after ordinary handoff",
+            ));
         }
         self.candidate_root
             .adopt_runtime_preparation(token, context, self.rate, cell)
@@ -300,7 +304,7 @@ impl PublicationControl {
         prepare: impl FnOnce(
             &mut hex_engine::AudioCandidatePreparation,
         ) -> Result<(), hex_engine::AudioStorageError>,
-    ) -> Result<crate::AudioCandidatePreparationProgress, &'static str> {
+    ) -> Result<crate::AudioCandidatePreparationProgress, NativeControlError> {
         self.candidate_root.with_runtime_preparation(token, prepare)
     }
     /// Recheck both canonical counters for the limited CURRENT path before the
@@ -309,7 +313,7 @@ impl PublicationControl {
         &mut self,
         token: crate::AudioCandidatePreparationToken,
         expected: hex_engine::AudioSourceContext,
-    ) -> Result<crate::AudioCandidateTicket, &'static str> {
+    ) -> Result<crate::AudioCandidateTicket, NativeControlError> {
         self.candidate_root
             .check_current_sampler_preparation_context(token, expected)?;
         self.stage_audio_candidate_preparation(token, expected.project_generation)
@@ -321,7 +325,7 @@ impl PublicationControl {
         &mut self,
         token: crate::AudioCandidatePreparationToken,
         context_generation: u64,
-    ) -> Result<crate::AudioCandidateTicket, &'static str> {
+    ) -> Result<crate::AudioCandidateTicket, NativeControlError> {
         self.stage_audio_candidate_preparation_inner(token, context_generation, None, None, |_| {})
     }
 
@@ -339,9 +343,12 @@ impl PublicationControl {
         approval: Option<DeviceInsertConsent>,
         preparation_deadline: Instant,
         bind_receipt: impl FnOnce(&CancellablePublicationReceipt),
-    ) -> Result<(crate::AudioCandidateTicket, CancellablePublicationReceipt), &'static str> {
+    ) -> Result<(crate::AudioCandidateTicket, CancellablePublicationReceipt), NativeControlError>
+    {
         if Instant::now() >= preparation_deadline {
-            return Err("verified graph edit preparation timed out");
+            return Err(NativeControlError::failed(
+                "verified graph edit preparation timed out",
+            ));
         }
         let stale = "device insert requires the exact installed verified source";
         if !self.status.verified_streaming_mode.load(Acquire)
@@ -352,25 +359,29 @@ impl PublicationControl {
             || context.editor_revision <= predecessor.context.editor_revision
             || self.output_transport_reaper.is_some()
         {
-            return Err(stale);
+            return Err(NativeControlError::failed(stale));
         }
         if approval.is_some_and(|offer| {
             offer.predecessor() != predecessor
                 || offer.candidate_context() != context
                 || !self.device_insert_consent_is_current(&offer)
         }) {
-            return Err("device insert confirmation is stale");
+            return Err(NativeControlError::failed(
+                "device insert confirmation is stale",
+            ));
         }
         let fence = capture_runtime_fence(&self.status)
             .filter(|fence| fence.expected_active_revision == predecessor.audio_revision)
-            .ok_or(stale)?;
+            .ok_or_else(|| NativeControlError::failed(stale))?;
         if approval.is_some_and(|offer| !offer.matches_fence(fence)) {
-            return Err("device insert confirmation is stale");
+            return Err(NativeControlError::failed(
+                "device insert confirmation is stale",
+            ));
         }
         let revision = self
             .revision
             .checked_add(1)
-            .ok_or("playback revision exhausted")?;
+            .ok_or_else(|| NativeControlError::failed("playback revision exhausted"))?;
         let receipt = CancellablePublicationReceipt::new(
             predecessor.output_identity,
             Some(context),
@@ -404,7 +415,8 @@ impl PublicationControl {
         predecessor: AppliedAudioSource,
         expected_fence: FreshRuntimeFence,
         cut_performance_frame: u64,
-    ) -> Result<(crate::AudioCandidateTicket, CancellablePublicationReceipt), &'static str> {
+    ) -> Result<(crate::AudioCandidateTicket, CancellablePublicationReceipt), NativeControlError>
+    {
         let stale = "tempo cut requires the exact running verified source";
         if !self.status.verified_streaming_mode.load(Acquire)
             || self.status.applied_audio_source() != Some(predecessor)
@@ -414,7 +426,7 @@ impl PublicationControl {
             || context.editor_revision <= predecessor.context.editor_revision
             || self.output_transport_reaper.is_some()
         {
-            return Err(stale);
+            return Err(NativeControlError::failed(stale));
         }
         let (observation, fence) = self
             .capture_running_transport_fence()
@@ -424,14 +436,14 @@ impl PublicationControl {
                     && observation.control_generation == predecessor.context.project_generation
                     && observation.performance_frame < cut_performance_frame
             })
-            .ok_or(stale)?;
+            .ok_or_else(|| NativeControlError::failed(stale))?;
         let anchor =
             self.candidate_root
                 .prepare_tempo_cut(token, observation, cut_performance_frame)?;
         let revision = self
             .revision
             .checked_add(1)
-            .ok_or("playback revision exhausted")?;
+            .ok_or_else(|| NativeControlError::failed("playback revision exhausted"))?;
         let receipt = CancellablePublicationReceipt::new(
             predecessor.output_identity,
             Some(context),
@@ -463,15 +475,17 @@ impl PublicationControl {
         &mut self,
         token: crate::AudioCandidatePreparationToken,
         fence: StoppedEditFence,
-    ) -> Result<crate::AudioCandidateTicket, &'static str> {
+    ) -> Result<crate::AudioCandidateTicket, NativeControlError> {
         let context = self
             .status
             .sampler_edit
             .native_epoch_context(fence)
             .filter(|_| self.stopped_edit_fence_state(fence) == StoppedEditFenceState::Ready)
-            .ok_or("native epoch fence is not ready")?;
+            .ok_or_else(|| NativeControlError::failed("native epoch fence is not ready"))?;
         if self.status.applied_audio_source().is_some() {
-            return Err("native epoch old runtime has not returned");
+            return Err(NativeControlError::failed(
+                "native epoch old runtime has not returned",
+            ));
         }
         self.stage_audio_candidate_preparation_inner(
             token,
@@ -488,18 +502,24 @@ impl PublicationControl {
         expected_context: Option<hex_engine::AudioSourceContext>,
         receipt: Option<&CancellablePublicationReceipt>,
         bind_receipt: impl FnOnce(&CancellablePublicationReceipt),
-    ) -> Result<crate::AudioCandidateTicket, &'static str> {
+    ) -> Result<crate::AudioCandidateTicket, NativeControlError> {
         if !self.native_custody || self.status.closing.load(Acquire) {
-            return Err("candidate native custody unavailable");
+            return Err(NativeControlError::failed(
+                "candidate native custody unavailable",
+            ));
         }
         if self.status.ordinary_owner_active.load(Acquire) {
-            return Err("verified publication ended after ordinary handoff");
+            return Err(NativeControlError::failed(
+                "verified publication ended after ordinary handoff",
+            ));
         }
         if self.status.sampler_edit.native_epoch_active() && expected_context.is_none() {
-            return Err("native epoch publication requires its exact ready fence");
+            return Err(NativeControlError::failed(
+                "native epoch publication requires its exact ready fence",
+            ));
         }
         if self.revision == u64::MAX {
-            return Err("playback revision exhausted");
+            return Err(NativeControlError::failed("playback revision exhausted"));
         }
         let reserved = if expected_context.is_some() {
             self.status
@@ -509,11 +529,15 @@ impl PublicationControl {
             self.status.publication_pending.reserve_publication()
         };
         if !reserved {
-            return Err("playback publication already pending");
+            return Err(NativeControlError::failed(
+                "playback publication already pending",
+            ));
         }
         let Ok(chunk) = self.publications.write_chunk_uninit(1) else {
             self.status.publication_pending.store(false, Release);
-            return Err("candidate publication queue is full");
+            return Err(NativeControlError::failed(
+                "candidate publication queue is full",
+            ));
         };
         let revision = self.revision + 1;
         let header = (

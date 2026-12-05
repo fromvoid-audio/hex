@@ -306,21 +306,22 @@ impl Hosting {
         profile: PluginProfile,
         restore: Option<NativeDeviceState>,
         mut timings: Option<&mut EffectStartupTimings>,
-    ) -> Result<Binding, String> {
-        let quantum = output
-            .plugin_callback_quantum_on_control()
-            .ok_or("vst3 hosting requires the plugin output profile")?;
+    ) -> Result<Binding, crate::prepared::NativeControlError> {
+        use crate::prepared::NativeControlError;
+        let quantum = output.plugin_callback_quantum_on_control().ok_or_else(|| {
+            NativeControlError::failed("vst3 hosting requires the plugin output profile")
+        })?;
         let root = output
             .output_identity()
-            .ok_or("native output is unavailable")?;
-        let identity =
-            ProcessorInstanceIdentity::new(owner, device_id).map_err(|error| error.to_string())?;
+            .ok_or_else(|| NativeControlError::failed("native output is unavailable"))?;
+        let identity = ProcessorInstanceIdentity::new(owner, device_id)
+            .map_err(|error| NativeControlError::failed(error.to_string()))?;
         let inspected_at = timings.as_ref().map(|_| Instant::now());
         let source = selection.inspect_on_control();
         if let Some((started, timings)) = inspected_at.zip(timings.as_deref_mut()) {
             timings.selection_inspection = started.elapsed();
         }
-        let source = source?;
+        let source = source.map_err(NativeControlError::failed)?;
         let source = if self.grouped_editor_callbacks {
             source.with_grouped_editor_callbacks()
         } else {
@@ -331,36 +332,34 @@ impl Hosting {
         } else {
             source
         };
-        output
-            .begin_native_source_preparation(
-                crate::candidate_custody::NativeSourcePreparationRequest {
-                    identity,
-                    graph,
-                    build: &self.build,
-                    source,
-                    preparation: native::Preparation {
-                        // Initial request only; Root replaces this entire binding.
-                        binding: Binding {
-                            root,
-                            instance: device_id,
-                            graph,
-                            epoch: 1,
-                        },
-                        sample_rate: f64::from(sample_rate),
-                        quantum,
-                        input_channels: match profile {
-                            PluginProfile::Effect => 2,
-                            PluginProfile::Instrument => 0,
-                        },
-                        output_channels: 2,
-                        limits: self.limits,
+        output.begin_native_source_preparation(
+            crate::candidate_custody::NativeSourcePreparationRequest {
+                identity,
+                graph,
+                build: &self.build,
+                source,
+                preparation: native::Preparation {
+                    // Initial request only; Root replaces this entire binding.
+                    binding: Binding {
+                        root,
+                        instance: device_id,
+                        graph,
+                        epoch: 1,
                     },
-                    restore,
-                    trust: native::TrustUserCode::Acknowledged,
-                    timings,
+                    sample_rate: f64::from(sample_rate),
+                    quantum,
+                    input_channels: match profile {
+                        PluginProfile::Effect => 2,
+                        PluginProfile::Instrument => 0,
+                    },
+                    output_channels: 2,
+                    limits: self.limits,
                 },
-            )
-            .map_err(str::to_owned)
+                restore,
+                trust: native::TrustUserCode::Acknowledged,
+                timings,
+            },
+        )
     }
     /// Complete the original source with known contributions or explicit unknown.
     /// Ok acknowledges Root custody, including retained native refusal/disposal;
@@ -370,10 +369,8 @@ impl Hosting {
         output: &mut PublicationControl,
         binding: Binding,
         presentation: PresentationPlan,
-    ) -> Result<(), String> {
-        output
-            .complete_native_source_preparation(binding, presentation)
-            .map_err(str::to_owned)
+    ) -> Result<(), crate::prepared::NativeControlError> {
+        output.complete_native_source_preparation(binding, presentation)
     }
     /// Borrow actual Root-held definitions through the ordinary compiler facade.
     /// No registry, source or publication authority escapes this synchronous call.
@@ -385,7 +382,7 @@ impl Hosting {
             &AudioCandidateEffects<'_, '_>,
         )
             -> Result<hex_engine::PreparedRevision, hex_engine::Invalid>,
-    ) -> Result<hex_engine::PreparedRevision, String> {
+    ) -> Result<hex_engine::PreparedRevision, crate::prepared::NativeControlError> {
         output.with_native_effect_definition(bindings, |definition| {
             let definition = definition
                 .including_unavailable(unavailable)
@@ -407,11 +404,13 @@ impl Hosting {
             &AudioCandidateEffects<'_, '_>,
         )
             -> Result<hex_engine::PreparedRevision, hex_engine::Invalid>,
-    ) -> Result<hex_engine::PreparedRevision, String> {
+    ) -> Result<hex_engine::PreparedRevision, crate::prepared::NativeControlError> {
         if let Some(retained) = retained
             && output.status.recording_source() != Some(retained.predecessor)
         {
-            return Err("original vst3 move source is no longer installed".into());
+            return Err(crate::prepared::NativeControlError::failed(
+                "original vst3 move source is no longer installed",
+            ));
         }
         output.with_native_effect_definition(bindings, |definition| {
             let definition = definition

@@ -116,7 +116,7 @@ impl CandidateRoot {
         &self,
         token: AudioCandidatePreparationToken,
         expected: hex_engine::AudioSourceContext,
-    ) -> Result<(), &'static str> {
+    ) -> Result<(), crate::prepared::NativeControlError> {
         self.0
             .eligible
             .check_current_sampler_preparation_context(token, expected)
@@ -128,7 +128,7 @@ impl CandidateRoot {
         context: hex_engine::AudioSourceContext,
         rate: u32,
         cell: &mut Option<hex_engine::AudioCandidatePreparation>,
-    ) -> Result<(), &'static str> {
+    ) -> Result<(), crate::prepared::NativeControlError> {
         let result = self
             .0
             .eligible
@@ -156,7 +156,7 @@ impl CandidateRoot {
         prepare: impl FnOnce(
             &mut hex_engine::AudioCandidatePreparation,
         ) -> Result<(), hex_engine::AudioStorageError>,
-    ) -> Result<AudioCandidatePreparationProgress, &'static str> {
+    ) -> Result<AudioCandidatePreparationProgress, crate::prepared::NativeControlError> {
         let result = self.0.eligible.with_runtime_preparation(token, prepare);
         crate::lifecycle::request_candidate_cleanup(self);
         result
@@ -167,7 +167,10 @@ impl CandidateRoot {
         token: AudioCandidatePreparationToken,
         observation: crate::prepared::TransportObservation,
         cut: u64,
-    ) -> Result<hex_engine::session_playback::PreparedTempoAnchor, &'static str> {
+    ) -> Result<
+        hex_engine::session_playback::PreparedTempoAnchor,
+        crate::prepared::NativeControlError,
+    > {
         self.0.eligible.prepare_tempo_cut(token, observation, cut)
     }
 
@@ -178,7 +181,7 @@ impl CandidateRoot {
         header: (u64, u64, crate::prepared::PublicationPolicy),
         expected_context: Option<hex_engine::AudioSourceContext>,
         enqueue: impl FnOnce(QueuedEligibleCandidate),
-    ) -> Result<AudioCandidateTicket, &'static str> {
+    ) -> Result<AudioCandidateTicket, crate::prepared::NativeControlError> {
         let result = self.0.eligible.stage_runtime_preparation(
             self,
             token,

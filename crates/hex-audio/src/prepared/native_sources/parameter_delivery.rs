@@ -47,12 +47,14 @@ impl PublicationControl {
         fence: StoppedEditFence,
         binding: Binding,
         canonical: &NativeDeviceState,
-    ) -> Result<(u32, u64, crate::plugin_effects::BaseCaptureSource), String> {
+    ) -> Result<(u32, u64, crate::plugin_effects::BaseCaptureSource), NativeControlError> {
         let epoch = self.status.transport_epoch.load(Acquire);
         if binding.root != source.output_identity
             || !self.canonical_source_matches_on_control((source, epoch, false), Some(fence))
         {
-            return Err("native base capture requires its held ordinary restore fence".into());
+            return Err(NativeControlError::failed(
+                "native base capture requires its held ordinary restore fence",
+            ));
         }
         let original = self
             .candidate_root
@@ -66,7 +68,7 @@ impl PublicationControl {
         binding: Binding,
         canonical: &NativeDeviceState,
         playing: bool,
-    ) -> Result<(u32, u64, crate::plugin_effects::BaseCaptureSource), String> {
+    ) -> Result<(u32, u64, crate::plugin_effects::BaseCaptureSource), NativeControlError> {
         let (_, epoch) = self
             .status
             .native_parameter_source(playing)
@@ -75,7 +77,11 @@ impl PublicationControl {
                 self.native_custody && self.output_identity() == Some(expected.output_identity)
             })
             .filter(|_| binding.root == expected.output_identity)
-            .ok_or("native base capture requires the current ordinary processor")?;
+            .ok_or_else(|| {
+                NativeControlError::failed(
+                    "native base capture requires the current ordinary processor",
+                )
+            })?;
         let source = self
             .candidate_root
             .native_source_for_base_capture(binding, canonical, playing)?;
@@ -86,12 +92,14 @@ impl PublicationControl {
         &self,
         binding: Binding,
         canonical: &NativeDeviceState,
-    ) -> Result<(u32, crate::plugin_effects::BaseCaptureSource), String> {
+    ) -> Result<(u32, crate::plugin_effects::BaseCaptureSource), NativeControlError> {
         if !self.native_custody
             || self.status.closing.load(Acquire)
             || self.output_identity() != Some(binding.root)
         {
-            return Err("native saved base capture output differs or is closing".into());
+            return Err(NativeControlError::failed(
+                "native saved base capture output differs or is closing",
+            ));
         }
         // Save may follow a pending ordinary publication or stopped playback.
         // Its caller retains exact captured data and canonical source identity.
@@ -119,23 +127,28 @@ impl PublicationControl {
             crate::plugin_worker::NativeWorkerParameterChange,
             crate::foreign_parameter_delivery::Target,
         ),
-        &'static str,
+        NativeControlError,
     > {
         self.require_parameter_delivery_source(source, binding)?;
         let status = &self.status;
         let delivery = self
             .foreign_parameter_delivery
             .as_mut()
-            .ok_or("vst3 delivery reader is retired")?;
+            .ok_or_else(|| NativeControlError::failed("vst3 delivery reader is retired"))?;
         self.candidate_root.native_parameter_change_with_before(
             binding,
             id,
             normalized,
             |request| {
-                let (binding, operation, parameter) = request
-                    .delivery_identity()
-                    .ok_or("vst3 delivery requires a PCM parameter operation")?;
-                delivery.begin(status, source, binding, operation, parameter)
+                let (binding, operation, parameter) =
+                    request.delivery_identity().ok_or_else(|| {
+                        NativeControlError::failed(
+                            "vst3 delivery requires a PCM parameter operation",
+                        )
+                    })?;
+                delivery
+                    .begin(status, source, binding, operation, parameter)
+                    .map_err(NativeControlError::failed)
             },
         )
     }
@@ -156,20 +169,25 @@ impl PublicationControl {
             crate::plugin_worker::NativeWorkerParameterChange,
             crate::foreign_parameter_delivery::Target,
         ),
-        &'static str,
+        NativeControlError,
     > {
         self.require_parameter_delivery_source(source, binding)?;
         let status = &self.status;
         let delivery = self
             .foreign_parameter_delivery
             .as_mut()
-            .ok_or("vst3 delivery reader is retired")?;
+            .ok_or_else(|| NativeControlError::failed("vst3 delivery reader is retired"))?;
         self.candidate_root
             .native_parameter_hold_with_before(binding, command, |request| {
-                let (binding, operation, parameter) = request
-                    .delivery_identity()
-                    .ok_or("vst3 delivery requires a PCM parameter operation")?;
-                delivery.begin(status, source, binding, operation, parameter)
+                let (binding, operation, parameter) =
+                    request.delivery_identity().ok_or_else(|| {
+                        NativeControlError::failed(
+                            "vst3 delivery requires a PCM parameter operation",
+                        )
+                    })?;
+                delivery
+                    .begin(status, source, binding, operation, parameter)
+                    .map_err(NativeControlError::failed)
             })
     }
 
@@ -177,9 +195,11 @@ impl PublicationControl {
         &self,
         source: AppliedAudioSource,
         binding: Binding,
-    ) -> Result<(), &'static str> {
+    ) -> Result<(), NativeControlError> {
         if self.foreign_parameter_delivery.is_none() {
-            return Err("vst3 delivery reader is retired");
+            return Err(NativeControlError::failed(
+                "vst3 delivery reader is retired",
+            ));
         }
         if !self.native_custody
             || self.status.closing.load(Acquire)
@@ -190,7 +210,9 @@ impl PublicationControl {
                 .try_native_source_endpoint_installed(binding)?
                 != Some(true)
         {
-            return Err("vst3 delivery source differs or is closing");
+            return Err(NativeControlError::failed(
+                "vst3 delivery source differs or is closing",
+            ));
         }
         Ok(())
     }
@@ -201,11 +223,11 @@ impl PublicationControl {
         &mut self,
         source: AppliedAudioSource,
         binding: Binding,
-    ) -> Result<crate::foreign_parameter_delivery::editor::Target, &'static str> {
+    ) -> Result<crate::foreign_parameter_delivery::editor::Target, NativeControlError> {
         self.require_parameter_delivery_source(source, binding)?;
         self.foreign_editor_delivery
             .as_mut()
-            .ok_or("vst3 editor delivery reader is retired")?
+            .ok_or_else(|| NativeControlError::failed("vst3 editor delivery reader is retired"))?
             .begin(&self.status, source, binding, None, None, |scope| {
                 self.candidate_root
                     .arm_native_editor_pcm(binding, scope, None)
@@ -221,11 +243,11 @@ impl PublicationControl {
         transport_epoch: u64,
         binding: Binding,
         touch: crate::foreign_parameter_delivery::editor::TouchPlan,
-    ) -> Result<crate::foreign_parameter_delivery::editor::Target, &'static str> {
+    ) -> Result<crate::foreign_parameter_delivery::editor::Target, NativeControlError> {
         self.require_parameter_delivery_source(source, binding)?;
         self.foreign_editor_delivery
             .as_mut()
-            .ok_or("vst3 editor delivery reader is retired")?
+            .ok_or_else(|| NativeControlError::failed("vst3 editor delivery reader is retired"))?
             .begin(
                 &self.status,
                 source,
@@ -254,11 +276,11 @@ impl PublicationControl {
         transport_epoch: u64,
         binding: Binding,
         targets: &[hex_plugin_host::protocol::EditorTouchTarget],
-    ) -> Result<crate::foreign_parameter_delivery::editor::Target, &'static str> {
+    ) -> Result<crate::foreign_parameter_delivery::editor::Target, NativeControlError> {
         self.require_parameter_delivery_source(source, binding)?;
         self.foreign_editor_delivery
             .as_mut()
-            .ok_or("vst3 editor delivery reader is retired")?
+            .ok_or_else(|| NativeControlError::failed("vst3 editor delivery reader is retired"))?
             .begin(
                 &self.status,
                 source,
@@ -354,18 +376,22 @@ impl PublicationControl {
         expected: AppliedAudioSource,
         binding: Binding,
         command: crate::plugin_worker::NativeParameterHold<'_>,
-    ) -> Result<crate::plugin_worker::NativeWorkerParameterChange, &'static str> {
+    ) -> Result<crate::plugin_worker::NativeWorkerParameterChange, NativeControlError> {
         use crate::plugin_worker::NativeParameterHold;
         if !self.native_custody
             || self.status.closing.load(Acquire)
             || self.output_identity() != Some(expected.output_identity)
             || binding.root != expected.output_identity
         {
-            return Err("native parameter hold output differs or is closing");
+            return Err(NativeControlError::failed(
+                "native parameter hold output differs or is closing",
+            ));
         }
         if !matches!(command, NativeParameterHold::Release { .. }) {
             if !self.status.playing.load(Acquire) {
-                return Err("native parameter hold requires running playback");
+                return Err(NativeControlError::failed(
+                    "native parameter hold requires running playback",
+                ));
             }
             if self
                 .status
@@ -377,7 +403,9 @@ impl PublicationControl {
                     .try_native_source_endpoint_installed(binding)?
                     != Some(true)
             {
-                return Err("native parameter hold source is not applied");
+                return Err(NativeControlError::failed(
+                    "native parameter hold source is not applied",
+                ));
             }
         }
         self.candidate_root.native_parameter_hold(binding, command)
@@ -398,9 +426,11 @@ impl PublicationControl {
         binding: Binding,
         id: u32,
         normalized: f64,
-    ) -> Result<crate::plugin_worker::NativeWorkerParameterChange, &'static str> {
+    ) -> Result<crate::plugin_worker::NativeWorkerParameterChange, NativeControlError> {
         if !self.native_custody || self.status.closing.load(Acquire) {
-            return Err("native parameter output is closing");
+            return Err(NativeControlError::failed(
+                "native parameter output is closing",
+            ));
         }
         self.candidate_root.begin_native_parameter_change(
             binding,
@@ -416,15 +446,19 @@ impl PublicationControl {
         &mut self,
         binding: Binding,
         request: &crate::plugin_worker::NativeWorkerParameterChange,
-    ) -> Result<bool, &'static str> {
+    ) -> Result<bool, NativeControlError> {
         if !self.native_custody || self.status.closing.load(Acquire) {
-            return Err("native parameter output is closing");
+            return Err(NativeControlError::failed(
+                "native parameter output is closing",
+            ));
         }
         let result = self
             .candidate_root
             .withdraw_native_parameter_change(binding, request)?;
         if self.status.closing.load(Acquire) {
-            return Err("native parameter output is closing");
+            return Err(NativeControlError::failed(
+                "native parameter output is closing",
+            ));
         }
         Ok(result)
     }
@@ -435,15 +469,19 @@ impl PublicationControl {
         &mut self,
         binding: Binding,
         request: &crate::plugin_worker::NativeWorkerParameterChange,
-    ) -> Result<crate::plugin_worker::NativeWorkerParameterProgress, &'static str> {
+    ) -> Result<crate::plugin_worker::NativeWorkerParameterProgress, NativeControlError> {
         if !self.native_custody || self.status.closing.load(Acquire) {
-            return Err("native parameter output is closing");
+            return Err(NativeControlError::failed(
+                "native parameter output is closing",
+            ));
         }
         let result = self
             .candidate_root
             .poll_native_parameter_change(binding, request)?;
         if self.status.closing.load(Acquire) {
-            return Err("native parameter output is closing");
+            return Err(NativeControlError::failed(
+                "native parameter output is closing",
+            ));
         }
         Ok(result)
     }
@@ -455,15 +493,19 @@ impl PublicationControl {
         &mut self,
         binding: Binding,
         request: &crate::plugin_worker::NativeWorkerParameterChange,
-    ) -> Result<crate::plugin_worker::NativeWorkerParameterProgress, &'static str> {
+    ) -> Result<crate::plugin_worker::NativeWorkerParameterProgress, NativeControlError> {
         if !self.native_custody || self.status.closing.load(Acquire) {
-            return Err("native parameter output is closing");
+            return Err(NativeControlError::failed(
+                "native parameter output is closing",
+            ));
         }
         let result = self
             .candidate_root
             .drain_stopped_native_parameter_change(binding, request)?;
         if self.status.closing.load(Acquire) {
-            return Err("native parameter output is closing");
+            return Err(NativeControlError::failed(
+                "native parameter output is closing",
+            ));
         }
         Ok(result)
     }
@@ -475,9 +517,11 @@ impl PublicationControl {
         binding: Binding,
         expected_editor_admission: u64,
         points: &[(u32, f64)],
-    ) -> Result<crate::plugin_worker::NativeWorkerControllerQuery, &'static str> {
+    ) -> Result<crate::plugin_worker::NativeWorkerControllerQuery, NativeControlError> {
         if !self.native_custody || self.status.closing.load(Acquire) {
-            return Err("native guarded editor write output is closing");
+            return Err(NativeControlError::failed(
+                "native guarded editor write output is closing",
+            ));
         }
         self.candidate_root.begin_guarded_editor_write(
             binding,
@@ -496,9 +540,11 @@ impl PublicationControl {
         expected_editor_admission: u64,
         previous: &NativeWorkerControllerQuery,
         points: &[(u32, f64)],
-    ) -> Result<NativeWorkerControllerQuery, &'static str> {
+    ) -> Result<NativeWorkerControllerQuery, NativeControlError> {
         if !self.native_custody || self.status.closing.load(Acquire) {
-            return Err("native guarded editor write output is closing");
+            return Err(NativeControlError::failed(
+                "native guarded editor write output is closing",
+            ));
         }
         self.candidate_root.begin_guarded_editor_write(
             binding,
@@ -514,15 +560,20 @@ impl PublicationControl {
         &mut self,
         binding: Binding,
         token: &crate::plugin_worker::NativeWorkerControllerQuery,
-    ) -> Result<crate::plugin_worker::NativeWorkerGuardedEditorWriteProgress, &'static str> {
+    ) -> Result<crate::plugin_worker::NativeWorkerGuardedEditorWriteProgress, NativeControlError>
+    {
         if !self.native_custody || self.status.closing.load(Acquire) {
-            return Err("native guarded editor write output is closing");
+            return Err(NativeControlError::failed(
+                "native guarded editor write output is closing",
+            ));
         }
         let result = self
             .candidate_root
             .poll_guarded_editor_write(binding, token)?;
         if self.status.closing.load(Acquire) {
-            return Err("native guarded editor write output is closing");
+            return Err(NativeControlError::failed(
+                "native guarded editor write output is closing",
+            ));
         }
         Ok(result)
     }
@@ -538,9 +589,11 @@ impl PublicationControl {
         &mut self,
         binding: Binding,
         query: impl Into<hex_plugin_host::protocol::ControllerRequest>,
-    ) -> Result<crate::plugin_worker::NativeWorkerControllerQuery, &'static str> {
+    ) -> Result<crate::plugin_worker::NativeWorkerControllerQuery, NativeControlError> {
         if !self.native_custody || self.status.closing.load(Acquire) {
-            return Err("native controller output is closing");
+            return Err(NativeControlError::failed(
+                "native controller output is closing",
+            ));
         }
         self.candidate_root
             .begin_native_controller_query(binding, query.into())
@@ -552,15 +605,19 @@ impl PublicationControl {
         &mut self,
         binding: Binding,
         request: &crate::plugin_worker::NativeWorkerControllerQuery,
-    ) -> Result<crate::plugin_worker::NativeWorkerControllerProgress, &'static str> {
+    ) -> Result<crate::plugin_worker::NativeWorkerControllerProgress, NativeControlError> {
         if !self.native_custody || self.status.closing.load(Acquire) {
-            return Err("native controller output is closing");
+            return Err(NativeControlError::failed(
+                "native controller output is closing",
+            ));
         }
         let result = self
             .candidate_root
             .poll_native_controller_query(binding, request)?;
         if self.status.closing.load(Acquire) {
-            return Err("native controller output is closing");
+            return Err(NativeControlError::failed(
+                "native controller output is closing",
+            ));
         }
         Ok(result)
     }
@@ -575,9 +632,9 @@ impl PublicationControl {
     pub fn poll_native_source_parameter_edits_on_control(
         &mut self,
         binding: Binding,
-    ) -> Result<Option<hex_plugin_host::protocol::ParameterEdits>, &'static str> {
+    ) -> Result<Option<hex_plugin_host::protocol::ParameterEdits>, NativeControlError> {
         if !self.native_custody || self.status.closing.load(Acquire) {
-            return Err("native edit output is closing");
+            return Err(NativeControlError::failed("native edit output is closing"));
         }
         self.candidate_root.native_source_parameter_edits(binding)
     }
@@ -588,9 +645,9 @@ impl PublicationControl {
     pub fn poll_native_source_recovery_edits_on_control(
         &mut self,
         binding: Binding,
-    ) -> Result<Option<hex_plugin_host::protocol::RecoveryEdits>, &'static str> {
+    ) -> Result<Option<hex_plugin_host::protocol::RecoveryEdits>, NativeControlError> {
         if !self.native_custody || self.status.closing.load(Acquire) {
-            return Err("native edit output is closing");
+            return Err(NativeControlError::failed("native edit output is closing"));
         }
         self.candidate_root
             .native_source_recovery_edits(binding, !self.status.playing.load(Acquire))
@@ -602,9 +659,9 @@ impl PublicationControl {
         &mut self,
         binding: Binding,
         recovery: bool,
-    ) -> Result<crate::plugin_worker::StoppedEditProgress, &'static str> {
+    ) -> Result<crate::plugin_worker::StoppedEditProgress, NativeControlError> {
         if !self.native_custody || self.status.closing.load(Acquire) {
-            return Err("native edit output is closing");
+            return Err(NativeControlError::failed("native edit output is closing"));
         }
         self.candidate_root
             .native_source_stopped_edits(binding, recovery)
@@ -616,11 +673,13 @@ impl PublicationControl {
         &mut self,
         binding: Binding,
         witness: (AppliedAudioSource, u64),
-    ) -> Result<hex_plugin_host::protocol::RecoveryEdits, &'static str> {
+    ) -> Result<hex_plugin_host::protocol::RecoveryEdits, NativeControlError> {
         if binding.root != witness.0.output_identity
             || !self.canonical_source_matches_on_control((witness.0, witness.1, false), None)
         {
-            return Err("native stopped edit source changed");
+            return Err(NativeControlError::failed(
+                "native stopped edit source changed",
+            ));
         }
         self.candidate_root.native_source_joined_idle_edits(binding)
     }
@@ -632,15 +691,19 @@ impl PublicationControl {
     pub fn native_source_parameter_values_on_control(
         &self,
         binding: Binding,
-    ) -> Result<crate::plugin_worker::NativeParameterValues, &'static str> {
+    ) -> Result<crate::plugin_worker::NativeParameterValues, NativeControlError> {
         if !self.native_custody || self.status.closing.load(Acquire) {
-            return Err("native parameter output is closing");
+            return Err(NativeControlError::failed(
+                "native parameter output is closing",
+            ));
         }
         let result = self
             .candidate_root
             .native_source_parameter_values(binding)?;
         if self.status.closing.load(Acquire) {
-            return Err("native parameter output is closing");
+            return Err(NativeControlError::failed(
+                "native parameter output is closing",
+            ));
         }
         Ok(result)
     }

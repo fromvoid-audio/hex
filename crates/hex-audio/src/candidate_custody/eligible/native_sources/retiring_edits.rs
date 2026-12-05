@@ -88,9 +88,11 @@ impl RetiringEditLease {
     /// Request retirement and release an unclaimed, never-accepted source.
     /// The publication owner supplies the never-accepted fact; a busy or
     /// referenced source retains this lease and must be retried on control.
-    pub fn cancel_unaccepted(&mut self) -> Result<(), &'static str> {
+    pub fn cancel_unaccepted(&mut self) -> Result<(), crate::prepared::NativeControlError> {
         if self.claimed || self.complete {
-            return Err("native retiring edit reservation was already claimed");
+            return Err(crate::prepared::NativeControlError::failed(
+                "native retiring edit reservation was already claimed",
+            ));
         }
         let _ = self.root.retire_native_source_preparation(self.binding);
         self.release_unaccepted()
@@ -100,39 +102,50 @@ impl RetiringEditLease {
     /// publication owner knows was never accepted by a project graph. Root
     /// independently requires that no current graph still references it; that
     /// check alone does not prove the candidate was never accepted earlier.
-    pub fn release_unaccepted(&mut self) -> Result<(), &'static str> {
+    pub fn release_unaccepted(&mut self) -> Result<(), crate::prepared::NativeControlError> {
+        use crate::prepared::NativeControlError;
         if self.claimed || self.complete {
-            return Err("native retiring edit reservation was already claimed");
+            return Err(NativeControlError::failed(
+                "native retiring edit reservation was already claimed",
+            ));
         }
         let custody = &self.root.0.eligible;
         let work = custody
             .work
             .try_lock()
-            .map_err(|_| "native preparation is busy")?;
+            .map_err(|_| NativeControlError::PreparationBusy)?;
         let mut bank = lock(&custody.bank);
         let index = bank
             .sources
             .index(self.binding)
-            .ok_or("native source differs")?;
+            .ok_or_else(|| NativeControlError::failed("native source differs"))?;
         if index != self.index {
-            return Err("native retiring edit reservation differs");
+            return Err(NativeControlError::failed(
+                "native retiring edit reservation differs",
+            ));
         }
         if bank.publication.references_native_source(index) {
-            return Err("native unaccepted source is still referenced");
+            return Err(NativeControlError::failed(
+                "native unaccepted source is still referenced",
+            ));
         }
         let slot = &mut bank.sources.slots[index];
         let cell = &work.sources.cells[index];
         if slot.starting || cell.pending {
-            return Err("native preparation is busy");
+            return Err(NativeControlError::PreparationBusy);
         }
         if !slot.retiring {
-            return Err("native unaccepted source is not retiring");
+            return Err(NativeControlError::failed(
+                "native unaccepted source is not retiring",
+            ));
         }
         if !slot.retiring_edit_reserved
             || !custody.retiring_edit_alive[index].load(Ordering::Acquire)
             || cell.retiring_edits.is_some()
         {
-            return Err("native retiring edit reservation differs");
+            return Err(NativeControlError::failed(
+                "native retiring edit reservation differs",
+            ));
         }
         slot.retiring_edit_reserved = false;
         custody.retiring_edit_alive[index].store(false, Ordering::Release);
@@ -146,7 +159,7 @@ impl RetiringEditLease {
     pub(crate) fn reserve(
         root: &crate::candidate_custody::CandidateRoot,
         binding: Binding,
-    ) -> Result<Self, &'static str> {
+    ) -> Result<Self, crate::prepared::NativeControlError> {
         let index = root.0.eligible.reserve_retiring_edits(binding)?;
         Ok(Self {
             root: root.clone(),
@@ -186,9 +199,14 @@ impl RetiringEditLease {
     /// Take the sole edit reader before or during retirement. An already
     /// admitted read keeps its mode; a guarded editor detach and already
     /// admitted controller replies can continue on the same worker.
-    pub fn claim(&mut self, recovery: Option<bool>) -> Result<(), &'static str> {
+    pub fn claim(
+        &mut self,
+        recovery: Option<bool>,
+    ) -> Result<(), crate::prepared::NativeControlError> {
         if self.claimed || self.complete {
-            return Err("native retiring edits already claimed");
+            return Err(crate::prepared::NativeControlError::failed(
+                "native retiring edits already claimed",
+            ));
         }
         self.root
             .0
@@ -197,9 +215,11 @@ impl RetiringEditLease {
         self.claimed = true;
         Ok(())
     }
-    pub fn poll(&mut self) -> Result<Progress, &'static str> {
+    pub fn poll(&mut self) -> Result<Progress, crate::prepared::NativeControlError> {
         if !self.claimed || self.complete {
-            return Err("native retiring edits are not claimed");
+            return Err(crate::prepared::NativeControlError::failed(
+                "native retiring edits are not claimed",
+            ));
         }
         let progress = self.root.0.eligible.poll_retiring_edits(self.binding)?;
         if matches!(progress, Progress::Complete) {
@@ -210,9 +230,11 @@ impl RetiringEditLease {
     }
     /// Move an exact delivered page to the original owner's bounded retained
     /// sequence. This permits the next read while project disposition is open.
-    pub fn retain_page(&self, receipt: Receipt) -> Result<(), &'static str> {
+    pub fn retain_page(&self, receipt: Receipt) -> Result<(), crate::prepared::NativeControlError> {
         if !self.claimed || self.complete {
-            return Err("native retiring edits are not claimed");
+            return Err(crate::prepared::NativeControlError::failed(
+                "native retiring edits are not claimed",
+            ));
         }
         self.root
             .0
@@ -221,9 +243,14 @@ impl RetiringEditLease {
     }
 
     /// Copy the sealed sequence without releasing its original ownership.
-    pub fn retained_sequence(&self, receipt: Receipt) -> Result<Vec<ParameterEdit>, &'static str> {
+    pub fn retained_sequence(
+        &self,
+        receipt: Receipt,
+    ) -> Result<Vec<ParameterEdit>, crate::prepared::NativeControlError> {
         if !self.claimed || self.complete {
-            return Err("native retiring edits are not claimed");
+            return Err(crate::prepared::NativeControlError::failed(
+                "native retiring edits are not claimed",
+            ));
         }
         self.root
             .0
@@ -234,9 +261,11 @@ impl RetiringEditLease {
     /// Accept responsibility for every edit and any latency restart in this
     /// exact batch. Repeated latency ordinals remain the caller's obligation;
     /// acknowledgement does not claim the new latency has been applied.
-    pub fn acknowledge(&self, receipt: Receipt) -> Result<(), &'static str> {
+    pub fn acknowledge(&self, receipt: Receipt) -> Result<(), crate::prepared::NativeControlError> {
         if !self.claimed || self.complete {
-            return Err("native retiring edits are not claimed");
+            return Err(crate::prepared::NativeControlError::failed(
+                "native retiring edits are not claimed",
+            ));
         }
         self.root
             .0
@@ -278,22 +307,33 @@ impl Drop for RetiringEditLease {
 }
 
 impl Custody {
-    pub(super) fn reserve_retiring_edits(&self, binding: Binding) -> Result<usize, &'static str> {
+    pub(super) fn reserve_retiring_edits(
+        &self,
+        binding: Binding,
+    ) -> Result<usize, crate::prepared::NativeControlError> {
+        use crate::prepared::NativeControlError;
         let mut bank = lock(&self.bank);
         if !self.enabled() || bank.closing {
-            return Err("native capture is closing");
+            return Err(NativeControlError::failed("native capture is closing"));
         }
-        let index = bank.sources.index(binding).ok_or("native source differs")?;
+        let index = bank
+            .sources
+            .index(binding)
+            .ok_or_else(|| NativeControlError::failed("native source differs"))?;
         let slot = &mut bank.sources.slots[index];
         if slot.phase != Phase::Accepted
             || slot.retiring
             || slot.starting
             || slot.processor.is_none()
         {
-            return Err("native retiring edit reservation differs");
+            return Err(NativeControlError::failed(
+                "native retiring edit reservation differs",
+            ));
         }
         if slot.retiring_edit_reserved {
-            return Err("native retiring edits already reserved");
+            return Err(NativeControlError::failed(
+                "native retiring edits already reserved",
+            ));
         }
         slot.retiring_edit_reserved = true;
         self.retiring_edit_alive[index].store(true, Ordering::Release);
@@ -304,11 +344,11 @@ impl Custody {
         &self,
         binding: Binding,
         recovery: Option<bool>,
-    ) -> Result<(), &'static str> {
+    ) -> Result<(), crate::prepared::NativeControlError> {
         let mut work = self
             .work
             .try_lock()
-            .map_err(|_| "native preparation is busy")?;
+            .map_err(|_| crate::prepared::NativeControlError::PreparationBusy)?;
         self.claim_retiring_edits_with_work(&mut work.sources, binding, recovery)
     }
 
@@ -317,13 +357,17 @@ impl Custody {
         work: &mut Work,
         binding: Binding,
         recovery: Option<bool>,
-    ) -> Result<(), &'static str> {
+    ) -> Result<(), crate::prepared::NativeControlError> {
+        use crate::prepared::NativeControlError;
         let bank = lock(&self.bank);
-        let index = bank.sources.index(binding).ok_or("native source differs")?;
+        let index = bank
+            .sources
+            .index(binding)
+            .ok_or_else(|| NativeControlError::failed("native source differs"))?;
         let slot = &bank.sources.slots[index];
         let cell = &mut work.cells[index];
         if slot.starting || cell.pending {
-            return Err("native preparation is busy");
+            return Err(NativeControlError::PreparationBusy);
         }
         if !slot.retiring_edit_reserved
             || !self.retiring_edit_alive[index].load(Ordering::Acquire)
@@ -334,7 +378,9 @@ impl Custody {
             || cell.disposal.is_some()
             || cell.retiring_edits.is_some()
         {
-            return Err("native retiring edit claim differs");
+            return Err(NativeControlError::failed(
+                "native retiring edit claim differs",
+            ));
         }
         let mode = match cell.owner.as_ref() {
             Some(Owner::Effect(owner))
@@ -355,12 +401,20 @@ impl Custody {
             {
                 owner.edit_read_mode()?
             }
-            _ => return Err("native retiring edit owner differs"),
+            _ => {
+                return Err(NativeControlError::failed(
+                    "native retiring edit owner differs",
+                ));
+            }
         };
         let stage = match (mode, recovery) {
             (None, None) => Stage::Live(None),
             (Some(actual), Some(expected)) if actual == expected => Stage::Live(Some(actual)),
-            _ => return Err("native edit observation mode differs"),
+            _ => {
+                return Err(NativeControlError::failed(
+                    "native edit observation mode differs",
+                ));
+            }
         };
         cell.retiring_edits = Some(Drain {
             stage,
@@ -372,11 +426,14 @@ impl Custody {
         Ok(())
     }
 
-    pub(super) fn poll_retiring_edits(&self, binding: Binding) -> Result<Progress, &'static str> {
+    pub(super) fn poll_retiring_edits(
+        &self,
+        binding: Binding,
+    ) -> Result<Progress, crate::prepared::NativeControlError> {
         let mut work = self
             .work
             .try_lock()
-            .map_err(|_| "native preparation is busy")?;
+            .map_err(|_| crate::prepared::NativeControlError::PreparationBusy)?;
         self.poll_retiring_edits_with_work(&mut work.sources, binding)
     }
 
@@ -384,10 +441,14 @@ impl Custody {
         &self,
         work: &mut Work,
         binding: Binding,
-    ) -> Result<Progress, &'static str> {
+    ) -> Result<Progress, crate::prepared::NativeControlError> {
+        use crate::prepared::NativeControlError;
         let (index, quiescent) = {
             let bank = lock(&self.bank);
-            let index = bank.sources.index(binding).ok_or("native source differs")?;
+            let index = bank
+                .sources
+                .index(binding)
+                .ok_or_else(|| NativeControlError::failed("native source differs"))?;
             let slot = &bank.sources.slots[index];
             let cell = &work.cells[index];
             if slot.retiring_edit_reserved
@@ -403,7 +464,7 @@ impl Custody {
                 ));
             }
             if slot.starting || cell.pending {
-                return Err("native preparation is busy");
+                return Err(NativeControlError::PreparationBusy);
             }
             if !slot.retiring_edit_reserved
                 || !self.retiring_edit_alive[index].load(Ordering::Acquire)
@@ -413,7 +474,9 @@ impl Custody {
                 || cell.cleanup_error.is_some()
                 || cell.disposal.is_some()
             {
-                return Err("native retiring edit custody differs");
+                return Err(NativeControlError::failed(
+                    "native retiring edit custody differs",
+                ));
             }
             let quiescent = slot.retiring
                 && !(slot.endpoint_loaned
@@ -434,7 +497,11 @@ impl Custody {
                         && slot.endpoint_loaned
                         && slot.endpoint_return.is_some()
                         && owner.constructor_storage_on_control().is_some() => {}
-                _ => return Err("native retiring edit owner differs"),
+                _ => {
+                    return Err(NativeControlError::failed(
+                        "native retiring edit owner differs",
+                    ));
+                }
             }
             (index, quiescent)
         };
@@ -442,11 +509,13 @@ impl Custody {
         let drain = cell
             .retiring_edits
             .as_mut()
-            .ok_or("native retiring edit claim missing")?;
+            .ok_or_else(|| NativeControlError::failed("native retiring edit claim missing"))?;
         if let Stage::Live(pending) = &mut drain.stage {
             if quiescent {
                 let Some(Owner::Effect(owner)) = cell.owner.as_ref() else {
-                    return Err("native retiring edit owner differs");
+                    return Err(NativeControlError::failed(
+                        "native retiring edit owner differs",
+                    ));
                 };
                 owner.revoke_retiring_edits();
                 drain.stage = pending.map_or(Stage::Seal(None), Stage::Prior);
@@ -481,7 +550,11 @@ impl Custody {
                     }
                 }
                 Some(Owner::Effect(_) | Owner::Loaned(_)) => return Ok(Progress::Pending),
-                _ => return Err("native retiring edit owner differs"),
+                _ => {
+                    return Err(NativeControlError::failed(
+                        "native retiring edit owner differs",
+                    ));
+                }
             };
             return match result {
                 Ok(None) => {
@@ -501,10 +574,11 @@ impl Custody {
                     if batch.edits.as_slice().is_empty() && latency_delivered {
                         return Ok(Progress::Pending);
                     }
-                    let ordinal = drain
-                        .ordinal
-                        .checked_add(1)
-                        .ok_or("native retiring edit receipt sequence exhausted")?;
+                    let ordinal = drain.ordinal.checked_add(1).ok_or_else(|| {
+                        NativeControlError::failed(
+                            "native retiring edit receipt sequence exhausted",
+                        )
+                    })?;
                     drain.ordinal = ordinal;
                     drain.delivery = Some((ordinal, batch));
                     Ok(Progress::Batch(
@@ -512,17 +586,29 @@ impl Custody {
                         Box::new(batch),
                     ))
                 }
-                Err("native edit source is not live") => Ok(Progress::Pending),
+                Err(NativeControlError::Failed(ref reason))
+                    if reason == "native edit source is not live" =>
+                {
+                    Ok(Progress::Pending)
+                }
                 Err(reason) => Err(reason),
             };
         }
         let owner = match cell.owner.as_mut() {
             Some(Owner::Effect(owner)) if quiescent => owner,
             Some(Owner::Effect(_) | Owner::Loaned(_)) => return Ok(Progress::Pending),
-            _ => return Err("native retiring edit owner differs"),
+            _ => {
+                return Err(NativeControlError::failed(
+                    "native retiring edit owner differs",
+                ));
+            }
         };
         let result = match &mut drain.stage {
-            Stage::Live(_) => return Err("native retiring edit stage differs"),
+            Stage::Live(_) => {
+                return Err(NativeControlError::failed(
+                    "native retiring edit stage differs",
+                ));
+            }
             Stage::Prior(recovery) => match owner.poll_stopped_edits(*recovery)? {
                 StoppedEditProgress::Pending => return Ok(Progress::Pending),
                 StoppedEditProgress::Completed(batch) => {
@@ -535,15 +621,19 @@ impl Custody {
                     *query = Some(owner.begin_controller_query(ControllerRequest::CloseEditor)?);
                     return Ok(Progress::Pending);
                 }
-                match owner.poll_controller_query(
-                    query.as_ref().ok_or("native editor close token missing")?,
-                )? {
+                match owner.poll_controller_query(query.as_ref().ok_or_else(|| {
+                    NativeControlError::failed("native editor close token missing")
+                })?)? {
                     NativeWorkerControllerProgress::Pending => return Ok(Progress::Pending),
                     NativeWorkerControllerProgress::Editor(PluginEditorState::Closed) => {
                         drain.stage = Stage::Drain;
                         return Ok(Progress::Pending);
                     }
-                    _ => return Err("native retiring editor close failed"),
+                    _ => {
+                        return Err(NativeControlError::failed(
+                            "native retiring editor close failed",
+                        ));
+                    }
                 }
             }
             // Keep an open editor available while the producer reports an
@@ -554,9 +644,9 @@ impl Custody {
                         Some(owner.begin_controller_query(ControllerRequest::SealEditorEdits)?);
                     return Ok(Progress::Pending);
                 }
-                match owner.poll_controller_query(
-                    query.as_ref().ok_or("native editor seal token missing")?,
-                )? {
+                match owner.poll_controller_query(query.as_ref().ok_or_else(|| {
+                    NativeControlError::failed("native editor seal token missing")
+                })?)? {
                     NativeWorkerControllerProgress::Pending => return Ok(Progress::Pending),
                     NativeWorkerControllerProgress::EditorSeal(EditorSealState::Sealed) => {
                         drain.stage = Stage::Close(None);
@@ -564,9 +654,15 @@ impl Custody {
                     }
                     NativeWorkerControllerProgress::EditorSeal(EditorSealState::NotSealed) => {
                         *query = None;
-                        return Err("native editor gesture remains active");
+                        return Err(NativeControlError::failed(
+                            "native editor gesture remains active",
+                        ));
                     }
-                    _ => return Err("native retiring editor seal failed"),
+                    _ => {
+                        return Err(NativeControlError::failed(
+                            "native retiring editor seal failed",
+                        ));
+                    }
                 }
             }
             Stage::Disposition => {
@@ -593,10 +689,11 @@ impl Custody {
                     && latency_delivered
                 {
                     if !drain.retained.is_empty() {
-                        drain.ordinal = drain
-                            .ordinal
-                            .checked_add(1)
-                            .ok_or("native retiring edit receipt sequence exhausted")?;
+                        drain.ordinal = drain.ordinal.checked_add(1).ok_or_else(|| {
+                            NativeControlError::failed(
+                                "native retiring edit receipt sequence exhausted",
+                            )
+                        })?;
                         drain.stage = Stage::Disposition;
                         return Ok(Progress::Disposition(Receipt {
                             binding,
@@ -612,10 +709,9 @@ impl Custody {
             }
         };
         if let Some(batch) = result {
-            let ordinal = drain
-                .ordinal
-                .checked_add(1)
-                .ok_or("native retiring edit receipt sequence exhausted")?;
+            let ordinal = drain.ordinal.checked_add(1).ok_or_else(|| {
+                NativeControlError::failed("native retiring edit receipt sequence exhausted")
+            })?;
             drain.ordinal = ordinal;
             drain.delivery = Some((ordinal, batch));
             return Ok(Progress::Batch(
@@ -631,11 +727,11 @@ impl Custody {
         &self,
         binding: Binding,
         receipt: Receipt,
-    ) -> Result<(), &'static str> {
+    ) -> Result<(), crate::prepared::NativeControlError> {
         let mut work = self
             .work
             .try_lock()
-            .map_err(|_| "native preparation is busy")?;
+            .map_err(|_| crate::prepared::NativeControlError::PreparationBusy)?;
         self.consume_retiring_edit_receipt(&mut work.sources, binding, receipt, true)
     }
 
@@ -643,30 +739,33 @@ impl Custody {
         &self,
         binding: Binding,
         receipt: Receipt,
-    ) -> Result<Vec<ParameterEdit>, &'static str> {
+    ) -> Result<Vec<ParameterEdit>, crate::prepared::NativeControlError> {
+        use crate::prepared::NativeControlError;
         let work = self
             .work
             .try_lock()
-            .map_err(|_| "native preparation is busy")?;
+            .map_err(|_| NativeControlError::PreparationBusy)?;
         // Work keeps the source cell pinned while copying the retained pages.
         let index = lock(&self.bank)
             .sources
             .index(binding)
-            .ok_or("native source differs")?;
+            .ok_or_else(|| NativeControlError::failed("native source differs"))?;
         let drain = work.sources.cells[index]
             .retiring_edits
             .as_ref()
-            .ok_or("native retiring edit claim missing")?;
+            .ok_or_else(|| NativeControlError::failed("native retiring edit claim missing"))?;
         if receipt.binding != binding
             || receipt.ordinal != drain.ordinal
             || !matches!(drain.stage, Stage::Disposition)
         {
-            return Err("native retiring edit disposition differs");
+            return Err(NativeControlError::failed(
+                "native retiring edit disposition differs",
+            ));
         }
         let mut sequence = Vec::new();
         sequence
             .try_reserve_exact(drain.retained.len())
-            .map_err(|_| "native retiring edit allocation failed")?;
+            .map_err(|_| NativeControlError::failed("native retiring edit allocation failed"))?;
         sequence.extend_from_slice(&drain.retained);
         Ok(sequence)
     }
@@ -675,11 +774,11 @@ impl Custody {
         &self,
         binding: Binding,
         receipt: Receipt,
-    ) -> Result<(), &'static str> {
+    ) -> Result<(), crate::prepared::NativeControlError> {
         let mut work = self
             .work
             .try_lock()
-            .map_err(|_| "native preparation is busy")?;
+            .map_err(|_| crate::prepared::NativeControlError::PreparationBusy)?;
         self.acknowledge_retiring_edits_with_work(&mut work.sources, binding, receipt)
     }
 
@@ -688,7 +787,7 @@ impl Custody {
         work: &mut Work,
         binding: Binding,
         receipt: Receipt,
-    ) -> Result<(), &'static str> {
+    ) -> Result<(), crate::prepared::NativeControlError> {
         self.consume_retiring_edit_receipt(work, binding, receipt, false)
     }
 
@@ -698,21 +797,26 @@ impl Custody {
         binding: Binding,
         receipt: Receipt,
         retain: bool,
-    ) -> Result<(), &'static str> {
+    ) -> Result<(), crate::prepared::NativeControlError> {
+        use crate::prepared::NativeControlError;
         let index = lock(&self.bank)
             .sources
             .index(binding)
-            .ok_or("native source differs")?;
+            .ok_or_else(|| NativeControlError::failed("native source differs"))?;
         let drain = work.cells[index]
             .retiring_edits
             .as_mut()
-            .ok_or("native retiring edit claim missing")?;
+            .ok_or_else(|| NativeControlError::failed("native retiring edit claim missing"))?;
         if receipt.binding != binding {
-            return Err("native retiring edit receipt differs");
+            return Err(NativeControlError::failed(
+                "native retiring edit receipt differs",
+            ));
         }
         if matches!(drain.stage, Stage::Disposition) {
             if retain || receipt.ordinal != drain.ordinal {
-                return Err("native retiring edit disposition differs");
+                return Err(NativeControlError::failed(
+                    "native retiring edit disposition differs",
+                ));
             }
             drain.retained.clear();
             drain.stage = Stage::Resolved;
@@ -722,18 +826,24 @@ impl Custody {
             .delivery
             .filter(|(ordinal, _)| *ordinal == receipt.ordinal)
         else {
-            return Err("native retiring edit receipt differs");
+            return Err(NativeControlError::failed(
+                "native retiring edit receipt differs",
+            ));
         };
         if retain {
             let edits = batch.edits.as_slice();
             if drain.retained.len() + edits.len() > crate::MAX_RETAINED_EDITOR_EDITS {
-                return Err("native retiring edit sequence is full");
+                return Err(NativeControlError::failed(
+                    "native retiring edit sequence is full",
+                ));
             }
             if !edits.is_empty() && drain.retained.capacity() == 0 {
                 drain
                     .retained
                     .try_reserve_exact(crate::MAX_RETAINED_EDITOR_EDITS)
-                    .map_err(|_| "native retiring edit allocation failed")?;
+                    .map_err(|_| {
+                        NativeControlError::failed("native retiring edit allocation failed")
+                    })?;
             }
             drain.retained.extend_from_slice(edits);
         }
@@ -753,6 +863,7 @@ impl Custody {
     /// release it. Pending keeps the same stage and tokens in the same cell.
     /// No callback or destructor waits for this control-side pump.
     pub(super) fn advance_retiring_edits_on_shutdown(&self, work: &mut Work, index: usize) {
+        use crate::prepared::NativeControlError;
         let (binding, mut handoff) = {
             let mut bank = lock(&self.bank);
             let slot = &bank.sources.slots[index];
@@ -786,7 +897,9 @@ impl Custody {
                         .and_then(|reply| match reply {
                             NativeWorkerControllerProgress::Pending => Ok(false),
                             NativeWorkerControllerProgress::EditorAdmission(_) => Ok(true),
-                            _ => Err("native shutdown admission terminal differs"),
+                            _ => Err(NativeControlError::failed(
+                                "native shutdown admission terminal differs",
+                            )),
                         })
                 }
                 _ => Ok(false),
@@ -824,9 +937,9 @@ impl Custody {
                             self.consume_retiring_edit_receipt(work, binding, receipt, true)
                                 .map(|()| Some(ShutdownHandoff::Drain(None)))
                         }
-                        Ok(Progress::Disposition(_)) => {
-                            Err("vst3 editor receipts need project disposition after shutdown")
-                        }
+                        Ok(Progress::Disposition(_)) => Err(NativeControlError::failed(
+                            "vst3 editor receipts need project disposition after shutdown",
+                        )),
                         Err(reason) => Err(reason),
                     }
                 }
@@ -841,14 +954,14 @@ impl Custody {
                 });
             }
             Err(
-                "native preparation is busy"
-                | "native controller mailbox is busy"
-                | "native edit observation is busy",
+                NativeControlError::PreparationBusy
+                | NativeControlError::ControllerMailboxBusy
+                | NativeControlError::EditObservationBusy,
             ) => lock(&self.bank).sources.slots[index].retiring_edit_shutdown = Some(handoff),
             Err(reason) => {
                 lock(&self.bank).sources.slots[index].retiring_edit_shutdown = Some(handoff);
                 let cell = &mut work.cells[index];
-                cell.cleanup_error = Some(hex_plugin_host::Error::Protocol(reason));
+                cell.cleanup_error = Some(hex_plugin_host::Error::Source(reason.to_string()));
                 self.fail_native_source(index);
             }
         }

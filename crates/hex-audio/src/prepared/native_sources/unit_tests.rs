@@ -85,6 +85,8 @@ fn committed_quantum_is_unavailable_without_native_custody_or_after_closing() {
         control
             .publication
             .try_native_source_committed_quantum_on_control(binding),
-        Err("native automation output is closing")
+        Err(crate::prepared::NativeControlError::failed(
+            "native automation output is closing"
+        ))
     );
 }

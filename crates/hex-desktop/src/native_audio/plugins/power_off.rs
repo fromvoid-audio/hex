@@ -120,17 +120,19 @@ impl Plugins {
         let (owner, device, state) = target
             .filter(|(owner, device, _)| (*owner, *device) == (intent.owner, intent.device))
             .ok_or("power off target changed")?;
-        let eligible = control.with_native_effect_definition(&[intent.binding], |definition| {
-            definition
-                .matches_power_off_on_control(
-                    owner,
-                    intent.binding,
-                    device,
-                    state,
-                    input.sample_rate(),
-                )
-                .map_err(|error| error.to_string())
-        })?;
+        let eligible = control
+            .with_native_effect_definition(&[intent.binding], |definition| {
+                definition
+                    .matches_power_off_on_control(
+                        owner,
+                        intent.binding,
+                        device,
+                        state,
+                        input.sample_rate(),
+                    )
+                    .map_err(|error| error.to_string())
+            })
+            .map_err(|error| error.to_string())?;
         if !eligible {
             return Err("running power off requires the original 512-frame source".into());
         }

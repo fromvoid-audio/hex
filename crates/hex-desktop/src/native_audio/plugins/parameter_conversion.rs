@@ -200,7 +200,9 @@ impl Plugins {
         } else if self.restore.is_some() {
             return;
         } else if !current {
-            Err("vst3 parameter target changed")
+            Err(hex_audio::prepared::NativeControlError::failed(
+                "vst3 parameter target changed",
+            ))
         } else {
             match control
                 .begin_native_source_controller_query_on_control(item.query.source, item.request)
@@ -210,10 +212,15 @@ impl Plugins {
                     return;
                 }
                 Err(
-                    "native preparation is busy"
-                    | "native controller mailbox is busy"
-                    | "native controller query is already pending",
+                    hex_audio::prepared::NativeControlError::PreparationBusy
+                    | hex_audio::prepared::NativeControlError::ControllerMailboxBusy,
                 ) if Instant::now() < item.deadline => return,
+                Err(hex_audio::prepared::NativeControlError::Failed(ref message))
+                    if message == "native controller query is already pending"
+                        && Instant::now() < item.deadline =>
+                {
+                    return;
+                }
                 Err(reason) => Err(reason),
             }
         };
@@ -222,7 +229,8 @@ impl Plugins {
             item.token = None;
         }
         match progress {
-            Ok(NativeWorkerControllerProgress::Pending) | Err("native preparation is busy")
+            Ok(NativeWorkerControllerProgress::Pending)
+            | Err(hex_audio::prepared::NativeControlError::PreparationBusy)
                 if item.token.is_some() => {}
             Ok(NativeWorkerControllerProgress::Conversion(converted)) if current => {
                 item.result = Some(if let Some(reason) = item.failure.take() {
@@ -269,10 +277,13 @@ impl Plugins {
                     .as_ref()
                     .is_some_and(|token| !token.original_worker_released_on_control()) =>
             {
-                item.failure.get_or_insert_with(|| reason.into());
+                item.failure.get_or_insert_with(|| reason.to_string());
             }
             Err(reason) => {
-                item.result = Some(Err(item.failure.take().unwrap_or_else(|| reason.into())))
+                item.result = Some(Err(item
+                    .failure
+                    .take()
+                    .unwrap_or_else(|| reason.to_string())))
             }
         }
     }

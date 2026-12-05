@@ -109,7 +109,9 @@ fn private_compiler_borrows_original_root_binding_for_the_exact_receiver_chain()
             .with_retained_track_effect_definition(applied, &wrong_root, logical, |_| panic!(
                 "a different Root must not reach the compiler"
             )),
-        Err::<(), String>(binding_error.into())
+        Err::<(), crate::prepared::NativeControlError>(
+            crate::prepared::NativeControlError::failed(binding_error),
+        )
     );
     let stale = AppliedAudioSource {
         audio_revision: revision + 1,
@@ -120,7 +122,11 @@ fn private_compiler_borrows_original_root_binding_for_the_exact_receiver_chain()
             .with_retained_track_effect_definition(stale, &original, logical, |_| panic!(
                 "a different installed revision must not reach the compiler"
             )),
-        Err::<(), String>("original vst3 effect move source is no longer installed".into())
+        Err::<(), crate::prepared::NativeControlError>(
+            crate::prepared::NativeControlError::failed(
+                "original vst3 effect move source is no longer installed"
+            )
+        )
     );
     let deadline = Instant::now() + Duration::from_millis(500);
     let candidate = loop {
@@ -193,12 +199,10 @@ fn private_compiler_borrows_original_root_binding_for_the_exact_receiver_chain()
         );
         match selected {
             Ok(candidate) => break candidate,
-            Err(reason)
-                if matches!(
-                    reason.as_str(),
-                    "native effect preparation is busy" | "native effect selection is busy"
-                ) =>
-            {
+            Err(
+                crate::prepared::NativeControlError::PreparationBusy
+                | crate::prepared::NativeControlError::SelectionBusy,
+            ) => {
                 assert!(Instant::now() < deadline, "private effect compiler borrow");
                 std::thread::yield_now();
             }
@@ -408,12 +412,10 @@ fn verify_track_effect_cut(cancel_after_fade: bool) {
                 prepare_registered_candidate(&f, staged.project(), definition)
             }) {
             Ok(candidate) => break candidate,
-            Err(reason)
-                if matches!(
-                    reason.as_str(),
-                    "native effect preparation is busy" | "native effect selection is busy"
-                ) =>
-            {
+            Err(
+                crate::prepared::NativeControlError::PreparationBusy
+                | crate::prepared::NativeControlError::SelectionBusy,
+            ) => {
                 assert!(Instant::now() < deadline, "fresh receiver effect compiler");
                 std::thread::yield_now();
             }

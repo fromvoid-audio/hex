@@ -585,7 +585,7 @@ impl Plugins {
         }
         control
             .configure_native_source_preparation(policy.pool_capacity, policy.source)
-            .map_err(str::to_owned)?;
+            .map_err(|error| error.to_string())?;
         self.configured = true;
         self.scratch_capacity = policy.scratch_capacity;
         self.pool_held = true;

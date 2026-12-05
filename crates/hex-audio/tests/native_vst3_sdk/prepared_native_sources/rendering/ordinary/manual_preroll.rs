@@ -70,7 +70,10 @@ fn first_observed_point_and_hold_wait_through_compensated_preroll() {
             };
             match result {
                 Ok(pair) => break pair,
-                Err("native preparation is busy" | "native parameter mailbox is busy") => {}
+                Err(
+                    crate::prepared::NativeControlError::PreparationBusy
+                    | crate::prepared::NativeControlError::ParameterMailboxBusy,
+                ) => {}
                 Err(reason) => panic!("pre-roll input admission: {reason}"),
             }
             assert!(Instant::now() < until);
@@ -93,7 +96,8 @@ fn first_observed_point_and_hold_wait_through_compensated_preroll() {
                     );
                     break;
                 }
-                Ok(NativeWorkerParameterProgress::Pending) | Err("native preparation is busy") => {}
+                Ok(NativeWorkerParameterProgress::Pending)
+                | Err(crate::prepared::NativeControlError::PreparationBusy) => {}
                 result => panic!("pre-roll original SDK terminal: {result:?}"),
             }
             assert!(Instant::now() < until);

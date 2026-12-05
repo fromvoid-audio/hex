@@ -109,12 +109,12 @@ fn fenced_quantum_requires_its_current_uninterrupted_graph_fence() {
             assert_eq!(
                 f.control
                     .try_fenced_native_quantum_on_control(source, fence, f.binding),
-                Err("native preparation is busy")
+                Err(crate::prepared::NativeControlError::PreparationBusy)
             );
             assert_eq!(
                 f.control
                     .try_fenced_native_program_frontier_on_control(source, fence, f.binding),
-                Err("native preparation is busy")
+                Err(crate::prepared::NativeControlError::PreparationBusy)
             );
         })
         .unwrap();
@@ -302,7 +302,10 @@ fn stopped_input_terminal_keeps_original_root_binding_until_drained() {
                 .begin_native_source_parameter_change_on_control(f.binding, 7, 0.75)
             {
                 Ok(request) => break request,
-                Err("native preparation is busy" | "native parameter mailbox is busy") => {}
+                Err(
+                crate::prepared::NativeControlError::PreparationBusy
+                | crate::prepared::NativeControlError::ParameterMailboxBusy,
+            ) => {}
                 Err(error) => panic!("input admission: {error}"),
             }
             assert!(Instant::now() < until);
@@ -342,8 +345,15 @@ fn stopped_input_terminal_keeps_original_root_binding_until_drained() {
         let until = Instant::now() + Duration::from_secs(3);
         loop {
             match f.control.quiesce_native_source_preparation(old, old.graph) {
-                Err("native epoch requires parameter input terminal") => break,
-                Err("native preparation is busy" | "native parameter mailbox is busy") => {}
+                Err(crate::prepared::NativeControlError::Failed(ref reason))
+                    if reason == "native epoch requires parameter input terminal" =>
+                {
+                    break;
+                }
+                Err(
+                crate::prepared::NativeControlError::PreparationBusy
+                | crate::prepared::NativeControlError::ParameterMailboxBusy,
+            ) => {}
                 other => panic!("pending input must block rebinding: {other:?}"),
             }
             assert!(Instant::now() < until);
@@ -367,7 +377,8 @@ fn stopped_input_terminal_keeps_original_root_binding_until_drained() {
                 .drain_stopped_native_source_parameter_change_on_control(old, &request)
             {
                 Ok(NativeWorkerParameterProgress::Withdrawn) => break,
-                Ok(NativeWorkerParameterProgress::Pending) | Err("native preparation is busy") => {}
+                Ok(NativeWorkerParameterProgress::Pending)
+            | Err(crate::prepared::NativeControlError::PreparationBusy) => {}
                 other => panic!("queued input must be withdrawn after actual stop: {other:?}"),
             }
             assert!(Instant::now() < until);
@@ -434,7 +445,10 @@ fn actual_ordinary_track_return_main_host_input_changes_pcm_without_claiming_can
                 .begin_native_source_parameter_change_on_control(f.binding, 7, 0.75)
             {
                 Ok(request) => break request,
-                Err("native preparation is busy" | "native parameter mailbox is busy") => {}
+                Err(
+                crate::prepared::NativeControlError::PreparationBusy
+                | crate::prepared::NativeControlError::ParameterMailboxBusy,
+            ) => {}
                 Err(error) => panic!("original source host-input admission: {error}"),
             }
             assert!(Instant::now() < until);
@@ -473,7 +487,8 @@ fn actual_ordinary_track_return_main_host_input_changes_pcm_without_claiming_can
                 .poll_native_source_parameter_change_on_control(f.binding, &request)
             {
                 Ok(NativeWorkerParameterProgress::Processed(value)) => break value,
-                Ok(NativeWorkerParameterProgress::Pending) | Err("native preparation is busy") => {}
+                Ok(NativeWorkerParameterProgress::Pending)
+            | Err(crate::prepared::NativeControlError::PreparationBusy) => {}
                 other => panic!("original source host-input terminal: {other:?}"),
             }
             assert!(Instant::now() < until);
@@ -572,19 +587,20 @@ fn actual_ordinary_hold_requires_the_matching_applied_output_and_restores_read()
             assert!(matches!(
                 f.control
                     .native_source_parameter_hold_on_control(source, f.binding, begin),
-                Err("native preparation is busy")
+                Err(crate::prepared::NativeControlError::PreparationBusy)
             ));
             assert!(matches!(
                 f.control
                     .native_source_parameter_hold_with_delivery_on_control(
                         source, f.binding, begin
                     ),
-                Err("native preparation is busy")
+                Err(crate::prepared::NativeControlError::PreparationBusy)
             ));
             assert!(matches!(
                 f.control
                     .native_source_parameter_hold_on_control(stale, f.binding, begin),
-                Err("native parameter hold source is not applied")
+                Err(crate::prepared::NativeControlError::Failed(ref reason))
+                    if reason == "native parameter hold source is not applied"
             ));
         },
     );
@@ -611,7 +627,10 @@ fn actual_ordinary_hold_requires_the_matching_applied_output_and_restores_read()
                 .native_source_parameter_hold_on_control(source, f.binding, command)
             {
                 Ok(token) => break token,
-                Err("native preparation is busy" | "native parameter mailbox is busy") => {}
+                Err(
+                crate::prepared::NativeControlError::PreparationBusy
+                | crate::prepared::NativeControlError::ParameterMailboxBusy,
+            ) => {}
                 Err(reason) => panic!("hold refused: {reason}"),
             }
             assert!(Instant::now() < until);
@@ -625,7 +644,8 @@ fn actual_ordinary_hold_requires_the_matching_applied_output_and_restores_read()
                 .control
                 .poll_native_source_parameter_change_on_control(f.binding, token)
             {
-                Ok(Progress::Pending) | Err("native preparation is busy") => {}
+                Ok(Progress::Pending)
+                | Err(crate::prepared::NativeControlError::PreparationBusy) => {}
                 Ok(terminal) => break terminal,
                 Err(reason) => panic!("hold terminal: {reason}"),
             }
@@ -697,7 +717,10 @@ fn actual_ordinary_track_return_main_controller_queries_preserve_installed_pcm_a
                 ParameterPageQuery::default(),
             ) {
                 Ok(query) => break query,
-                Err("native preparation is busy" | "native controller mailbox is busy") => {}
+                Err(
+                    crate::prepared::NativeControlError::PreparationBusy
+                    | crate::prepared::NativeControlError::ControllerMailboxBusy,
+                ) => {}
                 Err(error) => panic!("ordinary controller admission: {error}"),
             }
             assert!(Instant::now() < until);
@@ -735,8 +758,8 @@ fn actual_ordinary_track_return_main_controller_queries_preserve_installed_pcm_a
                 .poll_native_source_controller_query_on_control(f.binding, &query)
             {
                 Ok(NativeWorkerControllerProgress::Page(page)) => break page,
-                Ok(NativeWorkerControllerProgress::Pending) | Err("native preparation is busy") => {
-                }
+                Ok(NativeWorkerControllerProgress::Pending)
+                | Err(crate::prepared::NativeControlError::PreparationBusy) => {}
                 other => panic!("ordinary controller completion: {other:?}"),
             }
             assert!(Instant::now() < until);
@@ -768,7 +791,10 @@ fn actual_ordinary_track_return_main_controller_queries_preserve_installed_pcm_a
                 },
             ) {
                 Ok(query) => break query,
-                Err("native preparation is busy" | "native controller mailbox is busy") => {}
+                Err(
+                    crate::prepared::NativeControlError::PreparationBusy
+                    | crate::prepared::NativeControlError::ControllerMailboxBusy,
+                ) => {}
                 Err(error) => panic!("ordinary SDK parse admission: {error}"),
             }
             assert!(Instant::now() < until);
@@ -780,8 +806,8 @@ fn actual_ordinary_track_return_main_controller_queries_preserve_installed_pcm_a
                 .control
                 .poll_native_source_controller_query_on_control(f.binding, &conversion)
             {
-                Ok(NativeWorkerControllerProgress::Pending) | Err("native preparation is busy") => {
-                }
+                Ok(NativeWorkerControllerProgress::Pending)
+                | Err(crate::prepared::NativeControlError::PreparationBusy) => {}
                 Ok(NativeWorkerControllerProgress::Conversion(value)) => {
                     assert_eq!(
                         (value.id, value.normalized, value.plain),
@@ -884,7 +910,10 @@ fn guarded_editor_write_on_installed_source_preserves_conflicts_and_captures_app
                     &[(7, 0.75)],
                 ) {
                 Ok(token) => break token,
-                Err("native preparation is busy" | "native controller mailbox is busy") => {}
+                Err(
+                    crate::prepared::NativeControlError::PreparationBusy
+                    | crate::prepared::NativeControlError::ControllerMailboxBusy,
+                ) => {}
                 Err(reason) => panic!("guarded write admission: {reason}"),
             }
             assert!(Instant::now() < until);
@@ -922,7 +951,8 @@ fn guarded_editor_write_on_installed_source_preserves_conflicts_and_captures_app
                 .control
                 .poll_native_source_guarded_editor_write_on_control(f.binding, &token)
             {
-                Ok(Progress::Pending) | Err("native preparation is busy") => {}
+                Ok(Progress::Pending)
+                | Err(crate::prepared::NativeControlError::PreparationBusy) => {}
                 result => {
                     assert_eq!(result, Ok(terminal));
                     break;
@@ -941,7 +971,10 @@ fn guarded_editor_write_on_installed_source_preserves_conflicts_and_captures_app
                 .control
                 .begin_native_capture_after_guarded_write_on_control(f.binding, &token)
             {
-                Err("native preparation is busy" | "native capture mailbox is busy") => {}
+                Err(
+                crate::prepared::NativeControlError::PreparationBusy
+                | crate::prepared::NativeControlError::CaptureMailboxBusy,
+            ) => {}
                 result => break result,
             }
             assert!(Instant::now() < until);
@@ -964,7 +997,8 @@ fn guarded_editor_write_on_installed_source_preserves_conflicts_and_captures_app
                     .poll_native_capture_after_guarded_write_on_control(f.binding, &capture)
                 {
                     Ok(Capture::Captured(fact)) => break fact,
-                    Ok(Capture::Pending) | Err("native preparation is busy") => {}
+                    Ok(Capture::Pending)
+                    | Err(crate::prepared::NativeControlError::PreparationBusy) => {}
                     _ => panic!("exact guarded capture terminal"),
                 }
                 assert!(Instant::now() < until);
@@ -1012,7 +1046,10 @@ fn begin(f: &mut OrdinaryFixture) -> NativeWorkerCapture {
             .begin_native_source_state_capture_on_control(f.binding)
         {
             Ok(request) => return request,
-            Err("native preparation is busy" | "native capture mailbox is busy") => {
+            Err(
+                crate::prepared::NativeControlError::PreparationBusy
+                | crate::prepared::NativeControlError::CaptureMailboxBusy,
+            ) => {
                 assert!(Instant::now() < until);
                 std::thread::yield_now();
             }
@@ -1028,7 +1065,8 @@ fn captured(f: &mut OrdinaryFixture, request: &NativeWorkerCapture) -> NativeDev
             .poll_native_source_state_capture_on_control(f.binding, request)
         {
             Ok(NativeWorkerCaptureProgress::Captured(state)) => return state,
-            Ok(NativeWorkerCaptureProgress::Pending) | Err("native preparation is busy") => {
+            Ok(NativeWorkerCaptureProgress::Pending)
+            | Err(crate::prepared::NativeControlError::PreparationBusy) => {
                 assert!(Instant::now() < until);
                 std::thread::yield_now();
             }
@@ -1204,7 +1242,10 @@ fn sequenced_capture_reserves_only_the_installed_original_endpoint() {
             .begin_native_source_parameter_change_on_control(f.binding, 7, 0.75)
         {
             Ok(request) => break request,
-            Err("native preparation is busy" | "native parameter mailbox is busy") => {}
+            Err(
+                crate::prepared::NativeControlError::PreparationBusy
+                | crate::prepared::NativeControlError::ParameterMailboxBusy,
+            ) => {}
             Err(error) => panic!("input admission: {error}"),
         }
         assert!(Instant::now() < until);
@@ -1220,7 +1261,8 @@ fn sequenced_capture_reserves_only_the_installed_original_endpoint() {
             .poll_native_source_parameter_change_on_control(f.binding, &request)
         {
             Ok(NativeWorkerParameterProgress::Processed(_)) => break,
-            Ok(NativeWorkerParameterProgress::Pending) | Err("native preparation is busy") => {}
+            Ok(NativeWorkerParameterProgress::Pending)
+            | Err(crate::prepared::NativeControlError::PreparationBusy) => {}
             other => panic!("input terminal: {other:?}"),
         }
         assert!(Instant::now() < until);
@@ -1232,7 +1274,10 @@ fn sequenced_capture_reserves_only_the_installed_original_endpoint() {
             .begin_native_capture_after_parameter_on_control(f.binding, &request)
         {
             Ok(capture) => break capture,
-            Err("native preparation is busy" | "native capture mailbox is busy") => {}
+            Err(
+                crate::prepared::NativeControlError::PreparationBusy
+                | crate::prepared::NativeControlError::CaptureMailboxBusy,
+            ) => {}
             Err(error) => panic!("capture admission: {error}"),
         }
         assert!(Instant::now() < until);
@@ -1245,7 +1290,10 @@ fn sequenced_capture_reserves_only_the_installed_original_endpoint() {
         {
             Ok(NativeWorkerSequencedCaptureProgress::Captured(fact)) => break fact,
             Ok(NativeWorkerSequencedCaptureProgress::Pending)
-            | Err("native preparation is busy" | "native capture mailbox is busy") => {}
+            | Err(
+                crate::prepared::NativeControlError::PreparationBusy
+                | crate::prepared::NativeControlError::CaptureMailboxBusy,
+            ) => {}
             _ => panic!("capture terminal"),
         }
         assert!(Instant::now() < until);
@@ -1258,9 +1306,9 @@ fn sequenced_capture_reserves_only_the_installed_original_endpoint() {
         {
             Ok(state) => break state,
             Err(
-                "native preparation is busy"
-                | "native source is busy"
-                | "native capture mailbox is busy",
+                crate::prepared::NativeControlError::PreparationBusy
+                | crate::prepared::NativeControlError::SourceBusy
+                | crate::prepared::NativeControlError::CaptureMailboxBusy,
             ) => {}
             Err(error) => panic!("sequenced capture provenance: {error}"),
         }
@@ -1308,9 +1356,10 @@ fn sequenced_capture_reserves_only_the_installed_original_endpoint() {
             &wrong_class,
             true
         )
-        .err()
-        .as_deref(),
-        Some("native canonical base class differs"),
+        .err(),
+        Some(crate::prepared::NativeControlError::failed(
+            "native canonical base class differs"
+        )),
     );
     let stale = AppliedAudioSource {
         audio_revision: applied.audio_revision + 1,
@@ -1325,9 +1374,10 @@ fn sequenced_capture_reserves_only_the_installed_original_endpoint() {
             &selection,
             true
         )
-        .err()
-        .as_deref(),
-        Some("native base capture requires the current ordinary processor"),
+        .err(),
+        Some(crate::prepared::NativeControlError::failed(
+            "native base capture requires the current ordinary processor"
+        )),
     );
     let mut query = loop {
         match host.begin_canonical_bases_capture_on_control(
@@ -1339,8 +1389,10 @@ fn sequenced_capture_reserves_only_the_installed_original_endpoint() {
             true,
         ) {
             Ok(query) => break query,
-            Err(error)
-                if error == "native preparation is busy" || error == "native source is busy" => {}
+            Err(
+                crate::prepared::NativeControlError::PreparationBusy
+                | crate::prepared::NativeControlError::SourceBusy,
+            ) => {}
             Err(error) => panic!("empty canonical profile admission: {error}"),
         }
         assert!(Instant::now() < until);
@@ -1369,9 +1421,9 @@ fn sequenced_capture_reserves_only_the_installed_original_endpoint() {
         {
             Ok(Some(source)) => break source,
             Err(
-                "native preparation is busy"
-                | "native source is busy"
-                | "native capture mailbox is busy",
+                crate::prepared::NativeControlError::PreparationBusy
+                | crate::prepared::NativeControlError::SourceBusy
+                | crate::prepared::NativeControlError::CaptureMailboxBusy,
             ) => {}
             _ => panic!("source observation"),
         }

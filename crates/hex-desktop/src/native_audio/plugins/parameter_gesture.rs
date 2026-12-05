@@ -8,7 +8,7 @@ use hex_audio::{
         NativeWorkerParameterChange, NativeWorkerParameterProgress,
         NativeWorkerSequencedCaptureProgress, NativeWorkerStateAfterParameter,
     },
-    prepared::{AppliedAudioSource, PublicationControl},
+    prepared::{AppliedAudioSource, NativeControlError, PublicationControl},
 };
 use hex_session::{
     device_gesture::{
@@ -122,21 +122,26 @@ fn isolation_class(
 
 fn admit<T>(
     control: &mut PublicationControl,
-    mut begin: impl FnMut(&mut PublicationControl) -> Result<T, &'static str>,
+    mut begin: impl FnMut(&mut PublicationControl) -> Result<T, NativeControlError>,
 ) -> Result<T, Error> {
     let deadline = Instant::now() + Duration::from_millis(150);
     loop {
         match begin(control) {
             Err(
-                "native preparation is busy"
-                | "native parameter mailbox is busy"
-                | "native capture mailbox is busy"
-                | "native controller mailbox is busy"
-                | "native controller query is already pending"
-                | "native source is busy",
+                NativeControlError::PreparationBusy
+                | NativeControlError::ParameterMailboxBusy
+                | NativeControlError::CaptureMailboxBusy
+                | NativeControlError::ControllerMailboxBusy
+                | NativeControlError::SourceBusy,
             ) if Instant::now() < deadline => edits::poll_control_fast(control),
-            Err(reason) if source_gone(reason) => return Err(lost()),
-            result => return result.map_err(refused),
+            Err(NativeControlError::Failed(ref reason))
+                if reason == "native controller query is already pending"
+                    && Instant::now() < deadline =>
+            {
+                edits::poll_control_fast(control)
+            }
+            Err(reason) if source_gone(&reason) => return Err(lost()),
+            result => return result.map_err(|error| refused(error.to_string())),
         }
     }
 }
@@ -743,11 +748,11 @@ impl Gesture {
                 Ok(true) => return Ok(true),
                 Ok(false) => return Err("vst3 continuation input changed".into()),
                 Err(
-                    "native preparation is busy"
-                    | "native source is busy"
-                    | "native capture mailbox is busy",
+                    NativeControlError::PreparationBusy
+                    | NativeControlError::SourceBusy
+                    | NativeControlError::CaptureMailboxBusy,
                 ) if Instant::now() < deadline => edits::poll_control_fast(control),
-                Err(reason) => return Err(reason.to_owned()),
+                Err(reason) => return Err(reason.to_string()),
             }
         }
     }
@@ -1033,9 +1038,8 @@ impl Gesture {
                 }
                 Ok(true)
             }
-            Ok(NativeWorkerParameterProgress::Pending) | Err("native preparation is busy") => {
-                Ok(false)
-            }
+            Ok(NativeWorkerParameterProgress::Pending)
+            | Err(NativeControlError::PreparationBusy) => Ok(false),
             Ok(NativeWorkerParameterProgress::Failed) => {
                 self.pending = None;
                 Err(lost())
@@ -1048,11 +1052,11 @@ impl Gesture {
                 self.pending = None;
                 Err(refused("vst3 input was not applied"))
             }
-            Err(reason) if source_gone(reason) => {
+            Err(reason) if source_gone(&reason) => {
                 self.pending = None;
                 Err(lost())
             }
-            Err(reason) => Err(refused(reason)),
+            Err(reason) => Err(refused(reason.to_string())),
         }
     }
 
@@ -1173,24 +1177,33 @@ impl Gesture {
                     };
                     return Ok(state);
                 }
-                Ok(NativeWorkerCaptureProgress::Pending) | Err("native preparation is busy") => {}
+                Ok(NativeWorkerCaptureProgress::Pending)
+                | Err(NativeControlError::PreparationBusy) => {}
                 Ok(NativeWorkerCaptureProgress::Refused(reason)) => {
                     self.capture = None;
                     self.capture_sequenced = false;
                     return Err(refused(reason.to_string()));
                 }
-                Ok(NativeWorkerCaptureProgress::Failed)
-                | Err("native capture output is closing") => {
+                Ok(NativeWorkerCaptureProgress::Failed) => {
                     self.capture = None;
                     self.capture_sequenced = false;
                     return Err(lost());
                 }
-                Err("native sequenced capture was superseded") => {
+                Err(NativeControlError::Failed(reason))
+                    if reason == "native capture output is closing" =>
+                {
+                    self.capture = None;
+                    self.capture_sequenced = false;
+                    return Err(lost());
+                }
+                Err(NativeControlError::Failed(reason))
+                    if reason == "native sequenced capture was superseded" =>
+                {
                     self.capture = None;
                     self.capture_sequenced = false;
                     return Err(refused("vst3 input changed during capture"));
                 }
-                Err(reason) => return Err(refused(reason)),
+                Err(reason) => return Err(refused(reason.to_string())),
             }
             if Instant::now() >= deadline {
                 return Err(refused("vst3 state capture is still settling"));
@@ -1204,7 +1217,7 @@ fn poll_input(
     control: &mut PublicationControl,
     binding: Binding,
     token: &NativeWorkerParameterChange,
-) -> Result<NativeWorkerParameterProgress, &'static str> {
+) -> Result<NativeWorkerParameterProgress, NativeControlError> {
     match control.poll_native_source_parameter_change_on_control(binding, token) {
         Ok(NativeWorkerParameterProgress::Failed) => {
             control.drain_stopped_native_source_parameter_change_on_control(binding, token)
@@ -1213,16 +1226,20 @@ fn poll_input(
     }
 }
 
-fn source_gone(reason: &str) -> bool {
+fn source_gone(reason: &NativeControlError) -> bool {
     matches!(
         reason,
-        "native parameter output is closing"
-            | "native parameter hold output differs or is closing"
-            | "native stopped parameter source differs"
-            | "native parameter source is not live"
-            | "native capture is closing"
-            | "native capture source is closing"
-            | "native source differs"
+        NativeControlError::Failed(message)
+            if matches!(
+                message.as_ref(),
+                "native parameter output is closing"
+                    | "native parameter hold output differs or is closing"
+                    | "native stopped parameter source differs"
+                    | "native parameter source is not live"
+                    | "native capture is closing"
+                    | "native capture source is closing"
+                    | "native source differs"
+            )
     )
 }
 
@@ -1246,9 +1263,8 @@ fn validate_current_parameter(
     })?;
     let page = loop {
         match control.poll_native_source_controller_query_on_control(binding, &token) {
-            Ok(NativeWorkerControllerProgress::Pending) | Err("native preparation is busy") => {
-                edits::poll_control_fast(control)
-            }
+            Ok(NativeWorkerControllerProgress::Pending)
+            | Err(NativeControlError::PreparationBusy) => edits::poll_control_fast(control),
             Ok(NativeWorkerControllerProgress::Page(page)) => break page,
             _ => {
                 return Err(refused(

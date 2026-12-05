@@ -495,7 +495,9 @@ impl Plugins {
             } else if !can_admit
                 || current.is_none_or(|context| context.project_generation != op.generation)
             {
-                Err("vst3 editor target changed")
+                Err(hex_audio::prepared::NativeControlError::failed(
+                    "vst3 editor target changed",
+                ))
             } else {
                 match control.begin_native_source_controller_query_on_control(
                     op.binding,
@@ -507,23 +509,38 @@ impl Plugins {
                         continue;
                     }
                     Err(
-                        "native preparation is busy"
-                        | "native controller mailbox is busy"
-                        | "native controller query is already pending",
+                        hex_audio::prepared::NativeControlError::PreparationBusy
+                        | hex_audio::prepared::NativeControlError::ControllerMailboxBusy,
                     ) if Instant::now() < op.admission_deadline => {
                         index += 1;
                         continue;
                     }
+                    Err(hex_audio::prepared::NativeControlError::Failed(ref message))
+                        if message == "native controller query is already pending"
+                            && Instant::now() < op.admission_deadline =>
+                    {
+                        index += 1;
+                        continue;
+                    }
                     Err(
-                        "native preparation is busy"
-                        | "native controller mailbox is busy"
-                        | "native controller query is already pending",
-                    ) => Err("vst3 editor is busy"),
+                        hex_audio::prepared::NativeControlError::PreparationBusy
+                        | hex_audio::prepared::NativeControlError::ControllerMailboxBusy,
+                    ) => Err(hex_audio::prepared::NativeControlError::failed(
+                        "vst3 editor is busy",
+                    )),
+                    Err(hex_audio::prepared::NativeControlError::Failed(ref message))
+                        if message == "native controller query is already pending" =>
+                    {
+                        Err(hex_audio::prepared::NativeControlError::failed(
+                            "vst3 editor is busy",
+                        ))
+                    }
                     Err(error) => Err(error),
                 }
             };
             let result = match progress {
-                Ok(NativeWorkerControllerProgress::Pending) | Err("native preparation is busy") => {
+                Ok(NativeWorkerControllerProgress::Pending)
+                | Err(hex_audio::prepared::NativeControlError::PreparationBusy) => {
                     index += 1;
                     continue;
                 }
@@ -540,7 +557,7 @@ impl Plugins {
                     continue;
                 }
                 Ok(NativeWorkerControllerProgress::Editor(state)) => Ok(state),
-                Err(error) => Err(error.into()),
+                Err(error) => Err(error.to_string()),
                 Ok(_) => Err("vst3 editor operation failed".into()),
             };
             let removed = match lane {

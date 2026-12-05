@@ -169,11 +169,15 @@ fn root_compiler_borrow_selects_exact_source_epoch_with_equal_device_state() {
     assert!(outer.native_source_metadata(bindings[1]).is_err());
     assert_eq!(
         outer.complete_native_source_preparation(bindings[1], None),
-        Err("native source control is closing")
+        Err(crate::prepared::NativeControlError::failed(
+            "native source control is closing"
+        ))
     );
     assert_eq!(
         outer.start_native_effect(bindings[1]),
-        Err("native source control is closing")
+        Err(crate::prepared::NativeControlError::failed(
+            "native source control is closing"
+        ))
     );
     let (build, source, preparation) = input();
     assert_eq!(
@@ -187,7 +191,9 @@ fn root_compiler_borrow_selects_exact_source_epoch_with_equal_device_state() {
             trust: native::TrustUserCode::Acknowledged,
             timings: None,
         }),
-        Err("native source control is closing")
+        Err(crate::prepared::NativeControlError::failed(
+            "native source control is closing"
+        ))
     );
     assert!(
         outer

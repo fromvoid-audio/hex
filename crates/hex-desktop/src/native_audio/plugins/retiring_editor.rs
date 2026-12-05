@@ -88,20 +88,27 @@ impl Retirement {
         self.lease.is_some() && !self.parked()
     }
 
-    fn fail(&mut self, reason: &'static str) {
-        if !matches!(
-            reason,
-            "native preparation is busy"
-                | "native unaccepted source is not retiring"
-                | "native unaccepted source is still referenced"
-                | "native source is not retiring"
-                | "native edit observation is busy"
-                | "native controller mailbox is busy"
-                | "native controller query is already pending"
-                | "native stopped control operation is busy"
-                | "native editor gesture remains active"
-        ) {
-            self.issue = Some(PluginEditorRetirementIssue::Failure(reason));
+    fn fail(&mut self, reason: hex_audio::prepared::NativeControlError) {
+        use hex_audio::prepared::NativeControlError;
+        let transient = match &reason {
+            NativeControlError::PreparationBusy
+            | NativeControlError::EditObservationBusy
+            | NativeControlError::ControllerMailboxBusy
+            | NativeControlError::StoppedControlBusy => true,
+            NativeControlError::Failed(message) => matches!(
+                message.as_ref(),
+                "native unaccepted source is not retiring"
+                    | "native unaccepted source is still referenced"
+                    | "native source is not retiring"
+                    | "native controller query is already pending"
+                    | "native editor gesture remains active"
+            ),
+            _ => false,
+        };
+        if !transient {
+            self.issue = Some(PluginEditorRetirementIssue::Failure(
+                "vst3 editor retirement failed",
+            ));
             self.stage = Stage::Failed;
         }
     }
@@ -259,8 +266,11 @@ impl Plugins {
                 let binding = source.binding;
                 let edits = lease.retained_sequence(receipt);
                 let offer = edits.and_then(|edits| {
-                    let successor = self.retiring_successor(index)?;
+                    let successor = self
+                        .retiring_successor(index)
+                        .map_err(hex_audio::prepared::NativeControlError::failed)?;
                     retiring_editor_offer(binding, successor, device, &edits)
+                        .map_err(hex_audio::prepared::NativeControlError::failed)
                 });
                 let retirement = &mut self.sources[index].editor_retirement;
                 match offer {
@@ -274,7 +284,9 @@ impl Plugins {
                             successor_unconfirmed: false,
                         })
                     }
-                    Err("native preparation is busy") => retirement.stage = Stage::Read,
+                    Err(hex_audio::prepared::NativeControlError::PreparationBusy) => {
+                        retirement.stage = Stage::Read
+                    }
                     Err(_) => retirement.report_unresolved(),
                 }
             }
@@ -363,4 +375,36 @@ fn retiring_editor_offer(
         successor.predecessor_admitted_through,
         events,
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use hex_audio::prepared::NativeControlError;
+
+    #[test]
+    fn retiring_editor_retries_typed_busy_variants_and_fails_immediately_on_terminal_errors() {
+        for retryable in [
+            NativeControlError::PreparationBusy,
+            NativeControlError::EditObservationBusy,
+            NativeControlError::ControllerMailboxBusy,
+            NativeControlError::StoppedControlBusy,
+        ] {
+            let mut retirement = Retirement::default();
+            retirement.fail(retryable);
+            assert!(!retirement.parked());
+            assert!(!retirement.issue_pending());
+        }
+
+        for terminal in [
+            NativeControlError::SourceBusy,
+            NativeControlError::failed("native source differs"),
+            NativeControlError::failed("terminal failure mentioning busy"),
+        ] {
+            let mut retirement = Retirement::default();
+            retirement.fail(terminal);
+            assert!(retirement.parked());
+            assert!(retirement.issue_pending());
+        }
+    }
 }

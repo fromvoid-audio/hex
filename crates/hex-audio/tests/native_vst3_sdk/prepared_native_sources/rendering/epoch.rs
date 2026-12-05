@@ -249,7 +249,7 @@ fn actual_root_stop_returns_graph_and_endpoint_before_same_instance_successor_pc
                 }
                 let old_loan = loop {
                     match control.publish_native_source_endpoint(*binding) {
-                        Err("native preparation is busy") => {
+                        Err(crate::prepared::NativeControlError::PreparationBusy) => {
                             assert!(Instant::now() < deadline, "old pair control lane");
                             std::thread::yield_now();
                         }
@@ -258,7 +258,9 @@ fn actual_root_stop_returns_graph_and_endpoint_before_same_instance_successor_pc
                 };
                 assert_eq!(
                     old_loan,
-                    Err("native effect pair is unavailable"),
+                    Err(crate::prepared::NativeControlError::failed(
+                        "native effect pair is unavailable"
+                    )),
                     "a revoked returned endpoint requires a new native epoch ACK before publication"
                 );
                 let next = renew_after_returns(&mut control, *binding);
@@ -344,16 +346,18 @@ fn actual_root_stop_returns_graph_and_endpoint_before_same_instance_successor_pc
 // The production control APIs explicitly refuse a busy Work lane before taking
 // an owner. Drive those actual retryable refusals, never retry an invalid phase,
 // manufacture completion or delay the callback to hide an output mismatch.
-pub(super) fn on_control<T>(mut operation: impl FnMut() -> Result<T, &'static str>) -> T {
+pub(super) fn on_control<T>(
+    mut operation: impl FnMut() -> Result<T, crate::prepared::NativeControlError>,
+) -> T {
+    use crate::prepared::NativeControlError;
     let deadline = Instant::now() + Duration::from_secs(3);
     loop {
         match operation() {
             Ok(result) => return result,
             Err(
-                reason @ ("native preparation is busy"
-                | "native effect preparation is busy"
-                | "native effect selection is busy"
-                | "candidate preparation is busy"),
+                reason @ (NativeControlError::PreparationBusy
+                | NativeControlError::SelectionBusy
+                | NativeControlError::CandidatePreparationBusy),
             ) => {
                 assert!(
                     Instant::now() < deadline,
@@ -367,6 +371,7 @@ pub(super) fn on_control<T>(mut operation: impl FnMut() -> Result<T, &'static st
 }
 
 pub(super) fn renew_after_returns(control: &mut Control, binding: Binding) -> Binding {
+    use crate::prepared::NativeControlError;
     let deadline = Instant::now() + Duration::from_secs(3);
     loop {
         // Endpoint ingestion may be refused while the existing lifecycle worker
@@ -374,10 +379,14 @@ pub(super) fn renew_after_returns(control: &mut Control, binding: Binding) -> Bi
         control.reclaim();
         match control.quiesce_native_source_preparation(binding, binding.graph) {
             Ok(next) => return next,
-            Err(
-                reason @ ("native preparation is busy"
-                | "native epoch requires original graph and endpoint return"),
-            ) => {
+            Err(reason)
+                if matches!(reason, NativeControlError::PreparationBusy)
+                    || matches!(
+                        &reason,
+                        NativeControlError::Failed(msg)
+                            if msg == "native epoch requires original graph and endpoint return"
+                    ) =>
+            {
                 assert!(
                     Instant::now() < deadline,
                     "old owners did not return: {reason}"

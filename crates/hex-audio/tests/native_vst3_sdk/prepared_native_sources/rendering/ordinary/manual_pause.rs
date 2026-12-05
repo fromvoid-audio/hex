@@ -58,7 +58,10 @@ fn paused_ordinary_hold_releases_before_resumed_authored_pcm() {
                 .native_source_parameter_hold_on_control(source, f.binding, command)
             {
                 Ok(token) => break token,
-                Err("native preparation is busy" | "native parameter mailbox is busy") => {}
+                Err(
+                    crate::prepared::NativeControlError::PreparationBusy
+                    | crate::prepared::NativeControlError::ParameterMailboxBusy,
+                ) => {}
                 Err(error) => panic!("paused hold admission: {error}"),
             }
             assert!(Instant::now() < until);
@@ -72,7 +75,8 @@ fn paused_ordinary_hold_releases_before_resumed_authored_pcm() {
                 .control
                 .poll_native_source_parameter_change_on_control(f.binding, token)
             {
-                Ok(Progress::Pending) | Err("native preparation is busy") => {}
+                Ok(Progress::Pending)
+                | Err(crate::prepared::NativeControlError::PreparationBusy) => {}
                 Ok(terminal) => break terminal,
                 Err(error) => panic!("paused hold terminal: {error}"),
             }

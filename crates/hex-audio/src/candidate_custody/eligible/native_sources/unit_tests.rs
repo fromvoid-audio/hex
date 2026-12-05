@@ -203,7 +203,9 @@ fn native_pool_reserves_handles_before_allocating_and_keeps_them_while_vacant() 
         } else {
             assert_eq!(
                 result,
-                Err("native preparation resource reservation exceeded")
+                Err(crate::prepared::NativeControlError::failed(
+                    "native preparation resource reservation exceeded"
+                ))
             );
             assert!(lock(&root.bank).sources.slots.is_empty());
             assert!(root.work.try_lock().unwrap().sources.cells.is_empty());

@@ -107,9 +107,9 @@ impl PublicationControl {
     pub fn reserve_native_retiring_edits_on_control(
         &mut self,
         binding: Binding,
-    ) -> Result<crate::RetiringEditLease, &'static str> {
+    ) -> Result<crate::RetiringEditLease, NativeControlError> {
         if !self.native_custody || self.status.closing.load(Acquire) {
-            return Err("native edit output is closing");
+            return Err(NativeControlError::failed("native edit output is closing"));
         }
         crate::RetiringEditLease::reserve(&self.candidate_root, binding)
     }
@@ -134,15 +134,19 @@ impl PublicationControl {
         source: AppliedAudioSource,
         fence: StoppedEditFence,
         binding: Binding,
-    ) -> Result<Option<FencedNativeQuantum>, &'static str> {
+    ) -> Result<Option<FencedNativeQuantum>, NativeControlError> {
         if binding.root != source.output_identity
             || !self.stopped_native_quantum_fence_matches(source, fence)
         {
-            return Err("native quantum fence is not current");
+            return Err(NativeControlError::failed(
+                "native quantum fence is not current",
+            ));
         }
         let quantum = self.try_native_source_committed_quantum_on_control(binding)?;
         if !self.stopped_native_quantum_fence_matches(source, fence) {
-            return Err("native quantum fence is not current");
+            return Err(NativeControlError::failed(
+                "native quantum fence is not current",
+            ));
         }
         Ok(quantum.map(|quantum| FencedNativeQuantum {
             source,
@@ -176,7 +180,7 @@ impl PublicationControl {
         }
         let quantum = self
             .candidate_root
-            .try_native_source_quantum_observation_typed(binding)?
+            .try_native_source_quantum_observation(binding)?
             .ok_or_else(|| NativeControlError::failed("native callback quantum is unavailable"))?;
         if !self.native_custody || self.status.closing.load(Acquire) {
             return Err(NativeControlError::failed(
@@ -185,7 +189,7 @@ impl PublicationControl {
         }
         let worker = self
             .candidate_root
-            .try_native_source_program_frontier_typed(binding)?;
+            .try_native_source_program_frontier(binding)?;
         if !self.stopped_native_quantum_fence_matches(source, fence) {
             return Err(NativeControlError::failed(
                 "native quantum fence is not current",
@@ -199,21 +203,8 @@ impl PublicationControl {
         source: AppliedAudioSource,
         fence: StoppedEditFence,
         binding: Binding,
-    ) -> Result<hex_engine::ForeignProgramFrontier, &'static str> {
-        if binding.root != source.output_identity
-            || !self.stopped_native_quantum_fence_matches(source, fence)
-        {
-            return Err("native quantum fence is not current");
-        }
-        let quantum = self
-            .candidate_root
-            .try_native_source_quantum_observation(binding)?
-            .ok_or("native callback quantum is unavailable")?;
-        let worker = self.try_native_source_program_frontier_on_control(binding)?;
-        if !self.stopped_native_quantum_fence_matches(source, fence) {
-            return Err("native quantum fence is not current");
-        }
-        Ok(stopped_program_frontier(quantum, worker))
+    ) -> Result<hex_engine::ForeignProgramFrontier, NativeControlError> {
+        self.try_fenced_native_program_frontier_typed_on_control(source, fence, binding)
     }
 
     /// Recheck the correlated fence only; this does not assert the callback
@@ -313,7 +304,22 @@ impl PublicationControl {
                     playback,
                 ));
             }
-            Err(reason) => return Err(failure(reason, playback)),
+            Err(NativeControlError::PreparationBusy) => {
+                return Err(AdmittedPublishError::Publication(PublishError {
+                    kind: PublishErrorKind::GraphPreparationBusy,
+                    reason: "native preparation is busy",
+                    playback: Box::new(playback),
+                }));
+            }
+            Err(NativeControlError::CaptureMailboxBusy) => {
+                return Err(failure("native capture mailbox is busy", playback));
+            }
+            Err(_) => {
+                return Err(failure(
+                    "native continuation input is no longer current",
+                    playback,
+                ));
+            }
         };
         if playback.has_foreign_continuation_states() {
             if !playback.foreign_continuation_states_match_on_control(
@@ -372,7 +378,7 @@ impl PublicationControl {
             ));
         }
         self.candidate_root
-            .try_native_source_approves_captured_state_typed(binding, state)
+            .try_native_source_approves_captured_state(binding, state)
     }
     /// Definite correspondence or a specific unavailable/busy observation.
     /// A control caller must not turn contention into a negative approval or
@@ -381,12 +387,8 @@ impl PublicationControl {
         &self,
         binding: Binding,
         state: &NativeDeviceState,
-    ) -> Result<bool, &'static str> {
-        if !self.native_custody || self.status.closing.load(Acquire) {
-            return Err("native captured-state output is closing");
-        }
-        self.candidate_root
-            .try_native_source_approves_captured_state(binding, state)
+    ) -> Result<bool, NativeControlError> {
+        self.try_native_source_approves_captured_state_typed_on_control(binding, state)
     }
     /// Mark the exact original worker's completed capture as source-corresponding.
     /// This is not a processing-profile approval or graph publication permit.
@@ -394,15 +396,19 @@ impl PublicationControl {
         &self,
         binding: Binding,
         fact: &crate::plugin_worker::NativeWorkerStateAfterParameter,
-    ) -> Result<NativeDeviceState, &'static str> {
+    ) -> Result<NativeDeviceState, NativeControlError> {
         if !self.native_custody || self.status.closing.load(Acquire) {
-            return Err("native captured-state output is closing");
+            return Err(NativeControlError::failed(
+                "native captured-state output is closing",
+            ));
         }
         let state = self
             .candidate_root
             .approve_native_sequenced_capture(binding, fact)?;
         if self.status.closing.load(Acquire) {
-            return Err("native captured-state output is closing");
+            return Err(NativeControlError::failed(
+                "native captured-state output is closing",
+            ));
         }
         Ok(state)
     }
@@ -413,15 +419,19 @@ impl PublicationControl {
         &self,
         binding: Binding,
         fact: &NativeWorkerStateAfterGuardedWrite,
-    ) -> Result<NativeDeviceState, &'static str> {
+    ) -> Result<NativeDeviceState, NativeControlError> {
         if !self.native_custody || self.status.closing.load(Acquire) {
-            return Err("native captured-state output is closing");
+            return Err(NativeControlError::failed(
+                "native captured-state output is closing",
+            ));
         }
         let state = self
             .candidate_root
             .approve_native_guarded_capture(binding, fact)?;
         if self.status.closing.load(Acquire) {
-            return Err("native captured-state output is closing");
+            return Err(NativeControlError::failed(
+                "native captured-state output is closing",
+            ));
         }
         Ok(state)
     }
@@ -429,16 +439,20 @@ impl PublicationControl {
     pub(crate) fn approve_native_canonical_processing_on_control(
         &self,
         facts: &crate::plugin_effects::CapturedCanonicalBases,
-    ) -> Result<NativeDeviceState, &'static str> {
+    ) -> Result<NativeDeviceState, NativeControlError> {
         let matches = || facts.matches_output_on_control(self);
         if !self.native_custody || !matches() {
-            return Err("native processing approval source changed");
+            return Err(NativeControlError::failed(
+                "native processing approval source changed",
+            ));
         }
         let state = self
             .candidate_root
             .approve_native_canonical_processing(facts)?;
         if !matches() {
-            return Err("native processing approval source changed");
+            return Err(NativeControlError::failed(
+                "native processing approval source changed",
+            ));
         }
         Ok(state)
     }
@@ -459,16 +473,20 @@ impl PublicationControl {
     pub(crate) fn approve_native_manual_base_on_control(
         &self,
         captured: &crate::plugin_effects::manual_base_capture::CompletedManualBase,
-    ) -> Result<NativeDeviceState, &'static str> {
+    ) -> Result<NativeDeviceState, NativeControlError> {
         if !self.native_custody
             || self.status.closing.load(Acquire)
             || !captured.matches_source(&self.status)
         {
-            return Err("native manual base source changed");
+            return Err(NativeControlError::failed(
+                "native manual base source changed",
+            ));
         }
         let state = self.candidate_root.approve_native_manual_base(captured)?;
         if !captured.matches_source(&self.status) || self.status.closing.load(Acquire) {
-            return Err("native manual base source changed");
+            return Err(NativeControlError::failed(
+                "native manual base source changed",
+            ));
         }
         Ok(state)
     }

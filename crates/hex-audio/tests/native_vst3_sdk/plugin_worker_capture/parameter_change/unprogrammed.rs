@@ -154,7 +154,9 @@ fn holds_restore_and_release_before_the_first_target_programme() {
             loop {
                 match owner.parameter_hold_on_control(command) {
                     Ok(token) => break token,
-                    Err("native parameter mailbox is busy") => thread::yield_now(),
+                    Err(crate::prepared::NativeControlError::ParameterMailboxBusy) => {
+                        thread::yield_now()
+                    }
                     Err(reason) => panic!("{reason}"),
                 }
                 assert!(Instant::now() < until);

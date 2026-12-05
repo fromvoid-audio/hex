@@ -3,6 +3,7 @@ use super::super::tests::{
     dispose, domain_for_sources, identity, input, root, source_reservation, start,
 };
 use super::*;
+use crate::prepared::NativeControlError;
 use hex_plugin_host::protocol::ParameterEditKind;
 use std::time::{Duration, Instant};
 
@@ -102,7 +103,9 @@ fn refused_unpublished_source_can_release_its_unclaimed_reservation() {
     let mut lease = RetiringEditLease::reserve(&outer, binding).unwrap();
     assert_eq!(
         outer.quiesce_native_source_preparation(binding, binding.graph, None),
-        Err("native epoch requires its original editor receipt reservation")
+        Err(NativeControlError::failed(
+            "native epoch requires its original editor receipt reservation"
+        ))
     );
     let stale = Binding {
         epoch: binding.epoch + 1,
@@ -110,11 +113,15 @@ fn refused_unpublished_source_can_release_its_unclaimed_reservation() {
     };
     assert_eq!(
         outer.quiesce_native_source_preparation(stale, stale.graph, Some(&mut lease)),
-        Err("native epoch editor receipt reservation differs")
+        Err(NativeControlError::failed(
+            "native epoch editor receipt reservation differs"
+        ))
     );
     assert_eq!(
         lease.release_unaccepted(),
-        Err("native unaccepted source is not retiring")
+        Err(NativeControlError::failed(
+            "native unaccepted source is not retiring"
+        ))
     );
     // Cancellation can reach Root before the desktop owner disposes its
     // never-published candidate and its unclaimed reservation.
@@ -122,13 +129,15 @@ fn refused_unpublished_source_can_release_its_unclaimed_reservation() {
     let work = lock(&root.work);
     assert_eq!(
         lease.release_unaccepted(),
-        Err("native preparation is busy")
+        Err(NativeControlError::PreparationBusy)
     );
     drop(work);
     lease.release_unaccepted().unwrap();
     assert_eq!(
         lease.release_unaccepted(),
-        Err("native retiring edit reservation was already claimed")
+        Err(NativeControlError::failed(
+            "native retiring edit reservation was already claimed"
+        ))
     );
     drop(lease);
     root.advance_on_control(false);
@@ -171,7 +180,9 @@ fn refused_unpublished_source_can_release_its_unclaimed_reservation() {
     loop {
         match closed.cancel_unaccepted() {
             Ok(()) => break,
-            Err("native preparation is busy" | "native unaccepted source is not retiring") => {}
+            Err(NativeControlError::PreparationBusy) => {}
+            Err(NativeControlError::Failed(ref reason))
+                if reason == "native unaccepted source is not retiring" => {}
             Err(reason) => panic!("closed output cancellation failed: {reason}"),
         }
         assert!(
@@ -209,17 +220,21 @@ fn refused_unpublished_source_can_release_its_unclaimed_reservation() {
     claimed.claim(None).unwrap();
     assert_eq!(
         claimed.release_unaccepted(),
-        Err("native retiring edit reservation was already claimed")
+        Err(NativeControlError::failed(
+            "native retiring edit reservation was already claimed"
+        ))
     );
     assert_eq!(
         claimed.cancel_unaccepted(),
-        Err("native retiring edit reservation was already claimed")
+        Err(NativeControlError::failed(
+            "native retiring edit reservation was already claimed"
+        ))
     );
     assert!(root.retire_native_source(binding));
     let deadline = Instant::now() + Duration::from_millis(500);
     loop {
         match claimed.poll() {
-            Ok(Progress::Pending) | Err("native preparation is busy") => {}
+            Ok(Progress::Pending) | Err(NativeControlError::PreparationBusy) => {}
             Ok(Progress::Batch(receipt, _)) => claimed.acknowledge(receipt).unwrap(),
             Ok(Progress::Complete) => break,
             Ok(Progress::Disposition(_)) => panic!("unexpected retained edit sequence"),
@@ -345,7 +360,9 @@ fn shutdown_retains_every_pending_page_and_honors_only_exact_disposition() {
                     break;
                 }
                 Ok(Progress::Pending)
-                | Err("native preparation is busy" | "native edit observation is busy") => {}
+                | Err(
+                    NativeControlError::PreparationBusy | NativeControlError::EditObservationBusy,
+                ) => {}
                 _ => panic!("original worker did not deliver the active gesture prefix"),
             }
             assert!(Instant::now() < deadline);
@@ -406,9 +423,9 @@ fn shutdown_retains_every_pending_page_and_honors_only_exact_disposition() {
                 Ok(Progress::Disposition(receipt)) => break receipt,
                 Ok(Progress::Pending)
                 | Err(
-                    "native preparation is busy"
-                    | "native controller mailbox is busy"
-                    | "native edit observation is busy",
+                    NativeControlError::PreparationBusy
+                    | NativeControlError::ControllerMailboxBusy
+                    | NativeControlError::EditObservationBusy,
                 ) => {}
                 _ => panic!("original receipt did not reach project disposition"),
             }
@@ -472,7 +489,11 @@ fn shutdown_retains_every_pending_page_and_honors_only_exact_disposition() {
             }
         };
         assert!(matches!(
-            cell.cleanup_error, Some(hex_plugin_host::Error::Protocol(reason)) if reason == expected
+            cell.cleanup_error,
+            Some(hex_plugin_host::Error::Protocol(reason)) if reason == expected
+        ) || matches!(
+            cell.cleanup_error,
+            Some(hex_plugin_host::Error::Source(ref reason)) if reason == expected
         ));
         assert!(root.cleanup_failed());
     }
@@ -602,7 +623,8 @@ fn acknowledged_live_latency_remains_pending_without_blocking_the_reader() {
     loop {
         match root.poll_retiring_edits(binding) {
             Ok(Progress::Pending)
-            | Err("native preparation is busy" | "native edit observation is busy") => {}
+            | Err(NativeControlError::PreparationBusy | NativeControlError::EditObservationBusy) => {
+            }
             _ => panic!("unexpected startup receipt"),
         }
         let idle = root.work.try_lock().ok().is_some_and(|work| {
@@ -636,7 +658,8 @@ fn acknowledged_live_latency_remains_pending_without_blocking_the_reader() {
                 break ordinal;
             }
             Ok(Progress::Pending)
-            | Err("native preparation is busy" | "native edit observation is busy") => {}
+            | Err(NativeControlError::PreparationBusy | NativeControlError::EditObservationBusy) => {
+            }
             _ => panic!("latency observation failed"),
         }
         assert!(Instant::now() < until);
@@ -646,7 +669,8 @@ fn acknowledged_live_latency_remains_pending_without_blocking_the_reader() {
     while cycles < 2 {
         match root.poll_retiring_edits(binding) {
             Ok(Progress::Pending)
-            | Err("native preparation is busy" | "native edit observation is busy") => {}
+            | Err(NativeControlError::PreparationBusy | NativeControlError::EditObservationBusy) => {
+            }
             Ok(Progress::Batch(_, _)) => panic!("the same latency ordinal was redelivered"),
             _ => panic!("live latency reader failed"),
         }
@@ -674,9 +698,9 @@ fn acknowledged_live_latency_remains_pending_without_blocking_the_reader() {
             Ok(Progress::Complete) => break,
             Ok(Progress::Pending)
             | Err(
-                "native preparation is busy"
-                | "native edit observation is busy"
-                | "native controller mailbox is busy",
+                NativeControlError::PreparationBusy
+                | NativeControlError::EditObservationBusy
+                | NativeControlError::ControllerMailboxBusy,
             ) => {}
             _ => panic!("latency source did not retire"),
         }
@@ -810,7 +834,7 @@ fn retirement_case(
                     );
                     assert!(root.native_recovery_edits(binding, true).unwrap().is_none());
                 }
-                Ok(None) | Err("native preparation is busy") => {}
+                Ok(None) | Err(NativeControlError::PreparationBusy) => {}
                 Err(reason) => panic!("receipt observation failed: {reason}"),
             }
             assert!(Instant::now() < until, "admitted SDK read did not complete");
@@ -846,8 +870,8 @@ fn retirement_case(
         loop {
             match root.poll_native_controller_query(binding, previous_query) {
                 Ok(NativeWorkerControllerProgress::Page(_)) => break,
-                Ok(NativeWorkerControllerProgress::Pending) | Err("native preparation is busy") => {
-                }
+                Ok(NativeWorkerControllerProgress::Pending)
+                | Err(NativeControlError::PreparationBusy) => {}
                 _ => panic!("admitted controller reply was lost"),
             }
             assert!(
@@ -871,8 +895,8 @@ fn retirement_case(
                 {
                     break;
                 }
-                Ok(NativeWorkerControllerProgress::Pending) | Err("native preparation is busy") => {
-                }
+                Ok(NativeWorkerControllerProgress::Pending)
+                | Err(NativeControlError::PreparationBusy) => {}
                 _ => panic!("guarded controller query did not finish"),
             }
             assert!(Instant::now() < until, "guarded controller query timed out");
@@ -899,7 +923,9 @@ fn retirement_case(
                     break;
                 }
                 Ok(Progress::Pending)
-                | Err("native preparation is busy" | "native edit observation is busy") => {}
+                | Err(
+                    NativeControlError::PreparationBusy | NativeControlError::EditObservationBusy,
+                ) => {}
                 _ => panic!("live retiring source did not retain its batch"),
             }
             assert!(
@@ -923,7 +949,7 @@ fn retirement_case(
                     match root.poll_native_controller_query(binding, &query) {
                         Ok(NativeWorkerControllerProgress::Editor(state)) => break state,
                         Ok(NativeWorkerControllerProgress::Pending)
-                        | Err("native preparation is busy") => {}
+                        | Err(NativeControlError::PreparationBusy) => {}
                         _ => panic!("guarded detach failed after gesture end"),
                     }
                     assert!(Instant::now() < until);
@@ -939,7 +965,9 @@ fn retirement_case(
         loop {
             match root.poll_retiring_edits(binding) {
                 Ok(Progress::Pending)
-                | Err("native preparation is busy" | "native edit observation is busy") => {}
+                | Err(
+                    NativeControlError::PreparationBusy | NativeControlError::EditObservationBusy,
+                ) => {}
                 Ok(Progress::Batch(receipt, batch)) => {
                     edits.extend_from_slice(batch.edits.as_slice());
                     if retain {
@@ -979,9 +1007,9 @@ fn retirement_case(
         match root.poll_retiring_edits(binding) {
             Ok(Progress::Pending)
             | Err(
-                "native preparation is busy"
-                | "native edit observation is busy"
-                | "native controller mailbox is busy",
+                NativeControlError::PreparationBusy
+                | NativeControlError::EditObservationBusy
+                | NativeControlError::ControllerMailboxBusy,
             ) => {}
             Ok(Progress::Batch(receipt, batch)) => {
                 let again = root.poll_retiring_edits(binding).unwrap();
@@ -1030,7 +1058,9 @@ fn retirement_case(
                 root.acknowledge_retiring_edits(binding, receipt).unwrap();
             }
             Ok(Progress::Complete) => break,
-            Err("native editor gesture remains active") if active_gesture => {
+            Err(NativeControlError::Failed(ref reason))
+                if active_gesture && reason == "native editor gesture remains active" =>
+            {
                 refused_active_gesture = true;
                 std::fs::write(
                     std::env::var_os("HEX_ORIGINAL_EDITOR_END_RELEASE").unwrap(),

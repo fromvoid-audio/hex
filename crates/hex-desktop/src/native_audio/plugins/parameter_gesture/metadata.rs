@@ -202,8 +202,8 @@ fn extend_target(
             )
         };
         match result {
-            Ok(Progress::Pending) | Err("native preparation is busy" | "native source is busy") => {
-            }
+            Ok(Progress::Pending)
+            | Err(NativeControlError::PreparationBusy | NativeControlError::SourceBusy) => {}
             Ok(Progress::Armed {
                 id: actual,
                 steps: actual_steps,
@@ -221,7 +221,7 @@ fn extend_target(
             Err(reason) if failure.is_none() => {
                 // A source fence may refuse before consuming the SDK terminal.
                 // Drain without publication; closure leaves late custody in Root.
-                failure = Some(reason.to_owned());
+                failure = Some(reason.to_string());
             }
             Err(_) => {
                 return Err(refused(
@@ -259,9 +259,8 @@ fn find_target(
         let page = loop {
             cancelled |= cancellation.is_some_and(RequestCancellation::is_cancelled);
             match control.poll_native_source_controller_query_on_control(binding, &token) {
-                Ok(NativeWorkerControllerProgress::Pending) | Err("native preparation is busy") => {
-                    edits::poll_control(control)
-                }
+                Ok(NativeWorkerControllerProgress::Pending)
+                | Err(NativeControlError::PreparationBusy) => edits::poll_control(control),
                 Ok(NativeWorkerControllerProgress::Page(page)) => break page,
                 _ => return Err(refused("vst3 target metadata changed · refresh the list")),
             }

@@ -288,7 +288,11 @@ impl NativeAudioSink {
             if token.is_some_and(|token| {
                 matches!(
                     control.prepare_audio_candidate_on_control(token, |_| Ok(())),
-                    Err(reason) if reason != "candidate preparation is busy"
+                    Err(reason)
+                        if !matches!(
+                            reason,
+                            hex_audio::prepared::NativeControlError::CandidatePreparationBusy
+                        )
                 )
             }) {
                 self.verified.preparation = None;
@@ -340,14 +344,14 @@ impl NativeAudioSink {
             #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
             let quote_result = hosted_quote.unwrap_or_else(|| {
                 snapshot.candidate_reservation_quote().map_err(|error| {
-                    hex_audio::prepared::NativeControlError::Failed(format!(
+                    hex_audio::prepared::NativeControlError::failed(format!(
                         "this audio revision is unsupported: {error:?}"
                     ))
                 })
             });
             #[cfg(not(all(target_os = "macos", target_arch = "aarch64")))]
             let quote_result = snapshot.candidate_reservation_quote().map_err(|error| {
-                hex_audio::prepared::NativeControlError::Failed(format!(
+                hex_audio::prepared::NativeControlError::failed(format!(
                     "this audio revision is unsupported: {error:?}"
                 ))
             });
@@ -690,7 +694,10 @@ impl NativeAudioSink {
                 .prepare_audio_candidate_on_control(pending.token, |cell| prepare(cell, None));
             match prepared {
                 Ok(hex_audio::AudioCandidatePreparationProgress::Ready) => pending.built = true,
-                Err("candidate preparation is busy" | "native effect selection is busy") => {
+                Err(
+                    hex_audio::prepared::NativeControlError::CandidatePreparationBusy
+                    | hex_audio::prepared::NativeControlError::SelectionBusy,
+                ) => {
                     self.verified.preparation = Some(pending);
                     self.observe(context, "busy", EditorPublicationState::Busy);
                     return;
@@ -789,17 +796,23 @@ impl NativeAudioSink {
             // Transient admission states keep the built candidate for a later poll.
             // Streamed or native source construction may still be in flight or
             // retiring when the newer canonical state is ready to publish.
-            Err(
-                "playback publication already pending"
-                | "candidate publication queue is full"
-                | "candidate preparation is busy"
-                | "source construction is not sealed"
-                | "native source construction is not sealed",
-            ) => {
+            Err(hex_audio::prepared::NativeControlError::CandidatePreparationBusy) => {
                 self.verified.preparation = Some(pending);
                 self.observe(context, "busy", EditorPublicationState::Busy);
             }
-            Err(error) => self.fail_preparation(control, pending, error.into()),
+            Err(hex_audio::prepared::NativeControlError::Failed(ref reason))
+                if matches!(
+                    reason.as_ref(),
+                    "playback publication already pending"
+                        | "candidate publication queue is full"
+                        | "source construction is not sealed"
+                        | "native source construction is not sealed"
+                ) =>
+            {
+                self.verified.preparation = Some(pending);
+                self.observe(context, "busy", EditorPublicationState::Busy);
+            }
+            Err(error) => self.fail_preparation(control, pending, error.to_string()),
         }
     }
 

@@ -95,7 +95,7 @@ fn original_editor_perform_is_delivered_once_with_its_exact_pcm() {
                     break;
                 }
             }
-            Ok(None) | Err("native edit observation is busy") => {}
+            Ok(None) | Err(crate::prepared::NativeControlError::EditObservationBusy) => {}
             Err(error) => panic!("{error}"),
         }
         assert!(Instant::now() < deadline, "editor input was not queued");
@@ -134,7 +134,7 @@ fn original_editor_perform_is_delivered_once_with_its_exact_pcm() {
     loop {
         match owner.poll_parameter_edits_on_control() {
             Ok(Some(batch)) => edits.extend_from_slice(batch.as_slice()),
-            Ok(None) | Err("native edit observation is busy") => {}
+            Ok(None) | Err(crate::prepared::NativeControlError::EditObservationBusy) => {}
             Err(error) => panic!("{error}"),
         }
         if let Some(edit) = edits

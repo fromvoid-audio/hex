@@ -3,7 +3,7 @@
 use super::{verified_gain::VerifiedSource, *};
 use hex_audio::prepared::{
     AppliedAudioSource, CancellablePublicationReceipt, DeviceInsertConsent, FreshRuntimeFence,
-    PublicationControl,
+    NativeControlError, PublicationControl,
 };
 use hex_session::service::{RequestCancellation, VerifiedGraphEditAttempt};
 
@@ -35,7 +35,7 @@ impl Edit {
             hex_audio::AudioCandidateTicket,
             CancellablePublicationReceipt,
         ),
-        &'static str,
+        NativeControlError,
     > {
         match self.transition {
             Transition::DeviceInsert(approval) => {
@@ -82,13 +82,17 @@ impl Edit {
                 let (observation, _) = control
                     .capture_running_transport_fence()
                     .filter(|(_, current)| *current == fence)
-                    .ok_or("tempo edit lost its running transport")?;
+                    .ok_or_else(|| {
+                        NativeControlError::failed("tempo edit lost its running transport")
+                    })?;
                 // Let the page worker service up to four callback quanta
                 // before the scheduled performance-frame cut.
                 let frame = observation
                     .performance_frame
                     .checked_add(TEMPO_CUT_LEAD_FRAMES)
-                    .ok_or("tempo cut performance frame exhausted")?;
+                    .ok_or_else(|| {
+                        NativeControlError::failed("tempo cut performance frame exhausted")
+                    })?;
                 control.stage_verified_tempo_cut(token, context, self.predecessor, fence, frame)
             }
         }

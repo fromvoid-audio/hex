@@ -195,7 +195,9 @@ fn retiring_unsealed_source_keeps_built_verified_candidate_for_retry() {
             .unwrap()
             .stage_audio_candidate_preparation(token, snapshot.context().project_generation)
             .err(),
-        Some("native source construction is not sealed"),
+        Some(hex_audio::prepared::NativeControlError::failed(
+            "native source construction is not sealed"
+        )),
     );
 
     sink.drive_verified(&mut output);

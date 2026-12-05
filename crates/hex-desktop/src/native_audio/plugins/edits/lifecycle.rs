@@ -16,9 +16,10 @@ impl Plugins {
             match control.try_native_source_program_frontier_on_control(binding) {
                 Ok(frontier) if frontier != ForeignProgramFrontier::Unknown => return frontier,
                 Ok(ForeignProgramFrontier::Unknown)
-                | Err("native preparation is busy" | "native source is busy")
-                    if std::time::Instant::now() < deadline =>
-                {
+                | Err(
+                    hex_audio::prepared::NativeControlError::PreparationBusy
+                    | hex_audio::prepared::NativeControlError::SourceBusy,
+                ) if std::time::Instant::now() < deadline => {
                     poll_control(control);
                 }
                 _ => return ForeignProgramFrontier::Unknown,

@@ -157,7 +157,7 @@ impl Hosting {
         canonical: &NativeDeviceState,
         selection: &AuthoredSelection,
         playing: bool,
-    ) -> Result<CanonicalBasesCapture, String> {
+    ) -> Result<CanonicalBasesCapture, crate::prepared::NativeControlError> {
         self.begin_canonical_query(
             output,
             CanonicalQueryRequest {
@@ -182,7 +182,7 @@ impl Hosting {
         binding: Binding,
         canonical: &NativeDeviceState,
         selection: &AuthoredSelection,
-    ) -> Result<CanonicalBasesCapture, String> {
+    ) -> Result<CanonicalBasesCapture, crate::prepared::NativeControlError> {
         self.begin_canonical_query(
             output,
             CanonicalQueryRequest {
@@ -200,7 +200,8 @@ impl Hosting {
         &self,
         output: &mut PublicationControl,
         request: CanonicalQueryRequest<'_>,
-    ) -> Result<CanonicalBasesCapture, String> {
+    ) -> Result<CanonicalBasesCapture, crate::prepared::NativeControlError> {
+        use crate::prepared::NativeControlError;
         let CanonicalQueryRequest {
             source,
             binding,
@@ -209,9 +210,12 @@ impl Hosting {
             playing,
             fence,
         } = request;
-        let identity = Self::saved_identity_on_control(canonical)?;
+        let identity =
+            Self::saved_identity_on_control(canonical).map_err(NativeControlError::failed)?;
         if selection.parameters().0 != identity.class {
-            return Err("native canonical base class differs".into());
+            return Err(NativeControlError::failed(
+                "native canonical base class differs",
+            ));
         }
         let (rate, epoch, original) = match fence {
             Some(fence) => {
@@ -391,7 +395,7 @@ impl CanonicalBasesCapture {
                         }
                         Err(error) => {
                             self.phase = Phase::Finished;
-                            return Some(Err(error));
+                            return Some(Err(error.to_string()));
                         }
                     }
                 }
@@ -460,16 +464,21 @@ impl CanonicalBasesCapture {
                 output
                     .restore_native_source_state_on_control(self.scratch, canonical, &mut cancelled)
                     .and_then(|restored| {
-                        let (facts, quantum, input_channels) =
-                            restored.ok_or("native canonical base warm restore refused")?;
+                        use crate::prepared::NativeControlError;
+                        let (facts, quantum, input_channels) = restored.ok_or_else(|| {
+                            NativeControlError::failed("native canonical base warm restore refused")
+                        })?;
                         let sibling = prepared_from_quiescent_facts(
                             self.original,
                             quantum,
                             input_channels,
                             facts,
-                        )?;
+                        )
+                        .map_err(NativeControlError::failed)?;
                         if !compatible(self.prepared, sibling, self.original) {
-                            return Err("native canonical base processing metadata differs");
+                            return Err(NativeControlError::failed(
+                                "native canonical base processing metadata differs",
+                            ));
                         }
                         if self.selection.parameters().1.is_empty() {
                             if !interrupted
@@ -502,10 +511,13 @@ impl CanonicalBasesCapture {
                     )
                 };
                 metadata.and_then(|metadata| {
-                    let metadata =
-                        metadata.ok_or("native canonical base metadata is unavailable")?;
+                    use crate::prepared::NativeControlError;
+                    let metadata = metadata.ok_or_else(|| {
+                        NativeControlError::failed("native canonical base metadata is unavailable")
+                    })?;
                     let (values, steps) =
-                        extract_quiescent_bases(self.selection.parameters().1, &metadata)?;
+                        extract_quiescent_bases(self.selection.parameters().1, &metadata)
+                            .map_err(NativeControlError::failed)?;
                     self.values = values;
                     self.steps = steps;
                     if !interrupted
@@ -532,7 +544,9 @@ impl CanonicalBasesCapture {
         } else if let Err(error) = next {
             if matches!(
                 error,
-                "native preparation is busy" | "native source is busy"
+                crate::prepared::NativeControlError::PreparationBusy
+                    | crate::prepared::NativeControlError::SourceBusy
+                    | crate::prepared::NativeControlError::SelectionBusy
             ) {
                 self.last_busy = true;
             } else {
@@ -540,7 +554,7 @@ impl CanonicalBasesCapture {
                     output.disable_warm_scratch_native_source_on_control(self.original);
                     self.fallback_to_cold = true;
                 }
-                self.phase = Phase::Retire(Err(error.into()));
+                self.phase = Phase::Retire(Err(error.to_string()));
             }
         }
         None
@@ -579,13 +593,13 @@ impl CanonicalBasesCapture {
             },
         };
         match output.approve_native_canonical_processing_on_control(&facts) {
-            Err("native preparation is busy") => {
+            Err(crate::prepared::NativeControlError::PreparationBusy) => {
                 self.last_busy = true;
                 None
             }
             result => {
                 self.phase = Phase::Finished;
-                let result = result.map_err(str::to_owned).and_then(|state| {
+                let result = result.map_err(|error| error.to_string()).and_then(|state| {
                     if is_cancelled() || !self.source_matches(output) {
                         return Err("native canonical base query cancelled".into());
                     }
@@ -602,31 +616,37 @@ impl CanonicalBasesCapture {
         &mut self,
         output: &PublicationControl,
         prepared: PreparedForeignProcessor,
-    ) -> Result<(), &'static str> {
+    ) -> Result<(), crate::prepared::NativeControlError> {
+        use crate::prepared::NativeControlError;
         if !compatible(self.prepared, prepared, self.original) {
-            return Err("native canonical base processing metadata differs");
+            return Err(NativeControlError::failed(
+                "native canonical base processing metadata differs",
+            ));
         }
-        let metadata = output
-            .native_source_metadata(self.scratch)
-            .map_err(|error| match error.as_str() {
-                "native preparation is busy" => "native preparation is busy",
-                "native source is busy" => "native source is busy",
-                _ => "native canonical base metadata is unavailable",
-            })?;
+        let metadata =
+            output
+                .native_source_metadata(self.scratch)
+                .map_err(|error| match error {
+                    NativeControlError::PreparationBusy => NativeControlError::PreparationBusy,
+                    NativeControlError::SourceBusy => NativeControlError::SourceBusy,
+                    _ => {
+                        NativeControlError::failed("native canonical base metadata is unavailable")
+                    }
+                })?;
         self.values = copy_values(
             self.selection.parameters().1,
             metadata.authored_base_values(),
-        )?;
+        )
+        .map_err(NativeControlError::failed)?;
         // The private restored instance has already established the exact
         // class and compatible processing profile. An unlaned state has no
         // parameter capabilities to read or claim.
         if self.selection.parameters().1.is_empty() {
             return Ok(());
         }
-        let canonical = self
-            .canonical
-            .as_ref()
-            .ok_or("native canonical base state is unavailable")?;
+        let canonical = self.canonical.as_ref().ok_or_else(|| {
+            NativeControlError::failed("native canonical base state is unavailable")
+        })?;
         let identity = self.identity;
         let steps = output
             .with_native_effect_definition(&[self.scratch], |definition| {
@@ -658,11 +678,11 @@ impl CanonicalBasesCapture {
                 }
                 Ok(steps)
             })
-            .map_err(|error| match error.as_str() {
-                "native effect preparation is busy" | "native effect selection is busy" => {
-                    "native preparation is busy"
+            .map_err(|error| match error {
+                NativeControlError::PreparationBusy | NativeControlError::SelectionBusy => {
+                    NativeControlError::PreparationBusy
                 }
-                _ => "native canonical capabilities are unavailable",
+                _ => NativeControlError::failed("native canonical capabilities are unavailable"),
             })?;
         self.steps = steps;
         Ok(())
