@@ -7,6 +7,8 @@ pub(super) struct Signal {
     pub(super) blocks: AtomicU64,
     pub(super) wakeups: AtomicU64,
     pub(super) offline: Option<OfflineProgress>,
+    pub(super) live_waiters: std::sync::atomic::AtomicUsize,
+    pub(super) live_progress: OfflineProgress,
     #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
     pub(super) editor_plan: EditorPlanSignal,
     #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
@@ -46,7 +48,6 @@ pub(super) struct OfflineProgress {
 // immediately on new work or revocation. Bounded timeouts keep idle deadline
 // restoration and safety liveness checks responsive with ~20 wakeups/sec max.
 pub(super) const OFFLINE_IDLE: Duration = Duration::from_millis(10);
-pub(super) const LIVE_POLL: Duration = Duration::from_micros(50);
 pub(super) const QUIET_TRANSPORT: Duration = Duration::from_millis(80);
 pub(super) const LIVE_EVENT_IDLE_PARK: Duration = Duration::from_millis(50);
 #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
@@ -75,6 +76,8 @@ impl Signal {
             blocks: AtomicU64::new(0),
             wakeups: AtomicU64::new(0),
             offline: offline.then(OfflineProgress::default),
+            live_waiters: std::sync::atomic::AtomicUsize::new(0),
+            live_progress: OfflineProgress::default(),
             #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
             editor_plan: EditorPlanSignal::default(),
             #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
@@ -115,8 +118,48 @@ impl Signal {
             self.blocks.store(blocks, Release);
             offline.changed.notify_one();
         } else {
-            self.blocks.store(blocks, Release);
+            self.blocks
+                .store(blocks, std::sync::atomic::Ordering::SeqCst);
+            if self.live_waiters.load(std::sync::atomic::Ordering::SeqCst) != 0 {
+                let _guard = self
+                    .live_progress
+                    .lock
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner);
+                self.live_progress.changed.notify_all();
+            }
         }
+    }
+
+    pub(super) fn notify_waiters(&self) {
+        if let Some(offline) = &self.offline {
+            let _guard = offline
+                .lock
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            offline.changed.notify_all();
+        }
+        if self.live_waiters.load(std::sync::atomic::Ordering::SeqCst) != 0 {
+            let _guard = self
+                .live_progress
+                .lock
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            self.live_progress.changed.notify_all();
+        }
+    }
+
+    #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+    pub(super) fn wait_control_cadence(&self, wait: Duration) {
+        if wait.is_zero() {
+            return;
+        }
+        let guard = self
+            .live_progress
+            .lock
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let _ = self.live_progress.changed.wait_timeout(guard, wait);
     }
 
     #[cfg(all(target_os = "macos", target_arch = "aarch64"))]

@@ -277,7 +277,11 @@ impl WaveExecutor for AudioWorkerPool {
         {
             return Err(chain);
         }
-        let slot_index = self.staged;
+        let Some(slot_index) =
+            (self.staged..self.slots.len()).find(|&idx| self.slots[idx].is_some())
+        else {
+            return Err(chain);
+        };
         let Some(slot) = self.slots[slot_index].as_mut() else {
             return Err(chain);
         };
@@ -292,7 +296,7 @@ impl WaveExecutor for AudioWorkerPool {
             stage_arrivals,
         );
         self.slot_owners[slot_index] = owner_index;
-        self.staged += 1;
+        self.staged = slot_index + 1;
         Ok(slot_index)
     }
 
@@ -316,7 +320,11 @@ impl WaveExecutor for AudioWorkerPool {
         {
             return Err(chain);
         }
-        let slot_index = self.staged;
+        let Some(slot_index) =
+            (self.staged..self.slots.len()).find(|&idx| self.slots[idx].is_some())
+        else {
+            return Err(chain);
+        };
         let Some(slot) = self.slots[slot_index].as_mut() else {
             return Err(chain);
         };
@@ -334,7 +342,7 @@ impl WaveExecutor for AudioWorkerPool {
             stage_arrivals,
         );
         self.slot_owners[slot_index] = owner_index;
-        self.staged += 1;
+        self.staged = slot_index + 1;
         Ok(slot_index)
     }
 
@@ -546,12 +554,19 @@ impl WaveExecutor for AudioWorkerPool {
 
             if completed_tasks < pushed_tasks {
                 // At least one live worker is currently mid-DSP holding a track's
-                // `Box<WaveTaskSlot>`. Yield so the preempted live worker completes
-                // its single in-flight slot and returns its live `NativeRuntimeChain`
-                // rather than replacing it with `NativeRuntimeChain::empty()`.
+                // `Box<WaveTaskSlot>`. Yield up to `live_worker_recovery_budget` so
+                // a transiently OS-preempted worker completes its single in-flight
+                // slot and returns its live `NativeRuntimeChain`, while preventing
+                // a genuinely hung worker from wedging the audio callback forever.
+                let recovery_start = Instant::now();
+                let mut recovery_timed_out = false;
                 while completed_tasks < pushed_tasks
                     && self.any_pending_worker_alive(&worker_dispatched, &worker_done)
                 {
+                    if recovery_start.elapsed() >= self.live_worker_recovery_budget {
+                        recovery_timed_out = true;
+                        break;
+                    }
                     thread::yield_now();
                     self.drain_unstarted_ready_inline(current_uniform, &mut completed_tasks);
                     self.drain_worker_done_queues(&mut completed_tasks, &mut sampled_ns);
@@ -571,6 +586,14 @@ impl WaveExecutor for AudioWorkerPool {
                     &mut completed_tasks,
                     &mut sampled_ns,
                 );
+                if recovery_timed_out && (completed_tasks < pushed_tasks || remaining_workers > 0) {
+                    self.shared.worker_exited.store(true, Release);
+                    for w in 0..self.workers.len() {
+                        if worker_dispatched[w] && !worker_done[w] {
+                            self.workers[w].exited.store(true, Release);
+                        }
+                    }
+                }
                 break;
             }
 

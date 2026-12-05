@@ -6,11 +6,12 @@ use crate::input_devices::InputDeviceId;
 use crate::sample_recording::takes::{
     FRAME_BYTES, HEADER, MAX_FRAMES, encode_frames, write_header,
 };
+#[cfg(test)]
+use std::thread;
 use std::{
     fs::{File, OpenOptions},
     io::{self, Seek, SeekFrom, Write},
     path::{Path, PathBuf},
-    thread,
     time::Duration,
 };
 
@@ -101,15 +102,19 @@ trait Source {
     type Stamp: Copy + Ord;
     fn start(&mut self);
     fn read(&mut self) -> Result<Option<Block<Self::Stamp>>, InputEnd>;
+    fn wait_for_data(&mut self);
     fn stop(&self);
 }
 impl Source for InputCapture {
     type Stamp = cpal::StreamInstant;
     fn start(&mut self) {
         loop {
+            let seen = self.worker.shared.control_snapshot();
             match self.phase() {
                 super::InputPhase::Opening | super::InputPhase::Starting => {
-                    thread::sleep(Duration::from_millis(1));
+                    self.worker
+                        .shared
+                        .wait_control_since(seen, Duration::from_millis(5));
                 }
                 super::InputPhase::Ready => {
                     self.start_on_control();
@@ -140,6 +145,23 @@ impl Source for InputCapture {
     }
     fn read(&mut self) -> Result<Option<Block<Self::Stamp>>, InputEnd> {
         self.read_block()
+    }
+    fn wait_for_data(&mut self) {
+        let seen = self.worker.shared.control_snapshot();
+        if !self.input.is_empty()
+            || self.prefetched.is_some()
+            || self
+                .worker
+                .shared
+                .terminal
+                .load(std::sync::atomic::Ordering::Acquire)
+                != 0
+        {
+            return;
+        }
+        self.worker
+            .shared
+            .wait_control_since(seen, Duration::from_millis(1));
     }
     fn stop(&self) {
         self.stop_on_control();
@@ -204,7 +226,7 @@ fn run_from<S: Source, W: Output>(
         let block = match source.read() {
             Ok(Some(block)) => block,
             Ok(None) => {
-                thread::sleep(Duration::from_millis(1));
+                source.wait_for_data();
                 continue;
             }
             Err(InputEnd::Stopped) => {
@@ -308,6 +330,7 @@ mod tests {
             );
             self.blocks.pop_front().unwrap_or(Err(InputEnd::Stopped))
         }
+        fn wait_for_data(&mut self) {}
         fn stop(&self) {
             self.stopped.set(true);
         }
@@ -527,6 +550,7 @@ mod tests {
             stop: std::sync::atomic::AtomicBool::new(true),
             fault: AtomicU8::new(super::super::OPEN_FAILED),
             terminal: AtomicU8::new(super::super::OPEN_FAILED + 1),
+            control_wake: crate::WakeSignal::new(),
         });
         let (sender, error) = mpsc::sync_channel(1);
         sender.send("microphone unavailable".into()).unwrap();
@@ -627,5 +651,101 @@ mod tests {
         assert!(result.is_err());
         assert!(input.stopped.get());
         assert!(!input.started);
+    }
+
+    #[test]
+    fn start_and_data_wait_wake_immediately_on_stop_signal() {
+        use std::sync::{Arc, Barrier, atomic::AtomicU8, mpsc};
+        use std::time::Instant;
+
+        let shared = Arc::new(super::super::Shared {
+            phase: AtomicU8::new(super::super::OPENING),
+            stop: std::sync::atomic::AtomicBool::new(false),
+            fault: AtomicU8::new(super::super::NO_FAULT),
+            terminal: AtomicU8::new(0),
+            control_wake: crate::WakeSignal::new(),
+        });
+        let waiter_shared = Arc::clone(&shared);
+        let entered = Arc::new(Barrier::new(2));
+        let waiter_entered = Arc::clone(&entered);
+        let waiter = thread::spawn(move || {
+            let seen = waiter_shared.control_snapshot();
+            waiter_entered.wait();
+            let started = Instant::now();
+            waiter_shared.wait_control_since(seen, Duration::from_millis(500));
+            started.elapsed()
+        });
+        entered.wait();
+        let notify_at = Instant::now();
+        shared
+            .stop
+            .store(true, std::sync::atomic::Ordering::Release);
+        shared.notify_control();
+        let waited = waiter.join().unwrap();
+        assert!(
+            waited < Duration::from_millis(100) && notify_at.elapsed() < Duration::from_millis(50),
+            "expected immediate input control_wake wakeup, waited={waited:?}"
+        );
+
+        // Full InputCapture path: stop wakes write_input_take cleanly and promptly.
+        let temp = Temp::new();
+        let (_, input) = rtrb::RingBuffer::new(super::super::PACKETS);
+        let shared = Arc::new(super::super::Shared {
+            phase: AtomicU8::new(super::super::OPENING),
+            stop: std::sync::atomic::AtomicBool::new(false),
+            fault: AtomicU8::new(super::super::NO_FAULT),
+            terminal: AtomicU8::new(0),
+            control_wake: crate::WakeSignal::new(),
+        });
+        let worker_shared = Arc::clone(&shared);
+        let worker = thread::spawn(move || {
+            while !worker_shared
+                .stop
+                .load(std::sync::atomic::Ordering::Acquire)
+            {
+                thread::park_timeout(Duration::from_millis(5));
+            }
+            worker_shared.terminal.store(
+                super::super::NO_FAULT + 1,
+                std::sync::atomic::Ordering::Release,
+            );
+            worker_shared
+                .phase
+                .store(super::super::FINISHED, std::sync::atomic::Ordering::Release);
+            worker_shared.notify_control();
+        });
+        let (_err_tx, error) = mpsc::sync_channel(1);
+        let capture = InputCapture {
+            worker: super::super::CaptureWorker {
+                shared,
+                handle: worker,
+                error,
+            },
+            id: format!("{}:test-input", cpal::default_host().id())
+                .parse()
+                .unwrap(),
+            config: super::super::InputConfig {
+                sample_rate: 48_000,
+                channels: 1,
+            },
+            input,
+            prefetched: None,
+            preroll_frames: 0,
+            recording_ready: None,
+        };
+        let stop = capture.stop_handle_on_control();
+        let stop_thread = thread::spawn(move || {
+            thread::sleep(Duration::from_millis(2));
+            stop.stop_on_control();
+        });
+        let started = Instant::now();
+        let take = write_input_take(capture, &temp.0).unwrap();
+        let elapsed = started.elapsed();
+        stop_thread.join().unwrap();
+        assert!(matches!(take.end, InputTakeEnd::Empty));
+        assert!(
+            elapsed < Duration::from_millis(100),
+            "write_input_take stop wakeup lingered: {elapsed:?}"
+        );
     }
 }

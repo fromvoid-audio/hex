@@ -187,6 +187,7 @@ fn stop_handle_remains_usable_after_capture_moves_to_a_reader_worker() {
         stop: AtomicBool::new(false),
         fault: AtomicU8::new(NO_FAULT),
         terminal: AtomicU8::new(0),
+        control_wake: crate::WakeSignal::new(),
     });
     let worker_state = Arc::clone(&state);
     let worker = thread::spawn(move || {
@@ -241,6 +242,7 @@ fn custody_waits_for_both_original_callback_owners() {
         stop: AtomicBool::new(false),
         fault: AtomicU8::new(NO_FAULT),
         terminal: AtomicU8::new(0),
+        control_wake: crate::WakeSignal::new(),
     });
     let writer: Writer<cpal::StreamInstant> = Writer {
         output: WriterOutput::Recording {
@@ -275,6 +277,7 @@ fn worker_reports_failure_only_after_both_callback_owners_return() {
             stop: AtomicBool::new(false),
             fault: AtomicU8::new(NO_FAULT),
             terminal: AtomicU8::new(0),
+            control_wake: crate::WakeSignal::new(),
         });
         let writer = Writer::<cpal::StreamInstant> {
             output: WriterOutput::Recording {

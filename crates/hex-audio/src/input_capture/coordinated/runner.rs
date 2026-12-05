@@ -26,14 +26,19 @@ pub(super) const POLL: Duration = Duration::from_millis(1);
 const PREPARE_TIMEOUT: Duration = Duration::from_secs(5);
 const STOP_TIMEOUT: Duration = Duration::from_secs(5);
 
+struct CoordinatorSignals {
+    ready: Arc<AtomicU8>,
+    start_permitted: Arc<AtomicBool>,
+    wake: Arc<crate::WakeSignal>,
+}
+
 /// Control-side job handle. Stop and Drop only request asynchronous stop; they
 /// never join a worker or wait for either native callback.
 pub struct CoordinatedJob {
     input_stop: InputStop,
     result: Receiver<CoordinatedOutcome>,
     path: PathBuf,
-    ready: Arc<AtomicU8>,
-    start_permitted: Arc<AtomicBool>,
+    signals: CoordinatorSignals,
 }
 
 impl CoordinatedJob {
@@ -43,15 +48,17 @@ impl CoordinatedJob {
     /// True once capture is active and the WAV header exists. On CoreAudio,
     /// preparation has also retained a packet covered by output history.
     pub fn input_capturing_on_control(&self) -> bool {
-        self.ready.load(Acquire) & 1 != 0
+        self.signals.ready.load(Acquire) & 1 != 0
     }
     /// Permit a gated job to start input after its monitor is acknowledged.
     /// A concurrent stop may still win; this never waits for either worker.
     pub fn permit_input_start_on_control(&self) {
-        self.start_permitted.store(true, Release);
+        self.signals.start_permitted.store(true, Release);
+        self.signals.wake.notify();
     }
     pub fn stop_on_control(&self) {
-        self.ready.fetch_or(2, AcqRel);
+        self.signals.ready.fetch_or(2, AcqRel);
+        self.signals.wake.notify();
         self.input_stop.stop_on_control();
     }
     /// `Disconnected` means there is no unread result, either because the
@@ -170,9 +177,13 @@ pub(super) fn spawn_with_writer_start(
     }
     let input_stop = input.stop_handle_on_control();
     let ready = Arc::new(AtomicU8::new(0));
-    let worker_ready = Arc::clone(&ready);
     let start_permitted = Arc::new(AtomicBool::new(initially_permitted));
-    let worker_permitted = Arc::clone(&start_permitted);
+    let wake = Arc::new(crate::WakeSignal::new());
+    let worker_signals = CoordinatorSignals {
+        ready: Arc::clone(&ready),
+        start_permitted: Arc::clone(&start_permitted),
+        wake: Arc::clone(&wake),
+    };
     let worker_path = path.clone();
     let (sender, result) = mpsc::sync_channel(1);
     thread::Builder::new()
@@ -182,8 +193,7 @@ pub(super) fn spawn_with_writer_start(
                 input,
                 output,
                 worker_path,
-                worker_ready,
-                worker_permitted,
+                worker_signals,
                 Timeouts {
                     prepare: prepare_timeout,
                     stop: stop_timeout,
@@ -196,8 +206,11 @@ pub(super) fn spawn_with_writer_start(
         input_stop,
         result,
         path,
-        ready,
-        start_permitted,
+        signals: CoordinatorSignals {
+            ready,
+            start_permitted,
+            wake,
+        },
     })
 }
 
@@ -217,8 +230,7 @@ fn prepare_output_history(
     input: &mut InputCapture,
     output: &mut Reader,
     index: &mut OutputClockIndex,
-    ready: &AtomicU8,
-    start_permitted: &AtomicBool,
+    signals: &CoordinatorSignals,
     prepare_start: Instant,
     prepare_timeout: Duration,
 ) -> Result<(), CoordinatedFailure> {
@@ -226,7 +238,8 @@ fn prepare_output_history(
     let mut timing_frames = 0_u64;
     let mut graph_latency = None;
     loop {
-        if ready.load(Acquire) & 2 != 0 {
+        let seen = signals.wake.snapshot();
+        if signals.ready.load(Acquire) & 2 != 0 {
             output.stop();
             return Err(CoordinatedFailure::CancelledBeforeInput);
         }
@@ -279,10 +292,18 @@ fn prepare_output_history(
             checked += 1;
         }
         let output_ready = graph_latency.is_some_and(|latency| timing_frames > u64::from(latency));
-        if output_ready && start_permitted.load(Acquire) {
+        if output_ready && signals.start_permitted.load(Acquire) {
             return Ok(());
         }
-        if prepare_start.elapsed() >= prepare_timeout {
+        let Some(remaining) = prepare_timeout.checked_sub(prepare_start.elapsed()) else {
+            output.stop();
+            return Err(if output_ready {
+                CoordinatedFailure::MonitorPrepareTimeout
+            } else {
+                CoordinatedFailure::OutputPrepareTimeout
+            });
+        };
+        if remaining.is_zero() {
             output.stop();
             return Err(if output_ready {
                 CoordinatedFailure::MonitorPrepareTimeout
@@ -290,7 +311,7 @@ fn prepare_output_history(
                 CoordinatedFailure::OutputPrepareTimeout
             });
         }
-        thread::sleep(POLL);
+        signals.wake.wait_since(seen, remaining.min(POLL));
     }
 }
 
@@ -298,7 +319,7 @@ fn drain_same_clock_preroll(
     input: &mut InputCapture,
     output: &mut Reader,
     index: &mut OutputClockIndex,
-    ready: &AtomicU8,
+    signals: &CoordinatorSignals,
     prepare_start: Instant,
     prepare_timeout: Duration,
 ) -> Result<(), CoordinatedFailure> {
@@ -319,7 +340,8 @@ fn drain_same_clock_preroll(
     };
     let mut order = PrerollOrder::default();
     loop {
-        if ready.load(Acquire) & 2 != 0 {
+        let seen = signals.wake.snapshot();
+        if signals.ready.load(Acquire) & 2 != 0 {
             output.stop();
             return Err(CoordinatedFailure::CancelledBeforeInput);
         }
@@ -380,11 +402,15 @@ fn drain_same_clock_preroll(
                 });
             }
         }
-        if prepare_start.elapsed() >= prepare_timeout {
+        let Some(remaining) = prepare_timeout.checked_sub(prepare_start.elapsed()) else {
+            output.stop();
+            return Err(CoordinatedFailure::InputPrepareTimeout);
+        };
+        if remaining.is_zero() {
             output.stop();
             return Err(CoordinatedFailure::InputPrepareTimeout);
         }
-        thread::sleep(POLL);
+        signals.wake.wait_since(seen, remaining.min(POLL));
     }
 }
 
@@ -394,19 +420,12 @@ fn wait_writer_exit(
     stop_timeout: Duration,
     reason: CoordinatedFailure,
 ) -> CoordinatedFailure {
-    let abort_start = Instant::now();
-    loop {
-        match input_result.try_recv() {
-            Ok(_) | Err(TryRecvError::Disconnected) => {
-                let _ = writer_handle.join();
-                return reason;
-            }
-            Err(TryRecvError::Empty) => {}
+    match input_result.recv_timeout(stop_timeout) {
+        Ok(_) | Err(mpsc::RecvTimeoutError::Disconnected) => {
+            let _ = writer_handle.join();
+            reason
         }
-        if abort_start.elapsed() >= stop_timeout {
-            return CoordinatedFailure::InputStopTimeout;
-        }
-        thread::sleep(POLL);
+        Err(mpsc::RecvTimeoutError::Timeout) => CoordinatedFailure::InputStopTimeout,
     }
 }
 
@@ -414,6 +433,7 @@ struct InputWriterControl<'a> {
     path: &'a Path,
     ready: &'a Arc<AtomicU8>,
     stop: &'a InputStop,
+    wake: &'a Arc<crate::WakeSignal>,
     stop_timeout: Duration,
 }
 
@@ -424,18 +444,27 @@ fn run_input_writer(
     control: InputWriterControl<'_>,
     writer: impl FnOnce(InputCapture, &Path) -> io::Result<InputTake> + Send + 'static,
 ) -> Result<InputTake, CoordinatedFailure> {
+    struct NotifyOnDrop(Arc<crate::WakeSignal>);
+    impl Drop for NotifyOnDrop {
+        fn drop(&mut self) {
+            self.0.notify();
+        }
+    }
     let InputWriterControl {
         path,
         ready,
         stop,
+        wake,
         stop_timeout,
     } = control;
     input.recording_ready = Some(Arc::clone(ready));
     let (send_input, input_result) = mpsc::sync_channel(1);
     let writer_path = path.to_path_buf();
+    let writer_wake = Arc::clone(wake);
     let writer_handle = match thread::Builder::new()
         .name("hex-input-take-writer".into())
         .spawn(move || {
+            let _notify = NotifyOnDrop(writer_wake);
             let result = writer(input, &writer_path);
             let _ = send_input.try_send(result);
         }) {
@@ -447,6 +476,7 @@ fn run_input_writer(
     };
     let mut stop_requested = None;
     loop {
+        let seen = wake.snapshot();
         if ready.load(Acquire) & 2 != 0 && ready.load(Acquire) & 1 == 0 {
             stop.stop_on_control();
             output.stop();
@@ -496,14 +526,21 @@ fn run_input_writer(
             }
             Err(TryRecvError::Empty) => {}
         }
-        if ready.load(Acquire) & 2 != 0 {
+        let wait = if ready.load(Acquire) & 2 != 0 {
             let at = stop_requested.get_or_insert_with(Instant::now);
-            if at.elapsed() >= stop_timeout {
+            let Some(remaining) = stop_timeout.checked_sub(at.elapsed()) else {
+                output.stop();
+                return Err(CoordinatedFailure::InputStopTimeout);
+            };
+            if remaining.is_zero() {
                 output.stop();
                 return Err(CoordinatedFailure::InputStopTimeout);
             }
-        }
-        thread::sleep(POLL);
+            remaining.min(POLL)
+        } else {
+            POLL
+        };
+        wake.wait_since(seen, wait);
     }
 }
 
@@ -517,6 +554,7 @@ fn finish_output_stop(
     output.stop();
     let stop_start = Instant::now();
     loop {
+        let seen = output.wake_generation();
         match index.poll(&mut output) {
             Err(error) => return failure(path, Some(take), CoordinatedFailure::OutputIndex(error)),
             Ok(Some(End::Stopped)) => {
@@ -534,10 +572,13 @@ fn finish_output_stop(
             }
             Ok(None) => {}
         }
-        if stop_start.elapsed() >= stop_timeout {
+        let Some(remaining) = stop_timeout.checked_sub(stop_start.elapsed()) else {
+            return failure(path, Some(take), CoordinatedFailure::OutputStopTimeout);
+        };
+        if remaining.is_zero() {
             return failure(path, Some(take), CoordinatedFailure::OutputStopTimeout);
         }
-        thread::sleep(POLL);
+        output.wait_for_activity(seen, remaining.min(POLL));
     }
 }
 
@@ -545,8 +586,7 @@ fn coordinate(
     mut input: InputCapture,
     mut output: Reader,
     path: PathBuf,
-    ready: Arc<AtomicU8>,
-    start_permitted: Arc<AtomicBool>,
+    signals: CoordinatorSignals,
     timeouts: Timeouts,
     writer: impl FnOnce(InputCapture, &Path) -> io::Result<InputTake> + Send + 'static,
 ) -> CoordinatedOutcome {
@@ -560,14 +600,13 @@ fn coordinate(
         &mut input,
         &mut output,
         &mut index,
-        &ready,
-        &start_permitted,
+        &signals,
         prepare_start,
         timeouts.prepare,
     ) {
         return failure(path, None, reason);
     }
-    if ready.load(Acquire) & 2 != 0 {
+    if signals.ready.load(Acquire) & 2 != 0 {
         output.stop();
         return failure(path, None, CoordinatedFailure::CancelledBeforeInput);
     }
@@ -587,14 +626,14 @@ fn coordinate(
             &mut input,
             &mut output,
             &mut index,
-            &ready,
+            &signals,
             prepare_start,
             timeouts.prepare,
         )
     {
         return failure(path, None, reason);
     }
-    if ready.load(Acquire) & 2 != 0 {
+    if signals.ready.load(Acquire) & 2 != 0 {
         output.stop();
         return failure(path, None, CoordinatedFailure::CancelledBeforeInput);
     }
@@ -604,8 +643,9 @@ fn coordinate(
         &mut index,
         InputWriterControl {
             path: &path,
-            ready: &ready,
+            ready: &signals.ready,
             stop: &stop,
+            wake: &signals.wake,
             stop_timeout: timeouts.stop,
         },
         writer,

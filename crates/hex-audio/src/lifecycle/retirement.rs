@@ -2,11 +2,10 @@
 
 use super::open::{LifecycleMessage, service};
 use super::{
-    AudioLifecycleFailure, CompletedStreamHandle, LIFECYCLE_STATUS, LifecycleStatus, Retirement,
-    SERVICE, SPECTRUM_SHUTDOWN_FAILURES, quarantine_retirement,
+    AudioLifecycleFailure, CompletedStreamHandle, LIFECYCLE_STATUS, LifecycleStatus,
+    RETIREMENT_PROGRESS, Retirement, SERVICE, SPECTRUM_SHUTDOWN_FAILURES, quarantine_retirement,
 };
 use cpal::traits::StreamTrait;
-use std::thread;
 use std::time::Duration;
 
 pub(crate) fn prepare_candidate_cleanup() -> Result<(), String> {
@@ -56,6 +55,7 @@ pub(super) fn retire_prepared_output(mut retirement: Retirement) {
     let mut progress = RetirementProgress::default();
     let mut retry_delay = Duration::from_millis(5);
     loop {
+        let seen = RETIREMENT_PROGRESS.snapshot();
         if progress.advance(&LIFECYCLE_STATUS, || retirement_tick(&mut retirement)) {
             return;
         }
@@ -69,15 +69,22 @@ pub(super) fn retire_prepared_output(mut retirement: Retirement) {
             quarantine_retirement(retirement);
             return;
         }
-        // Transient backend pause refusal or pending quiescence: retry with
-        // bounded backoff without latching a permanent lifecycle failure.
-        #[allow(unused_mut)]
-        let mut delay = retry_delay;
-        #[cfg(feature = "worker-test-support")]
-        if retirement.headless {
-            delay = Duration::from_millis(5);
-        }
-        thread::sleep(delay);
+        // Transient backend pause refusal or pending quiescence: wait on the
+        // retirement progress condvar with bounded backoff so control-side
+        // teardown wakes immediately without latching a permanent failure.
+        let delay = {
+            #[cfg(feature = "worker-test-support")]
+            if retirement.headless {
+                Duration::from_millis(5)
+            } else {
+                retry_delay
+            }
+            #[cfg(not(feature = "worker-test-support"))]
+            {
+                retry_delay
+            }
+        };
+        RETIREMENT_PROGRESS.wait_since(seen, delay);
         retry_delay = (retry_delay * 2).min(Duration::from_millis(250));
     }
 }

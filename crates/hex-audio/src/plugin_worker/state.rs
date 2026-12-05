@@ -245,6 +245,7 @@ impl Reaper {
     }
     pub fn revoke(&self) {
         self.control.revoke();
+        self.completed.notify_waiters();
         self.wake_worker();
     }
     pub(super) fn wake_worker(&self) {
@@ -272,7 +273,36 @@ impl Reaper {
                 );
             }
         } else {
-            thread::sleep(timeout.min(LIVE_POLL));
+            struct WaiterGuard<'a>(&'a std::sync::atomic::AtomicUsize);
+            impl Drop for WaiterGuard<'_> {
+                fn drop(&mut self) {
+                    self.0.fetch_sub(1, std::sync::atomic::Ordering::SeqCst);
+                }
+            }
+            self.completed
+                .live_waiters
+                .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            let _waiter = WaiterGuard(&self.completed.live_waiters);
+            let guard = self
+                .completed
+                .live_progress
+                .lock
+                .lock()
+                .map_err(|_| Fault::Protocol)?;
+            if self
+                .completed
+                .blocks
+                .load(std::sync::atomic::Ordering::SeqCst)
+                < target
+            {
+                drop(
+                    self.completed
+                        .live_progress
+                        .changed
+                        .wait_timeout(guard, timeout.min(OFFLINE_IDLE))
+                        .map_err(|_| Fault::Protocol)?,
+                );
+            }
         }
         Ok(())
     }

@@ -632,3 +632,40 @@ fn invalid_capture_is_refused_and_consumes_a_sequence() {
     let queued = consumer.pop().expect("valid capture after malformed input");
     assert_eq!(queued.sequence, 2);
 }
+
+#[test]
+fn stop_signal_wakes_idle_worker_immediately() {
+    let signal = Arc::new(StopSignal::new(false));
+    let waiter_signal = Arc::clone(&signal);
+    let entered = Arc::new(std::sync::Barrier::new(2));
+    let waiter_entered = Arc::clone(&entered);
+    let waiter = thread::spawn(move || {
+        waiter_entered.wait();
+        let started = Instant::now();
+        waiter_signal.wait_timeout(Duration::from_millis(500));
+        started.elapsed()
+    });
+    entered.wait();
+    thread::sleep(Duration::from_millis(2));
+    let stop_at = Instant::now();
+    signal.request_stop();
+    let total_wait = waiter.join().unwrap();
+    let wakeup_latency = stop_at.elapsed();
+    assert!(
+        total_wait < Duration::from_millis(100) && wakeup_latency < Duration::from_millis(50),
+        "expected immediate stop condvar wakeup, total={total_wait:?} latency={wakeup_latency:?}"
+    );
+
+    let (capture, reader, reaper) = spawn_spectrum_worker(stamp(1, 1, 48_000, 1)).unwrap();
+    // Let worker enter its idle wait, then verify shutdown wakes promptly.
+    thread::sleep(Duration::from_millis(2));
+    drop(capture);
+    drop(reader);
+    let shutdown_at = Instant::now();
+    reaper.shutdown_and_join().unwrap();
+    let shutdown_elapsed = shutdown_at.elapsed();
+    assert!(
+        shutdown_elapsed < Duration::from_millis(50),
+        "spectrum worker shutdown lingered: {shutdown_elapsed:?}"
+    );
+}

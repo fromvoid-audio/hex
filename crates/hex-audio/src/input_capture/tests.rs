@@ -154,6 +154,7 @@ pub(super) fn channel(channels: usize) -> (Writer<u64>, Consumer<Block<u64>>, Ar
         stop: AtomicBool::new(false),
         fault: AtomicU8::new(NO_FAULT),
         terminal: AtomicU8::new(0),
+        control_wake: crate::WakeSignal::new(),
     });
     (
         Writer {
@@ -185,6 +186,7 @@ pub(super) fn monitored_channel(
         stop: AtomicBool::new(false),
         fault: AtomicU8::new(NO_FAULT),
         terminal: AtomicU8::new(0),
+        control_wake: crate::WakeSignal::new(),
     });
     let id = format!("{}:test-input", cpal::default_host().id())
         .parse()

@@ -113,6 +113,7 @@ pub struct Control {
     incoming: Producer<Capture>,
     retired: Consumer<Capture>,
     active: Option<Arc<AtomicU8>>,
+    active_wake: Option<Arc<crate::WakeSignal>>,
     rate: u32,
 }
 
@@ -120,6 +121,7 @@ pub struct Reader {
     full: Consumer<Packet>,
     recycle: Producer<Packet>,
     state: Arc<AtomicU8>,
+    wake: Arc<crate::WakeSignal>,
     sources: Box<[Source]>,
     rate: u32,
     expected_source: Option<crate::prepared::AppliedAudioSource>,
@@ -158,6 +160,7 @@ pub(crate) fn channel(rate: u32) -> (Control, Callback) {
             incoming,
             retired,
             active: None,
+            active_wake: None,
             rate,
         },
         Callback {
@@ -283,6 +286,7 @@ impl Control {
                 .map_err(|_| Invalid("sample recording reserve is full"))?;
         }
         let state = Arc::new(AtomicU8::new(PENDING));
+        let wake = Arc::new(crate::WakeSignal::new());
         self.incoming
             .push(Capture {
                 layout,
@@ -297,10 +301,12 @@ impl Control {
             })
             .map_err(|_| Invalid("sample recording start is already pending"))?;
         self.active = Some(state.clone());
+        self.active_wake = Some(Arc::clone(&wake));
         Ok(Reader {
             full: captured,
             recycle,
             state,
+            wake,
             sources,
             rate: self.rate,
             expected_source,
@@ -320,11 +326,17 @@ impl Control {
         if let Some(state) = &self.active {
             request_stop(state);
         }
+        if let Some(wake) = &self.active_wake {
+            wake.notify();
+        }
     }
 
     pub fn reclaim(&mut self) {
         if self.retired.pop().is_ok() {
             self.active = None;
+            if let Some(wake) = self.active_wake.take() {
+                wake.notify();
+            }
         }
     }
 
@@ -358,6 +370,18 @@ impl Reader {
 
     pub fn stop(&self) {
         request_stop(&self.state);
+        self.wake.notify();
+    }
+
+    pub(crate) fn wake_generation(&self) -> u64 {
+        self.wake.snapshot()
+    }
+
+    pub(crate) fn wait_for_activity(&self, seen: u64, timeout: std::time::Duration) {
+        if !self.full.is_empty() || self.full.is_abandoned() {
+            return;
+        }
+        self.wake.wait_since(seen, timeout);
     }
 
     /// Drain up to one pool of committed blocks on the recording worker.

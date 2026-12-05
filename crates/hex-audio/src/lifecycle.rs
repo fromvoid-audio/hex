@@ -36,7 +36,6 @@ use std::{
         },
         mpsc::{SyncSender, TrySendError},
     },
-    thread,
     time::Duration,
 };
 
@@ -143,9 +142,12 @@ pub fn audio_lifecycle_failure() -> Option<AudioLifecycleFailure> {
 }
 
 static OCCUPIED: AtomicBool = AtomicBool::new(false);
+static LEASE_SIGNAL: crate::WakeSignal = crate::WakeSignal::new();
 static OPEN_STATE: OnceLock<Arc<OpenState>> = OnceLock::new();
 static SERVICE: OnceLock<Result<SyncSender<LifecycleMessage<Opened, Retirement>>, String>> =
     OnceLock::new();
+static SERVICE_QUEUE_SIGNAL: crate::WakeSignal = crate::WakeSignal::new();
+static RETIREMENT_PROGRESS: crate::WakeSignal = crate::WakeSignal::new();
 // Defensive fallback if the service unexpectedly exits or a genuine callback
 // custody violation occurs. Static storage retains fenced retirements until
 // process exit so their exclusive lease stays held and no second stream can
@@ -166,6 +168,7 @@ fn quarantine_retirement(retirement: Retirement) {
 
 fn try_send_retirement_bounded<T, R>(
     sender: &SyncSender<LifecycleMessage<T, R>>,
+    signal: &crate::WakeSignal,
     mut retirement: R,
     mut cleanup: Option<crate::candidate_custody::CandidateRoot>,
     timeout: Duration,
@@ -173,15 +176,20 @@ fn try_send_retirement_bounded<T, R>(
     let deadline = std::time::Instant::now() + timeout;
     let mut backoff = Duration::from_millis(1);
     loop {
+        let seen = signal.snapshot();
         match sender.try_send(LifecycleMessage::Retire(retirement, cleanup)) {
             Ok(()) => return Ok(()),
             Err(TrySendError::Full(LifecycleMessage::Retire(value, root))) => {
-                if std::time::Instant::now() >= deadline {
+                let Some(remaining) = deadline.checked_duration_since(std::time::Instant::now())
+                else {
+                    return Err(value);
+                };
+                if remaining.is_zero() {
                     return Err(value);
                 }
                 retirement = value;
                 cleanup = root;
-                thread::sleep(backoff);
+                signal.wait_since(seen, remaining.min(backoff));
                 backoff = (backoff * 2).min(Duration::from_millis(20));
             }
             Err(TrySendError::Disconnected(LifecycleMessage::Retire(value, _))) => {
@@ -197,6 +205,11 @@ fn try_send_retirement_bounded<T, R>(
     }
 }
 
+#[cfg(feature = "worker-test-support")]
+pub(crate) fn notify_retirement_progress() {
+    RETIREMENT_PROGRESS.notify();
+}
+
 pub(crate) struct Lease;
 impl Lease {
     pub fn acquire() -> Result<Self, String> {
@@ -210,10 +223,21 @@ impl Lease {
             .ok()
             .map(|_| Self)
     }
+
+    #[cfg(feature = "worker-test-support")]
+    pub(crate) fn release_generation() -> u64 {
+        LEASE_SIGNAL.snapshot()
+    }
+
+    #[cfg(feature = "worker-test-support")]
+    pub(crate) fn wait_released_since(seen: u64, timeout: Duration) -> u64 {
+        LEASE_SIGNAL.wait_since(seen, timeout)
+    }
 }
 impl Drop for Lease {
     fn drop(&mut self) {
         OCCUPIED.store(false, Release);
+        LEASE_SIGNAL.notify();
     }
 }
 
@@ -355,6 +379,7 @@ impl Drop for StreamOwner {
             Ok(sender) => {
                 match try_send_retirement_bounded(
                     sender,
+                    &SERVICE_QUEUE_SIGNAL,
                     retirement,
                     cleanup,
                     RETIRE_ENQUEUE_TIMEOUT,

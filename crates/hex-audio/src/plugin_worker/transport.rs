@@ -140,11 +140,13 @@ pub(super) fn transport_runner_with_setup(
         match guard.owner_mut() {
             Some(state) => {
                 if let Err(error) = setup(state) {
+                    published.notify_waiters();
                     return Completion { fault: Some(error) };
                 }
                 state.worker.register_wakeup_thread();
             }
             None => {
+                published.notify_waiters();
                 return Completion {
                     fault: Some(Fault::Protocol),
                 };
@@ -427,6 +429,7 @@ pub(super) fn transport_runner_with_setup(
                 break;
             }
         }
+        published.notify_waiters();
         Completion { fault }
     }
 }

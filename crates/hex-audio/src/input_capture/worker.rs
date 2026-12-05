@@ -41,6 +41,7 @@ impl InputStop {
 
 pub(super) fn request_stop(shared: &Shared, worker: &thread::Thread) {
     shared.stop.store(true, Release);
+    shared.notify_control();
     worker.unpark();
 }
 
@@ -174,11 +175,13 @@ impl CaptureWorker {
                     Ok(Ok(())) => {}
                     Ok(Err(reason)) => {
                         worker_state.fail(OPEN_FAILED);
+                        worker_state.notify_control();
                         let _ = error_sender.try_send(reason);
                     }
                     Err(_) => {
                         worker_state.fail(WORKER_FAILED);
                         worker_state.phase.store(STOPPING, Release);
+                        worker_state.notify_control();
                         // Uncertain native ownership stays on this worker.
                         loop {
                             thread::park_timeout(Duration::from_secs(60));
@@ -205,6 +208,7 @@ impl CaptureWorker {
             .compare_exchange(READY, STARTING, AcqRel, Acquire)
             .is_ok();
         if accepted {
+            self.shared.notify_control();
             self.handle.thread().unpark();
         }
         accepted && !self.shared.stop.load(Acquire)
@@ -264,10 +268,12 @@ impl Custody {
 
 pub(super) fn finish_worker(mut custody: Custody, shared: &Shared) {
     shared.phase.store(STOPPING, Release);
+    shared.notify_control();
     // A blocking or panicking native destructor is contained on this worker.
     // An uncertain owner is retained with the lease held.
     if catch_unwind(AssertUnwindSafe(|| drop(custody.stream.take()))).is_err() {
         shared.fail(WORKER_FAILED);
+        shared.notify_control();
         loop {
             thread::park_timeout(Duration::from_secs(60));
         }
@@ -279,6 +285,7 @@ pub(super) fn finish_worker(mut custody: Custody, shared: &Shared) {
     let fault = shared.fault.load(Acquire);
     shared.terminal.store(fault.saturating_add(1), Release);
     shared.phase.store(FINISHED, Release);
+    shared.notify_control();
 }
 
 fn run_worker(
@@ -370,6 +377,7 @@ fn run_worker(
         return Ok(());
     }
     shared.phase.store(READY, Release);
+    shared.notify_control();
     while !shared.stop.load(Acquire) {
         if shared.phase.load(Acquire) == STARTING {
             let stream = custody
@@ -381,6 +389,7 @@ fn run_worker(
                 .map_err(|error| format!("audio input start failed: {error}"))?;
             if !shared.stop.load(Acquire) {
                 shared.phase.store(CAPTURING, Release);
+                shared.notify_control();
             }
         }
         thread::park_timeout(Duration::from_millis(5));
