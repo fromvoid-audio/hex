@@ -524,6 +524,25 @@ impl Tree {
     }
 }
 
+/// Outermost-to-innermost ancestor directories from `ancestor` down to
+/// `target`'s parent, used to expand collapsed branches toward a target file.
+pub(super) fn ancestor_chain(ancestor: &Path, target: &Path) -> Vec<PathBuf> {
+    let mut chain = Vec::new();
+    let mut current = target.parent();
+    while let Some(dir) = current {
+        if !dir.starts_with(ancestor) {
+            break;
+        }
+        chain.push(dir.to_path_buf());
+        if dir == ancestor {
+            break;
+        }
+        current = dir.parent();
+    }
+    chain.reverse();
+    chain
+}
+
 /// Collision-free element identity from native path bytes; display labels remain names only.
 pub(in crate::editor::browser) fn row_id(path: &Path) -> String {
     const PREFIX: &str = "browser-path-";
@@ -979,5 +998,79 @@ mod tests {
         let second = PathBuf::from(std::ffi::OsString::from_vec(b"/root/\xfe.wav".to_vec()));
         assert_eq!(first.to_string_lossy(), second.to_string_lossy());
         assert_ne!(row_id(&first), row_id(&second));
+    }
+
+    #[test]
+    fn ancestor_chain_orders_outermost_to_innermost_and_opening_closes_unrelated_branches() {
+        let drums = PathBuf::from("/drums");
+        let kicks = drums.join("kicks");
+        let vintage = kicks.join("vintage");
+        let snares = drums.join("snares");
+        let kick = vintage.join("kick1.wav");
+        assert_eq!(
+            ancestor_chain(&kicks, &kick),
+            vec![kicks.clone(), vintage.clone()]
+        );
+        assert_eq!(
+            ancestor_chain(&drums, &kick),
+            vec![drums.clone(), kicks.clone(), vintage.clone()]
+        );
+        assert_eq!(
+            ancestor_chain(&kicks, &kicks.join("direct.wav")),
+            vec![kicks.clone()]
+        );
+        assert!(ancestor_chain(&snares, &kick).is_empty());
+        assert!(ancestor_chain(&kicks, &kicks).is_empty());
+
+        let mut tree = Tree::default();
+        let base = Arc::new(vec![
+            entry(&kicks, EntryKind::Directory),
+            entry(&snares, EntryKind::Directory),
+        ]);
+        tree.open(snares.clone(), false);
+        let req = tree.next().unwrap();
+        tree.complete(
+            req,
+            Ok(listing(
+                &snares,
+                vec![entry(snares.join("snare1.wav"), EntryKind::WaveAudio)],
+            )),
+        );
+        assert!(tree.expanded.contains(&snares));
+
+        for dir in ancestor_chain(&kicks, &kick) {
+            tree.open(dir, false);
+        }
+        assert!(
+            !tree.expanded.contains(&snares),
+            "expanding a new random branch collapses unrelated sibling branches"
+        );
+        assert!(tree.expanded.contains(&kicks));
+        assert!(tree.expanded.contains(&vintage));
+
+        let req_kicks = tree.next().unwrap();
+        assert_eq!(req_kicks.path, kicks);
+        tree.complete(
+            req_kicks,
+            Ok(listing(&kicks, vec![entry(&vintage, EntryKind::Directory)])),
+        );
+        let req_vintage = tree.next().unwrap();
+        assert_eq!(req_vintage.path, vintage);
+        tree.complete(
+            req_vintage,
+            Ok(listing(&vintage, vec![entry(&kick, EntryKind::WaveAudio)])),
+        );
+        let rows = tree.visible(base, "", Files::All);
+        assert_eq!(
+            rows.iter()
+                .map(|row| row.path.as_path())
+                .collect::<Vec<_>>(),
+            [
+                kicks.as_path(),
+                vintage.as_path(),
+                kick.as_path(),
+                snares.as_path(),
+            ]
+        );
     }
 }

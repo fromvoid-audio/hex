@@ -1,7 +1,9 @@
 //! One random rank in the current filtered file projection (`r`) or across all
-//! subfolders inside the active place and filter context (`cmd+r`). This owner
-//! never scans disk, inserts project content, or prepares audio. Existing row
-//! offsets/history, UniformList and selection audition retain those contracts.
+//! subfolders inside the active place and filter context (`cmd+r`), expanding
+//! collapsed ancestor folders automatically so the picked file is focused. This
+//! owner never scans disk directly, inserts project content, or prepares audio.
+//! Existing tree workers, row offsets/history, UniformList and selection
+//! audition retain those contracts.
 use super::random_rank::{audio_count_excluding, audio_index, audio_index_excluding};
 use super::*;
 use gpui::{Bounds, Pixels, fill, point, size};
@@ -97,9 +99,73 @@ impl EditorView {
         indexed
     }
 
+    fn focus_visible_random_sample(&mut self, path: &std::path::Path, cx: &App) -> bool {
+        let visible = self.browser_visible_entries(cx);
+        let files_start = self.browser_file_row_start(cx);
+        let Some(visible_index) = visible.iter().position(|entry| entry.path == path) else {
+            return false;
+        };
+        let Some(row) = files_start.checked_add(visible_index) else {
+            return false;
+        };
+        self.browser.selected_index = row;
+        self.browser
+            .scroll
+            .scroll_to_item(row, gpui::ScrollStrategy::Top);
+        true
+    }
+
+    fn deepest_visible_ancestor_path(&self, path: &std::path::Path, cx: &App) -> Option<PathBuf> {
+        let visible = self.browser_visible_entries(cx);
+        visible
+            .iter()
+            .filter(|entry| entry.kind == EntryKind::Directory && path.starts_with(&entry.path))
+            .max_by_key(|entry| entry.path.components().count())
+            .map(|entry| entry.path.clone())
+    }
+
+    fn highlight_deepest_visible_ancestor(&mut self, path: &std::path::Path, cx: &App) {
+        let visible = self.browser_visible_entries(cx);
+        let files_start = self.browser_file_row_start(cx);
+        if let Some(ancestor_index) = visible
+            .iter()
+            .enumerate()
+            .filter(|(_, entry)| {
+                entry.kind == EntryKind::Directory && path.starts_with(&entry.path)
+            })
+            .max_by_key(|(_, entry)| entry.path.components().count())
+            .map(|(index, _)| index)
+            && let Some(row) = files_start.checked_add(ancestor_index)
+        {
+            self.browser.selected_index = row;
+            self.browser
+                .scroll
+                .scroll_to_item(row, gpui::ScrollStrategy::Top);
+        }
+    }
+
+    /// Completes focus/scroll to a `Cmd+R` sample once its automatically
+    /// expanded ancestor folders finish scanning. Keeps audition running across
+    /// intermediate directory completions.
+    pub(super) fn reconcile_random_context_reveal(&mut self, cx: &mut Context<Self>) -> bool {
+        let Some(picked) = self.browser.random_context_sample.clone() else {
+            return false;
+        };
+        if !self.browser.open || !self.browser.results_focused {
+            self.browser.random_context_sample = None;
+            return false;
+        }
+        if self.focus_visible_random_sample(&picked.path, cx) {
+            self.browser.random_context_sample = None;
+        } else {
+            self.highlight_deepest_visible_ancestor(&picked.path, cx);
+        }
+        true
+    }
+
     /// Picks a random audio sample across all subfolders in the active browser
-    /// place/section and current filter context (`Cmd+R`) without expanding
-    /// collapsed folders.
+    /// place/section and current filter context (`Cmd+R`), automatically
+    /// expanding collapsed ancestor folders to focus and scroll to the file.
     pub(in crate::editor) fn browser_random_sample_in_context(
         &mut self,
         window: &mut Window,
@@ -122,36 +188,18 @@ impl EditorView {
         let Some(picked) = pool.get(index).cloned() else {
             return;
         };
-        let visible = self.browser_visible_entries(cx);
-        let files_start = self.browser_file_row_start(cx);
         self.checkpoint_browser_history(cx);
-        if let Some(visible_index) = visible.iter().position(|entry| entry.path == picked.path)
-            && let Some(row) = files_start.checked_add(visible_index)
-        {
+        if self.focus_visible_random_sample(&picked.path, cx) {
             self.browser.random_context_sample = None;
-            self.browser.selected_index = row;
-            self.browser
-                .scroll
-                .scroll_to_item(row, gpui::ScrollStrategy::Top);
         } else {
-            // Keep collapsed folders collapsed; highlight the nearest visible
-            // ancestor folder while binding preview, replay, tags, and Enter
-            // insertion to the picked sample.
             self.browser.random_context_sample = Some(picked.clone());
-            if let Some(ancestor_index) = visible
-                .iter()
-                .enumerate()
-                .filter(|(_, entry)| {
-                    entry.kind == EntryKind::Directory && picked.path.starts_with(&entry.path)
-                })
-                .max_by_key(|(_, entry)| entry.path.components().count())
-                .map(|(index, _)| index)
-                && let Some(row) = files_start.checked_add(ancestor_index)
-            {
-                self.browser.selected_index = row;
-                self.browser
-                    .scroll
-                    .scroll_to_item(row, gpui::ScrollStrategy::Top);
+            if let Some(ancestor) = self.deepest_visible_ancestor_path(&picked.path, cx) {
+                self.expand_browser_ancestors(&ancestor, &picked.path, cx);
+            }
+            if self.focus_visible_random_sample(&picked.path, cx) {
+                self.browser.random_context_sample = None;
+            } else {
+                self.highlight_deepest_visible_ancestor(&picked.path, cx);
             }
         }
         self.browser.results_focused = true;

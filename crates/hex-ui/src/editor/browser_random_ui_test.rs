@@ -1,4 +1,5 @@
 //! Shared button/key action over the real filtered virtual list and focus scopes.
+use super::super::tree;
 use super::*;
 
 fn click_random(visual: &mut VisualTestContext) {
@@ -176,8 +177,20 @@ fn r_types_in_search_and_does_not_pick_from_arrangement_focus(cx: &mut TestAppCo
     );
 }
 
+fn click_random_in_context(visual: &mut VisualTestContext) {
+    let button = visual.debug_bounds("browser-random-sample").unwrap();
+    visual.simulate_click(
+        button.center(),
+        Modifiers {
+            platform: true,
+            ..Modifiers::default()
+        },
+    );
+    visual.run_until_parked();
+}
+
 #[gpui::test]
-fn cmd_r_plays_random_samples_across_collapsed_subfolders_without_expanding_and_respects_place_scope(
+fn cmd_r_expands_collapsed_subfolders_to_focus_actual_sample_and_respects_place_scope(
     cx: &mut TestAppContext,
 ) {
     cx.update(super::super::super::bind_editor_keys);
@@ -187,13 +200,14 @@ fn cmd_r_plays_random_samples_across_collapsed_subfolders_without_expanding_and_
 
     let place_a = directory.0.join("drums");
     let kicks = place_a.join("kicks");
+    let kicks_deep = kicks.join("vintage");
     let snares = place_a.join("snares");
     let place_b = directory.0.join("synths");
     let pads = place_b.join("pads");
-    for dir in [&kicks, &snares, &pads] {
+    for dir in [&kicks_deep, &snares, &pads] {
         std::fs::create_dir_all(dir).expect("create subfolder");
     }
-    let kick_path = kicks.join("Kick_É.WAV");
+    let kick_path = kicks_deep.join("Kick_É.WAV");
     let snare_path = snares.join("Snare_東京.WAV");
     let pad_path = pads.join("pad1.wav");
     for file in [&kick_path, &snare_path, &pad_path] {
@@ -242,10 +256,10 @@ fn cmd_r_plays_random_samples_across_collapsed_subfolders_without_expanding_and_
         assert_eq!(view.browser_visible_entries(cx).len(), 2);
     });
 
-    // `Cmd+R` picks across collapsed subfolders inside `place_a` without expanding them.
+    // `Cmd+R` expands collapsed ancestor folders automatically and focuses the actual file.
     visual.simulate_keystrokes("cmd-r");
     visual.run_until_parked();
-    let first_pick = editor.read_with(visual, |view, cx| {
+    let (first_pick, first_index) = editor.read_with(visual, |view, cx| {
         let picked = view
             .browser_selected_sample(cx)
             .expect("cmd-r must select a sample");
@@ -254,78 +268,195 @@ fn cmd_r_plays_random_samples_across_collapsed_subfolders_without_expanding_and_
             "cmd-r must stay within the active place; got {picked:?}"
         );
         assert_ne!(picked, pad_path);
+        assert!(
+            view.browser.random_context_sample.is_none(),
+            "revealed sample must be focused directly in the tree, not detached"
+        );
+        let focused = view.browser_selected_entry(cx).expect("focused sample row");
+        assert_eq!(focused.kind, EntryKind::WaveAudio);
+        assert_eq!(focused.path, picked);
         assert_eq!(
             crate::theme::text(view.browser_selected_label(cx)).as_ref(),
             picked.file_name().unwrap().to_str().unwrap(),
             "tag editor label must identify the sample being edited"
         );
-        assert_eq!(
-            view.browser_visible_entries(cx).len(),
-            2,
-            "cmd-r must not expand collapsed folders"
-        );
         assert_eq!(view.browser.playback_generation, 1);
         assert_eq!(view.browser.playback_path.as_ref(), Some(&picked));
-        let highlighted = view.browser_selected_entry(cx).expect("highlighted folder");
-        assert_eq!(highlighted.kind, EntryKind::Directory);
-        assert!(picked.starts_with(&highlighted.path));
-        picked
+        if picked == kick_path {
+            assert_eq!(
+                view.browser.tree.disclosure(&kicks),
+                tree::Disclosure::Expanded
+            );
+            assert_eq!(
+                view.browser.tree.disclosure(&kicks_deep),
+                tree::Disclosure::Expanded
+            );
+            assert_eq!(
+                view.browser.tree.disclosure(&snares),
+                tree::Disclosure::Collapsed
+            );
+        } else {
+            assert_eq!(
+                view.browser.tree.disclosure(&snares),
+                tree::Disclosure::Expanded
+            );
+            assert_eq!(
+                view.browser.tree.disclosure(&kicks),
+                tree::Disclosure::Collapsed
+            );
+        }
+        (picked, view.browser.selected_index)
     });
+    let first_selector = Box::leak(format!("browser-entry-{first_index}").into_boxed_str());
+    assert!(visual.debug_bounds(first_selector).is_some());
 
-    // Second `Cmd+R` avoids immediate repeat and jumps to the other subfolder's sample.
-    visual.simulate_keystrokes("cmd-r");
-    visual.run_until_parked();
+    // Second `Cmd+R` avoids immediate repeat, collapses the previous branch,
+    // and expands the other subfolder to focus its actual sample.
+    click_random_in_context(visual);
     let second_pick = editor.read_with(visual, |view, cx| {
         let picked = view
             .browser_selected_sample(cx)
             .expect("second cmd-r must select a sample");
         assert!(picked == kick_path || picked == snare_path);
         assert_ne!(picked, first_pick);
-        assert_eq!(view.browser_visible_entries(cx).len(), 2);
+        assert!(view.browser.random_context_sample.is_none());
+        let focused = view.browser_selected_entry(cx).expect("focused sample row");
+        assert_eq!(focused.kind, EntryKind::WaveAudio);
+        assert_eq!(focused.path, picked);
         assert_eq!(view.browser.playback_generation, 2);
         assert_eq!(view.browser.playback_path.as_ref(), Some(&picked));
+        if picked == kick_path {
+            assert_eq!(
+                view.browser.tree.disclosure(&kicks),
+                tree::Disclosure::Expanded
+            );
+            assert_eq!(
+                view.browser.tree.disclosure(&kicks_deep),
+                tree::Disclosure::Expanded
+            );
+            assert_eq!(
+                view.browser.tree.disclosure(&snares),
+                tree::Disclosure::Collapsed
+            );
+        } else {
+            assert_eq!(
+                view.browser.tree.disclosure(&snares),
+                tree::Disclosure::Expanded
+            );
+            assert_eq!(
+                view.browser.tree.disclosure(&kicks),
+                tree::Disclosure::Collapsed
+            );
+        }
         picked
     });
 
-    // `Right` replays the randomly picked sample without expanding its collapsed folder.
+    // `Right` replays the focused sample row directly.
     visual.simulate_keystrokes("right");
     visual.run_until_parked();
     editor.read_with(visual, |view, cx| {
         assert_eq!(view.browser.playback_generation, 3);
         assert_eq!(view.browser.playback_path.as_ref(), Some(&second_pick));
-        assert_eq!(view.browser_visible_entries(cx).len(), 2);
+        assert_eq!(view.browser_selected_entry(cx).unwrap().path, second_pick);
     });
 
-    // `Down` clears the detached random context sample and resumes ordinary row navigation.
-    visual.simulate_keystrokes("down");
+    // `Left` moves from the focused file up to its parent folder cleanly.
+    visual.simulate_keystrokes("left");
+    visual.run_until_parked();
+    editor.read_with(visual, |view, cx| {
+        let parent = view.browser_selected_entry(cx).expect("parent folder");
+        assert_eq!(parent.kind, EntryKind::Directory);
+        assert_eq!(second_pick.parent(), Some(parent.path.as_path()));
+    });
+
+    // While a folder scan is in flight, audition starts immediately and completing
+    // the scan focuses the actual file without interrupting playback.
+    editor.update(visual, |view, cx| {
+        for folder in [&kicks, &snares] {
+            if view.browser.tree.disclosure(folder) == tree::Disclosure::Expanded {
+                view.toggle_browser_folder(folder.clone(), true, cx);
+            }
+        }
+        view.browser.selected_index = 0;
+        cx.notify();
+    });
+    visual.run_until_parked();
+    let gate = editor.update(visual, |view, _| view.browser.tree.test_gate_next_scan());
+    visual.simulate_keystrokes("cmd-r");
+    visual.run_until_parked();
+    assert!(gate.reached.load(std::sync::atomic::Ordering::Acquire));
+    let pending_pick = editor.read_with(visual, |view, cx| {
+        let picked = view.browser_selected_sample(cx).expect("pending pick");
+        assert_eq!(view.browser.playback_generation, 4);
+        assert_eq!(view.browser.playback_path.as_ref(), Some(&picked));
+        assert!(view.browser.random_context_sample.is_some());
+        picked
+    });
+    gate.release();
     visual.run_until_parked();
     editor.read_with(visual, |view, cx| {
         assert!(view.browser.random_context_sample.is_none());
-        assert!(view.browser_selected_sample(cx).is_none());
+        let focused = view.browser_selected_entry(cx).expect("revealed file");
+        assert_eq!(focused.kind, EntryKind::WaveAudio);
+        assert_eq!(focused.path, pending_pick);
         assert_eq!(
-            crate::theme::text(view.browser_selected_label(cx)).as_ref(),
-            view.browser_selected_entry(cx).unwrap().name
+            view.browser.playback_generation, 4,
+            "completing folder scan must not restart or stop audition"
+        );
+        assert_eq!(view.browser.playback_path.as_ref(), Some(&pending_pick));
+    });
+
+    // Navigating away before a gated scan completes cancels the pending reveal
+    // so scan completion does not hijack selection back.
+    editor.update(visual, |view, cx| {
+        for folder in [&kicks, &snares] {
+            if view.browser.tree.disclosure(folder) == tree::Disclosure::Expanded {
+                view.toggle_browser_folder(folder.clone(), true, cx);
+            }
+        }
+        view.browser.selected_index = 0;
+        cx.notify();
+    });
+    visual.run_until_parked();
+    let gate = editor.update(visual, |view, _| view.browser.tree.test_gate_next_scan());
+    visual.simulate_keystrokes("cmd-r");
+    visual.run_until_parked();
+    assert!(gate.reached.load(std::sync::atomic::Ordering::Acquire));
+    visual.simulate_keystrokes("down");
+    let manual_selection = editor.read_with(visual, |view, cx| {
+        assert!(view.browser.random_context_sample.is_none());
+        view.browser_selected_entry(cx).unwrap().path
+    });
+    gate.release();
+    visual.run_until_parked();
+    editor.read_with(visual, |view, cx| {
+        assert_eq!(
+            view.browser_selected_entry(cx).unwrap().path,
+            manual_selection
         );
     });
 
+    // Reloading the active place hides unavailable rows cleanly and preserves the focused file.
     visual.simulate_keystrokes("cmd-r");
-    let highlighted = editor.update(visual, |view, cx| {
+    visual.run_until_parked();
+    let focused_before_reload = editor.update(visual, |view, cx| {
         let picked = view.browser_selected_sample(cx).unwrap();
-        let folder = view.browser_selected_entry(cx).unwrap().path;
-        assert!(picked.starts_with(&folder));
+        assert_eq!(view.browser_selected_entry(cx).unwrap().path, picked);
         view.request_browser_scan(place_a.clone(), cx);
         assert!(view.browser_place_unavailable());
         assert_eq!(view.browser_selected_sample(cx), None);
         let _ = view.browser_audition_row(cx);
         assert!(view.browser.preview_selected.is_none());
         assert!(view.browser.playback_path.is_none());
-        folder
+        picked
     });
     visual.run_until_parked();
     editor.read_with(visual, |view, cx| {
         assert!(!view.browser_place_unavailable());
-        assert_eq!(view.browser_selected_entry(cx).unwrap().path, highlighted);
-        assert!(view.browser_selected_sample(cx).is_none());
+        assert_eq!(
+            view.browser_selected_entry(cx).unwrap().path,
+            focused_before_reload
+        );
     });
 }
 
@@ -463,12 +594,13 @@ fn cmd_r_in_all_keeps_the_picked_import_across_plugin_refresh(cx: &mut TestAppCo
     visual.run_until_parked();
     visual.update(|window, cx| editor.read(cx).browser.results_focus.focus(window));
     visual.simulate_keystrokes("cmd-r");
+    visual.run_until_parked();
     editor.update(&mut visual, |view, cx| {
         assert_eq!(view.browser_selected_sample(cx).as_ref(), Some(&path));
-        assert_eq!(
-            view.browser_selected_entry(cx).unwrap().kind,
-            EntryKind::Directory
-        );
+        assert!(view.browser.random_context_sample.is_none());
+        let focused = view.browser_selected_entry(cx).unwrap();
+        assert_eq!(focused.kind, EntryKind::WaveAudio);
+        assert_eq!(focused.path, path);
         view.apply_plugin_catalog(hex_plugin_catalog::Catalog::default(), cx);
     });
     visual.simulate_keystrokes("enter");
