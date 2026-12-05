@@ -75,9 +75,11 @@ fn setup_for_identity_with_profile(
         hex_lattice::ProcessorChainOwner::Return(_)
     ) {
         topology
-            .execute(hex_project::Command::AddReturnTrack {
-                name: "return".into(),
-            })
+            .execute(hex_project::Command::from(
+                hex_project::TrackCommand::AddReturnTrack {
+                    name: "return".into(),
+                },
+            ))
             .unwrap();
     }
     let rows =

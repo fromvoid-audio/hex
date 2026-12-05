@@ -32,11 +32,15 @@ impl NativeEffectCallback {
     pub(super) fn settled_return_pass(
         &self,
         identity: ProcessorInstanceIdentity,
+        frames: u32,
         frame: u64,
     ) -> Result<bool, DeviceContractError> {
         if self.identity() != identity
-            || !matches!(identity.owner(), ProcessorChainOwner::Return(_))
-            || self.dry.len() != 512
+            || !matches!(
+                identity.owner(),
+                ProcessorChainOwner::Return(_) | ProcessorChainOwner::Track(_)
+            )
+            || self.dry.len() != frames as usize
         {
             return Err(DeviceContractError::ForeignProcessingUnavailable);
         }

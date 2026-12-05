@@ -74,7 +74,8 @@ impl SessionPlayback {
                 let foreign_frames = transition
                     .foreign_main_pass()
                     .map(|(_, frames)| frames)
-                    .or_else(|| transition.foreign_return_pass_frames());
+                    .or_else(|| transition.foreign_return_pass_frames())
+                    .or_else(|| transition.foreign_track_pass().map(|(_, frames)| frames));
                 if let Some(frames) = foreign_frames {
                     if let Some(staged) = self.main_pass_delay.as_ref().filter(|delay| {
                         delay.latency_frames() == needed_floor

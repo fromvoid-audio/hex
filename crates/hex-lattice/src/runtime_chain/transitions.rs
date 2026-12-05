@@ -41,6 +41,15 @@ impl NativeRemovalTransition {
         matches!(self.identity.owner(), ProcessorChainOwner::Return(_)).then_some(frames.get())
     }
 
+    /// The exact binding and latency for a hosted Track stage going Off or being removed.
+    pub fn foreign_track_pass(
+        self,
+    ) -> Option<(hex_lattice_contract::ForeignProcessorBinding, u32)> {
+        let (binding, frames) = self.foreign_pass?;
+        matches!(self.identity.owner(), ProcessorChainOwner::Track(_))
+            .then_some((binding, frames.get()))
+    }
+
     fn matches(self, entry: &RuntimeEntry) -> bool {
         entry.owner == self.identity.owner() && entry.device_id == self.identity.device_id()
             && self.foreign_pass.is_none_or(|(binding, frames)| {

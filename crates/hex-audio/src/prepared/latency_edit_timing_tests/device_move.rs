@@ -77,9 +77,9 @@ fn assert_running_effect_move(state: NativeDeviceState, layout: TrackLayout) {
     {
         if index == 1 && matches!(layout, TrackLayout::Empty) {
             let Created::Track(track) = editor
-                .execute(Command::AddTrack {
+                .execute(Command::from(hex_project::TrackCommand::AddTrack {
                     name: "empty destination".into(),
-                })
+                }))
                 .unwrap()
             else {
                 panic!("empty track")

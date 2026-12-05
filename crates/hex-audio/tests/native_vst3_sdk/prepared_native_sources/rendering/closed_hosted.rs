@@ -87,10 +87,10 @@ fn verify_closed_successors(location: usize, dry_mix: f32) {
     for (block, chunk) in output.chunks_mut(8).enumerate() {
         if matches!(block, 2 | 4) {
             editor
-                .execute(Command::RenameTrack {
+                .execute(Command::from(hex_project::TrackCommand::RenameTrack {
                     track,
                     name: format!("source {block}"),
-                })
+                }))
                 .unwrap();
             let ticket = stage(&mut control, editor.project());
             if block == 2 {

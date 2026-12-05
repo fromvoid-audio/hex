@@ -45,42 +45,40 @@ impl From<DenseEffectCallback> for RetainedCallback {
     }
 }
 
-struct NativeWorkerStartFailureInner {
+/// Original startup/epoch refusal and its actual native/endpoint owners. Retain this
+/// on control until disposal is observed, then destroy it on control. Timeout
+/// and lost custody never return a reusable source or permit a startup retry.
+pub struct NativeWorkerStartFailure {
     cause: Error,
     binding: Binding,
     custody: Custody,
 }
 
-/// Original startup/epoch refusal and its actual native/endpoint owners. Retain this
-/// on control until disposal is observed, then destroy it on control. Timeout
-/// and lost custody never return a reusable source or permit a startup retry.
-pub struct NativeWorkerStartFailure(Box<NativeWorkerStartFailureInner>);
-
 impl std::fmt::Debug for NativeWorkerStartFailure {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("NativeWorkerStartFailure")
-            .field("cause", &self.0.cause)
-            .field("binding", &self.0.binding)
+            .field("cause", &self.cause)
+            .field("binding", &self.binding)
             .finish_non_exhaustive()
     }
 }
 impl std::fmt::Display for NativeWorkerStartFailure {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        self.0.cause.fmt(f)
+        self.cause.fmt(f)
     }
 }
 impl std::error::Error for NativeWorkerStartFailure {
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
-        Some(&self.0.cause)
+        Some(&self.cause)
     }
 }
 impl NativeWorkerStartFailure {
     fn new(cause: Error, binding: Binding, custody: Custody) -> Self {
-        Self(Box::new(NativeWorkerStartFailureInner {
+        Self {
             cause,
             binding,
             custody,
-        }))
+        }
     }
     pub(crate) fn retain_source_on_control(cause: Error, instance: Prepared) -> Self {
         let binding = instance.configuration().binding;
@@ -91,7 +89,7 @@ impl NativeWorkerStartFailure {
         )
     }
     pub fn cause(&self) -> &Error {
-        &self.0.cause
+        &self.cause
     }
     /// Move the original diagnostic into enclosing control custody without
     /// formatting or copying its backing. The failure retains all native and
@@ -99,19 +97,19 @@ impl NativeWorkerStartFailure {
     /// A repeated take returns only the static transferred-cause marker.
     pub fn take_cause_on_control(&mut self) -> Error {
         std::mem::replace(
-            &mut self.0.cause,
+            &mut self.cause,
             Error::Protocol("native preparation cause transferred"),
         )
     }
     pub fn binding(&self) -> Binding {
-        self.0.binding
+        self.binding
     }
 
     /// One retained native disposal observation. A failed spawn still owns the
     /// original guard's returned State and both paired queues. No endpoint is
     /// extracted or destroyed when this returns an error or a disposal receipt.
     pub fn poll_disposal_on_control(&mut self) -> Result<Option<PreparationDisposal>, Error> {
-        match &mut self.0.custody {
+        match &mut self.custody {
             Custody::Source(native) => native.poll_disposal_on_control(),
             Custody::Pair { reaper, native, .. } => {
                 if native.is_none() {
@@ -143,7 +141,7 @@ impl NativeWorkerStartFailure {
     /// Legacy synchronous error path. Drop joins/reaps on this control lane;
     /// returning the original cause is not an observable disposal receipt.
     pub fn finish_on_control(self) -> Error {
-        self.0.cause
+        self.cause
     }
 }
 
@@ -155,6 +153,7 @@ impl NativeWorker {
     /// An admitted live capture reaches its real terminal before SDK quiescence,
     /// including when transport revocation has already refused its caller token.
     /// Stopped graph renewal releases the retired instrument gates in that child.
+    #[allow(clippy::result_large_err)] // Refusals retain the inline custody packet without late error-path allocation.
     pub(crate) fn into_quiescent_on_control(
         self,
         callback: Callback,
@@ -163,6 +162,7 @@ impl NativeWorker {
     }
 
     /// Retire an exact reserved effect pair after its callback carrier returns.
+    #[allow(clippy::result_large_err)] // Refusals retain the inline custody packet without late error-path allocation.
     pub fn into_quiescent_dense_effect_on_control(
         self,
         callback: DenseEffectCallback,
@@ -170,6 +170,7 @@ impl NativeWorker {
         self.into_quiescent_retained_on_control(callback.into())
     }
 
+    #[allow(clippy::result_large_err)] // Refusals retain the inline custody packet without late error-path allocation.
     fn into_quiescent_retained_on_control(
         mut self,
         callback: RetainedCallback,
@@ -227,11 +228,13 @@ impl NativeWorker {
     /// Retain the original native source and any constructed queue pair on
     /// every refusal, including std thread creation failure. Success transfers
     /// the exact live pair; failure cannot be used as a worker or callback.
+    #[allow(clippy::result_large_err)] // Refusals retain the inline custody packet without late error-path allocation.
     pub fn start_retained_on_control(
         instance: Prepared,
     ) -> Result<(Self, Callback), NativeWorkerStartFailure> {
         Self::start_retained_with(instance, spawn_transport)
     }
+    #[allow(clippy::result_large_err)] // Refusals retain the inline custody packet without late error-path allocation.
     pub(super) fn start_retained_with(
         instance: Prepared,
         spawn: impl FnOnce(
@@ -255,12 +258,14 @@ impl NativeWorker {
 
     /// Start the original stereo effect with its explicitly reserved dense lane.
     /// The returned pair still requires source metadata and graph admission.
+    #[allow(clippy::result_large_err)] // Refusals retain the inline custody packet without late error-path allocation.
     pub fn start_retained_dense_effect_on_control(
         instance: Prepared,
     ) -> Result<(Self, DenseEffectCallback), NativeWorkerStartFailure> {
         Self::start_retained_dense_with(instance, spawn_transport)
     }
 
+    #[allow(clippy::result_large_err)] // Refusals retain the inline custody packet without late error-path allocation.
     fn start_retained_dense_with(
         instance: Prepared,
         spawn: impl FnOnce(
@@ -285,6 +290,7 @@ impl NativeWorker {
         )
     }
 
+    #[allow(clippy::result_large_err)] // Refusals retain the inline custody packet without late error-path allocation.
     fn start_retained_for<C: Into<RetainedCallback>>(
         mut instance: Prepared,
         channel: impl FnOnce(&Prepared) -> Result<(Control, C, Worker), Fault>,

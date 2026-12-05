@@ -287,12 +287,17 @@ impl SessionPlayback {
     ) -> Option<(
         hex_lattice::ProcessorInstanceIdentity,
         hex_lattice_contract::ForeignProcessorBinding,
+        u32,
     )> {
         let transition = self
             .native_removal
             .filter(|pending| pending.started_at.is_some())?
             .main_pass_transition()?;
-        Some((transition.identity(), transition.foreign_return_pass()?))
+        Some((
+            transition.identity(),
+            transition.foreign_return_pass()?,
+            transition.foreign_return_pass_frames()?,
+        ))
     }
 
     pub(crate) fn stage_foreign_return_pass_delay(
@@ -301,7 +306,9 @@ impl SessionPlayback {
         identity: hex_lattice::ProcessorInstanceIdentity,
         binding: hex_lattice_contract::ForeignProcessorBinding,
     ) -> bool {
-        if self.pending_foreign_return_pass() != Some((identity, binding))
+        if !self
+            .pending_foreign_return_pass()
+            .is_some_and(|(id, b, _)| id == identity && b == binding)
             || !self
                 .native_removal
                 .is_some_and(|pending| pending.matches(previous) && pending.ready_on(previous))
@@ -321,6 +328,99 @@ impl SessionPlayback {
         };
         self.main_pass_delay = Some(delay);
         true
+    }
+
+    pub(crate) fn pending_foreign_track_pass(
+        &self,
+    ) -> Option<(
+        hex_lattice::ProcessorInstanceIdentity,
+        hex_lattice_contract::ForeignProcessorBinding,
+        u32,
+    )> {
+        let transition = self
+            .native_removal
+            .filter(|pending| pending.started_at.is_some())?
+            .main_pass_transition()?;
+        let (binding, frames) = transition.foreign_track_pass()?;
+        Some((transition.identity(), binding, frames))
+    }
+
+    pub(crate) fn stage_foreign_track_pass_delay(
+        &mut self,
+        previous: &Self,
+        identity: hex_lattice::ProcessorInstanceIdentity,
+        binding: hex_lattice_contract::ForeignProcessorBinding,
+    ) -> bool {
+        if !self
+            .pending_foreign_track_pass()
+            .is_some_and(|(id, b, _)| id == identity && b == binding)
+            || !self
+                .native_removal
+                .is_some_and(|pending| pending.matches(previous) && pending.ready_on(previous))
+        {
+            return false;
+        }
+        let Some(needed_floor) = previous
+            .main_output_latency_frames()
+            .checked_sub(self.revision.arrangement().main_latency_frames())
+            .filter(|&frames| frames > 0)
+        else {
+            return false;
+        };
+        let Some(delay) = previous.committed_return_main_pass(needed_floor) else {
+            return false;
+        };
+        self.main_pass_delay = Some(delay);
+        true
+    }
+
+    pub(crate) fn expected_foreign_pass_frame(
+        &self,
+        identity: hex_lattice::ProcessorInstanceIdentity,
+    ) -> u64 {
+        let arrival = self
+            .compensation
+            .as_ref()
+            .and_then(|comp| match identity.owner() {
+                hex_lattice::ProcessorChainOwner::Return(return_id) => {
+                    let (bus_idx, bus) = self
+                        .revision
+                        .arrangement()
+                        .return_buses()
+                        .iter()
+                        .enumerate()
+                        .find(|(_, bus)| bus.id.value() == return_id)?;
+                    let stage = bus
+                        .device_chain
+                        .iter()
+                        .position(|device| device.device_id == identity.device_id())?;
+                    let node = *comp.graph.returns.get(bus_idx)?.devices.get(stage)?;
+                    Some(comp.graph.plan.nodes().get(node)?.input_arrival_frames)
+                }
+                hex_lattice::ProcessorChainOwner::Track(track_id) => {
+                    let (track_idx, track) = self
+                        .revision
+                        .arrangement()
+                        .tracks()
+                        .iter()
+                        .enumerate()
+                        .find(|(_, track)| {
+                            track
+                                .canonical_track_id()
+                                .is_some_and(|id| id.value() == track_id)
+                        })?;
+                    let stage = track
+                        .device_chain
+                        .iter()
+                        .position(|device| device.device_id == identity.device_id())?;
+                    let node = *comp.graph.tracks.get(track_idx)?.devices.get(stage)?;
+                    Some(comp.graph.plan.nodes().get(node)?.input_arrival_frames)
+                }
+                _ => None,
+            });
+        self.clocks
+            .performance_frame
+            .saturating_sub(u64::from(arrival.unwrap_or(0)))
     }
 
     /// Return a pending removal and restore the original stage from its

@@ -124,9 +124,9 @@ fn check_outgoing_cold_file(case: ColdFile) {
         .unwrap();
     let launch_clip = matches!(case, ColdFile::SessionLaunch).then(|| {
         let Created::Scene(scene) = editor
-            .execute(Command::AddScene {
+            .execute(Command::from(hex_project::ClipCommand::AddScene {
                 name: "launch".into(),
-            })
+            }))
             .unwrap()
         else {
             panic!("launch scene");

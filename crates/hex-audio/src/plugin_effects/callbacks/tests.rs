@@ -1900,7 +1900,8 @@ fn settled_return_pass_requires_the_exact_accepted_frame_and_owner() {
     let (control, transport, _worker) = channel(binding, 256).unwrap();
     let callback = NativeEffectCallback::for_test(identity, binding, state, transport);
     let mut entry = NativeEffectEntry::new(callback);
-    assert_eq!(entry.settled_return_pass(identity, 768), Ok(false));
+    assert_eq!(entry.settled_return_pass(identity, 512, 768), Ok(false));
+    assert!(entry.settled_return_pass(identity, 256, 768).is_err());
     // Model the exact committed endpoint facts at the public callback seam.
     // The signed pass test checks their real worker and render progression.
     entry
@@ -1911,17 +1912,50 @@ fn settled_return_pass_requires_the_exact_accepted_frame_and_owner() {
     let other = ProcessorInstanceIdentity::new(ProcessorChainOwner::Return(6), 2).unwrap();
     assert_eq!(
         allocations_during(|| {
-            assert_eq!(entry.settled_return_pass(identity, 768), Ok(true));
-            assert!(entry.settled_return_pass(identity, 769).is_err());
-            assert!(entry.settled_return_pass(other, 768).is_err());
+            assert_eq!(entry.settled_return_pass(identity, 512, 768), Ok(true));
+            assert!(entry.settled_return_pass(identity, 256, 768).is_err());
+            assert!(entry.settled_return_pass(identity, 512, 769).is_err());
+            assert!(entry.settled_return_pass(other, 512, 768).is_err());
         }),
         [0; 4]
     );
     entry.staged = true;
-    assert!(entry.settled_return_pass(identity, 768).is_err());
+    assert!(entry.settled_return_pass(identity, 512, 768).is_err());
     entry.staged = false;
     control.revoke();
-    assert!(entry.settled_return_pass(identity, 768).is_err());
+    assert!(entry.settled_return_pass(identity, 512, 768).is_err());
+
+    // Track and non-512 latencies (e.g. 128-frame quantum -> 256-frame dry ring)
+    // settle through the same exact-frame and exact-latency boundary check.
+    let track_identity = ProcessorInstanceIdentity::new(ProcessorChainOwner::Track(3), 2).unwrap();
+    let state =
+        hex_engine::default_native_device_state(hex_devices::utility::UTILITY_TYPE_ID).unwrap();
+    let (_control, transport, _worker) = channel(binding, 128).unwrap();
+    let callback = NativeEffectCallback::for_test(track_identity, binding, state, transport);
+    let mut track_entry = NativeEffectEntry::new(callback);
+    assert_eq!(
+        track_entry.settled_return_pass(track_identity, 256, 512),
+        Ok(false)
+    );
+    track_entry
+        .callback
+        .bypass
+        .process(&mut [[0.0; 2]; 256], &[[0.0; 2]; 256], true, 48_000, 1.0);
+    track_entry.callback.return_bypass_frame = std::num::NonZeroU64::new(512);
+    assert_eq!(
+        allocations_during(|| {
+            assert_eq!(
+                track_entry.settled_return_pass(track_identity, 256, 512),
+                Ok(true)
+            );
+            assert!(
+                track_entry
+                    .settled_return_pass(track_identity, 512, 512)
+                    .is_err()
+            );
+        }),
+        [0; 4]
+    );
 }
 
 #[test]

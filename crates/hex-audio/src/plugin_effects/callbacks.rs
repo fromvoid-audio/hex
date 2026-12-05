@@ -34,12 +34,13 @@ impl NativeEffectEntry {
     pub(crate) fn settled_return_pass(
         &self,
         identity: ProcessorInstanceIdentity,
+        frames: u32,
         frame: u64,
     ) -> Result<bool, DeviceContractError> {
         if !self.has_live_epoch() {
             return Err(DeviceContractError::ForeignProcessingUnavailable);
         }
-        self.callback.settled_return_pass(identity, frame)
+        self.callback.settled_return_pass(identity, frames, frame)
     }
 
     pub(crate) fn new(callback: NativeEffectCallback) -> Self {

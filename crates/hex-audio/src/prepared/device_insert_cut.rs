@@ -108,11 +108,12 @@ impl Callback {
             }
         }
         #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
-        if let Some((identity, binding)) = next.playback.pending_foreign_return_pass() {
+        if let Some((identity, binding, frames)) = next.playback.pending_foreign_return_pass() {
+            let expected_frame = active.playback.expected_foreign_pass_frame(identity);
             if !self
                 .plugins
                 .native_sources
-                .settled_return_pass(identity, binding, active.playback.performance_frame())
+                .settled_return_pass(identity, binding, frames, expected_frame)
                 .map_err(|_| PlaybackHandoffRejection::RuntimeFenceChanged)?
             {
                 return Ok(false);
@@ -120,6 +121,24 @@ impl Callback {
             if !next
                 .playback
                 .stage_foreign_return_pass_delay(&active.playback, identity, binding)
+            {
+                return Err(PlaybackHandoffRejection::RuntimeFenceChanged);
+            }
+        }
+        #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+        if let Some((identity, binding, frames)) = next.playback.pending_foreign_track_pass() {
+            let expected_frame = active.playback.expected_foreign_pass_frame(identity);
+            if !self
+                .plugins
+                .native_sources
+                .settled_return_pass(identity, binding, frames, expected_frame)
+                .map_err(|_| PlaybackHandoffRejection::RuntimeFenceChanged)?
+            {
+                return Ok(false);
+            }
+            if !next
+                .playback
+                .stage_foreign_track_pass_delay(&active.playback, identity, binding)
             {
                 return Err(PlaybackHandoffRejection::RuntimeFenceChanged);
             }

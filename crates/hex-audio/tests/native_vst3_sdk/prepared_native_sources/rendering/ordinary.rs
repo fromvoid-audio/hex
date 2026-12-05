@@ -500,50 +500,35 @@ fn approved_hosted_effect_removal_reaps_the_worker_during_playback() {
                 ..context()
             },
         );
-        let refused = f.control.fresh_runtime_receipt(revision).unwrap();
-        let waiting = render_old(&mut f);
-        assert!(waiting.iter().all(|frame| *frame != [0.0; 2]));
-        assert_eq!(f.control.status.recording_source(), Some(predecessor));
-        assert_eq!(
-            refused.state(),
-            PublicationReceiptState::Refused(
-                PlaybackHandoffRejection::DeviceInsertNeedsConfirmation
-            )
-        );
-        let consent = f.control.offer_device_insert_consent(&refused).unwrap();
-        f.control.reclaim();
-        let successor = compile(&f, false);
-        let mut confirmed = None;
-        let revision = f
-            .control
-            .publish_confirmed_device_insert_with_receipt_on_control(
-                successor,
-                consent,
-                Instant::now() + std::time::Duration::from_secs(10),
-                |receipt| confirmed = Some(receipt.clone()),
-                |_| Ok::<_, ()>(()),
-            )
-            .unwrap();
-        let confirmed = confirmed.unwrap();
+        let receipt = f.control.fresh_runtime_receipt(revision).unwrap();
         let position = f.control.status.position.load(Acquire);
-        let fade_out = render_old(&mut f);
-        assert_eq!(fade_out[QUANTUM - 1], [0.0; 2]);
+        // Under the generalized pass-level latency floor (#13246), removing a
+        // 256-frame hosted VST3 effect on Track, Return, or Main fades wet->dry
+        // smoothly through the endpoint's own bypass ramp (240 frames = 2 quanta
+        // of 128) while retaining the 256-frame output latency floor until Stop.
+        let fade_a = render_old(&mut f);
+        assert!(fade_a.iter().all(|frame| *frame != [0.0; 2]));
+        assert_eq!(receipt.state(), PublicationReceiptState::Pending, "owner {owner}");
+        assert_eq!(f.control.status.recording_source(), Some(predecessor));
+        let fade_b = render_old(&mut f);
+        assert!(fade_b.iter().all(|frame| *frame != [0.0; 2]));
+        assert_eq!(receipt.state(), PublicationReceiptState::Pending, "owner {owner}");
         assert_eq!(f.control.status.recording_source(), Some(predecessor));
         physical_block::<QUANTUM>(&mut f);
         assert_eq!(
-            confirmed.state(),
+            receipt.state(),
             PublicationReceiptState::Installed,
             "owner {owner}"
         );
         let installed = AppliedAudioSource {
-            context: consent.candidate_context(),
+            context: receipt.context().unwrap(),
             audio_revision: revision,
             ..predecessor
         };
         assert_eq!(f.control.status.recording_source(), Some(installed));
         assert_eq!(
             f.control.status.position.load(Acquire),
-            position + 2 * QUANTUM as u64
+            position + 3 * QUANTUM as u64
         );
         assert_eq!(
             crate::candidate_custody::native_source_test_fixture::original_worker_published_blocks(
@@ -717,7 +702,11 @@ fn verify_effect_cut_with_hosted_successor(location: usize, change: EffectChange
     let waiting_pcm = render(&mut f);
     assert_eq!(f.control.status.recording_source(), Some(predecessor));
 
-    if latency_cut {
+    let needs_confirmation = matches!(
+        change,
+        EffectChange::RemoveLeadingLimiter | EffectChange::ReorderLimiter
+    );
+    if needs_confirmation {
         assert!(waiting_pcm.iter().all(|frame| *frame != [0.0; 2]));
         assert_eq!(
             receipt.state(),
@@ -749,44 +738,52 @@ fn verify_effect_cut_with_hosted_successor(location: usize, change: EffectChange
         );
         assert_eq!(f.control.status.recording_source(), Some(predecessor));
         render(&mut f);
-        let shifted = matches!(
-            change,
-            EffectChange::RemoveLeadingLimiter | EffectChange::ReorderLimiter
+        assert_eq!(
+            approved.state(),
+            PublicationReceiptState::Refused(PlaybackHandoffRejection::LatencyLayoutChanged)
         );
-        let (state, source) = if shifted {
-            (
-                PublicationReceiptState::Refused(PlaybackHandoffRejection::LatencyLayoutChanged),
-                predecessor,
-            )
-        } else {
-            (
-                PublicationReceiptState::Installed,
-                AppliedAudioSource {
-                    context: consent.candidate_context(),
-                    audio_revision: revision,
-                    ..predecessor
-                },
-            )
-        };
-        assert_eq!(approved.state(), state);
-        assert_eq!(f.control.status.recording_source(), Some(source));
+        assert_eq!(f.control.status.recording_source(), Some(predecessor));
         assert_eq!(
             f.control.status.position.load(Acquire),
             position + (2 * QUANTUM) as u64
         );
+        let _ = revision;
         // The original worker keeps completing exactly one signed quantum per
-        // callback, either on the approved chain or on the resumed predecessor.
+        // callback on the resumed predecessor.
         for _ in 0..3 {
             render(&mut f);
         }
         let steady = render(&mut f);
-        if shifted {
-            assert!(steady.iter().all(|frame| *frame != [0.0; 2]));
-            assert!(f.control.status.playing.load(Acquire));
-            assert_eq!(f.control.status.recording_source(), Some(predecessor));
-        } else {
-            check_block(steady, 8);
+        assert!(steady.iter().all(|frame| *frame != [0.0; 2]));
+        assert!(f.control.status.playing.load(Acquire));
+        assert_eq!(f.control.status.recording_source(), Some(predecessor));
+    } else if latency_cut {
+        // Removing a trailing latency-bearing Limiter after a hosted VST3
+        // effect now fits the generalized pass-level latency floor (#13246):
+        // the Limiter fades smoothly over 240 frames (2 quanta of 128), then
+        // installs with a retained MainPassDelay while keeping the original
+        // hosted VST3 worker completing one signed quantum per callback.
+        assert!(waiting_pcm.iter().all(|frame| *frame != [0.0; 2]));
+        assert_eq!(receipt.state(), PublicationReceiptState::Pending);
+        let fade_second = render(&mut f);
+        assert!(fade_second.iter().all(|frame| *frame != [0.0; 2]));
+        assert_eq!(receipt.state(), PublicationReceiptState::Pending);
+        assert_eq!(f.control.status.recording_source(), Some(predecessor));
+        render(&mut f);
+        assert_eq!(receipt.state(), PublicationReceiptState::Installed);
+        let installed = AppliedAudioSource {
+            context: receipt.context().unwrap(),
+            audio_revision: revision,
+            ..predecessor
+        };
+        assert_eq!(f.control.status.recording_source(), Some(installed));
+        for _ in 0..3 {
+            render(&mut f);
         }
+        let steady = render(&mut f);
+        assert!(steady.iter().all(|frame| *frame != [0.0; 2]));
+        assert!(f.control.status.playing.load(Acquire));
+        assert_eq!(f.control.status.recording_source(), Some(installed));
     } else {
         check_block(waiting_pcm, 2);
         assert_eq!(receipt.state(), PublicationReceiptState::Pending);
@@ -1717,9 +1714,9 @@ fn actual_ordinary_native_main_tail_survives_graph_returns_then_reaps_while_back
         if matches!(n, 1 | 2 | 6) {
             if n == 1 {
                 f.editor
-                    .execute(Command::RemoveDevice(
+                    .execute(Command::from(hex_project::DeviceCommand::RemoveDevice(
                         f.editor.project().main_devices()[0].id(),
-                    ))
+                    )))
                     .unwrap();
             } else {
                 f.editor
