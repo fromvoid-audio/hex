@@ -191,27 +191,12 @@ pub(in crate::editor) fn install_conversion_result(
     }
 }
 
-#[allow(clippy::too_many_arguments)]
 pub(in crate::editor) fn request_live_format(
     view: &mut EditorView,
-    device: DeviceId,
-    source: hex_lattice_contract::ForeignProcessorBinding,
-    output_identity: u64,
-    context: AudioSourceContext,
-    parameter: u32,
-    steps: u32,
-    normalized: f64,
+    request: QueuedFormat,
     cx: &mut Context<EditorView>,
 ) {
-    view.device_panel.vst3_parameters.queued_format = Some(QueuedFormat {
-        device,
-        source,
-        output_identity,
-        context,
-        parameter,
-        steps,
-        normalized,
-    });
+    view.device_panel.vst3_parameters.queued_format = Some(request);
     pump_live_format(view, cx);
 }
 

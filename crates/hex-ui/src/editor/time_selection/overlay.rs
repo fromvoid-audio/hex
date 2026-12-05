@@ -1,6 +1,8 @@
 //! Arrangement and Main-lane time-selection and move-preview overlays.
 
 use super::*;
+use crate::theme;
+use gpui::{Context, CursorStyle, Div, Stateful, canvas, div, prelude::*, px, relative, rgb};
 
 impl EditorView {
     /// Paint one opaque marker at the true dragged endpoint, above the range's

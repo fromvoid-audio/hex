@@ -188,26 +188,16 @@ impl EditorView {
         let move_display = self
             .time_range_move_display()
             .filter(|_| self.time_range_copy_view().is_none());
-        if let Some(overlay) = self.midi_trim_preview_overlay(
-            state,
-            track,
+        let overlay_timeline = super::RowOverlayTimeline {
             viewport,
             viewport_end,
             grid,
             scale_factor,
-            cx,
-        ) {
+        };
+        if let Some(overlay) = self.midi_trim_preview_overlay(state, track, overlay_timeline, cx) {
             clip_area = clip_area.child(overlay);
         }
-        if let Some(overlay) = self.audio_trim_preview_overlay(
-            state,
-            track,
-            viewport,
-            viewport_end,
-            grid,
-            scale_factor,
-            cx,
-        ) {
+        if let Some(overlay) = self.audio_trim_preview_overlay(state, track, overlay_timeline, cx) {
             clip_area = clip_area.child(overlay);
         }
         clip_area = clip_area.children(self.group_clip_drag_overlays(
@@ -265,10 +255,7 @@ impl EditorView {
             track,
             track_index,
             move_display.as_ref(),
-            viewport,
-            viewport_end,
-            grid,
-            scale_factor,
+            overlay_timeline,
         ));
         if let Some(marker) = self.audible_clip_move_marker(track_id, viewport, scale_factor) {
             clip_area = clip_area.child(marker);

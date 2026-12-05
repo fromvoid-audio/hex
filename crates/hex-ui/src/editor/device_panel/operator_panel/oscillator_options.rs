@@ -99,13 +99,17 @@ pub(super) fn render(
         let control = compact_control_with_codec(
             view,
             cx,
-            device,
-            identity,
-            parameters,
+            OperatorBinding {
+                device,
+                identity,
+                parameters,
+            },
             id(parameter),
             presentation,
-            Some(""),
-            codec,
+            ControlText {
+                label: Some(""),
+                codec,
+            },
         );
         let control = control.w_full().h(px(12.0));
         content = content.child(
@@ -154,16 +158,20 @@ pub(super) fn feedback(
     let control = compact_control_with_codec(
         view,
         cx,
-        device,
-        DeviceControlIdentity {
-            class: NativeDeviceClass::Instrument,
-            type_id: device_view.type_id,
+        OperatorBinding {
+            device,
+            identity: DeviceControlIdentity {
+                class: NativeDeviceClass::Instrument,
+                type_id: device_view.type_id,
+            },
+            parameters: &device_view.parameters,
         },
-        &device_view.parameters,
         id(78 + operator as u32),
         ControlPresentation::FilledSlider,
-        Some("feedback"),
-        Some(super::super::numeric_display::NumericDisplayCodec::Percent),
+        ControlText {
+            label: Some("feedback"),
+            codec: Some(super::super::numeric_display::NumericDisplayCodec::Percent),
+        },
     );
     let control = control.flex_1().min_w_0();
     hex_widgets::device_grouped_row(super::super::device_layout_style(), focused)

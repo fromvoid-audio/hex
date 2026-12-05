@@ -1,20 +1,33 @@
 //! Audio clip drag content, waveform source resolution, waveform body and interactive clip views.
 use super::*;
 
+pub(in crate::editor::tracks) struct ClipDragContentSpec<'a> {
+    pub source: ClipPaintSource<'a>,
+    pub destination: (u64, u64),
+    pub visible: (u64, u64),
+    pub fill: u32,
+    pub pixel_width: f32,
+    pub scale: f32,
+    pub header_only: bool,
+    pub on_backdrop: bool,
+}
+
 impl EditorView {
-    #[allow(clippy::too_many_arguments)]
     pub(in crate::editor::tracks) fn clip_drag_content(
         &self,
         state: &ViewState,
-        source: ClipPaintSource<'_>,
-        destination: (u64, u64),
-        visible: (u64, u64),
-        fill: u32,
-        pixel_width: f32,
-        scale: f32,
-        header_only: bool,
-        on_backdrop: bool,
+        spec: ClipDragContentSpec<'_>,
     ) -> Option<Div> {
+        let ClipDragContentSpec {
+            source,
+            destination,
+            visible,
+            fill,
+            pixel_width,
+            scale,
+            header_only,
+            on_backdrop,
+        } = spec;
         let (id, name, source_range) = match source {
             ClipPaintSource::Audio(clip) => (
                 clip.id(),
@@ -571,13 +584,15 @@ impl EditorView {
         }
         let trim_handles = self.trim_handles(
             state,
-            track,
             clip,
-            visible_start,
-            visible_end,
-            clip_pixel_width,
-            viewport,
-            scale_factor,
+            crate::editor::trim::TrimHandleLayout {
+                track,
+                visible_start,
+                visible_end,
+                clip_width: clip_pixel_width,
+                viewport,
+                scale: scale_factor,
+            },
             cx,
         );
         let hover_generation = self.project_generation;
@@ -586,11 +601,13 @@ impl EditorView {
                 .into_any_element()
         } else if border {
             self.clip_name_header_on_backdrop(
-                track,
-                clip.id(),
-                clip.name(),
-                header_fill,
-                notch.enabled(),
+                crate::editor::clip_name::ClipNameHeader {
+                    track,
+                    clip: clip.id(),
+                    name: clip.name(),
+                    fill: header_fill,
+                    notched: notch.enabled(),
+                },
                 caption_rem_size.is_some_and(|rem| {
                     crate::editor::clip_name::notched_label_is_clipped(
                         clip_pixel_width,
@@ -647,13 +664,15 @@ impl EditorView {
             let move_surface = self
                 .clip_drag_surface(
                     payload,
-                    lane,
-                    visible_start,
-                    visible_end,
-                    clip.start(),
-                    None,
-                    viewport,
-                    clip_id,
+                    ClipDragSurfaceLayout {
+                        lane,
+                        visible_start,
+                        visible_end,
+                        source_start_frame: clip.start(),
+                        source_start_beat: None,
+                        viewport,
+                        clip_id,
+                    },
                     cx,
                 )
                 // Edge strips retain trimming beside the upper-third move header.
@@ -758,14 +777,16 @@ impl EditorView {
             } else {
                 clip_boundary_shell(
                     content,
-                    left as f32,
-                    width as f32,
-                    stroke,
-                    color,
-                    hover,
-                    !active_trim_preview,
-                    false,
-                    0.0,
+                    BoundaryShell {
+                        left: left as f32,
+                        width: width as f32,
+                        stroke,
+                        color,
+                        hover,
+                        visible: !active_trim_preview,
+                        native_leading: false,
+                        bottom_inset: 0.0,
+                    },
                     move || format!("clip-trailing-{}", clip_id.value()),
                 )
                 .into_any_element()

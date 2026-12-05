@@ -48,7 +48,7 @@ mod console_track_page;
 #[path = "track_meters.rs"]
 mod track_meters;
 
-#[allow(dead_code)]
+#[allow(dead_code, unused_imports)]
 #[path = "../../src/editor/fade_handle_geometry.rs"]
 mod fade_handle_geometry;
 
@@ -92,6 +92,7 @@ mod waveform_loop;
 #[path = "waveform_stretch.rs"]
 mod waveform_stretch;
 
+#[allow(unused_imports)]
 #[path = "trim.rs"]
 mod trim;
 

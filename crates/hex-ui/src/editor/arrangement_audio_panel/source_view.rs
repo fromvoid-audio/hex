@@ -12,20 +12,33 @@ use hex_project::{Clip, ClipGain, ClipId};
 use hex_session::service::ViewState;
 use std::sync::Arc;
 
-#[allow(clippy::too_many_arguments)]
+pub(super) struct WaveformPanelSpec<'a> {
+    pub state: &'a Arc<ViewState>,
+    pub clip_id: ClipId,
+    pub clip: &'a Clip,
+    pub window: ClipWindow,
+    pub display_gain: ClipGain,
+    pub waveform_ink: u32,
+    pub event_ink: u32,
+    pub grouped_audio: bool,
+}
+
 pub(super) fn waveform_panel(
     view: &mut EditorView,
     render_window: &gpui::Window,
+    spec: WaveformPanelSpec<'_>,
     cx: &mut Context<EditorView>,
-    state: &Arc<ViewState>,
-    clip_id: ClipId,
-    clip: &Clip,
-    window: ClipWindow,
-    display_gain: ClipGain,
-    waveform_ink: u32,
-    event_ink: u32,
-    grouped_audio: bool,
 ) -> Option<gpui::Stateful<Div>> {
+    let WaveformPanelSpec {
+        state,
+        clip_id,
+        clip,
+        window,
+        display_gain,
+        waveform_ink,
+        event_ink,
+        grouped_audio,
+    } = spec;
     let waveform_data = (!grouped_audio)
         .then(|| state.waveforms.get(&window.asset).cloned())
         .flatten();

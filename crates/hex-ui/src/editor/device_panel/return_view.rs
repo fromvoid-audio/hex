@@ -385,14 +385,16 @@ pub(super) fn render_return_effect(
                     view,
                     window,
                     cx,
-                    id,
-                    DeviceControlIdentity {
-                        class: NativeDeviceClass::Effect,
-                        type_id: device_view.type_id,
+                    super::package_panel::PackageRenderInput {
+                        device: id,
+                        identity: DeviceControlIdentity {
+                            class: NativeDeviceClass::Effect,
+                            type_id: device_view.type_id,
+                        },
+                        device_view,
+                        schema: schema.as_ref().map_err(String::as_str),
+                        snapshot: snapshot.as_ref(),
                     },
-                    device_view,
-                    schema.as_ref().map_err(String::as_str),
-                    snapshot.as_ref(),
                 )
             } else {
                 parameter_rows::body(

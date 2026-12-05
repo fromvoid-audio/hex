@@ -1,20 +1,31 @@
 //! Non-canvas fallback track lane clip builder for audio and MIDI clips.
 use super::*;
 
+pub(super) struct FallbackClipLane<'a> {
+    pub track: &'a Track,
+    pub track_id: hex_project::TrackId,
+    pub timeline: ClipViewTimeline<'a>,
+    pub viewport_end: u64,
+    pub exclusions: [Option<(u64, u64)>; 2],
+    pub is_committed_edit_view: bool,
+}
+
 impl EditorView {
-    #[allow(clippy::too_many_arguments)]
     pub(super) fn build_fallback_clip_contents(
         &self,
         state: &ViewState,
-        track: &Track,
-        track_id: hex_project::TrackId,
-        timeline: ClipViewTimeline<'_>,
-        viewport_end: u64,
-        exclusions: [Option<(u64, u64)>; 2],
-        is_committed_edit_view: bool,
+        lane: FallbackClipLane<'_>,
         hides_group_member: impl Fn(hex_project::ClipId) -> bool,
         cx: &mut Context<Self>,
     ) -> Div {
+        let FallbackClipLane {
+            track,
+            track_id,
+            timeline,
+            viewport_end,
+            exclusions,
+            is_committed_edit_view,
+        } = lane;
         let ClipViewTimeline {
             viewport,
             grid,
@@ -59,30 +70,33 @@ impl EditorView {
                     .flatten()
                 {
                     if let Some(fragment_view) = passive_audio_fragment(
-                        self.timeline_caches
-                            .drag_lanes
-                            .get(&track_id)
-                            .map_or(0.0, |lane| lane.width),
-                        scale_factor,
-                        theme::clip_activity_fill(
-                            track.color(),
-                            fragment.flavor(),
-                            false,
-                            fragment.active(),
-                        ),
+                        PassiveFragmentLane {
+                            lane_width: self
+                                .timeline_caches
+                                .drag_lanes
+                                .get(&track_id)
+                                .map_or(0.0, |lane| lane.width),
+                            scale: scale_factor,
+                            fill: theme::clip_activity_fill(
+                                track.color(),
+                                fragment.flavor(),
+                                false,
+                                fragment.active(),
+                            ),
+                            viewport,
+                            viewport_end,
+                            grid,
+                            header_only: self.track_body_height(track_id)
+                                <= crate::editor::track_layout::HEADER_ONLY_HEIGHT,
+                        },
                         &fragment,
                         state.waveforms.get(&fragment.asset()),
-                        viewport,
-                        viewport_end,
-                        grid,
                         std::rc::Rc::clone(&self.timeline_caches.waveform_geometry_cache),
                         format!(
                             "time-move-audio-residual-{}-{}",
                             track_id.value(),
                             fragment.start()
                         ),
-                        self.track_body_height(track_id)
-                            <= crate::editor::track_layout::HEADER_ONLY_HEIGHT,
                     ) {
                         clip_area = clip_area.children([fragment_view]);
                     }
@@ -177,26 +191,36 @@ impl EditorView {
                         continue;
                     };
                     let fragment = passive_midi_fragment(
-                        self.timeline_caches
-                            .drag_lanes
-                            .get(&track_id)
-                            .map_or(0.0, |lane| lane.width),
-                        scale_factor,
-                        theme::clip_activity_fill(track.color(), clip.flavor(), false, active),
-                        clip.id(),
-                        clip.name(),
-                        active,
+                        PassiveFragmentLane {
+                            lane_width: self
+                                .timeline_caches
+                                .drag_lanes
+                                .get(&track_id)
+                                .map_or(0.0, |lane| lane.width),
+                            scale: scale_factor,
+                            fill: theme::clip_activity_fill(
+                                track.color(),
+                                clip.flavor(),
+                                false,
+                                active,
+                            ),
+                            viewport,
+                            viewport_end,
+                            grid,
+                            header_only: self.track_body_height(track_id)
+                                <= crate::editor::track_layout::HEADER_ONLY_HEIGHT,
+                        },
+                        PassiveMidiClip {
+                            clip_id: clip.id(),
+                            name: clip.name(),
+                            active,
+                            source_interval: interval,
+                            timeline_interval: interval,
+                        },
                         |start, end, merge| {
                             self.loop_note_shapes(&state.project, clip, start, end, merge)
                         },
-                        interval,
-                        interval,
-                        viewport,
-                        viewport_end,
-                        grid,
                         format!("time-move-midi-residual-{fragment_index}"),
-                        self.track_body_height(track_id)
-                            <= crate::editor::track_layout::HEADER_ONLY_HEIGHT,
                     );
                     if let Some(fragment) = fragment {
                         clip_area = clip_area.children([fragment]);
@@ -226,15 +250,16 @@ impl EditorView {
             let pixel_width = crate::editor::trim::rendered_clip_width(lane_width, width);
             let trim_handles = self.midi_trim_handles(
                 state,
-                track_id,
                 clip,
-                start,
-                end,
-                visible_start,
-                visible_end,
-                pixel_width,
-                viewport,
-                scale_factor,
+                (start, end),
+                crate::editor::trim::TrimHandleLayout {
+                    track: track_id,
+                    visible_start,
+                    visible_end,
+                    clip_width: pixel_width,
+                    viewport,
+                    scale: scale_factor,
+                },
                 cx,
             );
             let midi_drag_source =
@@ -387,11 +412,13 @@ impl EditorView {
                     .into_any_element()
             } else if border {
                 self.clip_name_header_on_backdrop(
-                    track_id,
-                    clip.id(),
-                    clip.name(),
-                    header_fill,
-                    notch.enabled(),
+                    crate::editor::clip_name::ClipNameHeader {
+                        track: track_id,
+                        clip: clip.id(),
+                        name: clip.name(),
+                        fill: header_fill,
+                        notched: notch.enabled(),
+                    },
                     caption_rem_size.is_some_and(|rem| {
                         crate::editor::clip_name::notched_label_is_clipped(
                             pixel_width,
@@ -426,13 +453,15 @@ impl EditorView {
                 let move_surface = self
                     .clip_drag_surface(
                         payload,
-                        lane,
-                        visible_start,
-                        visible_end,
-                        start,
-                        Some(clip.start()),
-                        viewport,
-                        clip.id(),
+                        ClipDragSurfaceLayout {
+                            lane,
+                            visible_start,
+                            visible_end,
+                            source_start_frame: start,
+                            source_start_beat: Some(clip.start()),
+                            viewport,
+                            clip_id: clip.id(),
+                        },
                         cx,
                     )
                     .left(px(-left_border
@@ -495,14 +524,16 @@ impl EditorView {
             } else {
                 clip_boundary_shell(
                     midi,
-                    left as f32,
-                    width as f32,
-                    stroke,
-                    color,
-                    color,
-                    trim_preview.is_none(),
-                    false,
-                    0.0,
+                    BoundaryShell {
+                        left: left as f32,
+                        width: width as f32,
+                        stroke,
+                        color,
+                        hover: color,
+                        visible: trim_preview.is_none(),
+                        native_leading: false,
+                        bottom_inset: 0.0,
+                    },
                     move || format!("midi-clip-trailing-{}", midi_clip_id.value()),
                 )
                 .into_any_element()

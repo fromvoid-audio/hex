@@ -5,6 +5,8 @@ mod audio_clip;
 mod fallback_lane;
 mod lane_overlays;
 
+pub(super) use audio_clip::ClipDragContentSpec;
+
 pub(super) fn midi_note_body(
     clip: hex_project::ClipId,
     shapes: impl IntoIterator<Item = (f32, f32, u8)>,

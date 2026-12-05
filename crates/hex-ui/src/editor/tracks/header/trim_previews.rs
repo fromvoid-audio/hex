@@ -2,17 +2,19 @@
 use super::super::*;
 
 impl EditorView {
-    #[allow(clippy::too_many_arguments)]
     pub(super) fn midi_trim_preview_overlay(
         &self,
         state: &ViewState,
         track: &Track,
-        viewport: Viewport,
-        viewport_end: u64,
-        grid: &std::rc::Rc<[crate::editor::musical_time::GridLine]>,
-        scale_factor: f32,
+        timeline: super::RowOverlayTimeline<'_>,
         cx: &mut Context<Self>,
     ) -> Option<Div> {
+        let super::RowOverlayTimeline {
+            viewport,
+            viewport_end,
+            grid,
+            scale_factor,
+        } = timeline;
         let track_id = track.id();
         let (clip, preview) = self.midi_trim_display(track_id, None)?;
         let start_beat = preview.start();
@@ -104,12 +106,14 @@ impl EditorView {
             overlay = overlay.child(clip_waveform_body(notes.opacity(detail_opacity)));
         }
         overlay = overlay.child(self.clip_name_preview_header(
-            track_id,
-            clip.id(),
-            clip.name(),
-            fill,
+            crate::editor::clip_name::ClipNameHeader {
+                track: track_id,
+                clip: clip.id(),
+                name: clip.name(),
+                fill,
+                notched,
+            },
             has_border,
-            notched,
             cx,
         ));
         overlay = overlay.when(looping, |overlay| {
@@ -151,31 +155,35 @@ impl EditorView {
         } else {
             clip_boundary_shell(
                 overlay,
-                left as f32,
-                width as f32,
-                1.0 / scale_factor.max(1.0),
-                color,
-                color,
-                true,
-                hex_widgets::rectangle_border_width(pixel_width) > 0.0,
-                0.0,
+                BoundaryShell {
+                    left: left as f32,
+                    width: width as f32,
+                    stroke: 1.0 / scale_factor.max(1.0),
+                    color,
+                    hover: color,
+                    visible: true,
+                    native_leading: hex_widgets::rectangle_border_width(pixel_width) > 0.0,
+                    bottom_inset: 0.0,
+                },
                 || "midi-trim-preview-trailing".into(),
             )
         };
         Some(framed_clip)
     }
 
-    #[allow(clippy::too_many_arguments)]
     pub(super) fn audio_trim_preview_overlay(
         &self,
         state: &ViewState,
         track: &Track,
-        viewport: Viewport,
-        viewport_end: u64,
-        grid: &std::rc::Rc<[crate::editor::musical_time::GridLine]>,
-        scale_factor: f32,
+        timeline: super::RowOverlayTimeline<'_>,
         cx: &mut Context<Self>,
     ) -> Option<Div> {
+        let super::RowOverlayTimeline {
+            viewport,
+            viewport_end,
+            grid,
+            scale_factor,
+        } = timeline;
         let track_id = track.id();
         let (original_clip, preview_clip) = self.audio_trim_display(track_id, None)?;
         let preview_start = preview_clip.start();
@@ -282,12 +290,14 @@ impl EditorView {
             }
         }
         preview = preview.child(self.clip_name_preview_header(
-            track_id,
-            original_clip.id(),
-            original_clip.name(),
-            fill,
+            crate::editor::clip_name::ClipNameHeader {
+                track: track_id,
+                clip: original_clip.id(),
+                name: original_clip.name(),
+                fill,
+                notched,
+            },
             has_border,
-            notched,
             cx,
         ));
         preview = preview.when(looping, |preview| {
@@ -327,14 +337,16 @@ impl EditorView {
         } else {
             clip_boundary_shell(
                 preview,
-                left as f32,
-                width as f32,
-                1.0 / scale_factor.max(1.0),
-                color,
-                color,
-                true,
-                hex_widgets::rectangle_border_width(pixel_width) > 0.0,
-                0.0,
+                BoundaryShell {
+                    left: left as f32,
+                    width: width as f32,
+                    stroke: 1.0 / scale_factor.max(1.0),
+                    color,
+                    hover: color,
+                    visible: true,
+                    native_leading: hex_widgets::rectangle_border_width(pixel_width) > 0.0,
+                    bottom_inset: 0.0,
+                },
                 || "trim-preview-trailing".into(),
             )
         };

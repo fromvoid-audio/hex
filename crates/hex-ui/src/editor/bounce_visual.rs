@@ -305,14 +305,16 @@ impl EditorView {
                         move |bounds, _, window, _| {
                             paint_live_bounce_peaks(
                                 bounds,
-                                span_start,
-                                span_len,
-                                vis_start,
-                                vis_end,
-                                &peaks,
-                                filled_bins,
-                                waveform_color,
-                                centerline_color,
+                                LiveBouncePeaks {
+                                    span_start,
+                                    span_len,
+                                    vis_start,
+                                    vis_end,
+                                    peaks: &peaks,
+                                    filled_bins,
+                                    waveform_color,
+                                    centerline_color,
+                                },
                                 window,
                             );
                         },
@@ -467,19 +469,32 @@ impl EditorView {
     }
 }
 
-#[allow(clippy::too_many_arguments)]
-fn paint_live_bounce_peaks(
-    bounds: gpui::Bounds<gpui::Pixels>,
+struct LiveBouncePeaks<'a> {
     span_start: u64,
     span_len: u64,
     vis_start: u64,
     vis_end: u64,
-    peaks: &[u8; BOUNCE_PREVIEW_BINS],
+    peaks: &'a [u8; BOUNCE_PREVIEW_BINS],
     filled_bins: usize,
     waveform_color: gpui::Rgba,
     centerline_color: gpui::Hsla,
+}
+
+fn paint_live_bounce_peaks(
+    bounds: gpui::Bounds<gpui::Pixels>,
+    spec: LiveBouncePeaks<'_>,
     window: &mut gpui::Window,
 ) {
+    let LiveBouncePeaks {
+        span_start,
+        span_len,
+        vis_start,
+        vis_end,
+        peaks,
+        filled_bins,
+        waveform_color,
+        centerline_color,
+    } = spec;
     let width = f32::from(bounds.size.width);
     let height = f32::from(bounds.size.height);
     if !width.is_finite() || width <= 0.0 || !height.is_finite() || height < 4.0 {

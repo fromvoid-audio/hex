@@ -19,6 +19,20 @@ use hex_session::service::Request;
 const LANE_VERTICAL_PADDING_PX: f32 = 4.0;
 const POINT_HIT_RADIUS_PX: f32 = 8.0;
 
+#[derive(Clone, Copy)]
+pub(super) struct ExpressionLaneClick {
+    pub clip: ClipId,
+    pub mode: ExpressionLaneMode,
+    pub local_x: f32,
+    pub local_y: f32,
+    pub width: f32,
+    pub height: f32,
+    pub beat_start: i128,
+    pub beat_span: u64,
+    pub source_length: u64,
+    pub is_remove: bool,
+}
+
 /// Active bottom lane displayed under the piano roll.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(super) enum ExpressionLaneMode {
@@ -876,7 +890,7 @@ impl EditorView {
                                             return;
                                         }
                                         view.midi_editor.focus.focus(window);
-                                        view.handle_expression_lane_click(
+                                        view.handle_expression_lane_click(ExpressionLaneClick {
                                             clip,
                                             mode,
                                             local_x,
@@ -887,7 +901,7 @@ impl EditorView {
                                             beat_span,
                                             source_length,
                                             is_remove,
-                                        );
+                                        });
                                         cx.stop_propagation();
                                         cx.notify();
                                     });
@@ -901,20 +915,19 @@ impl EditorView {
         )
     }
 
-    #[allow(clippy::too_many_arguments)]
-    pub(super) fn handle_expression_lane_click(
-        &mut self,
-        clip: ClipId,
-        mode: ExpressionLaneMode,
-        local_x: f32,
-        local_y: f32,
-        width: f32,
-        height: f32,
-        beat_start: i128,
-        beat_span: u64,
-        source_length: u64,
-        is_remove: bool,
-    ) {
+    pub(super) fn handle_expression_lane_click(&mut self, click: ExpressionLaneClick) {
+        let ExpressionLaneClick {
+            clip,
+            mode,
+            local_x,
+            local_y,
+            width,
+            height,
+            beat_start,
+            beat_span,
+            source_length,
+            is_remove,
+        } = click;
         let Some(state) = self.state.as_ref() else {
             return;
         };

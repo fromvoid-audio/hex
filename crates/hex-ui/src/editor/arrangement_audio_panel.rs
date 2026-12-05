@@ -252,15 +252,17 @@ pub(super) fn view(
     let panel = source_view::waveform_panel(
         view,
         render_window,
+        source_view::WaveformPanelSpec {
+            state: &state,
+            clip_id,
+            clip,
+            window,
+            display_gain,
+            waveform_ink,
+            event_ink,
+            grouped_audio,
+        },
         cx,
-        &state,
-        clip_id,
-        clip,
-        window,
-        display_gain,
-        waveform_ink,
-        event_ink,
-        grouped_audio,
     )?;
     Some(details.child(controls).child(panel))
 }

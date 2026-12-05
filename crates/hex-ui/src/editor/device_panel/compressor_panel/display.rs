@@ -136,19 +136,29 @@ pub(in crate::editor::device_panel) struct CompressorDisplayView {
     render_count: usize,
 }
 
+struct DisplaySnapshot {
+    mode: Mode,
+    reading: Option<Reading>,
+    now: Instant,
+    threshold_db: Option<f32>,
+    curve: Option<Result<CompressorTransferCurve, String>>,
+    meter_colors: MeterColors,
+    display_style: ControlStyle,
+    text_color: u32,
+}
+
 impl CompressorDisplayView {
-    #[allow(clippy::too_many_arguments)]
-    fn new(
-        device: DeviceId,
-        mode: Mode,
-        reading: Option<Reading>,
-        now: Instant,
-        threshold_db: Option<f32>,
-        curve: Option<Result<CompressorTransferCurve, String>>,
-        meter_colors: MeterColors,
-        display_style: ControlStyle,
-        text_color: u32,
-    ) -> Self {
+    fn new(device: DeviceId, snapshot: DisplaySnapshot) -> Self {
+        let DisplaySnapshot {
+            mode,
+            reading,
+            now,
+            threshold_db,
+            curve,
+            meter_colors,
+            display_style,
+            text_color,
+        } = snapshot;
         let mut history = History::default();
         history.update(now, reading);
         Self {
@@ -167,18 +177,17 @@ impl CompressorDisplayView {
         }
     }
 
-    #[allow(clippy::too_many_arguments)]
-    fn sync_render(
-        &mut self,
-        mode: Mode,
-        reading: Option<Reading>,
-        now: Instant,
-        threshold_db: Option<f32>,
-        curve: Option<Result<CompressorTransferCurve, String>>,
-        meter_colors: MeterColors,
-        display_style: ControlStyle,
-        text_color: u32,
-    ) -> bool {
+    fn sync_render(&mut self, snapshot: DisplaySnapshot) -> bool {
+        let DisplaySnapshot {
+            mode,
+            reading,
+            now,
+            threshold_db,
+            curve,
+            meter_colors,
+            display_style,
+            text_color,
+        } = snapshot;
         let had_history = !self.history.points.is_empty();
         self.history.update(now, reading);
         let activity_scrolling = mode == Mode::Activity
@@ -444,38 +453,27 @@ pub(super) fn render(
     let colors = theme::meter_colors();
     let style = theme::device_style(theme::DeviceStyleRole::Display);
     let text_color = theme::color(theme::PaletteRole::Text);
+    let snapshot = DisplaySnapshot {
+        mode,
+        reading,
+        now,
+        threshold_db,
+        curve,
+        meter_colors: colors,
+        display_style: style,
+        text_color,
+    };
     let display_entity = if let Some(existing) = view.device_panel.compressor_displays.get(&device)
     {
         let entity = existing.view.clone();
         entity.update(cx, |display, cx| {
-            if display.sync_render(
-                mode,
-                reading,
-                now,
-                threshold_db,
-                curve,
-                colors,
-                style,
-                text_color,
-            ) {
+            if display.sync_render(snapshot) {
                 cx.notify();
             }
         });
         entity
     } else {
-        let entity = cx.new(|_| {
-            CompressorDisplayView::new(
-                device,
-                mode,
-                reading,
-                now,
-                threshold_db,
-                curve,
-                colors,
-                style,
-                text_color,
-            )
-        });
+        let entity = cx.new(|_| CompressorDisplayView::new(device, snapshot));
         view.device_panel.compressor_displays.insert(
             device,
             DisplayState {
@@ -816,14 +814,16 @@ mod tests {
 
         let mut view = CompressorDisplayView::new(
             device,
-            Mode::Curve,
-            None,
-            start,
-            Some(-18.0),
-            None,
-            colors,
-            style,
-            text_color,
+            DisplaySnapshot {
+                mode: Mode::Curve,
+                reading: None,
+                now: start,
+                threshold_db: Some(-18.0),
+                curve: None,
+                meter_colors: colors,
+                display_style: style,
+                text_color,
+            },
         );
         // Idle when stopped with no reading.
         assert!(!view.sync_live(start + SAMPLE_INTERVAL, None, colors, style, text_color));
@@ -852,16 +852,16 @@ mod tests {
         ));
 
         // In Activity mode, steady readings still notify every frame so the 3 s trace scrolls.
-        assert!(view.sync_render(
-            Mode::Activity,
-            Some(reading),
-            start + SAMPLE_INTERVAL * 4,
-            Some(-18.0),
-            None,
-            colors,
-            style,
+        assert!(view.sync_render(DisplaySnapshot {
+            mode: Mode::Activity,
+            reading: Some(reading),
+            now: start + SAMPLE_INTERVAL * 4,
+            threshold_db: Some(-18.0),
+            curve: None,
+            meter_colors: colors,
+            display_style: style,
             text_color,
-        ));
+        }));
         assert!(view.sync_live(
             start + SAMPLE_INTERVAL * 5,
             Some(reading),

@@ -73,6 +73,18 @@ pub(super) struct Projection {
     pub(super) key: Arc<Key>,
 }
 
+struct FrameOverrides {
+    fade: Option<ClipFade>,
+    events: Option<AudioEvents>,
+    gain: Option<ClipGain>,
+}
+
+enum FrameSource {
+    Grouped(GroupSources),
+    Prepared(u64),
+    Direct { exact_pcm: bool },
+}
+
 impl Projection {
     pub(super) fn for_display(
         project: &Project,
@@ -101,12 +113,8 @@ impl Projection {
             let projection = Self::with_source(
                 project,
                 clip,
-                fade,
-                events,
-                gain,
-                None,
-                Some(GroupSources(Arc::clone(grouped))),
-                false,
+                FrameOverrides { fade, events, gain },
+                FrameSource::Grouped(GroupSources(Arc::clone(grouped))),
             )?;
             return Some((Arc::clone(&view.waveform), Arc::new(projection)));
         }
@@ -120,7 +128,12 @@ impl Projection {
             let frames = u64::try_from(waveform.source_frames()).ok()?;
             (
                 waveform,
-                Self::with_source(project, clip, fade, events, gain, Some(frames), None, false)?,
+                Self::with_source(
+                    project,
+                    clip,
+                    FrameOverrides { fade, events, gain },
+                    FrameSource::Prepared(frames),
+                )?,
             )
         } else {
             let waveform = original?;
@@ -163,20 +176,26 @@ impl Projection {
         if !exact_pcm && clip.audio_edit().is_none() && fade.is_none() && events.is_none() {
             return None;
         }
-        Self::with_source(project, clip, fade, events, gain, None, None, exact_pcm)
+        Self::with_source(
+            project,
+            clip,
+            FrameOverrides { fade, events, gain },
+            FrameSource::Direct { exact_pcm },
+        )
     }
 
-    #[allow(clippy::too_many_arguments)]
     fn with_source(
         project: &Project,
         clip: &Clip,
-        fade: Option<ClipFade>,
-        events: Option<AudioEvents>,
-        gain: Option<ClipGain>,
-        prepared_frames: Option<u64>,
-        grouped: Option<GroupSources>,
-        exact_pcm: bool,
+        overrides: FrameOverrides,
+        source: FrameSource,
     ) -> Option<Self> {
+        let FrameOverrides { fade, events, gain } = overrides;
+        let (prepared_frames, grouped, exact_pcm) = match source {
+            FrameSource::Grouped(grouped) => (None, Some(grouped), false),
+            FrameSource::Prepared(frames) => (Some(frames), None, false),
+            FrameSource::Direct { exact_pcm } => (None, None, exact_pcm),
+        };
         let asset = project.asset(clip.asset())?;
         // Only frame edits reach this projection. The project rate matters
         // for validation, but tempo points do not participate in its source law.

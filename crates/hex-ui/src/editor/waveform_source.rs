@@ -124,21 +124,33 @@ pub(super) fn bounded_clip_overrange(
     Some(result)
 }
 
+pub(super) struct ClipDetailOverrange<'a> {
+    pub waveform: &'a CachedWaveform,
+    pub clip: &'a Clip,
+    pub timeline_origin: u64,
+    pub visible: Range<u64>,
+    pub gain_override: Option<f32>,
+    pub fade: Option<ClipFade>,
+    pub window_start: u64,
+    pub total_source_frames: usize,
+    pub max_frames: usize,
+}
+
 /// Same as [`bounded_clip_overrange`], translated into a bounded detail window
 /// covering `[window_start .. window_start + waveform.source_frames())` of the
 /// full `total_source_frames` source.
-#[allow(clippy::too_many_arguments)]
-pub(super) fn bounded_clip_detail_overrange(
-    waveform: &CachedWaveform,
-    clip: &Clip,
-    timeline_origin: u64,
-    visible: Range<u64>,
-    gain_override: Option<f32>,
-    fade: Option<ClipFade>,
-    window_start: u64,
-    total_source_frames: usize,
-    max_frames: usize,
-) -> Option<Overrange> {
+pub(super) fn bounded_clip_detail_overrange(query: ClipDetailOverrange<'_>) -> Option<Overrange> {
+    let ClipDetailOverrange {
+        waveform,
+        clip,
+        timeline_origin,
+        visible,
+        gain_override,
+        fade,
+        window_start,
+        total_source_frames,
+        max_frames,
+    } = query;
     let window_start = usize::try_from(window_start).ok()?;
     let runs = timeline_source_runs_at(
         clip,

@@ -1,8 +1,4 @@
-#[allow(dead_code)]
-#[path = "../../src/editor/drag/lane_bounds.rs"]
-mod lane_bounds;
-
-#[allow(dead_code)]
+#[allow(dead_code, unused_imports)]
 #[path = "../../src/editor/drag/geometry.rs"]
 mod geometry;
 

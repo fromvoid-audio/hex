@@ -7,27 +7,9 @@ mod hit_test;
 mod move_gesture;
 mod overlay;
 
-#[allow(unused_imports)]
-use super::{
-    EditorMode, EditorView,
-    duplicate::MAX_QUEUED_REPEATS,
-    edit_cursor::{EditCursor, POINT_CLICK_SLOP_PX},
-    pending_edit::{Disposition, Receipt},
-};
-#[allow(unused_imports)]
-use crate::theme;
-#[allow(unused_imports)]
-use gpui::{
-    Context, CursorStyle, Div, Stateful, Window, canvas, div, prelude::*, px, relative, rgb,
-};
-#[allow(unused_imports)]
-use hex_project::{ClipId, Command, TrackId};
-#[allow(unused_imports)]
-use hex_session::service::{Event, Request};
-#[allow(unused_imports)]
-use hex_widgets::{RangeSelectionTarget, RangeSelectionZones};
-#[allow(unused_imports)]
-use hit_test::lane_contains;
+use super::{EditorView, pending_edit::Receipt};
+use hex_project::{ClipId, TrackId};
+use hex_widgets::RangeSelectionZones;
 use std::time::Instant;
 
 pub(super) const SELECTION_HANDLE_FRACTION: f32 = hex_widgets::RANGE_HANDLE_FRACTION;

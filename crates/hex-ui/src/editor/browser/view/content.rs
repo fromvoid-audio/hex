@@ -1,0 +1,541 @@
+//! Inner browser sidebar layout, query bar, results list, and footer assembly.
+use super::super::*;
+
+impl EditorView {
+    pub(in crate::editor::browser) fn browser_content_view(
+        &mut self,
+        audition_gain: f32,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> Div {
+        self.browser.scrollbar.begin_render();
+        if !self.browser.open {
+            let rail = div()
+                .w(px(COLLAPSED_WIDTH))
+                .flex_shrink_0()
+                .flex()
+                .flex_col()
+                .items_center()
+                .pt_1()
+                .gap_1()
+                .bg(rgb(theme::color(theme::PaletteRole::Surface)))
+                .child(self.browser_icon(
+                    "▤",
+                    "open browser · cmd+alt+b",
+                    |view, _, cx| {
+                        view.browser.results_focused = false;
+                        view.browser.open = true;
+                        cx.notify();
+                    },
+                    cx,
+                ));
+            return rail;
+        }
+
+        if let Some((source, _)) = &self.browser.layout.collection_rename_input
+            && self.browser.layout.collection_name_index(source).is_none()
+        {
+            self.browser.layout.collection_rename_input = None;
+        }
+        self.reconcile_browser_source(cx);
+        self.reconcile_browser_tree_requests(cx);
+        self.restore_browser_history_position(cx);
+        let path = self.browser.directory.clone();
+        let folder_dialog = self.browser_folder_button(cx);
+        let control = self.browser_random_button(cx);
+        let folder_dialog = div()
+            .flex()
+            .items_center()
+            .gap_1()
+            .child(folder_dialog)
+            .child(control);
+        let section = self.browser.section.clone();
+        let needs_device_catalog = matches!(
+            section,
+            BrowserSection::All | BrowserSection::Instruments | BrowserSection::Collection(_)
+        ) || self
+            .browser
+            .layout
+            .collections
+            .iter()
+            .any(|item| !item.devices.is_empty());
+        if needs_device_catalog && self.browser.device_catalog.is_none() {
+            let selection = self.browser_selected_item(cx);
+            let catalog = (|| {
+                let mut entries = Vec::new();
+                for class in [
+                    hex_engine::NativeDeviceClass::Instrument,
+                    hex_engine::NativeDeviceClass::Effect,
+                ] {
+                    entries.extend(
+                        hex_engine::native_device_catalog_for_class(class)
+                            .map_err(|error| {
+                                hex_session::service::text::lowercase_outside_verbatim(
+                                    &error.to_string(),
+                                )
+                            })?
+                            .into_iter()
+                            .map(|entry| (class, entry)),
+                    );
+                }
+                Ok(entries)
+            })();
+            self.browser.device_catalog = Some(catalog);
+            if selection.is_some() {
+                self.restore_browser_selection(selection, cx);
+            }
+        }
+        let entries = self.browser_visible_entries(cx);
+        let devices = if matches!(section, BrowserSection::All | BrowserSection::Collection(_)) {
+            self.browser_visible_devices(cx)
+        } else {
+            Vec::new()
+        };
+        let project_samples = if section == BrowserSection::ProjectSamples {
+            self.browser_project_samples(cx)
+        } else {
+            None
+        };
+        let file_count = project_samples
+            .as_ref()
+            .map_or(entries.len(), |list| list.rows.len());
+        let device_count = devices.len();
+        let plugins = self.browser_visible_plugins(cx);
+        let plugin_groups =
+            (section == BrowserSection::Plugins).then(|| plugins::PluginGroups::new(&plugins));
+        let row_count = file_count
+            + device_count
+            + plugins.len()
+            + plugin_groups
+                .as_ref()
+                .map_or(0, plugins::PluginGroups::heading_count);
+        let positions = BrowserRows::new(
+            file_count,
+            device_count,
+            plugins.len(),
+            self.browser_devices_first(cx),
+        );
+        let rows = uniform_list(
+            "library-browser-entries",
+            row_count,
+            cx.processor(move |view, range: std::ops::Range<usize>, _window, cx| {
+                range
+                    .filter_map(|index| {
+                        if let Some(groups) = &plugin_groups {
+                            match groups.line(index)? {
+                                plugins::PluginLine::Heading(group, _) => {
+                                    Some(Self::browser_plugin_heading(group))
+                                }
+                                plugins::PluginLine::Plugin(logical) => plugins
+                                    .get(logical)
+                                    .cloned()
+                                    .map(|row| view.browser_plugin_row(logical, row, cx)),
+                            }
+                        } else if positions.files.contains(&index) {
+                            if let Some(list) = &project_samples {
+                                list.rows.get(index - positions.files.start).map(|row| {
+                                    view.browser_project_sample_row(index, list, row, cx)
+                                })
+                            } else {
+                                entries
+                                    .get(index - positions.files.start)
+                                    .cloned()
+                                    .map(|entry| view.browser_row(index, entry, cx))
+                            }
+                        } else if positions.devices.contains(&index) {
+                            devices.get(index - positions.devices.start).cloned().map(
+                                |(class, entry)| view.browser_device_row(index, class, entry, cx),
+                            )
+                        } else {
+                            plugins
+                                .get(index.checked_sub(positions.plugins.start)?)
+                                .cloned()
+                                .map(|row| view.browser_plugin_row(index, row, cx))
+                        }
+                    })
+                    .collect()
+            }),
+        )
+        .h_full()
+        .min_h_0()
+        .w_full()
+        .track_scroll(self.browser.scroll.clone());
+
+        let bounds = window.bounds();
+        let pane_width =
+            self.clamped_browser_width(self.browser.width, f32::from(bounds.size.width));
+        let mut panel = div()
+            .w(px(pane_width))
+            .flex_shrink_0()
+            .min_h_0()
+            .flex()
+            .flex_col()
+            .bg(rgb(theme::color(theme::PaletteRole::Surface)));
+        let toolbar = self.browser_toolbar(cx);
+        if section == BrowserSection::Samples {
+            panel = panel.child(self.sample_filters(cx));
+        }
+        if matches!(
+            section,
+            BrowserSection::All | BrowserSection::Projects | BrowserSection::Place(_)
+        ) {
+            panel =
+                panel.child(
+                    div()
+                        .h(px(24.0))
+                        .flex_shrink_0()
+                        .px_1()
+                        .flex()
+                        .items_center()
+                        .gap_1()
+                        .child(div().flex_1().min_w_0().overflow_hidden().text_xs().child(
+                            theme::text(if section == BrowserSection::All {
+                                std::borrow::Cow::Borrowed("all folders")
+                            } else if let Some(name) =
+                                path.file_name().and_then(|name| name.to_str())
+                            {
+                                std::borrow::Cow::Owned(hex_session::service::text::verbatim(name))
+                            } else {
+                                std::borrow::Cow::Borrowed("folder")
+                            }),
+                        ))
+                        .child(folder_dialog),
+                );
+        }
+        panel = panel.child(self.browser_tag_selector(cx));
+        panel = panel.child(
+            div()
+                .h(px(22.0))
+                .flex_shrink_0()
+                .px_2()
+                .bg(rgb(theme::color(theme::PaletteRole::Hover)))
+                .text_xs()
+                .child(theme::text("name")),
+        );
+        if section == BrowserSection::All {
+            if self.browser.error_permission_denied {
+                panel = panel.child(self.browser_folder_permission_card(&path, cx));
+            } else {
+                let notice = self
+                    .browser
+                    .error
+                    .clone()
+                    .or_else(|| {
+                        self.browser
+                            .device_catalog
+                            .as_ref()
+                            .and_then(|catalog| catalog.as_ref().err())
+                            .map(|error| format!("device catalog unavailable · {error}"))
+                    })
+                    .or_else(|| self.browser.loading.then(|| "scanning folder…".into()));
+                if let Some(notice) = notice {
+                    panel = panel.child(
+                        div()
+                            .px_1()
+                            .text_xs()
+                            .text_color(rgb(theme::color(theme::PaletteRole::Muted)))
+                            .child(theme::text(notice)),
+                    );
+                }
+            }
+        }
+        match section {
+            BrowserSection::Plugins => {
+                let controls = self.plugin_controls(cx);
+                panel = panel
+                    .child(controls)
+                    .child(self.browser_results(rows, row_count, cx));
+            }
+            BrowserSection::Collection(index) => {
+                let (col_name, available, missing) = self
+                    .browser
+                    .layout
+                    .collection_name(index)
+                    .map(|name| {
+                        let (avail, miss) = self.collection_item_counts(index);
+                        (name.to_owned(), avail, miss)
+                    })
+                    .unwrap_or_else(|| ("collection".to_owned(), 0, 0));
+                let summary = layout::collection_summary(&col_name, available, missing);
+                panel = panel.child(
+                    div()
+                        .h(px(20.0))
+                        .flex_shrink_0()
+                        .px_2()
+                        .flex()
+                        .items_center()
+                        .text_xs()
+                        .text_color(rgb(theme::color(theme::PaletteRole::Muted)))
+                        .debug_selector(|| "browser-collection-summary".to_owned())
+                        .child(theme::text(summary)),
+                );
+                if row_count == 0 {
+                    let query_non_empty = !self.browser.search.read(cx).text().is_empty()
+                        || self.browser.samples.has_active_tags();
+                    let empty_text = if missing > 0 && available == 0 {
+                        format!(
+                            "no available items · {missing} missing from library · relocate folder"
+                        )
+                    } else if query_non_empty {
+                        format!("no matching items in {col_name}")
+                    } else {
+                        format!("no items in {col_name} · drag samples or devices here")
+                    };
+                    panel = panel.child(
+                        div()
+                            .flex_1()
+                            .min_h_0()
+                            .px_2()
+                            .pt_2()
+                            .text_xs()
+                            .text_color(rgb(theme::color(theme::PaletteRole::Muted)))
+                            .debug_selector(|| "browser-collection-empty".to_owned())
+                            .child(theme::text(empty_text)),
+                    );
+                } else {
+                    panel = panel.child(self.browser_results(rows, row_count, cx));
+                }
+            }
+            BrowserSection::Instruments => {
+                let catalog_error = self
+                    .browser
+                    .device_catalog
+                    .as_ref()
+                    .and_then(|catalog| catalog.as_ref().err())
+                    .cloned();
+                match catalog_error {
+                    None => {
+                        let entries = self.browser_visible_devices(cx);
+                        if entries.is_empty() {
+                            panel = panel.child(
+                                div()
+                                    .flex_1()
+                                    .min_h_0()
+                                    .px_2()
+                                    .pt_2()
+                                    .text_xs()
+                                    .text_color(rgb(theme::color(theme::PaletteRole::Muted)))
+                                    .child(theme::text("no matching devices")),
+                            );
+                        } else {
+                            let count = entries.len();
+                            let list = uniform_list(
+                                "native-device-browser-entries",
+                                count,
+                                cx.processor(
+                                    move |view, range: std::ops::Range<usize>, _window, cx| {
+                                        range
+                                            .filter_map(|index| {
+                                                entries.get(index).cloned().map(|(class, entry)| {
+                                                    view.browser_device_row(index, class, entry, cx)
+                                                })
+                                            })
+                                            .collect()
+                                    },
+                                ),
+                            )
+                            .h_full()
+                            .min_h_0()
+                            .w_full()
+                            .track_scroll(self.browser.scroll.clone())
+                            .flex_1();
+                            panel = panel.child(self.browser_results(list, count, cx));
+                        }
+                    }
+                    Some(error) => {
+                        panel = panel.child(
+                            div()
+                                .flex_1()
+                                .min_h_0()
+                                .px_2()
+                                .pt_2()
+                                .text_xs()
+                                .text_color(rgb(theme::color(theme::PaletteRole::Primary)))
+                                .child(theme::text(format!(
+                                    "device catalog unavailable · {error}"
+                                ))),
+                        );
+                    }
+                }
+            }
+            BrowserSection::Samples => {
+                if row_count == 0 {
+                    let empty = if !self.browser.samples.permission_denied_roots.is_empty() {
+                        "grant folder access above or add another folder"
+                    } else {
+                        "no matching samples · add a folder or change filters"
+                    };
+                    panel = panel.child(
+                        div()
+                            .flex_1()
+                            .px_2()
+                            .pt_2()
+                            .text_xs()
+                            .text_color(rgb(theme::color(theme::PaletteRole::Muted)))
+                            .child(theme::text(empty)),
+                    );
+                } else {
+                    panel = panel.child(self.browser_results(rows, row_count, cx));
+                }
+            }
+            _ if row_count == 0
+                && self.browser.loading
+                && (matches!(self.browser.section, BrowserSection::Place(_))
+                    || self
+                        .browser
+                        .listing
+                        .as_ref()
+                        .is_none_or(|listing| listing.directory != path)) =>
+            {
+                panel = panel.child(
+                    div()
+                        .flex_1()
+                        .min_h_0()
+                        .px_2()
+                        .pt_2()
+                        .text_xs()
+                        .text_color(rgb(theme::color(theme::PaletteRole::Muted)))
+                        .child(theme::text("scanning folder…")),
+                );
+            }
+            _ if row_count == 0 && self.browser.error.is_some() => {
+                if self.browser.error_permission_denied {
+                    panel = panel.child(
+                        div()
+                            .flex_1()
+                            .min_h_0()
+                            .pt_1()
+                            .child(self.browser_folder_permission_card(&path, cx)),
+                    );
+                } else {
+                    let error = self.browser.error.clone().unwrap_or_default();
+                    panel = panel.child(
+                        div()
+                            .flex_1()
+                            .min_h_0()
+                            .px_2()
+                            .pt_2()
+                            .text_xs()
+                            .text_color(rgb(theme::color(theme::PaletteRole::Primary)))
+                            .child(theme::text(error)),
+                    );
+                }
+            }
+            _ if row_count == 0 => {
+                let empty = if self
+                    .browser
+                    .listing
+                    .as_ref()
+                    .is_some_and(|listing| listing.truncated)
+                {
+                    "no matching items in first 2048 entries"
+                } else {
+                    "no matching items"
+                };
+                panel = panel.child(
+                    div()
+                        .flex_1()
+                        .min_h_0()
+                        .px_2()
+                        .pt_2()
+                        .text_xs()
+                        .text_color(rgb(theme::color(theme::PaletteRole::Muted)))
+                        .child(theme::text(empty)),
+                );
+            }
+            _ => {
+                panel = panel.child(self.browser_results(rows, row_count, cx));
+                if self
+                    .browser
+                    .listing
+                    .as_ref()
+                    .is_some_and(|listing| listing.truncated)
+                {
+                    panel = panel.child(
+                        div()
+                            .h(px(18.0))
+                            .flex_shrink_0()
+                            .px_1()
+                            .text_xs()
+                            .text_color(rgb(theme::color(theme::PaletteRole::Muted)))
+                            .child(theme::text("listing capped · open a smaller folder")),
+                    );
+                }
+            }
+        }
+
+        if let Some(status) = self.browser.tree.status.clone() {
+            panel = panel.child(
+                div()
+                    .h(px(18.0))
+                    .flex_shrink_0()
+                    .px_1()
+                    .overflow_hidden()
+                    .text_xs()
+                    .text_color(rgb(theme::color(theme::PaletteRole::Muted)))
+                    .child(theme::text(status)),
+            );
+        }
+        let preview = self.browser_selection_preview(audition_gain, cx);
+        let sidebar = self.browser_sidebar(pane_width, cx);
+        let editor = self.browser_tag_editor(pane_width, cx);
+        let editor_width = self.browser.layout.editor_width(pane_width);
+        panel = div()
+            .flex_1()
+            .min_w_0()
+            .min_h_0()
+            .flex()
+            .flex_col()
+            .child(panel.w_full().flex_1().min_h_0().min_w_0())
+            .child(preview);
+        // The rail belongs to the fixed base column. The optional editor is a
+        // sibling of that WHOLE column, so neither opening control can move.
+        panel = div()
+            .w(px(pane_width + editor_width))
+            .flex_shrink_0()
+            .min_h_0()
+            .flex()
+            .bg(rgb(theme::color(theme::PaletteRole::Surface)))
+            .text_color(rgb(theme::color(theme::PaletteRole::Text)))
+            .child(
+                div()
+                    .w(px(pane_width))
+                    .flex_shrink_0()
+                    .min_h_0()
+                    .flex()
+                    .flex_col()
+                    .child(toolbar)
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_h_0()
+                            .flex()
+                            .child(sidebar)
+                            .child(self.browser_sidebar_resize(pane_width, cx))
+                            .child(panel),
+                    ),
+            )
+            .children(editor);
+
+        div()
+            .track_focus(&self.browser.results_focus)
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|view, _, window, cx| {
+                    // Only explicit text entry keeps editing focus. Descendant text
+                    // inputs stop this local bubble; no global pointer interception.
+                    if view.browser.open {
+                        view.browser.results_focus.focus(window);
+                    } else {
+                        view.focus.focus(window);
+                    }
+                    window.prevent_default();
+                    cx.notify();
+                }),
+            )
+            .flex()
+            .min_h_0()
+            .flex_shrink_0()
+            .child(panel)
+    }
+}

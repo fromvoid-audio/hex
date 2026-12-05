@@ -1,13 +1,13 @@
 //! Delegates to [`hex_ui_model::drag_geometry`]; pure geometry and unit tests live in `hex-ui-model`.
 pub(super) use hex_ui_model::drag_geometry::lane_contains_pointer;
-#[allow(unused_imports)] // Re-exported for editor drag and unit-tier consumers.
 pub(in crate::editor) use hex_ui_model::drag_geometry::{
-    ClipSnapEdge, LaneBounds, clip_snap_edge, drop_start, grab_offset, grab_offset_from_pointer,
+    ClipSnapEdge, LaneBounds, clip_snap_edge, drop_start, grab_offset_from_pointer,
 };
 
 #[cfg(all(test, feature = "ui-unit-tier"))]
 mod tests {
-    use super::{LaneBounds, drop_start, grab_offset, lane_contains_pointer};
+    use super::{LaneBounds, drop_start, lane_contains_pointer};
+    use hex_ui_model::drag_geometry::grab_offset;
 
     #[test]
     fn reexported_drag_geometry_delegates_to_hex_ui_model() {

@@ -6,6 +6,14 @@ mod row;
 mod time_move_overlays;
 mod trim_previews;
 
+#[derive(Clone, Copy)]
+struct RowOverlayTimeline<'a> {
+    viewport: crate::editor::viewport::Viewport,
+    viewport_end: u64,
+    grid: &'a std::rc::Rc<[crate::editor::musical_time::GridLine]>,
+    scale_factor: f32,
+}
+
 #[cfg(test)]
 mod tests {
     use super::super::*;

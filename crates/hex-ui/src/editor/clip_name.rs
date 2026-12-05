@@ -36,6 +36,24 @@ pub(super) fn bind_keys(cx: &mut App) {
         KeyBinding::new("escape", CancelClipName, Some("hex_clip_name")),
     ]);
 }
+pub(super) struct ClipNameHeader<'a> {
+    pub track: hex_project::TrackId,
+    pub clip: ClipId,
+    pub name: &'a str,
+    pub fill: u32,
+    pub notched: bool,
+}
+
+struct ClipNameStrip {
+    track: hex_project::TrackId,
+    clip: ClipId,
+    label: Option<gpui::AnyElement>,
+    fill: u32,
+    interactive: bool,
+    on_backdrop: bool,
+    notched: bool,
+}
+
 impl EditorView {
     pub(super) fn reconcile_clip_name(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(edit) = &self.interaction.clip_name_edit {
@@ -261,13 +279,15 @@ impl EditorView {
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
         self.clip_name_strip(
-            track,
-            clip,
-            Some(self.clip_name_label(clip, name)),
-            fill,
-            true,
-            false,
-            false,
+            ClipNameStrip {
+                track,
+                clip,
+                label: Some(self.clip_name_label(clip, name)),
+                fill,
+                interactive: true,
+                on_backdrop: false,
+                notched: false,
+            },
             cx,
         )
     }
@@ -297,41 +317,44 @@ impl EditorView {
     }
 
     /// The canonical frame paints the same header fill under this content.
-    #[allow(clippy::too_many_arguments)]
     pub(super) fn clip_name_header_on_backdrop(
         &self,
-        track: hex_project::TrackId,
-        clip: ClipId,
-        name: &str,
-        fill: u32,
-        notched: bool,
+        header: ClipNameHeader<'_>,
         label_clipped: bool,
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
-        let omit_label = notched && label_clipped && !self.clip_name_is_editing(clip);
-        let label = (!omit_label).then(|| self.clip_name_label(clip, name));
-        self.clip_name_strip(track, clip, label, fill, true, true, notched, cx)
+        let omit_label = header.notched && label_clipped && !self.clip_name_is_editing(header.clip);
+        let label = (!omit_label).then(|| self.clip_name_label(header.clip, header.name));
+        self.clip_name_strip(
+            ClipNameStrip {
+                track: header.track,
+                clip: header.clip,
+                label,
+                fill: header.fill,
+                interactive: true,
+                on_backdrop: true,
+                notched: header.notched,
+            },
+            cx,
+        )
     }
 
-    #[allow(clippy::too_many_arguments)]
     pub(super) fn clip_name_preview_header(
         &self,
-        track: hex_project::TrackId,
-        clip: ClipId,
-        name: &str,
-        fill: u32,
+        header: ClipNameHeader<'_>,
         on_backdrop: bool,
-        notched: bool,
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
         self.clip_name_strip(
-            track,
-            clip,
-            Some(self.clip_name_label(clip, name)),
-            fill,
-            false,
-            on_backdrop,
-            notched,
+            ClipNameStrip {
+                track: header.track,
+                clip: header.clip,
+                label: Some(self.clip_name_label(header.clip, header.name)),
+                fill: header.fill,
+                interactive: false,
+                on_backdrop,
+                notched: header.notched,
+            },
             cx,
         )
     }
@@ -347,18 +370,20 @@ impl EditorView {
             .debug_selector(move || format!("clip-drag-name-{}", clip.value()))
     }
 
-    #[allow(clippy::too_many_arguments)]
     fn clip_name_strip(
         &self,
-        track: hex_project::TrackId,
-        clip: ClipId,
-        label: Option<gpui::AnyElement>,
-        fill: u32,
-        interactive: bool,
-        on_backdrop: bool,
-        notched: bool,
+        strip: ClipNameStrip,
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
+        let ClipNameStrip {
+            track,
+            clip,
+            label,
+            fill,
+            interactive,
+            on_backdrop,
+            notched,
+        } = strip;
         clip_name_surface(fill)
             .when(on_backdrop, |header| header.bg(gpui::transparent_black()))
             .id(("clip-name", clip.value()))

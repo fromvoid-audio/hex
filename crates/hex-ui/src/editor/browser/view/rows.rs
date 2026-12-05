@@ -1,0 +1,449 @@
+//! Browser file, project-sample, and device row rendering with drag wiring.
+use super::super::*;
+use super::file_row_tooltip;
+
+impl EditorView {
+    pub(in crate::editor::browser) fn with_browser_audio_drag(
+        row: gpui::Stateful<Div>,
+        payload: drag::BrowserAudioDrag,
+        cx: &mut Context<Self>,
+    ) -> gpui::Stateful<Div> {
+        let drag_entity = cx.entity();
+        let mut row = row.on_drag(payload.clone(), move |payload, _, window, cx| {
+            let position = window.mouse_position();
+            payload.snap_modifier.set(window.modifiers().platform);
+            payload.copy_modifier.set(window.modifiers().alt);
+            cx.set_active_drag_cursor_style(drag::copy_cursor(payload.copy_modifier.get()), window);
+            payload
+                .last_pointer
+                .set(Some((f32::from(position.x), f32::from(position.y))));
+            let (preview, lane_hovered) = drag_entity.update(cx, |view, cx| {
+                view.begin_browser_audio_drag(payload);
+                if payload.project_asset.is_none() {
+                    view.request_browser_audio_preview_for_drag(payload, cx);
+                }
+                view.browser_audio_drop_position(
+                    payload,
+                    f32::from(position.x),
+                    f32::from(position.y),
+                )
+            });
+            payload.preview.set(preview);
+            payload.lane_hovered.set(lane_hovered);
+            drag_entity.update(cx, |_, cx| cx.notify());
+            cx.new(|_| BrowserAudioDragGhost)
+        });
+        let move_entity = cx.entity();
+        row = row.on_drag_move::<drag::BrowserAudioDrag>(move |event, window, cx| {
+            let Some(payload) = event
+                .dragged_item()
+                .downcast_ref::<drag::BrowserAudioDrag>()
+            else {
+                return;
+            };
+            let pointer = event.event.position;
+            let pointer_xy = (f32::from(pointer.x), f32::from(pointer.y));
+            payload.last_pointer.set(Some(pointer_xy));
+            payload.snap_modifier.set(event.event.modifiers.platform);
+            payload.copy_modifier.set(event.event.modifiers.alt);
+            cx.set_active_drag_cursor_style(drag::copy_cursor(payload.copy_modifier.get()), window);
+            let (preview, lane_hovered) = move_entity.update(cx, |view, _| {
+                view.browser_audio_drop_position(payload, pointer_xy.0, pointer_xy.1)
+            });
+            payload.preview.set(preview);
+            payload.lane_hovered.set(lane_hovered);
+            move_entity.update(cx, |_, cx| cx.notify());
+        });
+        let release_entity = cx.entity();
+        let release_payload = payload.clone();
+        row = row.on_mouse_up(MouseButton::Left, move |_, window, cx| {
+            cx.set_active_drag_cursor_style(gpui::CursorStyle::Arrow, window);
+            release_entity.update(cx, |view, cx| {
+                view.clear_browser_audio_drag(&release_payload);
+                cx.notify();
+            });
+        });
+        row
+    }
+
+    pub(in crate::editor::browser) fn browser_project_sample_row(
+        &mut self,
+        index: usize,
+        list: &ProjectSampleCache,
+        row: &ProjectSample,
+        cx: &mut Context<Self>,
+    ) -> gpui::Stateful<Div> {
+        let key = BrowserItemKey::ProjectSample(list.generation, list.revision, row.asset);
+        let selected = self.project_sample_current(&key);
+        let payload = self.state.as_ref().and_then(|state| {
+            if !list.is_current(self.project_generation, state) {
+                return None;
+            }
+            let asset = state.project.asset(row.asset)?;
+            // The list was built with importable_assets on this exact immutable project.
+            let slot = state
+                .waveforms
+                .get(&row.asset)
+                .map(|waveform| {
+                    PreviewSlot::ready(AudioPreview {
+                        playback_frames: asset.playback_frames(),
+                        sample_rate: state.project.sample_rate(),
+                        waveform: waveform.clone(),
+                    })
+                })
+                .unwrap_or_default();
+            let mut payload = self.audio_file_drag_payload(
+                asset.path().to_path_buf(),
+                row.name.clone(),
+                None,
+                slot,
+            )?;
+            payload.project_asset = Some(row.asset);
+            Some(payload)
+        });
+        let row = result_row(selected)
+            .id(("browser-project-sample", row.asset.value()))
+            .debug_selector(move || format!("browser-project-sample-{index}"))
+            .cursor_pointer()
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(move |view, _, window, cx| {
+                    view.browser.results_focus.focus(window);
+                    window.prevent_default();
+                    let Some(current) = view.browser_history_index(&key, cx) else {
+                        return;
+                    };
+                    view.checkpoint_browser_history(cx);
+                    view.browser.random_context_sample = None;
+                    view.browser.selected_index = current;
+                    view.browser.results_focused = true;
+                    view.select_project_sample(Some(key.clone()), cx);
+                    cx.notify();
+                }),
+            )
+            .child(result_label(
+                hex_session::service::text::verbatim(&row.name),
+                selected,
+                theme::PaletteRole::Text,
+            ));
+        if let Some(payload) = payload {
+            Self::with_browser_audio_drag(row, payload, cx)
+        } else {
+            row
+        }
+    }
+
+    pub(in crate::editor::browser) fn browser_row(
+        &mut self,
+        index: usize,
+        entry: LibraryEntry,
+        cx: &mut Context<Self>,
+    ) -> gpui::Stateful<Div> {
+        let (disclosure, icon) = match entry.kind {
+            EntryKind::Directory => match self.browser.tree.disclosure(&entry.path) {
+                tree::Disclosure::Loading => (Some("…"), None),
+                tree::Disclosure::Error => (Some("!"), None),
+                tree::Disclosure::Expanded => (None, Some("icons/browser-disclosure/expanded.svg")),
+                tree::Disclosure::Collapsed => {
+                    (None, Some("icons/browser-disclosure/collapsed.svg"))
+                }
+            },
+            EntryKind::WaveAudio => (None, Some("icons/browser-place/samples.svg")),
+            EntryKind::Project => (None, Some("icons/browser-place/projects.svg")),
+        };
+        let path = entry.path.clone();
+        let name = entry.name.clone();
+        let drag_payload = if entry.kind == EntryKind::WaveAudio {
+            self.state.as_ref().and_then(|state| {
+                // Rendering a row reads only the existing metadata cache.
+                let slot = self
+                    .browser
+                    .preview_cache
+                    .get(&PreviewKey {
+                        path: path.clone(),
+                        sample_rate: state.project.sample_rate(),
+                    })
+                    .cloned()
+                    .unwrap_or_default();
+                self.audio_file_drag_payload(
+                    path.clone(),
+                    name.clone(),
+                    Some(self.browser.scan_generation()),
+                    slot,
+                )
+            })
+        } else {
+            None
+        };
+        let selected = self.browser.results_focused && self.browser.selected_index == index;
+        let click_path = path.clone();
+        let click_kind = entry.kind;
+        let mut row = result_row(selected)
+            .id(gpui::SharedString::from(tree::row_id(&path)))
+            .debug_selector(|| format!("browser-entry-{index}"))
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(move |view, event: &MouseDownEvent, window, cx| {
+                    // Even a stale painted row leaves query editing; availability
+                    // still gates every selection/audition/import action below.
+                    view.browser.results_focus.focus(window);
+                    window.prevent_default();
+                    if view.browser_place_unavailable() {
+                        cx.notify();
+                        cx.stop_propagation();
+                        return;
+                    }
+                    let Some(current) =
+                        view.painted_browser_file_index(index, &click_path, click_kind, cx)
+                    else {
+                        return;
+                    };
+                    view.checkpoint_browser_history(cx);
+                    view.browser.random_context_sample = None;
+                    view.browser.selected_index = current;
+                    view.browser.results_focused = true;
+                    view.browser_selection_audition(
+                        (click_kind == EntryKind::WaveAudio).then(|| click_path.clone()),
+                        cx,
+                    );
+                    cx.notify();
+                    if event.click_count >= 2 {
+                        match click_kind {
+                            EntryKind::Directory => view.toggle_browser_folder(
+                                click_path.clone(),
+                                event.modifiers.platform,
+                                cx,
+                            ),
+                            EntryKind::WaveAudio => {
+                                // Sample double-click remains selection/audition.
+                                // Import is an explicit Enter or drag/drop action.
+                                cx.stop_propagation();
+                            }
+                            EntryKind::Project => view.open_browser_project(click_path.clone(), cx),
+                        }
+                    }
+                }),
+            );
+        if entry.kind == EntryKind::WaveAudio {
+            let sampler_path = path.clone();
+            row = row.on_mouse_down(
+                MouseButton::Right,
+                cx.listener(move |view, event: &MouseDownEvent, window, cx| {
+                    window.prevent_default();
+                    cx.stop_propagation();
+                    if view.browser_place_unavailable() {
+                        return;
+                    }
+                    let Some(current) = view.painted_browser_file_index(
+                        index,
+                        &sampler_path,
+                        EntryKind::WaveAudio,
+                        cx,
+                    ) else {
+                        return;
+                    };
+                    view.browser.random_context_sample = None;
+                    view.browser.selected_index = current;
+                    view.browser.results_focused = true;
+                    view.open_first_sampler_menu(sampler_path.clone(), event.position, window, cx);
+                }),
+            );
+        }
+        if let Some(payload) = drag_payload {
+            let hover_path = path.clone();
+            let sample_rate = self
+                .state
+                .as_ref()
+                .map_or(48_000, |state| state.project.sample_rate());
+            let hover_entity = cx.entity();
+            row = row.on_hover(move |hovered, _, cx| {
+                if *hovered {
+                    hover_entity.update(cx, |view, cx| {
+                        view.request_browser_audio_preview(hover_path.clone(), sample_rate, cx);
+                    });
+                }
+            });
+            row = Self::with_browser_audio_drag(row, payload, cx);
+        } else if entry.kind != EntryKind::Directory {
+            let file = file_move::FileDrag {
+                path: path.clone(),
+                generation: self.browser.scan_generation(),
+            };
+            row = row.on_drag(file, |file, _, _, cx| cx.new(|_| file.clone()));
+        }
+        if entry.kind == EntryKind::Directory && !self.browser_place_unavailable() {
+            row = Self::file_move_target(row, path.clone(), cx);
+            let payload = self.browser_folder_drag(path.clone(), name);
+            row = row.on_drag(payload, |payload, _, _, cx| {
+                cx.new(|_| folder_places::FolderGhost(payload.label.clone()))
+            });
+        }
+        let depth = self.browser.tree.depth(&path);
+        let mut control = div()
+            .w(px(16.0))
+            .flex_shrink_0()
+            .h(px(ROW_HEIGHT))
+            .flex()
+            .items_center()
+            .text_size(px(10.0))
+            .line_height(px(ROW_HEIGHT))
+            .text_color(rgb(selection_ink(selected, theme::PaletteRole::Muted)))
+            .children(disclosure.map(theme::text))
+            .children(icon.map(|path| {
+                gpui::svg()
+                    .path(path)
+                    .size(px(14.0))
+                    .text_color(rgb(selection_ink(selected, theme::PaletteRole::Muted)))
+            }));
+        if icon.is_some() && entry.kind != EntryKind::Directory {
+            control = control.debug_selector(move || format!("browser-file-icon-{index}"));
+        }
+        if entry.kind == EntryKind::Directory {
+            let folder = path.clone();
+            control = control
+                .debug_selector(move || format!("browser-disclosure-{index}"))
+                .on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(move |view, event: &MouseDownEvent, window, cx| {
+                        view.toggle_browser_folder(folder.clone(), event.modifiers.platform, cx);
+                        view.browser.results_focus.focus(window);
+                        window.prevent_default();
+                        cx.stop_propagation();
+                    }),
+                );
+        }
+        let error = self.browser.tree.error(&path).map(str::to_owned);
+        row.tooltip(move |_, cx| file_row_tooltip(&path, error.as_deref(), cx))
+            .child(
+                div()
+                    .w(px((depth as f32 * 12.0).min(96.0)))
+                    .max_w(relative(0.4))
+                    .flex_shrink_0(),
+            )
+            .child(control)
+            .child(
+                result_label(
+                    hex_session::service::text::verbatim(entry.name),
+                    selected,
+                    theme::PaletteRole::Text,
+                )
+                .debug_selector(move || format!("browser-entry-label-{index}")),
+            )
+    }
+
+    pub(in crate::editor::browser) fn browser_device_row(
+        &mut self,
+        index: usize,
+        class: hex_engine::NativeDeviceClass,
+        entry: hex_engine::NativeDeviceCatalogEntry,
+        cx: &mut Context<Self>,
+    ) -> gpui::Stateful<Div> {
+        let class_label = match class {
+            hex_engine::NativeDeviceClass::MidiProcessor => "midi",
+            hex_engine::NativeDeviceClass::Instrument => "instrument",
+            hex_engine::NativeDeviceClass::Effect => "effect",
+        };
+        let type_id = entry.type_id;
+        let debug_type = type_id.as_str().unwrap_or("invalid").to_owned();
+        let name = entry.name.to_lowercase();
+        let payload = self.state.as_ref().map(|state| drag::NativeDeviceDrag {
+            project_generation: self.project_generation,
+            revision: state.revision,
+            source: drag::NativeDeviceDragSource::Browser { class, type_id },
+            destination: Rc::new(Cell::new(None)),
+            return_destination: Rc::new(Cell::new(None)),
+        });
+        let label_id = format!("browser-device-label-{class_label}-{debug_type}");
+        let selected = self.browser.results_focused && self.browser.selected_index == index;
+        let row = result_row(selected)
+            .id(gpui::SharedString::from(format!(
+                "browser-device-{class_label}-{debug_type}"
+            )))
+            .debug_selector(move || format!("browser-device-{class_label}-{debug_type}"))
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(move |view, event: &MouseDownEvent, window, cx| {
+                    let Some(current) =
+                        view.browser_history_index(&BrowserItemKey::Device(class, type_id), cx)
+                    else {
+                        return;
+                    };
+                    view.checkpoint_browser_history(cx);
+                    view.browser.random_context_sample = None;
+                    view.browser.selected_index = current;
+                    view.browser.results_focused = true;
+                    view.browser.results_focus.focus(window);
+                    window.prevent_default();
+                    if event.click_count == 2 {
+                        let request = view
+                            .selected_track
+                            .ok_or("select a track before adding a device")
+                            .and_then(|track| {
+                                view.browser_device_append_request(track, class, type_id, cx)
+                            });
+                        match request {
+                            Ok(request) => {
+                                if view.enqueue_catalog_device(request) {
+                                    view.error = None;
+                                    view.status = "adding device to track".into();
+                                }
+                            }
+                            Err(reason) => view.error = Some(reason.into()),
+                        }
+                        cx.stop_propagation();
+                    }
+                    cx.notify();
+                }),
+            )
+            .child(
+                div()
+                    .w(px(16.0))
+                    .h(px(ROW_HEIGHT))
+                    .text_size(px(10.0))
+                    .line_height(px(ROW_HEIGHT))
+                    .text_color(rgb(selection_ink(
+                        selected,
+                        theme::PaletteRole::SecondaryText,
+                    )))
+                    .child(theme::text(
+                        if class == hex_engine::NativeDeviceClass::Instrument {
+                            "⌘"
+                        } else {
+                            "◈"
+                        },
+                    )),
+            )
+            .child(
+                result_label(name, selected, theme::PaletteRole::Text)
+                    .debug_selector(move || label_id.clone()),
+            );
+        Self::with_browser_device_drag(row, payload, cx)
+    }
+
+    pub(in crate::editor::browser) fn with_browser_device_drag(
+        row: gpui::Stateful<Div>,
+        payload: Option<drag::NativeDeviceDrag>,
+        cx: &Context<Self>,
+    ) -> gpui::Stateful<Div> {
+        let Some(payload) = payload else {
+            return row;
+        };
+        let drag_entity = cx.entity();
+        let release_entity = drag_entity.clone();
+        row.on_drag(payload.clone(), move |payload, _, window, cx| {
+            cx.set_active_drag_cursor_style(gpui::CursorStyle::ClosedHand, window);
+            drag_entity.update(cx, |view, cx| {
+                view.begin_native_device_drag(payload);
+                cx.notify();
+            });
+            cx.new(|_| BrowserAudioDragGhost)
+        })
+        .on_mouse_up(MouseButton::Left, move |_, window, cx| {
+            cx.set_active_drag_cursor_style(gpui::CursorStyle::Arrow, window);
+            release_entity.update(cx, |view, cx| {
+                view.clear_native_device_drag(&payload);
+                cx.notify();
+            });
+        })
+    }
+}

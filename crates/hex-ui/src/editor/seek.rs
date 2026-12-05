@@ -1,5 +1,4 @@
 //! Delegates to [`hex_ui_model::seek`]; pure math and unit tests live in `hex-ui-model`.
-#[allow(unused_imports)] // hex-sandbox uses only pointer_to_frame; hex-ui uses both.
 pub(super) use hex_ui_model::seek::{pointer_to_frame, seek_is_pending};
 
 #[cfg(all(test, feature = "ui-unit-tier"))]

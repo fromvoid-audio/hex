@@ -140,9 +140,19 @@ impl EditorView {
             None
         };
         if let Some((range, handle)) = transform_hit {
-            let Some(draft) = transform_box::TransformDraft::begin(
-                target, revision, handle, range, entry, points, pos, viewport, rect,
-            ) else {
+            let Some(draft) =
+                transform_box::TransformDraft::begin(transform_box::TransformDraftStart {
+                    target,
+                    revision,
+                    handle,
+                    range,
+                    entry,
+                    points,
+                    origin: pos,
+                    viewport,
+                    rect,
+                })
+            else {
                 return false;
             };
             if !self.capture_device_automation_pointer(target, handle.cursor(), window, cx) {

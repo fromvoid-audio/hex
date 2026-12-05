@@ -125,6 +125,11 @@ pub(super) fn render(
         .collect::<Vec<_>>()
         .join(" ");
 
+    let binding = OperatorBinding {
+        device,
+        identity,
+        parameters,
+    };
     // Top row: sync, inactive rate control (active rate lives in lfo_summary), retrig.
     // Keeps Tab order 84 -> alternate_rate -> 88 -> 89..=92 contiguous before extended controls.
     let mut top_controls = div().w_full().flex().items_center().gap(px(2.0));
@@ -144,9 +149,7 @@ pub(super) fn render(
         top_controls = top_controls.child(compact_control(
             view,
             cx,
-            device,
-            identity,
-            parameters,
+            binding,
             id(parameter),
             presentation,
             Some(label),
@@ -159,9 +162,7 @@ pub(super) fn render(
         dest_row = dest_row.child(compact_control(
             view,
             cx,
-            device,
-            identity,
-            parameters,
+            binding,
             id(parameter),
             ControlPresentation::CompactButton,
             Some(label),
@@ -272,17 +273,17 @@ pub(super) fn render(
         let control = compact_control_with_codec(
             view,
             cx,
-            device,
-            identity,
-            parameters,
+            binding,
             id(parameter),
             presentation,
-            if presentation == ControlPresentation::CompactButton {
-                Some("on")
-            } else {
-                None
+            ControlText {
+                label: if presentation == ControlPresentation::CompactButton {
+                    Some("on")
+                } else {
+                    None
+                },
+                codec,
             },
-            codec,
         );
         mod_row = mod_row.child(detail_field(device, id(parameter), label, width, control));
     }
@@ -316,13 +317,10 @@ pub(super) fn render(
         let control = compact_control_with_codec(
             view,
             cx,
-            device,
-            identity,
-            parameters,
+            binding,
             id(parameter),
             presentation,
-            None,
-            codec,
+            ControlText { label: None, codec },
         );
         env_levels_row =
             env_levels_row.child(detail_field(device, id(parameter), label, width, control));

@@ -534,19 +534,32 @@ pub(in crate::editor) struct TransformDraft {
     pub(super) rect: [f32; 4],
 }
 
+/// Target, range, and viewport geometry needed to begin a transform-box drag.
+pub(super) struct TransformDraftStart<'a> {
+    pub(super) target: super::Target,
+    pub(super) revision: u64,
+    pub(super) handle: Handle,
+    pub(super) range: RangeSelection,
+    pub(super) entry: &'a Entry,
+    pub(super) points: &'a [AutomationPoint],
+    pub(super) origin: [f32; 2],
+    pub(super) viewport: crate::editor::viewport::Viewport,
+    pub(super) rect: [f32; 4],
+}
+
 impl TransformDraft {
-    #[allow(clippy::too_many_arguments)]
-    pub(super) fn begin(
-        target: super::Target,
-        revision: u64,
-        handle: Handle,
-        range: RangeSelection,
-        entry: &Entry,
-        points: &[AutomationPoint],
-        origin: [f32; 2],
-        viewport: crate::editor::viewport::Viewport,
-        rect: [f32; 4],
-    ) -> Option<Self> {
+    pub(super) fn begin(start: TransformDraftStart<'_>) -> Option<Self> {
+        let TransformDraftStart {
+            target,
+            revision,
+            handle,
+            range,
+            entry,
+            points,
+            origin,
+            viewport,
+            rect,
+        } = start;
         let snapshot = Snapshot::capture(range.start, range.end, points, entry.base, |v| {
             entry.display_position(v)
         })?;

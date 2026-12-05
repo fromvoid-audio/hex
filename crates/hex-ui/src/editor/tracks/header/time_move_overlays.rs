@@ -2,18 +2,20 @@
 use super::super::*;
 
 impl EditorView {
-    #[allow(clippy::too_many_arguments)]
     pub(super) fn time_range_move_fragment_overlays(
         &self,
         state: &ViewState,
         track: &Track,
         track_index: usize,
         move_display: Option<&crate::editor::time_selection::TimeRangeMoveDisplay>,
-        viewport: Viewport,
-        viewport_end: u64,
-        grid: &std::rc::Rc<[crate::editor::musical_time::GridLine]>,
-        scale_factor: f32,
+        timeline: super::RowOverlayTimeline<'_>,
     ) -> Vec<Div> {
+        let super::RowOverlayTimeline {
+            viewport,
+            viewport_end,
+            grid,
+            scale_factor,
+        } = timeline;
         let mut out = Vec::new();
         let track_id = track.id();
         let Some(display) = move_display else {
@@ -53,29 +55,33 @@ impl EditorView {
                 continue;
             };
             if let Some(fragment_view) = passive_audio_fragment(
-                self.timeline_caches
-                    .drag_lanes
-                    .get(&track_id)
-                    .map_or(0.0, |lane| lane.width),
-                scale_factor,
-                theme::clip_activity_fill(
-                    track.color(),
-                    fragment.flavor(),
-                    false,
-                    fragment.active(),
-                ),
+                PassiveFragmentLane {
+                    lane_width: self
+                        .timeline_caches
+                        .drag_lanes
+                        .get(&track_id)
+                        .map_or(0.0, |lane| lane.width),
+                    scale: scale_factor,
+                    fill: theme::clip_activity_fill(
+                        track.color(),
+                        fragment.flavor(),
+                        false,
+                        fragment.active(),
+                    ),
+                    viewport,
+                    viewport_end,
+                    grid,
+                    header_only: self.track_body_height(track_id)
+                        <= crate::editor::track_layout::HEADER_ONLY_HEIGHT,
+                },
                 &fragment,
                 state.waveforms.get(&fragment.asset()),
-                viewport,
-                viewport_end,
-                grid,
                 std::rc::Rc::clone(&self.timeline_caches.waveform_geometry_cache),
                 format!(
                     "time-move-audio-fragment-{}-{}",
                     track_id.value(),
                     clip.id().value()
                 ),
-                self.track_body_height(track_id) <= crate::editor::track_layout::HEADER_ONLY_HEIGHT,
             ) {
                 out.push(fragment_view);
             }
@@ -101,23 +107,34 @@ impl EditorView {
                 continue;
             };
             let fragment = passive_midi_fragment(
-                self.timeline_caches
-                    .drag_lanes
-                    .get(&track_id)
-                    .map_or(0.0, |lane| lane.width),
-                scale_factor,
-                theme::clip_activity_fill(track.color(), clip.flavor(), false, clip.active()),
-                clip.id(),
-                clip.name(),
-                clip.active(),
+                PassiveFragmentLane {
+                    lane_width: self
+                        .timeline_caches
+                        .drag_lanes
+                        .get(&track_id)
+                        .map_or(0.0, |lane| lane.width),
+                    scale: scale_factor,
+                    fill: theme::clip_activity_fill(
+                        track.color(),
+                        clip.flavor(),
+                        false,
+                        clip.active(),
+                    ),
+                    viewport,
+                    viewport_end,
+                    grid,
+                    header_only: self.track_body_height(track_id)
+                        <= crate::editor::track_layout::HEADER_ONLY_HEIGHT,
+                },
+                PassiveMidiClip {
+                    clip_id: clip.id(),
+                    name: clip.name(),
+                    active: clip.active(),
+                    source_interval: (selected_start, selected_end),
+                    timeline_interval: (destination_start, destination_end),
+                },
                 |start, end, merge| self.loop_note_shapes(&state.project, clip, start, end, merge),
-                (selected_start, selected_end),
-                (destination_start, destination_end),
-                viewport,
-                viewport_end,
-                grid,
                 "time-move-midi-fragment".to_owned(),
-                self.track_body_height(track_id) <= crate::editor::track_layout::HEADER_ONLY_HEIGHT,
             );
             if let Some(fragment) = fragment {
                 out.push(fragment);

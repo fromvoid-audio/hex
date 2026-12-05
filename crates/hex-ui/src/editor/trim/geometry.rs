@@ -1,7 +1,6 @@
 //! Delegates pure trim geometry to [`hex_ui_model::trim_geometry`] while keeping
 //! `hex_widgets::RectangleEdges` handle-width sizing in `hex-ui`.
 pub(in crate::editor) use hex_ui_model::trim_geometry::rendered_clip_width;
-#[allow(unused_imports)] // Re-exported for trim module; pure unit tests live in hex-ui-model.
 pub(super) use hex_ui_model::trim_geometry::{
     corrected_edge_frame, edge_frame, frame_at_x, preview_is_noop,
 };

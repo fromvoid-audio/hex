@@ -1,6 +1,14 @@
 //! Arrangement time-range move and Option-copy drag gesture lifecycle.
 
+use super::hit_test::lane_contains;
 use super::*;
+use crate::editor::{
+    EditorMode,
+    pending_edit::{Disposition, Receipt},
+};
+use hex_project::Command;
+use hex_session::service::{Event, Request};
+use hex_widgets::RangeSelectionTarget;
 
 impl EditorView {
     /// Existing Main range handle has priority over an empty-lane point click.

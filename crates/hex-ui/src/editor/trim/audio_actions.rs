@@ -1,6 +1,26 @@
 //! Pending trim custody, audio clip trim/loop handles, and gesture lifecycle.
 use super::*;
 
+#[derive(Clone, Copy)]
+pub(in crate::editor) struct TrimHandleLayout {
+    pub track: TrackId,
+    pub visible_start: u64,
+    pub visible_end: u64,
+    pub clip_width: f32,
+    pub viewport: Viewport,
+    pub scale: f32,
+}
+
+#[derive(Clone, Copy)]
+pub(super) struct MidiTrimHandleLayout {
+    pub edge: TrimEdge,
+    pub clip_width: f32,
+    pub lane: LaneBounds,
+    pub viewport: Viewport,
+    pub control: Option<loop_handles::LoopControl>,
+    pub scale: f32,
+}
+
 impl EditorView {
     pub(super) fn pending_trim_current(&self) -> Option<&PendingTrim> {
         let pending = self.interaction.pending_trim.as_ref()?;
@@ -445,19 +465,21 @@ impl EditorView {
         Some((payload, ghost))
     }
 
-    #[allow(clippy::too_many_arguments)]
     pub(in crate::editor) fn trim_handles(
         &self,
         state: &ViewState,
-        track: TrackId,
         clip: &Clip,
-        visible_start: u64,
-        visible_end: u64,
-        clip_width: f32,
-        viewport: Viewport,
-        scale: f32,
+        layout: TrimHandleLayout,
         cx: &mut Context<Self>,
     ) -> Vec<Stateful<Div>> {
+        let TrimHandleLayout {
+            track,
+            visible_start,
+            visible_end,
+            clip_width,
+            viewport,
+            scale,
+        } = layout;
         if !drag_admitted(self) || handle_width(clip_width) <= 0.0 {
             return Vec::new();
         }
@@ -503,21 +525,23 @@ impl EditorView {
         handles
     }
 
-    #[allow(clippy::too_many_arguments)]
     pub(in crate::editor) fn midi_trim_handles(
         &self,
         state: &ViewState,
-        track: TrackId,
         clip: &MidiClip,
-        clip_start_frame: u64,
-        clip_end_frame: u64,
-        visible_start: u64,
-        visible_end: u64,
-        clip_width: f32,
-        viewport: Viewport,
-        scale: f32,
+        clip_frames: (u64, u64),
+        layout: TrimHandleLayout,
         cx: &mut Context<Self>,
     ) -> Vec<Stateful<Div>> {
+        let (clip_start_frame, clip_end_frame) = clip_frames;
+        let TrimHandleLayout {
+            track,
+            visible_start,
+            visible_end,
+            clip_width,
+            viewport,
+            scale,
+        } = layout;
         if !drag_admitted(self) || handle_width(clip_width) <= 0.0 {
             return Vec::new();
         }
@@ -552,12 +576,14 @@ impl EditorView {
             handles.push(self.midi_trim_handle(
                 state,
                 drag.clone(),
-                TrimEdge::Left,
-                clip_width,
-                lane,
-                viewport,
-                None,
-                scale,
+                MidiTrimHandleLayout {
+                    edge: TrimEdge::Left,
+                    clip_width,
+                    lane,
+                    viewport,
+                    control: None,
+                    scale,
+                },
                 cx,
             ));
         }
@@ -568,12 +594,14 @@ impl EditorView {
             handles.push(self.midi_trim_handle(
                 state,
                 right,
-                TrimEdge::Right,
-                clip_width,
-                lane,
-                viewport,
-                None,
-                scale,
+                MidiTrimHandleLayout {
+                    edge: TrimEdge::Right,
+                    clip_width,
+                    lane,
+                    viewport,
+                    control: None,
+                    scale,
+                },
                 cx,
             ));
         }
@@ -585,12 +613,14 @@ impl EditorView {
                 handles.push(self.midi_trim_handle(
                     state,
                     payload,
-                    TrimEdge::Right,
-                    clip_width,
-                    lane,
-                    viewport,
-                    Some(control),
-                    scale,
+                    MidiTrimHandleLayout {
+                        edge: TrimEdge::Right,
+                        clip_width,
+                        lane,
+                        viewport,
+                        control: Some(control),
+                        scale,
+                    },
                     cx,
                 ));
             }
@@ -598,19 +628,21 @@ impl EditorView {
         handles
     }
 
-    #[allow(clippy::too_many_arguments)]
     pub(super) fn midi_trim_handle(
         &self,
         state: &ViewState,
         payload: MidiTrimDrag,
-        edge: TrimEdge,
-        clip_width: f32,
-        lane: LaneBounds,
-        viewport: Viewport,
-        control: Option<loop_handles::LoopControl>,
-        scale: f32,
+        layout: MidiTrimHandleLayout,
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
+        let MidiTrimHandleLayout {
+            edge,
+            clip_width,
+            lane,
+            viewport,
+            control,
+            scale,
+        } = layout;
         let clip_id = payload.clip.id();
         let clip_generation = payload.project_generation;
         let drag_entity = cx.entity();

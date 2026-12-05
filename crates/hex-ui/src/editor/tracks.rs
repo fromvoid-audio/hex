@@ -11,11 +11,12 @@ pub(super) use group_overlap::group_overlap_spans;
 #[path = "tracks/midi_trim_unit_tests.rs"]
 mod midi_trim_unit_tests;
 
-use super::clip_boundary::clip_boundary_shell;
+use super::clip_boundary::{BoundaryShell, clip_boundary_shell};
 use super::drag::{self, ClipDrag, ClipPosition, LaneBounds};
 use super::time_move_preview::{
-    clip_fragments_outside, clip_intersection, clip_intersects_exclusions, move_exclusions,
-    passive_audio_fragment, passive_midi_fragment, time_fragments_outside,
+    PassiveFragmentLane, PassiveMidiClip, clip_fragments_outside, clip_intersection,
+    clip_intersects_exclusions, move_exclusions, passive_audio_fragment, passive_midi_fragment,
+    time_fragments_outside,
 };
 use super::trim::{TrimDrag, loop_handles};
 use super::viewport::Viewport;
@@ -40,12 +41,14 @@ mod header;
 
 #[cfg(all(test, feature = "ui-test-support"))]
 use clip_paint::midi_note_body;
-use clip_paint::{ClipPaintSource, clip_fade_layer};
+use clip_paint::{ClipDragContentSpec, ClipPaintSource, clip_fade_layer};
 pub(super) use clip_paint::{
     aligned_clip_grid_layer, clip_grid_layer, midi_note_canvas, midi_trim_note_shapes,
 };
 pub(super) use drag_ghost::{ClipDragGhost, alias_drag_badge, clip_waveform_body};
-use drag_ghost::{ClipDragSource, drop_overlap_spans, observe_clip_drag_span};
+use drag_ghost::{
+    ClipDragSource, ClipDragSurfaceLayout, drop_overlap_spans, observe_clip_drag_span,
+};
 
 pub(super) const TRACK_ROW_HEIGHT: f32 = 2.0 * super::track_layout::HEADER_ONLY_HEIGHT;
 /// Reserve a readable label beside the compact mixer and meter, even at the

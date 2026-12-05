@@ -253,14 +253,16 @@ pub(in crate::editor) fn render_effect(
                     view,
                     window,
                     cx,
-                    device_id,
-                    DeviceControlIdentity {
-                        class: NativeDeviceClass::Effect,
-                        type_id: device_view.type_id,
+                    package_panel::PackageRenderInput {
+                        device: device_id,
+                        identity: DeviceControlIdentity {
+                            class: NativeDeviceClass::Effect,
+                            type_id: device_view.type_id,
+                        },
+                        device_view,
+                        schema: schema.as_ref().map_err(String::as_str),
+                        snapshot: snapshot.as_ref(),
                     },
-                    device_view,
-                    schema.as_ref().map_err(String::as_str),
-                    snapshot.as_ref(),
                 )
             } else {
                 parameter_rows::body(

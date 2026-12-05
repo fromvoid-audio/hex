@@ -412,16 +412,16 @@ pub(super) fn timeline_waveform_view_cached_transient(
     ink: u32,
     transient_fade: bool,
 ) -> Div {
-    waveform_canvas_with_transient(
+    waveform_canvas_with_transient(WaveformCanvasSpec {
         waveform,
         mapping,
         visible_start,
         visible_end,
-        Some(cache),
+        cache: Some(cache),
         grid,
         ink,
         transient_fade,
-    )
+    })
 }
 
 pub(super) fn waveform_view_cached(
@@ -526,21 +526,35 @@ pub(super) fn waveform_summary_view_cached(
     waveform_source_segment_view_cached(waveform, 0, 0, end, cache, ink)
 }
 
+pub(super) struct TimelineWaveformPaint<'a> {
+    pub bounds: gpui::Bounds<gpui::Pixels>,
+    pub waveform: &'a Arc<CachedWaveform>,
+    pub mapping: &'a WaveformMapping,
+    pub visible_start: u64,
+    pub visible_end: u64,
+    pub cache: &'a Rc<WaveformViewCache>,
+    pub grid: Option<WaveformGrid>,
+    pub ink: u32,
+    pub active: bool,
+}
+
 /// Paint a cached timeline waveform directly into `bounds` inside a custom
 /// canvas/element without wrapping it in extra `Div` or `canvas` nodes.
-#[allow(clippy::too_many_arguments)]
 pub(super) fn paint_timeline_waveform_cached(
-    bounds: gpui::Bounds<gpui::Pixels>,
-    waveform: &Arc<CachedWaveform>,
-    mapping: &WaveformMapping,
-    visible_start: u64,
-    visible_end: u64,
-    cache: &Rc<WaveformViewCache>,
-    grid: Option<WaveformGrid>,
-    ink: u32,
-    active: bool,
+    paint: TimelineWaveformPaint<'_>,
     window: &mut Window,
 ) {
+    let TimelineWaveformPaint {
+        bounds,
+        waveform,
+        mapping,
+        visible_start,
+        visible_end,
+        cache,
+        grid,
+        ink,
+        active,
+    } = paint;
     #[cfg(all(test, feature = "ui-test-support"))]
     if grid.is_some() && super::navigation_metrics::waveforms_suppressed() {
         return;
@@ -632,6 +646,17 @@ pub(super) fn paint_timeline_waveform_cached(
     });
 }
 
+pub(super) struct WaveformCanvasSpec {
+    pub waveform: Arc<CachedWaveform>,
+    pub mapping: WaveformMapping,
+    pub visible_start: u64,
+    pub visible_end: u64,
+    pub cache: Option<Rc<WaveformViewCache>>,
+    pub grid: Option<WaveformGrid>,
+    pub ink: u32,
+    pub transient_fade: bool,
+}
+
 pub(super) fn waveform_canvas(
     waveform: Arc<CachedWaveform>,
     mapping: WaveformMapping,
@@ -641,7 +666,7 @@ pub(super) fn waveform_canvas(
     grid: Option<WaveformGrid>,
     ink: u32,
 ) -> Div {
-    waveform_canvas_with_transient(
+    waveform_canvas_with_transient(WaveformCanvasSpec {
         waveform,
         mapping,
         visible_start,
@@ -649,21 +674,21 @@ pub(super) fn waveform_canvas(
         cache,
         grid,
         ink,
-        false,
-    )
+        transient_fade: false,
+    })
 }
 
-#[allow(clippy::too_many_arguments)]
-pub(super) fn waveform_canvas_with_transient(
-    waveform: Arc<CachedWaveform>,
-    mapping: WaveformMapping,
-    visible_start: u64,
-    visible_end: u64,
-    cache: Option<Rc<WaveformViewCache>>,
-    grid: Option<WaveformGrid>,
-    ink: u32,
-    transient_fade: bool,
-) -> Div {
+pub(super) fn waveform_canvas_with_transient(spec: WaveformCanvasSpec) -> Div {
+    let WaveformCanvasSpec {
+        waveform,
+        mapping,
+        visible_start,
+        visible_end,
+        cache,
+        grid,
+        ink,
+        transient_fade,
+    } = spec;
     let colors = WaveformColors {
         waveform: ink,
         inactive: ink,

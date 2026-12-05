@@ -1,6 +1,15 @@
 //! Batched resting-clip lane painting for `TrackLaneCanvas`.
 use super::*;
 
+struct LiveMidiRecordingLayout {
+    bounds: Bounds<Pixels>,
+    viewport_end: u64,
+    lane_width: f32,
+    scale: f32,
+    stroke: f32,
+    track_height: f32,
+}
+
 impl TrackLaneCanvas {
     pub(super) fn paint_lane(&self, bounds: Bounds<Pixels>, window: &mut Window, cx: &mut App) {
         let visible = bounds.intersect(&window.content_mask().bounds);
@@ -359,13 +368,15 @@ impl TrackLaneCanvas {
                     };
                     clip_boundary::paint_backdrop_with_cut(
                         clip.bounds,
-                        clip.body_fill,
-                        clip.header_fill,
-                        stroke,
-                        super::super::clip_name::CLIP_NAME_HEIGHT,
-                        header_gradient.as_ref(),
-                        cut,
-                        outline_color,
+                        clip_boundary::BackdropCutPaint {
+                            body: clip.body_fill,
+                            header_color: clip.header_fill,
+                            stroke,
+                            header_height: super::super::clip_name::CLIP_NAME_HEIGHT,
+                            header_gradient: header_gradient.as_ref(),
+                            cut,
+                            color: outline_color,
+                        },
                         window,
                     );
                     // Header bottom divider line (matches clip_name_surface border_b_1).
@@ -575,15 +586,17 @@ impl TrackLaneCanvas {
                         clip.visible_end,
                     ) {
                         waveform::paint_timeline_waveform_cached(
-                            body_bounds,
-                            &waveform_data,
-                            &mapping,
-                            clip.visible_start,
-                            clip.visible_end,
-                            &view.timeline_caches.waveform_geometry_cache,
-                            waveform_grid,
-                            clip.waveform_ink,
-                            clip.active,
+                            waveform::TimelineWaveformPaint {
+                                bounds: body_bounds,
+                                waveform: &waveform_data,
+                                mapping: &mapping,
+                                visible_start: clip.visible_start,
+                                visible_end: clip.visible_end,
+                                cache: &view.timeline_caches.waveform_geometry_cache,
+                                grid: waveform_grid,
+                                ink: clip.waveform_ink,
+                                active: clip.active,
+                            },
                             window,
                         );
                     } else {
@@ -1110,30 +1123,34 @@ impl TrackLaneCanvas {
             self.paint_live_midi_recording_preview(
                 &live,
                 track,
-                bounds,
-                viewport_end,
-                lane_width,
-                scale,
-                stroke,
-                track_height,
+                LiveMidiRecordingLayout {
+                    bounds,
+                    viewport_end,
+                    lane_width,
+                    scale,
+                    stroke,
+                    track_height,
+                },
                 window,
             );
         }
     }
 
-    #[allow(clippy::too_many_arguments)]
     fn paint_live_midi_recording_preview(
         &self,
         live: &super::super::midi_recording::LiveMidiRecordingPreview<'_>,
         track: &Track,
-        bounds: Bounds<Pixels>,
-        viewport_end: u64,
-        lane_width: f32,
-        scale: f32,
-        stroke: f32,
-        track_height: f32,
+        layout: LiveMidiRecordingLayout,
         window: &mut Window,
     ) {
+        let LiveMidiRecordingLayout {
+            bounds,
+            viewport_end,
+            lane_width,
+            scale,
+            stroke,
+            track_height,
+        } = layout;
         if live.end_frame <= self.viewport.start || live.start_frame >= viewport_end {
             return;
         }

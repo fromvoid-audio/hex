@@ -1,6 +1,6 @@
 //! Compact Operator composition backed by the shared device control entities.
 use super::{
-    ControlPresentation, DeviceControlIdentity, EditorView, ParameterKey,
+    ControlPresentation, ControlText, DeviceControlIdentity, EditorView, ParameterKey,
     effective_parameter_value, finalize_controls, parameter_control_with_presentation,
 };
 use crate::diagnostics::ActionTraceContext as _;
@@ -30,11 +30,11 @@ mod tests;
 pub(super) mod waveform_editor;
 
 pub(super) use body::render_body;
-pub(super) use controls::{choice_order, display_style};
 use controls::{
-    compact_control, compact_control_with_codec, detail_caption, detail_field, section_title,
-    shell_control, value, waveform_cycle,
+    OperatorBinding, compact_control, compact_control_with_codec, detail_caption, detail_field,
+    section_title, shell_control, value, waveform_cycle,
 };
+pub(super) use controls::{choice_order, display_style};
 pub(super) use pages::{filter_summary, lfo_summary};
 #[cfg(all(test, feature = "ui-test-support"))]
 pub(super) use shell::toggle_enable;

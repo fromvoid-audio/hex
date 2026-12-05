@@ -2,8 +2,11 @@
 
 use super::super::{
     ControlPresentation, ControlText, DEVICE_FRAME_WIDTH, DeviceControlIdentity, EditorView,
-    ParameterKey, actions::parameter_control_with_label, control_style, effective_parameter_value,
-    numeric_display::NumericDisplayCodec, parameter_rows,
+    ParameterKey,
+    actions::{ParameterControlStyle, parameter_control_with_label},
+    control_style, effective_parameter_value,
+    numeric_display::NumericDisplayCodec,
+    parameter_rows,
 };
 use crate::theme;
 use gpui::{Context, Div, ElementId, SharedString, Stateful, Window, div, prelude::*, px, rgb};
@@ -28,20 +31,31 @@ pub(in crate::editor) fn frame_width(schema: Option<&Result<PackageUiSchema, Str
     }
 }
 
+/// Read-only device view, schema, and optional telemetry snapshot for a package panel.
+pub(in crate::editor) struct PackageRenderInput<'a> {
+    pub(in crate::editor) device: DeviceId,
+    pub(in crate::editor) identity: DeviceControlIdentity,
+    pub(in crate::editor) device_view: &'a NativeDeviceView,
+    pub(in crate::editor) schema: Result<&'a PackageUiSchema, &'a str>,
+    pub(in crate::editor) snapshot: Option<&'a PackagePresentationSnapshot>,
+}
+
 /// Generic declarative body renderer with zero device type-ID special cases.
 /// On schema parse/validation refusal, renders an explicit lowercase notice
 /// above functional generic [`parameter_rows::body`] controls.
-#[allow(clippy::too_many_arguments)]
 pub(in crate::editor) fn render_body(
     view: &mut EditorView,
     window: Option<&Window>,
     cx: &mut Context<EditorView>,
-    device: DeviceId,
-    identity: DeviceControlIdentity,
-    device_view: &NativeDeviceView,
-    schema: Result<&PackageUiSchema, &str>,
-    snapshot: Option<&PackagePresentationSnapshot>,
+    input: PackageRenderInput<'_>,
 ) -> Stateful<Div> {
+    let PackageRenderInput {
+        device,
+        identity,
+        device_view,
+        schema,
+        snapshot,
+    } = input;
     let descriptors: Vec<ParameterDescriptor> = device_view
         .parameters
         .iter()
@@ -150,9 +164,11 @@ pub(in crate::editor) fn render_body(
                         device,
                         identity,
                         parameter,
-                        presentation,
-                        ControlText { label: None, codec },
-                        label_override,
+                        ParameterControlStyle {
+                            presentation,
+                            display: ControlText { label: None, codec },
+                            label_override,
+                        },
                     );
                     let rendered = if let Some(tooltip_text) = control.tooltip.as_deref() {
                         let description: SharedString = theme::text(tooltip_text);

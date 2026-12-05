@@ -304,6 +304,25 @@ pub(super) fn reduce(
 const MAX_CURVE_DEPTH: u8 = 10;
 const CURVE_TOLERANCE_PX: f32 = 0.25;
 
+/// Endpoints and curve tension of one continuous automation segment.
+#[derive(Clone, Copy, Debug)]
+pub(super) struct CurvedSegment {
+    pub(super) x0: f32,
+    pub(super) c0: f32,
+    pub(super) x1: f32,
+    pub(super) c1: f32,
+    pub(super) tension: hex_project::CurveTension,
+}
+
+/// Viewport bounds and subdivision parameters for curved plot sampling.
+#[derive(Clone, Copy, Debug)]
+pub(super) struct CurvePlotContext {
+    pub(super) vis_left: f32,
+    pub(super) vis_right: f32,
+    pub(super) scale: f32,
+    pub(super) split_canonical: Option<f32>,
+}
+
 /// Sample interior vertices strictly between `(x0, c0)` and `(x1, c1)` for a
 /// segment that interpolates linearly in canonical `c` while painting through
 /// a non-linear display projection `y_for(c)`.
@@ -327,34 +346,43 @@ pub(in crate::editor) fn sample_curved_segment(
     emit: impl FnMut(f32, f32),
 ) {
     sample_curved_segment_with_tension(
-        x0,
-        c0,
-        x1,
-        c1,
-        hex_project::CurveTension::LINEAR,
-        vis_left,
-        vis_right,
-        scale,
-        split_canonical,
+        CurvedSegment {
+            x0,
+            c0,
+            x1,
+            c1,
+            tension: hex_project::CurveTension::LINEAR,
+        },
+        CurvePlotContext {
+            vis_left,
+            vis_right,
+            scale,
+            split_canonical,
+        },
         y_for,
         emit,
     );
 }
 
-#[allow(clippy::too_many_arguments)]
 pub(super) fn sample_curved_segment_with_tension(
-    x0: f32,
-    c0: f32,
-    x1: f32,
-    c1: f32,
-    tension: hex_project::CurveTension,
-    vis_left: f32,
-    vis_right: f32,
-    scale: f32,
-    split_canonical: Option<f32>,
+    segment: CurvedSegment,
+    ctx: CurvePlotContext,
     y_for: impl Fn(f32) -> f32,
     mut emit: impl FnMut(f32, f32),
 ) {
+    let CurvedSegment {
+        x0,
+        c0,
+        x1,
+        c1,
+        tension,
+    } = segment;
+    let CurvePlotContext {
+        vis_left,
+        vis_right,
+        scale,
+        split_canonical,
+    } = ctx;
     if !x0.is_finite()
         || !x1.is_finite()
         || !c0.is_finite()
@@ -403,78 +431,67 @@ pub(super) fn sample_curved_segment_with_tension(
         emit(xa, ya);
     }
     let min_dx = (1.0 / scale.max(1.0)).max(0.25);
-    #[allow(clippy::too_many_arguments)]
-    fn subdivide(
-        ta: f64,
-        xa: f32,
-        ya: f32,
-        tb: f64,
-        xb: f32,
-        yb: f32,
-        depth: u8,
+    #[derive(Clone, Copy)]
+    struct CurveSample {
+        t: f64,
+        x: f32,
+        y: f32,
+    }
+    struct CurveSubdivider<'a, C, Y, E> {
         min_dx: f32,
         x0: f64,
         dx: f64,
-        c_at: &impl Fn(f64) -> f32,
-        y_for: &impl Fn(f32) -> f32,
-        emit: &mut impl FnMut(f32, f32),
-    ) {
-        if depth >= MAX_CURVE_DEPTH || (xb - xa) <= min_dx {
-            return;
-        }
-        let tm = 0.5 * (ta + tb);
-        let xm = (x0 + dx * tm) as f32;
-        let ym = y_for(c_at(tm));
-        let chord = 0.5 * (ya + yb);
-        if depth >= 2 && (ym - chord).abs() <= CURVE_TOLERANCE_PX {
-            return;
-        }
-        subdivide(
-            ta,
-            xa,
-            ya,
-            tm,
-            xm,
-            ym,
-            depth + 1,
-            min_dx,
-            x0,
-            dx,
-            c_at,
-            y_for,
-            emit,
-        );
-        emit(xm, ym);
-        subdivide(
-            tm,
-            xm,
-            ym,
-            tb,
-            xb,
-            yb,
-            depth + 1,
-            min_dx,
-            x0,
-            dx,
-            c_at,
-            y_for,
-            emit,
-        );
+        c_at: &'a C,
+        y_for: &'a Y,
+        emit: &'a mut E,
     }
-    subdivide(
-        t_start,
-        xa,
-        ya,
-        t_end,
-        xb,
-        yb,
-        0,
+    impl<C, Y, E> CurveSubdivider<'_, C, Y, E>
+    where
+        C: Fn(f64) -> f32,
+        Y: Fn(f32) -> f32,
+        E: FnMut(f32, f32),
+    {
+        fn subdivide(&mut self, a: CurveSample, b: CurveSample, depth: u8) {
+            if depth >= MAX_CURVE_DEPTH || (b.x - a.x) <= self.min_dx {
+                return;
+            }
+            let tm = 0.5 * (a.t + b.t);
+            let xm = (self.x0 + self.dx * tm) as f32;
+            let ym = (self.y_for)((self.c_at)(tm));
+            let chord = 0.5 * (a.y + b.y);
+            if depth >= 2 && (ym - chord).abs() <= CURVE_TOLERANCE_PX {
+                return;
+            }
+            let mid = CurveSample {
+                t: tm,
+                x: xm,
+                y: ym,
+            };
+            self.subdivide(a, mid, depth + 1);
+            (self.emit)(xm, ym);
+            self.subdivide(mid, b, depth + 1);
+        }
+    }
+    let mut subdivider = CurveSubdivider {
         min_dx,
-        f64::from(x0),
+        x0: f64::from(x0),
         dx,
-        &c_at,
-        &y_for,
-        &mut emit,
+        c_at: &c_at,
+        y_for: &y_for,
+        emit: &mut emit,
+    };
+    subdivider.subdivide(
+        CurveSample {
+            t: t_start,
+            x: xa,
+            y: ya,
+        },
+        CurveSample {
+            t: t_end,
+            x: xb,
+            y: yb,
+        },
+        0,
     );
     if t_end < 1.0 {
         emit(xb, yb);
@@ -495,20 +512,16 @@ pub(super) struct CurvedPlotPoint {
 
 /// Like [`reduce`], but subdivides continuous segments through `y_for` when
 /// the lane's display scale or segment curve tension differs from linear.
-#[allow(clippy::too_many_arguments)]
 pub(super) fn reduce_curved(
     points: impl IntoIterator<Item = CurvedPlotPoint>,
     discrete: bool,
-    scale: f32,
-    vis_left: f32,
-    vis_right: f32,
-    split_canonical: Option<f32>,
+    ctx: CurvePlotContext,
     y_for: impl Fn(f32) -> f32,
 ) -> PlotPaths {
     let points = points.into_iter();
     let capacity = points.size_hint().0.min(4096);
     let mut reducer = Reducer {
-        scale,
+        scale: ctx.scale,
         order: 0,
         column: None,
         paths: PlotPaths {
@@ -523,15 +536,14 @@ pub(super) fn reduce_curved(
                 reducer.push(point.x, prev.y, None);
             } else {
                 sample_curved_segment_with_tension(
-                    prev.x,
-                    prev.canonical,
-                    point.x,
-                    point.canonical,
-                    prev.tension,
-                    vis_left,
-                    vis_right,
-                    scale,
-                    split_canonical,
+                    CurvedSegment {
+                        x0: prev.x,
+                        c0: prev.canonical,
+                        x1: point.x,
+                        c1: point.canonical,
+                        tension: prev.tension,
+                    },
+                    ctx,
                     &y_for,
                     |x, y| reducer.push(x, y, None),
                 );
@@ -895,7 +907,17 @@ mod tests {
                 selected: false,
             },
         ];
-        let paths = super::reduce_curved(points, false, 2.0, 0.0, 800.0, None, y_for);
+        let paths = super::reduce_curved(
+            points,
+            false,
+            super::CurvePlotContext {
+                vis_left: 0.0,
+                vis_right: 800.0,
+                scale: 2.0,
+                split_canonical: None,
+            },
+            y_for,
+        );
         assert_eq!(
             paths.markers.len(),
             3,
@@ -966,10 +988,12 @@ mod tests {
                 },
             ],
             false,
-            1.0,
-            0.0,
-            420.0,
-            Some(zero_canonical),
+            super::CurvePlotContext {
+                vis_left: 0.0,
+                vis_right: 420.0,
+                scale: 1.0,
+                split_canonical: Some(zero_canonical),
+            },
             bipolar_y,
         );
         assert_eq!(bipolar_paths.markers.len(), 2);
@@ -997,10 +1021,12 @@ mod tests {
                 },
             ],
             false,
-            1.0,
-            0.0,
-            200.0,
-            None,
+            super::CurvePlotContext {
+                vis_left: 0.0,
+                vis_right: 200.0,
+                scale: 1.0,
+                split_canonical: None,
+            },
             linear_y,
         );
         assert!(
