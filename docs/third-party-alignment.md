@@ -7,7 +7,7 @@ excluded `third_party/*` crates (snapshot: 5 December 2026).
 ## 1. Excluded `third_party/*` CI coverage
 
 Root `Cargo.toml` excludes `third_party/*` from workspace membership so Hex's
-37 workspace crates retain `unsafe_code = "forbid"`. Because `cargo test --workspace`
+39 workspace crates retain `unsafe_code = "forbid"`. Because `cargo test --workspace`
 and `cargo clippy --workspace` skip excluded crates, Hex verifies them explicitly:
 
 - Run `python3 scripts/check-third-party.py` (or `--crate <name>`) to execute
@@ -71,7 +71,7 @@ verified by `scripts/check-cpal-patch.py` and `scripts/check-third-party.py --cr
 
 ## 4. `Cargo.lock` dependency duplication audit
 
-Measured on `main` (`798` packages, `76` duplicated crate names via `cargo tree -d --depth 2`):
+Measured on `main` (`793` packages, `76` duplicated crate names via `cargo tree -d --depth 2`):
 
 - **Hex workspace crates have zero internal version splits:** every direct Hex
   dependency is uniformly pinned (`sha2 = "=0.11.0"`, `rustix = "=1.1.5"`,
