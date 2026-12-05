@@ -5,9 +5,9 @@
 use crate::{BorrowedAbiPcm, BorrowedAbiResource};
 use hex_lattice_contract::package_abi::{
     AbiDescriptor, AbiNoteEvent, AbiParamEvent, AbiParameterDescriptor, AbiProcessContext,
-    AbiResourceDescriptor, AbiStatus, CAP_BORROWED_RESOURCES, PACKAGE_ABI_MAX_RESOURCES,
-    PACKAGE_ABI_VERSION_V1, RESOURCE_LAYOUT_MONO, RESOURCE_LAYOUT_STEREO_INTERLEAVED,
-    validate_pcm_output,
+    AbiResourceDescriptor, AbiStatus, CAP_BORROWED_RESOURCES, NOTE_EVENT_ALL_NOTES_OFF,
+    NOTE_EVENT_ON, PACKAGE_ABI_MAX_RESOURCES, PACKAGE_ABI_VERSION_V1, RESOURCE_LAYOUT_MONO,
+    RESOURCE_LAYOUT_STEREO_INTERLEAVED, validate_pcm_output,
 };
 use std::ffi::{CString, c_void};
 use std::os::unix::ffi::OsStrExt;
@@ -123,6 +123,77 @@ impl Drop for RawPackageInstance {
     }
 }
 
+/// RAII guard for a freshly `dlopen`-ed handle during module negotiation so
+/// every error branch closes the library cleanly without manual `dlclose` calls.
+struct DlopenGuard(*mut c_void);
+
+impl DlopenGuard {
+    fn as_ptr(&self) -> *mut c_void {
+        self.0
+    }
+
+    fn into_raw(mut self) -> *mut c_void {
+        let raw = self.0;
+        self.0 = std::ptr::null_mut();
+        raw
+    }
+}
+
+impl Drop for DlopenGuard {
+    fn drop(&mut self) {
+        if !self.0.is_null() {
+            // SAFETY: `self.0` was opened by `dlopen` and ownership was not transferred.
+            unsafe {
+                libc::dlclose(self.0);
+            }
+        }
+    }
+}
+
+/// Validate input PCM finiteness and event offsets/ordering/finiteness before
+/// crossing the C ABI boundary.
+fn validate_process_inputs(
+    frames: u32,
+    input: &[[f32; 2]],
+    param_events: &[AbiParamEvent],
+    note_events: &[AbiNoteEvent],
+) -> Result<(), AbiStatus> {
+    for &[l, r] in input {
+        if !l.is_finite() || !r.is_finite() {
+            return Err(AbiStatus::InvalidArg);
+        }
+    }
+    let mut prev_param_offset = 0u32;
+    for (idx, event) in param_events.iter().enumerate() {
+        if event.sample_offset >= frames
+            || (idx > 0 && event.sample_offset < prev_param_offset)
+            || event.parameter_id == 0
+            || !event.value.is_finite()
+            || event.reserved != 0
+        {
+            return Err(AbiStatus::InvalidArg);
+        }
+        prev_param_offset = event.sample_offset;
+    }
+    let mut prev_note_offset = 0u32;
+    for (idx, event) in note_events.iter().enumerate() {
+        if event.sample_offset >= frames
+            || (idx > 0 && event.sample_offset < prev_note_offset)
+            || !(NOTE_EVENT_ON..=NOTE_EVENT_ALL_NOTES_OFF).contains(&event.kind)
+            || event.note > 127
+            || event.channel > 15
+            || event.reserved0 != 0
+            || !event.velocity.is_finite()
+            || !event.detune_cents.is_finite()
+            || event.reserved1 != 0
+        {
+            return Err(AbiStatus::InvalidArg);
+        }
+        prev_note_offset = event.sample_offset;
+    }
+    Ok(())
+}
+
 impl RawPackageModule {
     pub(crate) fn load(path: &Path) -> Result<Self, AbiStatus> {
         let c_path =
@@ -132,20 +203,18 @@ impl RawPackageModule {
         if raw.is_null() {
             return Err(AbiStatus::InternalFault);
         }
+        let handle = DlopenGuard(raw);
         let symbol = CString::new("hex_device_abi_v1_entry").map_err(|_| AbiStatus::InvalidArg)?;
-        // SAFETY: `raw` is a valid handle and `symbol` is NUL-terminated.
-        let sym = unsafe { libc::dlsym(raw, symbol.as_ptr()) };
+        // SAFETY: `handle` is a valid dlopen handle and `symbol` is NUL-terminated.
+        let sym = unsafe { libc::dlsym(handle.as_ptr(), symbol.as_ptr()) };
         if sym.is_null() {
-            // SAFETY: Close handle on missing entry symbol.
-            unsafe {
-                libc::dlclose(raw);
-            }
             return Err(AbiStatus::UnsupportedAbi);
         }
         // SAFETY: Contractually matches `HexDeviceAbiEntryFn` in `hex_device_abi_v1.h`.
         let entry: EntryFn = unsafe { std::mem::transmute(sym) };
+        let expected_vtable_size = std::mem::size_of::<AbiVtableV1>() as u32;
         let mut vtable = AbiVtableV1 {
-            struct_size: std::mem::size_of::<AbiVtableV1>() as u32,
+            struct_size: expected_vtable_size,
             abi_version: 0,
             describe: None,
             parameter_descriptor: None,
@@ -157,8 +226,13 @@ impl RawPackageModule {
         };
         // SAFETY: `vtable` carries its exact `struct_size`.
         let status = AbiStatus::from_i32(unsafe { entry(PACKAGE_ABI_VERSION_V1, &mut vtable) });
-        if status != AbiStatus::Ok
-            || vtable.abi_version != PACKAGE_ABI_VERSION_V1
+        if status != AbiStatus::Ok {
+            return Err(status);
+        }
+        if vtable.struct_size != expected_vtable_size {
+            return Err(AbiStatus::SizeMismatch);
+        }
+        if vtable.abi_version != PACKAGE_ABI_VERSION_V1
             || vtable.describe.is_none()
             || vtable.parameter_descriptor.is_none()
             || vtable.create.is_none()
@@ -167,15 +241,7 @@ impl RawPackageModule {
             || vtable.get_state.is_none()
             || vtable.process.is_none()
         {
-            // SAFETY: Close handle on negotiation failure.
-            unsafe {
-                libc::dlclose(raw);
-            }
-            return Err(if status == AbiStatus::Ok {
-                AbiStatus::UnsupportedAbi
-            } else {
-                status
-            });
+            return Err(AbiStatus::UnsupportedAbi);
         }
         let mut descriptor = AbiDescriptor {
             struct_size: std::mem::size_of::<AbiDescriptor>() as u32,
@@ -197,64 +263,40 @@ impl RawPackageModule {
             reserved1: 0,
             type_id: [0u8; 128],
         };
-        let Some(describe_fn) = vtable.describe else {
-            // SAFETY: Close handle.
-            unsafe {
-                libc::dlclose(raw);
-            }
-            return Err(AbiStatus::UnsupportedAbi);
-        };
+        let describe_fn = vtable.describe.ok_or(AbiStatus::UnsupportedAbi)?;
         // SAFETY: `describe_fn` is non-null and `descriptor` is initialized.
         let desc_status = AbiStatus::from_i32(unsafe { describe_fn(&mut descriptor) });
         if desc_status != AbiStatus::Ok {
-            // SAFETY: Close handle on describe failure.
-            unsafe {
-                libc::dlclose(raw);
-            }
             return Err(desc_status);
         }
-        if let Err(err) = descriptor.validate() {
-            // SAFETY: Close handle on invalid descriptor.
-            unsafe {
-                libc::dlclose(raw);
-            }
-            return Err(err);
-        }
+        descriptor.validate()?;
         let resource_vtable = if (descriptor.capabilities & CAP_BORROWED_RESOURCES) != 0 {
             let res_symbol = CString::new("hex_device_abi_v1_resources_entry")
                 .map_err(|_| AbiStatus::InvalidArg)?;
-            // SAFETY: `raw` is a valid handle and `res_symbol` is NUL-terminated.
-            let res_sym = unsafe { libc::dlsym(raw, res_symbol.as_ptr()) };
+            // SAFETY: `handle` is a valid dlopen handle and `res_symbol` is NUL-terminated.
+            let res_sym = unsafe { libc::dlsym(handle.as_ptr(), res_symbol.as_ptr()) };
             if res_sym.is_null() {
-                // SAFETY: Close handle when declared CAP_BORROWED_RESOURCES lacks entry symbol.
-                unsafe {
-                    libc::dlclose(raw);
-                }
                 return Err(AbiStatus::UnsupportedAbi);
             }
             // SAFETY: Contractually matches `HexDeviceAbiResourcesEntryFn`.
             let res_entry: ResourcesEntryFn = unsafe { std::mem::transmute(res_sym) };
+            let expected_rv_size = std::mem::size_of::<AbiResourceVtableV1>() as u32;
             let mut rv = AbiResourceVtableV1 {
-                struct_size: std::mem::size_of::<AbiResourceVtableV1>() as u32,
+                struct_size: expected_rv_size,
                 abi_version: 0,
                 process_with_resources: None,
             };
             // SAFETY: `rv` carries its exact `struct_size`.
             let rstatus =
                 AbiStatus::from_i32(unsafe { res_entry(PACKAGE_ABI_VERSION_V1, &mut rv) });
-            if rstatus != AbiStatus::Ok
-                || rv.abi_version != PACKAGE_ABI_VERSION_V1
-                || rv.process_with_resources.is_none()
-            {
-                // SAFETY: Close handle on resource vtable negotiation failure.
-                unsafe {
-                    libc::dlclose(raw);
-                }
-                return Err(if rstatus == AbiStatus::Ok {
-                    AbiStatus::UnsupportedAbi
-                } else {
-                    rstatus
-                });
+            if rstatus != AbiStatus::Ok {
+                return Err(rstatus);
+            }
+            if rv.struct_size != expected_rv_size {
+                return Err(AbiStatus::SizeMismatch);
+            }
+            if rv.abi_version != PACKAGE_ABI_VERSION_V1 || rv.process_with_resources.is_none() {
+                return Err(AbiStatus::UnsupportedAbi);
             }
             Some(rv)
         } else {
@@ -262,7 +304,7 @@ impl RawPackageModule {
         };
         Ok(Self {
             lease: Arc::new(LibraryLease {
-                raw,
+                raw: handle.into_raw(),
                 vtable,
                 resource_vtable,
                 descriptor,
@@ -348,6 +390,9 @@ impl RawPackageInstance {
             .set_state
             .ok_or(AbiStatus::UnsupportedAbi)?;
         let len = u32::try_from(bytes.len()).map_err(|_| AbiStatus::InvalidState)?;
+        if len > self.lease.descriptor.max_state_bytes {
+            return Err(AbiStatus::InvalidState);
+        }
         // SAFETY: `self.ptr` is live and `bytes` is borrowed for the duration of the call.
         let status = AbiStatus::from_i32(unsafe { f(self.ptr, bytes.as_ptr(), len) });
         if status == AbiStatus::Ok {
@@ -363,19 +408,21 @@ impl RawPackageInstance {
             .vtable
             .get_state
             .ok_or(AbiStatus::UnsupportedAbi)?;
-        let cap = u32::try_from(out.len()).map_err(|_| AbiStatus::InvalidArg)?;
+        let bounded_cap = out
+            .len()
+            .min(self.lease.descriptor.max_state_bytes as usize);
+        let cap = u32::try_from(bounded_cap).map_err(|_| AbiStatus::InvalidArg)?;
         let mut written = 0u32;
-        // SAFETY: `self.ptr` is live and `out` is mutably borrowed for the call.
+        // SAFETY: `self.ptr` is live and `out[..bounded_cap]` is mutably borrowed for the call.
         let status =
             AbiStatus::from_i32(unsafe { f(self.ptr, out.as_mut_ptr(), cap, &mut written) });
         if status != AbiStatus::Ok {
             return Err(status);
         }
-        let len = written as usize;
-        if len > out.len() {
+        if written > self.lease.descriptor.max_state_bytes || (written as usize) > out.len() {
             return Err(AbiStatus::InvalidState);
         }
-        Ok(len)
+        Ok(written as usize)
     }
 
     pub(crate) fn process(
@@ -395,6 +442,10 @@ impl RawPackageInstance {
             u32::try_from(note_events.len()).map_err(|_| AbiStatus::InvalidArg)?,
         );
         ctx.validate()?;
+        if let Err(err) = validate_process_inputs(ctx.frames, input, param_events, note_events) {
+            output.fill([0.0; 2]);
+            return Err(err);
+        }
         let f = self.lease.vtable.process.ok_or(AbiStatus::UnsupportedAbi)?;
         let p_ptr = if param_events.is_empty() {
             std::ptr::null()
@@ -449,6 +500,10 @@ impl RawPackageInstance {
             u32::try_from(note_events.len()).map_err(|_| AbiStatus::InvalidArg)?,
         );
         ctx.validate()?;
+        if let Err(err) = validate_process_inputs(ctx.frames, input, param_events, note_events) {
+            output.fill([0.0; 2]);
+            return Err(err);
+        }
         let f = self
             .lease
             .resource_vtable
@@ -516,5 +571,85 @@ impl RawPackageInstance {
             return Err(err);
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn validate_process_inputs_rejects_nonfinite_pcm_and_malformed_events() {
+        let valid_pcm = [[0.25_f32, -0.25_f32]; 8];
+        let valid_param = AbiParamEvent {
+            sample_offset: 3,
+            parameter_id: 1,
+            value: 0.5,
+            reserved: 0,
+        };
+        let valid_note = AbiNoteEvent {
+            sample_offset: 2,
+            kind: NOTE_EVENT_ON,
+            note: 60,
+            channel: 0,
+            reserved0: 0,
+            velocity: 0.8,
+            detune_cents: 0.0,
+            reserved1: 0,
+        };
+        assert_eq!(
+            validate_process_inputs(8, &valid_pcm, &[valid_param], &[valid_note]),
+            Ok(())
+        );
+
+        let mut nan_pcm = valid_pcm;
+        nan_pcm[4][1] = f32::NAN;
+        assert_eq!(
+            validate_process_inputs(8, &nan_pcm, &[], &[]),
+            Err(AbiStatus::InvalidArg)
+        );
+
+        let mut oob_param = valid_param;
+        oob_param.sample_offset = 8;
+        assert_eq!(
+            validate_process_inputs(8, &valid_pcm, &[oob_param], &[]),
+            Err(AbiStatus::InvalidArg)
+        );
+
+        let mut nonfinite_param = valid_param;
+        nonfinite_param.value = f32::INFINITY;
+        assert_eq!(
+            validate_process_inputs(8, &valid_pcm, &[nonfinite_param], &[]),
+            Err(AbiStatus::InvalidArg)
+        );
+
+        let unordered_params = [
+            AbiParamEvent {
+                sample_offset: 5,
+                ..valid_param
+            },
+            AbiParamEvent {
+                sample_offset: 2,
+                ..valid_param
+            },
+        ];
+        assert_eq!(
+            validate_process_inputs(8, &valid_pcm, &unordered_params, &[]),
+            Err(AbiStatus::InvalidArg)
+        );
+
+        let mut bad_note = valid_note;
+        bad_note.note = 128;
+        assert_eq!(
+            validate_process_inputs(8, &valid_pcm, &[], &[bad_note]),
+            Err(AbiStatus::InvalidArg)
+        );
+
+        let mut nan_vel_note = valid_note;
+        nan_vel_note.velocity = f32::NAN;
+        assert_eq!(
+            validate_process_inputs(8, &valid_pcm, &[], &[nan_vel_note]),
+            Err(AbiStatus::InvalidArg)
+        );
     }
 }
