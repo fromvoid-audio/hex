@@ -1,6 +1,10 @@
+use super::scan::{VisitSource, Walk};
 use super::*;
 use crate::test_temp::TestTempDir;
-use std::sync::atomic::{AtomicBool, AtomicUsize};
+use crate::{DirectoryListing, EntryKind, sort_entries};
+use std::collections::VecDeque;
+use std::fs;
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering as AtomicOrdering};
 
 struct Fixture(TestTempDir);
 impl Fixture {

@@ -3,6 +3,7 @@
 use super::*;
 use crate::boundary::{CatalogLibraryAdapter, LibraryBoundary};
 use crate::test_temp::TestTempDir;
+use std::fs;
 
 fn temp_dir(name: &str) -> TestTempDir {
     TestTempDir::new(&format!("hex-taxonomy-{name}"))
@@ -274,4 +275,122 @@ fn full_taxonomy_accepts_only_merges_that_fit_after_replacing_the_source() {
         reopened.tags_for(&sample).unwrap(),
         &BTreeSet::from(["flat-a".into(), "flat-b".into()])
     );
+}
+
+#[cfg(unix)]
+#[test]
+fn database_load_refuses_symlinks_and_save_does_not_follow_them() {
+    use std::os::unix::fs::symlink;
+    let dir = temp_dir("db-symlink");
+    let target = dir.join("real.db");
+    let link = dir.join("link.db");
+    let mut catalog = SampleCatalog::default();
+    catalog.define_tag("drums", None).unwrap();
+    catalog.save(&target).unwrap();
+    let original_bytes = fs::read(&target).unwrap();
+    symlink(&target, &link).unwrap();
+
+    // Opening a symlinked catalog DB must fail rather than following the symlink.
+    assert!(SampleCatalog::load(&link).is_err());
+
+    // Saving over the symlink path replaces the link atomically without mutating the target.
+    let mut updated = SampleCatalog::default();
+    updated.define_tag("bass", None).unwrap();
+    assert!(updated.save(&link).unwrap());
+    assert!(
+        !fs::symlink_metadata(&link)
+            .unwrap()
+            .file_type()
+            .is_symlink()
+    );
+    assert_eq!(fs::read(&target).unwrap(), original_bytes);
+    assert_eq!(SampleCatalog::load(&link).unwrap(), updated);
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn inverted_tag_and_taxonomy_indexes_stay_consistent_across_all_mutations() {
+    fn assert_indexes_match(catalog: &SampleCatalog) {
+        let mut expected_counts = std::collections::HashMap::<String, usize>::new();
+        for set in catalog.tags.values() {
+            for tag in set {
+                *expected_counts.entry(tag.clone()).or_insert(0) += 1;
+            }
+        }
+        assert_eq!(catalog.tag_counts, expected_counts);
+        let mut expected_children = std::collections::BTreeMap::<String, Vec<String>>::new();
+        for (name, parent) in &catalog.tag_taxonomy {
+            if let Some(p) = parent {
+                expected_children
+                    .entry(p.clone())
+                    .or_default()
+                    .push(name.clone());
+            }
+        }
+        assert_eq!(catalog.taxonomy_children, expected_children);
+    }
+
+    let dir = temp_dir("tag-index-consistency");
+    let root_a = dir.join("root-a");
+    let root_b = dir.join("root-b");
+    let s1 = root_a.join("kick.wav");
+    let s2 = root_a.join("snare.wav");
+    let s3 = root_b.join("hat.wav");
+
+    let mut catalog = SampleCatalog::default();
+    catalog.define_tag("drums", None).unwrap();
+    catalog.define_tag("kicks", Some("drums")).unwrap();
+    catalog.define_tag("808", Some("kicks")).unwrap();
+    catalog.add_tag(&s1, "808").unwrap();
+    catalog.add_tag(&s1, "punchy").unwrap();
+    catalog.add_tag(&s2, "punchy").unwrap();
+    catalog.add_tag(&s3, "bright").unwrap();
+    assert_indexes_match(&catalog);
+    assert!(catalog.contains_normalized_tag("punchy"));
+    assert!(catalog.contains_normalized_tag("drums"));
+    assert!(!catalog.contains_normalized_tag("nonexistent"));
+    assert_eq!(
+        catalog.tag_descendants("drums"),
+        BTreeSet::from(["drums".into(), "kicks".into(), "808".into()])
+    );
+
+    // Rename across taxonomy + sample assignments (including overlapping ad-hoc tag).
+    catalog.rename_tag("punchy", "tight").unwrap();
+    assert_indexes_match(&catalog);
+    assert!(!catalog.contains_normalized_tag("punchy"));
+    assert!(catalog.contains_normalized_tag("tight"));
+
+    // Merge source into target.
+    catalog.merge_tag("kicks", "drums").unwrap();
+    assert_indexes_match(&catalog);
+    assert_eq!(
+        catalog.tag_descendants("drums"),
+        BTreeSet::from(["drums".into(), "808".into()])
+    );
+
+    // Relocate file onto another tagged file (overlapping tag merge).
+    catalog.add_tag(&s2, "808").unwrap();
+    catalog.relocate_file(&s1, &root_a.join("kick-moved.wav"));
+    assert_indexes_match(&catalog);
+    catalog.relocate_root(&root_a, &root_b);
+    assert_indexes_match(&catalog);
+
+    // Persist and reload.
+    let db = dir.join("catalog.db");
+    catalog.save(&db).unwrap();
+    let loaded = SampleCatalog::load(&db).unwrap();
+    assert_indexes_match(&loaded);
+    assert_eq!(
+        loaded.tag_descendants("drums"),
+        catalog.tag_descendants("drums")
+    );
+    assert!(loaded.contains_normalized_tag("tight"));
+
+    // Remove and delete tags.
+    catalog.remove_tag(&root_b.join("snare.wav"), "tight");
+    assert_indexes_match(&catalog);
+    assert!(catalog.delete_tag("tight"));
+    assert_indexes_match(&catalog);
+    assert!(!catalog.contains_normalized_tag("tight"));
+    let _ = fs::remove_dir_all(&dir);
 }

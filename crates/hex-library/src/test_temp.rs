@@ -34,10 +34,6 @@ impl TestTempDir {
         Self(path)
     }
 
-    pub(crate) fn path(&self) -> &Path {
-        &self.0
-    }
-
     pub(crate) fn path_buf(&self) -> &PathBuf {
         &self.0
     }
