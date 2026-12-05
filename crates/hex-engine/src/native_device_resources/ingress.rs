@@ -1,7 +1,7 @@
 //! Consume an exclusive decoded buffer through the EXISTING native constructor family.
 //! The old raw Arc is destroyed on control; its declaration is never upgraded.
 use super::*;
-use crate::{Audio, AudioData, audio_only_inputs::SourceKind};
+use crate::{Audio, audio_only_inputs::SourceKind};
 use std::sync::Arc;
 
 pub struct ResidentAudioIngressRefusal {
@@ -67,26 +67,18 @@ impl crate::OwnedAudioSource {
             Ok(checked) => checked,
             Err(reason) => return Err(ResidentAudioIngressRefusal { reason, audio }),
         };
-        let (sample_rate, values) = match audio.try_unwrap_frames() {
-            Ok(parts) => parts,
-            Err(audio) => {
-                return Err(ResidentAudioIngressRefusal {
-                    reason: AudioStorageError::SourceMismatch.into(),
-                    audio,
-                });
-            }
-        };
-        // No fallible operation after consuming the old Arc. This is a fresh
-        // constructor-paired allocation around the actual retained Vec, not
-        // a receipt attached to an unknown or caller-shared Arc allocation.
-        Ok(Self {
-            kind: SourceKind::Resident(Audio::from_arc_with_receipt(
-                sample_rate,
-                Arc::new(AudioData::from_retained_vec(values)),
-                Some(receipt),
-            )),
-            handle,
-        })
+        // Rebuild in a fresh constructor-paired Arc around the actual retained
+        // Vec without copying samples; any refusal leaves the original intact.
+        match audio.try_repack_with_receipt(receipt) {
+            Ok(repacked) => Ok(Self {
+                kind: SourceKind::Resident(repacked),
+                handle,
+            }),
+            Err((_, audio)) => Err(ResidentAudioIngressRefusal {
+                reason: AudioStorageError::SourceMismatch.into(),
+                audio,
+            }),
+        }
     }
 }
 

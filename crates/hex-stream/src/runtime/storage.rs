@@ -1,8 +1,11 @@
 //! Concrete upstream composition. No public trusted-provider mint, owner clone,
 //! lease manufacture, handoff protocol or lifecycle/admission authority.
 use super::*;
-use hex_engine::{AudioRootStorageLedger, AudioRootStorageSummary, AudioStorageError};
+use hex_engine::AudioStorageError;
+#[cfg(any(test, feature = "test-support"))]
+use hex_engine::{AudioRootStorageLedger, AudioRootStorageSummary};
 
+#[cfg(any(test, feature = "test-support"))]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum OpaqueStreamCost {
     AllocatorMetadata,
@@ -12,6 +15,7 @@ pub enum OpaqueStreamCost {
     OperatingSystem,
     StackThreadLocals,
 }
+#[cfg(any(test, feature = "test-support"))]
 impl OpaqueStreamCost {
     const ALL: [Self; 6] = [
         Self::AllocatorMetadata,
@@ -25,6 +29,7 @@ impl OpaqueStreamCost {
         1 << self as u8
     }
 }
+#[cfg(any(test, feature = "test-support"))]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum StreamHandleLocation {
     ControlOwner,
@@ -62,6 +67,7 @@ pub enum StreamHandleLocation {
     CallerLeaseCatalog(usize),
     CallerLeasePair(usize),
 }
+#[cfg(any(test, feature = "test-support"))]
 impl StreamHandleLocation {
     const FIXED: [Self; 15] = [
         Self::ControlOwner,
@@ -104,11 +110,13 @@ impl StreamHandleLocation {
         )
     }
 }
+#[cfg(any(test, feature = "test-support"))]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct StreamOwningHandleObligation {
     pub domain: usize,
     pub location: StreamHandleLocation,
 }
+#[cfg(any(test, feature = "test-support"))]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum OpaqueStreamHandleGroup {
     CatalogChannel,
@@ -117,12 +125,14 @@ pub enum OpaqueStreamHandleGroup {
     UnregisteredCallerAliases,
     UnobservedConstructor,
 }
+#[cfg(any(test, feature = "test-support"))]
 #[derive(Clone, Copy, Debug)]
 pub struct StreamSourceDomainObligation<'a> {
     pub metadata: &'a hex_engine::StreamedSourceMetadata,
     pub owning_handles: usize,
     pub metadata_coverage_domains: usize,
 }
+#[cfg(any(test, feature = "test-support"))]
 #[derive(Clone, Copy, Debug)]
 pub struct AudioStreamStorageReservation {
     pub domains: usize,
@@ -151,6 +161,7 @@ impl From<AudioStorageError> for AudioStreamStorageError {
 struct Domain<'a> {
     control: &'a StreamControl,
     pages: &'a StreamCallbackPages,
+    #[cfg(any(test, feature = "test-support"))]
     opaque: u8,
 }
 #[cfg(test)]
@@ -161,6 +172,7 @@ pub(super) fn pending_pair_data(
     Domain {
         control,
         pages,
+        #[cfg(any(test, feature = "test-support"))]
         opaque: 0,
     }
     .footprint()
@@ -216,15 +228,18 @@ fn pair_data_with_handles(
     Domain {
         control,
         pages,
+        #[cfg(any(test, feature = "test-support"))]
         opaque: 0,
     }
     .footprint()
 }
 impl Domain<'_> {
+    #[cfg(any(test, feature = "test-support"))]
     fn matches(&self, control: &StreamControl, pages: &StreamCallbackPages) -> bool {
         Arc::ptr_eq(&self.control.owner, &control.owner)
             && Arc::ptr_eq(&self.control.pair_id, &pages.pair_id)
     }
+    #[cfg(any(test, feature = "test-support"))]
     fn matches_lease(&self, lease: &CatalogLease) -> bool {
         Arc::ptr_eq(&self.control.owner, &lease.owner)
             && Arc::ptr_eq(&self.control.pair_id, &lease.pair_id)
@@ -285,6 +300,7 @@ impl Domain<'_> {
             worker: *data,
         })
     }
+    #[cfg(any(test, feature = "test-support"))]
     fn covers(&self, source: &hex_engine::StreamedSourceMetadata) -> bool {
         lock_unpoisoned(&self.control.owner.catalog_state)
             .result
@@ -300,6 +316,7 @@ impl Domain<'_> {
             })
     }
 }
+#[cfg(any(test, feature = "test-support"))]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct AudioStreamStorageSummary {
     pub roots: AudioRootStorageSummary,
@@ -320,6 +337,7 @@ pub struct AudioStreamStorageSummary {
     pub unresolved_source_domain_bindings: usize,
     pub unresolved_domain_retirements: usize,
 }
+#[cfg(any(test, feature = "test-support"))]
 impl AudioStreamStorageSummary {
     /// Only the listed DATA-capacity contract. This says nothing about opaque
     /// costs, owning handles, actual source leases or lifetime closure.
@@ -340,6 +358,7 @@ impl AudioStreamStorageSummary {
 /// Borrows all selected actual owners. Reporting may take the existing catalog
 /// and join-handle mutexes on CONTROL only. It never wakes, joins, stops, clones,
 /// transfers, publishes or changes an endpoint. No callback use is permitted.
+#[cfg(any(test, feature = "test-support"))]
 pub struct AudioStreamStorageLedger<'a> {
     roots: &'a AudioRootStorageLedger<'a>,
     domains: Vec<Domain<'a>>,
@@ -347,6 +366,7 @@ pub struct AudioStreamStorageLedger<'a> {
     reservation: AudioStreamStorageReservation,
     valid: bool,
 }
+#[cfg(any(test, feature = "test-support"))]
 impl<'a> AudioStreamStorageLedger<'a> {
     pub fn try_new_on_control(
         roots: &'a AudioRootStorageLedger<'a>,

@@ -44,14 +44,21 @@ pub(crate) fn for_events(
         let start =
             usize::try_from(event.start).map_err(|_| Invalid("sparse event start overflow"))?;
         let end = usize::try_from(event.end).map_err(|_| Invalid("sparse event end overflow"))?;
+        let len = end
+            .checked_sub(start)
+            .ok_or(Invalid("sparse event range invalid"))?;
         spans.push(SparseFrameSpan {
             start,
             end,
             packed_start,
         });
-        packed_start += end - start;
+        packed_start = packed_start
+            .checked_add(len)
+            .ok_or(Invalid("sparse audio length overflow"))?;
     }
-    Ok(Some(SparseFrameMap::from_parts(extent, packed_len, spans)))
+    Ok(Some(
+        SparseFrameMap::from_parts(extent, packed_len, spans).map_err(Invalid::from)?,
+    ))
 }
 
 pub(crate) fn allocation_bytes(spans: usize) -> Option<usize> {

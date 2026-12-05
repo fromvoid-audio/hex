@@ -3,8 +3,15 @@
 use super::*;
 use crate::{
     AllocationData, GranularWorkerAllowance, GranularWorkerBank, GranularWorkerControl,
-    GranularWorkerData, GranularWorkerKey, GranularWorkerOutcome, GranularWorkerRequest,
-    GranularWorkerResult, GranularWorkerSeek, ResourcePageKey, StreamRuntimeError,
+    GranularWorkerData, ResourcePageKey, StreamRuntimeError,
+    granular::VerifiedGranularStepError,
+    granular_checkpoint_cache::CheckpointCacheError,
+    granular_page::GranularPageError,
+    granular_seek::MAX_GRANULAR_PREROLL_FRAMES,
+    granular_worker::{
+        GranularWorkerError, GranularWorkerExitReason, GranularWorkerKey, GranularWorkerOutcome,
+        GranularWorkerRequest, GranularWorkerResult, GranularWorkerSeek,
+    },
 };
 
 /// Listed granular DATA retained beside the ordinary worker. Earlier source
@@ -286,7 +293,7 @@ impl GranularRouting {
                 page_index: key.page_index,
                 epoch: self.control.epoch(),
                 seek: GranularWorkerSeek::Segmented {
-                    segment_frames: crate::MAX_GRANULAR_PREROLL_FRAMES,
+                    segment_frames: MAX_GRANULAR_PREROLL_FRAMES,
                 },
             },
             frames,
@@ -396,7 +403,7 @@ impl GranularRouting {
         }
         if self.fault
             || !self.loans.is_empty()
-            || stopped.worker.reason != crate::GranularWorkerExitReason::Stopped
+            || stopped.worker.reason != GranularWorkerExitReason::Stopped
         {
             return Err(StreamRuntimeError::PoolAccounting);
         }
@@ -411,21 +418,21 @@ fn outcome_frames(outcome: GranularWorkerOutcome) -> (GranularWorkerKey, Box<[he
     };
     (outcome.key, frames)
 }
-fn map_error(error: crate::GranularWorkerError) -> StreamFailureKind {
+fn map_error(error: GranularWorkerError) -> StreamFailureKind {
     match error {
-        crate::GranularWorkerError::UnknownSource => StreamFailureKind::UnknownSource,
-        crate::GranularWorkerError::Page(
-            crate::GranularPageError::Step(crate::VerifiedGranularStepError::Source(kind))
-            | crate::GranularPageError::Cache(crate::CheckpointCacheError::Seek(
-                crate::VerifiedGranularStepError::Source(kind),
+        GranularWorkerError::UnknownSource => StreamFailureKind::UnknownSource,
+        GranularWorkerError::Page(
+            GranularPageError::Step(VerifiedGranularStepError::Source(kind))
+            | GranularPageError::Cache(CheckpointCacheError::Seek(
+                VerifiedGranularStepError::Source(kind),
             )),
         ) => kind,
-        crate::GranularWorkerError::Page(
-            crate::GranularPageError::Warp(error)
-            | crate::GranularPageError::Step(crate::VerifiedGranularStepError::Warp(error))
-            | crate::GranularPageError::Cache(
-                crate::CheckpointCacheError::Warp(error)
-                | crate::CheckpointCacheError::Seek(crate::VerifiedGranularStepError::Warp(error)),
+        GranularWorkerError::Page(
+            GranularPageError::Warp(error)
+            | GranularPageError::Step(VerifiedGranularStepError::Warp(error))
+            | GranularPageError::Cache(
+                CheckpointCacheError::Warp(error)
+                | CheckpointCacheError::Seek(VerifiedGranularStepError::Warp(error)),
             ),
         ) => super::map_pitch_error(error),
         _ => StreamFailureKind::DecodeFailed,

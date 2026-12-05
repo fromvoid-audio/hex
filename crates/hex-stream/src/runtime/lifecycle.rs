@@ -1,6 +1,12 @@
 //! `StreamRuntime` construction, worker spawning, and facade delegation.
 use super::*;
 
+pub(super) struct RuntimeSources {
+    pub(super) definitions: Vec<SourceDefinition>,
+    pub(super) scalar_definitions: Vec<ScalarSourceDefinition>,
+    pub(super) granular: Option<crate::worker::granular::PreparedGranular>,
+}
+
 impl StreamRuntime {
     pub fn new(
         config: StreamConfig,
@@ -96,9 +102,11 @@ impl StreamRuntime {
     ) -> Result<(Self, Option<PreparedStreamDisposal>), StreamRuntimeError> {
         Self::new_factory_with_granular(
             config,
-            definitions,
-            scalar_definitions,
-            None,
+            RuntimeSources {
+                definitions,
+                scalar_definitions,
+                granular: None,
+            },
             reserve_disposal,
             #[cfg(test)]
             test_hooks,
@@ -126,9 +134,11 @@ impl StreamRuntime {
         let granular = crate::worker::granular::PreparedGranular::new(bank, config, allowance)?;
         Self::new_factory_with_granular(
             config,
-            definitions,
-            scalar_definitions,
-            Some(granular),
+            RuntimeSources {
+                definitions,
+                scalar_definitions,
+                granular: Some(granular),
+            },
             false,
             #[cfg(test)]
             None,
@@ -153,9 +163,11 @@ impl StreamRuntime {
         granular.gate = Some(gate);
         Self::new_factory_with_granular(
             config,
-            definitions,
-            scalar_definitions,
-            Some(granular),
+            RuntimeSources {
+                definitions,
+                scalar_definitions,
+                granular: Some(granular),
+            },
             false,
             #[cfg(test)]
             None,
@@ -163,16 +175,18 @@ impl StreamRuntime {
         )
         .map(|(runtime, _)| runtime)
     }
-    #[allow(clippy::too_many_arguments)] // Closed source owners plus test-only gates.
     pub(super) fn new_factory_with_granular(
         config: StreamConfig,
-        definitions: Vec<SourceDefinition>,
-        scalar_definitions: Vec<ScalarSourceDefinition>,
-        granular: Option<crate::worker::granular::PreparedGranular>,
+        sources: RuntimeSources,
         reserve_disposal: bool,
         #[cfg(test)] test_hooks: Option<crate::worker::TestWorkerHooks>,
         #[cfg(feature = "test-support")] page_gate: Option<crate::test_support::PageGate>,
     ) -> Result<(Self, Option<PreparedStreamDisposal>), StreamRuntimeError> {
+        let RuntimeSources {
+            definitions,
+            scalar_definitions,
+            granular,
+        } = sources;
         let config = config.validate()?;
         let granular_count = granular.as_ref().map_or(0, |g| g.metadata().len());
         if definitions
@@ -434,22 +448,22 @@ impl StreamRuntime {
                 if let Some(payload) = test_panic {
                     std::panic::resume_unwind(payload);
                 }
-                let pages = run_worker(
+                let pages = run_worker(WorkerInit {
                     config,
                     definitions,
                     scalar_definitions,
                     granular,
                     free_pages,
                     free_scalar_backings,
-                    worker_queues,
-                    thread_stop,
-                    catalog_sender,
+                    queues: worker_queues,
+                    signal: thread_stop,
+                    catalog_result: catalog_sender,
                     offline_consumer,
                     #[cfg(test)]
                     test_hooks,
                     #[cfg(feature = "test-support")]
                     page_gate,
-                );
+                });
                 #[cfg(test)]
                 worker_finished_signal.store(true, Ordering::Release);
                 pages

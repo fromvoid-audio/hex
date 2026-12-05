@@ -1344,3 +1344,227 @@ fn output_worker_skips_presence_queries_during_bursts_and_coalesces_batches() {
     ));
     assert!(presence_checks.load(Ordering::SeqCst) >= 1);
 }
+
+#[test]
+fn output_wait_policy_parks_indefinitely_when_idle_or_disconnected_and_backs_off_when_open() {
+    use super::worker::{OutputWait, compute_output_wait};
+    use crate::wake::IdleBackoff;
+
+    const SCHEDULE: &[Duration] = &[
+        Duration::from_millis(1),
+        Duration::from_millis(2),
+        Duration::from_millis(4),
+        Duration::from_millis(50),
+    ];
+
+    let now = std::time::Instant::now();
+    let mut backoff = IdleBackoff::new_at(
+        Duration::from_millis(50),
+        Duration::from_micros(500),
+        SCHEDULE,
+        now,
+    );
+
+    // Disconnected with empty outbox parks indefinitely (0 wakeups/sec).
+    assert_eq!(
+        compute_output_wait(false, false, false, &mut backoff),
+        OutputWait::ParkIndefinitely
+    );
+    // Disconnected with retained outbox reply retries at 20 ms.
+    assert_eq!(
+        compute_output_wait(false, true, false, &mut backoff),
+        OutputWait::Timeout(Duration::from_millis(20))
+    );
+    // Open port with idle_park=true and empty outbox parks indefinitely (0 wakeups/sec).
+    assert_eq!(
+        compute_output_wait(true, false, true, &mut backoff),
+        OutputWait::ParkIndefinitely
+    );
+    // Open port with idle_park=true still flushes retained outbox replies.
+    assert_eq!(
+        compute_output_wait(true, true, true, &mut backoff),
+        OutputWait::Timeout(Duration::from_millis(20))
+    );
+    // Open active port stays sub-millisecond inside active window.
+    assert_eq!(
+        compute_output_wait(true, false, false, &mut backoff),
+        OutputWait::Timeout(Duration::from_micros(500))
+    );
+    // Open quiet port past active window backs off out of 500 us polling.
+    let mut quiet = IdleBackoff::new_at(Duration::ZERO, Duration::from_micros(500), SCHEDULE, now);
+    assert_eq!(
+        compute_output_wait(true, false, false, &mut quiet),
+        OutputWait::Timeout(Duration::from_millis(1))
+    );
+    assert_eq!(
+        compute_output_wait(true, false, false, &mut quiet),
+        OutputWait::Timeout(Duration::from_millis(2))
+    );
+    assert_eq!(
+        compute_output_wait(true, false, false, &mut quiet),
+        OutputWait::Timeout(Duration::from_millis(4))
+    );
+    assert_eq!(
+        compute_output_wait(true, false, false, &mut quiet),
+        OutputWait::Timeout(Duration::from_millis(50))
+    );
+    // Pending outbox caps long idle backoff to the 20 ms retry interval.
+    assert_eq!(
+        compute_output_wait(true, true, false, &mut quiet),
+        OutputWait::Timeout(Duration::from_millis(20))
+    );
+}
+
+#[test]
+fn idle_open_output_port_parks_without_spinning_and_wakes_immediately_on_enqueue_or_stop() {
+    let fixture = SyntheticFixture::new(vec![port(1, "idle synth")]);
+    let mut worker = OutputWorker::start_with_backend(fixture.backend()).unwrap();
+    let handle = worker.handle();
+    let mut producer = worker.take_producer().unwrap();
+    let wake = worker.wake_for_test();
+
+    // 1. Disconnected worker enters indefinite park with zero further wakeups.
+    let wait_parked = |wake: &crate::wake::WorkerWake| {
+        let deadline = std::time::Instant::now() + Duration::from_secs(1);
+        while !wake.is_parked() {
+            assert!(
+                std::time::Instant::now() < deadline,
+                "worker did not enter parked state"
+            );
+            std::thread::sleep(Duration::from_millis(1));
+        }
+    };
+    wait_parked(&wake);
+    let disconnected_parks = worker.park_count_for_test();
+    std::thread::sleep(Duration::from_millis(25));
+    assert_eq!(
+        worker.park_count_for_test(),
+        disconnected_parks,
+        "disconnected output worker must park indefinitely with 0 wakeups/sec"
+    );
+
+    // 2. Connect port and mark idle_park=true: open port must generate 0 wakeups/sec.
+    handle
+        .send(OutputCommand::Connect {
+            activation: 1,
+            port: port(1, "idle synth"),
+        })
+        .unwrap();
+    assert_eq!(
+        next_event(&handle),
+        OutputEvent::Connection {
+            activation: 1,
+            result: Ok(OutputConnectionState::Connected(port(1, "idle synth"))),
+        }
+    );
+    handle.set_idle_park(true);
+    // Allow any single active->idle_park transition wakeup to settle into indefinite park.
+    std::thread::sleep(Duration::from_millis(5));
+    wait_parked(&wake);
+    let parked_before = worker.park_count_for_test();
+    std::thread::sleep(Duration::from_millis(30));
+    assert_eq!(
+        worker.park_count_for_test(),
+        parked_before,
+        "idle-parked open output port must generate 0 wakeups/sec"
+    );
+
+    // 3. Enqueue a NoteOn and wake from idle_park: delivers immediately.
+    let wake_start = std::time::Instant::now();
+    assert_eq!(
+        producer.try_send(
+            1,
+            TimestampedOutputMessage {
+                timestamp_ns: 100,
+                message: OutputMessage::NoteOn {
+                    channel: 0,
+                    pitch: 60,
+                    velocity: 100,
+                },
+            },
+        ),
+        OutputEnqueueResult::Queued
+    );
+    handle.set_idle_park(false);
+    let packets = fixture.wait_for_packets(Duration::from_secs(1), |p| !p.is_empty());
+    assert_eq!(packets.len(), 1);
+    assert_eq!(packets[0].bytes, vec![0x90, 60, 100]);
+    assert!(
+        wake_start.elapsed() < Duration::from_millis(50),
+        "idle-parked output port took too long to wake on enqueue: {:?}",
+        wake_start.elapsed()
+    );
+
+    // 4. Park idle again, then issue Stop command: wakes immediately and emits cleanup.
+    handle.set_idle_park(true);
+    std::thread::sleep(Duration::from_millis(5));
+    wait_parked(&wake);
+    let parked_before_stop = worker.park_count_for_test();
+    std::thread::sleep(Duration::from_millis(25));
+    assert_eq!(worker.park_count_for_test(), parked_before_stop);
+
+    let stop_start = std::time::Instant::now();
+    handle.send(OutputCommand::Stop { activation: 1 }).unwrap();
+    let after_stop = fixture.wait_for_packets(Duration::from_secs(1), |p| {
+        p.iter().any(|pkt| pkt.bytes == [0xb0, 120, 0])
+    });
+    assert!(after_stop.iter().any(|pkt| pkt.bytes == [0x80, 60, 0]));
+    assert!(
+        stop_start.elapsed() < Duration::from_millis(50),
+        "idle-parked output port took too long to wake on stop: {:?}",
+        stop_start.elapsed()
+    );
+}
+
+#[test]
+fn open_idle_output_port_backs_off_from_500us_polling_and_drains_syscall_free_producer() {
+    let fixture = SyntheticFixture::new(vec![port(2, "backoff synth")]);
+    let mut worker = OutputWorker::start_with_backend(fixture.backend()).unwrap();
+    let handle = worker.handle();
+    let mut producer = worker.take_producer().unwrap();
+
+    handle
+        .send(OutputCommand::Connect {
+            activation: 1,
+            port: port(2, "backoff synth"),
+        })
+        .unwrap();
+    assert_eq!(
+        next_event(&handle),
+        OutputEvent::Connection {
+            activation: 1,
+            result: Ok(OutputConnectionState::Connected(port(2, "backoff synth"))),
+        }
+    );
+
+    // Wait past the 50 ms active window + exponential backoff ramp (~31 ms).
+    std::thread::sleep(Duration::from_millis(100));
+    let parks_before = worker.park_count_for_test();
+    std::thread::sleep(Duration::from_millis(120));
+    let idle_parks = worker.park_count_for_test().saturating_sub(parks_before);
+    // Flat 500 us polling would produce ~240 wakeups in 120 ms; backed off to 50 ms
+    // it produces only ~2-3 wakeups.
+    assert!(
+        idle_parks <= 8,
+        "expected open idle output port to back off out of 500 us polling, observed {idle_parks} parks in 120 ms"
+    );
+
+    // Wait-free, syscall-free producer enqueue still wakes and delivers without any control call.
+    assert_eq!(
+        producer.try_send(
+            1,
+            TimestampedOutputMessage {
+                timestamp_ns: 500,
+                message: OutputMessage::NoteOn {
+                    channel: 1,
+                    pitch: 64,
+                    velocity: 96,
+                },
+            },
+        ),
+        OutputEnqueueResult::Queued
+    );
+    let packets = fixture.wait_for_packets(Duration::from_secs(1), |p| !p.is_empty());
+    assert_eq!(packets.len(), 1);
+    assert_eq!(packets[0].bytes, vec![0x91, 64, 96]);
+}

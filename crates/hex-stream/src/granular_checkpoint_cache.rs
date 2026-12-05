@@ -1,5 +1,8 @@
 //! Control-side admission and selection of instance-bound granular checkpoints.
-use crate::{GranularSeekProgress, VerifiedGranularCursor, VerifiedGranularStepError};
+use crate::{
+    granular::VerifiedGranularStepError,
+    granular_seek::{GranularSeekProgress, MAX_GRANULAR_PREROLL_FRAMES, VerifiedGranularCursor},
+};
 use hex_media::{ResamplePlan, VerifiedWavReader};
 use hex_warp::{Error, WarpCheckpoint};
 
@@ -167,9 +170,11 @@ impl VerifiedGranularCheckpointCache {
             |n, entry| n.checked_add(entry.checkpoint.backing_bytes()?),
         )
     }
+    #[cfg(any(test, feature = "test-support"))]
     pub fn len(&self) -> usize {
         self.entries.len()
     }
+    #[cfg(any(test, feature = "test-support"))]
     pub fn is_empty(&self) -> bool {
         self.entries.is_empty()
     }
@@ -267,7 +272,7 @@ impl VerifiedGranularCheckpointCache {
         cancelled: impl FnMut() -> bool,
     ) -> Result<GranularSeekProgress, CheckpointCacheError> {
         self.check_cursor(cursor)?;
-        if max_preroll_frames > crate::MAX_GRANULAR_PREROLL_FRAMES {
+        if max_preroll_frames > MAX_GRANULAR_PREROLL_FRAMES {
             return Err(Error::Invalid("granular seek exceeds bounded preroll").into());
         }
         let index = self
@@ -306,7 +311,7 @@ impl VerifiedGranularCheckpointCache {
         cancelled: impl FnMut() -> bool,
     ) -> Result<GranularSeekProgress, CheckpointCacheError> {
         self.check_cursor(cursor)?;
-        if segment_frames == 0 || segment_frames > crate::MAX_GRANULAR_PREROLL_FRAMES {
+        if segment_frames == 0 || segment_frames > MAX_GRANULAR_PREROLL_FRAMES {
             return Err(Error::Invalid("invalid granular replay segment").into());
         }
         let position = self

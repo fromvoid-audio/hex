@@ -1,12 +1,15 @@
 //! Bounded control-side replay from verified granular checkpoints.
 use crate::{
-    StreamFailureKind, VerifiedGranularBuffers, VerifiedGranularStepError,
-    VerifiedReferenceChannel, advance_verified_warp_on_control, reference::validate_source,
+    StreamFailureKind, advance_verified_warp_on_control,
+    granular::{VerifiedGranularBuffers, VerifiedGranularStepError},
+    reference::{VerifiedReferenceChannel, validate_source},
     worker::map_import_error,
 };
 use hex_engine::Frame;
 use hex_media::{ResamplePlan, VerifiedWavReader};
-use hex_warp::{Error, GranularCheckpoint, SequentialGranular, SequentialWarp, WarpCheckpoint};
+use hex_warp::{Error, SequentialWarp, WarpCheckpoint};
+#[cfg(any(test, feature = "test-support"))]
+use hex_warp::{GranularCheckpoint, SequentialGranular};
 
 /// Largest permitted distance between a checkpoint and its target.
 pub const MAX_GRANULAR_PREROLL_FRAMES: u64 = 1_048_576;
@@ -34,6 +37,7 @@ pub struct VerifiedGranularCursor {
 }
 impl VerifiedGranularCursor {
     /// Bind a fresh granular renderer to its matching project-rate reference channel.
+    #[cfg(any(test, feature = "test-support"))]
     pub fn new(
         renderer: SequentialGranular,
         reference: VerifiedReferenceChannel,
@@ -125,6 +129,7 @@ impl VerifiedGranularCursor {
     }
 
     /// Capture at a normal output boundary; checkpoint storage is caller-owned.
+    #[cfg(any(test, feature = "test-support"))]
     pub fn checkpoint(&self, budget: usize) -> Result<GranularCheckpoint, Error> {
         self.warp_checkpoint(budget)?.into_granular()
     }
@@ -164,6 +169,7 @@ impl VerifiedGranularCursor {
     }
 
     /// Restore a supplied instance-bound granular checkpoint and begin bounded replay.
+    #[cfg(any(test, feature = "test-support"))]
     pub fn begin_seek(
         &mut self,
         checkpoint: &GranularCheckpoint,

@@ -1,8 +1,9 @@
 //! Joining control owner for a dedicated admitted granular source-bank worker.
 use crate::{
-    AllocationData, GranularBankData, GranularWorkerBank, GranularWorkerExit,
-    GranularWorkerOutcome, GranularWorkerQueues, GranularWorkerRequest, GranularWorkerResult,
-    StreamRuntimeError,
+    AllocationData, GranularBankData, GranularWorkerBank, GranularWorkerExit, StreamRuntimeError,
+    granular_worker::{
+        GranularWorkerOutcome, GranularWorkerQueues, GranularWorkerRequest, GranularWorkerResult,
+    },
 };
 use rtrb::{Consumer, Producer, PushError, RingBuffer};
 use std::{

@@ -14,7 +14,10 @@ use catalog::{Source, build_catalog, preparation_data_bound};
 pub(crate) use catalog::{preparation_data_bound_with_scalar_sources, validate_finite_source};
 pub(crate) use reader_pool::MAX_OPEN_STREAM_READERS;
 pub(crate) use render::map_import_error;
-use render::{flush_held_failures, flush_held_pages, hold_failure, map_pitch_error, render_page};
+use render::{
+    RenderScratch, flush_held_failures, flush_held_pages, hold_failure, map_pitch_error,
+    render_page,
+};
 use scalar::ScalarJob;
 use signal::IdleBackoff;
 pub(crate) use signal::{WorkerExit, WorkerQueues, WorkerSignal};
@@ -141,21 +144,40 @@ impl TestWorkerHooks {
     }
 }
 
-#[allow(clippy::too_many_arguments)] // Fixed source/pool owners plus test-only gates.
-pub(crate) fn run_worker(
-    config: StreamConfig,
-    definitions: Vec<SourceDefinition>,
-    mut scalar_definitions: Vec<ScalarSourceDefinition>,
-    granular: Option<granular::PreparedGranular>,
-    mut free_pages: Vec<Box<PageBuffer>>,
-    mut free_scalar_backings: Vec<Box<ScalarPayload>>,
-    mut queues: WorkerQueues,
-    signal: Arc<WorkerSignal>,
-    catalog_result: SyncSender<Result<VerifiedCatalog, StreamFailureKind>>,
-    offline_consumer: Option<thread::Thread>,
-    #[cfg(test)] test_hooks: Option<TestWorkerHooks>,
-    #[cfg(feature = "test-support")] mut page_gate: Option<crate::test_support::PageGate>,
-) -> WorkerExit {
+pub(crate) struct WorkerInit {
+    pub(crate) config: StreamConfig,
+    pub(crate) definitions: Vec<SourceDefinition>,
+    pub(crate) scalar_definitions: Vec<ScalarSourceDefinition>,
+    pub(crate) granular: Option<granular::PreparedGranular>,
+    pub(crate) free_pages: Vec<Box<PageBuffer>>,
+    pub(crate) free_scalar_backings: Vec<Box<ScalarPayload>>,
+    pub(crate) queues: WorkerQueues,
+    pub(crate) signal: Arc<WorkerSignal>,
+    pub(crate) catalog_result: SyncSender<Result<VerifiedCatalog, StreamFailureKind>>,
+    pub(crate) offline_consumer: Option<thread::Thread>,
+    #[cfg(test)]
+    pub(crate) test_hooks: Option<TestWorkerHooks>,
+    #[cfg(feature = "test-support")]
+    pub(crate) page_gate: Option<crate::test_support::PageGate>,
+}
+
+pub(crate) fn run_worker(init: WorkerInit) -> WorkerExit {
+    let WorkerInit {
+        config,
+        definitions,
+        mut scalar_definitions,
+        granular,
+        mut free_pages,
+        mut free_scalar_backings,
+        mut queues,
+        signal,
+        catalog_result,
+        offline_consumer,
+        #[cfg(test)]
+        test_hooks,
+        #[cfg(feature = "test-support")]
+        mut page_gate,
+    } = init;
     let stop = signal.stop_flag();
     let mut source_scratch = Vec::new();
     let scratch_ok = source_scratch
@@ -587,8 +609,10 @@ pub(crate) fn run_worker(
                         reader,
                         page_key,
                         &mut page,
-                        &mut source_scratch,
-                        &mut pitch_scratch,
+                        RenderScratch {
+                            source: &mut source_scratch,
+                            pitch: &mut pitch_scratch,
+                        },
                         stop,
                         #[cfg(test)]
                         test_hooks

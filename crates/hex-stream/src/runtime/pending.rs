@@ -2,6 +2,12 @@
 //! Hosts reserve its N2 cell first and retain it until sealing or normal cleanup.
 use super::*;
 
+struct PendingSources {
+    definitions: Vec<SourceDefinition>,
+    scalar_definitions: Vec<ScalarSourceDefinition>,
+    granular: Option<crate::GranularWorkerBank>,
+}
+
 /// Conservative requested-layout reservation, not a complete storage receipt.
 /// Opaque allocator/shared/std-channel/thread/OS costs remain resource obligations.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -331,9 +337,11 @@ impl PendingStreamDomain {
     ) -> Result<Self, StreamRuntimeError> {
         Self::try_start_inner(
             config,
-            definitions,
-            scalar_definitions,
-            None,
+            PendingSources {
+                definitions,
+                scalar_definitions,
+                granular: None,
+            },
             readiness,
             allowance,
             #[cfg(feature = "test-support")]
@@ -352,9 +360,11 @@ impl PendingStreamDomain {
     ) -> Result<Self, StreamRuntimeError> {
         Self::try_start_inner(
             config,
-            definitions,
-            Vec::new(),
-            None,
+            PendingSources {
+                definitions,
+                scalar_definitions: Vec::new(),
+                granular: None,
+            },
             readiness,
             allowance,
             Some(gate),
@@ -387,25 +397,29 @@ impl PendingStreamDomain {
         }
         Self::try_start_inner(
             config,
-            definitions,
-            scalar_definitions,
-            Some(bank),
+            PendingSources {
+                definitions,
+                scalar_definitions,
+                granular: Some(bank),
+            },
             readiness,
             allowance.stream,
             #[cfg(feature = "test-support")]
             None,
         )
     }
-    #[allow(clippy::too_many_arguments)] // Fixed resource owners plus the test gate.
     fn try_start_inner(
         config: StreamConfig,
-        definitions: Vec<SourceDefinition>,
-        scalar_definitions: Vec<ScalarSourceDefinition>,
-        granular: Option<crate::GranularWorkerBank>,
+        sources: PendingSources,
         readiness: Option<StreamReadinessReservation>,
         allowance: StreamPreparationAllowance,
         #[cfg(feature = "test-support")] page_gate: Option<crate::test_support::PageGate>,
     ) -> Result<Self, StreamRuntimeError> {
+        let PendingSources {
+            definitions,
+            scalar_definitions,
+            granular,
+        } = sources;
         let bound = Self::preparation_bound_inner(
             config,
             &definitions,
@@ -435,9 +449,11 @@ impl PendingStreamDomain {
             .transpose()?;
         let (runtime, disposal) = StreamRuntime::new_factory_with_granular(
             config,
-            definitions,
-            scalar_definitions,
-            granular,
+            super::lifecycle::RuntimeSources {
+                definitions,
+                scalar_definitions,
+                granular,
+            },
             true,
             #[cfg(test)]
             None,

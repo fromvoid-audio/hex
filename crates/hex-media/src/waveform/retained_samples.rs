@@ -68,15 +68,18 @@ mod tests {
         )
         .unwrap();
         assert!(repeated.bounded_samples(0..1, 1).is_none());
-        let sparse_map = Arc::new(SparseFrameMap::from_parts(
-            1_000_004,
-            4,
-            vec![SparseFrameSpan {
-                start: 1_000_000,
-                end: 1_000_004,
-                packed_start: 0,
-            }],
-        ));
+        let sparse_map = Arc::new(
+            SparseFrameMap::from_parts(
+                1_000_004,
+                4,
+                vec![SparseFrameSpan {
+                    start: 1_000_000,
+                    end: 1_000_004,
+                    packed_start: 0,
+                }],
+            )
+            .unwrap(),
+        );
         let sparse = summarize_sparse(&audio, sparse_map, 2).unwrap();
         assert!(sparse.bounded_samples(1_000_000..1_000_001, 1).is_none());
     }

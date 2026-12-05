@@ -1,12 +1,17 @@
 //! Resumable assembly of one verified granular output page on a dedicated worker.
 use crate::{
-    CheckpointCacheError, GranularSeekProgress, StreamFailureKind, VerifiedGranularBuffers,
-    VerifiedGranularCheckpointCache, VerifiedGranularCursor, VerifiedGranularStepError,
-    VerifiedReferenceChannel, reference::validate_source, worker::map_import_error,
+    StreamFailureKind,
+    granular::{VerifiedGranularBuffers, VerifiedGranularStepError},
+    granular_checkpoint_cache::{CheckpointCacheError, VerifiedGranularCheckpointCache},
+    granular_seek::{GranularSeekProgress, VerifiedGranularCursor},
+    reference::{VerifiedReferenceChannel, validate_source},
+    worker::map_import_error,
 };
 use hex_engine::{Frame, STREAM_PAGE_FRAMES, StreamedSourceMetadata};
 use hex_media::{ResamplePlan, VerifiedWavReader};
-use hex_warp::{Error, SequentialGranularConfig, SequentialWarp, SequentialWarpConfig};
+#[cfg(any(test, feature = "test-support"))]
+use hex_warp::SequentialGranularConfig;
+use hex_warp::{Error, SequentialWarp, SequentialWarpConfig};
 
 /// A failure retains the pending page buffer until it is explicitly reclaimed.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -85,6 +90,7 @@ pub struct VerifiedGranularPages {
     pending: Option<PendingPage>,
 }
 impl VerifiedGranularPages {
+    #[cfg(any(test, feature = "test-support"))]
     pub fn new(
         reference: VerifiedReferenceChannel,
         config: SequentialGranularConfig,

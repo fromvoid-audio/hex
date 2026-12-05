@@ -1,15 +1,85 @@
 //! Platform-specific MIDI worker loop and CoreMIDI port connection.
 
-use crate::wake::WorkerWake;
+#[cfg(any(target_os = "macos", test))]
+use crate::aggregator::MultiPortAggregator;
+#[cfg(any(target_os = "macos", test))]
+use crate::held_notes::HeldNoteInput;
+#[cfg(any(target_os = "macos", test))]
+use crate::wake::{IdleBackoff, WorkerWake};
 use crate::worker::{Command, Event, Outbox, Port, Request, Sink, cancel_queued};
 use std::sync::{
     Arc,
     atomic::{AtomicBool, AtomicU64, Ordering},
     mpsc::{self, Receiver, SyncSender},
 };
+#[cfg(any(target_os = "macos", test))]
+use std::time::Duration;
 
 const MAX_INPUT_PORTS: usize = 127;
 const MAX_INPUT_PORT_NAME_BYTES: usize = 1024;
+#[cfg(any(target_os = "macos", test))]
+const INPUT_PUMP_ACTIVE_POLL: Duration = Duration::from_micros(500);
+#[cfg(any(target_os = "macos", test))]
+const INPUT_PUMP_ACTIVE_WINDOW: Duration = Duration::from_millis(250);
+#[cfg(any(target_os = "macos", test))]
+const INPUT_PUMP_IDLE_BACKOFF_SCHEDULE: &[Duration] = &[
+    Duration::from_millis(1),
+    Duration::from_millis(2),
+    Duration::from_millis(4),
+    Duration::from_millis(8),
+];
+
+/// Consumer-side MIDI input pump loop fed by wait-free, syscall-free per-port
+/// SPSC queues and an atomic generation counter (`signal_epoch`).
+///
+/// The CoreMIDI real-time Mach callback never invokes `Thread::unpark()` or
+/// touches `pump_wake`; it only pushes packets into `PortPacketQueue` and
+/// increments `signal_epoch` (`Ordering::Release`). `pump_wake` is reserved
+/// strictly for immediate control-side shutdown from `Active::drop`.
+#[cfg(any(target_os = "macos", test))]
+fn run_input_pump(
+    aggregator: Arc<MultiPortAggregator>,
+    notes: Arc<HeldNoteInput>,
+    signal_epoch: Arc<AtomicU64>,
+    pump_stop: Arc<AtomicBool>,
+    pump_wake: Arc<WorkerWake>,
+    #[cfg(test)] park_count: Option<Arc<AtomicU64>>,
+) {
+    pump_wake.register_current();
+    let mut backoff = IdleBackoff::new(
+        INPUT_PUMP_ACTIVE_WINDOW,
+        INPUT_PUMP_ACTIVE_POLL,
+        INPUT_PUMP_IDLE_BACKOFF_SCHEDULE,
+    );
+    let mut seen_epoch = 0_u64;
+    if aggregator.drain_queued_ports() > 0 {
+        backoff.record_activity();
+    }
+    while !pump_stop.load(Ordering::SeqCst) && !notes.is_cancelled() {
+        let current_epoch = signal_epoch.load(Ordering::Acquire);
+        if current_epoch != seen_epoch {
+            seen_epoch = current_epoch;
+            if aggregator.drain_queued_ports() > 0 {
+                backoff.record_activity();
+            }
+            continue;
+        }
+        pump_wake.set_parked(true);
+        if signal_epoch.load(Ordering::Acquire) != seen_epoch
+            || pump_stop.load(Ordering::SeqCst)
+            || notes.is_cancelled()
+        {
+            pump_wake.set_parked(false);
+            continue;
+        }
+        #[cfg(test)]
+        if let Some(counter) = &park_count {
+            counter.fetch_add(1, Ordering::Relaxed);
+        }
+        std::thread::park_timeout(backoff.next_wait());
+        pump_wake.set_parked(false);
+    }
+}
 
 /// Filters raw OS source metadata into valid [`Port`] descriptors, skipping
 /// individual malformed endpoints instead of failing discovery for all ports.
@@ -226,29 +296,24 @@ mod platform {
             }
             .map(Arc::new)
             .map_err(str::to_owned)?;
+            let pump_signal_epoch = Arc::new(AtomicU64::new(0));
             let thread_agg = Arc::clone(&aggregator);
             let thread_stop = Arc::clone(&pump_stop);
             let thread_wake = Arc::clone(&pump_wake);
             let thread_notes = Arc::clone(&sink.notes);
+            let thread_signal_epoch = Arc::clone(&pump_signal_epoch);
             let pump_thread = std::thread::Builder::new()
                 .name("hex-midi-pump".into())
                 .spawn(move || {
-                    thread_wake.register_current();
-                    while !thread_stop.load(Ordering::SeqCst) && !thread_notes.is_cancelled() {
-                        if thread_agg.drain_queued_ports() > 0 {
-                            continue;
-                        }
-                        thread_wake.set_parked(true);
-                        if thread_agg.drain_queued_ports() > 0
-                            || thread_stop.load(Ordering::SeqCst)
-                            || thread_notes.is_cancelled()
-                        {
-                            thread_wake.set_parked(false);
-                            continue;
-                        }
-                        std::thread::park();
-                        thread_wake.set_parked(false);
-                    }
+                    run_input_pump(
+                        thread_agg,
+                        thread_notes,
+                        thread_signal_epoch,
+                        thread_stop,
+                        thread_wake,
+                        #[cfg(test)]
+                        None,
+                    );
                 })
                 .map_err(|error| format!("controller pump thread failed: {error}"))?;
             let mut inputs = Vec::with_capacity(sources.len());
@@ -256,14 +321,14 @@ mod platform {
                 let Some(queue) = aggregator.port_queue(port_index) else {
                     return Err("controller port queue unavailable".into());
                 };
-                let wake = Arc::clone(&pump_wake);
+                let signal_epoch = Arc::clone(&pump_signal_epoch);
                 let stop_flag = Arc::clone(&pump_stop);
                 let counter = Arc::clone(activity);
                 let port_name = format!("hex controller input {port_index}");
                 let input = client
                     .input_port(&port_name, move |packets| {
                         // Wait-free CoreMIDI Mach callback: zero mutexes, zero
-                        // allocations, zero caller closures.
+                        // allocations, zero OS wake syscalls, zero caller closures.
                         if stop_flag.load(Ordering::Acquire) {
                             return;
                         }
@@ -282,7 +347,7 @@ mod platform {
                             counter.fetch_add(1, Ordering::Relaxed);
                         }
                         if pushed {
-                            wake.unpark_if_parked();
+                            signal_epoch.fetch_add(1, Ordering::Release);
                         }
                     })
                     .map_err(|status| format!("controller port creation failed: {status}"))?;
@@ -642,5 +707,117 @@ mod tests {
             (1..=(MAX_INPUT_PORTS as u32 + 1)).map(|id| (Some(id), Some(format!("input {id}"))));
         let err = filter_discovered_input_ports(too_many).unwrap_err();
         assert!(err.contains("127"));
+    }
+
+    #[test]
+    fn input_pump_observes_wait_free_atomic_signal_and_shuts_down_promptly() {
+        use crate::framing::ChannelFilter;
+        use crate::note_events::NoteEvent;
+        use crate::timebase::{MachTimebase, TimestampedNoteEvent};
+        use std::sync::{Condvar, Mutex};
+        use std::time::Instant;
+
+        let delivered = Arc::new((
+            Mutex::new(Vec::<TimestampedNoteEvent>::new()),
+            Condvar::new(),
+        ));
+        let delivered_sink = Arc::clone(&delivered);
+        let notes = Arc::new(HeldNoteInput::default());
+        let aggregator = Arc::new(
+            MultiPortAggregator::new(
+                1,
+                ChannelFilter::Single(0),
+                MachTimebase::NANOSECONDS,
+                Arc::clone(&notes),
+                Box::new(|_| {}),
+                Box::new(move |ev| {
+                    let mut guard = delivered_sink.0.lock().unwrap();
+                    guard.push(ev);
+                    delivered_sink.1.notify_all();
+                }),
+            )
+            .unwrap(),
+        );
+        let queue = aggregator.port_queue(0).unwrap();
+        let signal_epoch = Arc::new(AtomicU64::new(0));
+        let pump_stop = Arc::new(AtomicBool::new(false));
+        let pump_wake = Arc::new(WorkerWake::new());
+        let park_count = Arc::new(AtomicU64::new(0));
+
+        let thread = std::thread::spawn({
+            let aggregator = Arc::clone(&aggregator);
+            let notes = Arc::clone(&notes);
+            let signal_epoch = Arc::clone(&signal_epoch);
+            let pump_stop = Arc::clone(&pump_stop);
+            let pump_wake = Arc::clone(&pump_wake);
+            let park_count = Arc::clone(&park_count);
+            move || {
+                run_input_pump(
+                    aggregator,
+                    notes,
+                    signal_epoch,
+                    pump_stop,
+                    pump_wake,
+                    Some(park_count),
+                );
+            }
+        });
+
+        // Wait until the pump thread has parked at least once before enqueuing.
+        let wait_deadline = Instant::now() + Duration::from_secs(1);
+        while park_count.load(Ordering::Relaxed) == 0 && Instant::now() < wait_deadline {
+            std::thread::sleep(Duration::from_millis(1));
+        }
+
+        // Simulate the wait-free CoreMIDI Mach input callback: enqueue + atomic
+        // epoch increment ONLY (never touching `pump_wake`).
+        assert!(queue.enqueue_packet(1_000, &[0x90, 60, 100]));
+        signal_epoch.fetch_add(1, Ordering::Release);
+        assert!(queue.enqueue_packet(2_000, &[0x80, 60, 0]));
+        signal_epoch.fetch_add(1, Ordering::Release);
+
+        let deadline = Instant::now() + Duration::from_secs(1);
+        let events = {
+            let mut guard = delivered.0.lock().unwrap();
+            while guard.len() < 2 {
+                let rem = deadline.saturating_duration_since(Instant::now());
+                assert!(!rem.is_zero(), "timed out waiting for input pump delivery");
+                let (next, _) = delivered.1.wait_timeout(guard, rem).unwrap();
+                guard = next;
+            }
+            guard.clone()
+        };
+        assert_eq!(
+            events,
+            vec![
+                TimestampedNoteEvent {
+                    timestamp_ns: 1_000,
+                    event: NoteEvent::On {
+                        channel: 0,
+                        pitch: 60,
+                        velocity: 100,
+                    },
+                },
+                TimestampedNoteEvent {
+                    timestamp_ns: 2_000,
+                    event: NoteEvent::Off {
+                        channel: 0,
+                        pitch: 60,
+                        velocity: 0,
+                    },
+                },
+            ]
+        );
+
+        // Control-side shutdown wakes the pump immediately without racing.
+        let shutdown_start = Instant::now();
+        pump_stop.store(true, Ordering::SeqCst);
+        pump_wake.force_unpark();
+        thread.join().unwrap();
+        assert!(
+            shutdown_start.elapsed() < Duration::from_millis(100),
+            "input pump shutdown stalled: {:?}",
+            shutdown_start.elapsed()
+        );
     }
 }
