@@ -1,73 +1,114 @@
-use super::OSStatus;
-use super::Stream;
-use super::{asbd_from_config, check_os_status, frames_to_duration, HostTimebase};
-use crate::host::coreaudio::macos::loopback::LoopbackDevice;
-use crate::host::coreaudio::macos::StreamInner;
-use crate::traits::DeviceTrait;
-use crate::{
-    BackendSpecificError, BufferSize, BuildStreamError, ChannelCount, Data,
-    DefaultStreamConfigError, DeviceId, DeviceIdError, DeviceNameError, InputCallbackInfo,
-    OutputCallbackInfo, SampleFormat, SampleRate, StreamConfig, StreamError, SupportedBufferSize,
-    SupportedStreamConfig, SupportedStreamConfigRange, SupportedStreamConfigsError,
+use std::{
+    ffi::c_void,
+    fmt,
+    mem::{self, size_of},
+    ptr::{null, NonNull},
+    sync::{
+        atomic::{AtomicU64, AtomicUsize, Ordering},
+        mpsc::{channel, RecvTimeoutError},
+        Arc, Mutex, OnceLock,
+    },
+    time::{Duration, Instant},
 };
-use coreaudio::audio_unit::render_callback::{self, data};
-use coreaudio::audio_unit::{AudioUnit, Element, Scope};
+
+use coreaudio::audio_unit::{
+    audio_format::LinearPcmFlags,
+    macos_helpers::{
+        audio_unit_from_device_id_uninitialized, find_matching_physical_format, get_device_name,
+        set_device_physical_stream_format, RateListener,
+    },
+    render_callback::{self, data},
+    AudioUnit, Element, SampleFormat as CoreAudioSampleFormat, Scope, StreamFormat,
+};
 use objc2_audio_toolbox::{
     kAudioOutputUnitProperty_CurrentDevice, kAudioOutputUnitProperty_EnableIO,
     kAudioUnitProperty_Latency, kAudioUnitProperty_MaximumFramesPerSlice,
     kAudioUnitProperty_StreamFormat, AudioUnitAddPropertyListener, AudioUnitGetProperty,
     AudioUnitRemovePropertyListenerWithUserData,
 };
-use objc2_core_audio::kAudioDevicePropertyDeviceUID;
-use objc2_core_audio::kAudioObjectPropertyElementMain;
 use objc2_core_audio::{
     kAudioAggregateDeviceClassID, kAudioDevicePropertyAvailableNominalSampleRates,
     kAudioDevicePropertyBufferFrameSize, kAudioDevicePropertyBufferFrameSizeRange,
-    kAudioDevicePropertyNominalSampleRate, kAudioDevicePropertyStreamConfiguration,
-    kAudioDevicePropertyStreamFormat, kAudioObjectPropertyClass, kAudioObjectPropertyElementMaster,
-    kAudioObjectPropertyScopeGlobal, kAudioObjectPropertyScopeInput,
-    kAudioObjectPropertyScopeOutput, AudioClassID, AudioDeviceID, AudioObjectGetPropertyData,
-    AudioObjectGetPropertyDataSize, AudioObjectID, AudioObjectPropertyAddress,
-    AudioObjectPropertyScope, AudioObjectSetPropertyData,
-};
-use objc2_core_audio::{
-    kAudioDevicePropertyDeviceIsAlive, kAudioDevicePropertyLatency,
-    kAudioDevicePropertySafetyOffset, kAudioDevicePropertyStreams, kAudioHardwareBadDeviceError,
-    kAudioHardwareBadObjectError, kAudioHardwareBadStreamError,
-    kAudioHardwarePropertyDefaultOutputDevice, kAudioObjectSystemObject,
-    kAudioStreamPropertyLatency, AudioObjectAddPropertyListener, AudioObjectRemovePropertyListener,
+    kAudioDevicePropertyDeviceIsAlive, kAudioDevicePropertyDeviceUID, kAudioDevicePropertyLatency,
+    kAudioDevicePropertyNominalSampleRate, kAudioDevicePropertySafetyOffset,
+    kAudioDevicePropertyStreamConfiguration, kAudioDevicePropertyStreamFormat,
+    kAudioDevicePropertyStreams, kAudioHardwareBadDeviceError, kAudioHardwareBadObjectError,
+    kAudioHardwareBadStreamError, kAudioHardwarePropertyDefaultOutputDevice,
+    kAudioObjectPropertyClass, kAudioObjectPropertyElementMain, kAudioObjectPropertyScopeGlobal,
+    kAudioObjectPropertyScopeInput, kAudioObjectPropertyScopeOutput, kAudioObjectSystemObject,
+    kAudioStreamPropertyLatency, AudioClassID, AudioDeviceID, AudioObjectAddPropertyListener,
+    AudioObjectGetPropertyData, AudioObjectGetPropertyDataSize, AudioObjectID,
+    AudioObjectPropertyAddress, AudioObjectPropertyScope, AudioObjectRemovePropertyListener,
+    AudioObjectSetPropertyData,
 };
 use objc2_core_audio_types::{
     AudioBuffer, AudioBufferList, AudioStreamBasicDescription, AudioValueRange,
 };
-use objc2_core_foundation::CFString;
-use objc2_core_foundation::Type;
+use objc2_core_foundation::{CFRetained, CFString};
 
-pub use super::enumerate::{default_output_device, SupportedInputConfigs, SupportedOutputConfigs};
-use std::ffi::c_void;
-use std::fmt;
-use std::mem::{self, size_of};
-use std::ptr::{null, NonNull};
-use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
-use std::sync::mpsc::{channel, RecvTimeoutError};
-use std::sync::{Arc, Mutex, OnceLock};
-use std::time::{Duration, Instant};
+pub use super::enumerate::{
+    default_output_device, SupportedInputConfigs, SupportedOutputConfigs,
+};
+use super::{
+    asbd_from_config, check_os_status, DefaultOutputMonitor, DisconnectManager, HostTimebase,
+    Monitor, OSStatus, Stream,
+};
+use crate::{
+    host::{
+        coreaudio::macos::{loopback::LoopbackDevice, StreamInner},
+        equilibrium::fill_equilibrium,
+        frames_to_duration, ErrorCallbackArc,
+    },
+    traits::DeviceTrait,
+    BufferSize, ChannelCount, Data, DeviceDescription, DeviceDescriptionBuilder, DeviceId, Error,
+    ErrorKind, FrameCount, InputCallbackInfo, InputStreamTimestamp, InterfaceType,
+    OutputCallbackInfo, OutputStreamTimestamp, ResultExt, SampleFormat, SampleRate, StreamConfig,
+    SupportedBufferSize, SupportedStreamConfig, SupportedStreamConfigRange,
+};
 
-use super::invoke_error_callback;
-use super::property_listener::AudioObjectPropertyListener;
-use coreaudio::audio_unit::macos_helpers::get_device_name;
+/// Try to find a matching physical stream format on the device and apply it.
+///
+/// Setting the physical format ensures the hardware runs at the requested bit depth and sample
+/// rate without unnecessary conversions.
+fn set_physical_format(
+    device_id: AudioDeviceID,
+    sample_rate: SampleRate,
+    channels: ChannelCount,
+    sample_format: SampleFormat,
+) -> Result<AudioStreamBasicDescription, coreaudio::Error> {
+    let core_format = match sample_format {
+        SampleFormat::I8 => CoreAudioSampleFormat::I8,
+        SampleFormat::I16 => CoreAudioSampleFormat::I16,
+        SampleFormat::I24 => CoreAudioSampleFormat::I24,
+        SampleFormat::I32 => CoreAudioSampleFormat::I32,
+        SampleFormat::F32 => CoreAudioSampleFormat::F32,
+        _ => return Err(coreaudio::Error::UnsupportedStreamFormat),
+    };
+    let stream_format = StreamFormat {
+        sample_rate: sample_rate as f64,
+        sample_format: core_format,
+        flags: LinearPcmFlags::empty(),
+        channels: channels as u32,
+    };
+    let asbd = find_matching_physical_format(device_id, stream_format)
+        .ok_or(coreaudio::Error::UnsupportedStreamFormat)?;
+    set_device_physical_stream_format(device_id, asbd).map(|_| asbd)
+}
 
-/// Attempt to set the device sample rate to the provided rate.
-/// Return an error if the requested sample rate is not supported by the device.
+/// Set the device's nominal sample rate via `kAudioDevicePropertyNominalSampleRate`.
+///
+/// Unlike [`set_physical_format`], this only changes the device clock rate. The AudioUnit bridges
+/// any remaining format difference to the virtual stream format seen by the callback.
 fn set_sample_rate(
     audio_device_id: AudioObjectID,
     target_sample_rate: SampleRate,
-) -> Result<(), BuildStreamError> {
+    timeout: Option<Duration>,
+) -> Result<(), Error> {
     // Get the current sample rate.
     let mut property_address = AudioObjectPropertyAddress {
         mSelector: kAudioDevicePropertyNominalSampleRate,
         mScope: kAudioObjectPropertyScopeGlobal,
-        mElement: kAudioObjectPropertyElementMaster,
+        mElement: kAudioObjectPropertyElementMain,
     };
     let mut sample_rate: f64 = 0.0;
     let mut data_size = mem::size_of::<f64>() as u32;
@@ -84,7 +125,7 @@ fn set_sample_rate(
     coreaudio::Error::from_os_status(status)?;
 
     // If the requested sample rate is different to the device sample rate, update the device.
-    if sample_rate as u32 != target_sample_rate {
+    if (sample_rate - target_sample_rate as f64).abs() >= 1.0 {
         // Get available sample rate ranges.
         property_address.mSelector = kAudioDevicePropertyAvailableNominalSampleRates;
         let mut data_size = 0u32;
@@ -121,43 +162,19 @@ fn set_sample_rate(
             .iter()
             .any(|r| sample_rate as f64 >= r.mMinimum && sample_rate as f64 <= r.mMaximum)
         {
-            return Err(BuildStreamError::StreamConfigNotSupported);
+            return Err(Error::with_message(
+                ErrorKind::UnsupportedConfig,
+                format!("Sample rate {sample_rate} Hz is not supported"),
+            ));
         }
 
-        let (send, recv) = channel::<Result<f64, coreaudio::Error>>();
-        let sample_rate_address = AudioObjectPropertyAddress {
-            mSelector: kAudioDevicePropertyNominalSampleRate,
-            mScope: kAudioObjectPropertyScopeGlobal,
-            mElement: kAudioObjectPropertyElementMaster,
-        };
-        // Send sample rate updates back on a channel.
-        let sample_rate_handler = move || {
-            let mut rate: f64 = 0.0;
-            let mut data_size = mem::size_of::<f64>() as u32;
+        // Register the listener before setting the property so we don't miss the notification.
+        let (sender, receiver) = channel::<f64>();
+        let mut listener = RateListener::new(audio_device_id, Some(sender));
+        listener.register()?;
 
-            let result = unsafe {
-                AudioObjectGetPropertyData(
-                    audio_device_id,
-                    NonNull::from(&sample_rate_address),
-                    0,
-                    null(),
-                    NonNull::from(&mut data_size),
-                    NonNull::from(&mut rate).cast(),
-                )
-            };
-            send.send(coreaudio::Error::from_os_status(result).map(|_| rate))
-                .ok();
-        };
-
-        let listener = AudioObjectPropertyListener::new(
-            audio_device_id,
-            sample_rate_address,
-            sample_rate_handler,
-        )?;
-
-        // Finally, set the sample rate.
+        // Set the nominal sample rate.
         property_address.mSelector = kAudioDevicePropertyNominalSampleRate;
-        // Set the nominal sample rate using a single f64 as required by CoreAudio.
         let rate = sample_rate as f64;
         let data_size = mem::size_of::<f64>() as u32;
         let status = unsafe {
@@ -174,147 +191,105 @@ fn set_sample_rate(
 
         // Wait for the reported_rate to change.
         //
-        // This should not take longer than a few ms, but we timeout after 1 sec just in case.
-        // We loop over potentially several events from the channel to ensure
-        // that we catch the expected change in sample rate.
-        let mut timeout = Duration::from_secs(1);
+        // This should not take longer than a few ms. Use the caller's timeout if provided,
+        // otherwise default to 1 second. We loop over potentially several events from the
+        // channel to ensure that we catch the expected change in sample rate.
+        let mut remaining = timeout.unwrap_or(Duration::from_secs(1));
         let start = Instant::now();
-
         loop {
-            match recv.recv_timeout(timeout) {
-                Err(err) => {
-                    let description = match err {
-                        RecvTimeoutError::Disconnected => {
-                            "sample rate listener channel disconnected unexpectedly"
-                        }
-                        RecvTimeoutError::Timeout => {
-                            "timeout waiting for sample rate update for device"
-                        }
-                    }
-                    .to_string();
-                    return Err(BackendSpecificError { description }.into());
-                }
-                Ok(Ok(reported_sample_rate)) => {
-                    if reported_sample_rate == target_sample_rate as f64 {
+            match receiver.recv_timeout(remaining) {
+                Ok(reported_rate) => {
+                    if (reported_rate - target_sample_rate as f64).abs() < 1.0 {
                         break;
                     }
                 }
-                Ok(Err(_)) => {
-                    // TODO: should we consider collecting this error?
+                Err(RecvTimeoutError::Timeout) => {
+                    return Err(Error::with_message(
+                        ErrorKind::DeviceNotAvailable,
+                        "Sample rate update timed out",
+                    ));
                 }
-            };
-            timeout = timeout
+                Err(RecvTimeoutError::Disconnected) => {
+                    return Err(Error::with_message(
+                        ErrorKind::StreamInvalidated,
+                        "Sample rate listener disconnected unexpectedly",
+                    ));
+                }
+            }
+            remaining = remaining
                 .checked_sub(start.elapsed())
                 .unwrap_or(Duration::ZERO);
         }
-        listener.remove()?;
+        // listener dropped here; its Drop impl calls unregister() automatically.
     }
     Ok(())
 }
 
-#[cfg(test)]
-thread_local! {
-    static AUDIO_UNIT_CONSTRUCTIONS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+#[derive(Clone, Copy)]
+enum AudioUnitMode {
+    /// HAL Output AudioUnit with input enabled, pinned to a specific device.
+    Input,
+    /// HAL Output AudioUnit for output, pinned to a specific device.
+    Output,
+    /// DefaultOutput AudioUnit; follows the system default output device automatically.
+    DefaultOutput,
 }
 
-fn audio_unit_from_device(device: &Device, input: bool) -> Result<AudioUnit, coreaudio::Error> {
-    audio_unit_on_device(device, input, false)
-}
-
-fn audio_unit_on_device(
+fn audio_unit_from_device(
     device: &Device,
-    input: bool,
-    pin_output: bool,
+    mode: AudioUnitMode,
 ) -> Result<AudioUnit, coreaudio::Error> {
-    #[cfg(test)]
-    AUDIO_UNIT_CONSTRUCTIONS.with(|count| count.set(count.get() + 1));
-    let output_type = if !pin_output && !input && is_default_output_device(device) {
-        coreaudio::audio_unit::IOType::DefaultOutput
-    } else {
-        coreaudio::audio_unit::IOType::HalOutput
-    };
-    let mut audio_unit = AudioUnit::new(output_type)?;
-
-    if input {
-        // Enable input processing.
-        let enable_input = 1u32;
-        audio_unit.set_property(
-            kAudioOutputUnitProperty_EnableIO,
-            Scope::Input,
-            Element::Input,
-            Some(&enable_input),
-        )?;
-
-        // Disable output processing.
-        let disable_output = 0u32;
-        audio_unit.set_property(
-            kAudioOutputUnitProperty_EnableIO,
-            Scope::Output,
-            Element::Output,
-            Some(&disable_output),
-        )?;
-    }
-
-    // Device selection is a device-level property: always use Scope::Global + Element::Output
-    audio_unit.set_property(
-        kAudioOutputUnitProperty_CurrentDevice,
-        Scope::Global,
-        Element::Output,
-        Some(&device.audio_device_id),
-    )?;
-
-    Ok(audio_unit)
-}
-
-#[cfg(test)]
-mod route_probe_regression {
-    use super::*;
-
-    #[test]
-    fn repeated_default_output_config_does_not_construct_audio_units() {
-        let device =
-            default_output_device().expect("this native regression needs a default output");
-        let before = AUDIO_UNIT_CONSTRUCTIONS.with(|count| count.get());
-        for _ in 0..4 {
-            let config = device
-                .default_output_config()
-                .expect("default output config");
-            assert!(config.sample_rate() > 0);
+    match mode {
+        AudioUnitMode::DefaultOutput => {
+            AudioUnit::new_uninitialized(coreaudio::audio_unit::IOType::DefaultOutput)
         }
-        let after = AUDIO_UNIT_CONSTRUCTIONS.with(|count| count.get());
-        assert_eq!(
-            before, after,
-            "route polling must not construct Audio Units"
-        );
-    }
-
-    #[test]
-    fn direct_default_buffer_range_matches_existing_audio_unit_query() {
-        let device =
-            default_output_device().expect("this native regression needs a default output");
-        let config = device
-            .default_output_config()
-            .expect("default output config");
-        let unit = audio_unit_from_device(&device, false).expect("output Audio Unit");
-        let previous = get_io_buffer_frame_size_range(&unit).expect("Audio Unit buffer range");
-        assert_eq!(*config.buffer_size(), previous);
+        AudioUnitMode::Input => {
+            audio_unit_from_device_id_uninitialized(device.audio_device_id, true)
+        }
+        AudioUnitMode::Output => {
+            // Do not use audio_unit_from_device_id_uninitialized here: that function compares the
+            // device ID against the live system default and silently switches to DefaultOutput
+            // mode if they match. We explicitly pin HalOutput unit here.
+            let mut audio_unit =
+                AudioUnit::new_uninitialized(coreaudio::audio_unit::IOType::HalOutput)?;
+            // Device selection is a device-level property:
+            // always use Scope::Global + Element::Output
+            audio_unit.set_property(
+                kAudioOutputUnitProperty_CurrentDevice,
+                Scope::Global,
+                Element::Output,
+                Some(&device.audio_device_id),
+            )?;
+            Ok(audio_unit)
+        }
     }
 }
 
-fn get_io_buffer_frame_size_range(
-    audio_unit: &AudioUnit,
-) -> Result<SupportedBufferSize, coreaudio::Error> {
-    // Device-level property: always use Scope::Global + Element::Output
-    // regardless of whether this audio unit is configured for input or output
-    let buffer_size_range: AudioValueRange = audio_unit.get_property(
-        kAudioDevicePropertyBufferFrameSizeRange,
-        Scope::Global,
-        Element::Output,
-    )?;
-
+fn get_io_buffer_frame_size_range(device_id: AudioDeviceID) -> Result<SupportedBufferSize, Error> {
+    let property_address = AudioObjectPropertyAddress {
+        mSelector: kAudioDevicePropertyBufferFrameSizeRange,
+        mScope: kAudioObjectPropertyScopeGlobal,
+        mElement: kAudioObjectPropertyElementMain,
+    };
+    // SAFETY: AudioObjectGetPropertyData writes exactly one AudioValueRange into the output
+    // pointer when querying kAudioDevicePropertyBufferFrameSizeRange. We verify the status
+    // before reading the value.
+    let mut range: AudioValueRange = unsafe { mem::zeroed() };
+    let mut data_size = mem::size_of::<AudioValueRange>() as u32;
+    let status = unsafe {
+        AudioObjectGetPropertyData(
+            device_id,
+            NonNull::from(&property_address),
+            0,
+            null(),
+            NonNull::from(&mut data_size),
+            NonNull::from(&mut range).cast(),
+        )
+    };
+    check_os_status(status)?;
     Ok(SupportedBufferSize::Range {
-        min: buffer_size_range.mMinimum as u32,
-        max: buffer_size_range.mMaximum as u32,
+        min: range.mMinimum as u32,
+        max: range.mMaximum as u32,
     })
 }
 
@@ -323,45 +298,41 @@ impl DeviceTrait for Device {
     type SupportedOutputConfigs = SupportedOutputConfigs;
     type Stream = Stream;
 
-    fn description(&self) -> Result<crate::DeviceDescription, DeviceNameError> {
+    fn description(&self) -> Result<DeviceDescription, Error> {
         Device::description(self)
     }
 
-    fn id(&self) -> Result<DeviceId, DeviceIdError> {
+    fn id(&self) -> Result<DeviceId, Error> {
         Device::id(self)
     }
 
-    fn supported_input_configs(
-        &self,
-    ) -> Result<Self::SupportedInputConfigs, SupportedStreamConfigsError> {
+    fn supported_input_configs(&self) -> Result<Self::SupportedInputConfigs, Error> {
         Device::supported_input_configs(self)
     }
 
-    fn supported_output_configs(
-        &self,
-    ) -> Result<Self::SupportedOutputConfigs, SupportedStreamConfigsError> {
+    fn supported_output_configs(&self) -> Result<Self::SupportedOutputConfigs, Error> {
         Device::supported_output_configs(self)
     }
 
-    fn default_input_config(&self) -> Result<SupportedStreamConfig, DefaultStreamConfigError> {
+    fn default_input_config(&self) -> Result<SupportedStreamConfig, Error> {
         Device::default_input_config(self)
     }
 
-    fn default_output_config(&self) -> Result<SupportedStreamConfig, DefaultStreamConfigError> {
+    fn default_output_config(&self) -> Result<SupportedStreamConfig, Error> {
         Device::default_output_config(self)
     }
 
     fn build_input_stream_raw<D, E>(
         &self,
-        config: &StreamConfig,
+        config: StreamConfig,
         sample_format: SampleFormat,
         data_callback: D,
         error_callback: E,
         timeout: Option<Duration>,
-    ) -> Result<Self::Stream, BuildStreamError>
+    ) -> Result<Self::Stream, Error>
     where
         D: FnMut(&Data, &InputCallbackInfo) + Send + 'static,
-        E: FnMut(StreamError) + Send + 'static,
+        E: FnMut(Error) + Send + 'static,
     {
         Device::build_input_stream_raw(
             self,
@@ -375,65 +346,51 @@ impl DeviceTrait for Device {
 
     fn build_output_stream_raw<D, E>(
         &self,
-        config: &StreamConfig,
+        config: StreamConfig,
         sample_format: SampleFormat,
         data_callback: D,
         error_callback: E,
-        _timeout: Option<Duration>,
-    ) -> Result<Self::Stream, BuildStreamError>
+        timeout: Option<Duration>,
+    ) -> Result<Self::Stream, Error>
     where
         D: FnMut(&mut Data, &OutputCallbackInfo) + Send + 'static,
-        E: FnMut(StreamError) + Send + 'static,
+        E: FnMut(Error) + Send + 'static,
     {
-        self.build_output_stream_with_limit(
+        Device::build_output_stream_raw(
+            self,
             config,
             sample_format,
             data_callback,
             error_callback,
-            None,
-            false,
+            timeout,
         )
     }
 }
 
-#[derive(Clone, Eq, Hash, PartialEq)]
+#[derive(Clone)]
 pub struct Device {
     pub(crate) audio_device_id: AudioDeviceID,
-}
-
-fn is_default_output_device(device: &Device) -> bool {
-    default_output_device().is_some_and(|d| d.audio_device_id == device.audio_device_id)
-}
-
-// Both input and output streams (including the system default output) must
-// forward DeviceIsAlive disconnect errors to the caller's error callback.
-fn stream_disconnect_callback<E>(callback: Arc<Mutex<E>>) -> super::ErrorCallback
-where
-    E: FnMut(StreamError) + Send + 'static,
-{
-    Box::new(move |err| {
-        invoke_error_callback(&callback, err);
-    })
+    pub(crate) is_default_output: bool,
 }
 
 #[cfg(test)]
 mod input_disconnect_regression {
     use super::*;
-    use std::sync::atomic::{AtomicUsize, Ordering};
+    use crate::host::emit_error;
 
     #[test]
     fn device_unavailable_reaches_the_input_error_callback() {
         let observed = Arc::new(AtomicUsize::new(0));
         let target = Arc::clone(&observed);
-        let callback = Arc::new(Mutex::new(move |error| {
-            if matches!(error, StreamError::DeviceNotAvailable) {
+        let callback: ErrorCallbackArc = Arc::new(Mutex::new(move |error: Error| {
+            if error.kind() == ErrorKind::DeviceNotAvailable {
                 target.fetch_add(1, Ordering::Relaxed);
             }
         }));
-        // Input and output stream construction both use this shared callback
-        // for every selected device, including the system default.
-        let mut disconnect = stream_disconnect_callback(callback);
-        disconnect(StreamError::DeviceNotAvailable);
+        emit_error(
+            &callback,
+            Error::with_message(ErrorKind::DeviceNotAvailable, "Device disconnected"),
+        );
         assert_eq!(observed.load(Ordering::Relaxed), 1);
     }
 
@@ -441,13 +398,12 @@ mod input_disconnect_regression {
     fn default_output_disconnect_forwards_device_not_available() {
         let observed = Arc::new(AtomicUsize::new(0));
         let target = Arc::clone(&observed);
-        let callback = Arc::new(Mutex::new(move |error| {
-            if matches!(error, StreamError::DeviceNotAvailable) {
+        let callback: ErrorCallbackArc = Arc::new(Mutex::new(move |error: Error| {
+            if error.kind() == ErrorKind::DeviceNotAvailable {
                 target.fetch_add(1, Ordering::Relaxed);
             }
         }));
-        let mut disconnect = stream_disconnect_callback(callback);
-        disconnect(StreamError::DeviceNotAvailable);
+        super::super::forward_device_disconnect(&callback);
         assert_eq!(observed.load(Ordering::Relaxed), 1);
     }
 }
@@ -456,7 +412,10 @@ impl Device {
     /// Construct a new device given its ID.
     /// Useful for constructing hidden devices.
     pub fn new(audio_device_id: AudioDeviceID) -> Self {
-        Self { audio_device_id }
+        Self {
+            audio_device_id,
+            is_default_output: false,
+        }
     }
 
     /// Checks if this device is an aggregate device.
@@ -489,14 +448,8 @@ impl Device {
         status == 0 && class_id == kAudioAggregateDeviceClassID
     }
 
-    fn description(&self) -> Result<crate::DeviceDescription, DeviceNameError> {
-        let name = get_device_name(self.audio_device_id).map_err(|err| {
-            DeviceNameError::BackendSpecific {
-                err: BackendSpecificError {
-                    description: err.to_string(),
-                },
-            }
-        })?;
+    fn description(&self) -> Result<crate::DeviceDescription, Error> {
+        let name = get_device_name(self.audio_device_id).context("Failed to get device name")?;
 
         let input_configs = self
             .supported_input_configs()
@@ -510,24 +463,24 @@ impl Device {
         let direction =
             crate::device_description::direction_from_counts(input_configs, output_configs);
 
-        let mut builder = crate::DeviceDescriptionBuilder::new(name).direction(direction);
+        let mut builder = DeviceDescriptionBuilder::new(name).direction(direction);
 
         // Check if this is an aggregate device
         if self.is_aggregate_device() {
-            builder = builder.interface_type(crate::InterfaceType::Aggregate);
+            builder = builder.interface_type(InterfaceType::Aggregate);
         }
 
         Ok(builder.build())
     }
 
-    fn id(&self) -> Result<DeviceId, DeviceIdError> {
+    fn id(&self) -> Result<DeviceId, Error> {
         let property_address = AudioObjectPropertyAddress {
             mSelector: kAudioDevicePropertyDeviceUID,
             mScope: kAudioObjectPropertyScopeGlobal,
             mElement: kAudioObjectPropertyElementMain,
         };
 
-        // CFString is copied from the audio object, use wrap_under_create_rule
+        // CFString is returned under the create rule, so take ownership of the +1 reference.
         let mut uid: *mut CFString = std::ptr::null_mut();
         let mut data_size = size_of::<*mut CFString>() as u32;
 
@@ -548,14 +501,14 @@ impl Device {
         // SAFETY: Status was successful, meaning the API call succeeded.
         // We now check if the returned uid is non-null before use.
         if !uid.is_null() {
-            let uid_string = unsafe { CFString::wrap_under_create_rule(uid).to_string() };
-            Ok(DeviceId(crate::platform::HostId::CoreAudio, uid_string))
+            let uid_string =
+                unsafe { CFRetained::from_raw(NonNull::new(uid).unwrap()).to_string() };
+            Ok(DeviceId::new(
+                crate::platform::HostId::CoreAudio,
+                uid_string,
+            ))
         } else {
-            Err(DeviceIdError::BackendSpecific {
-                err: BackendSpecificError {
-                    description: "Device UID is null".to_string(),
-                },
-            })
+            Err(ErrorKind::DeviceNotAvailable.into())
         }
     }
 
@@ -564,11 +517,11 @@ impl Device {
     fn supported_configs(
         &self,
         scope: AudioObjectPropertyScope,
-    ) -> Result<SupportedOutputConfigs, SupportedStreamConfigsError> {
+    ) -> Result<SupportedOutputConfigs, Error> {
         let mut property_address = AudioObjectPropertyAddress {
             mSelector: kAudioDevicePropertyStreamConfiguration,
             mScope: scope,
-            mElement: kAudioObjectPropertyElementMaster,
+            mElement: kAudioObjectPropertyElementMain,
         };
 
         unsafe {
@@ -654,98 +607,49 @@ impl Device {
             ranges.set_len(n_ranges);
 
             #[allow(non_upper_case_globals)]
-            let input = match scope {
-                kAudioObjectPropertyScopeInput => Ok(true),
-                kAudioObjectPropertyScopeOutput => Ok(false),
-                _ => Err(BackendSpecificError {
-                    description: format!("unexpected scope (neither input nor output): {scope:?}"),
-                }),
-            }?;
-            let audio_unit = audio_unit_from_device(self, input)?;
-            let buffer_size = get_io_buffer_frame_size_range(&audio_unit)?;
+            match scope {
+                kAudioObjectPropertyScopeInput | kAudioObjectPropertyScopeOutput => {}
+                _ => {
+                    return Err(Error::with_message(
+                        ErrorKind::UnsupportedOperation,
+                        "Unexpected audio property scope",
+                    ))
+                }
+            }
+            let buffer_size = get_io_buffer_frame_size_range(self.audio_device_id)?;
 
-            // Collect the supported formats for the device.
-
-            let contains_different_sample_rates = ranges.iter().any(|r| r.mMinimum != r.mMaximum);
-            if ranges.is_empty() {
-                Ok(vec![].into_iter())
-            } else if contains_different_sample_rates {
-                let res = ranges.iter().map(|range| SupportedStreamConfigRange {
+            // Most hardware reports discrete rates (mMinimum == mMaximum); some aggregate or
+            // virtual devices report continuous ranges.
+            let fmts: Vec<_> = ranges
+                .iter()
+                .map(|range| SupportedStreamConfigRange {
                     channels: n_channels as ChannelCount,
                     min_sample_rate: range.mMinimum as u32,
                     max_sample_rate: range.mMaximum as u32,
                     buffer_size,
                     sample_format,
-                });
-                Ok(res.collect::<Vec<_>>().into_iter())
-            } else {
-                let fmt = SupportedStreamConfigRange {
-                    channels: n_channels as ChannelCount,
-                    min_sample_rate: ranges
-                        .iter()
-                        .map(|v| v.mMinimum as u32)
-                        .min()
-                        .expect("the list must not be empty"),
-                    max_sample_rate: ranges
-                        .iter()
-                        .map(|v| v.mMaximum as u32)
-                        .max()
-                        .expect("the list must not be empty"),
-                    buffer_size,
-                    sample_format,
-                };
-
-                Ok(vec![fmt].into_iter())
-            }
+                })
+                .collect();
+            Ok(fmts.into_iter())
         }
     }
 
-    fn supported_input_configs(
-        &self,
-    ) -> Result<SupportedOutputConfigs, SupportedStreamConfigsError> {
+    fn supported_input_configs(&self) -> Result<SupportedOutputConfigs, Error> {
         self.supported_configs(kAudioObjectPropertyScopeInput)
     }
 
-    fn supported_output_configs(
-        &self,
-    ) -> Result<SupportedOutputConfigs, SupportedStreamConfigsError> {
+    fn supported_output_configs(&self) -> Result<SupportedOutputConfigs, Error> {
         self.supported_configs(kAudioObjectPropertyScopeOutput)
     }
 
     fn default_config(
         &self,
         scope: AudioObjectPropertyScope,
-    ) -> Result<SupportedStreamConfig, DefaultStreamConfigError> {
-        fn default_config_error_from_os_status(
-            status: OSStatus,
-        ) -> Result<(), DefaultStreamConfigError> {
-            let err = match coreaudio::Error::from_os_status(status) {
-                Err(err) => err,
-                Ok(_) => return Ok(()),
-            };
-            match err {
-                coreaudio::Error::AudioUnit(
-                    coreaudio::error::AudioUnitError::FormatNotSupported,
-                )
-                | coreaudio::Error::AudioCodec(_)
-                | coreaudio::Error::AudioFormat(_) => {
-                    Err(DefaultStreamConfigError::StreamTypeNotSupported)
-                }
-                coreaudio::Error::AudioUnit(coreaudio::error::AudioUnitError::NoConnection) => {
-                    Err(DefaultStreamConfigError::DeviceNotAvailable)
-                }
-                err => {
-                    let description = format!("{err}");
-                    let err = BackendSpecificError { description };
-                    Err(err.into())
-                }
-            }
-        }
-
+    ) -> Result<SupportedStreamConfig, Error> {
         let property_address = AudioObjectPropertyAddress {
             mSelector: kAudioDevicePropertyStreamFormat,
             mScope: scope,
-            mElement: kAudioObjectPropertyElementMaster,
+            mElement: kAudioObjectPropertyElementMain,
         };
 
         unsafe {
@@ -759,7 +663,7 @@ impl Device {
                 NonNull::from(&mut data_size),
                 NonNull::from(&mut asbd).cast(),
             );
-            default_config_error_from_os_status(status)?;
+            check_os_status(status)?;
 
             let sample_format = {
                 let audio_format = coreaudio::audio_unit::AudioFormat::from_format_and_flag(
@@ -768,7 +672,12 @@ impl Device {
                 );
                 let flags = match audio_format {
                     Some(coreaudio::audio_unit::AudioFormat::LinearPCM(flags)) => flags,
-                    _ => return Err(DefaultStreamConfigError::StreamTypeNotSupported),
+                    _ => {
+                        return Err(Error::with_message(
+                            ErrorKind::UnsupportedConfig,
+                            "Audio format is not linear PCM",
+                        ))
+                    }
                 };
                 let maybe_sample_format =
                     coreaudio::audio_unit::SampleFormat::from_flags_and_bits_per_sample(
@@ -778,57 +687,26 @@ impl Device {
                 match maybe_sample_format {
                     Some(coreaudio::audio_unit::SampleFormat::F32) => SampleFormat::F32,
                     Some(coreaudio::audio_unit::SampleFormat::I16) => SampleFormat::I16,
-                    _ => return Err(DefaultStreamConfigError::StreamTypeNotSupported),
+                    _ => {
+                        return Err(Error::with_message(
+                            ErrorKind::UnsupportedConfig,
+                            "Sample format is not supported; supported formats are F32 and I16",
+                        ))
+                    }
                 }
             };
 
             #[allow(non_upper_case_globals)]
-            let input = match scope {
-                kAudioObjectPropertyScopeInput => Ok(true),
-                kAudioObjectPropertyScopeOutput => Ok(false),
-                _ => Err(BackendSpecificError {
-                    description: format!("unexpected scope (neither input nor output): {scope:?}"),
-                }),
-            }?;
-            let buffer_size = if input {
-                let audio_unit = audio_unit_from_device(self, true)?;
-                get_io_buffer_frame_size_range(&audio_unit)?
-            } else {
-                // The range is a device property; querying it directly avoids
-                // constructing a temporary Audio Unit on each output config read.
-                let range_address = AudioObjectPropertyAddress {
-                    mSelector: kAudioDevicePropertyBufferFrameSizeRange,
-                    mScope: kAudioObjectPropertyScopeGlobal,
-                    mElement: kAudioObjectPropertyElementMain,
-                };
-                let mut range = AudioValueRange {
-                    mMinimum: 0.0,
-                    mMaximum: 0.0,
-                };
-                let mut range_size = mem::size_of::<AudioValueRange>() as u32;
-                // SAFETY: Core Audio receives the exact size and a valid pointer to
-                // one AudioValueRange. Check both status and returned size before use.
-                let status = AudioObjectGetPropertyData(
-                    self.audio_device_id,
-                    NonNull::from(&range_address),
-                    0,
-                    null(),
-                    NonNull::from(&mut range_size),
-                    NonNull::from(&mut range).cast(),
-                );
-                default_config_error_from_os_status(status)?;
-                if range_size as usize != mem::size_of::<AudioValueRange>() {
-                    return Err(DefaultStreamConfigError::BackendSpecific {
-                        err: BackendSpecificError {
-                            description: "invalid device buffer range size".to_string(),
-                        },
-                    });
+            match scope {
+                kAudioObjectPropertyScopeInput | kAudioObjectPropertyScopeOutput => {}
+                _ => {
+                    return Err(Error::with_message(
+                        ErrorKind::UnsupportedOperation,
+                        "Unexpected audio property scope",
+                    ))
                 }
-                SupportedBufferSize::Range {
-                    min: range.mMinimum as u32,
-                    max: range.mMaximum as u32,
-                }
-            };
+            }
+            let buffer_size = get_io_buffer_frame_size_range(self.audio_device_id)?;
 
             let config = SupportedStreamConfig {
                 sample_rate: asbd.mSampleRate as _,
@@ -840,11 +718,11 @@ impl Device {
         }
     }
 
-    fn default_input_config(&self) -> Result<SupportedStreamConfig, DefaultStreamConfigError> {
+    fn default_input_config(&self) -> Result<SupportedStreamConfig, Error> {
         self.default_config(kAudioObjectPropertyScopeInput)
     }
 
-    fn default_output_config(&self) -> Result<SupportedStreamConfig, DefaultStreamConfigError> {
+    fn default_output_config(&self) -> Result<SupportedStreamConfig, Error> {
         self.default_config(kAudioObjectPropertyScopeOutput)
     }
 
@@ -857,57 +735,76 @@ impl Device {
     }
 }
 
-impl fmt::Debug for Device {
-    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
-        f.debug_struct("Device")
-            .field("audio_device_id", &self.audio_device_id)
-            .field("name", &self.name())
-            .finish()
-    }
-}
-
 impl Device {
     #[allow(clippy::cast_ptr_alignment)]
     #[allow(clippy::while_immutable_condition)]
     #[allow(clippy::float_cmp)]
     fn build_input_stream_raw<D, E>(
         &self,
-        config: &StreamConfig,
+        config: StreamConfig,
         sample_format: SampleFormat,
         mut data_callback: D,
         error_callback: E,
-        _timeout: Option<Duration>,
-    ) -> Result<Stream, BuildStreamError>
+        timeout: Option<Duration>,
+    ) -> Result<Stream, Error>
     where
         D: FnMut(&Data, &InputCallbackInfo) + Send + 'static,
-        E: FnMut(StreamError) + Send + 'static,
+        E: FnMut(Error) + Send + 'static,
     {
+        crate::validate_stream_config(&config)?;
         let host_timebase = HostTimebase::prepare()?;
+
+        // Input is not automatically rerouted, so its buffer depth is constant and its timestamp monotonic.
+
+        // Set the physical stream format (bit depth + sample rate) on the hardware device.
+        // This avoids unnecessary format conversions, which is especially important on aggregate
+        // devices. Falls back to sample-rate-only if no matching physical format is available.
+        if set_physical_format(
+            self.audio_device_id,
+            config.sample_rate,
+            config.channels,
+            sample_format,
+        )
+        .is_err()
+        {
+            set_sample_rate(self.audio_device_id, config.sample_rate, timeout)?;
+        }
+
+        let mut loopback_aggregate: Option<LoopbackDevice> = None;
+        let mut audio_unit = if self.supports_input() {
+            audio_unit_from_device(self, AudioUnitMode::Input)?
+        } else {
+            loopback_aggregate.replace(LoopbackDevice::from_device(self)?);
+            audio_unit_from_device(
+                &loopback_aggregate.as_ref().unwrap().aggregate_device,
+                AudioUnitMode::Input,
+            )?
+        };
+
         // The scope and element for working with a device's input stream.
         let scope = Scope::Output;
         let element = Element::Input;
 
-        // Potentially change the device sample rate to match the config.
-        set_sample_rate(self.audio_device_id, config.sample_rate)?;
-
-        let mut loopback_aggregate: Option<LoopbackDevice> = None;
-        let mut audio_unit = if self.supports_input() {
-            audio_unit_from_device(self, true)?
-        } else {
-            loopback_aggregate.replace(LoopbackDevice::from_device(self)?);
-            audio_unit_from_device(&loopback_aggregate.as_ref().unwrap().aggregate_device, true)?
-        };
-
         // Configure stream format and buffer size for predictable callback behavior.
-        configure_stream_format_and_buffer(&mut audio_unit, config, sample_format, scope, element)?;
+        let effective_device_id = loopback_aggregate
+            .as_ref()
+            .map(|l| l.aggregate_device.audio_device_id)
+            .unwrap_or(self.audio_device_id);
+        configure_stream_format_and_buffer(
+            &mut audio_unit,
+            config,
+            sample_format,
+            scope,
+            element,
+            effective_device_id,
+        )?;
 
-        let error_callback = Arc::new(Mutex::new(error_callback));
-        let error_callback_disconnect = error_callback.clone();
+        let error_callback_disconnect: ErrorCallbackArc = Arc::new(Mutex::new(error_callback));
 
         // Register the callback that is being called by coreaudio whenever it needs data to be
         // fed to the audio buffer.
-        let (bytes_per_channel, sample_rate, device_buffer_frames) =
-            setup_callback_vars(&audio_unit, config, sample_format);
+        let (bytes_per_channel, sample_rate, device_buffer_frames, extra_latency_frames) =
+            setup_callback_vars(&audio_unit, config, sample_format, Scope::Input);
 
         type Args = render_callback::Args<data::Raw>;
         audio_unit.set_input_callback(move |args: Args| unsafe {
@@ -925,47 +822,38 @@ impl Device {
             let data = Data::from_parts(data, len, sample_format);
 
             let buffer_frames = len / channels as usize;
-            // Use device buffer size for latency calculation if available
-            let latency_frames = device_buffer_frames.unwrap_or(
-                // Fallback to callback buffer size if device buffer size is unknown
-                // (may overestimate latency for BufferSize::Default)
-                buffer_frames,
-            );
-            let delay = frames_to_duration(latency_frames, sample_rate);
+            let latency_frames =
+                device_buffer_frames.unwrap_or(buffer_frames) + extra_latency_frames;
+            let delay = frames_to_duration(latency_frames as FrameCount, sample_rate);
             let (callback, capture) = host_timebase
                 .timestamps(args.time_stamp.mHostTime, -(delay.as_nanos() as i128))
                 .ok_or(())?;
-            let timestamp = crate::InputStreamTimestamp { callback, capture };
+            let timestamp = InputStreamTimestamp { callback, capture };
 
             let info = InputCallbackInfo { timestamp };
             data_callback(&data, &info);
             Ok(())
         })?;
 
-        let error_callback_for_stream = stream_disconnect_callback(error_callback_disconnect);
+        // All properties and callbacks are now configured on the uninitialized unit.
+        // Initialize here so CoreAudio allocates its internal buffers for the actual format.
+        audio_unit.initialize()?;
 
-        let stream = Stream::new(
-            StreamInner {
-                playing: true,
-                timing_watch: None,
-                audio_unit,
-                device_id: self.audio_device_id,
-                _loopback_device: loopback_aggregate,
-            },
-            error_callback_for_stream,
-        )?;
-
-        stream
-            .inner
-            .lock()
-            .map_err(|_| BuildStreamError::BackendSpecific {
-                err: BackendSpecificError {
-                    description: "A cpal stream operation panicked while holding the lock - this is a bug, please report it".to_string(),
-                },
-            })?
-            .audio_unit
-            .start()?;
-
+        let inner_arc = Arc::new(Mutex::new(StreamInner {
+            playing: false,
+            timing_watch: None,
+            audio_unit,
+            device_id: self.audio_device_id,
+            _loopback_device: loopback_aggregate,
+        }));
+        let weak_inner = Arc::downgrade(&inner_arc);
+        let monitor: Box<dyn Monitor> = Box::new(DisconnectManager::new(
+            self.audio_device_id,
+            weak_inner,
+            error_callback_disconnect,
+        )?);
+        let stream = Stream::new(inner_arc, monitor);
+        stream.signal_ready();
         Ok(stream)
     }
 
@@ -973,16 +861,16 @@ impl Device {
     /// The hardware rate is observed separately from the client rate.
     pub fn build_bounded_output_stream<T, D, E>(
         &self,
-        config: &StreamConfig,
+        config: StreamConfig,
         device_rate: SampleRate,
         client_limit: u16,
         mut data_callback: D,
         error_callback: E,
-    ) -> Result<Stream, BuildStreamError>
+    ) -> Result<Stream, Error>
     where
         T: crate::SizedSample,
         D: FnMut(&mut [T], &OutputCallbackInfo) + Send + 'static,
-        E: FnMut(StreamError) + Send + 'static,
+        E: FnMut(Error) + Send + 'static,
     {
         self.build_output_stream_with_limit(
             config,
@@ -998,20 +886,48 @@ impl Device {
         )
     }
 
+    fn build_output_stream_raw<D, E>(
+        &self,
+        config: StreamConfig,
+        sample_format: SampleFormat,
+        data_callback: D,
+        error_callback: E,
+        _timeout: Option<Duration>,
+    ) -> Result<Stream, Error>
+    where
+        D: FnMut(&mut Data, &OutputCallbackInfo) + Send + 'static,
+        E: FnMut(Error) + Send + 'static,
+    {
+        self.build_output_stream_with_limit(
+            config,
+            sample_format,
+            data_callback,
+            error_callback,
+            None,
+            false,
+        )
+    }
+
     fn build_output_stream_with_limit<D, E>(
         &self,
-        config: &StreamConfig,
+        config: StreamConfig,
         sample_format: SampleFormat,
-        mut data_callback: D,
+        data_callback: D,
         error_callback: E,
         bounds: Option<(SampleRate, u16)>,
         pin_for_observation: bool,
-    ) -> Result<Stream, BuildStreamError>
+    ) -> Result<Stream, Error>
     where
         D: FnMut(&mut Data, &OutputCallbackInfo) + Send + 'static,
-        E: FnMut(StreamError) + Send + 'static,
+        E: FnMut(Error) + Send + 'static,
     {
+        crate::validate_stream_config(&config)?;
         let host_timebase = HostTimebase::prepare()?;
+
+        // Keep `playback` monotonic: a default output device reroute can lower the device buffer depth,
+        // pulling `playback` backward.
+        let mut data_callback = crate::host::monotonic_output_callback(data_callback);
+
         let mut rollback = if bounds.is_some() {
             let BufferSize::Fixed(requested) = config.buffer_size else {
                 return Err(bounded_output_error("a fixed hardware buffer is required"));
@@ -1024,21 +940,29 @@ impl Device {
         } else {
             None
         };
-        // Pin the verified stream to the device just negotiated. The host
-        // lifecycle owns reopening it after a default route change.
-        let mut audio_unit =
-            audio_unit_on_device(self, false, bounds.is_some() || pin_for_observation)?;
-        if bounds.is_some() {
-            // CoreAudio derives the converted client limit when initialized.
-            audio_unit.uninitialize()?;
-        }
+
+        // AUHAL converts the client stream format to the device's current nominal rate without
+        // mutating the user's hardware sample rate. Pin bounded/observed streams to this device.
+        let mode = if bounds.is_some() || pin_for_observation || !self.is_default_output {
+            AudioUnitMode::Output
+        } else {
+            AudioUnitMode::DefaultOutput
+        };
+        let mut audio_unit = audio_unit_from_device(self, mode)?;
 
         // The scope and element for working with a device's output stream.
         let scope = Scope::Input;
         let element = Element::Output;
 
         // Configure device buffer (see comprehensive documentation in input stream above)
-        configure_stream_format_and_buffer(&mut audio_unit, config, sample_format, scope, element)?;
+        configure_stream_format_and_buffer(
+            &mut audio_unit,
+            config,
+            sample_format,
+            scope,
+            element,
+            self.audio_device_id,
+        )?;
         if let Some(((device_rate, _), buffer)) = bounds.zip(rollback.as_ref()) {
             let hardware_frames = buffer.requested;
             if self
@@ -1060,13 +984,19 @@ impl Device {
             )?;
         }
 
-        let error_callback = Arc::new(Mutex::new(error_callback));
-        let error_callback_disconnect = error_callback.clone();
+        let error_callback: ErrorCallbackArc = Arc::new(Mutex::new(error_callback));
 
         // Register the callback that is being called by coreaudio whenever it needs data to be
         // fed to the audio buffer.
-        let (bytes_per_channel, sample_rate, device_buffer_frames) =
-            setup_callback_vars(&audio_unit, config, sample_format);
+        let (bytes_per_channel, sample_rate, device_buffer_frames, extra_latency_frames) =
+            setup_callback_vars(&audio_unit, config, sample_format, Scope::Output);
+
+        // A DefaultOutput unit auto-reroutes to a new device without rebuilding the stream,
+        // which changes this depth, and is then refreshed by DefaultOutputMonitor.
+        let latency_frames = Arc::new(AtomicUsize::new(
+            device_buffer_frames.map_or(0, |frames| frames + extra_latency_frames),
+        ));
+        let callback_latency_frames = latency_frames.clone();
 
         type Args = render_callback::Args<data::Raw>;
         audio_unit.set_render_callback(move |args: Args| unsafe {
@@ -1081,31 +1011,37 @@ impl Device {
 
             let data = data as *mut ();
             let len = data_byte_size as usize / bytes_per_channel;
+
+            let bytes = std::slice::from_raw_parts_mut(data as *mut u8, data_byte_size as usize);
+            fill_equilibrium(bytes, sample_format);
+
             let mut data = Data::from_parts(data, len, sample_format);
 
-            let buffer_frames = len / channels as usize;
-            // Use device buffer size for latency calculation if available
-            let latency_frames = device_buffer_frames.unwrap_or(
-                // Fallback to callback buffer size if device buffer size is unknown
-                // (may overestimate latency for BufferSize::Default)
-                buffer_frames,
-            );
+            let latency_frames = match callback_latency_frames.load(Ordering::Relaxed) {
+                // Depth unknown (query failed): estimate the device buffer from this callback, but
+                // still add the safety offset and device latency, matching the input path.
+                0 => len / channels as usize + extra_latency_frames,
+                n => n,
+            };
             let latency_rate = bounds
                 .filter(|_| device_buffer_frames.is_some())
                 .map_or(sample_rate, |(device_rate, _)| device_rate);
-            let delay = frames_to_duration(latency_frames, latency_rate);
+            let delay = frames_to_duration(latency_frames as FrameCount, latency_rate);
             let (callback, playback) = host_timebase
                 .timestamps(args.time_stamp.mHostTime, delay.as_nanos() as i128)
                 .ok_or(())?;
-            let timestamp = crate::OutputStreamTimestamp { callback, playback };
+            let timestamp = OutputStreamTimestamp { callback, playback };
 
             let info = OutputCallbackInfo { timestamp };
             data_callback(&mut data, &info);
             Ok(())
         })?;
 
+        // All properties and callbacks are now configured on the uninitialized unit.
+        // Initialize here so CoreAudio allocates its internal buffers for the actual format.
+        audio_unit.initialize()?;
+
         if let Some((_, client_limit)) = bounds {
-            audio_unit.initialize()?;
             let maximum: u32 = audio_unit.get_property(
                 kAudioUnitProperty_MaximumFramesPerSlice,
                 Scope::Global,
@@ -1118,32 +1054,30 @@ impl Device {
             }
         }
 
-        // Forward DeviceIsAlive disconnects for every output stream, including
-        // the system default output, rather than swallowing them with a no-op.
-        let error_callback_for_stream = stream_disconnect_callback(error_callback_disconnect);
-
-        let stream = Stream::new(
-            StreamInner {
-                playing: true,
-                timing_watch: None,
-                audio_unit,
-                device_id: self.audio_device_id,
-                _loopback_device: None,
-            },
-            error_callback_for_stream,
-        )?;
-
-        stream
-            .inner
-            .lock()
-            .map_err(|_| BuildStreamError::BackendSpecific {
-                err: BackendSpecificError {
-                    description: "A cpal stream operation panicked while holding the lock - this is a bug, please report it".to_string(),
-                },
-            })?
-            .audio_unit
-            .start()?;
-
+        let inner_arc = Arc::new(Mutex::new(StreamInner {
+            playing: false,
+            timing_watch: None,
+            audio_unit,
+            device_id: self.audio_device_id,
+            _loopback_device: None,
+        }));
+        let weak_inner = Arc::downgrade(&inner_arc);
+        let monitor: Box<dyn Monitor> = if matches!(mode, AudioUnitMode::DefaultOutput) {
+            // Refresh the buffer depth whenever the default device reroutes automatically.
+            Box::new(DefaultOutputMonitor::new(
+                weak_inner,
+                error_callback,
+                Some((latency_frames, Scope::Output)),
+            )?)
+        } else {
+            Box::new(DisconnectManager::new(
+                self.audio_device_id,
+                weak_inner,
+                error_callback,
+            )?)
+        };
+        let stream = Stream::new(inner_arc, monitor);
+        stream.signal_ready();
         if let Some(rollback) = &mut rollback {
             rollback.original = rollback.requested;
         }
@@ -1151,11 +1085,8 @@ impl Device {
     }
 }
 
-fn bounded_output_error(description: &str) -> BuildStreamError {
-    BackendSpecificError {
-        description: description.into(),
-    }
-    .into()
+fn bounded_output_error(description: &str) -> Error {
+    Error::with_message(ErrorKind::BackendError, description.to_owned())
 }
 
 const DEVICE_BUFFER_ADDRESS: AudioObjectPropertyAddress = AudioObjectPropertyAddress {
@@ -1217,7 +1148,7 @@ impl OutputTiming {
     /// refuse. EXCLUDES the AudioUnit property: its device overlap is not
     /// established by this query. Do not add it or infer full presentation
     /// timing without a supported composition and route-validity contract.
-    pub fn hardware_path_client_frames(&self) -> Result<u32, BuildStreamError> {
+    pub fn hardware_path_client_frames(&self) -> Result<u32, Error> {
         if self.device_id == 0
             || !self.device_sample_rate.is_finite()
             || self.device_sample_rate < 1.0
@@ -1256,7 +1187,7 @@ impl Stream {
     /// snapshots detect observed setup changes, not atomicity or future changes.
     /// Enumeration is capped at 16 output streams; no OS call deadline is claimed.
     /// Missing, malformed or nonuniform properties return errors, never zero.
-    pub fn output_timing_on_control(&self) -> Result<OutputTiming, BuildStreamError> {
+    pub fn output_timing_on_control(&self) -> Result<OutputTiming, Error> {
         let inner = self
             .inner
             .lock()
@@ -1278,16 +1209,13 @@ const WATCH_SLOTS: usize = 16;
 const WATCH_STRIDE: usize = WATCH_SLOTS * 2;
 const WATCH_DIRTY: usize = 1;
 static WATCH_SERIAL: AtomicUsize = AtomicUsize::new(1);
-// Array-repeat const operands support the pinned crate's Rust 1.78 MSRV.
-#[allow(clippy::declare_interior_mutable_const)]
-const EMPTY_WATCH_STATE: AtomicUsize = AtomicUsize::new(0);
-static WATCH_STATE: [AtomicUsize; WATCH_SLOTS] = [EMPTY_WATCH_STATE; WATCH_SLOTS];
+static WATCH_STATE: [AtomicUsize; WATCH_SLOTS] = [const { AtomicUsize::new(0) }; WATCH_SLOTS];
 
 impl OutputTimingReceipt {
-    fn reserve() -> Result<Self, BuildStreamError> {
+    fn reserve() -> Result<Self, Error> {
         let serial = WATCH_SERIAL
             .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |n| {
-                (n < usize::MAX / WATCH_STRIDE).then(|| n + 1)
+                (n < usize::MAX / WATCH_STRIDE).then_some(n + 1)
             })
             .map_err(|_| bounded_output_error("coreaudio timing receipt identity exhausted"))?;
         for (index, slot) in WATCH_STATE.iter().enumerate() {
@@ -1391,7 +1319,7 @@ pub(super) struct OutputTimingWatch {
 }
 
 impl OutputTimingWatch {
-    fn install(unit: &AudioUnit, device: AudioDeviceID) -> Result<Self, BuildStreamError> {
+    fn install(unit: &AudioUnit, device: AudioDeviceID) -> Result<Self, Error> {
         let snapshot = output_timing_snapshot(unit, device)?;
         let mut hal = Vec::new();
         // Seven fixed addresses and at most sixteen stream latency properties.
@@ -1413,11 +1341,7 @@ impl OutputTimingWatch {
         Ok(watch)
     }
 
-    fn register(
-        &mut self,
-        unit: &AudioUnit,
-        device: AudioDeviceID,
-    ) -> Result<(), BuildStreamError> {
+    fn register(&mut self, unit: &AudioUnit, device: AudioDeviceID) -> Result<(), Error> {
         let global = kAudioObjectPropertyScopeGlobal;
         let output = kAudioObjectPropertyScopeOutput;
         for (object, address) in [
@@ -1468,7 +1392,7 @@ impl OutputTimingWatch {
         &mut self,
         object: AudioObjectID,
         address: AudioObjectPropertyAddress,
-    ) -> Result<(), BuildStreamError> {
+    ) -> Result<(), Error> {
         // SAFETY: Core Audio reads this address synchronously. Callback data is
         // an opaque cookie with no backing object lifetime.
         let status = unsafe {
@@ -1484,7 +1408,7 @@ impl OutputTimingWatch {
         Ok(())
     }
 
-    fn validate(&self, unit: &AudioUnit, device: AudioDeviceID) -> Result<(), BuildStreamError> {
+    fn validate(&self, unit: &AudioUnit, device: AudioDeviceID) -> Result<(), Error> {
         let result = (|| {
             if !self.receipt.current() {
                 return Err(bounded_output_error("coreaudio output timing is stale"));
@@ -1577,7 +1501,7 @@ pub struct OutputRouteListener {
 impl OutputRouteListener {
     /// Register HAL listeners for default output changes and the current
     /// default device's nominal sample rate and liveness.
-    pub fn new() -> Result<Self, BackendSpecificError> {
+    pub fn new() -> Result<Self, Error> {
         if ROUTE_CHANGE_SEMAPHORE.get().is_none() {
             let sem = super::WorkerSemaphore::new()?;
             let _ = ROUTE_CHANGE_SEMAPHORE.set(sem);
@@ -1725,7 +1649,7 @@ impl Stream {
     /// A delivered notification permanently revokes a receipt. Registration
     /// or query failure leaves no current receipt. One watch per stream and
     /// sixteen process slots bound retained native notification registrations.
-    pub fn watch_output_timing_on_control(&self) -> Result<OutputTimingReceipt, BuildStreamError> {
+    pub fn watch_output_timing_on_control(&self) -> Result<OutputTimingReceipt, Error> {
         let mut inner = self
             .inner
             .lock()
@@ -1743,7 +1667,7 @@ impl Stream {
     pub fn revalidate_output_timing_on_control(
         &self,
         receipt: OutputTimingReceipt,
-    ) -> Result<OutputTiming, BuildStreamError> {
+    ) -> Result<OutputTiming, Error> {
         let inner = self
             .inner
             .lock()
@@ -1762,10 +1686,7 @@ impl Stream {
     }
 }
 
-fn stable_output_timing(
-    unit: &AudioUnit,
-    device: AudioDeviceID,
-) -> Result<OutputTiming, BuildStreamError> {
+fn stable_output_timing(unit: &AudioUnit, device: AudioDeviceID) -> Result<OutputTiming, Error> {
     let first = output_timing_snapshot(unit, device)?;
     let second = output_timing_snapshot(unit, device)?;
     validate_stable_output_timing(first, second)
@@ -1776,7 +1697,7 @@ type OutputTimingSnapshot = (OutputTiming, [u32; 16], usize);
 fn validate_stable_output_timing(
     first: OutputTimingSnapshot,
     second: OutputTimingSnapshot,
-) -> Result<OutputTiming, BuildStreamError> {
+) -> Result<OutputTiming, Error> {
     if first != second {
         return Err(bounded_output_error(
             "coreaudio output timing changed during query",
@@ -1789,7 +1710,7 @@ fn validate_stable_output_timing(
 fn output_timing_snapshot(
     unit: &AudioUnit,
     device: AudioDeviceID,
-) -> Result<(OutputTiming, [u32; 16], usize), BuildStreamError> {
+) -> Result<(OutputTiming, [u32; 16], usize), Error> {
     let actual: AudioDeviceID = output_unit_timing_property(
         unit,
         kAudioOutputUnitProperty_CurrentDevice,
@@ -1920,7 +1841,7 @@ fn output_unit_timing_property<T: OutputTimingProperty>(
     selector: u32,
     scope: Scope,
     element: Element,
-) -> Result<T, BuildStreamError> {
+) -> Result<T, Error> {
     let mut value = T::initialized();
     let mut size = size_of::<T>() as u32;
     // SAFETY: The unit is borrowed and live, and the private POD list supplies
@@ -1950,7 +1871,7 @@ fn output_timing_u32(
     object: u32,
     selector: u32,
     scope: AudioObjectPropertyScope,
-) -> Result<u32, BuildStreamError> {
+) -> Result<u32, Error> {
     let address = AudioObjectPropertyAddress {
         mSelector: selector,
         mScope: scope,
@@ -1981,8 +1902,8 @@ fn output_timing_u32(
 
 fn uniform_output_timing(
     streams: &[u32],
-    mut read: impl FnMut(u32) -> Result<u32, BuildStreamError>,
-) -> Result<u32, BuildStreamError> {
+    mut read: impl FnMut(u32) -> Result<u32, Error>,
+) -> Result<u32, Error> {
     let Some((first, rest)) = streams.split_first().filter(|_| streams.len() <= 16) else {
         return Err(bounded_output_error(
             "invalid coreaudio output stream count",
@@ -1999,7 +1920,7 @@ fn uniform_output_timing(
     Ok(frames)
 }
 
-fn output_timing_streams(device: AudioDeviceID) -> Result<([u32; 16], usize), BuildStreamError> {
+fn output_timing_streams(device: AudioDeviceID) -> Result<([u32; 16], usize), Error> {
     let address = AudioObjectPropertyAddress {
         mSelector: kAudioDevicePropertyStreams,
         mScope: kAudioObjectPropertyScopeOutput,
@@ -2019,7 +1940,7 @@ fn output_timing_streams(device: AudioDeviceID) -> Result<([u32; 16], usize), Bu
             )
         };
         coreaudio::Error::from_os_status(status)?;
-        Ok::<u32, BuildStreamError>(bytes)
+        Ok::<u32, Error>(bytes)
     };
     let expected = declared_bytes()?;
     output_timing_stream_count(expected as usize)?;
@@ -2047,10 +1968,7 @@ fn output_timing_streams(device: AudioDeviceID) -> Result<([u32; 16], usize), Bu
     Ok((streams, count))
 }
 
-fn validate_output_timing_streams(
-    streams: &[u32; 16],
-    size: usize,
-) -> Result<usize, BuildStreamError> {
+fn validate_output_timing_streams(streams: &[u32; 16], size: usize) -> Result<usize, Error> {
     let count = output_timing_stream_count(size)?;
     for i in 0..count {
         if streams[i] == 0 || streams[..i].contains(&streams[i]) {
@@ -2062,7 +1980,7 @@ fn validate_output_timing_streams(
     Ok(count)
 }
 
-fn output_timing_stream_count(size: usize) -> Result<usize, BuildStreamError> {
+fn output_timing_stream_count(size: usize) -> Result<usize, Error> {
     if size == 0 || size > size_of::<[u32; 16]>() || size % size_of::<u32>() != 0 {
         return Err(bounded_output_error(
             "invalid coreaudio output stream inventory",
@@ -2074,11 +1992,12 @@ fn output_timing_stream_count(size: usize) -> Result<usize, BuildStreamError> {
 #[cfg(test)]
 mod output_timing_regression {
     use super::*;
+    use crate::traits::StreamTrait;
 
     #[test]
     #[ignore = "runs a silent pinned AUHAL stream on the unchanged default output"]
     fn pinned_auhal_callback_clock_includes_one_device_buffer() {
-        use std::sync::atomic::{AtomicBool, AtomicU64};
+        use std::sync::atomic::AtomicBool;
 
         let device = default_output_device().expect("current default CoreAudio output");
         let supported = device.default_output_config().unwrap();
@@ -2105,7 +2024,7 @@ mod output_timing_regression {
         let error_observation = Arc::clone(&observation);
         let stream = device
             .build_output_stream_with_limit(
-                &config,
+                config,
                 sample_format,
                 move |data, info| {
                     data.bytes_mut().fill(0);
@@ -2129,7 +2048,8 @@ mod output_timing_regression {
                 None,
                 true,
             )
-            .expect("start silent pinned AUHAL with the existing device buffer");
+            .expect("build silent pinned AUHAL with the existing device buffer");
+        stream.play().expect("start silent pinned AUHAL");
         let receipt = stream.watch_output_timing_on_control().unwrap();
         let timing = stream.revalidate_output_timing_on_control(receipt).unwrap();
         assert_eq!(timing.device_id, device.audio_device_id);
@@ -2154,10 +2074,10 @@ mod output_timing_regression {
         );
         let callback_ns = observation.callback_ns.load(Ordering::Relaxed);
         let observed_ns = playback_ns.checked_sub(callback_ns).unwrap();
-        let buffer_ns = u64::from(buffer) * 1_000_000_000 / u64::from(config.sample_rate);
-        // CPAL converts the buffer duration through f64 before truncating to ns.
-        assert!(observed_ns.abs_diff(buffer_ns) <= 1);
-        assert!(observed_ns.abs_diff(2 * buffer_ns) > 1);
+        let expected_frames =
+            u64::from(buffer) + u64::from(timing.safety_frames) + u64::from(timing.device_frames);
+        let expected_ns = expected_frames * 1_000_000_000 / u64::from(config.sample_rate);
+        assert!(observed_ns.abs_diff(expected_ns) <= 1);
         let fresh = stream.watch_output_timing_on_control().unwrap();
         assert!(stream.revalidate_output_timing_on_control(receipt).is_err());
         assert_eq!(
@@ -2166,7 +2086,10 @@ mod output_timing_regression {
         );
         drop(stream);
         assert!(!fresh.current());
-        assert!(is_default_output_device(&device));
+        assert_eq!(
+            default_output_device().map(|d| d.audio_device_id),
+            Some(device.audio_device_id)
+        );
         assert_eq!(
             device_buffer_frames(device.audio_device_id).unwrap(),
             buffer
@@ -2175,7 +2098,10 @@ mod output_timing_regression {
             device.default_output_config().unwrap().sample_rate(),
             config.sample_rate
         );
-        println!("pinned AUHAL {:?} callback_ns={callback_ns} playback_ns={playback_ns} delta_ns={observed_ns}", timing);
+        println!(
+            "pinned AUHAL {:?} callback_ns={callback_ns} playback_ns={playback_ns} delta_ns={observed_ns}",
+            timing
+        );
     }
 
     fn timing() -> OutputTiming {
@@ -2340,18 +2266,23 @@ mod output_timing_regression {
     fn actual_pinned_output_unit_reports_component_observations_on_control() {
         let device = default_output_device().expect("native timing probe needs an output device");
         // No stream start, hardware buffer/rate mutation or audio callback.
-        let unit = audio_unit_on_device(&device, false, true).unwrap();
-        let stream = Stream::new(
-            StreamInner {
-                playing: false,
-                timing_watch: None,
-                audio_unit: unit,
-                device_id: device.audio_device_id,
-                _loopback_device: None,
-            },
-            Box::new(|_| {}),
-        )
-        .unwrap();
+        let unit = audio_unit_from_device(&device, AudioUnitMode::Output).unwrap();
+        let inner_arc = Arc::new(Mutex::new(StreamInner {
+            playing: false,
+            timing_watch: None,
+            audio_unit: unit,
+            device_id: device.audio_device_id,
+            _loopback_device: None,
+        }));
+        let monitor: Box<dyn Monitor> = Box::new(
+            DisconnectManager::new(
+                device.audio_device_id,
+                Arc::downgrade(&inner_arc),
+                Arc::new(Mutex::new(|_| {})),
+            )
+            .unwrap(),
+        );
+        let stream = Stream::new(inner_arc, monitor);
         let observed: crate::platform::CoreAudioOutputTiming =
             stream.output_timing_on_control().unwrap();
         assert_eq!(observed.device_id, device.audio_device_id);
@@ -2414,7 +2345,7 @@ mod output_timing_regression {
     #[test]
     fn disappeared_device_retirement_releases_watch_slots_past_capacity() {
         let device = default_output_device().expect("native timing probe needs an output device");
-        let unit = audio_unit_on_device(&device, false, true).unwrap();
+        let unit = audio_unit_from_device(&device, AudioUnitMode::Output).unwrap();
         let snapshot = output_timing_snapshot(&unit, device.audio_device_id).unwrap();
         // Use a nonexistent AudioObjectID so CoreAudio returns
         // kAudioHardwareBadObjectError / kAudioHardwareBadDeviceError on removal,
@@ -2478,7 +2409,7 @@ mod output_timing_regression {
     }
 }
 
-fn device_buffer_frames(device: AudioDeviceID) -> Result<u32, BuildStreamError> {
+fn device_buffer_frames(device: AudioDeviceID) -> Result<u32, Error> {
     let mut frames = 0_u32;
     let mut size = size_of::<u32>() as u32;
     // SAFETY: Both output pointers are writable for the synchronous property read.
@@ -2499,6 +2430,36 @@ fn device_buffer_frames(device: AudioDeviceID) -> Result<u32, BuildStreamError> 
     Ok(frames)
 }
 
+impl PartialEq for Device {
+    fn eq(&self, other: &Self) -> bool {
+        self.audio_device_id == other.audio_device_id
+    }
+}
+
+impl Eq for Device {}
+
+impl fmt::Display for Device {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let desc = self.description().map_err(|_| fmt::Error)?;
+        f.write_str(desc.name())
+    }
+}
+
+impl std::hash::Hash for Device {
+    fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
+        self.audio_device_id.hash(state);
+    }
+}
+
+impl fmt::Debug for Device {
+    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
+        f.debug_struct("Device")
+            .field("audio_device_id", &self.audio_device_id)
+            .field("name", &self.description().map(|d| d.name().to_owned()))
+            .finish()
+    }
+}
+
 /// Configure stream format and buffer size for CoreAudio stream.
 ///
 /// This handles the common setup tasks for both input and output streams:
@@ -2506,11 +2467,12 @@ fn device_buffer_frames(device: AudioDeviceID) -> Result<u32, BuildStreamError> 
 /// - Configures buffer size for Fixed buffer size requests
 fn configure_stream_format_and_buffer(
     audio_unit: &mut AudioUnit,
-    config: &StreamConfig,
+    config: StreamConfig,
     sample_format: SampleFormat,
     scope: Scope,
     element: Element,
-) -> Result<(), BuildStreamError> {
+    device_id: AudioDeviceID,
+) -> Result<(), Error> {
     // Set the stream format using stream-specific scope/element
     // - Input streams: scope=Output, element=Input (configuring output format of input element)
     // - Output streams: scope=Input, element=Output (configuring input format of output element)
@@ -2519,6 +2481,19 @@ fn configure_stream_format_and_buffer(
 
     // Configure device buffer size if requested
     if let BufferSize::Fixed(buffer_size) = config.buffer_size {
+        // Pre-validate against the hardware range so callers get a human-readable error.
+        if let Ok(SupportedBufferSize::Range { min, max }) =
+            get_io_buffer_frame_size_range(device_id)
+        {
+            if !(min..=max).contains(&buffer_size) {
+                return Err(Error::with_message(
+                    ErrorKind::UnsupportedConfig,
+                    format!(
+                        "Buffer size {buffer_size} is not in the supported range {min}..={max}"
+                    ),
+                ));
+            }
+        }
         // IMPORTANT: Buffer frame size is a DEVICE-LEVEL property, not stream-specific.
         // Unlike stream format above, we ALWAYS use Scope::Global + Element::Output
         // for device properties, regardless of whether this is an input or output stream.
@@ -2538,28 +2513,47 @@ fn configure_stream_format_and_buffer(
     Ok(())
 }
 
-/// Setup common callback variables and query device buffer size.
+/// Returns the sum of the device latency and safety offset in frames.
+pub(crate) fn get_device_extra_latency_frames(audio_unit: &AudioUnit, scope: Scope) -> usize {
+    let device_latency: u32 = audio_unit
+        .get_property(kAudioDevicePropertyLatency, scope, Element::Output)
+        .unwrap_or(0);
+    let safety_offset: u32 = audio_unit
+        .get_property(kAudioDevicePropertySafetyOffset, scope, Element::Output)
+        .unwrap_or(0);
+    (device_latency + safety_offset) as usize
+}
+
+/// Setup common callback variables, querying both the I/O buffer size and extra hardware latency.
 ///
-/// Returns (bytes_per_channel, sample_rate, device_buffer_frames)
+/// Returns `(bytes_per_channel, sample_rate, device_buffer_frames, extra_latency_frames)`
 fn setup_callback_vars(
     audio_unit: &AudioUnit,
-    config: &StreamConfig,
+    config: StreamConfig,
     sample_format: SampleFormat,
-) -> (usize, crate::SampleRate, Option<usize>) {
+    scope: Scope,
+) -> (usize, SampleRate, Option<usize>, usize) {
     let bytes_per_channel = sample_format.sample_size();
     let sample_rate = config.sample_rate;
 
-    // Query device buffer size for latency calculation
     let device_buffer_frames = get_device_buffer_frame_size(audio_unit).ok();
+    let extra_latency_frames = get_device_extra_latency_frames(audio_unit, scope);
 
-    (bytes_per_channel, sample_rate, device_buffer_frames)
+    (
+        bytes_per_channel,
+        sample_rate,
+        device_buffer_frames,
+        extra_latency_frames,
+    )
 }
 
 /// Query the current device buffer frame size from CoreAudio.
 ///
 /// Buffer frame size is a device-level property that always uses Scope::Global + Element::Output,
 /// regardless of whether the audio unit is configured for input or output streams.
-fn get_device_buffer_frame_size(audio_unit: &AudioUnit) -> Result<usize, coreaudio::Error> {
+pub(crate) fn get_device_buffer_frame_size(
+    audio_unit: &AudioUnit,
+) -> Result<usize, coreaudio::Error> {
     // Device-level property: always use Scope::Global + Element::Output
     // This is consistent with how we set the buffer size and query the buffer size range
     let frames: u32 = audio_unit.get_property(

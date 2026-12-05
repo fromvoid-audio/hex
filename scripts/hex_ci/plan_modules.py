@@ -12,6 +12,7 @@ from hex_ci.plan_policy import (
     CONTROLLER_SESSION_ACTION_UNIT,
     DEVICE_STORAGE_TEST_FILTERS,
     EXCLUDED_FFI_CRATES,
+    excluded_crate_owners,
     INLINE_MOD_LINE,
     MOD_LINE,
     PATH_ATTRIBUTE,
@@ -43,6 +44,12 @@ from hex_ci.plan_policy import (
 )
 
 def metadata_path(path: str) -> bool:
+    if any(
+        path.startswith(str(info["prefix"]))
+        for info in EXCLUDED_FFI_CRATES.values()
+        if info.get("check_crate")
+    ):
+        return False
     return (path.endswith(".md") or path.startswith(("docs/", "research/"))) and path != "docs/changelog.json"
 
 
@@ -799,8 +806,9 @@ def boundary_selection(root: Path, paths: list[str], inventory: list[dict], affe
     module_filters = {} if narrow or standalone else module_test_filters(root, paths, inventory, tested)
     excluded_ffi = sorted(
         key for key, info in EXCLUDED_FFI_CRATES.items()
-        if (not narrow and info["owner"] in tested)
-        or any(p.startswith(info["prefix"]) for p in executable)
+        if (not narrow and info.get("trigger_on_owner", True)
+            and any(owner in tested for owner in excluded_crate_owners(info)))
+        or any(p.startswith(str(info["prefix"])) for p in executable)
     )
     return {"kind": "compressor" if narrow else "packages", "tests": tests,
             "module_filters": module_filters,
@@ -832,9 +840,10 @@ def owner_test_packages(paths: list[str], inventory: list[dict], affected: list[
         return sorted(affected)
     owners = {owner for p in executable if (owner := owner_package(p, inventory))}
     owners |= {
-        info["owner"] for p in executable
+        owner for p in executable
         for info in EXCLUDED_FFI_CRATES.values()
-        if p.startswith(info["prefix"])
+        if p.startswith(str(info["prefix"]))
+        for owner in excluded_crate_owners(info)
     }
     owners |= {consumer for owner in set(owners) for consumer in RUNTIME_CONSUMERS.get(owner, set())}
     owners |= set().union(*(PATH_RUNTIME_CONSUMERS.get(path, set()) for path in executable))

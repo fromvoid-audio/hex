@@ -234,8 +234,7 @@ mod tests {
     fn unavailable_pinned_device_returns_clean_lowercase_error() {
         let err =
             resolve_output_device_on_control(Some("coreaudio:nonexistent-device-uid-hex-test"))
-                .err()
-                .expect("nonexistent pinned UID must fail");
+                .expect_err("nonexistent pinned UID must fail");
         assert_eq!(err, "selected audio output device is unavailable");
     }
 

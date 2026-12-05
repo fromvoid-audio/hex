@@ -21,7 +21,11 @@ and `cargo clippy --workspace` skip excluded crates, Hex verifies them explicitl
 - `scripts/hex_ci/plan_policy.py` (`EXCLUDED_FFI_CRATES`) automatically triggers
   excluded-crate tests whenever `third_party/mts-esp-master/`,
   `third_party/hex-shm-ring/`, `third_party/hex-device-abi/`, or their owning
-  adapter crates (`hex-mts`, `hex-plugin-host`, `hex-device-packages`) change.
+  adapter crates (`hex-mts`, `hex-plugin-host`, `hex-device-packages`) change,
+  and automatically schedules `check-third-party.py --crate cpal` (plus
+  `check-cpal-patch.py`) on any `third_party/cpal/**` change and
+  `check-third-party.py --crate gpui` (plus `check-gpui-patch.py`) on any
+  `third_party/gpui/**` change.
 - `.github/workflows/preflight.yml` gates PRs on all provenance guards
   (`check-gpui-patch.py`, `check-cpal-patch.py`, `check-dependency-patches.py`,
   `check-xattr-compat.py --provenance-only`).
@@ -51,19 +55,19 @@ carries 35+ incremental deltas documented in `third_party/gpui/HEX-PATCHES.md`
    - Reapply only surviving minimal deltas, regenerate `hex-patches.diff` and `hex-provenance.json`, and verify `python3 scripts/check-gpui-patch.py`, `python3 scripts/check-third-party.py --crate gpui`, and `cargo test -p hex-ui --features ui-test-support`.
    - Do not add new unrelated features to `third_party/gpui` without recording which bucket owns them.
 
-## 3. `third_party/cpal` (0.17.3) upstream-alignment plan
+## 3. `third_party/cpal` (0.18.2) upstream-alignment status
 
-`third_party/cpal` is pinned to published `cpal 0.17.3` (4 touched source files,
-verified by `scripts/check-cpal-patch.py`):
+`third_party/cpal` is pinned to published `cpal 0.18.2` (4 touched source files,
+verified by `scripts/check-cpal-patch.py` and `scripts/check-third-party.py --crate cpal`):
 
-- **Already upstreamed in CPAL 0.18.0:** direct Core Audio device-property route
-  probe (eliminating temporary Audio Unit construction during default-output queries).
-  Upgrading to `cpal 0.18.x` retires this backport immediately.
-- **Hex-specific macOS real-time safety hooks to upstream or retain cleanly:**
-  - Bounded AUHAL output setup (pre-start client-frame max verification + buffer restore on failure).
-  - `kAudioDevicePropertyDeviceIsAlive` disconnect forwarding (`StreamError::DeviceNotAvailable`) for both output and pinned input streams.
+- **Retired on upgrade to `cpal 0.18.2`:** direct Core Audio device-property route
+  probe (eliminating temporary Audio Unit construction during default-output queries)
+  and default-input no-op disconnect callback bypass.
+- **Surviving Hex-specific macOS real-time safety hooks to upstream or retain cleanly:**
+  - Bounded AUHAL output setup (pre-start client-frame max verification + buffer restore on failure) and non-mutating AUHAL output rate conversion.
+  - `kAudioDevicePropertyDeviceIsAlive` disconnect forwarding (`ErrorKind::DeviceNotAvailable`) on `DefaultOutputMonitor` alongside `DisconnectManager`.
   - Lock-free Mach host timebase callback timestamp conversion.
-  - Control-side `Stream::output_timing_on_control` snapshot query.
+  - Control-side `Stream::output_timing_on_control` / `watch_output_timing_on_control`, `OutputRouteListener`, `WorkerTimeConstraint`, and `WorkerSemaphore`.
 
 ## 4. `Cargo.lock` dependency duplication audit
 

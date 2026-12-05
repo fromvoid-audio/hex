@@ -168,10 +168,10 @@ pub(super) fn frame_offset(
         (b, a, -1_i128)
     };
     let nanos = later
-        .duration_since(&earlier)
+        .checked_duration_since(earlier)
         .ok_or(ClockOverlapError::TimeOutOfRange)?
         .as_nanos();
-    let nanos = i128::try_from(nanos).map_err(|_| ClockOverlapError::TimeOutOfRange)?;
+    let nanos = i128::from(i64::try_from(nanos).map_err(|_| ClockOverlapError::TimeOutOfRange)?);
     let timestamp_ticks = nanos
         .checked_mul(i128::from(rate))
         .and_then(|v| v.checked_mul(sign))
@@ -380,7 +380,7 @@ mod tests {
             Err(ClockOverlapError::InvalidOutput)
         );
         let mut distant = good_in;
-        distant.captured_at = StreamInstant::new(i64::MAX, 0);
+        distant.captured_at = StreamInstant::new(i64::MAX as u64, 0);
         assert_eq!(
             overlap(distant, good_out),
             Err(ClockOverlapError::TimeOutOfRange)

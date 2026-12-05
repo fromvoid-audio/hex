@@ -324,12 +324,12 @@ fn build<T: SizedSample + FromSample<f32>>(
     mut commands: Consumer<Command>,
     telemetry: Arc<Telemetry>,
     stop: Arc<AtomicBool>,
-) -> Result<cpal::Stream, cpal::BuildStreamError> {
+) -> Result<cpal::Stream, cpal::Error> {
     let channels = usize::from(config.channels);
     let rate = config.sample_rate;
     let errors = telemetry.clone();
     device.build_output_stream(
-        config,
+        *config,
         move |data: &mut [T], _| {
             let start = Instant::now();
             let stopping = stop.swap(false, Relaxed);
@@ -357,8 +357,10 @@ fn build<T: SizedSample + FromSample<f32>>(
                 telemetry.deadline_misses.fetch_add(1, Relaxed);
             }
         },
-        move |_| {
-            errors.device_fault.store(true, Relaxed);
+        move |error: cpal::Error| {
+            if error.kind() != cpal::ErrorKind::Xrun {
+                errors.device_fault.store(true, Relaxed);
+            }
         },
         None,
     )

@@ -13,6 +13,7 @@ from urllib.parse import unquote
 from hex_ci.plan_policy import (
     CARRY_BLOCKING_NAMES,
     EXCLUDED_FFI_CRATES,
+    excluded_crate_owners,
     PATH_RUNTIME_CONSUMERS,
     POLICY_VERSION,
     PROFILE_PACKAGE,
@@ -205,23 +206,34 @@ def classify(paths: list[str], inventory: list[dict]) -> tuple[str, list[str], l
             changed.add(owner["name"])
             reasons.append("package build/config input: include owner and declared consumers: " + path)
         else:
+            inventory_names = {p["name"] for p in inventory}
             ffi_info = next(
                 (info for info in EXCLUDED_FFI_CRATES.values()
-                 if path.startswith(info["prefix"])
-                 and any(p["name"] == info["owner"] for p in inventory)),
+                 if path.startswith(str(info["prefix"]))
+                 and all(owner in inventory_names for owner in excluded_crate_owners(info))),
                 None,
             )
             if ffi_info is not None:
-                relative = Path(path).relative_to(ffi_info["prefix"].rstrip("/"))
+                prefix = str(ffi_info["prefix"])
+                ffi_owners = excluded_crate_owners(ffi_info)
+                if ffi_info.get("check_crate"):
+                    scopes.add("rust")
+                    changed.update(ffi_owners)
+                    reasons.append(
+                        "excluded patched dependency: include owning consumers and third-party checks: "
+                        + path
+                    )
+                    continue
+                relative = Path(path).relative_to(prefix.rstrip("/"))
                 if (path.endswith(".rs") and not path.endswith("/build.rs")
                         and relative.parts and relative.parts[0] in {"src", "tests"}):
                     scopes.add("rust")
-                    changed.add(ffi_info["owner"])
+                    changed.update(ffi_owners)
                     reasons.append("excluded FFI/SHM crate source: include owning adapter and manifest tests: " + path)
                     continue
-                if path in {ffi_info["manifest"], ffi_info["prefix"] + "Cargo.lock"}:
+                if path in {str(ffi_info["manifest"]), prefix + "Cargo.lock"}:
                     scopes.add("rust")
-                    changed.add(ffi_info["owner"])
+                    changed.update(ffi_owners)
                     reasons.append("excluded FFI/SHM crate config: include owning adapter and manifest tests: " + path)
                     continue
             scopes.add("full")

@@ -37,7 +37,7 @@ impl FromStr for InputDeviceId {
         let id: cpal::DeviceId = text
             .parse()
             .map_err(|_| InputDeviceError::InvalidIdentity)?;
-        if id.1.is_empty() {
+        if id.id().is_empty() {
             return Err(InputDeviceError::InvalidIdentity);
         }
         Ok(Self(id))
@@ -129,8 +129,8 @@ impl InputDevices {
             return Err(InputDeviceError::TooManyDevices);
         }
         for (index, device) in devices.iter().enumerate() {
-            if device.id.0.0 != host
-                || device.id.0.1.is_empty()
+            if device.id.0.host() != host
+                || device.id.0.id().is_empty()
                 || device.id.to_string().len() > MAX_TEXT_BYTES
                 || device.name.is_empty()
                 || device.name.len() > MAX_TEXT_BYTES
@@ -178,7 +178,7 @@ impl InputDevices {
     /// Resolve only the exact identity in this snapshot; names are never used
     /// as keys. Re-probe immediately before opening a device.
     pub fn resolve(&self, id: &InputDeviceId) -> Result<&InputDevice, InputDeviceError> {
-        if id.0.0 != self.host {
+        if id.0.host() != self.host {
             return Err(InputDeviceError::WrongHost);
         }
         self.devices
@@ -282,7 +282,7 @@ fn probe_input_device(device: cpal::Device) -> Result<Option<InputDevice>, Input
 pub fn resolve_input_device_on_control(
     id: &InputDeviceId,
 ) -> Result<InputDevice, InputDeviceError> {
-    if id.0.0 != cpal::default_host().id() {
+    if id.0.host() != cpal::default_host().id() {
         return Err(InputDeviceError::WrongHost);
     }
     Ok(input_devices_on_control()?.resolve(id)?.clone())
@@ -314,7 +314,7 @@ mod tests {
     }
 
     fn id(value: &str) -> InputDeviceId {
-        InputDeviceId(cpal::DeviceId(cpal::default_host().id(), value.into()))
+        InputDeviceId(cpal::DeviceId::new(cpal::default_host().id(), value))
     }
 
     fn device(value: &str, name: &str) -> InputDevice {
@@ -400,7 +400,7 @@ mod tests {
             .copied()
             .find(|candidate| *candidate != host)
         {
-            let id = InputDeviceId(cpal::DeviceId(other, "a".into()));
+            let id = InputDeviceId(cpal::DeviceId::new(other, "a"));
             assert_eq!(catalog.resolve(&id), Err(InputDeviceError::WrongHost));
         }
         assert_eq!(

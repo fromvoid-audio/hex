@@ -1,29 +1,27 @@
 //! CoreAudio backend implementation.
 //!
-//! Default backend on macOS and iOS.
+//! Default backend on macOS, iOS, and tvOS.
 
 use objc2_core_audio_types::{
     kAudioFormatFlagIsFloat, kAudioFormatFlagIsPacked, kAudioFormatFlagIsSignedInteger,
     kAudioFormatLinearPCM, AudioStreamBasicDescription,
 };
 
-use crate::DefaultStreamConfigError;
-use crate::{BuildStreamError, SupportedStreamConfigsError};
+use crate::{Error, ErrorKind, SampleFormat, StreamConfig, StreamInstant};
 
-use crate::{BackendSpecificError, SampleFormat, StreamConfig};
-
-#[cfg(target_os = "ios")]
+// iOS and tvOS share the same CoreAudio / AudioUnit surface (RemoteIO,
+// AVAudioSession), so both target the `ios` submodule.
+#[cfg(not(target_os = "macos"))]
 mod ios;
 #[cfg(target_os = "macos")]
 mod macos;
 
-#[cfg(target_os = "ios")]
+#[cfg(not(target_os = "macos"))]
 #[allow(unused_imports)]
 pub use self::ios::{
     enumerate::{Devices, SupportedInputConfigs, SupportedOutputConfigs},
     Device, Host, Stream,
 };
-
 #[cfg(target_os = "macos")]
 pub use self::macos::{
     Host, OutputRouteListener, OutputTiming, OutputTimingReceipt, Stream, WorkerSemaphore,
@@ -32,19 +30,13 @@ pub use self::macos::{
 
 // Common helper methods used by both macOS and iOS
 
-fn check_os_status(os_status: OSStatus) -> Result<(), BackendSpecificError> {
-    match coreaudio::Error::from_os_status(os_status) {
-        Ok(()) => Ok(()),
-        Err(err) => {
-            let description = err.to_string();
-            Err(BackendSpecificError { description })
-        }
-    }
+fn check_os_status(os_status: OSStatus) -> Result<(), Error> {
+    coreaudio::Error::from_os_status(os_status).map_err(Error::from)
 }
 
 // Create a coreaudio AudioStreamBasicDescription from a CPAL Format.
 fn asbd_from_config(
-    config: &StreamConfig,
+    config: StreamConfig,
     sample_format: SampleFormat,
 ) -> AudioStreamBasicDescription {
     let n_channels = config.channels as usize;
@@ -76,7 +68,7 @@ fn asbd_from_config(
     }
 }
 
-fn read_host_timebase() -> Result<mach2::mach_time::mach_timebase_info, BackendSpecificError> {
+fn read_host_timebase() -> Result<mach2::mach_time::mach_timebase_info, Error> {
     let mut info: mach2::mach_time::mach_timebase_info = Default::default();
     // SAFETY: the OS writes the timebase into this initialized local value.
     let res = unsafe { mach2::mach_time::mach_timebase_info(&mut info) };
@@ -84,16 +76,14 @@ fn read_host_timebase() -> Result<mach2::mach_time::mach_timebase_info, BackendS
     Ok(info)
 }
 
-#[cfg(target_os = "ios")]
 #[inline]
-fn host_time_to_stream_instant(
-    m_host_time: u64,
-) -> Result<crate::StreamInstant, BackendSpecificError> {
+fn host_time_to_stream_instant(m_host_time: u64) -> Result<StreamInstant, Error> {
     let info = read_host_timebase()?;
-    let nanos = m_host_time * info.numer as u64 / info.denom as u64;
-    let secs = nanos / 1_000_000_000;
-    let subsec_nanos = nanos - secs * 1_000_000_000;
-    Ok(crate::StreamInstant::new(secs as i64, subsec_nanos as u32))
+    let nanos = m_host_time as u128 * info.numer as u128 / info.denom as u128;
+    let secs = u64::try_from(nanos / 1_000_000_000)
+        .map_err(|_| Error::with_message(ErrorKind::Other, "Timestamp conversion overflowed"))?;
+    let subsec_nanos = (nanos % 1_000_000_000) as u32;
+    Ok(StreamInstant::new(secs, subsec_nanos))
 }
 
 /// The boot-wide conversion ratio for timestamps already supplied by Core Audio.
@@ -108,10 +98,10 @@ struct HostTimebase {
 
 #[cfg(target_os = "macos")]
 impl HostTimebase {
-    fn prepare() -> Result<Self, BackendSpecificError> {
+    fn prepare() -> Result<Self, Error> {
         let info = read_host_timebase()?;
-        Self::new(info.numer, info.denom).ok_or_else(|| BackendSpecificError {
-            description: "invalid Core Audio host timebase".into(),
+        Self::new(info.numer, info.denom).ok_or_else(|| {
+            Error::with_message(ErrorKind::BackendError, "invalid Core Audio host timebase")
         })
     }
 
@@ -128,20 +118,27 @@ impl HostTimebase {
         self,
         host_ticks: u64,
         endpoint_offset_ns: i128,
-    ) -> Option<(crate::StreamInstant, crate::StreamInstant)> {
+    ) -> Option<(StreamInstant, StreamInstant)> {
         // A u64 tick count times a u32 numerator fits in i128. Divide after
         // widening to keep the exact floor when the u64 product would wrap.
         let callback_ns = i128::from(host_ticks) * i128::from(self.numerator.get())
             / i128::from(self.denominator.get());
         let endpoint_ns = callback_ns.checked_add(endpoint_offset_ns)?;
-        if endpoint_ns < 0 {
-            return None;
-        }
         Some((
-            crate::StreamInstant::from_nanos_i128(callback_ns)?,
-            crate::StreamInstant::from_nanos_i128(endpoint_ns)?,
+            stream_instant_from_nanos_i128(callback_ns)?,
+            stream_instant_from_nanos_i128(endpoint_ns)?,
         ))
     }
+}
+
+#[cfg(target_os = "macos")]
+fn stream_instant_from_nanos_i128(nanos: i128) -> Option<StreamInstant> {
+    if nanos < 0 {
+        return None;
+    }
+    let secs = u64::try_from(nanos / 1_000_000_000).ok()?;
+    let subsec_nanos = (nanos % 1_000_000_000) as u32;
+    Some(StreamInstant::new(secs, subsec_nanos))
 }
 
 #[cfg(all(test, target_os = "macos"))]
@@ -155,8 +152,20 @@ mod host_timebase_regression {
         let (callback, capture) = timebase.timestamps(1_000_000_000, -271).unwrap();
         let (same_callback, playback) = timebase.timestamps(1_000_000_000, 271).unwrap();
         assert_eq!(callback, same_callback);
-        assert_eq!(callback.duration_since(&capture).unwrap().as_nanos(), 271);
-        assert_eq!(playback.duration_since(&callback).unwrap().as_nanos(), 271);
+        assert_eq!(
+            callback
+                .checked_duration_since(capture)
+                .unwrap()
+                .as_nanos(),
+            271
+        );
+        assert_eq!(
+            playback
+                .checked_duration_since(callback)
+                .unwrap()
+                .as_nanos(),
+            271
+        );
     }
 
     #[test]
@@ -184,7 +193,7 @@ mod host_timebase_regression {
             .unwrap()
             .timestamps(u64::MAX, 0)
             .is_none());
-        let max_ns = i128::from(i64::MAX) * 1_000_000_000 + 999_999_999;
+        let max_ns = i128::from(u64::MAX) * 1_000_000_000 + 999_999_999;
         assert!(HostTimebase::new(1, 1)
             .unwrap()
             .timestamps(1, max_ns)
@@ -192,44 +201,62 @@ mod host_timebase_regression {
     }
 }
 
-// Convert the given duration in frames at the given sample rate to a `std::time::Duration`.
-#[inline]
-fn frames_to_duration(frames: usize, rate: crate::SampleRate) -> std::time::Duration {
-    let secsf = frames as f64 / rate as f64;
-    let secs = secsf as u64;
-    let nanos = ((secsf - secs as f64) * 1_000_000_000.0) as u32;
-    std::time::Duration::new(secs, nanos)
-}
-
-// TODO need stronger error identification
-impl From<coreaudio::Error> for BuildStreamError {
-    fn from(err: coreaudio::Error) -> BuildStreamError {
+impl From<coreaudio::Error> for Error {
+    fn from(err: coreaudio::Error) -> Self {
+        use coreaudio::error::{AudioCodecError, AudioError, AudioFormatError, AudioUnitError};
+        let msg = format!("{err}");
         match err {
             coreaudio::Error::RenderCallbackBufferFormatDoesNotMatchAudioUnitStreamFormat
             | coreaudio::Error::NoKnownSubtype
-            | coreaudio::Error::AudioUnit(coreaudio::error::AudioUnitError::FormatNotSupported)
-            | coreaudio::Error::AudioCodec(_)
-            | coreaudio::Error::AudioFormat(_) => BuildStreamError::StreamConfigNotSupported,
-            _ => BuildStreamError::DeviceNotAvailable,
+            | coreaudio::Error::UnsupportedSampleRate
+            | coreaudio::Error::UnsupportedStreamFormat
+            | coreaudio::Error::NonInterleavedInputOnlySupportsMono
+            | coreaudio::Error::AudioUnit(AudioUnitError::FormatNotSupported)
+            | coreaudio::Error::AudioUnit(AudioUnitError::InvalidPropertyValue)
+            | coreaudio::Error::AudioUnit(AudioUnitError::TooManyFramesToProcess)
+            | coreaudio::Error::AudioCodec(AudioCodecError::UnsupportedFormat)
+            | coreaudio::Error::AudioFormat(AudioFormatError::UnsupportedDataFormat)
+            | coreaudio::Error::AudioFormat(AudioFormatError::UnknownFormat) => {
+                Error::with_message(ErrorKind::UnsupportedConfig, msg)
+            }
+
+            coreaudio::Error::SystemSoundClientMessageTimedOut
+            | coreaudio::Error::NoMatchingDefaultAudioUnitFound
+            | coreaudio::Error::AudioUnit(AudioUnitError::NoConnection)
+            | coreaudio::Error::AudioUnit(AudioUnitError::FailedInitialization)
+            | coreaudio::Error::Audio(AudioError::FileNotFound) => {
+                Error::with_message(ErrorKind::DeviceNotAvailable, msg)
+            }
+
+            coreaudio::Error::AudioUnit(AudioUnitError::Unauthorized)
+            | coreaudio::Error::Audio(AudioError::FilePermission) => {
+                Error::with_message(ErrorKind::PermissionDenied, msg)
+            }
+
+            coreaudio::Error::AudioUnit(AudioUnitError::InvalidProperty)
+            | coreaudio::Error::AudioUnit(AudioUnitError::InvalidParameter)
+            | coreaudio::Error::AudioUnit(AudioUnitError::InvalidElement)
+            | coreaudio::Error::AudioUnit(AudioUnitError::InvalidScope)
+            | coreaudio::Error::AudioUnit(AudioUnitError::PropertyNotInUse)
+            | coreaudio::Error::AudioCodec(AudioCodecError::UnknownProperty)
+            | coreaudio::Error::AudioCodec(AudioCodecError::BadPropertySize)
+            | coreaudio::Error::AudioFormat(AudioFormatError::UnsupportedProperty)
+            | coreaudio::Error::AudioFormat(AudioFormatError::BadPropertySize)
+            | coreaudio::Error::AudioFormat(AudioFormatError::BadSpecifierSize)
+            | coreaudio::Error::Audio(AudioError::Param)
+            | coreaudio::Error::Audio(AudioError::BadFilePath) => {
+                Error::with_message(ErrorKind::InvalidInput, msg)
+            }
+
+            coreaudio::Error::Audio(AudioError::Unimplemented)
+            | coreaudio::Error::AudioUnit(AudioUnitError::PropertyNotWritable)
+            | coreaudio::Error::AudioUnit(AudioUnitError::InvalidOfflineRender)
+            | coreaudio::Error::AudioCodec(AudioCodecError::IllegalOperation) => {
+                Error::with_message(ErrorKind::UnsupportedOperation, msg)
+            }
+
+            _ => Error::with_message(ErrorKind::BackendError, msg),
         }
-    }
-}
-
-impl From<coreaudio::Error> for SupportedStreamConfigsError {
-    fn from(err: coreaudio::Error) -> SupportedStreamConfigsError {
-        let description = format!("{err}");
-        let err = BackendSpecificError { description };
-        // Check for possible DeviceNotAvailable variant
-        SupportedStreamConfigsError::BackendSpecific { err }
-    }
-}
-
-impl From<coreaudio::Error> for DefaultStreamConfigError {
-    fn from(err: coreaudio::Error) -> DefaultStreamConfigError {
-        let description = format!("{err}");
-        let err = BackendSpecificError { description };
-        // Check for possible DeviceNotAvailable variant
-        DefaultStreamConfigError::BackendSpecific { err }
     }
 }
 

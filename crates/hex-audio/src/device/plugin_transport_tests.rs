@@ -487,15 +487,11 @@ fn subsliced_512_frame_44100_callback_stamps_exact_output_clock_offsets_without_
     let frame_ns = |frames: u64| u128::from(frames) * 1_000_000_000 / u128::from(RATE);
     let instant = |nanos: u128| {
         cpal::StreamInstant::new(
-            i64::try_from(nanos / 1_000_000_000).unwrap(),
+            u64::try_from(nanos / 1_000_000_000).unwrap(),
             u32::try_from(nanos % 1_000_000_000).unwrap(),
         )
     };
-    let as_ns = |ts: cpal::StreamInstant| {
-        ts.duration_since(&cpal::StreamInstant::new(0, 0))
-            .unwrap()
-            .as_nanos()
-    };
+    let as_ns = |ts: cpal::StreamInstant| ts.duration_since(cpal::StreamInstant::ZERO).as_nanos();
 
     let mut editor = Editor::new(Project::new(RATE).unwrap(), 4).unwrap();
     let Created::Imported { asset, .. } = editor

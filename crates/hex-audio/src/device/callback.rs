@@ -181,7 +181,7 @@ pub(super) fn build<T: SizedSample + FromSample<f32>>(
     mut error_guard: crate::native_callback_owner::Guard<
         crate::native_callback_owner::ErrorCallbackOwner,
     >,
-) -> Result<cpal::Stream, cpal::BuildStreamError>
+) -> Result<cpal::Stream, cpal::Error>
 where
     f32: FromSample<T>,
 {
@@ -215,7 +215,10 @@ where
             );
         });
     };
-    let error_callback = move |_| {
+    let error_callback = move |error: cpal::Error| {
+        if error.kind() == cpal::ErrorKind::Xrun {
+            return;
+        }
         if let Some(owner) = error_guard.owner_mut() {
             owner.report();
         }
@@ -224,7 +227,7 @@ where
     if let Some((device_rate, limit)) = bounded_bridge {
         let cpal::platform::DeviceInner::CoreAudio(device) = device.as_inner();
         let stream = device.build_bounded_output_stream(
-            config,
+            *config,
             device_rate,
             limit,
             data_callback,
@@ -232,7 +235,7 @@ where
         )?;
         return Ok(cpal::platform::StreamInner::CoreAudio(stream).into());
     }
-    device.build_output_stream(config, data_callback, error_callback, None)
+    device.build_output_stream(*config, data_callback, error_callback, None)
 }
 
 pub(super) fn callback_start_interval(

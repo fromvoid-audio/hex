@@ -14,9 +14,9 @@
 //!
 //! CoreAudio's output unit (AUHAL) converts its client stream format to the
 //! device's nominal rate, so an output stream may run at the project rate on a
-//! device at another rate. CPAL 0.17.3 builds output streams with exactly that
-//! client format and does not change the device's nominal rate (it does so only
-//! for input streams, where AUHAL cannot convert). Hex therefore requests the
+//! device at another rate. Hex's pinned CPAL 0.18.2 builds output streams with
+//! exactly that client format and does not change the device's nominal rate (it
+//! does so only for input streams, where AUHAL cannot convert). Hex therefore requests the
 //! project rate from an ordinary CoreAudio output and the operating system
 //! resamples after the callback: the user's device rate is never changed, so
 //! nothing needs restoring, and the callback contract and allocation behaviour
