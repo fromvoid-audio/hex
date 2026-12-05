@@ -6,6 +6,7 @@ use super::paths::refuse_protected_destination;
 use super::prepare::load_and_prepare_project;
 use hex_export::{ExportControl, ExportError, ExportFormat, ExportNormalization, ExportOptions};
 use std::{
+    collections::HashSet,
     error::Error,
     io,
     path::Path,
@@ -30,23 +31,53 @@ pub(super) fn parse_format(name: &str) -> Result<ExportFormat, Box<dyn Error>> {
     }
 }
 
+#[derive(Debug, PartialEq, Eq)]
+pub(super) enum ExportScopeArg {
+    Tracks(Vec<u64>),
+    Returns(Vec<u64>),
+    Stems {
+        track_ids: Vec<u64>,
+        include_returns: bool,
+    },
+}
+
 #[derive(Debug, PartialEq)]
-pub(super) struct ParsedExportArgs<'a> {
+pub(super) struct ParsedExportArgs {
     pub(super) start: u64,
     pub(super) end: u64,
     pub(super) frames: u64,
-    pub(super) scope: Option<&'a str>,
+    pub(super) scope: Option<ExportScopeArg>,
     pub(super) overwrite: bool,
     pub(super) format: ExportFormat,
     pub(super) options: ExportOptions,
 }
 
+fn parse_scope_ids(list: &str) -> Result<Vec<u64>, Box<dyn Error>> {
+    if list.is_empty() {
+        return Err(crate::usage_error("export selection is empty"));
+    }
+    let mut ids = Vec::new();
+    let mut seen = HashSet::new();
+    for part in list.split(',') {
+        let id = part
+            .parse::<u64>()
+            .map_err(|e| crate::usage_error(format!("invalid export id '{part}': {e}")))?;
+        if seen.insert(id) {
+            ids.push(id);
+        }
+    }
+    if ids.is_empty() {
+        return Err(crate::usage_error("export selection is empty"));
+    }
+    Ok(ids)
+}
+
 pub(super) fn parse_export_args(
     args: &[std::ffi::OsString],
-) -> Result<ParsedExportArgs<'_>, Box<dyn Error>> {
-    if !(5..=12).contains(&args.len()) {
+) -> Result<ParsedExportArgs, Box<dyn Error>> {
+    if !(5..=13).contains(&args.len()) {
         return Err(crate::usage_error(
-            "usage: hex-cli export-project <project.hex> <destination> <start-frame> <end-frame> [--tracks=ids|--returns=ids|--stems=track-ids] [--format=pcm16|pcm24|float32|flac16|flac24|flac] [--sample-rate=<hz>] [--normalize-peak=<dbfs>|--normalize-lufs=<lufs>] [--true-peak-ceiling=<dbfs>] [--overwrite]",
+            "usage: hex-cli export-project <project.hex> <destination> <start-frame> <end-frame> [--tracks=ids|--returns=ids|--stems=track-ids] [--no-returns] [--format=pcm16|pcm24|float32|flac16|flac24|flac] [--sample-rate=<hz>] [--normalize-peak=<dbfs>|--normalize-lufs=<lufs>] [--true-peak-ceiling=<dbfs>] [--overwrite]",
         ));
     }
     let start: u64 = args[3]
@@ -63,7 +94,8 @@ pub(super) fn parse_export_args(
         .checked_sub(start)
         .filter(|frames| *frames > 0)
         .ok_or_else(|| crate::usage_error("export range must be nonempty and ordered"))?;
-    let mut scope = None;
+    let mut scope_raw: Option<(&str, Vec<u64>)> = None;
+    let mut no_returns = false;
     let mut overwrite = false;
     let mut format = None;
     let mut target_sample_rate: Option<u32> = None;
@@ -76,6 +108,8 @@ pub(super) fn parse_export_args(
             .ok_or_else(|| crate::usage_error("invalid export option"))?;
         if text == "--overwrite" && !overwrite {
             overwrite = true;
+        } else if text == "--no-returns" && !no_returns {
+            no_returns = true;
         } else if let Some(name) = text.strip_prefix("--format=").filter(|_| format.is_none()) {
             format = Some(parse_format(name).map_err(|e| crate::usage_error(e.to_string()))?);
         } else if let Some(rate) = text
@@ -111,16 +145,33 @@ pub(super) fn parse_export_args(
                     .parse::<f64>()
                     .map_err(|e| crate::usage_error(format!("invalid true-peak ceiling: {e}")))?,
             );
-        } else if scope.is_none()
-            && (text.starts_with("--tracks=")
-                || text.starts_with("--returns=")
-                || text.starts_with("--stems="))
+        } else if scope_raw.is_none()
+            && let Some(list) = text.strip_prefix("--tracks=")
         {
-            scope = Some(text);
+            scope_raw = Some(("--tracks", parse_scope_ids(list)?));
+        } else if scope_raw.is_none()
+            && let Some(list) = text.strip_prefix("--returns=")
+        {
+            scope_raw = Some(("--returns", parse_scope_ids(list)?));
+        } else if scope_raw.is_none()
+            && let Some(list) = text.strip_prefix("--stems=")
+        {
+            scope_raw = Some(("--stems", parse_scope_ids(list)?));
         } else {
             return Err(crate::usage_error("unknown or repeated export option"));
         }
     }
+    if no_returns && !matches!(scope_raw, Some(("--stems", _))) {
+        return Err(crate::usage_error("--no-returns requires --stems"));
+    }
+    let scope = scope_raw.map(|(kind, ids)| match kind {
+        "--tracks" => ExportScopeArg::Tracks(ids),
+        "--returns" => ExportScopeArg::Returns(ids),
+        _ => ExportScopeArg::Stems {
+            track_ids: ids,
+            include_returns: !no_returns,
+        },
+    });
     if true_peak_ceiling.is_some() && normalize_lufs.is_none() {
         return Err(crate::usage_error(
             "--true-peak-ceiling requires --normalize-lufs",
@@ -198,36 +249,43 @@ pub(super) fn listen_for_stdin_cancel(mut reader: impl io::BufRead, control: &Ex
 }
 
 #[cfg(unix)]
-struct ExportSignalGuard {
+pub(super) struct ExportSignalGuard {
     ids: Vec<signal_hook::SigId>,
     sigint: Arc<AtomicBool>,
     sigterm: Arc<AtomicBool>,
+    cancel: Arc<AtomicBool>,
 }
 
 #[cfg(unix)]
 impl ExportSignalGuard {
-    fn install() -> Self {
+    pub(super) fn install() -> Self {
         let sigint = Arc::new(AtomicBool::new(false));
         let sigterm = Arc::new(AtomicBool::new(false));
-        let mut ids = Vec::with_capacity(2);
-        if let Ok(id) =
-            signal_hook::flag::register(signal_hook::consts::SIGINT, Arc::clone(&sigint))
-        {
-            ids.push(id);
-        }
-        if let Ok(id) =
-            signal_hook::flag::register(signal_hook::consts::SIGTERM, Arc::clone(&sigterm))
-        {
-            ids.push(id);
+        let cancel = Arc::new(AtomicBool::new(false));
+        let mut ids = Vec::with_capacity(4);
+        for (sig, flag) in [
+            (signal_hook::consts::SIGINT, Arc::clone(&sigint)),
+            (signal_hook::consts::SIGINT, Arc::clone(&cancel)),
+            (signal_hook::consts::SIGTERM, Arc::clone(&sigterm)),
+            (signal_hook::consts::SIGTERM, Arc::clone(&cancel)),
+        ] {
+            if let Ok(id) = signal_hook::flag::register(sig, flag) {
+                ids.push(id);
+            }
         }
         Self {
             ids,
             sigint,
             sigterm,
+            cancel,
         }
     }
 
-    fn received_signal(&self) -> Option<i32> {
+    pub(super) fn cancel_flag(&self) -> &AtomicBool {
+        &self.cancel
+    }
+
+    pub(super) fn received_signal(&self) -> Option<i32> {
         if self.sigint.load(Ordering::Acquire) {
             Some(signal_hook::consts::SIGINT)
         } else if self.sigterm.load(Ordering::Acquire) {
@@ -248,16 +306,88 @@ impl Drop for ExportSignalGuard {
 }
 
 #[cfg(not(unix))]
-struct ExportSignalGuard;
+pub(super) struct ExportSignalGuard {
+    cancel: AtomicBool,
+}
 
 #[cfg(not(unix))]
 impl ExportSignalGuard {
-    fn install() -> Self {
-        Self
+    pub(super) fn install() -> Self {
+        Self {
+            cancel: AtomicBool::new(false),
+        }
     }
 
-    fn received_signal(&self) -> Option<i32> {
+    pub(super) fn cancel_flag(&self) -> &AtomicBool {
+        &self.cancel
+    }
+
+    pub(super) fn received_signal(&self) -> Option<i32> {
         None
+    }
+}
+
+pub(super) fn resolve_export_signal(
+    project: &hex_project::Project,
+    scope: Option<ExportScopeArg>,
+) -> Result<hex_export::ExportSignal, Box<dyn Error>> {
+    match scope {
+        None => Ok(hex_export::ExportSignal::Main),
+        Some(ExportScopeArg::Returns(ids)) => Ok(hex_export::ExportSignal::CapturedMix(
+            ids.iter()
+                .map(|id| {
+                    project
+                        .return_tracks()
+                        .iter()
+                        .find(|bus| bus.id().value() == *id)
+                        .map(|bus| hex_engine::OutputCaptureId::Return(bus.id()))
+                        .ok_or_else(|| crate::usage_error(format!("unknown return id {id}")))
+                })
+                .collect::<Result<_, _>>()?,
+        )),
+        Some(ExportScopeArg::Tracks(ids)) => Ok(hex_export::ExportSignal::CapturedMix(
+            ids.iter()
+                .map(|id| {
+                    project
+                        .tracks()
+                        .iter()
+                        .find(|track| track.id().value() == *id)
+                        .map(|track| hex_engine::OutputCaptureId::Track(track.id()))
+                        .ok_or_else(|| crate::usage_error(format!("unknown track id {id}")))
+                })
+                .collect::<Result<_, _>>()?,
+        )),
+        Some(ExportScopeArg::Stems {
+            track_ids,
+            include_returns,
+        }) => {
+            let mut stems = Vec::with_capacity(
+                track_ids.len()
+                    + if include_returns {
+                        project.return_tracks().len()
+                    } else {
+                        0
+                    },
+            );
+            for id in track_ids {
+                let track = project
+                    .tracks()
+                    .iter()
+                    .find(|track| track.id().value() == id)
+                    .ok_or_else(|| crate::usage_error(format!("unknown track id {id}")))?;
+                stems.push(hex_export::Stem {
+                    id: hex_engine::OutputCaptureId::Track(track.id()),
+                    name: track.name().to_owned(),
+                });
+            }
+            if include_returns {
+                stems.extend(project.return_tracks().iter().map(|bus| hex_export::Stem {
+                    id: hex_engine::OutputCaptureId::Return(bus.id()),
+                    name: bus.name().to_owned(),
+                }));
+            }
+            Ok(hex_export::ExportSignal::Stems(stems))
+        }
     }
 }
 
@@ -278,68 +408,20 @@ pub fn export_project(args: &[std::ffi::OsString]) -> Result<(), Box<dyn Error>>
 
     let input_path = Path::new(&args[1]);
     let path = Path::new(&args[2]);
-    let mut prepared = load_and_prepare_project(input_path)?;
-    refuse_protected_destination(input_path, &prepared.project, path)?;
-    let signal =
-        if let Some(scope) = scope {
-            let (kind, list) = scope.split_once('=').ok_or("invalid export scope")?;
-            let ids: Vec<u64> = list.split(',').map(str::parse).collect::<Result<_, _>>()?;
-            if ids.is_empty() {
-                return Err("export selection is empty".into());
-            }
-            if kind == "--returns" {
-                hex_export::ExportSignal::CapturedMix(
-                    ids.iter()
-                        .map(|id| {
-                            prepared
-                                .project
-                                .return_tracks()
-                                .iter()
-                                .find(|bus| bus.id().value() == *id)
-                                .map(|bus| hex_engine::OutputCaptureId::Return(bus.id()))
-                                .ok_or("unknown return id")
-                        })
-                        .collect::<Result<_, _>>()?,
-                )
+    let signals = ExportSignalGuard::install();
+    let mut prepared =
+        load_and_prepare_project(input_path, signals.cancel_flag()).map_err(|err| {
+            if let Some(signal) = signals.received_signal() {
+                Box::new(crate::SignalAbortError {
+                    signal,
+                    message: format!("export cancelled by signal {signal}"),
+                }) as Box<dyn Error>
             } else {
-                let selected = ids
-                    .iter()
-                    .map(|id| {
-                        prepared
-                            .project
-                            .tracks()
-                            .iter()
-                            .find(|track| track.id().value() == *id)
-                            .ok_or("unknown track id")
-                    })
-                    .collect::<Result<Vec<_>, _>>()?;
-                if kind == "--stems" {
-                    let mut stems: Vec<_> = selected
-                        .iter()
-                        .map(|track| hex_export::Stem {
-                            id: hex_engine::OutputCaptureId::Track(track.id()),
-                            name: track.name().to_owned(),
-                        })
-                        .collect();
-                    stems.extend(prepared.project.return_tracks().iter().map(|bus| {
-                        hex_export::Stem {
-                            id: hex_engine::OutputCaptureId::Return(bus.id()),
-                            name: bus.name().to_owned(),
-                        }
-                    }));
-                    hex_export::ExportSignal::Stems(stems)
-                } else {
-                    hex_export::ExportSignal::CapturedMix(
-                        selected
-                            .iter()
-                            .map(|track| hex_engine::OutputCaptureId::Track(track.id()))
-                            .collect(),
-                    )
-                }
+                err
             }
-        } else {
-            hex_export::ExportSignal::Main
-        };
+        })?;
+    refuse_protected_destination(input_path, &prepared.project, path)?;
+    let signal = resolve_export_signal(&prepared.project, scope)?;
     // --overwrite consents to replacing an existing file; an absent target is
     // still published create-new, matching the UI's confirmed save.
     let publication = if overwrite {
@@ -348,7 +430,6 @@ pub fn export_project(args: &[std::ffi::OsString]) -> Result<(), Box<dyn Error>>
         hex_export::Publication::CreateNew
     };
     let control = ExportControl::default();
-    let signals = ExportSignalGuard::install();
     // Stdin cancellation is handled away from rendering. EOF is harmless; this
     // detached reader never delays completion or joins while waiting for input.
     let cancellation = control.clone();

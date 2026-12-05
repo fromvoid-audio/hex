@@ -10,7 +10,6 @@ ui-test-support = ["gpui/test-support"]
 
 [dependencies]
 gpui = { version = "=0.2.2", default-features = false, features = ["font-kit", "macos-blade", "windows-manifest"] }
-hex-devices = { path = "../hex-devices" }
 hex-preferences = { path = "../hex-preferences" }
 hex-project = { path = "../hex-project" }
 hex-text = { path = "../hex-text" }

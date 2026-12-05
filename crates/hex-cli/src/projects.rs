@@ -15,13 +15,14 @@ mod prepare;
 mod tests;
 
 pub use self::export::export_project;
+pub(crate) use self::paths::{refuse_protected_destination, stream_reader_limits};
 
-use self::paths::{refuse_protected_destination, stream_reader_limits};
+use self::export::ExportSignalGuard;
 use self::prepare::load_and_prepare_project;
-use hex_export::{ExportControl, ExportFormat, ExportOptions};
+use hex_export::{ExportControl, ExportError, ExportFormat, ExportOptions};
 use hex_media::VerifiedWavReader;
 use hex_project::{Command, Created, Editor, Project};
-use std::{error::Error, io, path::Path};
+use std::{error::Error, io, path::Path, sync::mpsc, time::Duration};
 
 const EXPORT_STACK_BYTES: usize = 8 * 1024 * 1024;
 
@@ -53,13 +54,26 @@ pub fn import_project(input: &Path, output: &Path) -> Result<(), Box<dyn Error>>
 /// the causal renderer and declared-tail sizing the UI's `ExportRange` uses
 /// when no explicit frame count is given. Publication is create-new only.
 pub fn render_project(input: &Path, output: &Path) -> Result<(), Box<dyn Error>> {
-    let mut prepared = load_and_prepare_project(input)?;
+    let signals = ExportSignalGuard::install();
+    let mut prepared = load_and_prepare_project(input, signals.cancel_flag()).map_err(|err| {
+        if let Some(signal) = signals.received_signal() {
+            Box::new(crate::SignalAbortError {
+                signal,
+                message: format!("render cancelled by signal {signal}"),
+            }) as Box<dyn Error>
+        } else {
+            err
+        }
+    })?;
     refuse_protected_destination(input, &prepared.project, output)?;
     let signal = hex_export::ExportSignal::Main;
     let frames =
         hex_export::controlled_frame_count(prepared.revision.arrangement(), 0, None, &signal)?;
+    let control = ExportControl::default();
+    let render_control = control.clone();
     let destination = output.to_owned();
-    let report = std::thread::Builder::new()
+    let (done_tx, done_rx) = mpsc::channel();
+    let worker = std::thread::Builder::new()
         .name("hex-export".into())
         .stack_size(EXPORT_STACK_BYTES)
         .spawn(move || {
@@ -69,7 +83,7 @@ pub fn render_project(input: &Path, output: &Path) -> Result<(), Box<dyn Error>>
                 } else {
                     Some(&mut prepared.pages)
                 };
-            hex_export::render_prepared_with_options(
+            let result = hex_export::render_prepared_with_options(
                 hex_export::ExportJobSpec {
                     path: &destination,
                     revision: prepared.revision,
@@ -78,15 +92,42 @@ pub fn render_project(input: &Path, output: &Path) -> Result<(), Box<dyn Error>>
                     frames,
                     signal,
                     format: ExportFormat::default(),
-                    control: &ExportControl::default(),
+                    control: &render_control,
                     publication: &hex_export::Publication::CreateNew,
                 },
                 ExportOptions::default(),
                 pages,
-            )
-        })?
-        .join()
-        .map_err(|_| "export worker stopped")??;
+            );
+            let _ = done_tx.send(result);
+        })?;
+    let render_result = loop {
+        if signals.received_signal().is_some() {
+            control.cancel();
+        }
+        match done_rx.recv_timeout(Duration::from_millis(50)) {
+            Ok(result) => break Some(result),
+            Err(mpsc::RecvTimeoutError::Timeout) => {
+                if signals.received_signal().is_some() {
+                    control.cancel();
+                }
+            }
+            Err(mpsc::RecvTimeoutError::Disconnected) => break None,
+        }
+    };
+    let _ = worker.join();
+    let report = match render_result.ok_or("export worker stopped")? {
+        Ok(report) => report,
+        Err(ExportError::Cancelled) => {
+            if let Some(signal) = signals.received_signal() {
+                return Err(Box::new(crate::SignalAbortError {
+                    signal,
+                    message: format!("render cancelled by signal {signal}"),
+                }));
+            }
+            return Err(Box::new(ExportError::Cancelled));
+        }
+        Err(error) => return Err(Box::new(error)),
+    };
     println!(
         "rendered {} frames to {}",
         report.frames,

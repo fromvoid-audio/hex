@@ -66,20 +66,42 @@ fn open_regular_no_follow(path: &Path) -> io::Result<File> {
         )
         .map_err(io::Error::from)?;
         let file = File::from(fd);
-        if !file.metadata()?.is_file() {
-            return Err(invalid());
+        let meta = file.metadata()?;
+        if meta.is_dir() {
+            return Err(io::Error::new(
+                io::ErrorKind::IsADirectory,
+                "sample database path is a directory",
+            ));
+        }
+        if !meta.is_file() {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "sample database path must be a regular file",
+            ));
         }
         Ok(file)
     }
     #[cfg(not(any(target_os = "linux", target_os = "macos")))]
     {
         let meta = fs::symlink_metadata(path)?;
+        if meta.is_dir() {
+            return Err(io::Error::new(
+                io::ErrorKind::IsADirectory,
+                "sample database path is a directory",
+            ));
+        }
         if meta.file_type().is_symlink() || !meta.file_type().is_file() {
-            return Err(invalid());
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "sample database path must be a regular file",
+            ));
         }
         let file = File::open(path)?;
         if !file.metadata()?.is_file() {
-            return Err(invalid());
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "sample database path must be a regular file",
+            ));
         }
         Ok(file)
     }

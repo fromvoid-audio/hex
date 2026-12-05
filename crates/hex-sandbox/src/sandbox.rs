@@ -112,22 +112,27 @@ impl Sandbox {
         cx.notify();
     }
     fn theme(&mut self, cx: &mut Context<Self>) {
-        let light = theme::preferences() == hex_preferences::ThemePreferences::default();
-        theme::apply_preferences(if light {
-            hex_preferences::ThemePreferences {
-                background: hex_preferences::RgbColor::new(225, 229, 238),
-                text: hex_preferences::RgbColor::new(24, 27, 34),
-                primary: hex_preferences::RgbColor::new(145, 25, 45),
-                secondary: hex_preferences::RgbColor::new(16, 70, 145),
-            }
-        } else {
-            hex_preferences::ThemePreferences::default()
-        });
+        let light = theme::preferences_in(cx) == hex_preferences::ThemePreferences::default();
+        theme::apply_preferences_in(
+            cx,
+            if light {
+                hex_preferences::ThemePreferences {
+                    background: hex_preferences::RgbColor::new(225, 229, 238),
+                    text: hex_preferences::RgbColor::new(24, 27, 34),
+                    primary: hex_preferences::RgbColor::new(145, 25, 45),
+                    secondary: hex_preferences::RgbColor::new(16, 70, 145),
+                }
+            } else {
+                hex_preferences::ThemePreferences::default()
+            },
+        );
         for sample in self.samples.values() {
             if let Err(error) = sample.update(cx, |sample, cx| sample.restyle(cx)) {
                 self.error = Some(error);
             }
         }
+        self.compositions
+            .update(cx, |gallery, cx| gallery.restyle(cx));
         cx.notify();
     }
     fn key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {

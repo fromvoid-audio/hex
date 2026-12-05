@@ -16,7 +16,7 @@ const STREAM_MAX_HEADER_COUNT: usize = 1024;
 const STREAM_MAX_WINDOW_FRAMES: usize = 65_536;
 const STREAM_MAX_MANIFEST_BYTES: usize = 16 * 1024 * 1024;
 
-pub(super) fn stream_reader_limits() -> VerifiedWavReaderLimits {
+pub(crate) fn stream_reader_limits() -> VerifiedWavReaderLimits {
     VerifiedWavReaderLimits::new(
         WavReaderLimits::new(
             STREAM_MAX_FILE_BYTES,
@@ -67,7 +67,7 @@ fn same_existing_file(left: &Path, right: &Path) -> bool {
         )
 }
 
-pub(super) fn refuse_protected_destination(
+pub(crate) fn refuse_protected_destination(
     input_project: &Path,
     project: &Project,
     destination: &Path,

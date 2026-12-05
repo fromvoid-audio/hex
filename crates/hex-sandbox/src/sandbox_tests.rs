@@ -361,3 +361,35 @@ fn numeric_kind_pages_navigate_without_mixing_configurations(cx: &mut TestAppCon
     visual.run_until_parked();
     view.read_with(cx, |s, _| assert_eq!(s.page().name, "knob"));
 }
+
+#[gpui::test]
+fn sandbox_theme_toggle_restyles_compositions_gallery(cx: &mut TestAppContext) {
+    let _restore = RestoreTheme(theme::preferences());
+    let (handle, view) = open(cx);
+    let mut visual = VisualTestContext::from_window(handle, cx);
+    visual.run_until_parked();
+
+    let dark_bg = view.read_with(cx, |_, cx| {
+        theme::color_in(cx, theme::PaletteRole::Background)
+    });
+    assert_eq!(
+        dark_bg,
+        hex_preferences::ThemePreferences::default()
+            .background
+            .packed()
+    );
+    assert!(!view.read_with(cx, |s, cx| s.compositions.read(cx).is_alternate()));
+
+    view.update(&mut visual, |s, cx| s.theme(cx));
+    visual.run_until_parked();
+
+    let light_bg = view.read_with(cx, |_, cx| {
+        theme::color_in(cx, theme::PaletteRole::Background)
+    });
+    assert_ne!(light_bg, dark_bg);
+    assert!(view.read_with(cx, |s, cx| s.compositions.read(cx).is_alternate()));
+
+    view.update(&mut visual, |s, cx| s.theme(cx));
+    visual.run_until_parked();
+    assert!(!view.read_with(cx, |s, cx| s.compositions.read(cx).is_alternate()));
+}

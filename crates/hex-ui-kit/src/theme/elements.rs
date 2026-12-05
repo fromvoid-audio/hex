@@ -1,0 +1,366 @@
+//! Track/clip/section semantic element colors, waveform inks, and fade-handle tokens.
+
+use super::{
+    PaletteRole, color, contrast_ratio, current_tokens,
+    palette::{contrast_text, darken, lighten, mix},
+    readable_text,
+};
+
+/// Reusable element palette for tracks, collections and other semantic markers.
+/// Fixed, restrained hues are mixed with the active neutral surfaces.
+#[derive(Clone, Copy)]
+pub struct ElementColors {
+    pub muted: u32,
+    pub accent: u32,
+    pub muted_text: u32,
+    pub accent_text: u32,
+}
+
+pub fn element_colors(identity: hex_project::ElementColor) -> ElementColors {
+    current_tokens().elements[identity as usize]
+}
+
+pub(super) fn resolve_element_colors(
+    identity: hex_project::ElementColor,
+    surface: u32,
+) -> ElementColors {
+    use hex_project::ElementColor;
+    // Frame r188's eight hue families use the bright clip shade as the accent;
+    // the existing surface mix and contrast-bound darkening resolve the other tiers.
+    let hue = match identity {
+        ElementColor::Gray => 0xa4a4a4,
+        ElementColor::Red => 0xce7967,
+        ElementColor::Orange => 0xd79659,
+        ElementColor::Amber => 0xc5ae5b,
+        ElementColor::Olive => 0x95b56b,
+        ElementColor::Green => 0x6bb68b,
+        ElementColor::Cyan => 0x6bb3aa,
+        ElementColor::Blue => 0x809fca,
+        ElementColor::Violet => 0xb780ad,
+        ElementColor::Rose => 0xd37c94,
+    };
+    // Neutral markers stay neutral even when a custom surface is tinted.
+    let surface = if identity == ElementColor::Gray {
+        let channel = ((surface >> 16 & 255) + (surface >> 8 & 255) + (surface & 255)) / 3;
+        channel * 0x010101
+    } else {
+        surface
+    };
+    let muted = mix(surface, hue, 0.82);
+    let accent = mix(surface, hue, 0.98);
+    ElementColors {
+        muted,
+        accent,
+        muted_text: contrast_text(muted, 0x000000),
+        accent_text: contrast_text(accent, 0x000000),
+    }
+}
+
+/// Actual backdrop used by the clip's shared waveform painter. Paint context
+/// never participates in the waveform geometry cache or saved project state.
+#[derive(Clone, Copy)]
+pub enum ClipWaveformBackground {
+    Arrangement {
+        flavor: hex_project::ClipFlavor,
+        selected: bool,
+    },
+    Events,
+    Source,
+}
+
+/// Shared fade-handle feedback; capture and receipt owners choose the state.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FadeHandleState {
+    Idle,
+    Hover,
+    Active,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct FadeHandleStyle {
+    pub fill: u32,
+    pub stroke: u32,
+}
+
+pub fn fade_handle_style(state: FadeHandleState) -> FadeHandleStyle {
+    let (color, opacity) = match state {
+        FadeHandleState::Idle => {
+            return FadeHandleStyle {
+                fill: 0x00000020,
+                stroke: 0x000000cc,
+            };
+        }
+        FadeHandleState::Hover => (color(PaletteRole::Secondary), 0x59),
+        FadeHandleState::Active => (color(PaletteRole::Primary), 0xbf),
+    };
+    FadeHandleStyle {
+        fill: (color << 8) | opacity,
+        stroke: (color << 8) | 0xff,
+    }
+}
+
+#[derive(Clone, Copy)]
+pub(super) struct ClipWaveformInks {
+    pub(super) muted: [u32; 2],
+    pub(super) accent: [u32; 2],
+    pub(super) source: u32,
+    pub(super) events: u32,
+}
+
+impl ClipWaveformInks {
+    pub(super) fn resolve(hue: u32, muted: u32, source: u32, events: u32) -> Self {
+        Self {
+            muted: [false, true].map(|selected| {
+                waveform_ink_for_background(hue, arrangement_clip_body_fill(muted, selected))
+            }),
+            accent: [false, true].map(|selected| {
+                waveform_ink_for_background(hue, arrangement_clip_body_fill(hue, selected))
+            }),
+            source: waveform_ink_for_background(hue, source),
+            events: waveform_ink_for_background(hue, events),
+        }
+    }
+}
+
+pub(super) fn waveform_ink_for_background(hue: u32, background: u32) -> u32 {
+    let dark = mix(0x000000, hue, 0.18);
+    let light = mix(hue, 0xffffff, 0.80);
+    if contrast_ratio(dark, background) >= contrast_ratio(light, background) {
+        dark
+    } else {
+        light
+    }
+}
+
+/// Passive fragments already carry their resolved clip fill, without an owner ID.
+/// Their bounded paint-only tone stays in that hue and changes no sample geometry.
+pub fn waveform_ink_for_fill(fill: u32) -> u32 {
+    waveform_ink_for_background(fill, fill)
+}
+
+/// Constant-time palette query. Resolve relative-luminance contrast once per
+/// theme, including the selected Arrangement body lift. Inactive ink stays
+/// neutral; the existing waveform opacity remains with its presentation owner.
+pub fn clip_waveform_ink(
+    identity: hex_project::ElementColor,
+    background: ClipWaveformBackground,
+    active: bool,
+) -> u32 {
+    let theme = current_tokens();
+    let hue = if active {
+        identity
+    } else {
+        hex_project::ElementColor::Gray
+    };
+    let inks = theme.clip_waveform_inks[hue as usize];
+    match background {
+        ClipWaveformBackground::Arrangement { flavor, selected } => {
+            if !active {
+                return theme.inactive_waveform_inks[usize::from(selected)];
+            }
+            let values = match flavor {
+                hex_project::ClipFlavor::Muted => inks.muted,
+                hex_project::ClipFlavor::Accent => inks.accent,
+            };
+            values[usize::from(selected)]
+        }
+        ClipWaveformBackground::Events => inks.events,
+        ClipWaveformBackground::Source => inks.source,
+    }
+}
+
+/// Darken the track hue by removing neutral light, increasing saturation without
+/// shifting its hue. Resolve once per theme; retain 4.5:1 contrast for the existing
+/// note ink and Console foregrounds, including historical gray.
+pub(super) fn muted_clip_fill(accent: u32) -> u32 {
+    (0..=40)
+        .rev()
+        .map(|amount| darken(accent, amount))
+        .find(|fill| contrast_ratio(*fill, 0x000000) >= 4.5)
+        .unwrap_or(accent)
+}
+
+/// Black shading above a clip's fade envelope, at 40 percent opacity. Shared
+/// canonical and projected clip layers use it independently of curve/handle ink.
+pub const CLIP_FADE_SHADE: u32 = 0x00000066;
+
+const CLIP_SELECTION_LIFT: u32 = 22;
+
+/// Additional white mixed into selected Arrangement bodies after the ordinary
+/// selection lift. Header strips and Console cells retain their own fills.
+const SELECTED_CLIP_BODY_WHITENING: f32 = 0.35;
+
+/// Derive the Arrangement content surface from its unselected header color.
+/// This changes no geometry and requires no project traversal.
+pub fn arrangement_clip_body_fill(header: u32, selected: bool) -> u32 {
+    if selected {
+        mix(
+            lighten(header, CLIP_SELECTION_LIFT),
+            0xffffff,
+            SELECTED_CLIP_BODY_WHITENING,
+        )
+    } else {
+        header
+    }
+}
+
+/// A restrained loop accent that moves away from the title foreground.
+#[derive(Clone, Copy)]
+pub struct ClipHeaderRamp {
+    start: u32,
+    end: u32,
+}
+
+impl ClipHeaderRamp {
+    pub fn new(fill: u32) -> Self {
+        let text = readable_text(fill, color(PaletteRole::Text));
+        let toward = if contrast_ratio(text, 0xffffff) >= contrast_ratio(text, 0) {
+            0xffffff
+        } else {
+            0
+        };
+        Self {
+            start: mix(fill, toward, 0.16),
+            end: fill,
+        }
+    }
+
+    pub fn color(self, phase: f32) -> u32 {
+        mix(self.start, self.end, phase)
+    }
+}
+
+/// Shared clip palette for Console cells, drag previews and unselected titles.
+/// The persisted `Muted` flavor is darker and more saturated; Accent keeps the track hue.
+/// Track strips, sections and browser marker palettes retain their own surfaces.
+pub fn clip_fill(
+    color: hex_project::ElementColor,
+    flavor: hex_project::ClipFlavor,
+    selected: bool,
+) -> u32 {
+    let theme = current_tokens();
+    let base = match flavor {
+        hex_project::ClipFlavor::Muted => theme.muted_clip_fills[color as usize],
+        hex_project::ClipFlavor::Accent => theme.elements[color as usize].accent,
+    };
+    if selected {
+        lighten(base, CLIP_SELECTION_LIFT)
+    } else {
+        base
+    }
+}
+
+pub(super) const INACTIVE_CLIP_FILL: u32 = 0x777777;
+const INACTIVE_CLIP_SELECTED_FILL: u32 = 0x858585;
+
+/// Inactive clips share a subdued neutral fill across track hues and color flavors.
+pub fn clip_activity_fill(
+    color: hex_project::ElementColor,
+    flavor: hex_project::ClipFlavor,
+    selected: bool,
+    active: bool,
+) -> u32 {
+    if active {
+        clip_fill(color, flavor, selected)
+    } else if selected {
+        INACTIVE_CLIP_SELECTED_FILL
+    } else {
+        INACTIVE_CLIP_FILL
+    }
+}
+
+pub fn arrangement_clip_activity_body_fill(header: u32, selected: bool, active: bool) -> u32 {
+    if active {
+        arrangement_clip_body_fill(header, selected)
+    } else if selected {
+        INACTIVE_CLIP_SELECTED_FILL
+    } else {
+        header
+    }
+}
+
+/// The neutral outline still distinguishes a selected or hovered inactive clip.
+pub fn clip_activity_outline(active: bool, role: PaletteRole) -> u32 {
+    if active {
+        color(role)
+    } else if role == PaletteRole::ClipOutline {
+        0x606060
+    } else {
+        0x999999
+    }
+}
+
+pub fn clip_detail_opacity(active: bool) -> f32 {
+    if active { 1.0 } else { 0.28 }
+}
+
+#[derive(Clone, Copy)]
+pub struct SectionFocusHatch {
+    pub angle_degrees: f32,
+    pub spacing: f32,
+    pub alpha: u8,
+    pub stroke_device_px: f32,
+    pub outline_device_px: f32,
+}
+
+pub const SECTION_FOCUS_HATCH: SectionFocusHatch = SectionFocusHatch {
+    angle_degrees: 45.0,
+    spacing: 8.0,
+    alpha: 0x59,
+    stroke_device_px: 1.0,
+    outline_device_px: 2.0,
+};
+
+pub fn section_focus_ink(identity: hex_project::ElementColor) -> u32 {
+    (element_colors(identity).accent << 8) | u32::from(SECTION_FOCUS_HATCH.alpha)
+}
+
+/// Translucent arranger background wash behind focused section intervals.
+/// Keeps alternating bar bands, grid lines, track selection, and clips legible.
+pub const SECTION_FOCUS_BACKGROUND_TINT_OPACITY: f32 = 0.14;
+
+pub fn section_focus_background_tint(identity: hex_project::ElementColor) -> u32 {
+    element_colors(identity).accent
+}
+
+/// Marker-only edits stay near-hollow across identities and selected states.
+pub const SECTION_MARKER_ONLY_OUTLINE_DEVICE_PX: f32 = 2.0;
+
+pub fn section_marker_only_colors(
+    identity: hex_project::ElementColor,
+    selected: bool,
+) -> (u32, u32) {
+    (
+        arrangement_clip_body_fill(
+            mix(
+                color(PaletteRole::Surface),
+                element_colors(identity).muted,
+                0.08,
+            ),
+            selected,
+        ),
+        color(PaletteRole::Primary),
+    )
+}
+
+/// Restrained Main section surfaces share the clip body selection lift and
+/// primary outline. Unselected identity and hover remain unchanged.
+pub fn section_colors(
+    identity: hex_project::ElementColor,
+    selected: bool,
+    hovered: bool,
+) -> (u32, u32, u32) {
+    let surface = color(PaletteRole::Surface);
+    let hue = element_colors(identity).muted;
+    let base = mix(surface, hue, if hovered { 0.44 } else { 0.30 });
+    let fill = arrangement_clip_body_fill(base, selected);
+    let text = contrast_text(fill, color(PaletteRole::Text));
+    let border = if selected {
+        color(PaletteRole::Primary)
+    } else if hovered {
+        mix(hue, text, 0.4)
+    } else {
+        mix(surface, hue, 0.5)
+    };
+    (fill, text, border)
+}

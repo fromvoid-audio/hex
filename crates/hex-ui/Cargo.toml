@@ -68,6 +68,7 @@ hex-diagnostics = { path = "../hex-diagnostics" }
 hex-report = { path = "../hex-report" }
 hex-session = { path = "../hex-session" }
 hex-project = { path = "../hex-project" }
+hex-devices = { path = "../hex-devices" }
 hex-engine = { path = "../hex-engine" }
 hex-audio = { path = "../hex-audio" }
 hex-library = { path = "../hex-library" }
@@ -85,7 +86,6 @@ image = { version = "=0.25.9", default-features = false }
 # Complete control-side EQ upgrade project save/reopen fixture only.
 hex-ui-model = { path = "../hex-ui-model", features = ["test-support"] }
 hex-storage = { path = "../hex-storage" }
-hex-devices = { path = "../hex-devices" }
 hex-audio = { path = "../hex-audio", features = ["worker-test-support"] }
 hex-media = { path = "../hex-media" }
 resvg = { version = "=0.45.1", default-features = false }

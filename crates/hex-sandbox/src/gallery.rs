@@ -24,27 +24,43 @@ use std::collections::HashMap;
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 enum Entry {
     Vector,
+    Sampler,
     Utility,
     Saturator,
     Eq8,
     Eq,
     Compressor,
     Gate,
+    Limiter,
     AutoPan,
+    Filter,
+    Overdrive,
+    Delay,
+    Reverb,
+    Chorus,
+    Shifter,
     Instrument,
     Effect,
     Unsupported,
     Parts,
 }
-const ENTRIES: [Entry; 12] = [
+const ENTRIES: [Entry; 20] = [
     Entry::Vector,
+    Entry::Sampler,
     Entry::Utility,
     Entry::Saturator,
     Entry::Eq8,
     Entry::Eq,
     Entry::Compressor,
     Entry::Gate,
+    Entry::Limiter,
     Entry::AutoPan,
+    Entry::Filter,
+    Entry::Overdrive,
+    Entry::Delay,
+    Entry::Reverb,
+    Entry::Chorus,
+    Entry::Shifter,
     Entry::Instrument,
     Entry::Effect,
     Entry::Unsupported,
@@ -54,13 +70,21 @@ impl Entry {
     fn label(self) -> &'static str {
         match self {
             Self::Vector => "vector / operator",
+            Self::Sampler => "sampler",
             Self::Utility => "mix",
             Self::Saturator => "saturator",
             Self::Eq8 => "eq8",
             Self::Eq => "eq",
             Self::Compressor => "compressor",
             Self::Gate => "gate",
+            Self::Limiter => "limiter",
             Self::AutoPan => "pan",
+            Self::Filter => "filter",
+            Self::Overdrive => "overdrive",
+            Self::Delay => "delay",
+            Self::Reverb => "reverb",
+            Self::Chorus => "chorus",
+            Self::Shifter => "shifter",
             Self::Instrument => "generic instrument",
             Self::Effect => "generic effect",
             Self::Unsupported => "unsupported state",
@@ -70,13 +94,21 @@ impl Entry {
     fn key(self) -> &'static str {
         match self {
             Self::Vector => "vector",
+            Self::Sampler => "sampler",
             Self::Utility => "utility",
             Self::Saturator => "saturator",
             Self::Eq8 => "eq8",
             Self::Eq => "eq",
             Self::Compressor => "compressor",
             Self::Gate => "gate",
+            Self::Limiter => "limiter",
             Self::AutoPan => "auto-pan",
+            Self::Filter => "filter",
+            Self::Overdrive => "overdrive",
+            Self::Delay => "delay",
+            Self::Reverb => "reverb",
+            Self::Chorus => "chorus",
+            Self::Shifter => "shifter",
             Self::Instrument => "instrument",
             Self::Effect => "effect",
             Self::Unsupported => "unsupported",
@@ -87,11 +119,13 @@ impl Entry {
         match self {
             Self::Vector => device_composition::VECTOR_WIDTH,
             Self::Utility => device_composition::UTILITY_FRAME_WIDTH,
-            Self::AutoPan => device_composition::AUTO_PAN_FRAME_WIDTH,
-            Self::Saturator => device_composition::SATURATOR_FRAME_WIDTH,
-            Self::Eq8 | Self::Eq => device_composition::EQ8_FRAME_WIDTH,
+            Self::AutoPan | Self::Limiter => device_composition::AUTO_PAN_FRAME_WIDTH,
+            Self::Saturator | Self::Filter | Self::Overdrive | Self::Reverb | Self::Shifter => {
+                device_composition::SATURATOR_FRAME_WIDTH
+            }
+            Self::Eq8 | Self::Eq | Self::Sampler => device_composition::EQ8_FRAME_WIDTH,
             Self::Compressor => device_composition::COMPRESSOR_FRAME_WIDTH,
-            Self::Gate => device_composition::GATE_FRAME_WIDTH,
+            Self::Gate | Self::Delay | Self::Chorus => device_composition::GATE_FRAME_WIDTH,
             _ => device_composition::GENERIC_FRAME_WIDTH,
         }
     }
@@ -104,7 +138,14 @@ impl Entry {
                 | Self::Eq
                 | Self::Compressor
                 | Self::Gate
+                | Self::Limiter
                 | Self::AutoPan
+                | Self::Filter
+                | Self::Overdrive
+                | Self::Delay
+                | Self::Reverb
+                | Self::Chorus
+                | Self::Shifter
                 | Self::Effect
                 | Self::Unsupported
         )
@@ -112,13 +153,15 @@ impl Entry {
     fn counts(self) -> (usize, usize, usize) {
         match self {
             Self::Vector => (26, 4, 1),
+            Self::Sampler => (6, 2, 1),
             Self::Utility => (4, 6, 1),
-            Self::Saturator => (3, 0, 1),
+            Self::Saturator | Self::Filter | Self::Overdrive | Self::Reverb | Self::Shifter => {
+                (3, 0, 1)
+            }
             Self::Eq8 => (4, 8, 9),
             Self::Eq => (4, 9, 3),
-            Self::Compressor => (6, 0, 0),
-            Self::Gate => (6, 0, 0),
-            Self::AutoPan => (3, 0, 0),
+            Self::Compressor | Self::Gate | Self::Delay | Self::Chorus => (6, 0, 0),
+            Self::AutoPan | Self::Limiter => (3, 0, 0),
             Self::Unsupported => (0, 0, 0),
             Self::Parts => (3, 1, 1),
             _ => (3, 1, 1),
@@ -537,6 +580,17 @@ impl Gallery {
         self.focus_first(window, cx);
         cx.notify();
     }
+    pub(super) fn restyle(&mut self, cx: &mut Context<Self>) {
+        self.alternate = theme::preferences_in(cx) != hex_preferences::ThemePreferences::default();
+        for fixture in self.fixtures.values() {
+            fixture.sync(self.disabled, cx);
+        }
+        cx.notify();
+    }
+    #[cfg(all(test, feature = "ui-test-support"))]
+    pub(super) fn is_alternate(&self) -> bool {
+        self.alternate
+    }
     fn set_alternate(&mut self, alternate: bool, cx: &mut Context<Self>) {
         let palette = if alternate {
             alternate_palette()
@@ -544,10 +598,11 @@ impl Gallery {
             hex_preferences::ThemePreferences::default()
         };
         if theme::colors_are_legible(palette) {
-            self.alternate = alternate;
-            theme::apply_preferences(palette);
+            theme::apply_preferences_in(cx, palette);
+            self.restyle(cx);
+        } else {
+            cx.notify();
         }
-        cx.notify();
     }
     fn key_down(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         match event.keystroke.key.as_str() {
@@ -591,8 +646,11 @@ impl Render for Gallery {
         self.ensure_fixture(cx);
         self.observe_vector_focus(window, cx);
         let mut navigation = div()
+            .id("gallery-navigation")
             .w(px(154.0))
             .flex_shrink_0()
+            .min_h_0()
+            .overflow_y_scroll()
             .flex()
             .flex_col()
             .gap(px(3.0));

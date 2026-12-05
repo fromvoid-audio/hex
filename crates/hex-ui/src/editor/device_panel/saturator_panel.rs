@@ -5,10 +5,10 @@ use super::{
 };
 use crate::theme;
 use gpui::{Context, Div, ElementId, Stateful, div, prelude::*, px, rgb};
+use hex_devices::device_previews::SaturatorTransferCurve;
+use hex_devices::device_view::{NativeDeviceClass, NativeDeviceView};
 use hex_lattice_contract::{NativeDeviceState, ParameterId};
 use hex_project::DeviceId;
-use hex_ui_kit::device_previews::SaturatorTransferCurve;
-use hex_ui_kit::device_view::{NativeDeviceClass, NativeDeviceView};
 
 pub(super) const FRAME_WIDTH: f32 = crate::device_composition::SATURATOR_FRAME_WIDTH;
 const DRIVE: ParameterId = ParameterId::from_static(1);
@@ -74,7 +74,7 @@ fn preview(
         },
         |view| &mut view.device_panel.saturator_previews,
         |draft| {
-            hex_ui_kit::device_previews::native_saturator_transfer_curve(draft)
+            hex_devices::device_previews::native_saturator_transfer_curve(draft)
                 .map_err(|error| error.to_string())
         },
     )

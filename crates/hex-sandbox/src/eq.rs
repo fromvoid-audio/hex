@@ -1,10 +1,11 @@
-//! Audio-free EQ catalog using the production response graph and shared
-//! `hex-ui-kit::eq_panel` axes, sampling, selection, and node geometry.
+//! Audio-free EQ catalog using the production response graph, shared
+//! `hex-devices::eq_panel` math, and `hex-ui-kit::eq_panel` display adapters.
 //! The fixture owns disposable EQ state only; it does not maintain a parallel
 //! undo stack, async action queue, or production worker choreography.
 use super::*;
 use hex_devices::eq::{self, EqState, Node, NodeId, NodeKind};
-use hex_ui_kit::eq_panel::{axes, group_move, node_geometry, sampling, selection};
+use hex_devices::eq_panel::{group_move, node_geometry, sampling, selection};
+use hex_ui_kit::eq_panel::{axes, node_geometry as ui_node_geometry};
 use hex_widgets::{
     NumericControlEvent, NumericEventPhase, ResponseGraphEvent, ResponseGraphMarqueeEvent,
     ResponseGraphMarqueePhase, ResponseGraphPhase, SelectorChanged, ToggleChanged,
@@ -375,12 +376,7 @@ fn handle_marquee(
 }
 
 fn set_position(node: &mut Node, position: [f32; 2]) {
-    let (frequency, vertical) = group_move::values(node.kind, position, [0.0, 0.0], 48_000);
-    node.frequency_hz = frequency;
-    match vertical {
-        group_move::Vertical::Gain(value) => node.gain_db = value,
-        group_move::Vertical::Q(value) => node.q = value,
-    }
+    group_move::apply_node_position(node, position, 48_000);
 }
 
 fn handle_graph_event(
@@ -551,7 +547,7 @@ pub(super) fn sync(fixture: &Fixture, disabled: bool, cx: &mut Context<Gallery>)
         }
         graph.set_editable(!disabled, cx);
         graph.set_creation_enabled(!disabled);
-        graph.set_creation_hint_resolver(show_hint.then_some(node_geometry::creation_hint), cx);
+        graph.set_creation_hint_resolver(show_hint.then_some(ui_node_geometry::creation_hint), cx);
         graph.set_blank_marquee_enabled(!disabled, cx);
         let _ = graph.set_axes(Some(axes::frequency_axes(48_000)), cx);
         let _ = graph.set_model(

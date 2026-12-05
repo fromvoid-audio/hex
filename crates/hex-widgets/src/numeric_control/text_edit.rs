@@ -8,9 +8,7 @@ impl NumericControl {
         self.editing.0.set(false);
         self.text_modified = false;
         self.invalid_text = false;
-        self.selected = 0..0;
-        self.reversed = false;
-        self.marked = None;
+        self.edit.reset_selection();
     }
 
     pub(super) fn text_index_for_point(&self, at: Point<Pixels>) -> usize {
@@ -21,18 +19,20 @@ impl NumericControl {
             return 0;
         }
         if at.y > bounds.bottom() {
-            return self.text.len();
+            return self.edit.len();
         }
         let shaped = line.closest_index_for_x(at.x - self.last_origin_x.unwrap_or(bounds.left()));
-        let offset = self.value_text_case().source_offset(&self.text, shaped);
-        text_grapheme::hit(&self.text, offset)
+        let offset = self
+            .value_text_case()
+            .source_offset(self.edit.text(), shaped);
+        text_grapheme::hit(self.edit.text(), offset)
     }
 
     pub(super) fn enter(&mut self, _: &NumericEnter, _: &mut Window, cx: &mut Context<Self>) {
         self.text_mouse = None;
         self.text_click.clear();
         cx.stop_propagation();
-        if !self.editing.is_editing() || self.marked.is_some() {
+        if !self.editing.is_editing() || self.edit.marked().is_some() {
             return;
         }
         if self.deferred_text {
@@ -72,7 +72,8 @@ impl NumericControl {
                         gesture: None,
                     });
                 }
-                self.text = self.spec.format(value).unwrap_or_default();
+                self.edit
+                    .set_plain_text(self.spec.format(value).unwrap_or_default());
                 self.end_text_edit();
                 cx.notify();
             }
@@ -103,7 +104,7 @@ impl NumericControl {
         if !self.editing.is_editing() {
             return Ok(());
         }
-        if self.marked.is_some() {
+        if self.edit.marked().is_some() {
             return Err(NumericError::InvalidText);
         }
         if self.deferred_text {
@@ -149,7 +150,7 @@ impl NumericControl {
                 gesture: None,
             });
         }
-        self.text = self.spec.format(value)?;
+        self.edit.set_plain_text(self.spec.format(value)?);
         self.end_text_edit();
         cx.notify();
         Ok(())
@@ -183,7 +184,7 @@ impl NumericControl {
         if !self.editing.is_editing() {
             return Ok(None);
         }
-        if self.marked.is_some() {
+        if self.edit.marked().is_some() {
             return Err(NumericError::InvalidText);
         }
         if self.deferred_text {
@@ -220,10 +221,11 @@ impl NumericControl {
     pub(super) fn finalized_text_value(&self) -> Result<f64, NumericError> {
         // A display codec may round the exact value. Focusing then leaving its
         // readout is not an edit; explicit input of that same text is an edit.
-        if !self.text_modified && self.text == self.spec.format(self.value)? {
+        if !self.text_modified && self.edit.text() == self.spec.format(self.value)? {
             Ok(self.value)
         } else {
-            self.spec.parse_with_current(&self.text, Some(self.value))
+            self.spec
+                .parse_with_current(self.edit.text(), Some(self.value))
         }
     }
 
@@ -240,7 +242,7 @@ impl NumericControl {
             if press.dragging {
                 self.value = finalized.value;
                 self.draft = finalized.value;
-                self.text = finalized.formatted;
+                self.edit.set_plain_text(finalized.formatted);
             }
             self.end_text_edit();
             self.active_gesture = None;
@@ -252,7 +254,7 @@ impl NumericControl {
         }
         self.value = finalized.value;
         self.draft = finalized.value;
-        self.text = finalized.formatted;
+        self.edit.set_plain_text(finalized.formatted);
         self.end_text_edit();
         cx.notify();
     }
@@ -261,7 +263,8 @@ impl NumericControl {
         if self.finish_edit(cx).is_err() && self.revert_invalid_on_blur {
             self.invalidate_pending_text();
             self.end_text_edit();
-            self.text = self.spec.format(self.value).unwrap_or_default();
+            self.edit
+                .set_plain_text(self.spec.format(self.value).unwrap_or_default());
             cx.notify();
         }
     }
@@ -274,22 +277,20 @@ impl NumericControl {
             self.cancel(cx);
         } else if self.editing.is_editing() {
             self.end_text_edit();
-            self.text = self.spec.format(self.value).unwrap_or_default();
+            self.edit
+                .set_plain_text(self.spec.format(self.value).unwrap_or_default());
             cx.notify();
         }
     }
 
     pub(super) fn edit_left(&mut self, extend: bool, cx: &mut Context<Self>) {
         if self.editing.is_editing() {
-            let target = if extend || self.selected.is_empty() {
-                text_grapheme::previous(&self.text, self.cursor())
-            } else {
-                self.selected.start
-            };
+            self.caret_activity = self.caret_activity.wrapping_add(1);
+            self.invalidate_text_pointer_selection();
             if extend {
-                self.select_to(target);
+                self.edit.select_left();
             } else {
-                self.move_to(target);
+                self.edit.left();
             }
             cx.notify();
         } else {
@@ -299,15 +300,12 @@ impl NumericControl {
 
     pub(super) fn edit_right(&mut self, extend: bool, cx: &mut Context<Self>) {
         if self.editing.is_editing() {
-            let target = if extend || self.selected.is_empty() {
-                text_grapheme::next(&self.text, self.cursor())
-            } else {
-                self.selected.end
-            };
+            self.caret_activity = self.caret_activity.wrapping_add(1);
+            self.invalidate_text_pointer_selection();
             if extend {
-                self.select_to(target);
+                self.edit.select_right();
             } else {
-                self.move_to(target);
+                self.edit.right();
             }
             cx.notify();
         } else {
@@ -324,8 +322,7 @@ impl NumericControl {
         self.invalidate_text_pointer_selection();
         cx.stop_propagation();
         if self.editing.is_editing() {
-            self.selected = 0..self.text.len();
-            self.reversed = false;
+            self.edit.select_all();
             cx.notify();
         }
     }
@@ -333,7 +330,9 @@ impl NumericControl {
     pub(super) fn home(&mut self, _: &NumericHome, _: &mut Window, cx: &mut Context<Self>) {
         cx.stop_propagation();
         if self.editing.is_editing() {
-            self.move_to(0);
+            self.caret_activity = self.caret_activity.wrapping_add(1);
+            self.invalidate_text_pointer_selection();
+            self.edit.home();
             cx.notify();
         }
     }
@@ -341,7 +340,9 @@ impl NumericControl {
     pub(super) fn end(&mut self, _: &NumericEnd, _: &mut Window, cx: &mut Context<Self>) {
         cx.stop_propagation();
         if self.editing.is_editing() {
-            self.move_to(self.text.len());
+            self.caret_activity = self.caret_activity.wrapping_add(1);
+            self.invalidate_text_pointer_selection();
+            self.edit.end();
             cx.notify();
         }
     }
@@ -373,8 +374,7 @@ impl NumericControl {
     pub(super) fn copy(&mut self, _: &NumericCopy, _: &mut Window, cx: &mut Context<Self>) {
         cx.stop_propagation();
         if self.editing.is_editing()
-            && let Some(text) = self.text.get(self.selected.clone())
-            && !text.is_empty()
+            && let Some(text) = self.edit.selected_text()
         {
             cx.write_to_clipboard(ClipboardItem::new_string(text.to_owned()));
         }
@@ -383,8 +383,7 @@ impl NumericControl {
     pub(super) fn cut(&mut self, _: &NumericCut, window: &mut Window, cx: &mut Context<Self>) {
         cx.stop_propagation();
         if self.editing.is_editing()
-            && let Some(text) = self.text.get(self.selected.clone())
-            && !text.is_empty()
+            && let Some(text) = self.edit.selected_text()
         {
             cx.write_to_clipboard(ClipboardItem::new_string(text.to_owned()));
             self.replace_text_in_range(None, "", window, cx);
@@ -403,9 +402,9 @@ impl NumericControl {
     pub(crate) fn value_string(&self) -> String {
         if self.editing.is_editing() {
             if self.deferred_text {
-                self.text.clone()
+                self.edit.text().to_owned()
             } else {
-                self.style.text_case.present(&self.text)
+                self.style.text_case.present(self.edit.text())
             }
         } else if let Some((value, text)) = &self.external_display
             && *value == self.draft
@@ -426,14 +425,6 @@ impl NumericControl {
         }
     }
 
-    pub(crate) fn cursor(&self) -> usize {
-        if self.reversed {
-            self.selected.start
-        } else {
-            self.selected.end
-        }
-    }
-
     pub(crate) fn invalidate_text_pointer_selection(&mut self) {
         self.text_mouse = None;
         self.text_click.clear();
@@ -442,38 +433,46 @@ impl NumericControl {
     pub(crate) fn move_to(&mut self, offset: usize) {
         self.caret_activity = self.caret_activity.wrapping_add(1);
         self.invalidate_text_pointer_selection();
-        let offset = offset.min(self.text.len());
-        self.selected = offset..offset;
-        self.reversed = false;
+        self.edit.move_to(offset);
     }
 
     pub(crate) fn select_to(&mut self, offset: usize) {
         self.caret_activity = self.caret_activity.wrapping_add(1);
         self.invalidate_text_pointer_selection();
-        let offset = offset.min(self.text.len());
-        if self.reversed {
-            self.selected.start = offset;
-        } else {
-            self.selected.end = offset;
+        self.edit.select_to(offset);
+    }
+
+    pub(crate) fn delete_backward(&mut self, _: &mut Window, cx: &mut Context<Self>) {
+        if !self.is_editing() {
+            return;
         }
-        if self.selected.end < self.selected.start {
-            self.reversed = !self.reversed;
-            self.selected = self.selected.end..self.selected.start;
+        self.caret_activity = self.caret_activity.wrapping_add(1);
+        cx.notify();
+        self.invalidate_text_pointer_selection();
+        let policy = self.text_edit_policy();
+        if let Ok(outcome) = self.edit.backspace(policy) {
+            if outcome.changed {
+                self.invalidate_pending_text();
+            }
+            self.text_modified |= outcome.changed;
+            self.invalid_text = false;
         }
     }
 
-    pub(crate) fn delete_backward(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.selected.is_empty() {
-            self.selected = text_grapheme::previous(&self.text, self.cursor())..self.cursor();
+    pub(crate) fn delete_forward(&mut self, _: &mut Window, cx: &mut Context<Self>) {
+        if !self.is_editing() {
+            return;
         }
-        self.replace_text_in_range(None, "", window, cx);
-    }
-
-    pub(crate) fn delete_forward(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.selected.is_empty() {
-            let cursor = self.cursor();
-            self.selected = cursor..text_grapheme::next(&self.text, cursor);
+        self.caret_activity = self.caret_activity.wrapping_add(1);
+        cx.notify();
+        self.invalidate_text_pointer_selection();
+        let policy = self.text_edit_policy();
+        if let Ok(outcome) = self.edit.delete(policy) {
+            if outcome.changed {
+                self.invalidate_pending_text();
+            }
+            self.text_modified |= outcome.changed;
+            self.invalid_text = false;
         }
-        self.replace_text_in_range(None, "", window, cx);
     }
 }

@@ -1,14 +1,16 @@
 //! # Purpose
-//! Run the disposable native widget and device-layout catalog using the real
-//! production `hex-ui-kit` and `hex-ui-model` owners.
+//! Run the disposable native widget, workspace, and device-composition catalog
+//! mounting the real production `hex-ui-kit`, `hex-ui-model`, `hex-widgets`,
+//! and `hex-devices` presentation owners.
 //!
 //! # Dependencies
 //! Uses GPUI, `hex-ui-kit`, `hex-ui-model`, `hex-widgets`, `hex-preferences`,
-//! `hex-project`, and `hex-devices` for prepared device EQ queries.
+//! `hex-project`, and `hex-devices` (pure EQ panel math and offline frequency
+//! response sampling).
 //!
 //! # Does not own
-//! Does not open projects, initialize audio, write preferences, or own
-//! application state.
+//! Does not open or mutate projects, run audio callbacks, persist preferences,
+//! or own live desktop/session state.
 
 mod gallery;
 mod launch;

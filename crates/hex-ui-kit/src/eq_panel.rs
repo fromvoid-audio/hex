@@ -1,10 +1,8 @@
-//! Shared EQ panel geometry, coordinate, sampling, and selection helpers over
-//! `hex-devices::eq`, `hex-widgets`, and `hex-ui-model::eq_panel`.
-use hex_devices::eq::{self, EqState, NodeId};
+//! GPUI/widget-facing EQ display adapters (axes formatting, creation-hint
+//! shapes, and slope metadata) with no dependency on `hex-devices`.
+//! Pure EQ math (node coordinates, response sampling, selection, group moves)
+//! lives in `hex-devices::eq_panel`.
 
 pub mod axes;
-pub mod group_move;
 pub mod node_geometry;
-pub mod sampling;
-pub mod selection;
 pub use hex_ui_model::eq_panel::slope;

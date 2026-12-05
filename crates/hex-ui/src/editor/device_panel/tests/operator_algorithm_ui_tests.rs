@@ -446,7 +446,7 @@ fn oscillator_fm_handles_toggle_custom_dag_refuse_cycles_adjust_depth_and_undo_c
 
     let sel = |name: String| -> &'static str { Box::leak(name.into_boxed_str()) };
     let fm_summary = |view: &EditorView| {
-        hex_ui_kit::device_previews::native_operator_fm_summary(
+        hex_devices::device_previews::native_operator_fm_summary(
             view.state
                 .as_ref()
                 .unwrap()

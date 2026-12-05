@@ -1,4 +1,4 @@
-use crate::text_utf16::{byte_offset_to_utf16, range_bytes_to_utf16, range_utf16_to_bytes};
+use crate::text_edit_core::{TextReplaceOutcome, TextReplaceReject};
 use crate::{ControlStyle, numeric_control::NumericControl};
 use gpui::{
     App, Bounds, Context, Element, ElementId, ElementInputHandler, Entity, EntityInputHandler,
@@ -8,74 +8,25 @@ use gpui::{
 };
 use std::ops::Range;
 
-const MAX_NUMERIC_TEXT_BYTES: usize = 256;
-// A 127-unit VST UTF-16 string may require up to 381 UTF-8 bytes.
-const MAX_DEFERRED_TEXT_BYTES: usize = 512;
-
 pub(crate) struct NumericTextElement {
     pub(crate) input: Entity<NumericControl>,
 }
 
 impl NumericControl {
-    /// Apply a single-line draft replacement and return its inserted byte range.
-    fn replace_draft(
-        &mut self,
-        range: Option<Range<usize>>,
-        new_text: &str,
-        cx: &mut Context<Self>,
-    ) -> Option<Range<usize>> {
-        if !self.is_editing() || range.as_ref().is_some_and(|r| r.start > r.end) {
-            return None;
-        }
-        self.caret_activity = self.caret_activity.wrapping_add(1);
-        cx.notify();
-        self.invalidate_text_pointer_selection();
-        let range = range
-            .map(|range| range_utf16_to_bytes(&self.text, range))
-            .or(self.marked.clone())
-            .unwrap_or_else(|| self.selected.clone());
-        let selected = self.text.get(range.clone())?;
-        let limit = if self.deferred_text_enabled() {
-            MAX_DEFERRED_TEXT_BYTES
-        } else {
-            MAX_NUMERIC_TEXT_BYTES
-        };
-        if self
-            .text
-            .len()
-            .saturating_sub(selected.len())
-            .checked_add(new_text.len())
-            .is_none_or(|length| length > limit)
-        {
-            self.invalid_text = true;
-            return None;
-        }
-        let replacement = if new_text.contains(['\n', '\r']) {
-            std::borrow::Cow::Owned(new_text.replace(['\n', '\r'], " "))
-        } else {
-            std::borrow::Cow::Borrowed(new_text)
-        };
-        if self.strict_numeric_text && !self.deferred_text_enabled() && !replacement.is_empty() {
-            let mut candidate = String::with_capacity(
-                self.text.len().saturating_sub(selected.len()) + replacement.len(),
-            );
-            candidate.push_str(&self.text[..range.start]);
-            candidate.push_str(&replacement);
-            candidate.push_str(&self.text[range.end..]);
-            if !self.spec.is_valid_draft_prefix(&candidate) {
-                return None;
+    fn handle_replace_result(&mut self, result: Result<TextReplaceOutcome, TextReplaceReject>) {
+        match result {
+            Ok(outcome) => {
+                if outcome.changed {
+                    self.invalidate_pending_text();
+                }
+                self.text_modified |= outcome.changed;
+                self.invalid_text = false;
             }
+            Err(TextReplaceReject::MaxBytesExceeded) => {
+                self.invalid_text = true;
+            }
+            Err(TextReplaceReject::InvalidRange | TextReplaceReject::RejectedText) => {}
         }
-        let changed = !selected.is_empty() || !replacement.is_empty();
-        if changed {
-            self.invalidate_pending_text();
-        }
-        self.text_modified |= changed;
-        let inserted = range.start..range.start + replacement.len();
-        self.text.replace_range(range, &replacement);
-        self.reversed = false;
-        self.invalid_text = false;
-        Some(inserted)
     }
 }
 
@@ -87,9 +38,9 @@ impl EntityInputHandler for NumericControl {
         _: &mut Window,
         _: &mut Context<Self>,
     ) -> Option<String> {
-        let range = range_utf16_to_bytes(&self.text, range);
-        actual.replace(range_bytes_to_utf16(&self.text, range.clone()));
-        self.text.get(range).map(str::to_owned)
+        let (actual_utf16, text) = self.edit.text_for_range(range);
+        actual.replace(actual_utf16);
+        text
     }
 
     fn selected_text_range(
@@ -98,16 +49,11 @@ impl EntityInputHandler for NumericControl {
         _: &mut Window,
         _: &mut Context<Self>,
     ) -> Option<UTF16Selection> {
-        Some(UTF16Selection {
-            range: range_bytes_to_utf16(&self.text, self.selected.clone()),
-            reversed: self.reversed,
-        })
+        Some(self.edit.selected_utf16_range())
     }
 
     fn marked_text_range(&self, _: &mut Window, _: &mut Context<Self>) -> Option<Range<usize>> {
-        self.marked
-            .as_ref()
-            .map(|range| range_bytes_to_utf16(&self.text, range.clone()))
+        self.edit.marked_utf16_range()
     }
 
     fn unmark_text(&mut self, _: &mut Window, cx: &mut Context<Self>) {
@@ -116,7 +62,7 @@ impl EntityInputHandler for NumericControl {
         }
         self.caret_activity = self.caret_activity.wrapping_add(1);
         cx.notify();
-        self.marked = None;
+        self.edit.unmark_text();
         self.invalidate_text_pointer_selection();
     }
 
@@ -127,10 +73,21 @@ impl EntityInputHandler for NumericControl {
         _: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if let Some(inserted) = self.replace_draft(range, new_text, cx) {
-            self.selected = inserted.end..inserted.end;
-            self.marked = None;
+        if !self.is_editing() || range.as_ref().is_some_and(|r| r.start > r.end) {
+            return;
         }
+        self.caret_activity = self.caret_activity.wrapping_add(1);
+        cx.notify();
+        self.invalidate_text_pointer_selection();
+        let policy = self.text_edit_policy();
+        let strict = self.strict_numeric_text && !self.deferred_text_enabled();
+        let spec = &self.spec;
+        let result =
+            self.edit
+                .replace_text_in_range_checked(range, new_text, policy, |candidate| {
+                    !strict || spec.is_valid_draft_prefix(candidate)
+                });
+        self.handle_replace_result(result);
     }
 
     fn replace_and_mark_text_in_range(
@@ -141,18 +98,26 @@ impl EntityInputHandler for NumericControl {
         _: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if new_selected.as_ref().is_some_and(|r| r.start > r.end) {
+        if !self.is_editing()
+            || range.as_ref().is_some_and(|r| r.start > r.end)
+            || new_selected.as_ref().is_some_and(|r| r.start > r.end)
+        {
             return;
         }
-        let Some(inserted) = self.replace_draft(range, new_text, cx) else {
-            return;
-        };
-        // Replacing each CR/LF with one space preserves both UTF-16 and UTF-8 offsets.
-        self.selected = new_selected
-            .map(|selected| range_utf16_to_bytes(new_text, selected))
-            .map(|selected| inserted.start + selected.start..inserted.start + selected.end)
-            .unwrap_or(inserted.end..inserted.end);
-        self.marked = (!inserted.is_empty()).then_some(inserted);
+        self.caret_activity = self.caret_activity.wrapping_add(1);
+        cx.notify();
+        self.invalidate_text_pointer_selection();
+        let policy = self.text_edit_policy();
+        let strict = self.strict_numeric_text && !self.deferred_text_enabled();
+        let spec = &self.spec;
+        let result = self.edit.replace_and_mark_text_in_range_checked(
+            range,
+            new_text,
+            new_selected,
+            policy,
+            |candidate| !strict || spec.is_valid_draft_prefix(candidate),
+        );
+        self.handle_replace_result(result);
     }
 
     fn bounds_for_range(
@@ -163,21 +128,17 @@ impl EntityInputHandler for NumericControl {
         _: &mut Context<Self>,
     ) -> Option<Bounds<Pixels>> {
         let line = self.last_layout.as_ref()?;
-        let range = range_utf16_to_bytes(&self.text, range);
+        let range = self.edit.byte_range_for_utf16(range);
         let origin_x = self.last_origin_x.unwrap_or(bounds.left());
+        let text = self.edit.text();
+        let case = self.value_text_case();
         Some(Bounds::from_corners(
             point(
-                origin_x
-                    + line.x_for_index(
-                        self.value_text_case()
-                            .display_offset(&self.text, range.start),
-                    ),
+                origin_x + line.x_for_index(case.display_offset(text, range.start)),
                 bounds.top(),
             ),
             point(
-                origin_x
-                    + line
-                        .x_for_index(self.value_text_case().display_offset(&self.text, range.end)),
+                origin_x + line.x_for_index(case.display_offset(text, range.end)),
                 bounds.bottom(),
             ),
         ))
@@ -192,8 +153,10 @@ impl EntityInputHandler for NumericControl {
         let bounds = self.last_bounds?;
         let origin_x = self.last_origin_x.unwrap_or(bounds.left());
         let index = self.last_layout.as_ref()?.index_for_x(point.x - origin_x)?;
-        let index = self.value_text_case().source_offset(&self.text, index);
-        Some(byte_offset_to_utf16(&self.text, index))
+        let index = self
+            .value_text_case()
+            .source_offset(self.edit.text(), index);
+        Some(self.edit.utf16_offset_for_byte(index))
     }
 }
 
@@ -243,6 +206,9 @@ impl Element for NumericTextElement {
         cx: &mut App,
     ) -> Self::PrepaintState {
         let input = self.input.read(cx);
+        let source = input.edit.text();
+        let selected = input.edit.selected();
+        let case = input.value_text_case();
         let text = input.value_string();
         let style = window.text_style();
         let color = rgb(input.style.text).into();
@@ -254,13 +220,8 @@ impl Element for NumericTextElement {
             underline: None,
             strikethrough: None,
         };
-        let marked = input.marked.as_ref().map(|range| {
-            input
-                .value_text_case()
-                .display_offset(&input.text, range.start)
-                ..input
-                    .value_text_case()
-                    .display_offset(&input.text, range.end)
+        let marked = input.edit.marked().map(|range| {
+            case.display_offset(source, range.start)..case.display_offset(source, range.end)
         });
         let caret_run = TextRun {
             len: 1,
@@ -308,11 +269,7 @@ impl Element for NumericTextElement {
             )
             .width
             .max(px(1.0));
-        let cursor_x = line.x_for_index(
-            input
-                .value_text_case()
-                .display_offset(&input.text, input.cursor()),
-        );
+        let cursor_x = line.x_for_index(case.display_offset(source, input.edit.cursor()));
         let max_x = (bounds.size.width - cell_width).max(px(0.0));
         let shift = if cursor_x > max_x {
             cursor_x - max_x
@@ -322,32 +279,22 @@ impl Element for NumericTextElement {
             px(0.0)
         };
         let origin_x = bounds.left() - shift;
-        let selection = (!input.selected.is_empty()).then(|| {
+        let selection = (!selected.is_empty()).then(|| {
             fill(
                 Bounds::from_corners(
                     point(
-                        origin_x
-                            + line.x_for_index(
-                                input
-                                    .value_text_case()
-                                    .display_offset(&input.text, input.selected.start),
-                            ),
+                        origin_x + line.x_for_index(case.display_offset(source, selected.start)),
                         bounds.top(),
                     ),
                     point(
-                        origin_x
-                            + line.x_for_index(
-                                input
-                                    .value_text_case()
-                                    .display_offset(&input.text, input.selected.end),
-                            ),
+                        origin_x + line.x_for_index(case.display_offset(source, selected.end)),
                         bounds.bottom(),
                     ),
                 ),
                 rgb(selection_tint(input.style)),
             )
         });
-        let cursor = (input.editing.is_editing() && input.selected.is_empty()).then(|| {
+        let cursor = (input.editing.is_editing() && selected.is_empty()).then(|| {
             fill(
                 Bounds::new(
                     point(origin_x + cursor_x, bounds.top()),

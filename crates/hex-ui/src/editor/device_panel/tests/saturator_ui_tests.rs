@@ -137,7 +137,7 @@ fn saturator_shared_panel_fits_and_drag_commits_one_undoable_edit(cx: &mut TestA
         assert_eq!(
             saturator_panel::cached_curve(view, device),
             Some(
-                &hex_ui_kit::device_previews::native_saturator_transfer_curve(&expected)
+                &hex_devices::device_previews::native_saturator_transfer_curve(&expected)
                     .expect("draft curve")
             )
         );
@@ -247,7 +247,7 @@ fn saturator_preview_uses_unacknowledged_draft_and_retires_on_owner_change(
         assert_eq!(
             saturator_panel::cached_curve(view, device),
             Some(
-                &hex_ui_kit::device_previews::native_saturator_transfer_curve(&expected)
+                &hex_devices::device_previews::native_saturator_transfer_curve(&expected)
                     .expect("draft preview")
             )
         );

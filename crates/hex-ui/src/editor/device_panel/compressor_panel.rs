@@ -6,10 +6,10 @@ use super::{
 };
 use crate::theme;
 use gpui::{Context, Div, ElementId, Stateful, div, prelude::*, px, rgb};
+use hex_devices::device_previews::CompressorTransferCurve;
+use hex_devices::device_view::{NativeDeviceClass, NativeDeviceView};
 use hex_lattice_contract::{NativeDeviceState, ParameterId, ParameterValue};
 use hex_project::DeviceId;
-use hex_ui_kit::device_previews::CompressorTransferCurve;
-use hex_ui_kit::device_view::{NativeDeviceClass, NativeDeviceView};
 
 pub(super) mod display;
 pub(super) mod sidechain;
@@ -66,7 +66,7 @@ fn preview(
         },
         |view| &mut view.device_panel.compressor_previews,
         |draft| {
-            hex_ui_kit::device_previews::native_compressor_transfer_curve(draft)
+            hex_devices::device_previews::native_compressor_transfer_curve(draft)
                 .map_err(|error| error.to_string())
         },
     )

@@ -48,13 +48,13 @@ ALLOWED = {
     'hex-widgets': set(),
     # Pure GPUI-free UI geometry, viewport, musical time, MIDI/section models, and display-handoff state math.
     'hex-ui-model': {'hex-project'},
-    # Reusable product-themed GPUI chrome, fonts, assets, meters, EQ panel math, and section surfaces shared by hex-ui and hex-sandbox.
-    'hex-ui-kit': {'hex-devices', 'hex-preferences', 'hex-project', 'hex-text', 'hex-ui-model', 'hex-widgets'},
+    # Reusable product-themed GPUI chrome, fonts, assets, meters, EQ display adapters, and section surfaces shared by hex-ui and hex-sandbox.
+    'hex-ui-kit': {'hex-preferences', 'hex-project', 'hex-text', 'hex-ui-model', 'hex-widgets'},
     # Disposable native preview mounts the production UI owners via Cargo edges, without audio/session.
     'hex-sandbox': {'hex-devices', 'hex-preferences', 'hex-project', 'hex-ui-model', 'hex-ui-kit', 'hex-widgets'},
     # Concrete catalog/pair custody and control disposal, never an engine->stream edge.
     'hex-audio': {'hex-engine', 'hex-stream', 'hex-plugin-host', 'hex-plugin-state', 'hex-plugin-worker', 'hex-lattice', 'hex-lattice-contract'},
-    'hex-ui': {'hex-plugin-catalog', 'hex-mts', 'hex-tuning', 'hex-midi', 'hex-diagnostics', 'hex-report', 'hex-engine', 'hex-audio', 'hex-session', 'hex-project', 'hex-library', 'hex-preferences', 'hex-lattice-contract', 'hex-ui-model', 'hex-ui-kit', 'hex-widgets'},
+    'hex-ui': {'hex-devices', 'hex-plugin-catalog', 'hex-mts', 'hex-tuning', 'hex-midi', 'hex-diagnostics', 'hex-report', 'hex-engine', 'hex-audio', 'hex-session', 'hex-project', 'hex-library', 'hex-preferences', 'hex-lattice-contract', 'hex-ui-model', 'hex-ui-kit', 'hex-widgets'},
     # Desktop injects the Session sink and binds neutral source facts to actual
     # audio/stream constructor custody; Session has no device/stream edge.
     'hex-desktop': {'hex-mts', 'hex-midi', 'hex-diagnostics', 'hex-report', 'hex-ui', 'hex-audio', 'hex-engine', 'hex-session', 'hex-stream', 'hex-media', 'hex-export', 'hex-plugin-catalog', 'hex-preferences'},
@@ -66,7 +66,7 @@ ALLOWED = {
 DEV_ALLOWED = {
     # Worker/key-handler/native gallery fixtures and complete EQ upgrade codec round trips.
     # Storage is test-only; production UI continues through Session save commands.
-    'hex-ui': {'hex-media', 'hex-devices', 'hex-storage'},
+    'hex-ui': {'hex-media', 'hex-storage'},
     'hex-engine': {'hex-tuning'},
     'hex-session': {'hex-tuning'},
     # Actual Session -> native adapter fixtures, never a production editor model.

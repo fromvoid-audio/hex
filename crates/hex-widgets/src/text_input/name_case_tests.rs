@@ -1,6 +1,9 @@
 //! Real shaped-name input, raw clipboard and UTF-16 IME geometry; no filesystem jobs.
 use super::*;
-use gpui::{AppContext, TestAppContext, VisualTestContext};
+use gpui::{
+    AppContext, ClipboardItem, CursorStyle, Element, Entity, TestAppContext, VisualTestContext,
+    point,
+};
 use unicode_segmentation::UnicodeSegmentation;
 
 fn config() -> TextInputConfig {
@@ -108,7 +111,7 @@ fn name_case_paste_keyboard_clipboard_and_reopening_preserve_source(cx: &mut Tes
     let visual = &mut VisualTestContext::from_window(handle, cx);
     visual.run_until_parked();
     input.read_with(visual, |input, _| {
-        assert_eq!(input.content, original);
+        assert_eq!(input.text(), original);
         assert_eq!(input.painted_text(), Some(original.to_lowercase().as_str()));
     });
     visual.update(|_, cx| cx.write_to_clipboard(ClipboardItem::new_string(original.into())));
@@ -117,19 +120,19 @@ fn name_case_paste_keyboard_clipboard_and_reopening_preserve_source(cx: &mut Tes
     visual.run_until_parked();
     let expected = "İZA🎛 /Samples/Kick.WAV";
     input.read_with(visual, |input, _| {
-        assert_eq!(input.content, expected);
+        assert_eq!(input.text(), expected);
         assert_eq!(input.painted_text(), Some(expected.to_lowercase().as_str()));
     });
     visual.simulate_keystrokes("cmd-a cmd-x cmd-v cmd-a cmd-c");
     visual.run_until_parked();
     visual.update(|_, cx| assert_eq!(cx.read_from_clipboard().unwrap().text().unwrap(), expected));
-    input.read_with(visual, |input, _| assert_eq!(input.content, expected));
+    input.read_with(visual, |input, _| assert_eq!(input.text(), expected));
     // Reopen with exactly the submitted/persisted case, without normalizing it.
     let (reopened_handle, reopened) = fixture(cx, expected);
     let reopened_visual = &mut VisualTestContext::from_window(reopened_handle, cx);
     reopened_visual.run_until_parked();
     reopened.read_with(reopened_visual, |input, _| {
-        assert_eq!(input.content, expected);
+        assert_eq!(input.text(), expected);
         assert_eq!(input.painted_text(), Some(expected.to_lowercase().as_str()));
     });
 }
@@ -147,7 +150,7 @@ fn name_case_marked_unicode_and_scrolled_caret_use_original_utf16(cx: &mut TestA
     visual.run_until_parked();
     visual.update(|window, cx| {
         input.update(cx, |input, cx| {
-            assert_eq!(input.content, "İA🎹");
+            assert_eq!(input.text(), "İA🎹");
             assert_eq!(input.painted_text(), Some("i\u{307}a🎹"));
             assert_eq!(input.marked_text_range(window, cx), Some(0..4));
             assert_eq!(
@@ -177,7 +180,7 @@ fn name_case_marked_unicode_and_scrolled_caret_use_original_utf16(cx: &mut TestA
     visual.run_until_parked();
     visual.update(|window, cx| {
         input.update(cx, |input, cx| {
-            assert_eq!(input.content, long);
+            assert_eq!(input.text(), long);
             assert_eq!(input.painted_text(), Some(long.to_lowercase().as_str()));
             let end = long.encode_utf16().count();
             let bounds = input.last_bounds.unwrap();
@@ -226,14 +229,15 @@ fn name_case_double_click_and_composition_keep_raw_unicode_selection(cx: &mut Te
         }
         visual.update(|window, cx| {
             input.update(cx, |input, cx| {
-                assert_eq!(input.content, original);
+                assert_eq!(input.text(), original);
                 assert_eq!(
                     input.selected_text_range(false, window, cx).unwrap().range,
                     expected
                 );
+                let selected = input.edit.selected();
                 assert!(
-                    input.content.is_char_boundary(input.selected.start)
-                        && input.content.is_char_boundary(input.selected.end)
+                    input.text().is_char_boundary(selected.start)
+                        && input.text().is_char_boundary(selected.end)
                 );
             })
         });
@@ -269,7 +273,7 @@ fn name_case_double_click_and_composition_keep_raw_unicode_selection(cx: &mut Te
     }
     visual.update(|window, cx| {
         input.update(cx, |input, cx| {
-            assert_eq!(input.content, "İ🎛");
+            assert_eq!(input.text(), "İ🎛");
             assert_eq!(
                 input.selected_text_range(false, window, cx).unwrap().range,
                 0..3
@@ -329,7 +333,7 @@ fn forward_keys_follow_complete_graphemes_from_ime_positions(cx: &mut TestAppCon
     visual.run_until_parked();
     visual.simulate_keystrokes("home right shift-right");
     input.read_with(cx, |input, _| {
-        assert_eq!(&input.text()[input.selected.clone()], "🇫🇷");
+        assert_eq!(&input.text()[input.edit.selected()], "🇫🇷");
     });
     visual.simulate_keystrokes("right delete");
     input.read_with(cx, |input, _| assert_eq!(input.text(), "e\u{301}🇫🇷👩🏽‍🎤क्‍षZ"));
@@ -594,9 +598,10 @@ fn text_selection_owns_buttons_wheel_cursor_and_release_without_breaking_clear(
         input.read_with(cx, |input, _| {
             assert!(input.mouse_selection.is_none());
             assert_eq!(input.text(), "İA🎛 /Samples/Kick.WAV");
+            let selected = input.edit.selected();
             assert!(
-                input.content.is_char_boundary(input.selected.start)
-                    && input.content.is_char_boundary(input.selected.end)
+                input.text().is_char_boundary(selected.start)
+                    && input.text().is_char_boundary(selected.end)
             );
         });
         assert_eq!(v.rendered_cursor_style(), Some(CursorStyle::Crosshair));
@@ -634,7 +639,7 @@ fn text_selection_retires_on_replacement_composition_and_focus_loss(cx: &mut Tes
             1 => v.update(|window, cx| {
                 input.update(cx, |i, cx| {
                     i.replace_and_mark_text_in_range(
-                        Some(0..i.content.encode_utf16().count()),
+                        Some(0..i.text().encode_utf16().count()),
                         "İA🎛",
                         Some(1..1),
                         window,
@@ -650,7 +655,7 @@ fn text_selection_retires_on_replacement_composition_and_focus_loss(cx: &mut Tes
                 i.mouse_selection.is_none(),
                 "terminal {terminal} must retire input without waiting for release"
             );
-            (i.content.clone(), i.selected.clone(), i.marked.clone())
+            (i.text().to_owned(), i.edit.selected(), i.edit.marked())
         });
         let outside = point(px(260.), px(10.));
         v.simulate_mouse_move(outside, Some(MouseButton::Left), gpui::Modifiers::default());
@@ -663,7 +668,7 @@ fn text_selection_retires_on_replacement_composition_and_focus_loss(cx: &mut Tes
         );
         input.read_with(cx, |i, _| {
             assert_eq!(
-                (i.content.clone(), i.selected.clone(), i.marked.clone()),
+                (i.text().to_owned(), i.edit.selected(), i.edit.marked()),
                 retained,
                 "old pointer must preserve newer text/caret/composition"
             )

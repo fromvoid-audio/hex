@@ -1,5 +1,5 @@
 //! Pure EQ graph coordinates and grouped-node movement; no gesture custody.
-use super::eq::NodeKind;
+use crate::eq::{Node, NodeKind};
 
 /// Cut and notch nodes edit Q vertically; other shapes edit gain.
 pub fn edits_q(kind: NodeKind) -> bool {
@@ -34,6 +34,16 @@ pub fn values(kind: NodeKind, origin: [f32; 2], delta: [f32; 2], rate: u32) -> (
         Vertical::Gain(y * 48.0 - 24.0)
     };
     (frequency_from_x(x, rate), vertical)
+}
+
+/// Apply a normalized graph coordinate directly to an EQ node.
+pub fn apply_node_position(node: &mut Node, position: [f32; 2], rate: u32) {
+    let (frequency, vertical) = values(node.kind, position, [0.0, 0.0], rate);
+    node.frequency_hz = frequency;
+    match vertical {
+        Vertical::Gain(value) => node.gain_db = value,
+        Vertical::Q(value) => node.q = value,
+    }
 }
 
 /// Bell option-drag maps pointer displacement relative to the original Q.

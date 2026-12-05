@@ -1,14 +1,19 @@
-use super::export::{ParsedExportArgs, listen_for_stdin_cancel, parse_export_args, parse_format};
+use super::export::{
+    ExportScopeArg, ParsedExportArgs, listen_for_stdin_cancel, parse_export_args, parse_format,
+    resolve_export_signal,
+};
 use super::pages::{CliExportPages, CliStreamSource};
 use super::paths::{refuse_protected_destination, stream_reader_limits};
-use crate::test_temp::TestTempDir;
+use super::prepare::load_and_prepare_project;
+use crate::{UsageError, test_temp::TestTempDir};
 use hex_engine::{MediaPages, STREAM_PAGE_FRAMES, StreamSourceKey};
 use hex_export::{
-    ExportControl, ExportFormat, ExportNormalization, ExportOptions, PreparedExportPages,
+    ExportControl, ExportError, ExportFormat, ExportNormalization, ExportOptions,
+    PreparedExportPages,
 };
 use hex_media::VerifiedWavReader;
 use hex_project::{Command, Editor, Project};
-use std::{ffi::OsString, fs, path::PathBuf};
+use std::{ffi::OsString, fs, path::PathBuf, sync::atomic::AtomicBool};
 
 fn os_args(items: &[&str]) -> Vec<OsString> {
     items.iter().map(OsString::from).collect()
@@ -74,7 +79,7 @@ fn export_flag_parsing_accepts_valid_options_and_rejects_conflicts() {
             start: 100,
             end: 500,
             frames: 400,
-            scope: Some("--tracks=1,2"),
+            scope: Some(ExportScopeArg::Tracks(vec![1, 2])),
             overwrite: true,
             format: ExportFormat::Flac24,
             options: ExportOptions {
@@ -281,4 +286,163 @@ fn cli_export_pages_scales_past_64_simultaneous_pages_for_dense_projects() {
         assert_eq!(page.frames[0][0], 4_096.0 / 32_768.0);
     }
     pages.complete_chunk().unwrap();
+}
+
+#[test]
+fn export_scope_rejects_invalid_ids_as_usage_error_and_deduplicates_stems_with_return_control() {
+    // Non-numeric / empty scope lists fail during arg parsing with UsageError (exit 2).
+    for bad in [
+        vec!["export-project", "a.hex", "b.wav", "0", "10", "--tracks="],
+        vec![
+            "export-project",
+            "a.hex",
+            "b.wav",
+            "0",
+            "10",
+            "--tracks=1,abc",
+        ],
+        vec!["export-project", "a.hex", "b.wav", "0", "10", "--returns="],
+        vec!["export-project", "a.hex", "b.wav", "0", "10", "--stems=xyz"],
+        vec![
+            "export-project",
+            "a.hex",
+            "b.wav",
+            "0",
+            "10",
+            "--no-returns",
+        ],
+        vec![
+            "export-project",
+            "a.hex",
+            "b.wav",
+            "0",
+            "10",
+            "--tracks=1",
+            "--no-returns",
+        ],
+    ] {
+        let err = parse_export_args(&os_args(&bad)).unwrap_err();
+        assert!(
+            err.is::<UsageError>(),
+            "expected UsageError for {bad:?}, got {err}"
+        );
+    }
+
+    // Deduplication and explicit --no-returns control on --stems.
+    let parsed_with_returns = parse_export_args(&os_args(&[
+        "export-project",
+        "a.hex",
+        "b.wav",
+        "0",
+        "10",
+        "--stems=1,1,2,1",
+    ]))
+    .unwrap();
+    assert_eq!(
+        parsed_with_returns.scope,
+        Some(ExportScopeArg::Stems {
+            track_ids: vec![1, 2],
+            include_returns: true,
+        })
+    );
+
+    let parsed_no_returns = parse_export_args(&os_args(&[
+        "export-project",
+        "a.hex",
+        "b.wav",
+        "0",
+        "10",
+        "--stems=1,1",
+        "--no-returns",
+    ]))
+    .unwrap();
+    assert_eq!(
+        parsed_no_returns.scope,
+        Some(ExportScopeArg::Stems {
+            track_ids: vec![1],
+            include_returns: false,
+        })
+    );
+
+    // Unknown track/return IDs against a loaded project return UsageError (exit 2).
+    let mut editor = Editor::new(Project::new(48_000).unwrap(), 4).unwrap();
+    let hex_project::Created::Track(track_id) = editor
+        .execute(Command::from(hex_project::TrackCommand::AddTrack {
+            name: "lead".into(),
+        }))
+        .unwrap()
+    else {
+        panic!("track");
+    };
+    editor
+        .execute(Command::from(hex_project::TrackCommand::AddReturnTrack {
+            name: "verb".into(),
+        }))
+        .unwrap();
+
+    for scope in [
+        ExportScopeArg::Tracks(vec![999]),
+        ExportScopeArg::Returns(vec![999]),
+        ExportScopeArg::Stems {
+            track_ids: vec![999],
+            include_returns: true,
+        },
+    ] {
+        let err = resolve_export_signal(editor.project(), Some(scope)).unwrap_err();
+        assert!(
+            err.is::<UsageError>(),
+            "expected UsageError for unknown id, got {err}"
+        );
+    }
+
+    let with_ret = resolve_export_signal(
+        editor.project(),
+        Some(ExportScopeArg::Stems {
+            track_ids: vec![track_id.value()],
+            include_returns: true,
+        }),
+    )
+    .unwrap();
+    let hex_export::ExportSignal::Stems(stems_with_ret) = with_ret else {
+        panic!("expected stems");
+    };
+    assert_eq!(stems_with_ret.len(), 2);
+
+    let without_ret = resolve_export_signal(
+        editor.project(),
+        Some(ExportScopeArg::Stems {
+            track_ids: vec![track_id.value()],
+            include_returns: false,
+        }),
+    )
+    .unwrap();
+    let hex_export::ExportSignal::Stems(stems_without_ret) = without_ret else {
+        panic!("expected stems");
+    };
+    assert_eq!(stems_without_ret.len(), 1);
+}
+
+#[test]
+fn load_and_prepare_honors_cancel_and_render_wav_protects_source() {
+    let dir = temp_dir("cancel-and-import");
+    let wav_path = dir.join("source.wav");
+    let project_path = dir.join("song.hex");
+    fs::write(&wav_path, mono_wav_bytes(&[1000; 32], 48_000)).unwrap();
+    super::import_project(&wav_path, &project_path).unwrap();
+
+    let cancelled = AtomicBool::new(true);
+    let err = load_and_prepare_project(&project_path, &cancelled)
+        .err()
+        .expect("cancelled prepare must abort");
+    assert!(
+        err.downcast_ref::<ExportError>()
+            .is_some_and(|e| matches!(e, ExportError::Cancelled)),
+        "expected ExportError::Cancelled, got {err}"
+    );
+
+    // render-wav refuses to overwrite its own input source and succeeds for a fresh destination.
+    assert!(crate::import::render(&wav_path, &wav_path).is_err());
+    let output_wav = dir.join("rendered.wav");
+    crate::import::render(&wav_path, &output_wav).unwrap();
+    assert!(output_wav.is_file());
 }
