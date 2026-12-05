@@ -506,7 +506,7 @@ fn host_chain(bypassed: bool) -> crate::NativeRuntimeChain {
 }
 #[test]
 fn all_chain_clock_entrypoints_keep_unavailable_host_stage_origins_independent() {
-    use crate::{ForeignProcessors, NativeInstrumentClock, RefuseForeign};
+    use crate::{NativeInstrumentClock, foreign::ForeignProcessors, foreign::RefuseForeign};
     let clock: &dyn NativeInstrumentClock = &Clock;
     let sampled_input = HostGain::from_db(-60.0).unwrap().linear();
     let sampled_output = HostGain::from_normalized(0.5).unwrap().linear();
@@ -1506,7 +1506,7 @@ fn external_groups_apply_multiple_targets_and_processors_once() {
 #[test]
 fn foreign_history_updates_preserve_native_and_host_envelopes_and_reject_key_aliases() {
     struct Foreign;
-    impl crate::ForeignAutomationProgram for Foreign {
+    impl crate::foreign::ForeignAutomationProgram for Foreign {
         fn render_quantum(
             &self,
             _: &[Option<u64>],
@@ -1523,7 +1523,7 @@ fn foreign_history_updates_preserve_native_and_host_envelopes_and_reject_key_ali
         epoch: 4,
     };
     let make = |key| {
-        crate::PreparedForeignAutomation::new(
+        crate::foreign::PreparedForeignAutomation::new(
             binding,
             std::num::NonZeroU64::new(key).unwrap(),
             Foreign,

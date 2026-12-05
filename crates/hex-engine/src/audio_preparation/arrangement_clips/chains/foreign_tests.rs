@@ -1,7 +1,9 @@
 //! Closed compiler metadata and real lattice processing; no native admission.
 use super::*;
 use crate::signal_graph::tests::{Definition, state};
-use hex_lattice::{DevicePreparationContext, ForeignProcessorNode, ForeignProcessors};
+use hex_lattice::{
+    DevicePreparationContext, foreign::ForeignProcessorNode, foreign::ForeignProcessors,
+};
 use hex_lattice_contract::{
     DeviceContractError, DeviceTypeId, ForeignProcessorBinding, NativeDeviceState,
     ParameterDescriptor, ParameterId, ParameterValue,

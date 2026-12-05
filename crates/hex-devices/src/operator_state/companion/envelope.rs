@@ -17,20 +17,31 @@ pub(in crate::operator_state) struct Machine {
     origin: u64,
     release: Option<(u64, f64)>,
 }
+#[derive(Clone, Copy)]
+pub(in crate::operator_state) struct MachineTiming {
+    pub(in crate::operator_state) rate: u32,
+    pub(in crate::operator_state) beat: Option<u64>,
+    pub(in crate::operator_state) running: Option<bool>,
+    pub(in crate::operator_state) note_hz: f64,
+    pub(in crate::operator_state) loop_note_ratio: f64,
+}
+
 impl Machine {
-    #[allow(clippy::too_many_arguments)]
     pub fn prepare_with_note_pitch(
         settings: Settings,
         operator: usize,
         envelope: OperatorEnvelope,
         shape: OperatorEnvelopeShape,
         levels: [f64; 3],
-        rate: u32,
-        beat: Option<u64>,
-        running: Option<bool>,
-        note_hz: f64,
-        loop_note_ratio: f64,
+        timing: MachineTiming,
     ) -> Result<Self, Error> {
+        let MachineTiming {
+            rate,
+            beat,
+            running,
+            note_hz,
+            loop_note_ratio,
+        } = timing;
         let envelope = envelope
             .prepare(rate)
             .map_err(|_| Error::InvalidEventBatch)?;
@@ -112,11 +123,13 @@ impl Machine {
             envelope,
             OperatorEnvelopeShape::default(),
             levels,
-            rate,
-            beat,
-            running,
-            440.0,
-            1.0,
+            MachineTiming {
+                rate,
+                beat,
+                running,
+                note_hz: 440.0,
+                loop_note_ratio: 1.0,
+            },
         )
     }
     pub fn observe(
@@ -404,11 +417,13 @@ mod tests {
             env,
             shape,
             [0.1, 1.0, 0.4],
-            8_000,
-            None,
-            None,
-            400.0,
-            0.5,
+            MachineTiming {
+                rate: 8_000,
+                beat: None,
+                running: None,
+                note_hz: 400.0,
+                loop_note_ratio: 0.5,
+            },
         )
         .unwrap();
         assert_eq!(m.loop_frames, 40);

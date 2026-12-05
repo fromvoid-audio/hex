@@ -16,7 +16,7 @@ impl SessionPlayback {
         observer: &mut Option<&mut crate::NodeSignalObserver<'_>>,
         capture: &mut Option<&mut dyn CaptureSink>,
         sources: Option<crate::native_device_resources::SamplerSourcesRef<'_>>,
-        foreign: &mut dyn hex_lattice::ForeignProcessors,
+        foreign: &mut dyn hex_lattice::foreign::ForeignProcessors,
         external: Option<&dyn hex_lattice::NativeExternalAutomationSet>,
         resident_source: Option<BatchedSources<'_>>,
         live_audio: Option<LiveTrackAudio<'_>>,

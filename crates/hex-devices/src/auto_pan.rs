@@ -46,7 +46,6 @@ pub use runtime::AutoPanRuntime;
 pub(crate) use settings::Waveform;
 pub use waveform::{AutoPanWaveformPreview, waveform_preview};
 
-#[allow(unused_imports)]
 use {bindings::*, fast_path::*, runtime::*, settings::*, waveform::*};
 
 pub const AUTO_PAN_TYPE_ID: DeviceTypeId = DeviceTypeId::from_static("hex.auto-pan");

@@ -8,133 +8,91 @@ impl Stage {
     /// chunk, unswitches mode/release flags outside the loop, keeps ring/deque/gain
     /// scalars in registers across the chunk, and hoists `dirty.signal_len` and
     /// delayed-slot zeroing to chunk boundaries. Bit-exact with `Self::process`.
-    #[allow(clippy::too_many_arguments)]
     pub(in super::super) fn process_chunk(
         &mut self,
         in_samples: &[Sample; CHUNK],
-        n: usize,
-        config: &Config,
-        parameters: &Parameters,
-        link: f64,
-        physical_guard: bool,
+        ctx: StageChunkContext<'_>,
         out_samples: &mut [Sample; CHUNK],
         out_gains: &mut [[f64; 2]; CHUNK],
     ) {
-        let n = n.min(CHUNK);
-        if n == 0 {
+        if ctx.n.min(CHUNK) == 0 {
             return;
         }
         match (
-            config.true_peak,
-            config.soft_clip,
-            physical_guard,
-            parameters.auto_release,
+            ctx.config.true_peak,
+            ctx.config.soft_clip,
+            ctx.physical_guard,
+            ctx.parameters.auto_release,
         ) {
             (true, false, false, true) => self.process_chunk_impl::<true, false, false, true>(
                 in_samples,
-                n,
-                config,
-                parameters,
-                link,
+                ctx,
                 out_samples,
                 out_gains,
             ),
             (true, false, false, false) => self.process_chunk_impl::<true, false, false, false>(
                 in_samples,
-                n,
-                config,
-                parameters,
-                link,
+                ctx,
                 out_samples,
                 out_gains,
             ),
             (true, false, true, _) => self.process_chunk_impl::<true, false, true, false>(
                 in_samples,
-                n,
-                config,
-                parameters,
-                link,
+                ctx,
                 out_samples,
                 out_gains,
             ),
             (false, false, false, true) => self.process_chunk_impl::<false, false, false, true>(
                 in_samples,
-                n,
-                config,
-                parameters,
-                link,
+                ctx,
                 out_samples,
                 out_gains,
             ),
             (false, false, false, false) => self.process_chunk_impl::<false, false, false, false>(
                 in_samples,
-                n,
-                config,
-                parameters,
-                link,
+                ctx,
                 out_samples,
                 out_gains,
             ),
             (false, false, true, _) => self.process_chunk_impl::<false, false, true, false>(
                 in_samples,
-                n,
-                config,
-                parameters,
-                link,
+                ctx,
                 out_samples,
                 out_gains,
             ),
             (false, true, false, true) => self.process_chunk_impl::<false, true, false, true>(
                 in_samples,
-                n,
-                config,
-                parameters,
-                link,
+                ctx,
                 out_samples,
                 out_gains,
             ),
             (false, true, false, false) => self.process_chunk_impl::<false, true, false, false>(
                 in_samples,
-                n,
-                config,
-                parameters,
-                link,
+                ctx,
                 out_samples,
                 out_gains,
             ),
             (false, true, true, _) => self.process_chunk_impl::<false, true, true, false>(
                 in_samples,
-                n,
-                config,
-                parameters,
-                link,
+                ctx,
                 out_samples,
                 out_gains,
             ),
             (true, true, false, true) => self.process_chunk_impl::<true, true, false, true>(
                 in_samples,
-                n,
-                config,
-                parameters,
-                link,
+                ctx,
                 out_samples,
                 out_gains,
             ),
             (true, true, false, false) => self.process_chunk_impl::<true, true, false, false>(
                 in_samples,
-                n,
-                config,
-                parameters,
-                link,
+                ctx,
                 out_samples,
                 out_gains,
             ),
             (true, true, true, _) => self.process_chunk_impl::<true, true, true, false>(
                 in_samples,
-                n,
-                config,
-                parameters,
-                link,
+                ctx,
                 out_samples,
                 out_gains,
             ),
@@ -142,7 +100,6 @@ impl Stage {
     }
 
     #[inline(never)]
-    #[allow(clippy::too_many_arguments)]
     fn process_chunk_impl<
         const TRUE_PEAK: bool,
         const SOFT_CLIP: bool,
@@ -151,14 +108,14 @@ impl Stage {
     >(
         &mut self,
         in_samples: &[Sample; CHUNK],
-        n: usize,
-        config: &Config,
-        parameters: &Parameters,
-        link: f64,
+        ctx: StageChunkContext<'_>,
         out_samples: &mut [Sample; CHUNK],
         out_gains: &mut [[f64; 2]; CHUNK],
     ) {
-        let n = n.min(CHUNK);
+        let config = ctx.config;
+        let parameters = ctx.parameters;
+        let link = ctx.link;
+        let n = ctx.n.min(CHUNK);
         let mut detectors = [[0.0_f64; 2]; CHUNK];
         let mut chunk_max_det = 0.0_f64;
         if TRUE_PEAK {

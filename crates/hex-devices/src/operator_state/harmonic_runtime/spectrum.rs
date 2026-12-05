@@ -69,6 +69,20 @@ fn phase_basis_reservation_failure_is_returned_and_cached() {
     ));
 }
 
+#[derive(Clone, Copy)]
+pub(super) struct SpectrumTables<'a> {
+    pub(super) sine: &'a SineTable,
+    pub(super) bank: &'a OperatorWaveformBank,
+    pub(super) phase_table: &'a HarmonicPhaseTable,
+}
+
+#[derive(Clone, Copy)]
+pub(super) struct SpectrumSamplePoint {
+    pub(super) operator: usize,
+    pub(super) phase: u64,
+    pub(super) age: u64,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(in crate::operator_state) struct Spectrum {
     pub(super) coefficients: [[f64; 64]; 4],
@@ -142,28 +156,14 @@ impl Spectrum {
     }
     #[cfg(test)]
     #[inline(always)]
-    #[allow(clippy::too_many_arguments)] // Explicit absolute age keeps white noise partition-independent.
     pub(super) fn sample(
         &self,
-        operator: usize,
-        phase: u64,
+        point: SpectrumSamplePoint,
         step: u64,
-        age: u64,
         base_step: u64,
-        sine: &SineTable,
-        bank: &OperatorWaveformBank,
-        phase_table: &HarmonicPhaseTable,
+        tables: SpectrumTables<'_>,
     ) -> f32 {
-        self.sample_policy(
-            operator,
-            phase,
-            age,
-            || (step, base_step),
-            sine,
-            bank,
-            phase_table,
-            true,
-        )
+        self.sample_policy(point, || (step, base_step), tables, true)
     }
     #[inline(always)]
     pub(super) fn is_operator_pure_sine(&self, operator: usize) -> bool {
@@ -173,18 +173,23 @@ impl Spectrum {
     }
 
     #[inline(always)]
-    #[allow(clippy::too_many_arguments)]
     pub(super) fn sample_policy(
         &self,
-        operator: usize,
-        phase: u64,
-        age: u64,
+        point: SpectrumSamplePoint,
         pitch_steps: impl FnOnce() -> (u64, u64),
-        sine: &SineTable,
-        bank: &OperatorWaveformBank,
-        phase_table: &HarmonicPhaseTable,
+        tables: SpectrumTables<'_>,
         interpolate: bool,
     ) -> f32 {
+        let SpectrumSamplePoint {
+            operator,
+            phase,
+            age,
+        } = point;
+        let SpectrumTables {
+            sine,
+            bank,
+            phase_table,
+        } = tables;
         if self.is_operator_pure_sine(operator) {
             return (0.0_f64 + f64::from(sine.sample_phase_policy(phase, interpolate))) as f32;
         }

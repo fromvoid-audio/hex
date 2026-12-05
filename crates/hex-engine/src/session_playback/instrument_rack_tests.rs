@@ -1,7 +1,8 @@
 use super::*;
 use hex_lattice::{
-    InstrumentRackBranchSpec, InstrumentRackDefinition, InstrumentRackSpec,
     NativeInstrumentDefinition, NativeInstrumentRegistry,
+    instrument_rack::InstrumentRackBranchSpec, instrument_rack::InstrumentRackDefinition,
+    instrument_rack::InstrumentRackSpec,
 };
 use hex_lattice_contract::{NativeDeviceState, ParameterValue};
 use hex_project::{BeatTime, Command, Created, Editor, Project, SourceId, TrackId};
@@ -175,14 +176,14 @@ fn two_branch_shared_source_rack_matches_exact_summed_pcm_bypass_removal_history
 
     let rack_spec = InstrumentRackSpec {
         rack_id: id(10),
-        overlap_policy: hex_lattice::InstrumentRackOverlapPolicy::Layer,
+        overlap_policy: hex_lattice::instrument_rack::InstrumentRackOverlapPolicy::Layer,
         branches: [
             InstrumentRackBranchSpec {
                 branch_id: id(1),
                 device_id: id(101),
                 gain: 0.6,
                 bypassed: false,
-                zone: hex_lattice::InstrumentRackZone::default(),
+                zone: hex_lattice::instrument_rack::InstrumentRackZone::default(),
                 state: Some(sub.clone()),
             },
             InstrumentRackBranchSpec {
@@ -190,7 +191,7 @@ fn two_branch_shared_source_rack_matches_exact_summed_pcm_bypass_removal_history
                 device_id: id(102),
                 gain: 0.4,
                 bypassed: false,
-                zone: hex_lattice::InstrumentRackZone::default(),
+                zone: hex_lattice::instrument_rack::InstrumentRackZone::default(),
                 state: Some(fm4.clone()),
             },
         ],
@@ -342,7 +343,9 @@ fn two_branch_shared_source_rack_matches_exact_summed_pcm_bypass_removal_history
 
 #[test]
 fn instrument_rack_key_velocity_zones_crossfade_overlap_live_edit_and_migration_pcm_oracles() {
-    use hex_lattice::{InstrumentRackOverlapPolicy, InstrumentRackZone};
+    use hex_lattice::{
+        instrument_rack::InstrumentRackOverlapPolicy, instrument_rack::InstrumentRackZone,
+    };
 
     let sub = subtractive_state();
     let fm4 = fm4_state();
@@ -506,7 +509,9 @@ fn instrument_rack_key_velocity_zones_crossfade_overlap_live_edit_and_migration_
 #[test]
 fn nested_two_level_shared_source_instrument_rack_matches_pcm_oracle_across_live_retarget_undo_and_stop()
  {
-    use hex_lattice::{InstrumentRackOverlapPolicy, InstrumentRackZone};
+    use hex_lattice::{
+        instrument_rack::InstrumentRackOverlapPolicy, instrument_rack::InstrumentRackZone,
+    };
 
     let sub = subtractive_state();
     let fm4 = fm4_state();

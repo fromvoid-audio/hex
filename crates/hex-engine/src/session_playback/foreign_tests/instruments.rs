@@ -1,7 +1,7 @@
 //! Control-side preparation of an Arrangement VST3 instrument source.
 use super::*;
 use crate::Invalid;
-use hex_lattice::ForeignNoteKind::{Off, On, PolyPressure};
+use hex_lattice::foreign::ForeignNoteKind::{Off, On, PolyPressure};
 use hex_project::{BeatTime, Editor, Project};
 mod held_move_clock;
 
@@ -449,7 +449,7 @@ fn live_new_track_and_second_instrument_keep_the_first_gate_and_clock() {
     assert_eq!(candidate.performance_frame(), 64);
 
     #[derive(Default)]
-    struct Sources(Vec<(u64, hex_lattice::ForeignNote)>);
+    struct Sources(Vec<(u64, hex_lattice::foreign::ForeignNote)>);
     impl ForeignProcessors for Sources {
         fn process_segment(
             &mut self,
@@ -466,7 +466,7 @@ fn live_new_track_and_second_instrument_keep_the_first_gate_and_clock() {
             _: usize,
             _: &mut [Frame],
             _: &[hex_lattice_contract::ForeignParameterPoint],
-            notes: &[hex_lattice::ForeignNote],
+            notes: &[hex_lattice::foreign::ForeignNote],
             _: Option<&dyn hex_lattice::NativeInstrumentClock>,
         ) -> Result<(), DeviceContractError> {
             self.0
@@ -497,7 +497,7 @@ fn live_new_track_and_second_instrument_keep_the_first_gate_and_clock() {
         sources.0,
         [(
             first.device_id(),
-            hex_lattice::ForeignNote {
+            hex_lattice::foreign::ForeignNote {
                 kind: Off,
                 value: 0,
                 ..first_note
@@ -628,7 +628,7 @@ fn vst3_instrument_prepares_exact_generator_and_authored_notes() {
 
 #[derive(Default)]
 struct NoteEndpoint {
-    notes: Vec<(usize, hex_lattice::ForeignNote)>,
+    notes: Vec<(usize, hex_lattice::foreign::ForeignNote)>,
     next_offset: usize,
     fail_at: Option<usize>,
     rejected: bool,
@@ -657,7 +657,7 @@ impl ForeignProcessors for NoteEndpoint {
         offset: usize,
         frames: &mut [Frame],
         _: &[hex_lattice_contract::ForeignParameterPoint],
-        notes: &[hex_lattice::ForeignNote],
+        notes: &[hex_lattice::foreign::ForeignNote],
         clock: Option<&dyn hex_lattice::NativeInstrumentClock>,
     ) -> Result<(), DeviceContractError> {
         assert_eq!(offset, self.next_offset);
@@ -1517,7 +1517,7 @@ fn guarded_handoff_keeps_the_session_gate_deadline_only_for_the_same_midi_source
         endpoint.notes,
         [(
             remaining,
-            hex_lattice::ForeignNote {
+            hex_lattice::foreign::ForeignNote {
                 kind: Off,
                 value: 0,
                 ..onset
@@ -1776,7 +1776,7 @@ fn seek_and_stop_release_original_notes_and_a_late_fault_refuses_the_block() {
         endpoint.notes,
         [(
             0,
-            hex_lattice::ForeignNote {
+            hex_lattice::foreign::ForeignNote {
                 kind: Off,
                 value: 0,
                 ..restarted
@@ -1850,7 +1850,7 @@ fn live_vst3_instrument_bypass_off_and_on_releases_notes_silences_and_resumes() 
         endpoint.notes,
         [(
             0,
-            hex_lattice::ForeignNote {
+            hex_lattice::foreign::ForeignNote {
                 kind: Off,
                 value: 0,
                 ..first_onset
@@ -2000,7 +2000,7 @@ fn live_clip_mute_releases_held_vst3_note_and_allows_immediate_track_mute() {
         endpoint.notes,
         [(
             0,
-            hex_lattice::ForeignNote {
+            hex_lattice::foreign::ForeignNote {
                 kind: Off,
                 value: 0,
                 ..first_onset
@@ -2025,7 +2025,7 @@ fn live_clip_mute_releases_held_vst3_note_and_allows_immediate_track_mute() {
         endpoint.notes,
         [(
             0,
-            hex_lattice::ForeignNote {
+            hex_lattice::foreign::ForeignNote {
                 kind: Off,
                 value: 0,
                 ..second_onset
@@ -2092,7 +2092,7 @@ fn live_held_clip_trim_updates_vst3_deadline_without_retriggering() {
         events,
         [(
             expected_gate,
-            hex_lattice::ForeignNote {
+            hex_lattice::foreign::ForeignNote {
                 kind: Off,
                 value: 0,
                 ..onset
@@ -2133,7 +2133,7 @@ fn range_deactivation_releases_held_vst3_gate_and_allows_mute_and_unmute() {
         endpoint.notes,
         [(
             0,
-            hex_lattice::ForeignNote {
+            hex_lattice::foreign::ForeignNote {
                 kind: Off,
                 value: 0,
                 ..onset
@@ -2184,7 +2184,7 @@ fn compatible_gain_edit_keeps_the_accepted_instrument_note_until_release() {
         endpoint.notes,
         [(
             frames_until_release,
-            hex_lattice::ForeignNote {
+            hex_lattice::foreign::ForeignNote {
                 kind: Off,
                 value: 0,
                 ..onset
@@ -2265,7 +2265,7 @@ fn running_tempo_edit_keeps_the_foreign_gate_and_moves_its_deadline() {
             endpoint.notes,
             [(
                 release,
-                hex_lattice::ForeignNote {
+                hex_lattice::foreign::ForeignNote {
                     kind: Off,
                     value: 0,
                     ..onset
@@ -2324,7 +2324,7 @@ fn confirmed_main_limiter_keeps_the_foreign_gate_on_the_original_worker() {
         endpoint.notes,
         [(
             release,
-            hex_lattice::ForeignNote {
+            hex_lattice::foreign::ForeignNote {
                 kind: Off,
                 value: 0,
                 ..onset
@@ -2404,7 +2404,7 @@ fn confirmed_hosted_main_append_keeps_the_original_instrument_gate() {
         endpoint.notes,
         [(
             release,
-            hex_lattice::ForeignNote {
+            hex_lattice::foreign::ForeignNote {
                 kind: Off,
                 value: 0,
                 ..onset
@@ -2473,7 +2473,7 @@ fn adding_delay_during_a_loop_keeps_the_foreign_instrument_gate_and_clock() {
         endpoint.notes,
         [(
             release,
-            hex_lattice::ForeignNote {
+            hex_lattice::foreign::ForeignNote {
                 kind: Off,
                 value: 0,
                 ..onset
@@ -2663,7 +2663,7 @@ fn moving_a_wrapped_loop_keeps_foreign_gates_through_live_effect_edits() {
             endpoint.notes,
             [(
                 release,
-                hex_lattice::ForeignNote {
+                hex_lattice::foreign::ForeignNote {
                     kind: Off,
                     value: 0,
                     ..onset
@@ -2719,7 +2719,7 @@ fn incompatible_edits_wait_for_the_original_note_off() {
         endpoint.notes,
         [(
             0,
-            hex_lattice::ForeignNote {
+            hex_lattice::foreign::ForeignNote {
                 kind: Off,
                 value: 0,
                 ..delete_onset
@@ -2809,7 +2809,7 @@ fn loop_and_transport_release_notes_with_the_identity_of_the_current_pass() {
                 endpoint.notes,
                 [(
                     0,
-                    hex_lattice::ForeignNote {
+                    hex_lattice::foreign::ForeignNote {
                         kind: Off,
                         value: 0,
                         ..current
@@ -3380,8 +3380,8 @@ fn loop_edit_accepts_inactive_linear_range_mixed_automation_and_silent_track() {
     use std::collections::BTreeMap;
 
     const CLASS: [u8; 16] = [1; 16];
-    const PARAMS: [hex_lattice::ForeignParameterCapability; 1] =
-        [hex_lattice::ForeignParameterCapability {
+    const PARAMS: [hex_lattice::foreign::ForeignParameterCapability; 1] =
+        [hex_lattice::foreign::ForeignParameterCapability {
             id: 7,
             steps: 0,
             normalized_base_bits: 0.5_f64.to_bits(),
@@ -3447,11 +3447,12 @@ fn loop_edit_accepts_inactive_linear_range_mixed_automation_and_silent_track() {
             identity: ProcessorInstanceIdentity,
             _: &NativeDeviceState,
             context: &DevicePreparationContext<'_>,
-        ) -> Result<Option<hex_lattice::ForeignAutomationSource<'_>>, DeviceContractError> {
+        ) -> Result<Option<hex_lattice::foreign::ForeignAutomationSource<'_>>, DeviceContractError>
+        {
             if identity != self.automated {
                 return Ok(None);
             }
-            Ok(Some(hex_lattice::ForeignAutomationSource {
+            Ok(Some(hex_lattice::foreign::ForeignAutomationSource {
                 binding: hex_lattice_contract::ForeignProcessorBinding {
                     root: 1,
                     instance: identity.device_id(),
@@ -3581,7 +3582,7 @@ fn loop_edit_accepts_inactive_linear_range_mixed_automation_and_silent_track() {
     )
     .unwrap();
     struct MultiEndpoint;
-    impl hex_lattice::ForeignProcessors for MultiEndpoint {
+    impl hex_lattice::foreign::ForeignProcessors for MultiEndpoint {
         fn process_segment(
             &mut self,
             _: ForeignProcessorNode<'_>,
@@ -3598,7 +3599,7 @@ fn loop_edit_accepts_inactive_linear_range_mixed_automation_and_silent_track() {
             _: usize,
             frames: &mut [Frame],
             _: &[hex_lattice_contract::ForeignParameterPoint],
-            _: &[hex_lattice::ForeignNote],
+            _: &[hex_lattice::foreign::ForeignNote],
             _: Option<&dyn hex_lattice::NativeInstrumentClock>,
         ) -> Result<(), DeviceContractError> {
             frames.fill([0.0; 2]);
@@ -3855,7 +3856,7 @@ fn live_loop_edit_succeeds_with_both_vst3_and_native_mutable_instrument() {
         endpoint.notes,
         [(
             500,
-            hex_lattice::ForeignNote {
+            hex_lattice::foreign::ForeignNote {
                 kind: Off,
                 value: 0,
                 ..vst_onset
@@ -4194,7 +4195,7 @@ fn live_vst3_instrument_insert_on_existing_midi_track_and_native_synth_replaceme
 
 #[derive(Default)]
 struct MultiEndpoint {
-    notes: Vec<(u64, usize, hex_lattice::ForeignNote)>,
+    notes: Vec<(u64, usize, hex_lattice::foreign::ForeignNote)>,
 }
 
 impl ForeignProcessors for MultiEndpoint {
@@ -4214,7 +4215,7 @@ impl ForeignProcessors for MultiEndpoint {
         offset: usize,
         frames: &mut [Frame],
         _: &[hex_lattice_contract::ForeignParameterPoint],
-        notes: &[hex_lattice::ForeignNote],
+        notes: &[hex_lattice::foreign::ForeignNote],
         _: Option<&dyn hex_lattice::NativeInstrumentClock>,
     ) -> Result<(), DeviceContractError> {
         self.notes
@@ -4593,7 +4594,7 @@ fn upstream_effect_insert_before_vst3_effect_with_vst3_instrument_succeeds_playi
 
 #[test]
 fn live_and_paused_vst3_instrument_remove_and_undo_with_active_downstream_vst3_effects() {
-    use hex_lattice::{DevicePreparationContext, PreparedForeignProcessor};
+    use hex_lattice::{DevicePreparationContext, foreign::PreparedForeignProcessor};
     use hex_project::{Command, Created, Project};
 
     let (mut editor, inst_id) = fixture();

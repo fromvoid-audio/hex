@@ -3,11 +3,11 @@
 //! Prepared declarations borrow no project data and never enter project history.
 use hex_devices::modulation::{note_pressure, note_snapshots};
 use hex_lattice::{
-    ForeignModulationTarget, ForeignTargetModulationRoute, HostGainModulationRoute,
-    MAX_FOREIGN_MODULATION_TARGETS, MAX_MODULATION_SOURCES, ModulationRoute, ModulationTarget,
-    ModulatorPreparationContext, PreparedForeignModulation, PreparedModulation,
-    PreparedModulationSource, PreparedModulationState, PreparedMutableInstrumentRuntime,
-    PreparedProcessorFactory, SourceModulationRoute,
+    ForeignTargetModulationRoute, HostGainModulationRoute, MAX_MODULATION_SOURCES, ModulationRoute,
+    ModulationTarget, ModulatorPreparationContext, PreparedModulation, PreparedModulationSource,
+    PreparedModulationState, PreparedMutableInstrumentRuntime, PreparedProcessorFactory,
+    SourceModulationRoute, foreign::ForeignModulationTarget,
+    foreign::MAX_FOREIGN_MODULATION_TARGETS, foreign::PreparedForeignModulation,
 };
 use hex_lattice_contract::{
     DeviceAutomationTarget, HostGain, NativeDeviceMetadata, NativeDeviceState, ParameterDescriptor,
@@ -904,7 +904,7 @@ impl EffectModulation {
         device: &Device,
         identity: hex_lattice::ProcessorInstanceIdentity,
         registry: &hex_lattice::NativeDeviceRegistry<'_>,
-        processor: hex_lattice::PreparedForeignProcessor,
+        processor: hex_lattice::foreign::PreparedForeignProcessor,
         sample_rate: u32,
     ) -> Result<Option<PreparedModulationState>, Invalid> {
         let Some((raw_ids, class)) = self.foreign_targets else {

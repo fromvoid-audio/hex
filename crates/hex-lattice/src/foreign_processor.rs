@@ -1,7 +1,9 @@
 //! Borrowed, fallible foreign graph processing, separate from rollbackable DSP.
 //! The host retains actual source/endpoint/worker custody and performs final
 //! host-format acceptance. A scalar declaration or state equality grants none.
-use crate::{ForeignModulationSamples, NativeInstrumentClock, ProcessorChainOwner, StereoFrame};
+use crate::{
+    NativeInstrumentClock, ProcessorChainOwner, StereoFrame, foreign::ForeignModulationSamples,
+};
 use hex_lattice_contract::{
     DeviceContractError, DeviceTypeId, ForeignParameterPoint, ForeignProcessorBinding,
     NativeDeviceState,

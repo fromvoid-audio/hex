@@ -433,7 +433,7 @@ impl<'a> NativeEffectDefinition<'a> {
     pub fn prepared_processor_on_control(
         &self,
         node: &hex_lattice::PreparedRuntimeInstance,
-    ) -> Result<Option<hex_lattice::PreparedForeignProcessor>, DeviceContractError> {
+    ) -> Result<Option<hex_lattice::foreign::PreparedForeignProcessor>, DeviceContractError> {
         let identity = ProcessorInstanceIdentity::new(node.owner, node.device_id)?;
         let state = node
             .configuration
@@ -597,7 +597,8 @@ impl NativeDeviceDefinition for NativeEffectDefinition<'_> {
         identity: ProcessorInstanceIdentity,
         state: &NativeDeviceState,
         context: &DevicePreparationContext<'_>,
-    ) -> Result<Option<hex_lattice::ForeignAutomationSource<'_>>, DeviceContractError> {
+    ) -> Result<Option<hex_lattice::foreign::ForeignAutomationSource<'_>>, DeviceContractError>
+    {
         let Some(effect) = self.exact_configuration(identity, state, context.sample_rate)? else {
             return Ok(None);
         };

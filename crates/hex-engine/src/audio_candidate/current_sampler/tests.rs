@@ -290,7 +290,7 @@ fn sampler_constructor_case(grouped: bool) {
                 None,
                 None,
                 None,
-                &mut hex_lattice::RefuseForeign,
+                &mut hex_lattice::foreign::RefuseForeign,
             )
             .is_err()
     );
@@ -309,7 +309,7 @@ fn sampler_constructor_case(grouped: bool) {
             None,
             None,
             None,
-            &mut hex_lattice::RefuseForeign,
+            &mut hex_lattice::foreign::RefuseForeign,
         )
         .unwrap();
     assert_eq!(live_output, [[0.125 * gain, -0.25 * gain]; 16]);
@@ -350,7 +350,7 @@ fn sampler_constructor_case(grouped: bool) {
             None,
             None,
             None,
-            &mut hex_lattice::RefuseForeign,
+            &mut hex_lattice::foreign::RefuseForeign,
         )
         .unwrap();
     assert!(!runtime.playback.playing());

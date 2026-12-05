@@ -4,16 +4,18 @@
 //! `cargo run --release -p hex-lattice --example profile_racks`
 
 use hex_lattice::{
-    AudioRackBranchSpec, AudioRackDeviceSpec, AudioRackLimits, AudioRackRuntime, AudioRackSpec,
-    DevicePreparationContext, DeviceResources, DrumRackDefinition, DrumRackPadSpec, DrumRackSpec,
-    EMPTY_DEVICE_RESOURCES, InstrumentRackBranchSpec, InstrumentRackDefinition,
-    InstrumentRackOverlapPolicy, InstrumentRackSpec, InstrumentRackZone,
-    MultiOutputInstrumentRuntime, MutableInstrumentRuntime, NativeDeviceDefinition,
-    NativeDeviceRegistry, NativeInstrumentDefinition, NativeInstrumentEvent,
-    NativeInstrumentOccurrenceGain, NativeInstrumentRegistry, NativeInstrumentRuntimeError,
-    NativeOutputPortId, NativeProcessorRuntime, PreparedAnalyticNote,
+    DevicePreparationContext, DeviceResources, EMPTY_DEVICE_RESOURCES, MutableInstrumentRuntime,
+    NativeDeviceDefinition, NativeDeviceRegistry, NativeInstrumentDefinition,
+    NativeInstrumentEvent, NativeInstrumentOccurrenceGain, NativeInstrumentRegistry,
+    NativeInstrumentRuntimeError, NativeProcessorRuntime, PreparedAnalyticNote,
     PreparedMutableInstrumentRuntime, PreparedNativeInstrument, PreparedNativeProcessor,
-    ProcessorChainOwner, StereoFrame, StereoMatrix, TuningTable,
+    ProcessorChainOwner, StereoFrame, StereoMatrix, TuningTable, audio_rack::AudioRackBranchSpec,
+    audio_rack::AudioRackDeviceSpec, audio_rack::AudioRackLimits, audio_rack::AudioRackRuntime,
+    audio_rack::AudioRackSpec, drum_rack::DrumRackDefinition, drum_rack::DrumRackPadSpec,
+    drum_rack::DrumRackSpec, instrument_rack::InstrumentRackBranchSpec,
+    instrument_rack::InstrumentRackDefinition, instrument_rack::InstrumentRackOverlapPolicy,
+    instrument_rack::InstrumentRackSpec, instrument_rack::InstrumentRackZone,
+    multi_output::MultiOutputInstrumentRuntime, multi_output::NativeOutputPortId,
 };
 use hex_lattice_contract::{
     DeviceContractError, DeviceTypeId, NativeDeviceMetadata, NativeDeviceState,

@@ -454,7 +454,7 @@ impl AudioCandidateOwner {
     pub(crate) fn test_render_with_foreign(
         &mut self,
         output: &mut [crate::Frame],
-        foreign: &mut dyn hex_lattice::ForeignProcessors,
+        foreign: &mut dyn hex_lattice::foreign::ForeignProcessors,
     ) -> Result<(), crate::Invalid> {
         self.inner
             .runtime

@@ -1,84 +1,83 @@
 //! Per-voice sample synthesis, filter modulation, and ramping-spectrum dispatch.
 use super::*;
 
-#[allow(clippy::too_many_arguments)]
+#[derive(Clone, Copy)]
+pub(super) struct VoiceRenderContext<'a> {
+    pub(super) factory: &'a Factory,
+    pub(super) spectrum: &'a Spectrum,
+    pub(super) sample: &'a SubBlockSample,
+}
+
+#[derive(Clone, Copy)]
+pub(super) struct VoiceSampleParams {
+    pub(super) base_steps: [u64; OPERATORS],
+    pub(super) static_steps: [u64; OPERATORS],
+    pub(super) pitch_ratio: Option<f64>,
+    pub(super) timbre_boost: Option<f64>,
+    pub(super) has_modulation: bool,
+    pub(super) effective_filter_rate: u32,
+    pub(super) completion_frame: Option<u64>,
+    pub(super) gate_held: Option<[f64; 4]>,
+}
+
 #[inline]
 pub(super) fn render_voice_sample_dispatch(
     voice: &mut Voice,
-    factory: &Factory,
-    source_spectrum: &Spectrum,
-    ctx: &SubBlockSample,
-    base_steps: [u64; OPERATORS],
-    static_steps: [u64; OPERATORS],
-    pitch_ratio: Option<f64>,
-    timbre_boost: Option<f64>,
-    has_modulation: bool,
-    effective_filter_rate: u32,
-    completion_frame: Option<u64>,
-    gate_held: Option<[f64; 4]>,
+    source: VoiceRenderContext<'_>,
+    params: VoiceSampleParams,
     voice_cached_filter: &mut Option<([f32; 3], crate::operator_filter::Frame)>,
 ) -> StereoFrame {
-    if let Some(amount) = ctx.spectrum_amount {
-        render_voice_sample_ramping_spectrum(
-            voice,
-            factory,
-            source_spectrum,
-            amount,
-            ctx,
-            base_steps,
-            static_steps,
-            pitch_ratio,
-            timbre_boost,
-            has_modulation,
-            effective_filter_rate,
-            completion_frame,
-            gate_held,
-            voice_cached_filter,
-        )
+    if let Some(amount) = source.sample.spectrum_amount {
+        render_voice_sample_ramping_spectrum(voice, source, amount, params, voice_cached_filter)
     } else {
         render_voice_sample(
             voice,
-            factory,
-            &factory.target,
-            ctx,
-            base_steps,
-            static_steps,
-            pitch_ratio,
-            timbre_boost,
-            has_modulation,
-            effective_filter_rate,
-            completion_frame,
-            gate_held,
+            VoiceRenderContext {
+                factory: source.factory,
+                spectrum: &source.factory.target,
+                sample: source.sample,
+            },
+            params,
             voice_cached_filter,
         )
     }
 }
 
-#[allow(clippy::too_many_arguments)]
 #[cold]
 #[inline(never)]
 fn render_voice_sample_ramping_spectrum(
     voice: &mut Voice,
-    factory: &Factory,
-    source_spectrum: &Spectrum,
+    source: VoiceRenderContext<'_>,
     amount: f64,
-    ctx: &SubBlockSample,
-    base_steps: [u64; OPERATORS],
-    static_steps: [u64; OPERATORS],
-    pitch_ratio: Option<f64>,
-    timbre_boost: Option<f64>,
-    has_modulation: bool,
-    effective_filter_rate: u32,
-    completion_frame: Option<u64>,
-    gate_held: Option<[f64; 4]>,
+    params: VoiceSampleParams,
     voice_cached_filter: &mut Option<([f32; 3], crate::operator_filter::Frame)>,
 ) -> StereoFrame {
-    let interpolated = Spectrum::at(*source_spectrum, factory.target, amount);
+    let interpolated = Spectrum::at(*source.spectrum, source.factory.target, amount);
     render_voice_sample(
         voice,
+        VoiceRenderContext {
+            factory: source.factory,
+            spectrum: &interpolated,
+            sample: source.sample,
+        },
+        params,
+        voice_cached_filter,
+    )
+}
+
+#[inline]
+fn render_voice_sample(
+    voice: &mut Voice,
+    render: VoiceRenderContext<'_>,
+    params: VoiceSampleParams,
+    voice_cached_filter: &mut Option<([f32; 3], crate::operator_filter::Frame)>,
+) -> StereoFrame {
+    let VoiceRenderContext {
         factory,
-        &interpolated,
-        ctx,
+        spectrum,
+        sample: ctx,
+    } = render;
+    let VoiceSampleParams {
         base_steps,
         static_steps,
         pitch_ratio,
@@ -87,27 +86,7 @@ fn render_voice_sample_ramping_spectrum(
         effective_filter_rate,
         completion_frame,
         gate_held,
-        voice_cached_filter,
-    )
-}
-
-#[allow(clippy::too_many_arguments)]
-#[inline]
-fn render_voice_sample(
-    voice: &mut Voice,
-    factory: &Factory,
-    spectrum: &Spectrum,
-    ctx: &SubBlockSample,
-    base_steps: [u64; OPERATORS],
-    static_steps: [u64; OPERATORS],
-    pitch_ratio: Option<f64>,
-    timbre_boost: Option<f64>,
-    has_modulation: bool,
-    effective_filter_rate: u32,
-    completion_frame: Option<u64>,
-    gate_held: Option<[f64; 4]>,
-    voice_cached_filter: &mut Option<([f32; 3], crate::operator_filter::Frame)>,
-) -> StereoFrame {
+    } = params;
     let law = factory.settings.lfo;
     let quality = factory.settings.global.active;
     let parameters = ctx.parameters;
@@ -346,22 +325,31 @@ fn render_voice_sample(
     let carriers = [parameters[4], parameters[5], parameters[6], parameters[7]];
     let feedback = [parameters[8], parameters[9], parameters[10], parameters[11]];
     let interpolate = !quality || factory.settings.global.interpolation;
+    let spectrum_tables = SpectrumTables {
+        sine: factory.table,
+        bank: factory.bank,
+        phase_table: factory.phase_table,
+    };
     for subframe in 0..if quality { 2 } else { 1 } {
         let (mut sample, previous) = factory.configuration.sample_with_waveform_sampler(
             &voice.note,
-            amplitudes,
-            &voice.phases,
-            voice.previous,
-            levels,
-            carriers,
-            feedback,
-            has_modulation,
+            crate::fm4::OperatorSampleFrame {
+                amplitudes,
+                phases: voice.phases,
+                previous: voice.previous,
+                levels,
+                carriers,
+                feedback,
+                has_modulation,
+            },
             voice_filter_frame.map(|frame| (&mut voice.filters, frame)),
             |operator, phase, base_step| {
                 spectrum.sample_policy(
-                    operator,
-                    phase,
-                    voice.age,
+                    SpectrumSamplePoint {
+                        operator,
+                        phase,
+                        age: voice.age,
+                    },
                     || {
                         let step = steps[operator];
                         let render_step = match (law.active(), quality) {
@@ -371,9 +359,7 @@ fn render_voice_sample(
                         };
                         (render_step, base_step)
                     },
-                    factory.table,
-                    factory.bank,
-                    factory.phase_table,
+                    spectrum_tables,
                     interpolate,
                 )
             },

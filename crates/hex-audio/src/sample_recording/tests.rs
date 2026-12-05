@@ -700,7 +700,7 @@ fn timing_only_recording_keeps_live_input_out_of_capture() {
             None,
             None,
             Some(&mut tap),
-            &mut hex_lattice::RefuseForeign,
+            &mut hex_lattice::foreign::RefuseForeign,
         )
         .unwrap();
     assert!(output.iter().any(|frame| *frame != [0.0; 2]));

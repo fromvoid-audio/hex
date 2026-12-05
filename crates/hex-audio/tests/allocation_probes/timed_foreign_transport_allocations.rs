@@ -3,9 +3,9 @@ use hex_engine::{
     Frame, PlaybackCommand, PreparedRevision, SineTable, TimedTransportCommand, playback::Playback,
 };
 use hex_lattice::{
-    DevicePreparationContext, ForeignProcessorNode, ForeignProcessors, NativeDeviceDefinition,
-    NativeDeviceRegistry, NativeInstrumentClock, PreparedForeignProcessor,
+    DevicePreparationContext, NativeDeviceDefinition, NativeDeviceRegistry, NativeInstrumentClock,
     PreparedProcessorFactory, ProcessorChainOwner, ProcessorInstanceIdentity, StereoMatrix,
+    foreign::ForeignProcessorNode, foreign::ForeignProcessors, foreign::PreparedForeignProcessor,
 };
 use hex_lattice_contract::{
     DeviceContractError, DeviceTypeId, ForeignParameterPoint, ForeignProcessorBinding,
@@ -105,7 +105,7 @@ impl ForeignProcessors for Endpoint {
         offset: usize,
         frames: &mut [Frame],
         _: &[ForeignParameterPoint],
-        notes: &[hex_lattice::ForeignNote],
+        notes: &[hex_lattice::foreign::ForeignNote],
         _: Option<&dyn NativeInstrumentClock>,
     ) -> Result<(), DeviceContractError> {
         assert_eq!(offset, self.next);

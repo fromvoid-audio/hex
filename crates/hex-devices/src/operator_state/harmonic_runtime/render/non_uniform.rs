@@ -6,22 +6,23 @@ impl Runtime {
     /// array is never allocated or zero-filled on the common uniform/idle path.
     #[cold]
     #[inline(never)]
-    #[allow(clippy::too_many_arguments)]
     pub(super) fn render_non_uniform_subblock(
         &mut self,
         sub_out: &mut [StereoFrame],
-        sub_start: usize,
-        clock: Option<&dyn NativeInstrumentClock>,
-        gains: &[hex_lattice::NativeInstrumentOccurrenceGain],
-        values: Option<&dyn NativeParameterAutomation>,
-        mask: u64,
-        voices_changed: bool,
-        flags: SubBlockRenderFlags,
-        base: &NonUniformBase,
+        slice: SubBlockSliceParams<'_>,
+        inputs: NonUniformInputs<'_>,
         cached_filter: &mut Option<([f32; 3], crate::operator_filter::Frame)>,
-        voice_end: &mut usize,
-        has_fading: &mut bool,
+        voice_state: &mut SubBlockVoiceState,
     ) {
+        let SubBlockSliceParams {
+            sub_start, flags, ..
+        } = slice;
+        let NonUniformInputs {
+            clock,
+            values,
+            mask,
+            base,
+        } = inputs;
         const LEVEL_MASK: u64 = (1 << 1) | (1 << 3) | (1 << 5) | (1 << 7);
         const FEEDBACK_MASK: u64 = (1 << 8) | (1 << 9) | (1 << 10) | (1 << 11);
         const PITCH_MASK: u64 = (1 << 0)
@@ -308,13 +309,9 @@ impl Runtime {
 
         self.render_subblock_slice(
             sub_out,
-            sub_start,
-            gains,
+            slice,
             SubBlockSamples::PerSample(&sub_samples[..sub_len]),
-            voices_changed,
-            flags,
-            voice_end,
-            has_fading,
+            voice_state,
         );
     }
 }

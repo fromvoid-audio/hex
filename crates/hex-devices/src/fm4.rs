@@ -9,14 +9,14 @@
 //! Graph coefficients are modulation depth in turns.
 pub mod device;
 mod operator;
-pub(crate) use operator::FINE_LIMIT_HZ;
-#[cfg(test)]
-pub(crate) use operator::OperatorFeedbackRetargetFrame;
+pub(crate) use operator::{FINE_LIMIT_HZ, OperatorSampleFrame};
 pub use operator::{
-    OperatorFeedbackParameters, OperatorTuning, PreparedOperatorConfiguration,
+    OperatorFeedbackParameters, OperatorNoteSpec, OperatorTuning, PreparedOperatorConfiguration,
     PreparedOperatorFeedbackRetarget, PreparedOperatorFeedbackVoice, PreparedOperatorFm4,
     PreparedOperatorNote,
 };
+#[cfg(test)]
+pub(crate) use operator::{OperatorFeedbackRetargetFrame, OperatorLfoFrame};
 
 use crate::operator_waveform::{OperatorWaveform, OperatorWaveformBank};
 use crate::{Invalid, PHASE_SCALE, SineTable};

@@ -7,6 +7,24 @@ use super::*;
 pub(super) const TAPS: usize = 32;
 pub(super) const PHASES: usize = 32;
 pub(super) const CHUNK: usize = 64;
+
+#[derive(Clone, Copy)]
+pub(super) struct StandardLrContext<'a> {
+    pub(super) config: &'a Config,
+    pub(super) parameters: &'a Parameters,
+    pub(super) in_gain: f64,
+    pub(super) out_gain: f64,
+    pub(super) bypassed: bool,
+}
+
+#[derive(Clone, Copy)]
+pub(super) struct StageChunkContext<'a> {
+    pub(super) config: &'a Config,
+    pub(super) parameters: &'a Parameters,
+    pub(super) n: usize,
+    pub(super) link: f64,
+    pub(super) physical_guard: bool,
+}
 // Zero is the untouched-slot sentinel for unity. Every stored first-stage
 // factor is floored at 1e-30, so it remains strictly positive in f32.
 #[derive(Clone, Copy, Default)]

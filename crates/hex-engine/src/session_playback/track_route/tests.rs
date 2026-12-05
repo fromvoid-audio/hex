@@ -270,7 +270,7 @@ fn route_only_device_proof_refuses_foreign_metadata_without_a_binding() {
     ));
     let mut foreign = native.clone();
     foreign.definition = Some(hex_lattice::PreparedProcessorFactory::Foreign(
-        hex_lattice::PreparedForeignProcessor::new(8, 0, 16).unwrap(),
+        hex_lattice::foreign::PreparedForeignProcessor::new(8, 0, 16).unwrap(),
     ));
     assert!(foreign.foreign_processor().unwrap().binding().is_none());
     for (old, next) in [

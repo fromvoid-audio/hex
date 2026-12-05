@@ -80,7 +80,7 @@ impl SessionPlayback {
         output: &mut [Frame],
         pages: Option<&mut P>,
         sinks: &mut RenderSinks<'_, '_, '_, '_, '_>,
-        foreign: &mut dyn hex_lattice::ForeignProcessors,
+        foreign: &mut dyn hex_lattice::foreign::ForeignProcessors,
         inputs: RenderBlockInputs<'_>,
     ) -> Result<(), SessionPlaybackError> {
         self.with_render_scratch_and_scalar(|playback, render_scratch, scalar| {
@@ -100,7 +100,7 @@ impl SessionPlayback {
         output: &mut [Frame],
         mut pages: Option<&mut P>,
         sinks: &mut RenderSinks<'_, '_, '_, '_, '_>,
-        foreign: &mut dyn hex_lattice::ForeignProcessors,
+        foreign: &mut dyn hex_lattice::foreign::ForeignProcessors,
         (render_scratch, mut scalar): (
             &mut RenderScratch,
             Option<&mut crate::scalar_automation::StateSet>,

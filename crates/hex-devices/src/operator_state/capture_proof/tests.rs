@@ -3,7 +3,7 @@ use super::{
     adapter::{CaptureRequest, Curve, Root, capture},
     layout::*,
 };
-use hex_lattice::AnalyticContinuation;
+use hex_lattice::analytic::AnalyticContinuation;
 use std::mem::{align_of, size_of};
 
 pub(super) fn key(context: u64, generation: u64) -> Key {
@@ -174,7 +174,7 @@ fn unchanged_eight_word_provider_still_refuses_waveform_authored_changes() {
             source.key.id(),
             &a.endpoint(source.key.id())
         ),
-        Err(hex_lattice::AnalyticContinuationError::IncompatibleSource)
+        Err(hex_lattice::analytic::AnalyticContinuationError::IncompatibleSource)
     );
     assert_eq!(a.endpoint(source.key.id()).words()[4..], [0; 4]);
 }

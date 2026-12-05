@@ -86,6 +86,17 @@ impl QuantizerParams {
     }
 }
 
+#[derive(Clone, Copy, Debug)]
+pub(super) struct ChannelProcessParams {
+    pub(super) filter: BiquadCoefficients,
+    pub(super) quantizer: QuantizerParams,
+    pub(super) rate_ratio: f64,
+    pub(super) jitter: f64,
+    pub(super) pre_mix: f64,
+    pub(super) post_mix: f64,
+    pub(super) can_use_cache: bool,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) struct ChannelState {
     pre_lpf: [f64; 2],
@@ -123,20 +134,22 @@ impl ChannelState {
         f64::from(x) / 2_147_483_648.0 - 1.0
     }
 
-    #[allow(clippy::too_many_arguments)]
     #[inline]
     pub(super) fn process(
         &mut self,
         input: f64,
-        filter: &BiquadCoefficients,
-        rate_ratio: f64,
-        jitter: f64,
-        quantizer: &QuantizerParams,
-        pre_mix: f64,
-        post_mix: f64,
+        params: &ChannelProcessParams,
         cached_crushed: &mut Option<f64>,
-        can_use_cache: bool,
     ) -> f64 {
+        let ChannelProcessParams {
+            filter,
+            quantizer,
+            rate_ratio,
+            jitter,
+            pre_mix,
+            post_mix,
+            can_use_cache,
+        } = *params;
         let pre_filtered = filter.process_tdf2_paired_flush(input, &mut self.pre_lpf);
         let pre = input + (pre_filtered - input) * pre_mix;
 

@@ -1,38 +1,100 @@
 //! Stage 1 settled Reverb kernels: stereo input filters and early/late tap extraction.
 use super::*;
 
+#[derive(Clone, Copy)]
+pub(super) struct InputFilterParams {
+    pub(super) excitation: f32,
+    pub(super) high_filter: InputFilter,
+    pub(super) low_filter: InputFilter,
+    pub(super) lo_cut: f32,
+    pub(super) hi_cut: f32,
+}
+
+#[derive(Clone, Copy)]
+pub(super) struct InputFilterStates {
+    pub(super) low_s0: [f32; 2],
+    pub(super) low_s1: [f32; 2],
+    pub(super) high_s0: [f32; 2],
+    pub(super) high_s1: [f32; 2],
+}
+
+#[derive(Clone, Copy)]
+struct InputFilterReplayState {
+    s0: [f32; 4],
+    s1: [f32; 4],
+    m_prev: [f32; 2],
+}
+
+#[derive(Clone, Copy)]
+pub(super) struct EarlyLateParams {
+    pub(super) late_delay_whole: usize,
+    pub(super) late_delay_frac: f32,
+    pub(super) spin_scale: f32,
+    pub(super) predelay: f32,
+    pub(super) early_base: [f32; 8],
+    pub(super) early_weight_signed: [f32; 8],
+    pub(super) static_early: [(usize, f32); 8],
+    pub(super) max_in_delay: usize,
+}
+
+#[derive(Clone, Copy)]
+pub(super) struct EarlyLateChannel {
+    pub(super) n: usize,
+    pub(super) in_max: f32,
+    pub(super) sin_bounds: (f32, f32),
+    pub(super) cos_bounds: (f32, f32),
+}
+
+#[derive(Clone, Copy)]
+struct ModulatedFusedWindow {
+    starts: [usize; 8],
+    wf: [f32; 8],
+    n: usize,
+}
+
+#[derive(Clone, Copy)]
+struct StaticFusedWindow {
+    starts: [usize; 8],
+    fracs: [f32; 8],
+    n: usize,
+}
+
+#[derive(Clone, Copy)]
+struct ModulatedPerTapWindow {
+    cur_after_0: usize,
+    in_max: f32,
+    sin_bounds: (f32, f32),
+    cos_bounds: (f32, f32),
+    n: usize,
+}
+
 #[cold]
 #[inline(never)]
-#[allow(clippy::too_many_arguments)]
 fn reverb_stage1_input_filters_replay(
-    clamped_in0: &[f32; CHUNK],
-    clamped_in1: &[f32; CHUNK],
     n: usize,
-    excitation: f32,
-    high_filter: InputFilter,
-    low_filter: InputFilter,
-    lo_cut: f32,
-    hi_cut: f32,
-    s0: &mut [f32; 4],
-    s1: &mut [f32; 4],
-    m_prev: &mut [f32; 2],
-    filtered0: &mut [f32; CHUNK],
-    filtered1: &mut [f32; CHUNK],
+    params: InputFilterParams,
+    state: &mut InputFilterReplayState,
+    scratch: &mut ReverbSettledScratch,
 ) {
     let n = n.min(CHUNK);
-    let mix = [lo_cut, lo_cut, hi_cut, hi_cut];
+    let mix = [params.lo_cut, params.lo_cut, params.hi_cut, params.hi_cut];
     for k in 1..n {
         let inp4 = [
-            clamped_in0[k] * excitation,
-            clamped_in1[k] * excitation,
-            m_prev[0],
-            m_prev[1],
+            scratch.clamped_in0[k] * params.excitation,
+            scratch.clamped_in1[k] * params.excitation,
+            state.m_prev[0],
+            state.m_prev[1],
         ];
-        let out4 = high_filter.apply_stereo_high_low(low_filter, s0, s1, inp4);
+        let out4 = params.high_filter.apply_stereo_high_low(
+            params.low_filter,
+            &mut state.s0,
+            &mut state.s1,
+            inp4,
+        );
         let res4: [f32; 4] = std::array::from_fn(|i| inp4[i] + (out4[i] - inp4[i]) * mix[i]);
-        *m_prev = [res4[0], res4[1]];
-        filtered0[k - 1] = res4[2];
-        filtered1[k - 1] = res4[3];
+        state.m_prev = [res4[0], res4[1]];
+        scratch.stage_buf0[k - 1] = res4[2];
+        scratch.stage_buf1[k - 1] = res4[3];
     }
 }
 
@@ -41,42 +103,37 @@ fn reverb_stage1_input_filters_replay(
 /// frame `k - 1` simultaneously while preserving 0-ULP bit-exact parity with
 /// per-channel `InputFilter::apply`.
 #[inline(never)]
-#[allow(clippy::too_many_arguments)]
 pub(super) fn reverb_stage1_input_filters_stereo(
     chunk: &[StereoFrame],
-    n: usize,
-    excitation: f32,
-    high_filter: InputFilter,
-    low_filter: InputFilter,
-    lo_cut: f32,
-    hi_cut: f32,
-    low_s0: &mut [f32; 2],
-    low_s1: &mut [f32; 2],
-    high_s0: &mut [f32; 2],
-    high_s1: &mut [f32; 2],
-    clamped_in0: &mut [f32; CHUNK],
-    clamped_in1: &mut [f32; CHUNK],
-    filtered0: &mut [f32; CHUNK],
-    filtered1: &mut [f32; CHUNK],
+    params: InputFilterParams,
+    states: &mut InputFilterStates,
+    scratch: &mut ReverbSettledScratch,
 ) {
     const QUIET_BITS: u32 = hex_dsp::QUIET_FLOOR_F32.to_bits();
     const BOUND_BITS: u32 = 32.0_f32.to_bits();
 
-    let n = n.min(CHUNK).min(chunk.len());
+    let n = chunk.len().min(CHUNK);
     if n == 0 {
         return;
     }
-    let mut ls0 = *low_s0;
-    let mut ls1 = *low_s1;
-    let mut hs0 = *high_s0;
-    let mut hs1 = *high_s1;
+    let InputFilterParams {
+        excitation,
+        high_filter,
+        low_filter,
+        lo_cut,
+        hi_cut,
+    } = params;
+    let mut ls0 = states.low_s0;
+    let mut ls1 = states.low_s1;
+    let mut hs0 = states.high_s0;
+    let mut hs1 = states.high_s1;
 
     // Prologue (k = 0): advance high_filter so low_filter can execute in
     // lockstep 1 sample behind inside the 4-lane main loop.
     let inp0 = chunk[0][0].clamp(-16.0, 16.0);
     let inp1 = chunk[0][1].clamp(-16.0, 16.0);
-    clamped_in0[0] = inp0;
-    clamped_in1[0] = inp1;
+    scratch.clamped_in0[0] = inp0;
+    scratch.clamped_in1[0] = inp1;
     let x0 = inp0 * excitation;
     let x1 = inp1 * excitation;
     let high0 = high_filter.apply_stereo(&mut ls0, &mut ls1, [x0, x1], true);
@@ -91,11 +148,11 @@ pub(super) fn reverb_stage1_input_filters_stereo(
         let mix = [lo_cut, lo_cut, hi_cut, hi_cut];
         let mut min_bits = [u32::MAX; 4];
         let mut max_bits = [0_u32; 4];
-        for k in 1..n {
-            let c0 = chunk[k][0].clamp(-16.0, 16.0);
-            let c1 = chunk[k][1].clamp(-16.0, 16.0);
-            clamped_in0[k] = c0;
-            clamped_in1[k] = c1;
+        for (k, frame) in chunk.iter().enumerate().take(n).skip(1) {
+            let c0 = frame[0].clamp(-16.0, 16.0);
+            let c1 = frame[1].clamp(-16.0, 16.0);
+            scratch.clamped_in0[k] = c0;
+            scratch.clamped_in1[k] = c1;
             let inp4 = [c0 * excitation, c1 * excitation, m_prev[0], m_prev[1]];
             let out4 =
                 high_filter.apply_stereo_high_low_unbounded(low_filter, &mut s0, &mut s1, inp4);
@@ -108,8 +165,8 @@ pub(super) fn reverb_stage1_input_filters_stereo(
             }
             let res4: [f32; 4] = std::array::from_fn(|i| inp4[i] + (out4[i] - inp4[i]) * mix[i]);
             m_prev = [res4[0], res4[1]];
-            filtered0[k - 1] = res4[2];
-            filtered1[k - 1] = res4[3];
+            scratch.stage_buf0[k - 1] = res4[2];
+            scratch.stage_buf1[k - 1] = res4[3];
         }
         let min_all = min_bits[0]
             .min(min_bits[1])
@@ -120,24 +177,15 @@ pub(super) fn reverb_stage1_input_filters_stereo(
             .max(max_bits[2])
             .max(max_bits[3]);
         if min_all < QUIET_BITS || max_all > BOUND_BITS {
-            s0 = saved_s0;
-            s1 = saved_s1;
-            m_prev = saved_m_prev;
-            reverb_stage1_input_filters_replay(
-                clamped_in0,
-                clamped_in1,
-                n,
-                excitation,
-                high_filter,
-                low_filter,
-                lo_cut,
-                hi_cut,
-                &mut s0,
-                &mut s1,
-                &mut m_prev,
-                filtered0,
-                filtered1,
-            );
+            let mut replay = InputFilterReplayState {
+                s0: saved_s0,
+                s1: saved_s1,
+                m_prev: saved_m_prev,
+            };
+            reverb_stage1_input_filters_replay(n, params, &mut replay, scratch);
+            s0 = replay.s0;
+            s1 = replay.s1;
+            m_prev = replay.m_prev;
         }
         ls0 = [s0[0], s0[1]];
         ls1 = [s1[0], s1[1]];
@@ -147,61 +195,58 @@ pub(super) fn reverb_stage1_input_filters_stereo(
 
     // Epilogue (k = n - 1): complete low_filter on the final sample.
     let low_last = low_filter.apply_stereo(&mut hs0, &mut hs1, m_prev, false);
-    filtered0[n - 1] = m_prev[0] + (low_last[0] - m_prev[0]) * hi_cut;
-    filtered1[n - 1] = m_prev[1] + (low_last[1] - m_prev[1]) * hi_cut;
+    scratch.stage_buf0[n - 1] = m_prev[0] + (low_last[0] - m_prev[0]) * hi_cut;
+    scratch.stage_buf1[n - 1] = m_prev[1] + (low_last[1] - m_prev[1]) * hi_cut;
 
-    *low_s0 = ls0;
-    *low_s1 = ls1;
-    *high_s0 = hs0;
-    *high_s1 = hs1;
+    states.low_s0 = ls0;
+    states.low_s1 = ls1;
+    states.high_s0 = hs0;
+    states.high_s1 = hs1;
 }
 
 #[cold]
 #[inline(never)]
-#[allow(clippy::too_many_arguments)]
 fn reverb_stage1_fallback<const HAS_SPIN: bool>(
     filtered: &[f32; CHUNK],
-    n: usize,
     in_buf: &mut [f32],
     in_cur: &mut usize,
-    in_max: f32,
-    late_delay_whole: usize,
-    late_delay_frac: f32,
-    sin_arr: &[f32; CHUNK],
-    cos_arr: &[f32; CHUNK],
-    spin_scale: f32,
-    predelay: f32,
-    early_base: &[f32; 8],
-    early_weight_signed: &[f32; 8],
-    static_early: &[(usize, f32); 8],
-    early_out: &mut [f32; CHUNK],
-    late_out: &mut [f32; CHUNK],
+    lfo: [&[f32; CHUNK]; 2],
+    channel: EarlyLateChannel,
+    params: &EarlyLateParams,
+    outputs: [&mut [f32; CHUNK]; 2],
 ) {
-    let n = n.min(CHUNK);
+    let [sin_arr, cos_arr] = lfo;
+    let [early_out, late_out] = outputs;
+    let n = channel.n.min(CHUNK);
     for k in 0..n {
         push_slice_mature(in_buf, in_cur, filtered[k]);
-        let mut late =
-            read_slice_mature_precomputed(in_buf, *in_cur, late_delay_whole, late_delay_frac);
+        let mut late = read_slice_mature_precomputed(
+            in_buf,
+            *in_cur,
+            params.late_delay_whole,
+            params.late_delay_frac,
+        );
         let early = if HAS_SPIN {
             let si = sin_arr[k];
             let co = cos_arr[k];
             let mut sum = 0.0_f32;
             for i in 0..8 {
-                let spin = (si * SPIN_TAP_COS[i] + co * SPIN_TAP_SIN[i]) * spin_scale;
-                let d = (predelay + (early_base[i] + spin).max(0.0) + 1.0).clamp(1.0, in_max);
+                let spin = (si * SPIN_TAP_COS[i] + co * SPIN_TAP_SIN[i]) * params.spin_scale;
+                let d = (params.predelay + (params.early_base[i] + spin).max(0.0) + 1.0)
+                    .clamp(1.0, channel.in_max);
                 let wf = d.floor();
                 let w = wf as usize;
                 let f = d - wf;
-                sum +=
-                    read_slice_mature_precomputed(in_buf, *in_cur, w, f) * early_weight_signed[i];
+                sum += read_slice_mature_precomputed(in_buf, *in_cur, w, f)
+                    * params.early_weight_signed[i];
             }
             sum
         } else {
             let mut sum = 0.0_f32;
             for i in 0..8 {
-                let (w, f) = static_early[i];
-                sum +=
-                    read_slice_mature_precomputed(in_buf, *in_cur, w, f) * early_weight_signed[i];
+                let (w, f) = params.static_early[i];
+                sum += read_slice_mature_precomputed(in_buf, *in_cur, w, f)
+                    * params.early_weight_signed[i];
             }
             sum
         };
@@ -217,33 +262,27 @@ fn reverb_stage1_fallback<const HAS_SPIN: bool>(
 /// accumulates all 8 taps in exact `0..8` order in registers, and fuses the
 /// `late_out[k] += early * 0.25` injection in the same loop.
 #[inline(never)]
-#[allow(clippy::too_many_arguments)]
 fn reverb_early_8taps_modulated_fused(
     in_buf: &[f32],
-    starts: &[usize; 8],
-    wf: &[f32; 8],
-    sin_arr: &[f32; CHUNK],
-    cos_arr: &[f32; CHUNK],
-    spin_scale: f32,
-    predelay: f32,
-    early_base: &[f32; 8],
-    early_weight_signed: &[f32; 8],
+    window: &ModulatedFusedWindow,
+    lfo: [&[f32; CHUNK]; 2],
+    params: &EarlyLateParams,
     early_out: &mut [f32; CHUNK],
     late_out: &mut [f32; CHUNK],
-    n: usize,
 ) {
-    let n = n.min(CHUNK);
+    let [sin_arr, cos_arr] = lfo;
+    let n = window.n.min(CHUNK);
     if n == 0 {
         return;
     }
-    let s0 = starts[0];
-    let s1 = starts[1];
-    let s2 = starts[2];
-    let s3 = starts[3];
-    let s4 = starts[4];
-    let s5 = starts[5];
-    let s6 = starts[6];
-    let s7 = starts[7];
+    let s0 = window.starts[0];
+    let s1 = window.starts[1];
+    let s2 = window.starts[2];
+    let s3 = window.starts[3];
+    let s4 = window.starts[4];
+    let s5 = window.starts[5];
+    let s6 = window.starts[6];
+    let s7 = window.starts[7];
     // Each tap reads adjacent `[s - 1 + k]` (older) and `[s + k]` (newer), so
     // one `n + 1`-element slice per tap halves both bounds checks and pointer
     // registers (8 instead of 16) while preserving vectorization.
@@ -255,9 +294,11 @@ fn reverb_early_8taps_modulated_fused(
     let b5 = &in_buf[s5 - 1..s5 + n];
     let b6 = &in_buf[s6 - 1..s6 + n];
     let b7 = &in_buf[s7 - 1..s7 + n];
-    let eb = *early_base;
-    let w = *early_weight_signed;
-    let wf = *wf;
+    let spin_scale = params.spin_scale;
+    let predelay = params.predelay;
+    let eb = params.early_base;
+    let w = params.early_weight_signed;
+    let wf = window.wf;
     for k in 0..n {
         let si = sin_arr[k];
         let co = cos_arr[k];
@@ -315,28 +356,25 @@ fn reverb_early_8taps_modulated_fused(
 }
 
 #[inline(never)]
-#[allow(clippy::too_many_arguments)]
 fn reverb_early_8taps_static_fused(
     in_buf: &[f32],
-    starts: &[usize; 8],
-    fracs: &[f32; 8],
+    window: &StaticFusedWindow,
     early_weight_signed: &[f32; 8],
     early_out: &mut [f32; CHUNK],
     late_out: &mut [f32; CHUNK],
-    n: usize,
 ) {
-    let n = n.min(CHUNK);
+    let n = window.n.min(CHUNK);
     if n == 0 {
         return;
     }
-    let s0 = starts[0];
-    let s1 = starts[1];
-    let s2 = starts[2];
-    let s3 = starts[3];
-    let s4 = starts[4];
-    let s5 = starts[5];
-    let s6 = starts[6];
-    let s7 = starts[7];
+    let s0 = window.starts[0];
+    let s1 = window.starts[1];
+    let s2 = window.starts[2];
+    let s3 = window.starts[3];
+    let s4 = window.starts[4];
+    let s5 = window.starts[5];
+    let s6 = window.starts[6];
+    let s7 = window.starts[7];
     let b0 = &in_buf[s0 - 1..s0 + n];
     let b1 = &in_buf[s1 - 1..s1 + n];
     let b2 = &in_buf[s2 - 1..s2 + n];
@@ -345,7 +383,7 @@ fn reverb_early_8taps_static_fused(
     let b5 = &in_buf[s5 - 1..s5 + n];
     let b6 = &in_buf[s6 - 1..s6 + n];
     let b7 = &in_buf[s7 - 1..s7 + n];
-    let f = *fracs;
+    let f = window.fracs;
     let w = *early_weight_signed;
     for k in 0..n {
         let mut acc = {
@@ -386,58 +424,54 @@ fn reverb_early_8taps_static_fused(
 }
 
 #[inline(never)]
-#[allow(clippy::too_many_arguments)]
 fn reverb_early_8taps_modulated_per_tap(
     in_buf: &[f32],
-    cur_after_0: usize,
-    in_max: f32,
-    sin_arr: &[f32; CHUNK],
-    cos_arr: &[f32; CHUNK],
-    sin_bounds: (f32, f32),
-    cos_bounds: (f32, f32),
-    spin_scale: f32,
-    predelay: f32,
-    early_base: &[f32; 8],
-    early_weight_signed: &[f32; 8],
+    window: ModulatedPerTapWindow,
+    lfo: [&[f32; CHUNK]; 2],
+    params: &EarlyLateParams,
     early_out: &mut [f32; CHUNK],
     late_out: &mut [f32; CHUNK],
-    n: usize,
 ) {
-    let n = n.min(CHUNK);
+    let [sin_arr, cos_arr] = lfo;
+    let n = window.n.min(CHUNK);
     read_modulated_tap_span::<true>(
         in_buf,
-        cur_after_0,
-        in_max,
         sin_arr,
         cos_arr,
-        sin_bounds,
-        cos_bounds,
-        SPIN_TAP_COS[0],
-        SPIN_TAP_SIN[0],
-        spin_scale,
-        predelay,
-        early_base[0],
-        early_weight_signed[0],
+        ModulatedTapParams {
+            cur_start: window.cur_after_0,
+            in_max: window.in_max,
+            sin_bounds: window.sin_bounds,
+            cos_bounds: window.cos_bounds,
+            tap_cos: SPIN_TAP_COS[0],
+            tap_sin: SPIN_TAP_SIN[0],
+            spin_scale: params.spin_scale,
+            predelay: params.predelay,
+            early_base: params.early_base[0],
+            weight: params.early_weight_signed[0],
+            n,
+        },
         early_out,
-        n,
     );
     for i in 1..8 {
         read_modulated_tap_span::<false>(
             in_buf,
-            cur_after_0,
-            in_max,
             sin_arr,
             cos_arr,
-            sin_bounds,
-            cos_bounds,
-            SPIN_TAP_COS[i],
-            SPIN_TAP_SIN[i],
-            spin_scale,
-            predelay,
-            early_base[i],
-            early_weight_signed[i],
+            ModulatedTapParams {
+                cur_start: window.cur_after_0,
+                in_max: window.in_max,
+                sin_bounds: window.sin_bounds,
+                cos_bounds: window.cos_bounds,
+                tap_cos: SPIN_TAP_COS[i],
+                tap_sin: SPIN_TAP_SIN[i],
+                spin_scale: params.spin_scale,
+                predelay: params.predelay,
+                early_base: params.early_base[i],
+                weight: params.early_weight_signed[i],
+                n,
+            },
             early_out,
-            n,
         );
     }
     for k in 0..n {
@@ -446,31 +480,19 @@ fn reverb_early_8taps_modulated_per_tap(
 }
 
 #[inline(never)]
-#[allow(clippy::too_many_arguments)]
 pub(super) fn reverb_stage1_early_and_late<const HAS_SPIN: bool>(
     filtered: &[f32; CHUNK],
-    n: usize,
     in_buf: &mut [f32],
     in_cur: &mut usize,
-    in_max: f32,
-    late_delay_whole: usize,
-    late_delay_frac: f32,
-    sin_arr: &[f32; CHUNK],
-    cos_arr: &[f32; CHUNK],
-    sin_bounds: (f32, f32),
-    cos_bounds: (f32, f32),
-    spin_scale: f32,
-    predelay: f32,
-    early_base: &[f32; 8],
-    early_weight_signed: &[f32; 8],
-    static_early: &[(usize, f32); 8],
-    max_in_delay: usize,
-    early_out: &mut [f32; CHUNK],
-    late_out: &mut [f32; CHUNK],
+    lfo: [&[f32; CHUNK]; 2],
+    channel: EarlyLateChannel,
+    params: &EarlyLateParams,
+    outputs: [&mut [f32; CHUNK]; 2],
 ) {
-    let n = n.min(CHUNK);
+    let n = channel.n.min(CHUNK);
     let len = in_buf.len();
-    if max_in_delay + n < len {
+    if params.max_in_delay + n < len {
+        let [early_out, late_out] = outputs;
         let cur_before = *in_cur;
         let cur_after_0 = if cur_before + 1 == len {
             0
@@ -481,8 +503,8 @@ pub(super) fn reverb_stage1_early_and_late<const HAS_SPIN: bool>(
         read_fixed_span(
             in_buf,
             cur_after_0,
-            late_delay_whole,
-            late_delay_frac,
+            params.late_delay_whole,
+            params.late_delay_frac,
             late_out,
             n,
         );
@@ -494,20 +516,20 @@ pub(super) fn reverb_stage1_early_and_late<const HAS_SPIN: bool>(
                 let tc = SPIN_TAP_COS[i];
                 let ts = SPIN_TAP_SIN[i];
                 let (s_lo, s_hi) = if tc >= 0.0 {
-                    (sin_bounds.0 * tc, sin_bounds.1 * tc)
+                    (channel.sin_bounds.0 * tc, channel.sin_bounds.1 * tc)
                 } else {
-                    (sin_bounds.1 * tc, sin_bounds.0 * tc)
+                    (channel.sin_bounds.1 * tc, channel.sin_bounds.0 * tc)
                 };
                 let (c_lo, c_hi) = if ts >= 0.0 {
-                    (cos_bounds.0 * ts, cos_bounds.1 * ts)
+                    (channel.cos_bounds.0 * ts, channel.cos_bounds.1 * ts)
                 } else {
-                    (cos_bounds.1 * ts, cos_bounds.0 * ts)
+                    (channel.cos_bounds.1 * ts, channel.cos_bounds.0 * ts)
                 };
-                let raw_lo = early_base[i] + (s_lo + c_lo) * spin_scale;
-                let raw_hi = early_base[i] + (s_hi + c_hi) * spin_scale;
-                let d_lo = predelay + raw_lo + 1.0;
-                let d_hi = predelay + raw_hi + 1.0;
-                if !(raw_lo >= 0.0 && d_lo >= 1.0 && d_hi <= in_max) {
+                let raw_lo = params.early_base[i] + (s_lo + c_lo) * params.spin_scale;
+                let raw_hi = params.early_base[i] + (s_hi + c_hi) * params.spin_scale;
+                let d_lo = params.predelay + raw_lo + 1.0;
+                let d_hi = params.predelay + raw_hi + 1.0;
+                if !(raw_lo >= 0.0 && d_lo >= 1.0 && d_hi <= channel.in_max) {
                     all_fused = false;
                     break;
                 }
@@ -533,34 +555,26 @@ pub(super) fn reverb_stage1_early_and_late<const HAS_SPIN: bool>(
             if all_fused {
                 reverb_early_8taps_modulated_fused(
                     in_buf,
-                    &starts,
-                    &wf,
-                    sin_arr,
-                    cos_arr,
-                    spin_scale,
-                    predelay,
-                    early_base,
-                    early_weight_signed,
+                    &ModulatedFusedWindow { starts, wf, n },
+                    lfo,
+                    params,
                     early_out,
                     late_out,
-                    n,
                 );
             } else {
                 reverb_early_8taps_modulated_per_tap(
                     in_buf,
-                    cur_after_0,
-                    in_max,
-                    sin_arr,
-                    cos_arr,
-                    sin_bounds,
-                    cos_bounds,
-                    spin_scale,
-                    predelay,
-                    early_base,
-                    early_weight_signed,
+                    ModulatedPerTapWindow {
+                        cur_after_0,
+                        in_max: channel.in_max,
+                        sin_bounds: channel.sin_bounds,
+                        cos_bounds: channel.cos_bounds,
+                        n,
+                    },
+                    lfo,
+                    params,
                     early_out,
                     late_out,
-                    n,
                 );
             }
             return;
@@ -569,7 +583,7 @@ pub(super) fn reverb_stage1_early_and_late<const HAS_SPIN: bool>(
             let mut fracs = [0.0f32; 8];
             let mut all_fused = true;
             for i in 0..8 {
-                let (w0, f0) = static_early[i];
+                let (w0, f0) = params.static_early[i];
                 let start_a = if cur_after_0 >= w0 {
                     cur_after_0 - w0
                 } else {
@@ -585,35 +599,37 @@ pub(super) fn reverb_stage1_early_and_late<const HAS_SPIN: bool>(
             if all_fused {
                 reverb_early_8taps_static_fused(
                     in_buf,
-                    &starts,
-                    &fracs,
-                    early_weight_signed,
+                    &StaticFusedWindow { starts, fracs, n },
+                    &params.early_weight_signed,
                     early_out,
                     late_out,
-                    n,
                 );
                 return;
             }
-            let (w0, f0) = static_early[0];
+            let (w0, f0) = params.static_early[0];
             read_fixed_span_scaled::<true>(
                 in_buf,
-                cur_after_0,
-                w0,
-                f0,
-                early_weight_signed[0],
+                FixedScaledTap {
+                    cur_start: cur_after_0,
+                    whole: w0,
+                    frac: f0,
+                    weight: params.early_weight_signed[0],
+                    n,
+                },
                 early_out,
-                n,
             );
             for i in 1..8 {
-                let (w, f) = static_early[i];
+                let (w, f) = params.static_early[i];
                 read_fixed_span_scaled::<false>(
                     in_buf,
-                    cur_after_0,
-                    w,
-                    f,
-                    early_weight_signed[i],
+                    FixedScaledTap {
+                        cur_start: cur_after_0,
+                        whole: w,
+                        frac: f,
+                        weight: params.early_weight_signed[i],
+                        n,
+                    },
                     early_out,
-                    n,
                 );
             }
         }
@@ -621,23 +637,6 @@ pub(super) fn reverb_stage1_early_and_late<const HAS_SPIN: bool>(
             late_out[k] += early_out[k] * 0.25;
         }
     } else {
-        reverb_stage1_fallback::<HAS_SPIN>(
-            filtered,
-            n,
-            in_buf,
-            in_cur,
-            in_max,
-            late_delay_whole,
-            late_delay_frac,
-            sin_arr,
-            cos_arr,
-            spin_scale,
-            predelay,
-            early_base,
-            early_weight_signed,
-            static_early,
-            early_out,
-            late_out,
-        );
+        reverb_stage1_fallback::<HAS_SPIN>(filtered, in_buf, in_cur, lfo, channel, params, outputs);
     }
 }

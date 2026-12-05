@@ -441,7 +441,7 @@ impl SourceEffectStages {
                 crate::native_parameter_input::StageIo {
                     input,
                     external: None,
-                    foreign: &mut hex_lattice::RefuseForeign,
+                    foreign: &mut hex_lattice::foreign::RefuseForeign,
                     key: None,
                     observer: &mut None,
                 },

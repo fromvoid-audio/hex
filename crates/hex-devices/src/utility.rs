@@ -56,6 +56,36 @@ impl From<InvalidMatrix> for UtilityError {
     }
 }
 
+/// Unvalidated input parameters for constructing [`UtilitySettings`].
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct UtilityParams {
+    pub gain: f32,
+    pub balance: f32,
+    pub width: f32,
+    pub channel_mode: ChannelMode,
+    pub invert_left: bool,
+    pub invert_right: bool,
+    pub mono: bool,
+    pub mute: bool,
+    pub mid_side_balance: Option<f32>,
+}
+
+impl Default for UtilityParams {
+    fn default() -> Self {
+        Self {
+            gain: 1.0,
+            balance: 0.0,
+            width: 1.0,
+            channel_mode: ChannelMode::Stereo,
+            invert_left: false,
+            invert_right: false,
+            mono: false,
+            mute: false,
+            mid_side_balance: None,
+        }
+    }
+}
+
 /// Validated control-side parameters for a memoryless stereo Utility processor.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct UtilitySettings {
@@ -75,18 +105,18 @@ pub struct UtilitySettings {
 }
 
 impl UtilitySettings {
-    #[allow(clippy::too_many_arguments)]
-    pub fn new(
-        gain: f32,
-        balance: f32,
-        width: f32,
-        channel_mode: ChannelMode,
-        invert_left: bool,
-        invert_right: bool,
-        mono: bool,
-        mute: bool,
-        mid_side_balance: Option<f32>,
-    ) -> Result<Self, UtilityError> {
+    pub fn new(params: UtilityParams) -> Result<Self, UtilityError> {
+        let UtilityParams {
+            gain,
+            balance,
+            width,
+            channel_mode,
+            invert_left,
+            invert_right,
+            mono,
+            mute,
+            mid_side_balance,
+        } = params;
         if !gain.is_finite() || !(0.0..=MAX_UTILITY_GAIN).contains(&gain) {
             return Err(UtilityError(
                 "mix gain must be finite and between 0 and +35 dB",
@@ -497,17 +527,17 @@ fn decode_state_fields(
     };
     let mid_side_enabled = bytes[14] == 1;
     let mid_side_balance = read(15);
-    let settings = UtilitySettings::new(
-        read(0),
-        read(4),
-        read(8),
+    let settings = UtilitySettings::new(UtilityParams {
+        gain: read(0),
+        balance: read(4),
+        width: read(8),
         channel_mode,
-        bytes[13] & 1 != 0,
-        bytes[13] & 2 != 0,
-        bytes[13] & 4 != 0,
-        bytes[13] & 8 != 0,
-        Some(mid_side_balance),
-    )
+        invert_left: bytes[13] & 1 != 0,
+        invert_right: bytes[13] & 2 != 0,
+        mono: bytes[13] & 4 != 0,
+        mute: bytes[13] & 8 != 0,
+        mid_side_balance: Some(mid_side_balance),
+    })
     .map_err(|_| DeviceContractError::MalformedState)?;
     let settings = UtilitySettings {
         mid_side_balance: mid_side_enabled.then_some(mid_side_balance),

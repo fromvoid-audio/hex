@@ -31,21 +31,19 @@ pub use runtime::CompressorRuntime;
 pub use settings::{CompressorTransferCurve, transfer_curve};
 pub use settled::CompressorBlockScratch;
 
-#[allow(unused_imports)]
+#[cfg(test)]
+use math::gain_reduction_db;
 use math::{
     compress_reduction_db_precomputed, fast_db_from_linear, fast_db_from_normal_positive,
     fast_db_from_normal_positive_4, fast_linear_from_db, fast_linear_from_db_in_range,
-    fast_linear_from_db_in_range_4, gain_reduction_db, gain_reduction_db_for_mode,
-    gain_reduction_db_precomputed, linear_amplitude_to_clamped_db,
+    fast_linear_from_db_in_range_4, gain_reduction_db_for_mode, gain_reduction_db_precomputed,
+    linear_amplitude_to_clamped_db,
 };
-#[allow(unused_imports)]
 use runtime::CompressorBlockMeter;
-#[allow(unused_imports)]
 use settings::{
     BINDINGS, CompressorMode, CompressorSettings, DESCRIPTORS, Detector, EnvelopeMode, Lookahead,
-    auto_makeup_db, decode, encode, validate,
+    auto_makeup_db, decode, encode,
 };
-#[allow(unused_imports)]
 use settled::{process_settled_linear_peak_compress, process_settled_log_peak_compress};
 use sidechain_eq::{SidechainEq, SidechainEqMode};
 

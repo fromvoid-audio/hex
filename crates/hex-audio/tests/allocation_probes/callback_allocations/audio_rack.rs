@@ -1,7 +1,7 @@
 use allocation_counter::measure;
 use hex_lattice::{
-    AudioRackBranchSpec, AudioRackDeviceSpec, AudioRackLimits, AudioRackRuntime, AudioRackSpec,
-    ProcessorChainOwner,
+    ProcessorChainOwner, audio_rack::AudioRackBranchSpec, audio_rack::AudioRackDeviceSpec,
+    audio_rack::AudioRackLimits, audio_rack::AudioRackRuntime, audio_rack::AudioRackSpec,
 };
 use std::num::NonZeroU64;
 
@@ -347,8 +347,9 @@ fn real_nested_depth_2_audio_rack_renders_inherits_drains_and_resets_with_zero_c
 #[test]
 fn real_nested_audio_rack_macro_multi_target_renders_and_switches_with_zero_callback_allocations() {
     use hex_lattice::{
-        AudioRackMacroMapping, AudioRackMacroPolarity, AudioRackMacroPrecedence,
-        AudioRackMacroSpec, AudioRackMacroTarget, resolve_rack_macros_on_control,
+        audio_rack::AudioRackMacroMapping, audio_rack::AudioRackMacroPolarity,
+        audio_rack::AudioRackMacroPrecedence, audio_rack::AudioRackMacroSpec,
+        audio_rack::AudioRackMacroTarget, audio_rack::resolve_rack_macros_on_control,
     };
 
     let registry = hex_devices::native_registry().unwrap();
@@ -521,8 +522,9 @@ fn real_nested_audio_rack_macro_multi_target_renders_and_switches_with_zero_call
 #[test]
 fn real_nested_audio_rack_macro_variation_recall_allocates_nothing_on_callback() {
     use hex_lattice::{
-        AudioRackEdit, AudioRackHistory, AudioRackMacroMapping, AudioRackMacroPolarity,
-        AudioRackMacroPrecedence, AudioRackMacroSpec, AudioRackMacroTarget,
+        audio_rack::AudioRackEdit, audio_rack::AudioRackHistory, audio_rack::AudioRackMacroMapping,
+        audio_rack::AudioRackMacroPolarity, audio_rack::AudioRackMacroPrecedence,
+        audio_rack::AudioRackMacroSpec, audio_rack::AudioRackMacroTarget,
     };
 
     let registry = hex_devices::native_registry().unwrap();

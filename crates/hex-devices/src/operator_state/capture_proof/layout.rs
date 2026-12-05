@@ -1,4 +1,4 @@
-use hex_lattice::{AnalyticContinuation, AnalyticContinuationId};
+use hex_lattice::{analytic::AnalyticContinuation, analytic::AnalyticContinuationId};
 use std::mem::size_of;
 
 #[repr(C)]
@@ -230,7 +230,7 @@ pub(super) struct Context {
     configuration: crate::fm4::PreparedOperatorConfiguration,
     authored: hex_lattice_contract::NativeDeviceState,
     effective_levels: [f64; 4],
-    format: hex_lattice::AnalyticContinuationFormat,
+    format: hex_lattice::analytic::AnalyticContinuationFormat,
     sine: &'static crate::SineTable,
     normalization: [f64; 4],
     source_format: u32,

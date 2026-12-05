@@ -76,27 +76,36 @@ pub(super) fn stage_is_bypassed_identity(
     c == BiquadCoefficients::IDENTITY && z0 == [0.0; 2] && z1 == [0.0; 2]
 }
 
+#[derive(Clone, Copy, Debug)]
+pub(super) struct HpfLowStageParams {
+    pub(super) hpf: BiquadCoefficients,
+    pub(super) low: BiquadCoefficients,
+    pub(super) hpf_mix: f64,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub(super) struct VaryingMidHighParams {
+    pub(super) high: BiquadCoefficients,
+    pub(super) mid_active: bool,
+}
+
 #[inline(never)]
-#[allow(clippy::too_many_arguments)]
 pub(super) fn run_hpf_low_spec_leaf(
     chunk: &[StereoFrame],
     work: &mut [[f64; 2]],
-    hpf: BiquadCoefficients,
-    low: BiquadCoefficients,
-    hpf_mix: f64,
-    hl_hpf: &mut [f64; 2],
-    hr_hpf: &mut [f64; 2],
-    hl_low: &mut [f64; 2],
-    hr_low: &mut [f64; 2],
+    params: HpfLowStageParams,
+    channels: &mut [ChannelState; 2],
 ) -> bool {
     let n = chunk.len().min(work.len());
     if n == 0 {
         return true;
     }
-    let mut hpf_z0 = [hl_hpf[0], hr_hpf[0]];
-    let mut hpf_z1 = [hl_hpf[1], hr_hpf[1]];
-    let mut low_z0 = [hl_low[0], hr_low[0]];
-    let mut low_z1 = [hl_low[1], hr_low[1]];
+    let HpfLowStageParams { hpf, low, hpf_mix } = params;
+    let [ch_l, ch_r] = channels;
+    let mut hpf_z0 = [ch_l.hpf[0], ch_r.hpf[0]];
+    let mut hpf_z1 = [ch_l.hpf[1], ch_r.hpf[1]];
+    let mut low_z0 = [ch_l.low[0], ch_r.low[0]];
+    let mut low_z1 = [ch_l.low[1], ch_r.low[1]];
     let run_low = !stage_is_bypassed_identity(low, low_z0, low_z1);
     let in0 = [f64::from(chunk[0][0]), f64::from(chunk[0][1])];
     let (hp0, mut m_hpf) = tdf2_unflushed_stereo_init(hpf, in0, &mut hpf_z0, &mut hpf_z1);
@@ -145,10 +154,10 @@ pub(super) fn run_hpf_low_spec_leaf(
         }
         m_hpf
     };
-    *hl_hpf = [hpf_z0[0], hpf_z1[0]];
-    *hr_hpf = [hpf_z0[1], hpf_z1[1]];
-    *hl_low = [low_z0[0], low_z1[0]];
-    *hr_low = [low_z0[1], low_z1[1]];
+    ch_l.hpf = [hpf_z0[0], hpf_z1[0]];
+    ch_r.hpf = [hpf_z0[1], hpf_z1[1]];
+    ch_l.low = [low_z0[0], low_z1[0]];
+    ch_r.low = [low_z0[1], low_z1[1]];
     m_hpf[0].min(m_low[0]) >= QUIET_FLOOR
         && m_hpf[1].min(m_low[1]) >= QUIET_FLOOR
         && hpf_z0[0].is_finite()
@@ -245,25 +254,22 @@ pub(super) fn run_mid_high_spec_leaf(
 }
 
 #[inline(never)]
-#[allow(clippy::too_many_arguments)]
 pub(super) fn run_varying_mid_high_spec_leaf(
     work: &mut [[f64; 2]],
     mid_coeffs: &[BiquadCoefficients],
-    high: BiquadCoefficients,
-    mid_active: bool,
-    hl_mid: &mut [f64; 2],
-    hr_mid: &mut [f64; 2],
-    hl_high: &mut [f64; 2],
-    hr_high: &mut [f64; 2],
+    params: VaryingMidHighParams,
+    channels: &mut [ChannelState; 2],
 ) -> bool {
     let n = work.len().min(mid_coeffs.len());
     if n == 0 {
         return true;
     }
-    let mut mid_z0 = [hl_mid[0], hr_mid[0]];
-    let mut mid_z1 = [hl_mid[1], hr_mid[1]];
-    let mut high_z0 = [hl_high[0], hr_high[0]];
-    let mut high_z1 = [hl_high[1], hr_high[1]];
+    let VaryingMidHighParams { high, mid_active } = params;
+    let [ch_l, ch_r] = channels;
+    let mut mid_z0 = [ch_l.mid[0], ch_r.mid[0]];
+    let mut mid_z1 = [ch_l.mid[1], ch_r.mid[1]];
+    let mut high_z0 = [ch_l.high[0], ch_r.high[0]];
+    let mut high_z1 = [ch_l.high[1], ch_r.high[1]];
     let run_mid = mid_active || mid_z0 != [0.0; 2] || mid_z1 != [0.0; 2];
     let run_high = !stage_is_bypassed_identity(high, high_z0, high_z1);
     let (m_mid, m_high) = match (run_mid, run_high) {
@@ -331,10 +337,10 @@ pub(super) fn run_varying_mid_high_spec_leaf(
         }
         (false, false) => ([1.0; 2], [1.0; 2]),
     };
-    *hl_mid = [mid_z0[0], mid_z1[0]];
-    *hr_mid = [mid_z0[1], mid_z1[1]];
-    *hl_high = [high_z0[0], high_z1[0]];
-    *hr_high = [high_z0[1], high_z1[1]];
+    ch_l.mid = [mid_z0[0], mid_z1[0]];
+    ch_r.mid = [mid_z0[1], mid_z1[1]];
+    ch_l.high = [high_z0[0], high_z1[0]];
+    ch_r.high = [high_z0[1], high_z1[1]];
     m_mid[0].min(m_high[0]) >= QUIET_FLOOR
         && m_mid[1].min(m_high[1]) >= QUIET_FLOOR
         && mid_z0[0].is_finite()

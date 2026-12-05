@@ -132,11 +132,13 @@ fn lfo_enable_levels_match_prepared_carrier_modulator_oracle_with_feedback_and_r
                     .sample_lfo(
                         oracle.table,
                         &voice.note,
-                        voice.age,
-                        voice.gate,
-                        &voice.phases,
-                        oracle.feedback,
-                        voice.previous,
+                        crate::fm4::OperatorLfoFrame {
+                            age: voice.age,
+                            gate: voice.gate,
+                            phases: voice.phases,
+                            feedback: oracle.feedback,
+                            previous: voice.previous,
+                        },
                     )
                     .0;
                 let mut actual = [[0.0; 2]; 1];

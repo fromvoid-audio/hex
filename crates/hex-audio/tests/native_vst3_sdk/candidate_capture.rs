@@ -8,7 +8,7 @@ use std::time::{Duration, Instant};
 fn admitted_sequenced_capture_survives_close_during_admission() {
     use super::super::endpoints::NativeEndpointBank;
     use crate::plugin_worker::NativeWorkerParameterProgress;
-    use hex_lattice::{ForeignProcessorNode, ForeignProcessors};
+    use hex_lattice::{foreign::ForeignProcessorNode, foreign::ForeignProcessors};
 
     if std::env::var_os("HEX_SEQUENCED_CLOSE_DRIVER").is_none() {
         let output = std::process::Command::new(std::env::current_exe().unwrap())

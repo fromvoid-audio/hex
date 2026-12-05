@@ -1,6 +1,7 @@
 //! Borrowed canonical controls retarget the original 5 ms coefficient ramps.
 //! Only changed coefficient groups perform bounded conversion; held targets
 //! retain the original trajectory. No curves, clocks or resources are owned here.
+use super::runtime::{ChunkCoreCoeffs, ChunkCoreOutputs};
 use super::*;
 impl OverdriveDefinition {
     /// Prepare an owned factory for the host’s closed constructor.
@@ -255,16 +256,20 @@ impl OverdriveRuntime {
             let tone = self.ramps[3].target();
             self.process_chunk_core(
                 chunk,
-                hp,
-                lp,
-                drive,
-                tone,
-                &mut wet_l,
-                &mut wet_r,
-                &mut dry_l,
-                &mut dry_r,
-                &mut restore,
-                !bypassed,
+                ChunkCoreCoeffs {
+                    hp,
+                    lp,
+                    drive,
+                    tone,
+                    compute_restore: !bypassed,
+                },
+                ChunkCoreOutputs {
+                    wet_l: &mut wet_l,
+                    wet_r: &mut wet_r,
+                    dry_l: &mut dry_l,
+                    dry_r: &mut dry_r,
+                    restore_out: &mut restore,
+                },
                 scratch,
             );
             if !bypassed {

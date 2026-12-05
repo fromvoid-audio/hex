@@ -47,7 +47,7 @@ pub(crate) enum PreparedMidiNote {
 #[derive(Clone, Copy, Debug)]
 pub(crate) enum AnalyticBinding {
     Current,
-    Detached(Option<hex_lattice::AnalyticContinuation>),
+    Detached(Option<hex_lattice::analytic::AnalyticContinuation>),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -102,7 +102,10 @@ impl PreparedMidiNote {
         )
     }
 
-    pub(crate) fn detach(self, transitions: &[Option<hex_lattice::AnalyticContinuation>]) -> Self {
+    pub(crate) fn detach(
+        self,
+        transitions: &[Option<hex_lattice::analytic::AnalyticContinuation>],
+    ) -> Self {
         match self {
             Self::Shared {
                 context,
@@ -164,9 +167,9 @@ pub(crate) enum ResolvedMidiNote<'a> {
         note: &'a PreparedSharedAnalyticNote,
     },
     SharedTransition {
-        provider: &'a dyn hex_lattice::PreparedAnalyticContinuation,
-        target: hex_lattice::AnalyticContinuationId,
-        transition: hex_lattice::AnalyticContinuation,
+        provider: &'a dyn hex_lattice::analytic::PreparedAnalyticContinuation,
+        target: hex_lattice::analytic::AnalyticContinuationId,
+        transition: hex_lattice::analytic::AnalyticContinuation,
         note: &'a PreparedSharedAnalyticNote,
     },
 }
@@ -221,7 +224,7 @@ impl PreparedMidiNote {
         &'a self,
         contexts: &'a SharedAnalyticContextTable,
         retained: &'a [Option<Arc<SharedContextOwner>>],
-        transitions: &[Option<hex_lattice::AnalyticContinuation>],
+        transitions: &[Option<hex_lattice::analytic::AnalyticContinuation>],
     ) -> Result<ResolvedMidiNote<'a>, Invalid> {
         match self {
             Self::Inline(note) => Ok(ResolvedMidiNote::Inline(note)),
@@ -287,7 +290,7 @@ impl PreparedMidiNote {
         &self,
         contexts: &SharedAnalyticContextTable,
         retained: &[Option<Arc<SharedContextOwner>>],
-        transitions: &[Option<hex_lattice::AnalyticContinuation>],
+        transitions: &[Option<hex_lattice::analytic::AnalyticContinuation>],
         performance_frame: u64,
         age_frames: u64,
         gate_frames: u64,

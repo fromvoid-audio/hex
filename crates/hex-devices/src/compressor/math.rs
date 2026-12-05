@@ -365,42 +365,43 @@ pub(super) fn compress_reduction_db_precomputed(
     }
 }
 
-#[allow(clippy::too_many_arguments)]
+#[derive(Clone, Copy)]
+pub(super) struct GainReductionLaw {
+    pub(super) threshold_db: f64,
+    pub(super) ratio_slope: f64,
+    pub(super) expand_slope: f64,
+    pub(super) knee_db: f64,
+    pub(super) knee_half: f64,
+    pub(super) inv_two_knee: f64,
+    pub(super) mode: CompressorMode,
+}
+
 #[inline(always)]
-pub(super) fn gain_reduction_db_precomputed(
-    level_db: f64,
-    threshold_db: f64,
-    ratio_slope: f64,
-    expand_slope: f64,
-    knee_db: f64,
-    knee_half: f64,
-    inv_two_knee: f64,
-    mode: CompressorMode,
-) -> f64 {
-    match mode {
+pub(super) fn gain_reduction_db_precomputed(level_db: f64, law: GainReductionLaw) -> f64 {
+    match law.mode {
         CompressorMode::Compress => compress_reduction_db_precomputed(
             level_db,
-            threshold_db,
-            ratio_slope,
-            knee_db,
-            knee_half,
-            inv_two_knee,
+            law.threshold_db,
+            law.ratio_slope,
+            law.knee_db,
+            law.knee_half,
+            law.inv_two_knee,
         ),
         CompressorMode::Expand => {
-            let under = threshold_db - level_db;
-            let raw = if knee_db <= 0.0 {
+            let under = law.threshold_db - level_db;
+            let raw = if law.knee_db <= 0.0 {
                 if under > 0.0 {
-                    expand_slope * under
+                    law.expand_slope * under
                 } else {
                     0.0
                 }
-            } else if under <= -knee_half {
+            } else if under <= -law.knee_half {
                 0.0
-            } else if under >= knee_half {
-                expand_slope * under
+            } else if under >= law.knee_half {
+                law.expand_slope * under
             } else {
-                let delta = under + knee_half;
-                expand_slope * (delta * delta) * inv_two_knee
+                let delta = under + law.knee_half;
+                law.expand_slope * (delta * delta) * law.inv_two_knee
             };
             raw.max(-60.0)
         }

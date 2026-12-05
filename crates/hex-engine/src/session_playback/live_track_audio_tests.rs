@@ -268,7 +268,7 @@ fn live_track_audio_matches_arrangement_through_effects_fader_and_send() {
                     None,
                     None,
                     None,
-                    &mut hex_lattice::RefuseForeign,
+                    &mut hex_lattice::foreign::RefuseForeign,
                 )
                 .unwrap();
             }
@@ -304,7 +304,7 @@ fn invalid_live_blocks_are_silent_and_do_not_advance() {
                 None,
                 None,
                 None,
-                &mut hex_lattice::RefuseForeign
+                &mut hex_lattice::foreign::RefuseForeign
             )
             .is_err()
     );
@@ -321,7 +321,7 @@ fn invalid_live_blocks_are_silent_and_do_not_advance() {
                 None,
                 None,
                 None,
-                &mut hex_lattice::RefuseForeign
+                &mut hex_lattice::foreign::RefuseForeign
             )
             .is_err()
     );
@@ -338,7 +338,7 @@ fn invalid_live_blocks_are_silent_and_do_not_advance() {
                 None,
                 None,
                 None,
-                &mut hex_lattice::RefuseForeign
+                &mut hex_lattice::foreign::RefuseForeign
             )
             .is_err()
     );
@@ -356,7 +356,7 @@ fn invalid_live_blocks_are_silent_and_do_not_advance() {
                     None,
                     None,
                     None,
-                    &mut hex_lattice::RefuseForeign
+                    &mut hex_lattice::foreign::RefuseForeign
                 )
                 .is_err()
         );
@@ -405,7 +405,7 @@ fn live_input_offsets_survive_an_arrangement_loop_inside_a_block() {
             None,
             None,
             None,
-            &mut hex_lattice::RefuseForeign,
+            &mut hex_lattice::foreign::RefuseForeign,
         )
         .unwrap();
     }
@@ -457,7 +457,7 @@ fn live_audio_follows_target_track_through_its_group() {
         None,
         None,
         None,
-        &mut hex_lattice::RefuseForeign,
+        &mut hex_lattice::foreign::RefuseForeign,
     )
     .unwrap();
     assert_eq!(actual, expected);
@@ -503,7 +503,7 @@ fn project_capture_and_live_monitor_are_refused_together() {
                 None,
                 None,
                 Some(&mut tap),
-                &mut hex_lattice::RefuseForeign
+                &mut hex_lattice::foreign::RefuseForeign
             )
             .is_err()
     );

@@ -5,7 +5,8 @@
 //! without coupling device state assembly to `hex-engine`.
 
 use hex_lattice::{
-    DRUM_RACK_TYPE_ID, DrumRackPadSpec, DrumRackSpec, INSTRUMENT_RACK_TYPE_ID, NativeOutputPortId,
+    drum_rack::DRUM_RACK_TYPE_ID, drum_rack::DrumRackPadSpec, drum_rack::DrumRackSpec,
+    instrument_rack::INSTRUMENT_RACK_TYPE_ID, multi_output::NativeOutputPortId,
 };
 use hex_lattice_contract::{
     DeviceAssetKey, DeviceAssetReference, DeviceAssetSlot, DeviceTypeId, NativeDeviceState,
@@ -60,7 +61,7 @@ pub fn default_drum_rack_with_empty_pads(
     base_note: u8,
     pad_count: usize,
 ) -> Result<NativeDeviceState, DrumRackDropError> {
-    if pad_count == 0 || pad_count > hex_lattice::DRUM_RACK_MAX_PADS {
+    if pad_count == 0 || pad_count > hex_lattice::drum_rack::DRUM_RACK_MAX_PADS {
         return Err(DrumRackDropError("drum rack pad count out of bounds"));
     }
     let mut pads = Vec::with_capacity(pad_count);
@@ -211,7 +212,7 @@ fn truncate_pad_name(raw: &str) -> String {
     let lower = raw.trim().to_ascii_lowercase();
     let mut out = String::new();
     for ch in lower.chars() {
-        if out.len() + ch.len_utf8() > hex_lattice::DRUM_RACK_MAX_PAD_NAME_BYTES {
+        if out.len() + ch.len_utf8() > hex_lattice::drum_rack::DRUM_RACK_MAX_PAD_NAME_BYTES {
             break;
         }
         out.push(ch);

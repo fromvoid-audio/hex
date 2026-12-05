@@ -2,18 +2,19 @@
 use super::*;
 
 impl Runtime {
-    #[allow(clippy::too_many_arguments)]
     pub(super) fn render_subblock_slice(
         &mut self,
         sub_out: &mut [StereoFrame],
-        sub_start: usize,
-        gains: &[hex_lattice::NativeInstrumentOccurrenceGain],
+        slice: SubBlockSliceParams<'_>,
         samples: SubBlockSamples<'_>,
-        voices_changed: bool,
-        flags: SubBlockRenderFlags,
-        voice_end: &mut usize,
-        has_fading: &mut bool,
+        voice_state: &mut SubBlockVoiceState,
     ) {
+        let SubBlockSliceParams {
+            sub_start,
+            gains,
+            voices_changed,
+            flags,
+        } = slice;
         let sub_len = sub_out.len();
         let quality = flags.quality;
         let companion_active = flags.companion_active;
@@ -58,7 +59,7 @@ impl Runtime {
             && !has_gains;
         let mut any_expired = false;
 
-        for voice in self.voices.iter_mut().take(*voice_end) {
+        for voice in self.voices.iter_mut().take(voice_state.voice_end) {
             if voice.id == 0 {
                 continue;
             }
@@ -391,17 +392,21 @@ impl Runtime {
                 };
                 let [left, right] = render_voice_sample_dispatch(
                     voice,
-                    factory,
-                    source_spectrum,
-                    sample_ctx,
-                    base_steps,
-                    static_steps,
-                    pitch_ratio,
-                    timbre_boost,
-                    has_modulation,
-                    effective_filter_rate,
-                    completion_frame,
-                    gate_held,
+                    VoiceRenderContext {
+                        factory,
+                        spectrum: source_spectrum,
+                        sample: sample_ctx,
+                    },
+                    VoiceSampleParams {
+                        base_steps,
+                        static_steps,
+                        pitch_ratio,
+                        timbre_boost,
+                        has_modulation,
+                        effective_filter_rate,
+                        completion_frame,
+                        gate_held,
+                    },
                     &mut voice_cached_filter,
                 );
                 if has_gains {
@@ -421,14 +426,14 @@ impl Runtime {
         }
 
         if any_expired {
-            *voice_end = self
+            voice_state.voice_end = self
                 .voices
                 .iter()
                 .rposition(|voice| voice.id != 0)
                 .map_or(0, |i| i + 1);
         }
 
-        if *has_fading {
+        if voice_state.has_fading {
             let mut any_fading = false;
             for fade in &mut self.fading {
                 if fade.remaining == 0 {
@@ -475,17 +480,21 @@ impl Runtime {
                     let gain = f32::from(fade.remaining) / denom;
                     let [left, right] = render_voice_sample_dispatch(
                         &mut fade.voice,
-                        factory,
-                        source_spectrum,
-                        sample_ctx,
-                        base_steps,
-                        static_steps,
-                        pitch_ratio,
-                        timbre_boost,
-                        has_modulation,
-                        effective_filter_rate,
-                        completion_frame,
-                        None,
+                        VoiceRenderContext {
+                            factory,
+                            spectrum: source_spectrum,
+                            sample: sample_ctx,
+                        },
+                        VoiceSampleParams {
+                            base_steps,
+                            static_steps,
+                            pitch_ratio,
+                            timbre_boost,
+                            has_modulation,
+                            effective_filter_rate,
+                            completion_frame,
+                            gate_held: None,
+                        },
                         &mut voice_cached_filter,
                     );
                     frame[0] += left * gain;
@@ -500,7 +509,7 @@ impl Runtime {
                     any_fading = true;
                 }
             }
-            *has_fading = any_fading;
+            voice_state.has_fading = any_fading;
         }
 
         if output_stage_active {

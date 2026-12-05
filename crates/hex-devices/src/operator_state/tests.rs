@@ -391,9 +391,11 @@ fn per_operator_velocity_is_prepared_and_matches_independent_fm_oracle() {
     let modern = neutral.prepare_note(48_000, 60, 83).expect("neutral note");
     let (oscillators, routing, envelopes) = neutral.kernel_parts().expect("legacy fields");
     let legacy = PreparedOperatorFm4::new_with_tuning(
-        48_000,
-        60,
-        83,
+        crate::fm4::OperatorNoteSpec {
+            sample_rate: 48_000,
+            pitch: 60,
+            velocity: 83,
+        },
         oscillators,
         routing,
         envelopes,

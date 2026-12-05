@@ -69,7 +69,7 @@ pub trait PreparedSharedAnalyticContext: Send + Sync {
     /// Optional provider-defined coefficient continuation. Default providers
     /// retain their immutable sampler law across publication. Opted-in methods
     /// must be bounded, read-only and allocation-free, including refusal paths.
-    fn analytic_continuation(&self) -> Option<&dyn crate::PreparedAnalyticContinuation> {
+    fn analytic_continuation(&self) -> Option<&dyn crate::analytic::PreparedAnalyticContinuation> {
         None
     }
 

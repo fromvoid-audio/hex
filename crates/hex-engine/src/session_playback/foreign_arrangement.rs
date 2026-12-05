@@ -15,8 +15,8 @@ use crate::mutable_instrument::{
 };
 use crate::{Frame, MidiTiming, Track, session_inventory::EffectiveSessionMidi};
 use hex_lattice::{
-    ForeignNote, ForeignProcessorNode, ForeignProcessors, NativeInstrumentClock,
-    PreparedForeignProcessor, PreparedProcessorFactory,
+    NativeInstrumentClock, PreparedProcessorFactory, foreign::ForeignNote,
+    foreign::ForeignProcessorNode, foreign::ForeignProcessors, foreign::PreparedForeignProcessor,
 };
 use hex_lattice_contract::ForeignProcessorBinding;
 use hex_project::TrackId;
@@ -711,12 +711,12 @@ impl ForeignArrangement {
                     .foreign_instrument
                     .as_ref()
                     .and_then(|node| node.automation.foreign())
-                    .map(hex_lattice::PreparedForeignAutomation::borrow);
+                    .map(hex_lattice::foreign::PreparedForeignAutomation::borrow);
                 let old_program = old_tracks
                     .get(old_index)
                     .and_then(|track| track.foreign_instrument.as_ref())
                     .and_then(|node| node.automation.foreign())
-                    .map(hex_lattice::PreparedForeignAutomation::borrow);
+                    .map(hex_lattice::foreign::PreparedForeignAutomation::borrow);
                 match (next_program, old_program) {
                     (Some(next), Some(old)) => {
                         ledger
@@ -1037,7 +1037,7 @@ impl ForeignArrangement {
                         channel,
                         pitch: gate.pitch(),
                         value: expr.pressure,
-                        kind: hex_lattice::ForeignNoteKind::PolyPressure,
+                        kind: hex_lattice::foreign::ForeignNoteKind::PolyPressure,
                         note_id: foreign_note.note_id,
                         is_live: false,
                     });

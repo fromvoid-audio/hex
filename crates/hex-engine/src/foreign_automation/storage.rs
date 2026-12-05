@@ -4,7 +4,7 @@ use crate::{
     AudioRootStorageLedger, AudioStorageError,
     audio_storage::{Location, Owner},
 };
-use hex_lattice::PreparedForeignAutomation;
+use hex_lattice::foreign::PreparedForeignAutomation;
 
 pub(crate) fn declare<'a>(
     program: &'a PreparedForeignAutomation,
@@ -45,7 +45,7 @@ mod tests {
     use super::*;
     use std::num::NonZeroU64;
     struct Program;
-    impl hex_lattice::ForeignAutomationProgram for Program {
+    impl hex_lattice::foreign::ForeignAutomationProgram for Program {
         fn render_quantum(
             &self,
             _: &[Option<u64>],

@@ -1,27 +1,80 @@
 //! Speculative and clean stereo no-hold SVF/Notch+LP/Vowel settled kernels.
 use super::*;
 
+#[derive(Clone, Copy)]
+pub(super) struct StereoSvfState {
+    pub(super) s0_ic1: [f64; 2],
+    pub(super) s0_ic2: [f64; 2],
+    pub(super) s1_ic1: [f64; 2],
+    pub(super) s1_ic2: [f64; 2],
+}
+
+#[derive(Clone, Copy)]
+pub(super) struct SvfCleanCoeffs {
+    pub(super) env: NoHoldEnvCoeffs,
+    pub(super) full_wet: SvfFrame,
+    pub(super) svf_a: f64,
+    pub(super) mix: WetDryMix,
+}
+
+#[derive(Clone, Copy)]
+struct SvfLowpassCoeffs {
+    env: NoHoldEnvCoeffs,
+    g: f64,
+    svf_a: f64,
+    cascade: f64,
+    wet: f64,
+    mix: WetDryMix,
+}
+
+#[derive(Clone, Copy)]
+pub(super) struct NotchLpState {
+    pub(super) svf: StereoSvfState,
+    pub(super) lp_s1: [f64; 2],
+    pub(super) lp_s2: [f64; 2],
+}
+
+#[derive(Clone, Copy)]
+pub(super) struct NotchLpCleanCoeffs {
+    pub(super) svf: SvfCleanCoeffs,
+    pub(super) lp_g: f64,
+    pub(super) lp_k: f64,
+    pub(super) lp_norm: f64,
+}
+
+#[derive(Clone, Copy)]
+pub(super) struct VowelStereoState {
+    pub(super) s1: [[f64; 2]; 3],
+    pub(super) s2: [[f64; 2]; 3],
+}
+
+#[derive(Clone, Copy)]
+pub(super) struct VowelCleanCoeffs {
+    pub(super) env: NoHoldEnvCoeffs,
+    pub(super) vg: [f64; 3],
+    pub(super) vk: f64,
+    pub(super) vnorm: [f64; 3],
+    pub(super) mix: WetDryMix,
+}
+
 #[cold]
 #[inline(never)]
-#[allow(clippy::too_many_arguments)]
 fn run_svf_stereo_no_hold_clean_exact(
     frames: &mut [StereoFrame],
-    s0_ic1_io: &mut [f64; 2],
-    s0_ic2_io: &mut [f64; 2],
-    s1_ic1_io: &mut [f64; 2],
-    s1_ic2_io: &mut [f64; 2],
+    state: &mut StereoSvfState,
     env_level: &mut f64,
-    atk: f64,
-    rel: f64,
-    full_wet: SvfFrame,
-    svf_a: f64,
-    mix_norm: f64,
-    dry_mix: f64,
+    coeffs: SvfCleanCoeffs,
 ) {
-    let mut s0_ic1 = *s0_ic1_io;
-    let mut s0_ic2 = *s0_ic2_io;
-    let mut s1_ic1 = *s1_ic1_io;
-    let mut s1_ic2 = *s1_ic2_io;
+    let atk = coeffs.env.atk;
+    let rel = coeffs.env.rel;
+    let full_wet = coeffs.full_wet;
+    let svf_a = coeffs.svf_a;
+    let mix_norm = coeffs.mix.mix_norm;
+    let dry_mix = coeffs.mix.dry_mix;
+    let mut s0_ic1 = state.s0_ic1;
+    let mut s0_ic2 = state.s0_ic2;
+    let mut s1_ic1 = state.s1_ic1;
+    let mut s1_ic2 = state.s1_ic2;
     let mut env = *env_level;
     for frame in frames.iter_mut() {
         let dry = [f64::from(frame[0]), f64::from(frame[1])];
@@ -40,10 +93,10 @@ fn run_svf_stereo_no_hold_clean_exact(
             clamp_f32(dry[1] * dry_mix + w[1] * mix_norm),
         ];
     }
-    *s0_ic1_io = s0_ic1;
-    *s0_ic2_io = s0_ic2;
-    *s1_ic1_io = s1_ic1;
-    *s1_ic2_io = s1_ic2;
+    state.s0_ic1 = s0_ic1;
+    state.s0_ic2 = s0_ic2;
+    state.s1_ic1 = s1_ic1;
+    state.s1_ic2 = s1_ic2;
     *env_level = env;
 }
 
@@ -55,23 +108,12 @@ fn run_svf_stereo_no_hold_clean_exact(
 /// iff every integrator state, `v2`, and `env` stayed finite with magnitude
 /// `>= QUIET_FLOOR`.
 #[inline(never)]
-#[allow(clippy::too_many_arguments)]
 fn svf_lowpass_speculative_leaf(
     chunk: &[StereoFrame],
     out_buf: &mut [StereoFrame],
-    s0_ic1_io: &mut [f64; 2],
-    s0_ic2_io: &mut [f64; 2],
-    s1_ic1_io: &mut [f64; 2],
-    s1_ic2_io: &mut [f64; 2],
+    state: &mut StereoSvfState,
     env_level: &mut f64,
-    atk: f64,
-    rel: f64,
-    g: f64,
-    svf_a: f64,
-    cascade: f64,
-    wet: f64,
-    mix_norm: f64,
-    dry_mix: f64,
+    coeffs: SvfLowpassCoeffs,
 ) -> bool {
     let n = chunk.len().min(out_buf.len());
     if n == 0 {
@@ -80,10 +122,19 @@ fn svf_lowpass_speculative_leaf(
     let chunk = &chunk[..n];
     let out_buf = &mut out_buf[..n];
 
-    let mut s0_ic1 = *s0_ic1_io;
-    let mut s0_ic2 = *s0_ic2_io;
-    let mut s1_ic1 = *s1_ic1_io;
-    let mut s1_ic2 = *s1_ic2_io;
+    let atk = coeffs.env.atk;
+    let rel = coeffs.env.rel;
+    let g = coeffs.g;
+    let svf_a = coeffs.svf_a;
+    let cascade = coeffs.cascade;
+    let wet = coeffs.wet;
+    let mix_norm = coeffs.mix.mix_norm;
+    let dry_mix = coeffs.mix.dry_mix;
+
+    let mut s0_ic1 = state.s0_ic1;
+    let mut s0_ic2 = state.s0_ic2;
+    let mut s1_ic1 = state.s1_ic1;
+    let mut s1_ic2 = state.s1_ic2;
     let mut env = *env_level;
     let mut min_env = f64::INFINITY;
 
@@ -222,10 +273,10 @@ fn svf_lowpass_speculative_leaf(
         && s1_ic2[1].is_finite()
         && env.is_finite()
     {
-        *s0_ic1_io = s0_ic1;
-        *s0_ic2_io = s0_ic2;
-        *s1_ic1_io = s1_ic1;
-        *s1_ic2_io = s1_ic2;
+        state.s0_ic1 = s0_ic1;
+        state.s0_ic2 = s0_ic2;
+        state.s1_ic1 = s1_ic1;
+        state.s1_ic2 = s1_ic2;
         *env_level = env;
         true
     } else {
@@ -236,21 +287,12 @@ fn svf_lowpass_speculative_leaf(
 /// Zero-call leaf kernel for speculative unflushed stereo general-mode SVF +
 /// no-hold envelope, software-pipelined 1 sample across stages 0 and 1.
 #[inline(never)]
-#[allow(clippy::too_many_arguments)]
 fn svf_general_speculative_leaf(
     chunk: &[StereoFrame],
     out_buf: &mut [StereoFrame],
-    s0_ic1_io: &mut [f64; 2],
-    s0_ic2_io: &mut [f64; 2],
-    s1_ic1_io: &mut [f64; 2],
-    s1_ic2_io: &mut [f64; 2],
+    state: &mut StereoSvfState,
     env_level: &mut f64,
-    atk: f64,
-    rel: f64,
-    full_wet: SvfFrame,
-    svf_a: f64,
-    mix_norm: f64,
-    dry_mix: f64,
+    coeffs: SvfCleanCoeffs,
 ) -> bool {
     let n = chunk.len().min(out_buf.len());
     if n == 0 {
@@ -259,16 +301,23 @@ fn svf_general_speculative_leaf(
     let chunk = &chunk[..n];
     let out_buf = &mut out_buf[..n];
 
+    let atk = coeffs.env.atk;
+    let rel = coeffs.env.rel;
+    let full_wet = coeffs.full_wet;
+    let svf_a = coeffs.svf_a;
+    let mix_norm = coeffs.mix.mix_norm;
+    let dry_mix = coeffs.mix.dry_mix;
+
     let g = full_wet.g();
     let k_damp = full_wet.k();
     let [w0, w1, w2] = full_wet.weights();
     let cascade = full_wet.cascade();
     let wet = full_wet.wet();
 
-    let mut s0_ic1 = *s0_ic1_io;
-    let mut s0_ic2 = *s0_ic2_io;
-    let mut s1_ic1 = *s1_ic1_io;
-    let mut s1_ic2 = *s1_ic2_io;
+    let mut s0_ic1 = state.s0_ic1;
+    let mut s0_ic2 = state.s0_ic2;
+    let mut s1_ic1 = state.s1_ic1;
+    let mut s1_ic2 = state.s1_ic2;
     let mut env = *env_level;
     let mut min_env = f64::INFINITY;
 
@@ -416,10 +465,10 @@ fn svf_general_speculative_leaf(
         && s1_ic2[1].is_finite()
         && env.is_finite()
     {
-        *s0_ic1_io = s0_ic1;
-        *s0_ic2_io = s0_ic2;
-        *s1_ic1_io = s1_ic1;
-        *s1_ic2_io = s1_ic2;
+        state.s0_ic1 = s0_ic1;
+        state.s0_ic2 = s0_ic2;
+        state.s1_ic1 = s1_ic1;
+        state.s1_ic2 = s1_ic2;
         *env_level = env;
         true
     } else {
@@ -428,98 +477,59 @@ fn svf_general_speculative_leaf(
 }
 
 #[inline(never)]
-#[allow(clippy::too_many_arguments)]
 pub(super) fn run_svf_stereo_no_hold_clean(
     frames: &mut [StereoFrame],
-    s0_ic1_io: &mut [f64; 2],
-    s0_ic2_io: &mut [f64; 2],
-    s1_ic1_io: &mut [f64; 2],
-    s1_ic2_io: &mut [f64; 2],
+    state: &mut StereoSvfState,
     env_level: &mut f64,
-    atk: f64,
-    rel: f64,
-    full_wet: SvfFrame,
-    svf_a: f64,
-    mix_norm: f64,
-    dry_mix: f64,
+    coeffs: SvfCleanCoeffs,
     out_buf: &mut [StereoFrame; SVF_SPECULATIVE_CHUNK],
 ) {
-    let is_lowpass = full_wet.weights() == [1.0, 0.0, 0.0];
+    let is_lowpass = coeffs.full_wet.weights() == [1.0, 0.0, 0.0];
+    let lp_coeffs = SvfLowpassCoeffs {
+        env: coeffs.env,
+        g: coeffs.full_wet.g(),
+        svf_a: coeffs.svf_a,
+        cascade: coeffs.full_wet.cascade(),
+        wet: coeffs.full_wet.wet(),
+        mix: coeffs.mix,
+    };
     for chunk in frames.chunks_mut(SVF_SPECULATIVE_CHUNK) {
         let n = chunk.len();
         let ok = if is_lowpass {
-            svf_lowpass_speculative_leaf(
-                chunk,
-                &mut out_buf[..n],
-                s0_ic1_io,
-                s0_ic2_io,
-                s1_ic1_io,
-                s1_ic2_io,
-                env_level,
-                atk,
-                rel,
-                full_wet.g(),
-                svf_a,
-                full_wet.cascade(),
-                full_wet.wet(),
-                mix_norm,
-                dry_mix,
-            )
+            svf_lowpass_speculative_leaf(chunk, &mut out_buf[..n], state, env_level, lp_coeffs)
         } else {
-            svf_general_speculative_leaf(
-                chunk,
-                &mut out_buf[..n],
-                s0_ic1_io,
-                s0_ic2_io,
-                s1_ic1_io,
-                s1_ic2_io,
-                env_level,
-                atk,
-                rel,
-                full_wet,
-                svf_a,
-                mix_norm,
-                dry_mix,
-            )
+            svf_general_speculative_leaf(chunk, &mut out_buf[..n], state, env_level, coeffs)
         };
         if ok {
             chunk.copy_from_slice(&out_buf[..n]);
         } else {
-            run_svf_stereo_no_hold_clean_exact(
-                chunk, s0_ic1_io, s0_ic2_io, s1_ic1_io, s1_ic2_io, env_level, atk, rel, full_wet,
-                svf_a, mix_norm, dry_mix,
-            );
+            run_svf_stereo_no_hold_clean_exact(chunk, state, env_level, coeffs);
         }
     }
 }
 
 #[inline(never)]
-#[allow(clippy::too_many_arguments)]
 pub(super) fn run_notch_lp_stereo_no_hold_clean(
     frames: &mut [StereoFrame],
-    s0_ic1_io: &mut [f64; 2],
-    s0_ic2_io: &mut [f64; 2],
-    s1_ic1_io: &mut [f64; 2],
-    s1_ic2_io: &mut [f64; 2],
-    lp_s1_io: &mut [f64; 2],
-    lp_s2_io: &mut [f64; 2],
+    state: &mut NotchLpState,
     env_level: &mut f64,
-    atk: f64,
-    rel: f64,
-    full_wet: SvfFrame,
-    svf_a: f64,
-    lp_g: f64,
-    lp_k: f64,
-    lp_norm: f64,
-    mix_norm: f64,
-    dry_mix: f64,
+    coeffs: NotchLpCleanCoeffs,
 ) {
-    let mut s0_ic1 = *s0_ic1_io;
-    let mut s0_ic2 = *s0_ic2_io;
-    let mut s1_ic1 = *s1_ic1_io;
-    let mut s1_ic2 = *s1_ic2_io;
-    let mut lp_s1 = *lp_s1_io;
-    let mut lp_s2 = *lp_s2_io;
+    let atk = coeffs.svf.env.atk;
+    let rel = coeffs.svf.env.rel;
+    let full_wet = coeffs.svf.full_wet;
+    let svf_a = coeffs.svf.svf_a;
+    let lp_g = coeffs.lp_g;
+    let lp_k = coeffs.lp_k;
+    let lp_norm = coeffs.lp_norm;
+    let mix_norm = coeffs.svf.mix.mix_norm;
+    let dry_mix = coeffs.svf.mix.dry_mix;
+    let mut s0_ic1 = state.svf.s0_ic1;
+    let mut s0_ic2 = state.svf.s0_ic2;
+    let mut s1_ic1 = state.svf.s1_ic1;
+    let mut s1_ic2 = state.svf.s1_ic2;
+    let mut lp_s1 = state.lp_s1;
+    let mut lp_s2 = state.lp_s2;
     let mut env = *env_level;
     for frame in frames.iter_mut() {
         let dry = [f64::from(frame[0]), f64::from(frame[1])];
@@ -541,40 +551,35 @@ pub(super) fn run_notch_lp_stereo_no_hold_clean(
             clamp_f32(dry[1] * dry_mix + lp[1] * mix_norm),
         ];
     }
-    *s0_ic1_io = s0_ic1;
-    *s0_ic2_io = s0_ic2;
-    *s1_ic1_io = s1_ic1;
-    *s1_ic2_io = s1_ic2;
-    *lp_s1_io = lp_s1;
-    *lp_s2_io = lp_s2;
+    state.svf.s0_ic1 = s0_ic1;
+    state.svf.s0_ic2 = s0_ic2;
+    state.svf.s1_ic1 = s1_ic1;
+    state.svf.s1_ic2 = s1_ic2;
+    state.lp_s1 = lp_s1;
+    state.lp_s2 = lp_s2;
     *env_level = env;
 }
 
 #[inline(never)]
-#[allow(clippy::too_many_arguments)]
 pub(super) fn run_vowel_stereo_no_hold_clean(
     frames: &mut [StereoFrame],
-    s1_0_io: &mut [f64; 2],
-    s2_0_io: &mut [f64; 2],
-    s1_1_io: &mut [f64; 2],
-    s2_1_io: &mut [f64; 2],
-    s1_2_io: &mut [f64; 2],
-    s2_2_io: &mut [f64; 2],
+    state: &mut VowelStereoState,
     env_level: &mut f64,
-    atk: f64,
-    rel: f64,
-    vg: [f64; 3],
-    vk: f64,
-    vnorm: [f64; 3],
-    mix_norm: f64,
-    dry_mix: f64,
+    coeffs: VowelCleanCoeffs,
 ) {
-    let mut s1_0 = *s1_0_io;
-    let mut s2_0 = *s2_0_io;
-    let mut s1_1 = *s1_1_io;
-    let mut s2_1 = *s2_1_io;
-    let mut s1_2 = *s1_2_io;
-    let mut s2_2 = *s2_2_io;
+    let atk = coeffs.env.atk;
+    let rel = coeffs.env.rel;
+    let vg = coeffs.vg;
+    let vk = coeffs.vk;
+    let vnorm = coeffs.vnorm;
+    let mix_norm = coeffs.mix.mix_norm;
+    let dry_mix = coeffs.mix.dry_mix;
+    let mut s1_0 = state.s1[0];
+    let mut s2_0 = state.s2[0];
+    let mut s1_1 = state.s1[1];
+    let mut s2_1 = state.s2[1];
+    let mut s1_2 = state.s1[2];
+    let mut s2_2 = state.s2[2];
     let mut env = *env_level;
     for frame in frames.iter_mut() {
         let dry = [f64::from(frame[0]), f64::from(frame[1])];
@@ -595,11 +600,7 @@ pub(super) fn run_vowel_stereo_no_hold_clean(
             clamp_f32(dry[1] * dry_mix + s1 * mix_norm),
         ];
     }
-    *s1_0_io = s1_0;
-    *s2_0_io = s2_0;
-    *s1_1_io = s1_1;
-    *s2_1_io = s2_1;
-    *s1_2_io = s1_2;
-    *s2_2_io = s2_2;
+    state.s1 = [s1_0, s1_1, s1_2];
+    state.s2 = [s2_0, s2_1, s2_2];
     *env_level = env;
 }

@@ -242,10 +242,10 @@ struct CapturedForeignProvider {
 
 struct GainForeignProcessors(f32);
 
-impl hex_lattice::ForeignProcessors for GainForeignProcessors {
+impl hex_lattice::foreign::ForeignProcessors for GainForeignProcessors {
     fn process_segment(
         &mut self,
-        _node: hex_lattice::ForeignProcessorNode<'_>,
+        _node: hex_lattice::foreign::ForeignProcessorNode<'_>,
         _frame_offset: usize,
         frames: &mut [[f32; 2]],
         _clock: Option<&dyn hex_lattice::NativeInstrumentClock>,

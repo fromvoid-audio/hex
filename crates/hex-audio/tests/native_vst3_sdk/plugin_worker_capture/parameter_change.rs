@@ -1547,10 +1547,7 @@ fn rejected_physical_callback_never_consumes_queued_host_parameter_input() {
 fn compiled_saved_vst3_lane_reaches_the_signed_worker_without_callback_allocations() {
     use crate::plugin_effects::{NativeEffect, NativeEffectCallbacks, NativeEffectDefinition};
     use hex_engine::foreign_automation::BoundProgram;
-    use hex_lattice::{
-        DevicePreparationContext, ForeignProcessorNode, ForeignProcessors, NativeDeviceDefinition,
-        NativeInstrumentClock, ProcessorChainOwner, ProcessorInstanceIdentity,
-    };
+    use hex_lattice::{DevicePreparationContext, foreign::ForeignProcessorNode, foreign::ForeignProcessors, NativeDeviceDefinition, NativeInstrumentClock, ProcessorChainOwner, ProcessorInstanceIdentity};
     use hex_project::{
         AutomationInterpolation, AutomationPoint, AutomationValue, BeatTime, Command, Created,
         DeviceAutomationTarget, Editor, Project,
@@ -1641,7 +1638,7 @@ fn compiled_saved_vst3_lane_reaches_the_signed_worker_without_callback_allocatio
     assert_eq!(source.binding, binding);
     assert_eq!(
         source.parameters,
-        [hex_lattice::ForeignParameterCapability {
+        [hex_lattice::foreign::ForeignParameterCapability {
             id: 7,
             steps: 0,
             normalized_base_bits: 0.25f64.to_bits()

@@ -16,8 +16,8 @@ use hex_devices::midi_random::RANDOM_DEFINITION;
 use hex_devices::midi_scale::SCALE_DEFINITION;
 use hex_devices::midi_velocity::VELOCITY_DEFINITION;
 use hex_lattice::{
-    NativeInstrumentClock, NativeInstrumentEvent, NativeMidiProcessorDefinition,
-    NativeMidiProcessorLimits, NativeMidiProcessorRuntimePair,
+    NativeInstrumentClock, NativeInstrumentEvent, midi_processor::NativeMidiProcessorDefinition,
+    midi_processor::NativeMidiProcessorLimits, midi_processor::NativeMidiProcessorRuntimePair,
 };
 
 const SAMPLE_RATE: u32 = 48_000;

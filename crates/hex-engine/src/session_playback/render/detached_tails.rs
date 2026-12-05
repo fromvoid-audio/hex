@@ -149,7 +149,7 @@ impl SessionPlayback {
         frame_offset: usize,
         capture: &mut Option<&mut dyn CaptureSink>,
         routing: DetachedTailRouting<'_>,
-        foreign: &mut dyn hex_lattice::ForeignProcessors,
+        foreign: &mut dyn hex_lattice::foreign::ForeignProcessors,
     ) -> Result<(), SessionPlaybackError> {
         let DetachedTailRouting {
             mut routed,

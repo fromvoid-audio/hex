@@ -12,11 +12,13 @@
 //! wrap, bypass, or queue saturation.
 
 use hex_lattice::{
-    BoundedFutureMidiQueue, DueMidiEvent, FUTURE_MIDI_EVENT_QUEUE_CAPACITY,
-    FUTURE_MIDI_RESERVED_NOTE_OFF_SLOTS, FutureMidiTime, GENERATED_OCCURRENCE_ID_BASE,
-    MidiProcessorOutput, MutableMidiProcessorRuntime, NativeInstrumentClock, NativeInstrumentEvent,
-    NativeMidiProcessorDefinition, NativeMidiProcessorError, PreparedNativeMidiProcessor,
-    ScheduledMidiKind, resolve_future_time_in_block,
+    NativeInstrumentClock, NativeInstrumentEvent, midi_processor::BoundedFutureMidiQueue,
+    midi_processor::DueMidiEvent, midi_processor::FUTURE_MIDI_EVENT_QUEUE_CAPACITY,
+    midi_processor::FUTURE_MIDI_RESERVED_NOTE_OFF_SLOTS, midi_processor::FutureMidiTime,
+    midi_processor::GENERATED_OCCURRENCE_ID_BASE, midi_processor::MidiProcessorOutput,
+    midi_processor::MutableMidiProcessorRuntime, midi_processor::NativeMidiProcessorDefinition,
+    midi_processor::NativeMidiProcessorError, midi_processor::PreparedNativeMidiProcessor,
+    midi_processor::ScheduledMidiKind, midi_processor::resolve_future_time_in_block,
 };
 use hex_lattice_contract::{
     DeviceContractError, DeviceTypeId, NativeDeviceMetadata, NativeDeviceState,
@@ -1064,7 +1066,9 @@ impl MutableMidiProcessorRuntime for ArpeggiatorMidiRuntime {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use hex_lattice::{NativeMidiProcessorLimits, NativeMidiProcessorRuntimePair};
+    use hex_lattice::{
+        midi_processor::NativeMidiProcessorLimits, midi_processor::NativeMidiProcessorRuntimePair,
+    };
 
     struct LinearClock {
         start_frame: u64,

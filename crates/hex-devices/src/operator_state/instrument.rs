@@ -36,7 +36,7 @@ impl NativeInstrumentDefinition for OperatorMetadata {
             .map_err(|_| DeviceContractError::InvalidParameterValue)?
             .oscillator_levels();
         let continuation_format =
-            hex_lattice::AnalyticContinuationFormat::new(OPERATOR_TYPE_ID, 2)?;
+            hex_lattice::analytic::AnalyticContinuationFormat::new(OPERATOR_TYPE_ID, 2)?;
         // The shared table is initialized on the control side before any
         // callback can borrow it for note sampling.
         let sine_table = crate::shared_sine_table();
@@ -61,7 +61,7 @@ struct PreparedOperatorInstrument {
     configuration: PreparedOperatorConfiguration,
     authored_state: NativeDeviceState,
     effective_levels: [f64; OPERATORS],
-    continuation_format: hex_lattice::AnalyticContinuationFormat,
+    continuation_format: hex_lattice::analytic::AnalyticContinuationFormat,
     sine_table: &'static SineTable,
     harmonic_runtime: harmonic_runtime::Factory,
 }
@@ -166,12 +166,15 @@ pub(in crate::operator_state) struct PreparedOperatorContext {
     pub(in crate::operator_state) configuration: PreparedOperatorConfiguration,
     pub(in crate::operator_state) authored_state: NativeDeviceState,
     pub(in crate::operator_state) effective_levels: [f64; OPERATORS],
-    pub(in crate::operator_state) continuation_format: hex_lattice::AnalyticContinuationFormat,
+    pub(in crate::operator_state) continuation_format:
+        hex_lattice::analytic::AnalyticContinuationFormat,
     pub(in crate::operator_state) sine_table: &'static SineTable,
 }
 
 impl PreparedSharedAnalyticContext for PreparedOperatorContext {
-    fn analytic_continuation(&self) -> Option<&dyn hex_lattice::PreparedAnalyticContinuation> {
+    fn analytic_continuation(
+        &self,
+    ) -> Option<&dyn hex_lattice::analytic::PreparedAnalyticContinuation> {
         Some(self)
     }
 

@@ -209,7 +209,7 @@ fn stopped_live_monitor_keeps_busy_transition_until_it_drains() {
             track,
             &[[0.5; 2]; 1],
             &mut heard,
-            &mut hex_lattice::RefuseForeign,
+            &mut hex_lattice::foreign::RefuseForeign,
         )
         .unwrap();
     candidate.apply(SessionPlaybackCommand::Seek(8)).unwrap();

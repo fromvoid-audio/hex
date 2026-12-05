@@ -124,7 +124,7 @@ impl WaveTaskSlot {
                     Some(&stage_clock),
                     Some(&stage_clock),
                 )
-                .with_foreign(&mut hex_lattice::RefuseForeign),
+                .with_foreign(&mut hex_lattice::foreign::RefuseForeign),
                 &mut ignore_observer,
             );
             if let Err(err) = result {
@@ -150,7 +150,7 @@ impl WaveTaskSlot {
                     Some(&input_clock),
                     Some(&output_clock),
                 )
-                .with_foreign(&mut hex_lattice::RefuseForeign),
+                .with_foreign(&mut hex_lattice::foreign::RefuseForeign),
                 &mut ignore_observer,
             );
             if let Err(err) = result {
@@ -185,7 +185,7 @@ impl WaveTaskSlot {
                     Some(&stage_clock),
                     Some(&stage_clock),
                 )
-                .with_foreign(&mut hex_lattice::RefuseForeign)
+                .with_foreign(&mut hex_lattice::foreign::RefuseForeign)
                 .with_external(external),
                 &mut ignore_observer,
             );
@@ -212,7 +212,7 @@ impl WaveTaskSlot {
                     Some(&input_clock),
                     Some(&output_clock),
                 )
-                .with_foreign(&mut hex_lattice::RefuseForeign)
+                .with_foreign(&mut hex_lattice::foreign::RefuseForeign)
                 .with_external(external),
                 &mut ignore_observer,
             );

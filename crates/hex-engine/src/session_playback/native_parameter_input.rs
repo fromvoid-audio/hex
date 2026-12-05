@@ -713,7 +713,7 @@ pub(super) mod tests {
     #[test]
     fn missing_output_origin_defers_clear_without_releasing_the_applied_trim() {
         use crate::native_parameter_input::{Processing, process_range_with_external};
-        use hex_lattice::{NativeInstrumentClock, RefuseForeign};
+        use hex_lattice::{NativeInstrumentClock, foreign::RefuseForeign};
         use hex_lattice_contract::HostGain;
         struct Origin;
         impl NativeInstrumentClock for Origin {

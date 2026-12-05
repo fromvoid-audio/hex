@@ -53,7 +53,7 @@ pub(super) struct TransactionScratch {
     pub(super) resident_sources: Vec<[Frame; 256]>,
     pub(super) current_route_cut: Vec<Option<CurrentPendingCut>>,
     pub(super) releases: Vec<ReleaseEntry>,
-    pub(super) analytic_continuations: Vec<Option<hex_lattice::AnalyticContinuation>>,
+    pub(super) analytic_continuations: Vec<Option<hex_lattice::analytic::AnalyticContinuation>>,
     pub(super) release_order: u64,
     pub(super) suppressions: Vec<MidiOccurrenceSuppression>,
     pub(super) return_fade: Option<device_removal::ReturnFade>,

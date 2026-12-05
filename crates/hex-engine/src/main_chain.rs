@@ -22,7 +22,7 @@ pub(crate) fn process_with_native_input_and_external(
         crate::native_parameter_input::StageIo {
             input,
             external,
-            foreign: &mut hex_lattice::RefuseForeign,
+            foreign: &mut hex_lattice::foreign::RefuseForeign,
             key: None,
             observer,
         },
@@ -41,7 +41,7 @@ pub(crate) fn process(
         frames,
         offset,
         clock,
-        &mut hex_lattice::RefuseForeign,
+        &mut hex_lattice::foreign::RefuseForeign,
         observer,
     )
 }
@@ -51,7 +51,7 @@ pub(crate) fn process_with_foreign(
     frames: &mut [Frame],
     offset: usize,
     clock: Option<&dyn NativeInstrumentClock>,
-    foreign: &mut dyn hex_lattice::ForeignProcessors,
+    foreign: &mut dyn hex_lattice::foreign::ForeignProcessors,
     observer: &mut Option<&mut NodeSignalObserver<'_>>,
 ) -> Result<(), hex_lattice_contract::DeviceContractError> {
     if let Some(observer) = observer.as_mut() {

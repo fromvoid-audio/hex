@@ -1,8 +1,8 @@
 //! Checked inline-only encoding; not a provider or runtime capability.
 use super::super::{adapter::Root, layout::*};
 use hex_lattice::{
-    AnalyticContinuation, AnalyticContinuationFormat, AnalyticContinuationId,
-    AnalyticParameterFrame,
+    analytic::AnalyticContinuation, analytic::AnalyticContinuationFormat,
+    analytic::AnalyticContinuationId, analytic::AnalyticParameterFrame,
 };
 
 #[repr(C)]

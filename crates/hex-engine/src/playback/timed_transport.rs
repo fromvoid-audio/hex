@@ -142,7 +142,7 @@ impl Playback {
         &mut self,
         output: &mut [Frame],
         commands: &[TimedTransportCommand],
-        foreign: &mut dyn hex_lattice::ForeignProcessors,
+        foreign: &mut dyn hex_lattice::foreign::ForeignProcessors,
     ) -> Result<(), TimedTransportError> {
         self.render_timed_foreign(output, commands, None, None, None, foreign)
     }
@@ -157,7 +157,7 @@ impl Playback {
         output: &mut [Frame],
         commands: &[TimedTransportCommand],
         pages: &mut dyn MediaPages,
-        foreign: &mut dyn hex_lattice::ForeignProcessors,
+        foreign: &mut dyn hex_lattice::foreign::ForeignProcessors,
     ) -> Result<(), TimedTransportError> {
         self.render_timed_foreign(output, commands, Some(pages), None, None, foreign)
     }
@@ -174,7 +174,7 @@ impl Playback {
         pages: Option<&mut dyn MediaPages>,
         observer: Option<&mut crate::NodeSignalObserver<'_>>,
         project: Option<&mut crate::ProjectOutputTap<'_, '_>>,
-        foreign: &mut dyn hex_lattice::ForeignProcessors,
+        foreign: &mut dyn hex_lattice::foreign::ForeignProcessors,
     ) -> Result<(), TimedTransportError> {
         self.render_timed_foreign(output, commands, pages, observer, project, foreign)
     }
@@ -186,7 +186,7 @@ impl Playback {
         mut pages: Option<&mut dyn MediaPages>,
         mut observer: Option<&mut crate::NodeSignalObserver<'_>>,
         mut project: Option<&mut crate::ProjectOutputTap<'_, '_>>,
-        foreign: &mut dyn hex_lattice::ForeignProcessors,
+        foreign: &mut dyn hex_lattice::foreign::ForeignProcessors,
     ) -> Result<(), TimedTransportError> {
         validate(output.len(), commands)?;
         let result = self.render_timed_validated(output, commands, |playback, part, offset| {

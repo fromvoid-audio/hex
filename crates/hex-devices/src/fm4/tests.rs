@@ -96,18 +96,30 @@ fn note(oscillators: [Oscillator; 4], matrix: [[f64; 4]; 4], carriers: [f64; 4])
     .unwrap()
 }
 
-#[allow(clippy::too_many_arguments)]
-fn previous_full_evaluation(
-    table: &SineTable,
+#[derive(Clone, Copy)]
+struct FullEvaluationNote {
     sample_rate: u32,
     pitch: u8,
     velocity: u8,
     oscillators: [Oscillator; 4],
     routing: Routing,
     envelope: Envelope,
+}
+
+fn previous_full_evaluation(
+    table: &SineTable,
+    note: FullEvaluationNote,
     age: u64,
     gate: u64,
 ) -> f32 {
+    let FullEvaluationNote {
+        sample_rate,
+        pitch,
+        velocity,
+        oscillators,
+        routing,
+        envelope,
+    } = note;
     let base_frequency = 440.0 * 2.0_f64.powf((f64::from(pitch) - 69.0) / 12.0);
     let mut steps = [0_u64; 4];
     let mut phases = [0_u64; 4];
@@ -168,20 +180,18 @@ fn assert_matches_previous_full_evaluation(
             prepared.core.configuration.levels.map(|level| level != 0.0),
             expected_audible
         );
+        let eval_note = FullEvaluationNote {
+            sample_rate,
+            pitch,
+            velocity,
+            oscillators,
+            routing,
+            envelope,
+        };
         let packed = prepared.into_analytic_note();
         for gate in [0, 1, 37, 713, 2_147] {
             for age in [0, 1, 37, 96, 712, 713, 714, 1_000, 2_147, 3_347] {
-                let previous = previous_full_evaluation(
-                    &table,
-                    sample_rate,
-                    pitch,
-                    velocity,
-                    oscillators,
-                    routing,
-                    envelope,
-                    age,
-                    gate,
-                );
+                let previous = previous_full_evaluation(&table, eval_note, age, gate);
                 assert_eq!(
                     prepared.sample(&table, age, gate).to_bits(),
                     previous.to_bits()

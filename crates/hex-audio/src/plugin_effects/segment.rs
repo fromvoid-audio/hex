@@ -12,8 +12,8 @@ use super::*;
 /// `cleanup_channels` so an explicit All-Notes-Off (CC 123, value 0) is
 /// synthesized on drain rather than leaving stuck notes.
 pub(super) struct OutputMidiQueue {
-    ordinary: hex_lattice::ForeignOutputEvents,
-    priority_releases: hex_lattice::ForeignOutputEvents,
+    ordinary: hex_lattice::foreign::ForeignOutputEvents,
+    priority_releases: hex_lattice::foreign::ForeignOutputEvents,
     cleanup_channels: u16,
     dropped_ordinary: u32,
 }
@@ -21,8 +21,8 @@ pub(super) struct OutputMidiQueue {
 impl OutputMidiQueue {
     pub(super) const fn new() -> Self {
         Self {
-            ordinary: hex_lattice::ForeignOutputEvents::new(),
-            priority_releases: hex_lattice::ForeignOutputEvents::new(),
+            ordinary: hex_lattice::foreign::ForeignOutputEvents::new(),
+            priority_releases: hex_lattice::foreign::ForeignOutputEvents::new(),
             cleanup_channels: 0,
             dropped_ordinary: 0,
         }
@@ -62,9 +62,12 @@ impl OutputMidiQueue {
         }
     }
 
-    pub(super) fn drain_into(&mut self, out: &mut hex_lattice::ForeignOutputEvents) -> usize {
+    pub(super) fn drain_into(
+        &mut self,
+        out: &mut hex_lattice::foreign::ForeignOutputEvents,
+    ) -> usize {
         let mut drained = 0usize;
-        let free = hex_lattice::MAX_FOREIGN_OUTPUT_NOTES.saturating_sub(out.len());
+        let free = hex_lattice::foreign::MAX_FOREIGN_OUTPUT_NOTES.saturating_sub(out.len());
         let ordinary_releases = self
             .ordinary
             .as_slice()
@@ -94,7 +97,7 @@ impl OutputMidiQueue {
         }
         self.ordinary.clear();
 
-        let mut retained = hex_lattice::ForeignOutputEvents::new();
+        let mut retained = hex_lattice::foreign::ForeignOutputEvents::new();
         for &note in self.priority_releases.as_slice() {
             if out.push(note) {
                 drained += 1;
@@ -200,7 +203,7 @@ impl ForeignProcessors for NativeEffectCallback {
     fn drain_output_notes(
         &mut self,
         node: ForeignProcessorNode<'_>,
-        out: &mut hex_lattice::ForeignOutputEvents,
+        out: &mut hex_lattice::foreign::ForeignOutputEvents,
     ) -> Result<usize, DeviceContractError> {
         if !self.matches(node) || self.transport.is_revoked() {
             return Err(DeviceContractError::ForeignProcessingUnavailable);
@@ -731,7 +734,7 @@ mod tests {
     fn output_midi_queue_preserves_note_offs_under_ordinary_overflow() {
         let mut queue = OutputMidiQueue::new();
         // Saturate the ordinary buffer with Note-On events.
-        for i in 0..hex_lattice::MAX_FOREIGN_OUTPUT_NOTES {
+        for i in 0..hex_lattice::foreign::MAX_FOREIGN_OUTPUT_NOTES {
             queue.push(test_note(
                 i as u16,
                 0,
@@ -751,9 +754,9 @@ mod tests {
             queue.push(note);
         }
 
-        let mut out = hex_lattice::ForeignOutputEvents::new();
+        let mut out = hex_lattice::foreign::ForeignOutputEvents::new();
         let drained = queue.drain_into(&mut out);
-        assert_eq!(drained, hex_lattice::MAX_FOREIGN_OUTPUT_NOTES);
+        assert_eq!(drained, hex_lattice::foreign::MAX_FOREIGN_OUTPUT_NOTES);
         for release in expected_releases {
             assert!(
                 out.as_slice().contains(&release),
@@ -766,11 +769,11 @@ mod tests {
     #[test]
     fn output_midi_queue_synthesizes_all_notes_off_when_priority_buffer_overflows() {
         let mut queue = OutputMidiQueue::new();
-        for i in 0..hex_lattice::MAX_FOREIGN_OUTPUT_NOTES {
+        for i in 0..hex_lattice::foreign::MAX_FOREIGN_OUTPUT_NOTES {
             queue.push(test_note(i as u16, 1, 60, ForeignNoteKind::On, 90));
         }
         // Exceed even the dedicated priority release buffer on channel 4.
-        for i in 0..=hex_lattice::MAX_FOREIGN_OUTPUT_NOTES {
+        for i in 0..=hex_lattice::foreign::MAX_FOREIGN_OUTPUT_NOTES {
             queue.push(test_note(
                 i as u16,
                 4,
@@ -781,9 +784,9 @@ mod tests {
         }
         assert_ne!(queue.cleanup_channels & (1u16 << 4), 0);
 
-        let mut out_first = hex_lattice::ForeignOutputEvents::new();
+        let mut out_first = hex_lattice::foreign::ForeignOutputEvents::new();
         let _ = queue.drain_into(&mut out_first);
-        let mut out_second = hex_lattice::ForeignOutputEvents::new();
+        let mut out_second = hex_lattice::foreign::ForeignOutputEvents::new();
         let _ = queue.drain_into(&mut out_second);
         let all_drained = [out_first.as_slice(), out_second.as_slice()].concat();
         assert!(
@@ -799,15 +802,15 @@ mod tests {
         let release = test_note(12, 1, 62, ForeignNoteKind::Off, 0);
         queue.push(release);
 
-        let mut full_out = hex_lattice::ForeignOutputEvents::new();
-        for i in 0..hex_lattice::MAX_FOREIGN_OUTPUT_NOTES {
+        let mut full_out = hex_lattice::foreign::ForeignOutputEvents::new();
+        for i in 0..hex_lattice::foreign::MAX_FOREIGN_OUTPUT_NOTES {
             assert!(full_out.push(test_note(i as u16, 0, 48, ForeignNoteKind::On, 80)));
         }
         assert_eq!(queue.drain_into(&mut full_out), 0);
 
         // Next callback clears ordinary events but retains the undrained release.
         queue.begin_callback();
-        let mut next_out = hex_lattice::ForeignOutputEvents::new();
+        let mut next_out = hex_lattice::foreign::ForeignOutputEvents::new();
         assert_eq!(queue.drain_into(&mut next_out), 1);
         assert_eq!(next_out.as_slice(), &[release]);
     }

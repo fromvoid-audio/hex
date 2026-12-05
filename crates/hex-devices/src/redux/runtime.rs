@@ -2,11 +2,20 @@
 
 use super::bindings::{BINDINGS, STATE_WORDS, Settings};
 use super::definition::PreparedRedux;
-use super::dsp::{ChannelState, JITTER_SEEDS, QuantizerParams, tracking_low_pass};
+use super::dsp::{
+    ChannelProcessParams, ChannelState, JITTER_SEEDS, QuantizerParams, tracking_low_pass,
+};
 use hex_dsp::{BiquadCoefficients, OnePoleSmoother};
 use hex_lattice::{NativeProcessorRuntime, StereoFrame};
 use hex_lattice_contract::{DeviceContractError, ParameterId};
 use std::any::Any;
+
+#[derive(Clone, Copy, Debug)]
+struct FrameProcessParams {
+    channel: ChannelProcessParams,
+    wet_mix: f64,
+    bypassed: bool,
+}
 
 #[derive(Clone, Copy, Debug)]
 pub struct ReduxRuntime {
@@ -97,22 +106,15 @@ impl ReduxRuntime {
             && self.dry_wet.is_settled()
     }
 
-    #[allow(clippy::too_many_arguments)]
     #[inline]
     fn process_frame_params(
         &mut self,
         frame: &mut StereoFrame,
-        bypassed: bool,
-        filter: &BiquadCoefficients,
-        quantizer: &QuantizerParams,
-        rate_ratio: f64,
-        jitter: f64,
-        pre_mix: f64,
-        post_mix: f64,
-        wet_mix: f64,
+        params: &FrameProcessParams,
         cached_crushed: &mut [Option<f64>; 2],
-        can_use_cache: bool,
     ) {
+        let bypassed = params.bypassed;
+        let wet_mix = params.wet_mix;
         let mut sample = *frame;
         if !sample.iter().all(|s| s.is_finite()) {
             sample = [0.0; 2];
@@ -138,28 +140,8 @@ impl ReduxRuntime {
 
         let dry0 = f64::from(sample[0]);
         let dry1 = f64::from(sample[1]);
-        let wet0 = self.channels[0].process(
-            dry0,
-            filter,
-            rate_ratio,
-            jitter,
-            quantizer,
-            pre_mix,
-            post_mix,
-            &mut cached_crushed[0],
-            can_use_cache,
-        );
-        let wet1 = self.channels[1].process(
-            dry1,
-            filter,
-            rate_ratio,
-            jitter,
-            quantizer,
-            pre_mix,
-            post_mix,
-            &mut cached_crushed[1],
-            can_use_cache,
-        );
+        let wet0 = self.channels[0].process(dry0, &params.channel, &mut cached_crushed[0]);
+        let wet1 = self.channels[1].process(dry1, &params.channel, &mut cached_crushed[1]);
         if !bypassed {
             if wet_mix == 0.0 {
                 *frame = [dry0 as f32, dry1 as f32];
@@ -195,22 +177,20 @@ impl ReduxRuntime {
         let pre_mix = self.pre_mix.advance();
         let post_mix = self.post_mix.advance();
         let wet_mix = self.dry_wet.advance();
-        let rate_ratio = self.rate_ratio;
-        let filter = self.filter;
-        let quantizer = self.quantizer;
-        self.process_frame_params(
-            frame,
-            bypassed,
-            &filter,
-            &quantizer,
-            rate_ratio,
-            jitter,
-            pre_mix,
-            post_mix,
+        let params = FrameProcessParams {
+            channel: ChannelProcessParams {
+                filter: self.filter,
+                quantizer: self.quantizer,
+                rate_ratio: self.rate_ratio,
+                jitter,
+                pre_mix,
+                post_mix,
+                can_use_cache: !quantizer_moving,
+            },
             wet_mix,
-            cached_crushed,
-            !quantizer_moving,
-        );
+            bypassed,
+        };
+        self.process_frame_params(frame, &params, cached_crushed);
     }
 
     fn process_frames(&mut self, frames: &mut [StereoFrame], bypassed: bool) {
@@ -230,27 +210,21 @@ impl ReduxRuntime {
         {
             return;
         }
-        let filter = self.filter;
-        let quantizer = self.quantizer;
-        let rate_ratio = self.rate_ratio;
-        let jitter = self.jitter.value();
-        let pre_mix = self.pre_mix.value();
-        let post_mix = self.post_mix.value();
-        let wet_mix = self.dry_wet.value();
+        let params = FrameProcessParams {
+            channel: ChannelProcessParams {
+                filter: self.filter,
+                quantizer: self.quantizer,
+                rate_ratio: self.rate_ratio,
+                jitter: self.jitter.value(),
+                pre_mix: self.pre_mix.value(),
+                post_mix: self.post_mix.value(),
+                can_use_cache: true,
+            },
+            wet_mix: self.dry_wet.value(),
+            bypassed,
+        };
         for frame in frames {
-            self.process_frame_params(
-                frame,
-                bypassed,
-                &filter,
-                &quantizer,
-                rate_ratio,
-                jitter,
-                pre_mix,
-                post_mix,
-                wet_mix,
-                &mut cached_crushed,
-                true,
-            );
+            self.process_frame_params(frame, &params, &mut cached_crushed);
         }
     }
 

@@ -360,8 +360,8 @@ pub trait PreparedInstrumentHistoryRetarget: Any + Send + Sync {
 /// sounding notes. Providers validate this before either candidate twin changes.
 pub struct AnalyticInstrumentHistory<'a> {
     pub source: &'a dyn super::PreparedSharedAnalyticContext,
-    pub source_id: crate::AnalyticContinuationId,
-    pub transition: Option<crate::AnalyticContinuation>,
+    pub source_id: crate::analytic::AnalyticContinuationId,
+    pub transition: Option<crate::analytic::AnalyticContinuation>,
     pub performance_frame: u64,
     pub voices: &'a [NativeInstrumentAnalyticSeed],
 }

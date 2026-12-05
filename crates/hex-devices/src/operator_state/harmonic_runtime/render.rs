@@ -4,7 +4,7 @@ mod subblock;
 mod voice;
 
 use super::*;
-use voice::render_voice_sample_dispatch;
+use voice::{VoiceRenderContext, VoiceSampleParams, render_voice_sample_dispatch};
 
 /// Maximum event-free sub-block size for voice-outer / sample-inner rendering.
 const SUB_BLOCK: usize = 64;
@@ -136,6 +136,28 @@ struct SubBlockRenderFlags {
 }
 
 #[derive(Clone, Copy)]
+struct SubBlockSliceParams<'a> {
+    sub_start: usize,
+    gains: &'a [hex_lattice::NativeInstrumentOccurrenceGain],
+    voices_changed: bool,
+    flags: SubBlockRenderFlags,
+}
+
+#[derive(Clone, Copy)]
+struct SubBlockVoiceState {
+    voice_end: usize,
+    has_fading: bool,
+}
+
+#[derive(Clone, Copy)]
+struct NonUniformInputs<'a> {
+    clock: Option<&'a dyn NativeInstrumentClock>,
+    values: Option<&'a dyn NativeParameterAutomation>,
+    mask: u64,
+    base: &'a NonUniformBase,
+}
+
+#[derive(Clone, Copy)]
 struct NonUniformBase {
     base_time_scale: f64,
     base_tone_alpha: Option<f64>,
@@ -238,16 +260,18 @@ impl Runtime {
             || (mask & (TONE_MASK | VOLUME_MASK | SPREAD_MASK)) != 0;
 
         let mut cursor = 0;
-        let mut voice_end = self
-            .voices
-            .iter()
-            .rposition(|voice| voice.id != 0)
-            .map_or(0, |i| i + 1);
-        let mut has_fading = self.fading.iter().any(|fade| fade.remaining > 0);
+        let mut voice_state = SubBlockVoiceState {
+            voice_end: self
+                .voices
+                .iter()
+                .rposition(|voice| voice.id != 0)
+                .map_or(0, |i| i + 1),
+            has_fading: self.fading.iter().any(|fade| fade.remaining > 0),
+        };
         let law = self.factory.settings.lfo;
         if events.is_empty()
-            && voice_end == 0
-            && !has_fading
+            && voice_state.voice_end == 0
+            && !voice_state.has_fading
             && mask == 0
             && !law.active()
             && !output_stage_active
@@ -357,7 +381,7 @@ impl Runtime {
                     None
                 };
                 if companion_active || pitch_env_active || filter_env_active || lfo_env_active {
-                    for voice in self.voices.iter_mut().take(voice_end) {
+                    for voice in self.voices.iter_mut().take(voice_state.voice_end) {
                         if voice.id != 0 {
                             let obs_age = if quality {
                                 voice.envelope_age as u64
@@ -393,12 +417,12 @@ impl Runtime {
                     cursor += 1;
                 }
                 if voices_changed {
-                    voice_end = self
+                    voice_state.voice_end = self
                         .voices
                         .iter()
                         .rposition(|voice| voice.id != 0)
                         .map_or(0, |i| i + 1);
-                    has_fading = self.fading.iter().any(|fade| fade.remaining > 0);
+                    voice_state.has_fading = self.fading.iter().any(|fade| fade.remaining > 0);
                 }
             }
 
@@ -418,6 +442,13 @@ impl Runtime {
                 && self.elapsed >= self.frames
                 && self.parameters.is_none()
                 && self.filter.is_settled();
+
+            let slice_params = SubBlockSliceParams {
+                sub_start,
+                gains,
+                voices_changed,
+                flags: render_flags,
+            };
 
             if uniform_subblock {
                 let uniform_ctx = SubBlockSample {
@@ -450,28 +481,22 @@ impl Runtime {
                 self.local_frame = self.local_frame.saturating_add(sub_len as u64);
                 self.render_subblock_slice(
                     &mut frames[sub_start..sub_end],
-                    sub_start,
-                    gains,
+                    slice_params,
                     SubBlockSamples::Uniform(&uniform_ctx),
-                    voices_changed,
-                    render_flags,
-                    &mut voice_end,
-                    &mut has_fading,
+                    &mut voice_state,
                 );
             } else {
                 self.render_non_uniform_subblock(
                     &mut frames[sub_start..sub_end],
-                    sub_start,
-                    clock,
-                    gains,
-                    values,
-                    mask,
-                    voices_changed,
-                    render_flags,
-                    &non_uniform_base,
+                    slice_params,
+                    NonUniformInputs {
+                        clock,
+                        values,
+                        mask,
+                        base: &non_uniform_base,
+                    },
                     &mut cached_filter,
-                    &mut voice_end,
-                    &mut has_fading,
+                    &mut voice_state,
                 );
             }
 

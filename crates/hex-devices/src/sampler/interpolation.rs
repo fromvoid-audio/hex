@@ -11,11 +11,9 @@
 //! and returns a `&'static Bank` stored on prepared plans and voice kernels.
 //! Render-time tap lookup reads that reference directly with bounds-checked
 //! slices and no `OnceLock` access, allocation, lock or wait.
-#[allow(unused_imports)]
-pub(super) use hex_dsp::{
-    KAISER_SINC_MAX_HALF_TAPS as MAX_HALF_TAPS, KAISER_SINC_ZERO_CROSSINGS as ZERO_CROSSINGS,
-    KaiserSincBank as Bank, SincTaps as Taps,
-};
+#[cfg(test)]
+pub(super) use hex_dsp::KAISER_SINC_MAX_HALF_TAPS as MAX_HALF_TAPS;
+pub(super) use hex_dsp::{KaiserSincBank as Bank, SincTaps as Taps};
 
 /// Build or borrow the static polyphase bank on control before any voice renders.
 pub(super) fn warm() -> &'static Bank {

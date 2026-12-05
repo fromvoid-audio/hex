@@ -1,7 +1,7 @@
 //! Original, bounded per-operator companion laws; numerical reference parity is unmeasured.
 use super::*;
 mod envelope;
-pub(super) use envelope::Machine;
+pub(super) use envelope::{Machine, MachineTiming};
 pub(super) const COUNT: usize = 32;
 pub(super) const BYTES: usize = 128;
 pub(super) const BEATS: [f64; 11] = [

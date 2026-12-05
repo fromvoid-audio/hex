@@ -311,7 +311,7 @@ fn changed_state_matching_requires_the_original_private_processing_approval() {
     #[cfg(feature = "allocation-probe")]
     {
         struct SilentProgram;
-        impl hex_lattice::ForeignAutomationProgram for SilentProgram {
+        impl hex_lattice::foreign::ForeignAutomationProgram for SilentProgram {
             fn render_quantum(
                 &self,
                 _: &[Option<u64>],
@@ -322,7 +322,7 @@ fn changed_state_matching_requires_the_original_private_processing_approval() {
             }
         }
         let make = |key| {
-            hex_lattice::PreparedForeignAutomation::new(
+            hex_lattice::foreign::PreparedForeignAutomation::new(
                 binding,
                 std::num::NonZeroU64::new(key).unwrap(),
                 SilentProgram,

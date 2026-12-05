@@ -922,7 +922,7 @@ impl SessionPlayback {
                         crate::native_parameter_input::StageIo {
                             input: None,
                             external: None,
-                            foreign: &mut hex_lattice::RefuseForeign,
+                            foreign: &mut hex_lattice::foreign::RefuseForeign,
                             key: None,
                             observer: &mut None,
                         },

@@ -109,9 +109,11 @@ fn mixed_ratio_and_fixed_notes_match_standalone_and_original_frequency_math() {
     for pitch in [57, 69, 81] {
         let note = context.prepare_note(pitch, 127).expect("note");
         let standalone = PreparedOperatorFm4::new_with_tuning(
-            48_000,
-            pitch,
-            127,
+            OperatorNoteSpec {
+                sample_rate: 48_000,
+                pitch,
+                velocity: 127,
+            },
             oscillators,
             routing,
             envelopes,

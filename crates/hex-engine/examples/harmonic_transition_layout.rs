@@ -68,7 +68,7 @@ struct StoreLayout {
 #[derive(Clone, Copy)]
 enum CandidateBinding {
     Current,
-    ScalarDetached(Option<hex_lattice::AnalyticContinuation>),
+    ScalarDetached(Option<hex_lattice::analytic::AnalyticContinuation>),
     HarmonicDetached(Handle),
 }
 

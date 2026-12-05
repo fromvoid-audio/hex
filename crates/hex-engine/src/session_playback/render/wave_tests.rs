@@ -184,7 +184,7 @@ fn flat_wave_reclaims_all_chains_and_finishes_wave_when_inline_track_fails() {
         super::dispatch::RenderHost {
             observer: Some(&mut observer),
             capture: Some(&mut capture),
-            foreign: &mut hex_lattice::RefuseForeign,
+            foreign: &mut hex_lattice::foreign::RefuseForeign,
             wave: Some(&mut exec),
         },
         RenderBlockInputs {
@@ -288,7 +288,7 @@ fn compensated_wave_reclaims_all_chains_and_finishes_wave_when_inline_track_fail
         super::dispatch::RenderHost {
             observer: Some(&mut observer),
             capture: Some(&mut capture),
-            foreign: &mut hex_lattice::RefuseForeign,
+            foreign: &mut hex_lattice::foreign::RefuseForeign,
             wave: Some(&mut exec),
         },
         RenderBlockInputs {
@@ -1004,7 +1004,7 @@ fn pipelined_compensated_blocks_reclaim_chains_on_capture_error() {
         super::dispatch::RenderHost {
             observer: None,
             capture: Some(&mut fail_cap),
-            foreign: &mut hex_lattice::RefuseForeign,
+            foreign: &mut hex_lattice::foreign::RefuseForeign,
             wave: Some(&mut exec),
         },
         None,

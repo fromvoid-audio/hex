@@ -6,7 +6,7 @@ use hex_engine::{
     Audio, DeviceTypeId, Frame, PreparedRevision, ProjectOutputTap, ProjectSignal, SessionPlayback,
     SessionPlaybackCommand, SineTable, default_native_device_state,
 };
-use hex_lattice::RefuseForeign;
+use hex_lattice::foreign::RefuseForeign;
 use hex_project::{BeatTime, Command, Created, Editor, GainInterpolation, GainPoint, Project};
 use rtrb::{Consumer, RingBuffer};
 use rustix::time::{ClockId, clock_gettime};

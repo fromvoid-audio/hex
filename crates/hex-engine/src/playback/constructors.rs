@@ -75,7 +75,7 @@ impl Playback {
             observer,
             project,
             sources,
-            &mut hex_lattice::RefuseForeign,
+            &mut hex_lattice::foreign::RefuseForeign,
         )
     }
     pub(crate) fn render_current_sampler_with_foreign<P: MediaPages + ?Sized>(
@@ -85,7 +85,7 @@ impl Playback {
         observer: Option<&mut crate::NodeSignalObserver<'_>>,
         project: Option<&mut crate::ProjectOutputTap<'_, '_>>,
         sources: &crate::native_device_resources::current_sampler::CurrentSamplerSources,
-        foreign: &mut dyn hex_lattice::ForeignProcessors,
+        foreign: &mut dyn hex_lattice::foreign::ForeignProcessors,
     ) -> Result<(), Invalid> {
         let mut pages = pages;
         let mut observer = observer;

@@ -2,7 +2,7 @@
 
 use super::definition::PreparedWavetableInstrumentRuntime;
 use super::state::{MAX_WAVETABLE_EVENTS, MAX_WAVETABLE_VOICES};
-use super::tables::{DirectTables, PrecomputedCubic, TableSampleSlice};
+use super::tables::{DirectTables, PrecomputedCubic, SustainRenderParams, TableSampleSlice};
 use crate::wavetable::{TWO_POW_64, table_indices};
 use hex_lattice::{
     DeviceResources, MutableInstrumentRuntime, NativeInstrumentClock, NativeInstrumentEvent,
@@ -10,6 +10,16 @@ use hex_lattice::{
     StereoFrame,
 };
 use std::any::Any;
+
+#[derive(Clone, Copy)]
+struct VoiceChunkContext<'a> {
+    prepared: &'a PreparedWavetableInstrumentRuntime,
+    tables: &'a DirectTables<'a>,
+    slice: TableSampleSlice,
+    morphing: bool,
+    precomputed: PrecomputedCubic<'a>,
+    midi_gain: f64,
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct MidiState {
@@ -418,19 +428,21 @@ impl WavetableInstrumentRuntime {
     }
 
     #[inline]
-    #[allow(clippy::too_many_arguments)]
     fn render_active_voice_chunk(
-        prepared: &PreparedWavetableInstrumentRuntime,
+        ctx: &VoiceChunkContext<'_>,
         voice: &mut ActiveVoice,
-        tables: &DirectTables<'_>,
-        slice: TableSampleSlice,
-        morphing: bool,
-        precomputed: PrecomputedCubic<'_>,
-        midi_gain: f64,
         gain_entry: Option<&NativeInstrumentOccurrenceGain>,
         chunk_start: usize,
         acc: &mut [[f64; 2]],
     ) -> bool {
+        let VoiceChunkContext {
+            prepared,
+            tables,
+            slice,
+            morphing,
+            precomputed,
+            midi_gain,
+        } = *ctx;
         let vel_scale = f64::from(voice.velocity) / 127.0;
         let master_gain = prepared.master_gain;
         let mode = prepared.interpolation;
@@ -445,12 +457,14 @@ impl WavetableInstrumentRuntime {
         {
             let scale = (vel_scale * master_gain) * midi_gain;
             tables.render_sustain_no_gain(
-                slice,
-                mode,
+                SustainRenderParams {
+                    slice,
+                    mode,
+                    step,
+                    scale,
+                },
                 precomputed,
                 &mut voice.phase,
-                step,
-                scale,
                 acc,
             );
             voice.age = voice.age.saturating_add(acc.len() as u64);
@@ -484,17 +498,19 @@ impl WavetableInstrumentRuntime {
     }
 
     #[inline]
-    #[allow(clippy::too_many_arguments)]
     fn render_fading_voice_chunk(
-        prepared: &PreparedWavetableInstrumentRuntime,
+        ctx: &VoiceChunkContext<'_>,
         fading: &mut FadingVoice,
-        tables: &DirectTables<'_>,
-        slice: TableSampleSlice,
-        morphing: bool,
-        precomputed: PrecomputedCubic<'_>,
-        midi_gain: f64,
         acc: &mut [[f64; 2]],
     ) -> bool {
+        let VoiceChunkContext {
+            prepared,
+            tables,
+            slice,
+            morphing,
+            precomputed,
+            midi_gain,
+        } = *ctx;
         let vel_scale = f64::from(fading.voice.velocity) / 127.0;
         let master_gain = prepared.master_gain;
         let mode = prepared.interpolation;
@@ -635,6 +651,14 @@ impl WavetableInstrumentRuntime {
                 morphing,
                 active_len + fading_len,
                 |precomputed| {
+                    let ctx = VoiceChunkContext {
+                        prepared,
+                        tables: &tables,
+                        slice,
+                        morphing,
+                        precomputed,
+                        midi_gain,
+                    };
                     let mut chunk_start = span_start;
                     while chunk_start < span_end {
                         let chunk_len = (span_end - chunk_start).min(RENDER_CHUNK_FRAMES);
@@ -646,13 +670,8 @@ impl WavetableInstrumentRuntime {
                             if let Some(mut voice) = active[slot_idx] {
                                 let gain_entry = gain_indices[k].map(|gi| &gains[gi]);
                                 let alive = Self::render_active_voice_chunk(
-                                    prepared,
+                                    &ctx,
                                     &mut voice,
-                                    &tables,
-                                    slice,
-                                    morphing,
-                                    precomputed,
-                                    midi_gain,
                                     gain_entry,
                                     chunk_start,
                                     chunk_acc,
@@ -662,16 +681,8 @@ impl WavetableInstrumentRuntime {
                         }
                         for &slot_idx in &fading_indices[..fading_len] {
                             if let Some(mut fv) = fading[slot_idx] {
-                                let alive = Self::render_fading_voice_chunk(
-                                    prepared,
-                                    &mut fv,
-                                    &tables,
-                                    slice,
-                                    morphing,
-                                    precomputed,
-                                    midi_gain,
-                                    chunk_acc,
-                                );
+                                let alive =
+                                    Self::render_fading_voice_chunk(&ctx, &mut fv, chunk_acc);
                                 fading[slot_idx] = if alive { Some(fv) } else { None };
                             }
                         }

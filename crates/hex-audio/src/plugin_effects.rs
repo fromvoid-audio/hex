@@ -6,8 +6,9 @@
 //! No canonical edits, defaults, scheduler or native DSP runs here on callback.
 use crate::plugin_worker::{NativeWorker, NativeWorkerStartFailure};
 use hex_lattice::{
-    ForeignModulationSamples, ForeignNote, ForeignNoteKind, ForeignProcessorNode,
-    ForeignProcessors, PreparedForeignProcessor, ProcessorChainOwner, ProcessorInstanceIdentity,
+    ProcessorChainOwner, ProcessorInstanceIdentity, foreign::ForeignModulationSamples,
+    foreign::ForeignNote, foreign::ForeignNoteKind, foreign::ForeignProcessorNode,
+    foreign::ForeignProcessors, foreign::PreparedForeignProcessor,
 };
 use hex_lattice_contract::{
     DeviceContractError, ForeignProcessorBinding as Binding, MAX_FOREIGN_AUTOMATION_TARGETS,

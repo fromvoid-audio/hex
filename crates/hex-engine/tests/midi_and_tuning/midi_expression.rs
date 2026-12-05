@@ -1,9 +1,10 @@
 use hex_devices::SineTable;
 use hex_engine::{PreparedRevision, SessionPlayback, SessionPlaybackCommand};
 use hex_lattice::{
-    DevicePreparationContext, ForeignNote, ForeignNoteKind, ForeignProcessorNode,
-    ForeignProcessors, NativeDeviceDefinition, NativeDeviceRegistry, PreparedForeignProcessor,
+    DevicePreparationContext, NativeDeviceDefinition, NativeDeviceRegistry,
     PreparedProcessorFactory, ProcessorChainOwner, ProcessorInstanceIdentity, StereoMatrix,
+    foreign::ForeignNote, foreign::ForeignNoteKind, foreign::ForeignProcessorNode,
+    foreign::ForeignProcessors, foreign::PreparedForeignProcessor,
 };
 use hex_lattice_contract::{
     DeviceContractError, DeviceTypeId, NativeDeviceMetadata, NativeDeviceState,

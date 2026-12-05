@@ -86,7 +86,10 @@ struct CandidatePair {
     enable: Binding,
 }
 impl CandidatePair {
-    fn encode(pair: AdditivePair, format: hex_lattice::AnalyticContinuationFormat) -> Option<Self> {
+    fn encode(
+        pair: AdditivePair,
+        format: hex_lattice::analytic::AnalyticContinuationFormat,
+    ) -> Option<Self> {
         Some(Self {
             law: pair.original.law,
             histories: pair.original.histories.map(PackedHistory::encode),

@@ -11,7 +11,7 @@ struct StreamedBlockContext<'a> {
 struct StreamedBlockTaps<'a, 'b, 'c> {
     node: Option<&'a mut hex_engine::NodeSignalObserver<'b>>,
     project: Option<&'a mut hex_engine::ProjectOutputTap<'b, 'c>>,
-    foreign: Option<&'a mut dyn hex_lattice::ForeignProcessors>,
+    foreign: Option<&'a mut dyn hex_lattice::foreign::ForeignProcessors>,
 }
 
 impl Callback {
@@ -598,7 +598,7 @@ impl Callback {
         let mut foreign_window =
             NativeEffectWindow::new(&mut self.plugins.native_sources, capture_offset);
         #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
-        let foreign: Option<&mut dyn hex_lattice::ForeignProcessors> =
+        let foreign: Option<&mut dyn hex_lattice::foreign::ForeignProcessors> =
             has_endpoints.then_some(&mut foreign_window);
         #[cfg(not(all(target_os = "macos", target_arch = "aarch64")))]
         let foreign = None;
@@ -759,7 +759,7 @@ impl Callback {
         let mut foreign_window =
             NativeEffectWindow::new(&mut self.plugins.native_sources, capture_offset);
         #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
-        let foreign: Option<&mut dyn hex_lattice::ForeignProcessors> =
+        let foreign: Option<&mut dyn hex_lattice::foreign::ForeignProcessors> =
             has_endpoints.then_some(&mut foreign_window);
         #[cfg(not(all(target_os = "macos", target_arch = "aarch64")))]
         let foreign = {

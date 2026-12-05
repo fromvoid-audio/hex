@@ -1,8 +1,9 @@
 use super::*;
 use crate::{ReturnBus, Track, owned_shared::OwnedShared};
 use hex_lattice::{
-    ForeignAutomationProgram, PreparedForeignAutomation, PreparedForeignProcessor,
     PreparedParameterAutomation, ProcessorChainOwner, StereoMatrix,
+    foreign::ForeignAutomationProgram, foreign::PreparedForeignAutomation,
+    foreign::PreparedForeignProcessor,
 };
 use hex_lattice_contract::{
     DeviceContractError, DeviceTypeId, ForeignParameterPoint, NativeDeviceState,

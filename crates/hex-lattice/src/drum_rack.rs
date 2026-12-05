@@ -48,14 +48,15 @@ pub use definition::{DrumRackDefinition, PreparedDrumRackMultiOutput};
 pub use runtime::DrumRackRuntime;
 
 use crate::{
-    DevicePreparationContext, DeviceResourceView, DeviceResources, INSTRUMENT_RACK_TYPE_ID,
-    InstrumentHistoryRetargetPreparation, MAX_MAIN_PASS_DELAY_FRAMES, MAX_NATIVE_OUTPUT_PORTS,
-    MultiOutputInstrumentRuntime, MutableInstrumentRuntime, NativeInstrumentClock,
-    NativeInstrumentDefinition, NativeInstrumentEvent, NativeInstrumentOccurrenceGain,
-    NativeInstrumentRegistry, NativeInstrumentRuntimeError, NativeInstrumentRuntimeLimits,
-    NativeOutputChannelLayout, NativeOutputPortDescriptor, NativeOutputPortId, OffsetClock,
-    PreparedAnalyticNote, PreparedInstrumentHistoryRetarget, PreparedMutableInstrumentRuntime,
-    PreparedNativeInstrument, StereoFrame,
+    DevicePreparationContext, DeviceResourceView, DeviceResources,
+    InstrumentHistoryRetargetPreparation, MAX_MAIN_PASS_DELAY_FRAMES, MutableInstrumentRuntime,
+    NativeInstrumentClock, NativeInstrumentDefinition, NativeInstrumentEvent,
+    NativeInstrumentOccurrenceGain, NativeInstrumentRegistry, NativeInstrumentRuntimeError,
+    NativeInstrumentRuntimeLimits, OffsetClock, PreparedAnalyticNote,
+    PreparedInstrumentHistoryRetarget, PreparedMutableInstrumentRuntime, PreparedNativeInstrument,
+    StereoFrame, instrument_rack::INSTRUMENT_RACK_TYPE_ID, multi_output::MAX_NATIVE_OUTPUT_PORTS,
+    multi_output::MultiOutputInstrumentRuntime, multi_output::NativeOutputChannelLayout,
+    multi_output::NativeOutputPortDescriptor, multi_output::NativeOutputPortId,
 };
 use hex_lattice_contract::{
     DeviceAssetKey, DeviceAssetReference, DeviceAssetSlot, DeviceContractError, DeviceTypeId,

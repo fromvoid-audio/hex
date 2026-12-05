@@ -1,6 +1,34 @@
 //! Inline fixed-storage Overdrive runtime state, block/frame DSP execution,
 //! history inheritance, and `NativeProcessorRuntime` implementation.
+use super::kernels::{
+    PostBufferedCoeffs, PostBufferedInputs, PostSettledCoeffs, PostSettledInputs, PostStereoState,
+    PreBandOutputs, PreBandPoles, PreBandState,
+};
 use super::*;
+
+#[derive(Clone, Copy)]
+struct PreShapeCoeffs {
+    hp: f64,
+    lp: f64,
+    drive: f64,
+}
+
+#[derive(Clone, Copy)]
+pub(super) struct ChunkCoreCoeffs {
+    pub(super) hp: f64,
+    pub(super) lp: f64,
+    pub(super) drive: f64,
+    pub(super) tone: f64,
+    pub(super) compute_restore: bool,
+}
+
+pub(super) struct ChunkCoreOutputs<'a> {
+    pub(super) wet_l: &'a mut [f64; BLOCK_CHUNK],
+    pub(super) wet_r: &'a mut [f64; BLOCK_CHUNK],
+    pub(super) dry_l: &'a mut [f64; BLOCK_CHUNK],
+    pub(super) dry_r: &'a mut [f64; BLOCK_CHUNK],
+    pub(super) restore_out: &'a mut [f64; BLOCK_CHUNK],
+}
 
 /// Fixed-inline Overdrive history audited by the sealed storage owner.
 #[derive(Clone, Copy)]
@@ -155,124 +183,114 @@ impl OverdriveRuntime {
     }
 
     #[inline(always)]
-    #[allow(clippy::too_many_arguments)]
     fn process_chunk_pre_and_shape(
         &mut self,
         chunk: &[StereoFrame],
-        hp: f64,
-        lp: f64,
-        drive: f64,
-        band_l: &mut [f32],
-        band_r: &mut [f32],
-        dry_lr: &mut [StereoFrame],
-        delayed_peak: &mut [f64],
-        oversample_scratch: &mut OversampleScratch,
+        coeffs: PreShapeCoeffs,
+        cap: usize,
+        scratch: &mut OverdriveBlockScratch,
     ) {
         let n = chunk.len();
         let limit = self.rate * 4;
         self.update_silent_frames_chunk(chunk, limit);
         let kernel = self.kernel;
         let [left_ch, right_ch] = &mut self.channels;
-        let mut h0 = [left_ch.high[0], right_ch.high[0]];
-        let mut h1 = [left_ch.high[1], right_ch.high[1]];
-        let mut l0 = [left_ch.low[0], right_ch.low[0]];
-        let mut l1 = [left_ch.low[1], right_ch.low[1]];
+        let mut pre_state = PreBandState {
+            h0: [left_ch.high[0], right_ch.high[0]],
+            h1: [left_ch.high[1], right_ch.high[1]],
+            l0: [left_ch.low[0], right_ch.low[0]],
+            l1: [left_ch.low[1], right_ch.low[1]],
+        };
         run_overdrive_pre_band_stereo(
             chunk,
-            hp,
-            lp,
-            &mut h0,
-            &mut h1,
-            &mut l0,
-            &mut l1,
+            PreBandPoles {
+                hp: coeffs.hp,
+                lp: coeffs.lp,
+            },
+            &mut pre_state,
             &mut self.delay,
             &mut self.delay_index,
-            band_l,
-            band_r,
-            dry_lr,
-            delayed_peak,
+            PreBandOutputs {
+                band_l: &mut scratch.band_l[..cap],
+                band_r: &mut scratch.band_r[..cap],
+                dry_lr: &mut scratch.dry_lr[..cap],
+                delayed_peak: &mut scratch.delayed_peak[..cap],
+            },
         );
-        left_ch.high = [h0[0], h1[0]];
-        right_ch.high = [h0[1], h1[1]];
-        left_ch.low = [l0[0], l1[0]];
-        right_ch.low = [l0[1], l1[1]];
+        left_ch.high = [pre_state.h0[0], pre_state.h1[0]];
+        right_ch.high = [pre_state.h0[1], pre_state.h1[1]];
+        left_ch.low = [pre_state.l0[0], pre_state.l1[0]];
+        right_ch.low = [pre_state.l0[1], pre_state.l1[1]];
         let shaper = *AsymmetricPedal::shared();
         Oversampler::process_stereo_block_with_scratch(
             &mut left_ch.oversampler,
             &mut right_ch.oversampler,
-            &mut band_l[..n],
-            &mut band_r[..n],
-            drive,
+            &mut scratch.band_l[..n],
+            &mut scratch.band_r[..n],
+            coeffs.drive,
             kernel,
             &shaper,
-            oversample_scratch,
+            &mut scratch.oversample,
         );
     }
 
     #[inline(always)]
-    #[allow(clippy::too_many_arguments)]
     pub(super) fn process_chunk_core(
         &mut self,
         chunk: &[StereoFrame],
-        hp: f64,
-        lp: f64,
-        drive: f64,
-        tone: f64,
-        wet_l: &mut [f64; BLOCK_CHUNK],
-        wet_r: &mut [f64; BLOCK_CHUNK],
-        dry_l: &mut [f64; BLOCK_CHUNK],
-        dry_r: &mut [f64; BLOCK_CHUNK],
-        restore_out: &mut [f64; BLOCK_CHUNK],
-        compute_restore: bool,
+        coeffs: ChunkCoreCoeffs,
+        outputs: ChunkCoreOutputs<'_>,
         scratch: &mut OverdriveBlockScratch,
     ) {
         let n = chunk.len();
         self.process_chunk_pre_and_shape(
             chunk,
-            hp,
-            lp,
-            drive,
-            &mut scratch.band_l[..BLOCK_CHUNK],
-            &mut scratch.band_r[..BLOCK_CHUNK],
-            &mut scratch.dry_lr[..BLOCK_CHUNK],
-            &mut scratch.delayed_peak[..BLOCK_CHUNK],
-            &mut scratch.oversample,
+            PreShapeCoeffs {
+                hp: coeffs.hp,
+                lp: coeffs.lp,
+                drive: coeffs.drive,
+            },
+            BLOCK_CHUNK,
+            scratch,
         );
         for i in 0..n {
-            dry_l[i] = f64::from(scratch.dry_lr[i][0]);
-            dry_r[i] = f64::from(scratch.dry_lr[i][1]);
+            outputs.dry_l[i] = f64::from(scratch.dry_lr[i][0]);
+            outputs.dry_r[i] = f64::from(scratch.dry_lr[i][1]);
         }
-        let dc_pole = self.dc_pole;
-        let attack = self.attack;
-        let release = self.release;
+        let post_coeffs = PostBufferedCoeffs {
+            dc_pole: self.dc_pole,
+            tone: coeffs.tone,
+            attack: self.attack,
+            release: self.release,
+            compute_restore: coeffs.compute_restore,
+        };
         let [left_ch, right_ch] = &mut self.channels;
-        let mut dc_in = [left_ch.dc_in, right_ch.dc_in];
-        let mut dc_out = [left_ch.dc_out, right_ch.dc_out];
-        let mut tone_state = [left_ch.tone, right_ch.tone];
+        let mut post_state = PostStereoState {
+            dc_in: [left_ch.dc_in, right_ch.dc_in],
+            dc_out: [left_ch.dc_out, right_ch.dc_out],
+            tone: [left_ch.tone, right_ch.tone],
+            env: self.envelope,
+        };
         run_overdrive_post_stereo_buffered(
             n,
-            &scratch.band_l,
-            &scratch.band_r,
-            &scratch.delayed_peak,
-            dc_pole,
-            tone,
-            attack,
-            release,
-            compute_restore,
-            &mut dc_in,
-            &mut dc_out,
-            &mut tone_state,
-            &mut self.envelope,
-            wet_l,
-            wet_r,
-            restore_out,
+            PostBufferedInputs {
+                band_l: &scratch.band_l,
+                band_r: &scratch.band_r,
+                delayed_peak: &scratch.delayed_peak,
+            },
+            post_coeffs,
+            &mut post_state,
+            outputs.wet_l,
+            outputs.wet_r,
+            outputs.restore_out,
         );
-        left_ch.dc_in = dc_in[0];
-        right_ch.dc_in = dc_in[1];
-        left_ch.dc_out = dc_out[0];
-        right_ch.dc_out = dc_out[1];
-        left_ch.tone = tone_state[0];
-        right_ch.tone = tone_state[1];
+        left_ch.dc_in = post_state.dc_in[0];
+        right_ch.dc_in = post_state.dc_in[1];
+        left_ch.dc_out = post_state.dc_out[0];
+        right_ch.dc_out = post_state.dc_out[1];
+        left_ch.tone = post_state.tone[0];
+        right_ch.tone = post_state.tone[1];
+        self.envelope = post_state.env;
     }
 
     pub(super) fn process_block_settled(&mut self, frames: &mut [StereoFrame], bypassed: bool) {
@@ -322,105 +340,68 @@ impl OverdriveRuntime {
             }
             self.process_chunk_pre_and_shape(
                 chunk,
-                hp,
-                lp,
-                drive,
-                &mut scratch.band_l,
-                &mut scratch.band_r,
-                &mut scratch.dry_lr,
-                &mut scratch.delayed_peak,
-                &mut scratch.oversample,
+                PreShapeCoeffs { hp, lp, drive },
+                SETTLED_BLOCK_CHUNK,
+                scratch,
             );
-            let dc_pole = self.dc_pole;
-            let attack = self.attack;
-            let release = self.release;
+            let post_inputs = PostSettledInputs {
+                band_l: &scratch.band_l,
+                band_r: &scratch.band_r,
+                dry_lr: &scratch.dry_lr,
+                delayed_peak: &scratch.delayed_peak,
+            };
+            let post_coeffs = PostSettledCoeffs {
+                dc_pole: self.dc_pole,
+                tone,
+                attack: self.attack,
+                release: self.release,
+                dynamics,
+                mix,
+                dry_mix,
+            };
             let [left_ch, right_ch] = &mut self.channels;
-            let mut dc_in = [left_ch.dc_in, right_ch.dc_in];
-            let mut dc_out = [left_ch.dc_out, right_ch.dc_out];
-            let mut tone_state = [left_ch.tone, right_ch.tone];
+            let mut post_state = PostStereoState {
+                dc_in: [left_ch.dc_in, right_ch.dc_in],
+                dc_out: [left_ch.dc_out, right_ch.dc_out],
+                tone: [left_ch.tone, right_ch.tone],
+                env: self.envelope,
+            };
             if bypassed {
                 run_overdrive_post_stereo_settled::<0>(
                     chunk,
-                    &scratch.band_l,
-                    &scratch.band_r,
-                    &scratch.dry_lr,
-                    &scratch.delayed_peak,
-                    dc_pole,
-                    tone,
-                    attack,
-                    release,
-                    dynamics,
-                    mix,
-                    dry_mix,
-                    &mut dc_in,
-                    &mut dc_out,
-                    &mut tone_state,
-                    &mut self.envelope,
+                    post_inputs,
+                    post_coeffs,
+                    &mut post_state,
                 );
             } else if mix == 0.0 {
                 run_overdrive_post_stereo_settled::<1>(
                     chunk,
-                    &scratch.band_l,
-                    &scratch.band_r,
-                    &scratch.dry_lr,
-                    &scratch.delayed_peak,
-                    dc_pole,
-                    tone,
-                    attack,
-                    release,
-                    dynamics,
-                    mix,
-                    dry_mix,
-                    &mut dc_in,
-                    &mut dc_out,
-                    &mut tone_state,
-                    &mut self.envelope,
+                    post_inputs,
+                    post_coeffs,
+                    &mut post_state,
                 );
             } else if dynamics == 0.0 {
                 run_overdrive_post_stereo_settled::<2>(
                     chunk,
-                    &scratch.band_l,
-                    &scratch.band_r,
-                    &scratch.dry_lr,
-                    &scratch.delayed_peak,
-                    dc_pole,
-                    tone,
-                    attack,
-                    release,
-                    dynamics,
-                    mix,
-                    dry_mix,
-                    &mut dc_in,
-                    &mut dc_out,
-                    &mut tone_state,
-                    &mut self.envelope,
+                    post_inputs,
+                    post_coeffs,
+                    &mut post_state,
                 );
             } else {
                 run_overdrive_post_stereo_settled::<3>(
                     chunk,
-                    &scratch.band_l,
-                    &scratch.band_r,
-                    &scratch.dry_lr,
-                    &scratch.delayed_peak,
-                    dc_pole,
-                    tone,
-                    attack,
-                    release,
-                    dynamics,
-                    mix,
-                    dry_mix,
-                    &mut dc_in,
-                    &mut dc_out,
-                    &mut tone_state,
-                    &mut self.envelope,
+                    post_inputs,
+                    post_coeffs,
+                    &mut post_state,
                 );
             }
-            left_ch.dc_in = dc_in[0];
-            right_ch.dc_in = dc_in[1];
-            left_ch.dc_out = dc_out[0];
-            right_ch.dc_out = dc_out[1];
-            left_ch.tone = tone_state[0];
-            right_ch.tone = tone_state[1];
+            left_ch.dc_in = post_state.dc_in[0];
+            right_ch.dc_in = post_state.dc_in[1];
+            left_ch.dc_out = post_state.dc_out[0];
+            right_ch.dc_out = post_state.dc_out[1];
+            left_ch.tone = post_state.tone[0];
+            right_ch.tone = post_state.tone[1];
+            self.envelope = post_state.env;
         }
     }
 

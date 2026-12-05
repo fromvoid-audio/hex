@@ -79,8 +79,8 @@ mod signed_envelope;
 mod signed_envelope_tests;
 
 use hex_lattice::{
-    NativeInstrumentDefinition, NativeMidiProcessorDefinition, PreparedAnalyticNote,
-    PreparedNativeInstrument, StereoFrame,
+    NativeInstrumentDefinition, PreparedAnalyticNote, PreparedNativeInstrument, StereoFrame,
+    midi_processor::NativeMidiProcessorDefinition,
 };
 use hex_lattice_contract::{
     DeviceContractError, DeviceTypeId, NativeDeviceMetadata, NativeDeviceState,
@@ -125,7 +125,7 @@ static BUILTIN_NATIVE_DEVICE_REGISTRY: OnceLock<hex_lattice::NativeDeviceRegistr
     OnceLock::new();
 static BUILTIN_LEAF_INSTRUMENT_REGISTRY: OnceLock<hex_lattice::NativeInstrumentRegistry<'static>> =
     OnceLock::new();
-static BUILTIN_DRUM_RACK_DEFINITION: OnceLock<hex_lattice::DrumRackDefinition<'static>> =
+static BUILTIN_DRUM_RACK_DEFINITION: OnceLock<hex_lattice::drum_rack::DrumRackDefinition<'static>> =
     OnceLock::new();
 static BUILTIN_NATIVE_INSTRUMENTS: OnceLock<[&'static dyn NativeInstrumentDefinition; 8]> =
     OnceLock::new();
@@ -143,12 +143,12 @@ static BUILTIN_LEAF_MIDI_PROCESSORS: [&dyn NativeMidiProcessorDefinition; 8] = [
     &midi_arpeggiator::ARPEGGIATOR_DEFINITION,
 ];
 
-static BUILTIN_MIDI_RACK_DEFINITION: OnceLock<hex_lattice::MidiRackDefinition<'static>> =
+static BUILTIN_MIDI_RACK_DEFINITION: OnceLock<hex_lattice::midi_rack::MidiRackDefinition<'static>> =
     OnceLock::new();
 static BUILTIN_NATIVE_MIDI_PROCESSORS: OnceLock<[&'static dyn NativeMidiProcessorDefinition; 9]> =
     OnceLock::new();
 static BUILTIN_NATIVE_MIDI_PROCESSOR_REGISTRY: OnceLock<
-    hex_lattice::NativeMidiProcessorRegistry<'static>,
+    hex_lattice::midi_processor::NativeMidiProcessorRegistry<'static>,
 > = OnceLock::new();
 
 pub const SINE_INSTRUMENT_TYPE_ID: DeviceTypeId = DeviceTypeId::from_static("hex.instrument.sine");
@@ -195,7 +195,7 @@ pub fn native_instrument_registry()
         existing
     } else {
         let leaf = native_leaf_instrument_registry()?;
-        let created = hex_lattice::DrumRackDefinition::new(leaf)?;
+        let created = hex_lattice::drum_rack::DrumRackDefinition::new(leaf)?;
         let _ = BUILTIN_DRUM_RACK_DEFINITION.set(created);
         BUILTIN_DRUM_RACK_DEFINITION
             .get()
@@ -221,15 +221,17 @@ pub fn native_instrument_registry()
 /// The immutable catalog of original bounded native MIDI processors, including
 /// the bounded two-branch MIDI Rack (`hex.rack.midi`).
 pub fn native_midi_processor_registry()
--> Result<hex_lattice::NativeMidiProcessorRegistry<'static>, DeviceContractError> {
+-> Result<hex_lattice::midi_processor::NativeMidiProcessorRegistry<'static>, DeviceContractError> {
     if let Some(&existing) = BUILTIN_NATIVE_MIDI_PROCESSOR_REGISTRY.get() {
         return Ok(existing);
     }
     let rack_def = if let Some(existing) = BUILTIN_MIDI_RACK_DEFINITION.get() {
         existing
     } else {
-        let leaf = hex_lattice::NativeMidiProcessorRegistry::new(&BUILTIN_LEAF_MIDI_PROCESSORS)?;
-        let created = hex_lattice::MidiRackDefinition::new(leaf)?;
+        let leaf = hex_lattice::midi_processor::NativeMidiProcessorRegistry::new(
+            &BUILTIN_LEAF_MIDI_PROCESSORS,
+        )?;
+        let created = hex_lattice::midi_rack::MidiRackDefinition::new(leaf)?;
         let _ = BUILTIN_MIDI_RACK_DEFINITION.set(created);
         BUILTIN_MIDI_RACK_DEFINITION
             .get()
@@ -248,7 +250,7 @@ pub fn native_midi_processor_registry()
             rack_def,
         ]
     });
-    let created = hex_lattice::NativeMidiProcessorRegistry::new(all)?;
+    let created = hex_lattice::midi_processor::NativeMidiProcessorRegistry::new(all)?;
     let _ = BUILTIN_NATIVE_MIDI_PROCESSOR_REGISTRY.set(created);
     Ok(created)
 }
@@ -685,7 +687,9 @@ mod tests {
 
     #[test]
     fn registry_device_ports_are_valid_and_reflect_catalog_capabilities() {
-        use hex_lattice::{DevicePortConnection, DevicePortNode, validate_port_graph};
+        use hex_lattice::{
+            ports::DevicePortConnection, ports::DevicePortNode, ports::validate_port_graph,
+        };
         use hex_lattice_contract::{
             DevicePortCapabilities, PORT_MAIN_AUDIO_IN, PORT_MAIN_AUDIO_OUT, PORT_MIDI_IN,
             PORT_MIDI_OUT, PORT_SIDECHAIN_AUDIO_IN, validate_device_ports,
@@ -725,7 +729,7 @@ mod tests {
             assert_eq!(caps.main_audio_output_channels, 2);
         }
         let drum_rack = instruments
-            .definition(hex_lattice::DRUM_RACK_TYPE_ID)
+            .definition(hex_lattice::drum_rack::DRUM_RACK_TYPE_ID)
             .expect("drum rack registered");
         let drum_caps = DevicePortCapabilities::from_ports(drum_rack.ports()).unwrap();
         assert!(drum_caps.accepts_midi);
@@ -740,7 +744,7 @@ mod tests {
             assert_eq!(caps.main_audio_output_channels, 0);
         }
         let midi_rack = midi_registry
-            .definition(hex_lattice::MIDI_RACK_TYPE_ID)
+            .definition(hex_lattice::midi_rack::MIDI_RACK_TYPE_ID)
             .expect("midi rack registered");
         let midi_rack_caps = DevicePortCapabilities::from_ports(midi_rack.ports()).unwrap();
         assert!(midi_rack_caps.accepts_midi && midi_rack_caps.emits_midi);

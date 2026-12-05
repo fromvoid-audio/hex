@@ -4,8 +4,8 @@ use super::{
     MAX_SAMPLE_RATE, MIN_SAMPLE_RATE, SMOOTHING_MS, STATE_WORDS,
     filter_bank::{FilterBank, db_to_linear},
     kernels::{
-        ChannelState, SPEC_CHUNK_FRAMES, frames_all_safe_nonzero, process_frame_split,
-        run_hpf_low_spec_leaf, run_mid_high_spec_leaf,
+        ChannelState, HpfLowStageParams, SPEC_CHUNK_FRAMES, frames_all_safe_nonzero,
+        process_frame_split, run_hpf_low_spec_leaf, run_mid_high_spec_leaf,
     },
     settings::{BINDINGS, ChannelEqDefinition, Settings, automation_supported, decode},
 };
@@ -363,18 +363,13 @@ impl ChannelEqRuntime {
         for chunk in frames.chunks_mut(SPEC_CHUNK_FRAMES) {
             let n = chunk.len();
             let mut ch = self.channels;
-            let [ch_l, ch_r] = &mut ch;
             let ok0 = run_hpf_low_spec_leaf(
                 chunk,
                 &mut work_buf[..n],
-                hpf,
-                low,
-                hpf_mix,
-                &mut ch_l.hpf,
-                &mut ch_r.hpf,
-                &mut ch_l.low,
-                &mut ch_r.low,
+                HpfLowStageParams { hpf, low, hpf_mix },
+                &mut ch,
             );
+            let [ch_l, ch_r] = &mut ch;
             let ok1 = run_mid_high_spec_leaf(
                 &mut work_buf[..n],
                 mid,

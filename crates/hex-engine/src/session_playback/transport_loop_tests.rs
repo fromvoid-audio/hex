@@ -1583,7 +1583,7 @@ fn linear_foreign_export_keeps_mutable_source_repeats_on_the_arrangement_clock()
                 None,
                 None,
                 None,
-                &mut hex_lattice::RefuseForeign,
+                &mut hex_lattice::foreign::RefuseForeign,
             )
             .expect("render foreign export block");
         bounce.render(&mut expected).expect("render bounce block");

@@ -1,5 +1,5 @@
 use super::*;
-use hex_lattice::ForeignNote;
+use hex_lattice::foreign::ForeignNote;
 use hex_project::{Command, Created, Editor, Project};
 
 #[test]
@@ -93,10 +93,38 @@ fn foreign_gates_keep_channel_and_identity_across_segment_boundaries() {
     assert_eq!(
         events,
         [
-            (1, 2, 60, 101, hex_lattice::ForeignNoteKind::On, 70_001),
-            (3, 3, 60, 101, hex_lattice::ForeignNoteKind::On, 70_002),
-            (0, 2, 60, 0, hex_lattice::ForeignNoteKind::Off, 70_001),
-            (2, 3, 60, 0, hex_lattice::ForeignNoteKind::Off, 70_002),
+            (
+                1,
+                2,
+                60,
+                101,
+                hex_lattice::foreign::ForeignNoteKind::On,
+                70_001
+            ),
+            (
+                3,
+                3,
+                60,
+                101,
+                hex_lattice::foreign::ForeignNoteKind::On,
+                70_002
+            ),
+            (
+                0,
+                2,
+                60,
+                0,
+                hex_lattice::foreign::ForeignNoteKind::Off,
+                70_001
+            ),
+            (
+                2,
+                3,
+                60,
+                0,
+                hex_lattice::foreign::ForeignNoteKind::Off,
+                70_002
+            ),
         ]
     );
 }

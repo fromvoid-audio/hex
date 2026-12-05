@@ -8,11 +8,14 @@
 //! device.
 
 use crate::{
-    BoundedFutureMidiQueue, DueMidiEvent, FUTURE_MIDI_EVENT_QUEUE_CAPACITY,
-    FUTURE_MIDI_MAX_HORIZON_BEATS_Q32, FUTURE_MIDI_MAX_HORIZON_FRAMES,
-    FUTURE_MIDI_RESERVED_NOTE_OFF_SLOTS, FutureMidiTime, GENERATED_OCCURRENCE_ID_BASE,
-    MidiProcessorOutput, MutableMidiProcessorRuntime, NativeInstrumentClock, NativeInstrumentEvent,
-    NativeMidiProcessorError, PreparedNativeMidiProcessor, ScheduledMidiKind,
+    NativeInstrumentClock, NativeInstrumentEvent, midi_processor::BoundedFutureMidiQueue,
+    midi_processor::DueMidiEvent, midi_processor::FUTURE_MIDI_EVENT_QUEUE_CAPACITY,
+    midi_processor::FUTURE_MIDI_MAX_HORIZON_BEATS_Q32,
+    midi_processor::FUTURE_MIDI_MAX_HORIZON_FRAMES,
+    midi_processor::FUTURE_MIDI_RESERVED_NOTE_OFF_SLOTS, midi_processor::FutureMidiTime,
+    midi_processor::GENERATED_OCCURRENCE_ID_BASE, midi_processor::MidiProcessorOutput,
+    midi_processor::MutableMidiProcessorRuntime, midi_processor::NativeMidiProcessorError,
+    midi_processor::PreparedNativeMidiProcessor, midi_processor::ScheduledMidiKind,
 };
 use std::any::Any;
 

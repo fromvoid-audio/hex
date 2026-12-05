@@ -7,8 +7,9 @@
 //! compatibility, and deterministic active-note flushing.
 
 use crate::{
-    MidiProcessorOutput, MutableMidiProcessorRuntime, NativeInstrumentClock, NativeInstrumentEvent,
-    NativeMidiProcessorDefinition, NativeMidiProcessorError, PreparedNativeMidiProcessor,
+    NativeInstrumentClock, NativeInstrumentEvent, midi_processor::MidiProcessorOutput,
+    midi_processor::MutableMidiProcessorRuntime, midi_processor::NativeMidiProcessorDefinition,
+    midi_processor::NativeMidiProcessorError, midi_processor::PreparedNativeMidiProcessor,
 };
 use hex_lattice_contract::{
     DeviceContractError, DeviceTypeId, NativeDeviceMetadata, NativeDeviceState,

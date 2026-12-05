@@ -6,8 +6,9 @@ use super::{
     MIDI_RACK_MAX_OUTPUT_EVENTS,
 };
 use crate::{
-    GENERATED_OCCURRENCE_ID_BASE, MidiProcessorOutput, MutableMidiProcessorRuntime,
-    NativeInstrumentClock, NativeInstrumentEvent, NativeMidiProcessorError,
+    NativeInstrumentClock, NativeInstrumentEvent, midi_processor::GENERATED_OCCURRENCE_ID_BASE,
+    midi_processor::MidiProcessorOutput, midi_processor::MutableMidiProcessorRuntime,
+    midi_processor::NativeMidiProcessorError,
 };
 use std::{any::Any, num::NonZeroU64};
 

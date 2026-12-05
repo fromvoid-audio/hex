@@ -4,8 +4,8 @@
 pub(crate) mod storage;
 use crate::Invalid;
 use hex_lattice::{
-    ForeignModulationSamples, ForeignNote, ForeignProcessorNode, ForeignProcessors,
-    NativeInstrumentClock,
+    NativeInstrumentClock, foreign::ForeignModulationSamples, foreign::ForeignNote,
+    foreign::ForeignProcessorNode, foreign::ForeignProcessors,
 };
 use hex_lattice_contract::{
     DeviceAutomationTarget, ForeignParameterPoint, MAX_FOREIGN_AUTOMATION_TARGETS as MAX_TARGETS,
@@ -21,7 +21,7 @@ const MAX_QUANTUM_FRAMES: u16 = 256;
 const AUTOMATION_POINT_LIMIT: Invalid =
     Invalid("vst3 automation exceeds the per-quantum point limit");
 
-pub use hex_lattice::ForeignParameterCapability as ParameterCapability;
+pub use hex_lattice::foreign::ForeignParameterCapability as ParameterCapability;
 
 /// One physical processing quantum's admitted extent. A run ends at an SDK
 /// slice cut, a missing origin or any origin that does not advance by one.
@@ -174,7 +174,7 @@ impl BoundProgram {
     /// IDs and a fresh source-issued revision when the program changes.
     pub fn prepare(
         lanes: &[DeviceAutomation],
-        source: hex_lattice::ForeignAutomationSource<'_>,
+        source: hex_lattice::foreign::ForeignAutomationSource<'_>,
         tempo: &TempoMap,
         max_runs: u16,
     ) -> Result<Option<Self>, Invalid> {
@@ -199,8 +199,8 @@ impl BoundProgram {
         }))
     }
 
-    pub fn borrow(&self) -> hex_lattice::ForeignAutomation<'_> {
-        hex_lattice::ForeignAutomation::new(self.binding, self.revision, &self.program)
+    pub fn borrow(&self) -> hex_lattice::foreign::ForeignAutomation<'_> {
+        hex_lattice::foreign::ForeignAutomation::new(self.binding, self.revision, &self.program)
     }
 }
 
@@ -309,7 +309,7 @@ impl Programs {
     fn for_binding(
         &self,
         binding: ForeignProcessorBinding,
-    ) -> Option<hex_lattice::ForeignAutomation<'_>> {
+    ) -> Option<hex_lattice::foreign::ForeignAutomation<'_>> {
         let index = self
             .0
             .binary_search_by_key(&binding, |program| program.binding)
@@ -452,7 +452,7 @@ impl ForeignProcessors for WithPrograms<'_> {
     fn drain_output_notes(
         &mut self,
         node: ForeignProcessorNode<'_>,
-        out: &mut hex_lattice::ForeignOutputEvents,
+        out: &mut hex_lattice::foreign::ForeignOutputEvents,
     ) -> Result<usize, DeviceContractError> {
         self.inner.drain_output_notes(node, out)
     }
@@ -469,7 +469,7 @@ impl ForeignProcessors for WithPrograms<'_> {
 impl Program {
     fn prepare_arrangement_source(
         lanes: &[DeviceAutomation],
-        source: hex_lattice::ForeignAutomationSource<'_>,
+        source: hex_lattice::foreign::ForeignAutomationSource<'_>,
         tempo: &TempoMap,
         region: Option<hex_project::LoopRegion>,
         instrument: bool,
@@ -500,7 +500,7 @@ impl Program {
 
     fn prepare_source(
         lanes: &[DeviceAutomation],
-        source: hex_lattice::ForeignAutomationSource<'_>,
+        source: hex_lattice::foreign::ForeignAutomationSource<'_>,
         tempo: &TempoMap,
         profile: QuantumProfile,
     ) -> Result<Option<Self>, Invalid> {
@@ -535,7 +535,7 @@ impl Program {
                 profile,
             );
         }
-        if source.dense_parameters.len() > hex_lattice::MAX_FOREIGN_MODULATION_TARGETS
+        if source.dense_parameters.len() > hex_lattice::foreign::MAX_FOREIGN_MODULATION_TARGETS
             || source
                 .dense_parameters
                 .windows(2)
@@ -817,7 +817,7 @@ impl Program {
     }
 }
 
-impl hex_lattice::ForeignAutomationProgram for Program {
+impl hex_lattice::foreign::ForeignAutomationProgram for Program {
     fn quantum_point_budget(&self) -> Option<usize> {
         Some(self.point_budget())
     }

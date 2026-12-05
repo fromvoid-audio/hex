@@ -346,8 +346,8 @@ fn fitting_hosted_return_power_on_fades_drains_and_installs_without_callback_all
     use hex_devices::limiter::{DEFINITION as LIMITER, parameter::LOOKAHEAD};
     use hex_lattice::{
         DevicePreparationContext, NativeDeviceDefinition, NativeDeviceRegistry, OutputTail,
-        PreparedForeignProcessor, PreparedProcessorFactory, ProcessorChainOwner,
-        ProcessorInstanceIdentity, StereoMatrix,
+        PreparedProcessorFactory, ProcessorChainOwner, ProcessorInstanceIdentity, StereoMatrix,
+        foreign::PreparedForeignProcessor,
     };
     use hex_lattice_contract::{
         DeviceContractError, DeviceTypeId, ForeignProcessorBinding, NativeDeviceMetadata,

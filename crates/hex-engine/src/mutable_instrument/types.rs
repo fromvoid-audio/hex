@@ -326,7 +326,7 @@ pub(crate) enum MutableInstrumentRuntimeError {
     InvalidSourceSpan,
     EventCapacity,
     Runtime(NativeInstrumentRuntimeError),
-    MidiProcessor(hex_lattice::NativeMidiProcessorError),
+    MidiProcessor(hex_lattice::midi_processor::NativeMidiProcessorError),
 }
 
 impl MutableInstrumentRuntimeError {

@@ -6,7 +6,7 @@ use super::*;
 pub(super) struct RenderHost<'o, 'ob, 'c, 'f, 'w> {
     pub(super) observer: Option<&'o mut crate::NodeSignalObserver<'ob>>,
     pub(super) capture: Option<&'c mut (dyn CaptureSink + 'c)>,
-    pub(super) foreign: &'f mut (dyn hex_lattice::ForeignProcessors + 'f),
+    pub(super) foreign: &'f mut (dyn hex_lattice::foreign::ForeignProcessors + 'f),
     pub(super) wave: Option<&'w mut (dyn crate::wave_executor::WaveExecutor + 'w)>,
 }
 
@@ -116,7 +116,7 @@ impl SessionPlayback {
             observer,
             capture,
             sources,
-            &mut hex_lattice::RefuseForeign,
+            &mut hex_lattice::foreign::RefuseForeign,
         )
     }
 
@@ -126,7 +126,7 @@ impl SessionPlayback {
         pages: Option<&mut P>,
         observer: Option<&mut crate::NodeSignalObserver<'_>>,
         mut project: Option<&mut ProjectOutputTap<'_, '_>>,
-        foreign: &mut dyn hex_lattice::ForeignProcessors,
+        foreign: &mut dyn hex_lattice::foreign::ForeignProcessors,
     ) -> Result<(), SessionPlaybackError> {
         let capture = project
             .as_mut()
@@ -141,7 +141,7 @@ impl SessionPlayback {
         observer: Option<&mut crate::NodeSignalObserver<'_>>,
         capture: Option<&mut dyn CaptureSink>,
         sources: Option<crate::native_device_resources::SamplerSourcesRef<'_>>,
-        foreign: &mut dyn hex_lattice::ForeignProcessors,
+        foreign: &mut dyn hex_lattice::foreign::ForeignProcessors,
     ) -> Result<(), SessionPlaybackError> {
         self.render_internal_with_live_audio(
             output,
@@ -202,7 +202,7 @@ impl SessionPlayback {
                 programs: &revision.foreign_automation,
                 inner: foreign,
             };
-            &mut authored as &mut dyn hex_lattice::ForeignProcessors
+            &mut authored as &mut dyn hex_lattice::foreign::ForeignProcessors
         } else {
             foreign
         };
@@ -295,7 +295,7 @@ impl SessionPlayback {
         output: &mut [Frame],
         observer: Option<&mut crate::NodeSignalObserver<'_>>,
         capture: Option<&mut dyn CaptureSink>,
-        foreign: &mut dyn hex_lattice::ForeignProcessors,
+        foreign: &mut dyn hex_lattice::foreign::ForeignProcessors,
     ) -> Result<(), SessionPlaybackError> {
         self.monitor_source_releases = true;
         let pending_monitor_pcm = self

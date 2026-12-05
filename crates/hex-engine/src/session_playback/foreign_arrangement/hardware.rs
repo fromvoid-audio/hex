@@ -5,7 +5,7 @@ use super::{Input, next_note_id, note_pitch_bend};
 use crate::computer_keyboard::{LiveNoteActivation, LiveNoteBatch, LiveNoteEvent};
 use crate::midi_capture::{AcceptedMidiNote, CaptureStorage, MidiCaptureEvent, MidiCaptureSource};
 use crate::mutable_instrument::MutableInstrumentRuntimeError;
-use hex_lattice::{ForeignNote, ForeignNoteKind};
+use hex_lattice::{foreign::ForeignNote, foreign::ForeignNoteKind};
 use std::num::NonZeroU32;
 
 pub(super) const NOTE_BUDGET: usize = 32;

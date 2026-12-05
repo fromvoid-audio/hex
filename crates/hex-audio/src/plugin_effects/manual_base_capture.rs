@@ -20,7 +20,7 @@ pub(crate) struct BaseCaptureSource {
     pub identity: ProcessorInstanceIdentity,
     pub profile: PluginProfile,
     pub presentation: PresentationPlan,
-    pub prepared: hex_lattice::PreparedForeignProcessor,
+    pub prepared: hex_lattice::foreign::PreparedForeignProcessor,
     pub canonical_is_constructor_state: bool,
 }
 

@@ -312,7 +312,7 @@ fn definition_is_admitted_by_builtin_and_explicit_registries() {
     );
     assert!(
         builtins
-            .definition(hex_lattice::DRUM_RACK_TYPE_ID)
+            .definition(hex_lattice::drum_rack::DRUM_RACK_TYPE_ID)
             .is_some()
     );
     assert!(

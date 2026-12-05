@@ -9,6 +9,9 @@ mod feedback;
 mod keytrack;
 mod retarget;
 mod tuning;
+#[cfg(test)]
+pub(crate) use context::OperatorLfoFrame;
+pub(crate) use context::OperatorSampleFrame;
 pub use context::{PreparedOperatorConfiguration, PreparedOperatorNote};
 pub use feedback::PreparedOperatorFeedbackVoice;
 #[cfg(test)]
@@ -16,6 +19,14 @@ pub(crate) use retarget::OperatorFeedbackRetargetFrame;
 pub use retarget::{OperatorFeedbackParameters, PreparedOperatorFeedbackRetarget};
 pub(crate) use tuning::FINE_LIMIT_HZ;
 pub use tuning::OperatorTuning;
+
+/// Scalar note-on parameters for standalone Operator preparation.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct OperatorNoteSpec {
+    pub sample_rate: u32,
+    pub pitch: u8,
+    pub velocity: u8,
+}
 
 /// Original immutable acyclic FM note, not a registered native device.
 /// Each envelope shapes its oscillator before modulation and carrier routing.
@@ -64,9 +75,11 @@ impl PreparedOperatorFm4 {
         waveforms: [OperatorWaveform; OPERATORS],
     ) -> Result<Self, Invalid> {
         Self::new_with_tuning(
-            sample_rate,
-            pitch,
-            velocity,
+            OperatorNoteSpec {
+                sample_rate,
+                pitch,
+                velocity,
+            },
             oscillators,
             routing,
             envelopes,
@@ -76,11 +89,8 @@ impl PreparedOperatorFm4 {
     }
 
     /// Prepare fixed or ratio tuning on control, retaining the legacy default.
-    #[allow(clippy::too_many_arguments)] // Mirrors the existing standalone constructor plus tuning.
     pub fn new_with_tuning(
-        sample_rate: u32,
-        pitch: u8,
-        velocity: u8,
+        note: OperatorNoteSpec,
         oscillators: [Oscillator; OPERATORS],
         routing: Routing,
         envelopes: [OperatorEnvelope; OPERATORS],
@@ -88,9 +98,7 @@ impl PreparedOperatorFm4 {
         tuning: [OperatorTuning; OPERATORS],
     ) -> Result<Self, Invalid> {
         Self::new_with_tuning_and_amplitude_velocity(
-            sample_rate,
-            pitch,
-            velocity,
+            note,
             oscillators,
             routing,
             envelopes,
@@ -101,11 +109,8 @@ impl PreparedOperatorFm4 {
     }
 
     /// Prepare a standalone note with per-oscillator velocity sensitivity.
-    #[allow(clippy::too_many_arguments)]
     pub fn new_with_tuning_and_amplitude_velocity(
-        sample_rate: u32,
-        pitch: u8,
-        velocity: u8,
+        note: OperatorNoteSpec,
         oscillators: [Oscillator; OPERATORS],
         routing: Routing,
         envelopes: [OperatorEnvelope; OPERATORS],
@@ -113,6 +118,11 @@ impl PreparedOperatorFm4 {
         tuning: [OperatorTuning; OPERATORS],
         amplitude_velocity: [f32; OPERATORS],
     ) -> Result<Self, Invalid> {
+        let OperatorNoteSpec {
+            sample_rate,
+            pitch,
+            velocity,
+        } = note;
         if !(1..=127).contains(&velocity) {
             return Err(Invalid("invalid operator note-on velocity"));
         }

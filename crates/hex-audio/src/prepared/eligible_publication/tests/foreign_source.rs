@@ -2,8 +2,8 @@
 //! have no native worker/endpoint: an empty native pool must not admit them.
 use super::*;
 use hex_lattice::{
-    NativeDeviceDefinition, NativeDeviceRegistry, PreparedForeignProcessor,
-    PreparedProcessorFactory, StereoMatrix,
+    NativeDeviceDefinition, NativeDeviceRegistry, PreparedProcessorFactory, StereoMatrix,
+    foreign::PreparedForeignProcessor,
 };
 use hex_lattice_contract::{
     DeviceContractError, DeviceTypeId, ForeignProcessorBinding, NativeDeviceMetadata,

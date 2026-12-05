@@ -2,6 +2,29 @@
 use super::*;
 use hex_lattice::DeviceResourcePcm;
 
+/// Parameters for mixing a constant-gain voice span into an output slice.
+#[derive(Clone, Copy, Debug)]
+pub(super) struct MixSpanParams {
+    pub(super) start_age: u64,
+    pub(super) gate_frames: u64,
+    pub(super) start_position: u128,
+    pub(super) step: u64,
+    pub(super) gain: f64,
+}
+
+#[derive(Clone, Copy)]
+struct SteadyLoopMixParams {
+    loop_start: usize,
+    loop_end: usize,
+    pos: u64,
+    end_q: u64,
+    span_q: u64,
+    step: u64,
+    wrapped: bool,
+    env: f64,
+    gain: f64,
+}
+
 /// Copyable scalar-only voice coefficients. Gate duration and age use output frames. Releasing
 /// a gated voice freezes its ADS level at note-off and ramps to zero; source
 /// playback (and a Classic loop) continues during release. Age queries may be
@@ -491,20 +514,22 @@ impl VoiceCoefficients {
     /// Mix an event-free, constant-gain voice span into `frames`, bit-exact with
     /// per-frame `sample_at_position` + `mix_prepared` while hoisting PCM validation,
     /// steady-sustain envelopes, and incremental loop wrapping.
-    #[allow(clippy::too_many_arguments)]
     pub(super) fn mix_span_constant_gain(
         &self,
         pcm: DeviceResourcePcm<'_>,
-        start_age: u64,
-        gate_frames: u64,
-        start_position: u128,
-        step: u64,
-        gain: f64,
+        span: MixSpanParams,
         frames: &mut [StereoFrame],
     ) {
         if frames.is_empty() || !self.matches_pcm(pcm) {
             return;
         }
+        let MixSpanParams {
+            start_age,
+            gate_frames,
+            start_position,
+            step,
+            gain,
+        } = span;
         let step_u128 = u128::from(step);
         let steady_sustain = self.envelope.is_steady_sustain(
             start_age,
@@ -539,8 +564,19 @@ impl VoiceCoefficients {
                     let end_q_u64 = end_q as u64;
                     let span_q_u64 = span_q as u64;
                     if self.mix_loop_steady_forward_u64(
-                        pcm, start, end, pos_u64, end_q_u64, span_q_u64, step, wrapped, sustain,
-                        gain, frames,
+                        pcm,
+                        SteadyLoopMixParams {
+                            loop_start: start,
+                            loop_end: end,
+                            pos: pos_u64,
+                            end_q: end_q_u64,
+                            span_q: span_q_u64,
+                            step,
+                            wrapped,
+                            env: sustain,
+                            gain,
+                        },
+                        frames,
                     ) {
                         return;
                     }
@@ -599,21 +635,23 @@ impl VoiceCoefficients {
     /// Hoisted forward, non-crossfaded, steady-sustain looping span kernel using
     /// native 64-bit Q32 phase arithmetic. Bit-exact (0-ULP) with per-sample
     /// [`Self::sample_wrapped_inner`].
-    #[allow(clippy::too_many_arguments)]
     fn mix_loop_steady_forward_u64(
         &self,
         pcm: DeviceResourcePcm<'_>,
-        loop_start: usize,
-        loop_end: usize,
-        mut pos: u64,
-        end_q: u64,
-        span_q: u64,
-        step: u64,
-        mut wrapped: bool,
-        env: f64,
-        gain: f64,
+        params: SteadyLoopMixParams,
         frames: &mut [StereoFrame],
     ) -> bool {
+        let SteadyLoopMixParams {
+            loop_start,
+            loop_end,
+            mut pos,
+            end_q,
+            span_q,
+            step,
+            mut wrapped,
+            env,
+            gain,
+        } = params;
         const INV_ONE: f64 = 1.0 / (ONE as f64);
         let max_f32 = f64::from(f32::MAX);
         let cg0 = self.channel_gain[0];

@@ -210,7 +210,7 @@ impl MutableInstrumentTrackRuntime {
     pub(crate) fn prepare_midi_processor(
         &self,
         identity: std::num::NonZeroU64,
-        prepared: &dyn hex_lattice::PreparedNativeMidiProcessor,
+        prepared: &dyn hex_lattice::midi_processor::PreparedNativeMidiProcessor,
     ) -> Result<midi_processor::MidiProcessorStage, MutableInstrumentRuntimeError> {
         self.prepare_midi_processor_with_bypass(identity, prepared, false)
     }
@@ -220,7 +220,7 @@ impl MutableInstrumentTrackRuntime {
     pub(crate) fn prepare_midi_processor_with_bypass(
         &self,
         identity: std::num::NonZeroU64,
-        prepared: &dyn hex_lattice::PreparedNativeMidiProcessor,
+        prepared: &dyn hex_lattice::midi_processor::PreparedNativeMidiProcessor,
         bypassed: bool,
     ) -> Result<midi_processor::MidiProcessorStage, MutableInstrumentRuntimeError> {
         if !self.committed_is_quiescent() || !self.committed_state_available() {

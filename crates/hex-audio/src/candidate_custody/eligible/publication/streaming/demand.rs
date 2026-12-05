@@ -69,8 +69,8 @@ mod tests {
         };
         use hex_lattice::{
             DevicePreparationContext, NativeDeviceDefinition, NativeDeviceRegistry, OutputTail,
-            PreparedForeignProcessor, PreparedProcessorFactory, ProcessorChainOwner,
-            ProcessorInstanceIdentity, StereoMatrix,
+            PreparedProcessorFactory, ProcessorChainOwner, ProcessorInstanceIdentity, StereoMatrix,
+            foreign::PreparedForeignProcessor,
         };
         use hex_lattice_contract::{
             DeviceContractError, DeviceTypeId, ForeignProcessorBinding, NativeDeviceMetadata,
@@ -940,7 +940,7 @@ impl ActiveView<'_> {
         output: &mut [hex_engine::Frame],
         mut observer: Option<&mut hex_engine::NodeSignalObserver<'_>>,
         mut project: Option<&mut hex_engine::ProjectOutputTap<'_, '_>>,
-        mut foreign: Option<&mut dyn hex_lattice::ForeignProcessors>,
+        mut foreign: Option<&mut dyn hex_lattice::foreign::ForeignProcessors>,
         mut wave: Option<&mut dyn hex_engine::WaveExecutor>,
     ) -> StreamOutcome {
         if let Some(workspace) = self.state.streaming.as_mut() {

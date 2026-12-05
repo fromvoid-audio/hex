@@ -381,7 +381,7 @@ mod tests {
                 None,
                 None,
                 None,
-                &mut hex_lattice::RefuseForeign,
+                &mut hex_lattice::foreign::RefuseForeign,
             )
             .unwrap();
         assert!(

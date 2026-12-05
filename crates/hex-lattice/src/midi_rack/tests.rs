@@ -1,8 +1,10 @@
 use super::*;
 use crate::{
-    NativeInstrumentEvent, NativeMidiProcessorError, NativeMidiProcessorLimits,
-    NativeMidiProcessorRuntimePair,
+    NativeInstrumentEvent,
     conformance::midi_transpose::{PreparedTransposeMidiProcessor, TransposeOutOfRangePolicy},
+    midi_processor::NativeMidiProcessorError,
+    midi_processor::NativeMidiProcessorLimits,
+    midi_processor::NativeMidiProcessorRuntimePair,
 };
 
 fn test_limits() -> NativeMidiProcessorLimits {

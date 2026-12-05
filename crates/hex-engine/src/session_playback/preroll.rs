@@ -866,11 +866,11 @@ impl RuntimeStorage<'_> {
             &mut total,
             self.context_lease_plan,
         )?;
-        add_capacity::<Option<hex_lattice::AnalyticContinuation>>(
+        add_capacity::<Option<hex_lattice::analytic::AnalyticContinuation>>(
             &mut total,
             self.analytic_continuations,
         )?;
-        add_capacity::<Option<hex_lattice::AnalyticContinuation>>(
+        add_capacity::<Option<hex_lattice::analytic::AnalyticContinuation>>(
             &mut total,
             self.analytic_continuation_scratch,
         )?;
@@ -1122,7 +1122,7 @@ fn runtime_storage_preflight_bytes(
         add_vec(
             &mut total,
             MAX_TRACKS,
-            std::mem::size_of::<Option<hex_lattice::AnalyticContinuation>>(),
+            std::mem::size_of::<Option<hex_lattice::analytic::AnalyticContinuation>>(),
         )?;
     }
     for _ in 0..2 {

@@ -3,8 +3,8 @@
 //! observations never acknowledge a value merely because a command was queued.
 use crate::{Frame, Invalid, NodeSignalObserver, PostNodeIdentity};
 use hex_lattice::{
-    ForeignProcessors, NativeInstrumentClock, NativeRuntimeChain, NativeTransientInput,
-    NativeTransientOperation, NativeTransientProcessing, ProcessorInstanceIdentity,
+    NativeInstrumentClock, NativeRuntimeChain, NativeTransientInput, NativeTransientOperation,
+    NativeTransientProcessing, ProcessorInstanceIdentity, foreign::ForeignProcessors,
 };
 use hex_lattice_contract::DeviceAutomationTarget;
 

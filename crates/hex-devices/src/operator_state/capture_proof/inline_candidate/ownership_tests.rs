@@ -9,8 +9,8 @@ use super::{
     store::Store,
 };
 use hex_lattice::{
-    PreparedAnalyticContinuation, PreparedSharedAnalyticContext, PreparedSharedAnalyticNote,
-    StereoFrame,
+    PreparedSharedAnalyticContext, PreparedSharedAnalyticNote, StereoFrame,
+    analytic::PreparedAnalyticContinuation,
 };
 use hex_lattice_contract::DeviceContractError;
 use std::{

@@ -3,9 +3,9 @@ use super::*;
 use crate::SineTable;
 use crate::signal_graph::tests::{Definition, fixture, state};
 use hex_lattice::{
-    DevicePreparationContext, ForeignProcessorNode, ForeignProcessors, NativeDeviceDefinition,
-    NativeDeviceRegistry, PreparedForeignProcessor, PreparedProcessorFactory, ProcessorChainOwner,
-    ProcessorInstanceIdentity, StereoMatrix,
+    DevicePreparationContext, NativeDeviceDefinition, NativeDeviceRegistry,
+    PreparedProcessorFactory, ProcessorChainOwner, ProcessorInstanceIdentity, StereoMatrix,
+    foreign::ForeignProcessorNode, foreign::ForeignProcessors, foreign::PreparedForeignProcessor,
 };
 use hex_lattice_contract::{
     DeviceContractError, DeviceTypeId, NativeDeviceMetadata, NativeDeviceState,
@@ -689,7 +689,7 @@ fn foreign_export_applies_authored_parameter_values_to_audio(linear: bool) {
             .to_vec(),
             touch: Vec::new(),
         }],
-        hex_lattice::ForeignAutomationSource {
+        hex_lattice::foreign::ForeignAutomationSource {
             binding,
             revision: std::num::NonZeroU64::MIN,
             class,
@@ -697,7 +697,7 @@ fn foreign_export_applies_authored_parameter_values_to_audio(linear: bool) {
             quantum_frames: 8,
             dense_parameters: &[],
             unpersisted_parameters: &[],
-            parameters: &[hex_lattice::ForeignParameterCapability {
+            parameters: &[hex_lattice::foreign::ForeignParameterCapability {
                 id: 7,
                 steps: 0,
                 normalized_base_bits: 0.5f64.to_bits(),

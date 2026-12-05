@@ -478,7 +478,7 @@ impl StreamPlayback<'_> {
         pages: Option<&mut dyn crate::MediaPages>,
         observer: Option<&mut crate::NodeSignalObserver<'_>>,
         project: Option<&mut crate::ProjectOutputTap<'_, '_>>,
-        foreign: &mut dyn hex_lattice::ForeignProcessors,
+        foreign: &mut dyn hex_lattice::foreign::ForeignProcessors,
     ) -> Result<(), Invalid> {
         match &mut self.runtime {
             Runtime::Constructor(runtime) => runtime.render_with_live_track_audio(
@@ -497,7 +497,7 @@ impl StreamPlayback<'_> {
         pages: Option<&mut dyn crate::MediaPages>,
         observer: Option<&mut crate::NodeSignalObserver<'_>>,
         project: Option<&mut crate::ProjectOutputTap<'_, '_>>,
-        foreign: &mut dyn hex_lattice::ForeignProcessors,
+        foreign: &mut dyn hex_lattice::foreign::ForeignProcessors,
     ) -> Result<(), Invalid> {
         self.render_with_foreign_processors_and_wave(
             output, pages, observer, project, foreign, None,
@@ -511,7 +511,7 @@ impl StreamPlayback<'_> {
         pages: Option<&mut dyn crate::MediaPages>,
         observer: Option<&mut crate::NodeSignalObserver<'_>>,
         project: Option<&mut crate::ProjectOutputTap<'_, '_>>,
-        foreign: &mut dyn hex_lattice::ForeignProcessors,
+        foreign: &mut dyn hex_lattice::foreign::ForeignProcessors,
         wave: Option<&mut dyn crate::wave_executor::WaveExecutor>,
     ) -> Result<(), Invalid> {
         match &mut self.runtime {

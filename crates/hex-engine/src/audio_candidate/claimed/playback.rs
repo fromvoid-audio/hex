@@ -253,7 +253,7 @@ impl ClaimedAudioCandidateRuntime {
         pages: Option<&mut dyn crate::MediaPages>,
         observer: Option<&mut crate::NodeSignalObserver<'_>>,
         project: Option<&mut crate::ProjectOutputTap<'_, '_>>,
-        foreign: &mut dyn hex_lattice::ForeignProcessors,
+        foreign: &mut dyn hex_lattice::foreign::ForeignProcessors,
     ) -> Result<(), crate::Invalid> {
         let Some(runtime) = self.current_runtime_mut() else {
             foreign.reject_callback();
@@ -272,7 +272,7 @@ impl ClaimedAudioCandidateRuntime {
         pages: Option<&mut dyn crate::MediaPages>,
         observer: Option<&mut crate::NodeSignalObserver<'_>>,
         project: Option<&mut crate::ProjectOutputTap<'_, '_>>,
-        foreign: &mut dyn hex_lattice::ForeignProcessors,
+        foreign: &mut dyn hex_lattice::foreign::ForeignProcessors,
     ) -> Result<(), crate::Invalid> {
         self.render_with_foreign_processors_and_wave(
             output, pages, observer, project, foreign, None,
@@ -284,7 +284,7 @@ impl ClaimedAudioCandidateRuntime {
         pages: Option<&mut dyn crate::MediaPages>,
         observer: Option<&mut crate::NodeSignalObserver<'_>>,
         project: Option<&mut crate::ProjectOutputTap<'_, '_>>,
-        foreign: &mut dyn hex_lattice::ForeignProcessors,
+        foreign: &mut dyn hex_lattice::foreign::ForeignProcessors,
         wave: Option<&mut dyn crate::wave_executor::WaveExecutor>,
     ) -> Result<(), crate::Invalid> {
         let Some(runtime) = self.current_runtime_mut() else {

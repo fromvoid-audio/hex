@@ -190,11 +190,13 @@ fn mix_span_constant_gain_matches_per_sample_bit_exact() {
                 let mut fast = vec![seed; 257];
                 coeffs.mix_span_constant_gain(
                     pcm,
-                    start_age,
-                    u64::MAX,
-                    start_position,
-                    coeffs.step,
-                    gain,
+                    MixSpanParams {
+                        start_age,
+                        gate_frames: u64::MAX,
+                        start_position,
+                        step: coeffs.step,
+                        gain,
+                    },
                     &mut fast,
                 );
 

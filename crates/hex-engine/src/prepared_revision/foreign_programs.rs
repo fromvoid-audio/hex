@@ -93,7 +93,7 @@ impl PreparedRevision {
                     .any(|old| {
                         old.borrow().binding == binding
                             && old.storage_owners().count()
-                                > hex_lattice::MAX_RETAINED_FOREIGN_PROGRAMS
+                                > hex_lattice::foreign::MAX_RETAINED_FOREIGN_PROGRAMS
                     })
             })
     }

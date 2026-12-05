@@ -5,10 +5,10 @@ use hex_engine::{
     playback::Playback,
 };
 use hex_lattice::{
-    DevicePreparationContext, ForeignConfigurationContinuation, ForeignProcessorNode,
-    ForeignProcessors, NativeDeviceDefinition, NativeDeviceRegistry, NativeInstrumentClock,
-    NativeRuntimeChain, PreparedForeignProcessor, PreparedProcessorFactory,
+    DevicePreparationContext, ForeignConfigurationContinuation, NativeDeviceDefinition,
+    NativeDeviceRegistry, NativeInstrumentClock, NativeRuntimeChain, PreparedProcessorFactory,
     PreparedRuntimeInstance, ProcessorChainOwner, ProcessorInstanceIdentity, StereoMatrix,
+    foreign::ForeignProcessorNode, foreign::ForeignProcessors, foreign::PreparedForeignProcessor,
 };
 use hex_lattice_contract::{
     CLAP_DEVICE_TYPE_ID, DeviceContractError, DeviceTypeId, ForeignProcessorBinding,

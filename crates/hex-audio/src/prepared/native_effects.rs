@@ -5,7 +5,10 @@ use super::*;
 #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
 use crate::candidate_custody::NativeEndpointBank;
 #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
-use hex_lattice::{ForeignNote, ForeignProcessorNode, ForeignProcessors, NativeInstrumentClock};
+use hex_lattice::{
+    NativeInstrumentClock, foreign::ForeignNote, foreign::ForeignProcessorNode,
+    foreign::ForeignProcessors,
+};
 #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
 use hex_lattice_contract::{DeviceContractError, ForeignParameterPoint};
 
@@ -364,20 +367,23 @@ impl Callback {
 /// offset for native input coverage across page/loop/route partitions.
 pub(crate) struct NativeEffectWindow<'a> {
     start: usize,
-    inner: &'a mut dyn hex_lattice::ForeignProcessors,
+    inner: &'a mut dyn hex_lattice::foreign::ForeignProcessors,
 }
 impl<'a> NativeEffectWindow<'a> {
-    pub(crate) fn new(inner: &'a mut dyn hex_lattice::ForeignProcessors, start: usize) -> Self {
+    pub(crate) fn new(
+        inner: &'a mut dyn hex_lattice::foreign::ForeignProcessors,
+        start: usize,
+    ) -> Self {
         Self { start, inner }
     }
 }
-impl hex_lattice::ForeignProcessors for NativeEffectWindow<'_> {
-    fn returns_post_trim(&self, node: hex_lattice::ForeignProcessorNode<'_>) -> bool {
+impl hex_lattice::foreign::ForeignProcessors for NativeEffectWindow<'_> {
+    fn returns_post_trim(&self, node: hex_lattice::foreign::ForeignProcessorNode<'_>) -> bool {
         self.inner.returns_post_trim(node)
     }
     fn process_segment(
         &mut self,
-        node: hex_lattice::ForeignProcessorNode<'_>,
+        node: hex_lattice::foreign::ForeignProcessorNode<'_>,
         offset: usize,
         frames: &mut [[f32; 2]],
         clock: Option<&dyn hex_lattice::NativeInstrumentClock>,
@@ -386,7 +392,7 @@ impl hex_lattice::ForeignProcessors for NativeEffectWindow<'_> {
     }
     fn process_segment_with_parameters(
         &mut self,
-        node: hex_lattice::ForeignProcessorNode<'_>,
+        node: hex_lattice::foreign::ForeignProcessorNode<'_>,
         offset: usize,
         frames: &mut [Frame],
         parameters: &[hex_lattice_contract::ForeignParameterPoint],
@@ -396,11 +402,11 @@ impl hex_lattice::ForeignProcessors for NativeEffectWindow<'_> {
     }
     fn process_segment_with_notes(
         &mut self,
-        node: hex_lattice::ForeignProcessorNode<'_>,
+        node: hex_lattice::foreign::ForeignProcessorNode<'_>,
         offset: usize,
         frames: &mut [[f32; 2]],
         parameters: &[hex_lattice_contract::ForeignParameterPoint],
-        notes: &[hex_lattice::ForeignNote],
+        notes: &[hex_lattice::foreign::ForeignNote],
         clock: Option<&dyn hex_lattice::NativeInstrumentClock>,
     ) -> Result<(), hex_lattice_contract::DeviceContractError> {
         let Some(offset) = self.start.checked_add(offset) else {
@@ -413,7 +419,7 @@ impl hex_lattice::ForeignProcessors for NativeEffectWindow<'_> {
     }
     fn process_segment_with_sidechain(
         &mut self,
-        node: hex_lattice::ForeignProcessorNode<'_>,
+        node: hex_lattice::foreign::ForeignProcessorNode<'_>,
         offset: usize,
         frames: &mut [[f32; 2]],
         sidechain: &[[f32; 2]],
@@ -430,10 +436,10 @@ impl hex_lattice::ForeignProcessors for NativeEffectWindow<'_> {
     }
     fn process_segment_with_modulation(
         &mut self,
-        node: hex_lattice::ForeignProcessorNode<'_>,
+        node: hex_lattice::foreign::ForeignProcessorNode<'_>,
         offset: usize,
         frames: &mut [[f32; 2]],
-        lane: hex_lattice::ForeignModulationSamples<'_>,
+        lane: hex_lattice::foreign::ForeignModulationSamples<'_>,
         clock: Option<&dyn hex_lattice::NativeInstrumentClock>,
     ) -> Result<(), hex_lattice_contract::DeviceContractError> {
         let Some(offset) = self.start.checked_add(offset) else {
@@ -446,11 +452,11 @@ impl hex_lattice::ForeignProcessors for NativeEffectWindow<'_> {
     }
     fn process_segment_with_modulations(
         &mut self,
-        node: hex_lattice::ForeignProcessorNode<'_>,
+        node: hex_lattice::foreign::ForeignProcessorNode<'_>,
         offset: usize,
         frames: &mut [[f32; 2]],
-        lanes: &[hex_lattice::ForeignModulationSamples<'_>],
-        notes: &[hex_lattice::ForeignNote],
+        lanes: &[hex_lattice::foreign::ForeignModulationSamples<'_>],
+        notes: &[hex_lattice::foreign::ForeignNote],
         clock: Option<&dyn hex_lattice::NativeInstrumentClock>,
     ) -> Result<(), hex_lattice_contract::DeviceContractError> {
         let Some(offset) = self.start.checked_add(offset) else {
@@ -461,7 +467,10 @@ impl hex_lattice::ForeignProcessors for NativeEffectWindow<'_> {
         self.inner
             .process_segment_with_modulations(node, offset, frames, lanes, notes, clock)
     }
-    fn committed_tail_is_drained(&self, node: hex_lattice::ForeignProcessorNode<'_>) -> bool {
+    fn committed_tail_is_drained(
+        &self,
+        node: hex_lattice::foreign::ForeignProcessorNode<'_>,
+    ) -> bool {
         self.inner.committed_tail_is_drained(node)
     }
     fn reject_callback(&mut self) {

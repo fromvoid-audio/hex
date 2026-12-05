@@ -8,8 +8,8 @@
 //! replace that custody contract or protect against a dropped owner's address
 //! being reused.
 use crate::{
-    DeviceContractError, NativeInstrumentClock, NativeRuntimeChain, OutputTail, RefuseForeign,
-    StereoFrame,
+    DeviceContractError, NativeInstrumentClock, NativeRuntimeChain, OutputTail, StereoFrame,
+    foreign::RefuseForeign,
 };
 use hex_lattice_contract::DeviceAutomationTarget::HostOutputGain;
 

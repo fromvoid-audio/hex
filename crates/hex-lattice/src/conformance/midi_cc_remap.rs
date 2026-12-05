@@ -8,8 +8,9 @@
 //! strict `0..=127` payload validation without callback allocation.
 
 use crate::{
-    MidiProcessorOutput, MutableMidiProcessorRuntime, NativeInstrumentClock, NativeInstrumentEvent,
-    NativeMidiProcessorError, PreparedNativeMidiProcessor,
+    NativeInstrumentClock, NativeInstrumentEvent, midi_processor::MidiProcessorOutput,
+    midi_processor::MutableMidiProcessorRuntime, midi_processor::NativeMidiProcessorError,
+    midi_processor::PreparedNativeMidiProcessor,
 };
 use std::any::Any;
 

@@ -111,7 +111,8 @@ fn installing_a_midi_processor_respects_the_combined_active_pair_budget() {
     let revision = mutable_hundred_track_preroll_revision();
     let processor =
         PreparedTransposeMidiProcessor::new(7, TransposeOutOfRangePolicy::Refuse).unwrap();
-    let pair_bytes = 2 * hex_lattice::PreparedNativeMidiProcessor::declared_twin_bytes(&processor);
+    let pair_bytes = 2
+        * hex_lattice::midi_processor::PreparedNativeMidiProcessor::declared_twin_bytes(&processor);
     // One hundred pairs leave room for exactly one transpose pair.
     let _guard = DeclaredBytesGuard::new((MAX_GRAPH_RUNTIME_PAIR_BYTES - pair_bytes) / 200);
     let mut playback = SessionPlayback::new(revision).unwrap();

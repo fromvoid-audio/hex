@@ -126,10 +126,10 @@ pub(crate) fn prepare_device(
     device: &Device,
     identity: ProcessorInstanceIdentity,
     effects: &NativeDeviceRegistry<'_>,
-    processor: hex_lattice::PreparedForeignProcessor,
+    processor: hex_lattice::foreign::PreparedForeignProcessor,
     tempo: &hex_project::TempoMap,
     region: Option<hex_project::LoopRegion>,
-) -> Result<Option<hex_lattice::PreparedForeignAutomation>, PreparationError> {
+) -> Result<Option<hex_lattice::foreign::PreparedForeignAutomation>, PreparationError> {
     let Some(source) = exact_source(device, identity, effects, processor, tempo.sample_rate())
         .map_err(PreparationError::Source)?
     else {
@@ -153,9 +153,13 @@ pub(crate) fn prepare_device(
     };
     let overflow = || PreparationError::Source(Error::Overflow);
     let bytes = program.backing_bytes().ok_or_else(overflow)?;
-    let mut prepared =
-        hex_lattice::PreparedForeignAutomation::new(source.binding, revision, program, bytes)
-            .map_err(|_| overflow())?;
+    let mut prepared = hex_lattice::foreign::PreparedForeignAutomation::new(
+        source.binding,
+        revision,
+        program,
+        bytes,
+    )
+    .map_err(|_| overflow())?;
     if !processor.is_instrument_profile() {
         prepared.bind_effect_clock_on_control(std::num::NonZeroU64::MIN, false);
     }
@@ -166,9 +170,9 @@ pub(crate) fn exact_source<'a>(
     device: &Device,
     identity: ProcessorInstanceIdentity,
     effects: &'a NativeDeviceRegistry<'_>,
-    processor: hex_lattice::PreparedForeignProcessor,
+    processor: hex_lattice::foreign::PreparedForeignProcessor,
     sample_rate: u32,
-) -> Result<Option<hex_lattice::ForeignAutomationSource<'a>>, Error> {
+) -> Result<Option<hex_lattice::foreign::ForeignAutomationSource<'a>>, Error> {
     let context = DevicePreparationContext {
         sample_rate,
         tuning: &hex_lattice::TuningTable::default(),

@@ -407,7 +407,7 @@ impl ForeignProcessors for NativeEffectCallbacks {
     fn drain_output_notes(
         &mut self,
         node: ForeignProcessorNode<'_>,
-        out: &mut hex_lattice::ForeignOutputEvents,
+        out: &mut hex_lattice::foreign::ForeignOutputEvents,
     ) -> Result<usize, DeviceContractError> {
         if self.cycle.revoked() {
             return Err(DeviceContractError::ForeignProcessingUnavailable);

@@ -115,7 +115,7 @@ fn linear_effect_programs_admit_in_flight_loop_wraps_when_the_budget_allows() {
             ],
         )
     });
-    let source = hex_lattice::ForeignAutomationSource {
+    let source = hex_lattice::foreign::ForeignAutomationSource {
         binding: hex_lattice_contract::ForeignProcessorBinding {
             root: 1,
             instance: 2,
@@ -133,7 +133,7 @@ fn linear_effect_programs_admit_in_flight_loop_wraps_when_the_budget_allows() {
     let prepare = |count, region| {
         Program::prepare_arrangement_source(
             &lanes[..count],
-            hex_lattice::ForeignAutomationSource {
+            hex_lattice::foreign::ForeignAutomationSource {
                 parameters: &capabilities[..count],
                 ..source
             },
@@ -537,7 +537,7 @@ fn bound_program_requires_the_source_rate_and_preserves_the_worker_revision() {
         normalized_base_bits: 0,
     }];
     let revision = std::num::NonZeroU64::new(7).unwrap();
-    let source = hex_lattice::ForeignAutomationSource {
+    let source = hex_lattice::foreign::ForeignAutomationSource {
         binding,
         revision,
         class: CLASS,
@@ -548,7 +548,7 @@ fn bound_program_requires_the_source_rate_and_preserves_the_worker_revision() {
         parameters: &capabilities,
     };
     let tempo = tempo();
-    let wrong_rate = hex_lattice::ForeignAutomationSource {
+    let wrong_rate = hex_lattice::foreign::ForeignAutomationSource {
         sample_rate: 48_000,
         ..source
     };
@@ -833,7 +833,7 @@ fn a_dense_raw_id_has_no_sparse_base_and_refuses_an_active_envelope() {
             normalized_base_bits: 0.375_f64.to_bits(),
         },
     ];
-    let source = hex_lattice::ForeignAutomationSource {
+    let source = hex_lattice::foreign::ForeignAutomationSource {
         binding: ForeignProcessorBinding {
             root: 1,
             instance: 2,
@@ -854,7 +854,7 @@ fn a_dense_raw_id_has_no_sparse_base_and_refuses_an_active_envelope() {
         .unwrap()
         .unwrap();
     let mut output = [ForeignParameterPoint::default(); 8];
-    let used = hex_lattice::ForeignAutomationProgram::render_quantum(
+    let used = hex_lattice::foreign::ForeignAutomationProgram::render_quantum(
         &program,
         &std::array::from_fn::<_, 8, _>(|frame| Some(frame as u64)),
         &[],
@@ -874,7 +874,7 @@ fn a_dense_raw_id_has_no_sparse_base_and_refuses_an_active_envelope() {
         vec![point(BeatTime::ZERO, 0.25, AutomationInterpolation::Step)],
     );
     assert!(Program::prepare_source(&[mapped_envelope], source, &tempo, profile).is_err());
-    let wrong = hex_lattice::ForeignAutomationSource {
+    let wrong = hex_lattice::foreign::ForeignAutomationSource {
         dense_parameters: &[2],
         ..source
     };
@@ -902,7 +902,7 @@ fn unpersisted_parameters_omit_static_bases_while_keeping_revisions_and_authored
         graph: 3,
         epoch: 4,
     };
-    let source = hex_lattice::ForeignAutomationSource {
+    let source = hex_lattice::foreign::ForeignAutomationSource {
         binding,
         revision,
         class: CLASS,
@@ -932,7 +932,7 @@ fn unpersisted_parameters_omit_static_bases_while_keeping_revisions_and_authored
 
     // When all armed targets are unpersisted and unlaned, BoundProgram still returns
     // Some(program) carrying `source.revision` with zero emitted points so hold release completes.
-    let all_unpersisted = hex_lattice::ForeignAutomationSource {
+    let all_unpersisted = hex_lattice::foreign::ForeignAutomationSource {
         unpersisted_parameters: &[1],
         parameters: &capabilities[1..],
         ..source
@@ -943,7 +943,7 @@ fn unpersisted_parameters_omit_static_bases_while_keeping_revisions_and_authored
     assert_eq!(bound.borrow().revision, revision);
     assert_eq!(bound.program.point_budget(), 0);
     let mut output = [ForeignParameterPoint::default(); 8];
-    let used = hex_lattice::ForeignAutomationProgram::render_quantum(
+    let used = hex_lattice::foreign::ForeignAutomationProgram::render_quantum(
         &bound.program,
         &origins,
         &[],
@@ -984,7 +984,7 @@ fn unpersisted_parameters_omit_static_bases_while_keeping_revisions_and_authored
 
     // Invalid unpersisted slices (unsorted, duplicate, unknown ID) are refused.
     for invalid in [&[1, 0][..], &[1, 1][..], &[9][..]] {
-        let bad = hex_lattice::ForeignAutomationSource {
+        let bad = hex_lattice::foreign::ForeignAutomationSource {
             unpersisted_parameters: invalid,
             ..source
         };

@@ -14,7 +14,7 @@ impl Track {
         performance_frame: u64,
         output: &mut [Frame],
         suppressions: &[midi_template::MidiOccurrenceSuppression],
-        continuations: &[Option<hex_lattice::AnalyticContinuation>],
+        continuations: &[Option<hex_lattice::analytic::AnalyticContinuation>],
         timing: Option<&dyn prepared_tempo::MidiTempoBreaks>,
         interactive_onset_floor: Option<crate::midi_compile::InteractiveOnsetFloor>,
     ) -> Result<(), Invalid> {
@@ -41,7 +41,7 @@ impl Track {
         frames: (u64, u64),
         output: &mut [Frame],
         suppressions: &[midi_template::MidiOccurrenceSuppression],
-        continuations: &[Option<hex_lattice::AnalyticContinuation>],
+        continuations: &[Option<hex_lattice::analytic::AnalyticContinuation>],
         timing: Option<&dyn prepared_tempo::MidiTempoBreaks>,
         interactive_onset_floor: Option<crate::midi_compile::InteractiveOnsetFloor>,
     ) -> Result<(), Invalid> {
@@ -156,7 +156,7 @@ impl Track {
         performance_frame: u64,
         suppressions: &[midi_template::MidiOccurrenceSuppression],
         capture: Option<&mut [Frame]>,
-        continuations: &[Option<hex_lattice::AnalyticContinuation>],
+        continuations: &[Option<hex_lattice::analytic::AnalyticContinuation>],
         timing: Option<&dyn prepared_tempo::MidiTempoBreaks>,
         interactive_onset_floor: Option<crate::midi_compile::InteractiveOnsetFloor>,
     ) -> Result<(), Invalid> {
@@ -183,7 +183,7 @@ impl Track {
         performance_frame: u64,
         suppressions: &[midi_template::MidiOccurrenceSuppression],
         mut capture: Option<&mut [Frame]>,
-        continuations: &[Option<hex_lattice::AnalyticContinuation>],
+        continuations: &[Option<hex_lattice::analytic::AnalyticContinuation>],
         source_mix: PreparedTrackMix,
         timing: Option<&dyn prepared_tempo::MidiTempoBreaks>,
         interactive_onset_floor: Option<crate::midi_compile::InteractiveOnsetFloor>,
