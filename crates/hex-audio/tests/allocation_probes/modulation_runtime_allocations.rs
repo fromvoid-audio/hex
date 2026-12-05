@@ -383,6 +383,88 @@ fn adsr_and_held_note_gate_render_without_allocating_or_freeing() {
 }
 
 #[test]
+fn note_snapshots_render_and_glide_without_allocating_or_freeing() {
+    use hex_lattice::{NativeInstrumentEvent, PreparedModulationState};
+
+    let source = PreparedModulationSource::note_snapshots(
+        ModulationSourceId::new(1).unwrap(),
+        48_000,
+        16,
+        &[(60, i16::MAX), (64, -i16::MAX / 2), (67, i16::MAX / 2)],
+    )
+    .unwrap();
+    let target = gain_target();
+    let id = target.descriptor.id;
+    let program = PreparedModulation::new(
+        &[target],
+        &[ModulationRoute {
+            source: 0,
+            target: id,
+            amount: 1.0,
+            range: [-1.0, 1.0],
+        }],
+        1,
+    )
+    .unwrap();
+    let declaration = PreparedModulationState::new(vec![source], program, 128).unwrap();
+    let mut runtime = declaration.prepare().unwrap();
+    let mut successor = declaration.prepare().unwrap();
+    let events = [
+        NativeInstrumentEvent::NoteOn {
+            frame_offset: 0,
+            occurrence_id: 1,
+            pitch: 60,
+            velocity: 100,
+        },
+        NativeInstrumentEvent::NoteOff {
+            frame_offset: 4,
+            occurrence_id: 1,
+        },
+        NativeInstrumentEvent::NoteOn {
+            frame_offset: 8,
+            occurrence_id: 2,
+            pitch: 62, // unmapped
+            velocity: 90,
+        },
+        NativeInstrumentEvent::NoteOn {
+            frame_offset: 12,
+            occurrence_id: 3,
+            pitch: 64, // mid-glide retarget
+            velocity: 100,
+        },
+        NativeInstrumentEvent::NoteOn {
+            frame_offset: 64,
+            occurrence_id: 4,
+            pitch: 67,
+            velocity: 100,
+        },
+    ];
+    let counts = allocation_counter::measure(|| {
+        runtime.begin();
+        runtime
+            .render_instrument_chunk(128, None, None, &events, |block| {
+                for offset in 0..128 {
+                    black_box(block.value_at(id, offset));
+                }
+                Ok(())
+            })
+            .unwrap();
+        runtime.commit().unwrap();
+        successor.inherit_committed(&runtime).unwrap();
+        successor.reset_all();
+    });
+    assert_eq!(
+        (
+            counts.count_total,
+            counts.bytes_total,
+            counts.count_current,
+            counts.bytes_current
+        ),
+        (0, 0, 0, 0),
+    );
+}
+
+#[test]
 fn utility_graph_modulation_transactions_do_not_allocate_or_free() {
     probe_utility_graph(None, false);
 }

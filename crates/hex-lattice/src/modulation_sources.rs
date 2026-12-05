@@ -19,6 +19,7 @@ use crate::{
     modulation_note_counter::NoteCounter,
     modulation_note_events::validate_events,
     modulation_note_gate::NoteGate,
+    modulation_note_snapshots::NoteSnapshotChannel,
     modulation_ramp::{ModulationRampCurve, Ramp},
     modulation_source_routes::PreparedSourceRoute,
     modulation_steps::{ModulationStepDirection, Steps, TransportSteps},
@@ -140,6 +141,7 @@ enum SourceState {
     Math(MathControls),
     Mix(MixControls),
     NoteCounter(NoteCounter),
+    NoteSnapshots(NoteSnapshotChannel),
     Ramp(Ramp),
     Adsr(Adsr),
     AhdRelease(AhdRelease),
@@ -175,6 +177,7 @@ impl SourceState {
             | (Self::Mix(_), Self::Mix(_)) => {}
             (Self::AudioRate, Self::AudioRate) => {}
             (Self::NoteCounter(counter), Self::NoteCounter(old)) => counter.inherit(old),
+            (Self::NoteSnapshots(snapshots), Self::NoteSnapshots(old)) => snapshots.inherit(old),
             (Self::Ramp(ramp), Self::Ramp(old)) => ramp.inherit(old),
             (Self::Adsr(envelope), Self::Adsr(old)) => envelope.inherit(old),
             (Self::AhdRelease(envelope), Self::AhdRelease(old)) => envelope.inherit(old),
@@ -252,6 +255,7 @@ impl PreparedModulationSource {
         matches!(
             self.initial,
             SourceState::NoteCounter(_)
+                | SourceState::NoteSnapshots(_)
                 | SourceState::Ramp(_)
                 | SourceState::AhdRelease(_)
                 | SourceState::Adsr(_)
@@ -453,6 +457,26 @@ impl PreparedModulationSource {
             id,
             output: ModulationOutputId::MAIN,
             initial: SourceState::NoteCounter(NoteCounter::new(steps, increment, bipolar)?),
+            sample_rate: f64::from(sample_rate),
+        })
+    }
+
+    /// Recall per-note signed normalized parameter offsets on mapped Note On
+    /// events, latching across Note Off and optionally gliding smoothly from
+    /// the current interpolated value.
+    pub fn note_snapshots(
+        id: ModulationSourceId,
+        sample_rate: u32,
+        glide_frames: u32,
+        entries: &[(u8, i16)],
+    ) -> Result<Self, Error> {
+        if !(8_000..=192_000).contains(&sample_rate) || glide_frames > 10 * sample_rate {
+            return Err(Error::InvalidParameterValue);
+        }
+        Ok(Self {
+            id,
+            output: ModulationOutputId::MAIN,
+            initial: SourceState::NoteSnapshots(NoteSnapshotChannel::new(entries, glide_frames)?),
             sample_rate: f64::from(sample_rate),
         })
     }
