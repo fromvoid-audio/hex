@@ -19,6 +19,7 @@ pub use hex_scan_supervisor::common::{
     binary_identity, controlled_path, digest_hex, file_bytes, hash, hex_digest,
     validate_linux_fixture_receipt,
 };
+#[cfg(any(test, feature = "test-support"))]
 pub use hex_scan_supervisor::test_temp;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};

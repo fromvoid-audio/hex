@@ -1,6 +1,6 @@
 //! Linux-only standalone executable ownership; never imported by a scan library.
 use crate::unix::{
-    GroupCleanupState, SupervisionOptions, SupervisionStrategy, run_supervised,
+    GroupCleanupState, SupervisedRequest, SupervisionOptions, SupervisionStrategy, run_supervised,
     wait_for_exit_or_grace,
 };
 use rustix::process::{self, Pid, Signal, WaitId, WaitIdOptions, WaitOptions};
@@ -248,13 +248,15 @@ pub fn run_with_options(
 ) -> Result<(Output, Option<Pending>), String> {
     let (raw, pending) = run_supervised(
         &LinuxSubreaperStrategy,
-        helper,
-        module,
-        request,
-        deadline,
-        input,
-        max_packet,
-        options,
+        SupervisedRequest {
+            helper,
+            module,
+            request,
+            deadline,
+            input,
+            max_packet,
+            options,
+        },
     )?;
     let output = Output {
         packet: raw.packet,

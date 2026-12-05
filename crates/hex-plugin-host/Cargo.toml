@@ -14,7 +14,7 @@ allocation-probe = []
 # Queue witness for owning audio tests; not an admission or readiness fact.
 test-support = []
 # Opt-in native macOS arm64 VST3 SDK integration suite; absent from normal builds.
-vst3-sdk-tests = ["allocation-probe", "test-support"]
+vst3-sdk-tests = ["allocation-probe", "test-support", "hex-plugin-worker/test-support"]
 
 [[test]]
 name = "native_vst3_sdk"
@@ -23,6 +23,7 @@ required-features = ["vst3-sdk-tests"]
 
 [dev-dependencies]
 allocation-counter = "=0.8.1"
+hex-plugin-worker = { path = "../hex-plugin-worker", features = ["test-support"] }
 
 [dependencies]
 hex-plugin-worker = { path = "../hex-plugin-worker" }

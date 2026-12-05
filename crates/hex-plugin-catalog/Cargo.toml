@@ -8,6 +8,9 @@ publish.workspace = true
 [lints]
 workspace = true
 
+[dev-dependencies]
+hex-plugin-scan = { path = "../hex-plugin-scan", features = ["test-support"] }
+
 [dependencies]
 hex-clap-scan = { path = "../hex-clap-scan" }
 hex-plugin-scan = { path = "../hex-plugin-scan" }

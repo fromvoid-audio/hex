@@ -155,7 +155,11 @@ where
                     Ok(false) => {}
                     Err(error) => eprintln!("cleanup retained: {error}"),
                 };
-                std::thread::sleep(Duration::from_millis(20));
+                let timeout = rustix::event::Timespec {
+                    tv_sec: 0,
+                    tv_nsec: 20_000_000,
+                };
+                let _ = rustix::event::poll(&mut [], Some(&timeout));
             }
             return Err("cleanup completed after retained failure".into());
         }
