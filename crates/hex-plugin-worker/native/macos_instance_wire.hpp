@@ -6,6 +6,7 @@
 #include "macos_parameters.hpp"
 #include "macos_editor_touch.hpp"
 #include "macos_parameter_page.hpp"
+#include "macos_processing.hpp"
 #include "macos_instance_shm.hpp"
 #include "pluginterfaces/vst/ivstmidicontrollers.h"
 #include "pluginterfaces/vst/ivstprocesscontext.h"
@@ -145,6 +146,7 @@ struct Config {
 // unique operation without treating an SDK capture as canonical state.
 struct Startup {
     bool report_output_buses=false;
+    std::optional<uint8_t> discrete_aux_limit;
     Bytes payload;
     hex_instance::CapturedState state{};
     bool restored() const { return !payload.empty(); }
@@ -172,20 +174,32 @@ inline bool parse_state_envelope(const Config& config,const Bytes& payload,hex_i
 }
 inline Startup startup(int fd,const Config& config) {
     std::array<uint8_t,12> header{};
-    if(read_exact(fd,header.data(),header.size())!=1 ||
-       (std::memcmp(header.data(),"HXVIST02",8) && std::memcmp(header.data(),"HXVIST03",8)))
+    if(read_exact(fd,header.data(),header.size())!=1)
         throw std::runtime_error("startup state frame refused");
+    const bool legacy=!std::memcmp(header.data(),"HXVIST02",8);
+    const bool report_buses=!std::memcmp(header.data(),"HXVIST03",8);
+    const bool discrete_aux=!std::memcmp(header.data(),"HXVIST04",8);
+    if(!legacy && !report_buses && !discrete_aux)
+        throw std::runtime_error("startup state frame refused");
+    const size_t min_size=discrete_aux?40:39;
     const auto size=number(header.data()+8,4);
-    if(size<39 || size>39+hex_instance::StateStream::envelope_capacity) throw std::runtime_error("startup state frame bound");
+    if(size<min_size || size>min_size+hex_instance::StateStream::envelope_capacity)
+        throw std::runtime_error("startup state frame bound");
     Reader in{Bytes(static_cast<size_t>(size)),0};
     if(read_exact(fd,in.bytes.data(),in.bytes.size())!=1 || in.number(2)!=1)
         throw std::runtime_error("truncated startup state frame");
     for(auto id:config.binding) if(in.number(8)!=id) throw std::runtime_error("startup state binding mismatch");
+    Startup result{};
+    result.report_output_buses=report_buses || discrete_aux;
+    if(discrete_aux) {
+        const auto limit=in.number(1);
+        if(limit>static_cast<uint64_t>(hex_instance::max_discrete_aux_stereo_buses))
+            throw std::runtime_error("discrete auxiliary output bus limit refused");
+        result.discrete_aux_limit=static_cast<uint8_t>(limit);
+    }
     const auto known=in.number(1),count=in.number(4);
     if(known>1 || count>hex_instance::StateStream::envelope_capacity || count!=in.bytes.size()-in.at || (!known && count) || (known && count<96))
         throw std::runtime_error("startup state extent refused");
-    Startup result{};
-    result.report_output_buses=!std::memcmp(header.data(),"HXVIST03",8);
     if(!known) return result;
     result.payload.assign(in.bytes.begin()+in.at,in.bytes.end());
     if(!parse_state_envelope(config,result.payload,result.state))
@@ -255,16 +269,32 @@ struct Packet {
     static constexpr uint64_t dense_parameter_bit=0x0800;
     static constexpr uint64_t sdk_timing_bit=0x0400, sdk_thread_cpu_bit=0x0100;
     static constexpr uint64_t sidechain_pcm_bit=0x0200;
+    static constexpr uint64_t discrete_aux_outputs_bit=0x0080;
     static constexpr size_t editor_target_bytes=16, editor_group_header_bytes=16;
     static constexpr size_t editor_group_bytes=editor_group_header_bytes+
         hex_instance::HOST_EDIT_COUNT*editor_target_bytes;
     static constexpr uint64_t editor_touch_bit=0x2000, editor_group_touch_bit=0x1000;
+    static constexpr size_t max_discrete_aux_bytes=
+        static_cast<size_t>(hex_instance::max_discrete_aux_stereo_buses)*max_frames*8;
+    static constexpr size_t max_request_packet_bytes=header_size+max_frames*8+
+        hex_instance::INPUT_NOTE_COUNT*12+hex_instance::PARAMETER_POINT_COUNT*20+
+        extended_timing_size+timing_change_limit*timing_change_bytes+dense_header_bytes+
+        max_frames*8+max_frames*8+editor_group_bytes;
+    static constexpr size_t max_reply_packet_bytes=header_size+max_frames*8+
+        hex_instance::OUTPUT_NOTE_COUNT*12+hex_instance::PARAMETER_POINT_COUNT*16+
+        hex_instance::HOST_EDIT_COUNT*(32+editor_restore_bytes)+16+max_discrete_aux_bytes;
+    static constexpr size_t packet_buffer_bytes=
+        max_request_packet_bytes>max_reply_packet_bytes?max_request_packet_bytes:max_reply_packet_bytes;
+    static_assert(packet_buffer_bytes<=hex_instance_shm::SLOT_CAPACITY,
+                  "PCM packet buffer must fit in one shared-memory ring slot");
     struct TimingChange { uint16_t offset=0; Steinberg::Vst::ProcessContext context{}; };
-    std::array<uint8_t,header_size+max_frames*8+hex_instance::INPUT_NOTE_COUNT*12+hex_instance::PARAMETER_POINT_COUNT*20+extended_timing_size+timing_change_limit*timing_change_bytes+dense_header_bytes+max_frames*8+max_frames*8+editor_group_bytes> bytes{};
+    std::array<uint8_t,packet_buffer_bytes> bytes{};
     std::array<hex_instance::ParameterPoint,hex_instance::PARAMETER_POINT_COUNT> parameters{};
     std::array<uint32_t,hex_instance::PARAMETER_POINT_COUNT> authored_steps{};
-    bool authored_parameters=false,manual_parameter=false,dense_parameter=false,observe_sdk_timing=false,observe_thread_cpu=false,has_sidechain=false;
+    bool authored_parameters=false,manual_parameter=false,dense_parameter=false,observe_sdk_timing=false,observe_thread_cpu=false,has_sidechain=false,request_discrete_aux=false;
     size_t sidechain_offset=0;
+    uint8_t reply_discrete_aux_bus_count=0,reply_discrete_aux_active_mask=0;
+    const std::array<Steinberg::Vst::Sample32,2>* reply_discrete_aux_frames=nullptr;
     uint64_t sdk_process_ns=0,sdk_thread_cpu_ns=0;
     uint32_t dense_id=0,dense_steps=0;
     std::array<Steinberg::Vst::ParamValue,max_frames> dense_values{};
@@ -337,6 +367,8 @@ struct Packet {
         observe_thread_cpu=pcm && (wire_version&sdk_thread_cpu_bit);sdk_thread_cpu_ns=0;
         if(observe_thread_cpu && !observe_sdk_timing) return -1;
         has_sidechain=pcm && (wire_version&sidechain_pcm_bit);sidechain_offset=0;
+        request_discrete_aux=pcm && (wire_version&discrete_aux_outputs_bit);
+        reply_discrete_aux_bus_count=0;reply_discrete_aux_active_mask=0;reply_discrete_aux_frames=nullptr;
         dense_parameter=pcm && (wire_version&dense_parameter_bit);
         if(dense_parameter && !authored_parameters) return -1;
         observe_editor_pcm=pcm && (wire_version&editor_pcm_bit);reply_editor_count=0;
@@ -347,7 +379,8 @@ struct Packet {
         const auto version=wire_version&~((authored_parameters?authored_bit:0)|
             (observe_editor_pcm?editor_pcm_bit:0)|(touch?editor_touch_bit:0)|
             (group_touch?editor_group_touch_bit:0)|(dense_parameter?dense_parameter_bit:0)|
-            (observe_sdk_timing?sdk_timing_bit:0)|(observe_thread_cpu?sdk_thread_cpu_bit:0)|(has_sidechain?sidechain_pcm_bit:0));
+            (observe_sdk_timing?sdk_timing_bit:0)|(observe_thread_cpu?sdk_thread_cpu_bit:0)|
+            (has_sidechain?sidechain_pcm_bit:0)|(request_discrete_aux?discrete_aux_outputs_bit:0));
         release_gates=quiesce && version==2;
         observe_latency=edit_query && (version==2 || version==3);
         flush_idle_edits=edit_query && version==3;
@@ -758,7 +791,8 @@ struct Packet {
         return true;
     }
     bool write(int fd,const hex_instance_shm::ShmRing* shm=nullptr) {
-        bytes[4]=output_event_count?3:(reply_parameter_count?2:1);
+        const uint8_t base_version=output_event_count?3:(reply_parameter_count?2:1);
+        bytes[4]=static_cast<uint8_t>(base_version|(request_discrete_aux?discrete_aux_outputs_bit:0));
         bytes[5]=static_cast<uint8_t>(((observe_editor_pcm?editor_pcm_bit:0)|
             (group_touch?editor_group_touch_bit:(editor_touch?editor_touch_bit:0))|
             (observe_sdk_timing?sdk_timing_bit:0)|(observe_thread_cpu?sdk_thread_cpu_bit:0))>>8);
@@ -766,6 +800,13 @@ struct Packet {
         bytes[10]=static_cast<uint8_t>(reply_parameter_count);
         std::fill(bytes.begin()+11,bytes.begin()+16,0); // Request timing is never echoed.
         bytes[12]=static_cast<uint8_t>(reply_editor_count);
+        if(request_discrete_aux) {
+            if(reply_discrete_aux_bus_count>hex_instance::max_discrete_aux_stereo_buses) return false;
+            const uint8_t valid_mask=static_cast<uint8_t>((1u<<reply_discrete_aux_bus_count)-1u);
+            if(reply_discrete_aux_active_mask&~valid_mask) return false;
+            bytes[14]=reply_discrete_aux_bus_count;
+            bytes[15]=reply_discrete_aux_active_mask;
+        }
         auto size=header_size+frames*8+reply_parameter_count*16+reply_editor_count*editor_point_bytes;
         const auto put=[](uint8_t* dst,uint64_t value,size_t count) {
             for(size_t n=0;n<count;++n) dst[n]=static_cast<uint8_t>(value>>(n*8));
@@ -793,6 +834,16 @@ struct Packet {
         if(observe_thread_cpu) {
             if(size+8>bytes.size()) return false;
             put(bytes.data()+size,sdk_thread_cpu_ns,8);size+=8;
+        }
+        if(request_discrete_aux && reply_discrete_aux_bus_count) {
+            const size_t aux_frames=static_cast<size_t>(reply_discrete_aux_bus_count)*static_cast<size_t>(frames);
+            const size_t aux_bytes=aux_frames*8;
+            if(!reply_discrete_aux_frames || aux_bytes>bytes.size()-size) return false;
+            for(size_t n=0;n<aux_frames;++n) {
+                sample(bytes.data()+size+n*8,reply_discrete_aux_frames[n][0]);
+                sample(bytes.data()+size+n*8+4,reply_discrete_aux_frames[n][1]);
+            }
+            size+=aux_bytes;
         }
         if(shm && shm->active()) {
             if(!shm->write_reply(bytes.data(),size)) return false;

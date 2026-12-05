@@ -242,11 +242,14 @@ public:
     // mutate foreign state; an existing active owner is never reconfigured or
     // described as rolled back. Its control owner prepares a separate candidate
     // and keeps the live owner until an actual later admission/replacement.
-    ConfigurationResult configure(const ProcessingConfiguration& request,bool report_output_buses=false) {
+    ConfigurationResult configure(const ProcessingConfiguration& request,bool report_output_buses=false,
+                                  std::optional<uint8_t> discrete_aux_limit=std::nullopt) {
         if (![NSThread isMainThread] || !opened || !component_initialized || !processor ||
             active || configuration_started || processing.load() || quarantined.load())
             return ConfigurationResult::InvalidState;
-        if (!valid_configuration(request)) return ConfigurationResult::InvalidConfiguration;
+        if (!valid_configuration(request) ||
+            (discrete_aux_limit && *discrete_aux_limit>max_discrete_aux_stereo_buses))
+            return ConfigurationResult::InvalidConfiguration;
         // The wire stays float. Only a double-only processor needs conversion.
         if (request.precision!=kSample32) return ConfigurationResult::UnsupportedPrecision;
         configuration_started = true;
@@ -275,10 +278,13 @@ public:
             sdk.input_enabled=true;
         }
         const bool multiple_outputs=!request.input_channels && output_count>1;
+        const int32 max_outputs=discrete_aux_limit
+            ? 1+static_cast<int32>(*discrete_aux_limit)
+            : max_instrument_outputs;
         BusInfo first_output{};
         if (!audio_buses(component,kInput,input_count,sdk.input_channels,false,first_input_type) ||
             (multiple_outputs
-                ? output_count>max_instrument_outputs || !request.output_enabled ||
+                ? output_count>max_outputs || !request.output_enabled ||
                     !audio_bus_info(component,kOutput,0,kMain,first_output)
                 : !audio_buses(component,kOutput,output_count,request.output_channels,false)))
             return ConfigurationResult::UnsupportedTopology;

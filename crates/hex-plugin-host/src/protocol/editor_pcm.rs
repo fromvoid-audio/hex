@@ -10,6 +10,7 @@ pub(crate) const EDITOR_TOUCH_BIT: u16 = 0x2000;
 pub(crate) const EDITOR_GROUP_TOUCH_BIT: u16 = 0x1000;
 pub(crate) const SDK_TIMING_BIT: u16 = 0x0400;
 pub(crate) const SDK_THREAD_CPU_BIT: u16 = 0x0100;
+pub(crate) const DISCRETE_AUX_OUTPUTS_BIT: u16 = 0x0080;
 const SDK_TIMING_FLAGS: u16 = SDK_TIMING_BIT | SDK_THREAD_CPU_BIT;
 #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
 pub(crate) const SIDECHAIN_PCM_BIT: u16 = 0x0200;
@@ -17,6 +18,7 @@ const EDITOR_RESTORE_BYTES: usize = 24;
 const EDITOR_POINT_BYTES: usize = 32;
 
 struct Layout {
+    frames: usize,
     pcm_end: usize,
     len: usize,
     #[cfg_attr(
@@ -32,6 +34,8 @@ struct Layout {
     restore: usize,
     sdk_timing: bool,
     thread_cpu: bool,
+    discrete_aux: bool,
+    discrete_aux_config: DiscreteAuxOutputConfig,
 }
 impl Layout {
     fn extent(&self) -> usize {
@@ -40,6 +44,29 @@ impl Layout {
             + self.restore * EDITOR_RESTORE_BYTES
             + usize::from(self.sdk_timing) * 8
             + usize::from(self.thread_cpu) * 8
+            + self.discrete_aux_config.aux_bus_count() * self.frames * 8
+    }
+}
+
+#[cfg(any(test, all(target_os = "macos", target_arch = "aarch64")))]
+fn read_discrete_aux(
+    layout: &Layout,
+    reader: &mut Reader<'_>,
+    discrete_aux: Option<(DiscreteAuxOutputConfig, &mut DiscreteAuxOutputBlock)>,
+) -> Result<()> {
+    match (layout.discrete_aux, discrete_aux) {
+        (false, None) => Ok(()),
+        (true, Some((expected, dst))) => {
+            if layout.discrete_aux_config != expected {
+                return Err(Error::Protocol(
+                    "discrete auxiliary output bus layout differs from negotiated configuration",
+                ));
+            }
+            dst.decode_into(reader, layout.frames, expected)
+        }
+        (true, None) | (false, Some(_)) => Err(Error::Protocol(
+            "discrete auxiliary output opt-in differs from reply",
+        )),
     }
 }
 
@@ -67,6 +94,7 @@ fn layout(header: &[u8; HEADER_BYTES]) -> Result<Layout> {
     let editor = wire_version & EDITOR_PCM_BIT != 0;
     let sdk_timing = wire_version & SDK_TIMING_BIT != 0;
     let thread_cpu = wire_version & SDK_THREAD_CPU_BIT != 0;
+    let discrete_aux = wire_version & DISCRETE_AUX_OUTPUTS_BIT != 0;
     let touch = wire_version & (EDITOR_TOUCH_BIT | EDITOR_GROUP_TOUCH_BIT);
     let restore = usize::from(header[13]);
     let limit = match touch {
@@ -76,7 +104,11 @@ fn layout(header: &[u8; HEADER_BYTES]) -> Result<Layout> {
         _ => return Err(Error::Protocol("conflicting editor touch modes")),
     };
     let version = wire_version
-        & !(EDITOR_PCM_BIT | EDITOR_TOUCH_BIT | EDITOR_GROUP_TOUCH_BIT | SDK_TIMING_FLAGS);
+        & !(EDITOR_PCM_BIT
+            | EDITOR_TOUCH_BIT
+            | EDITOR_GROUP_TOUCH_BIT
+            | SDK_TIMING_FLAGS
+            | DISCRETE_AUX_OUTPUTS_BIT);
     let events = usize::from(u16::from_le_bytes([header[8], header[9]]));
     let valid_events = match version {
         1 | 2 => events == 0,
@@ -85,17 +117,30 @@ fn layout(header: &[u8; HEADER_BYTES]) -> Result<Layout> {
     };
     let parameters = usize::from(u16::from_le_bytes([header[10], header[11]]));
     let len = usize::from(header[12]);
+    let discrete_aux_config = if discrete_aux {
+        let cfg = DiscreteAuxOutputConfig {
+            aux_bus_count: header[14],
+            active_aux_mask: header[15],
+        };
+        cfg.validate()?;
+        cfg
+    } else {
+        if header[14..16] != [0; 2] {
+            return Err(Error::Protocol("unsupported instance PCM extent or events"));
+        }
+        DiscreteAuxOutputConfig::default()
+    };
     if !(pcm || terminal)
         || frames > MAX_FRAMES
         || !valid_events
         || (version == 1 && parameters != 0)
         || parameters > MAX_PARAMETER_POINTS
         || restore > limit
-        || header[14..16] != [0; 2]
         || (touch != 0 && !editor)
         || (parameters != 0 && (frames == 0 || !pcm))
         || (editor && (!pcm || frames == 0))
         || (sdk_timing && (!pcm || frames == 0))
+        || (discrete_aux && (!pcm || frames == 0))
         || (thread_cpu && !sdk_timing)
         || len > MAX_PARAMETER_EDITS
         || (!editor && len != 0)
@@ -103,6 +148,7 @@ fn layout(header: &[u8; HEADER_BYTES]) -> Result<Layout> {
         return Err(Error::Protocol("unsupported instance PCM extent or events"));
     }
     Ok(Layout {
+        frames,
         pcm_end: HEADER_BYTES + frames * 8 + events * 12 + parameters * 16,
         len,
         editor,
@@ -110,11 +156,18 @@ fn layout(header: &[u8; HEADER_BYTES]) -> Result<Layout> {
         restore,
         sdk_timing,
         thread_cpu,
+        discrete_aux,
+        discrete_aux_config,
     })
 }
 
 #[cfg(any(test, all(target_os = "macos", target_arch = "aarch64")))]
-pub(crate) fn timed_pcm(bytes: &[u8], config: &Configuration, sequence: u64) -> Result<EditorPcm> {
+pub(crate) fn timed_pcm_with_discrete_aux(
+    bytes: &[u8],
+    config: &Configuration,
+    sequence: u64,
+    discrete_aux: Option<(DiscreteAuxOutputConfig, &mut DiscreteAuxOutputBlock)>,
+) -> Result<EditorPcm> {
     let (header, payload) = bytes
         .split_first_chunk::<HEADER_BYTES>()
         .ok_or(Error::Protocol("missing instance PCM header"))?;
@@ -123,7 +176,10 @@ pub(crate) fn timed_pcm(bytes: &[u8], config: &Configuration, sequence: u64) -> 
         return Err(Error::Protocol("instance PCM extent or opt-in differs"));
     }
     let mut ordinary = *header;
+    ordinary[4] &= !(DISCRETE_AUX_OUTPUTS_BIT as u8);
     ordinary[5] &= !((SDK_TIMING_FLAGS >> 8) as u8);
+    ordinary[14] = 0;
+    ordinary[15] = 0;
     let block = read_pcm(
         ordinary
             .as_slice()
@@ -133,6 +189,7 @@ pub(crate) fn timed_pcm(bytes: &[u8], config: &Configuration, sequence: u64) -> 
     )?;
     let mut reader = Reader::new(&bytes[layout.pcm_end..]);
     let (sdk_process_ns, sdk_thread_cpu_ns) = read_timing(&layout, &mut reader)?;
+    read_discrete_aux(&layout, &mut reader, discrete_aux)?;
     reader.end()?;
     Ok(EditorPcm {
         block,
@@ -141,6 +198,11 @@ pub(crate) fn timed_pcm(bytes: &[u8], config: &Configuration, sequence: u64) -> 
         sdk_process_ns,
         sdk_thread_cpu_ns,
     })
+}
+
+#[cfg(test)]
+pub(crate) fn timed_pcm(bytes: &[u8], config: &Configuration, sequence: u64) -> Result<EditorPcm> {
+    timed_pcm_with_discrete_aux(bytes, config, sequence, None)
 }
 
 pub(crate) fn pcm_packet_extent(header: &[u8]) -> Result<usize> {
@@ -152,23 +214,35 @@ pub(crate) fn pcm_packet_extent(header: &[u8]) -> Result<usize> {
 }
 
 #[cfg(any(test, all(target_os = "macos", target_arch = "aarch64")))]
+pub(crate) fn editor_pcm_with_discrete_aux(
+    bytes: &[u8],
+    config: &Configuration,
+    sequence: u64,
+    previous: u64,
+    discrete_aux: Option<(DiscreteAuxOutputConfig, &mut DiscreteAuxOutputBlock)>,
+) -> Result<EditorPcm> {
+    decode(bytes, config, sequence, previous, 0, &[], 0, discrete_aux)
+}
+
+#[cfg(test)]
 pub(crate) fn editor_pcm(
     bytes: &[u8],
     config: &Configuration,
     sequence: u64,
     previous: u64,
 ) -> Result<EditorPcm> {
-    decode(bytes, config, sequence, previous, 0, &[], 0)
+    editor_pcm_with_discrete_aux(bytes, config, sequence, previous, None)
 }
 
 #[cfg(any(test, all(target_os = "macos", target_arch = "aarch64")))]
-pub(crate) fn editor_touch_pcm(
+pub(crate) fn editor_touch_pcm_with_discrete_aux(
     bytes: &[u8],
     config: &Configuration,
     sequence: u64,
     previous: u64,
     plan: EditorTouchPlan,
     previous_restoration: u64,
+    discrete_aux: Option<(DiscreteAuxOutputConfig, &mut DiscreteAuxOutputBlock)>,
 ) -> Result<EditorPcm> {
     decode(
         bytes,
@@ -182,17 +256,39 @@ pub(crate) fn editor_touch_pcm(
             reading: plan.reading,
         }],
         previous_restoration,
+        discrete_aux,
+    )
+}
+
+#[cfg(test)]
+pub(crate) fn editor_touch_pcm(
+    bytes: &[u8],
+    config: &Configuration,
+    sequence: u64,
+    previous: u64,
+    plan: EditorTouchPlan,
+    previous_restoration: u64,
+) -> Result<EditorPcm> {
+    editor_touch_pcm_with_discrete_aux(
+        bytes,
+        config,
+        sequence,
+        previous,
+        plan,
+        previous_restoration,
+        None,
     )
 }
 
 #[cfg(any(test, all(target_os = "macos", target_arch = "aarch64")))]
-pub(crate) fn editor_group_touch_pcm(
+pub(crate) fn editor_group_touch_pcm_with_discrete_aux(
     bytes: &[u8],
     config: &Configuration,
     sequence: u64,
     previous: u64,
     plan: &EditorTouchPlanSet,
     previous_restoration: u64,
+    discrete_aux: Option<(DiscreteAuxOutputConfig, &mut DiscreteAuxOutputBlock)>,
 ) -> Result<EditorPcm> {
     decode(
         bytes,
@@ -202,10 +298,32 @@ pub(crate) fn editor_group_touch_pcm(
         EDITOR_GROUP_TOUCH_BIT,
         plan.targets(),
         previous_restoration,
+        discrete_aux,
+    )
+}
+
+#[cfg(test)]
+pub(crate) fn editor_group_touch_pcm(
+    bytes: &[u8],
+    config: &Configuration,
+    sequence: u64,
+    previous: u64,
+    plan: &EditorTouchPlanSet,
+    previous_restoration: u64,
+) -> Result<EditorPcm> {
+    editor_group_touch_pcm_with_discrete_aux(
+        bytes,
+        config,
+        sequence,
+        previous,
+        plan,
+        previous_restoration,
+        None,
     )
 }
 
 #[cfg(any(test, all(target_os = "macos", target_arch = "aarch64")))]
+#[allow(clippy::too_many_arguments)]
 fn decode(
     bytes: &[u8],
     config: &Configuration,
@@ -214,6 +332,7 @@ fn decode(
     touch: u16,
     targets: &[EditorTouchTarget],
     mut previous_restoration: u64,
+    discrete_aux: Option<(DiscreteAuxOutputConfig, &mut DiscreteAuxOutputBlock)>,
 ) -> Result<EditorPcm> {
     let (header, payload) = bytes
         .split_first_chunk::<HEADER_BYTES>()
@@ -226,11 +345,14 @@ fn decode(
     }
     // Pass the unchanged ordinary PCM payload through the same strict decoder.
     let mut ordinary = *header;
+    ordinary[4] &= !(DISCRETE_AUX_OUTPUTS_BIT as u8);
     ordinary[5] &=
         !(((EDITOR_PCM_BIT | EDITOR_TOUCH_BIT | EDITOR_GROUP_TOUCH_BIT | SDK_TIMING_FLAGS) >> 8)
             as u8);
     ordinary[12] = 0;
     ordinary[13] = 0;
+    ordinary[14] = 0;
+    ordinary[15] = 0;
     let ordinary_reader = ordinary
         .as_slice()
         .chain(&payload[..layout.pcm_end - HEADER_BYTES]);
@@ -291,6 +413,7 @@ fn decode(
         previous_restoration = sequence;
     }
     let (sdk_process_ns, sdk_thread_cpu_ns) = read_timing(&layout, &mut reader)?;
+    read_discrete_aux(&layout, &mut reader, discrete_aux)?;
     reader.end()?;
     Ok(EditorPcm {
         block,
@@ -770,5 +893,91 @@ mod tests {
         let mut unbounded = valid;
         unbounded[13] = (MAX_PARAMETER_EDITS + 1) as u8;
         assert!(pcm_packet_extent(&unbounded[..HEADER_BYTES]).is_err());
+    }
+
+    #[test]
+    fn discrete_aux_reply_framing_decodes_unmixed_buses_and_refuses_mismatches() {
+        let config = super::super::tests::config();
+        let frames = usize::from(config.quantum);
+        let expected_aux = DiscreteAuxOutputConfig {
+            aux_bus_count: 3,
+            active_aux_mask: 0b101,
+        };
+        let mut bytes = packet(&config, 4, &[]);
+        bytes[4] |= DISCRETE_AUX_OUTPUTS_BIT as u8;
+        bytes[5] |= (SDK_TIMING_BIT >> 8) as u8;
+        bytes[14] = expected_aux.aux_bus_count;
+        bytes[15] = expected_aux.active_aux_mask;
+        bytes[HEADER_BYTES..HEADER_BYTES + 4].copy_from_slice(&0.5_f32.to_le_bytes());
+        bytes[HEADER_BYTES + 4..HEADER_BYTES + 8].copy_from_slice(&(-0.5_f32).to_le_bytes());
+        bytes.extend(456_u64.to_le_bytes());
+        // Bus 0 (active), Bus 1 (inactive silence), Bus 2 (active)
+        for bus in 0..3 {
+            for frame in 0..frames {
+                let sample = match bus {
+                    0 => [0.25_f32 + frame as f32 * 0.01, -0.125_f32],
+                    1 => [0.0_f32, 0.0_f32],
+                    _ => [-0.75_f32, 0.375_f32],
+                };
+                bytes.extend(sample[0].to_le_bytes());
+                bytes.extend(sample[1].to_le_bytes());
+            }
+        }
+        assert_eq!(
+            pcm_packet_extent(&bytes[..HEADER_BYTES]).unwrap(),
+            bytes.len()
+        );
+        let mut aux_out = DiscreteAuxOutputBlock::new();
+        let decoded =
+            editor_pcm_with_discrete_aux(&bytes, &config, 4, 0, Some((expected_aux, &mut aux_out)))
+                .unwrap();
+        assert_eq!(decoded.block.pcm[0], [0.5, -0.5]);
+        assert_eq!(decoded.sdk_process_ns, Some(456));
+        assert_eq!(aux_out.frames(), frames);
+        assert_eq!(aux_out.aux_bus_frames_or_silence(0)[0], [0.25, -0.125]);
+        assert_eq!(aux_out.active_aux_bus_frames(1), None);
+        assert_eq!(aux_out.aux_bus_frames_or_silence(1)[0], [0.0, 0.0]);
+        assert_eq!(aux_out.aux_bus_frames_or_silence(2)[0], [-0.75, 0.375]);
+        assert_eq!(aux_out.aux_bus_frames_or_silence(3)[0], [0.0, 0.0]);
+
+        // Unexpected discrete reply when legacy caller expects None is refused.
+        assert!(editor_pcm(&bytes, &config, 4, 0).is_err());
+
+        // Mismatched negotiated config is refused.
+        let wrong_mask = DiscreteAuxOutputConfig {
+            aux_bus_count: 3,
+            active_aux_mask: 0b111,
+        };
+        assert!(
+            editor_pcm_with_discrete_aux(&bytes, &config, 4, 0, Some((wrong_mask, &mut aux_out)))
+                .is_err()
+        );
+
+        // Worst-case discrete reply fits in PCM_BYTES and SHM SLOT_CAPACITY.
+        let mut worst = [0_u8; HEADER_BYTES];
+        worst[..4].copy_from_slice(b"HXVB");
+        worst[4] = 3 | (DISCRETE_AUX_OUTPUTS_BIT as u8);
+        worst[5] = ((EDITOR_PCM_BIT | EDITOR_GROUP_TOUCH_BIT | SDK_TIMING_FLAGS) >> 8) as u8;
+        worst[6..8].copy_from_slice(&(MAX_FRAMES as u16).to_le_bytes());
+        worst[8..10].copy_from_slice(&(crate::transport::MAX_EVENTS as u16).to_le_bytes());
+        worst[10..12].copy_from_slice(&(MAX_PARAMETER_POINTS as u16).to_le_bytes());
+        worst[12] = MAX_PARAMETER_EDITS as u8;
+        worst[13] = MAX_PARAMETER_EDITS as u8;
+        worst[14] = MAX_DISCRETE_AUX_STEREO_BUSES as u8;
+        worst[15] =
+            DiscreteAuxOutputConfig::valid_mask(MAX_DISCRETE_AUX_STEREO_BUSES as u8).unwrap();
+        let worst_extent = pcm_packet_extent(&worst).unwrap();
+        #[cfg(unix)]
+        {
+            assert!(worst_extent <= crate::channel::PCM_BYTES);
+            assert!(worst_extent <= hex_shm_ring::SLOT_CAPACITY);
+        }
+
+        // Oversized bus count or invalid active mask in header is refused.
+        worst[14] = (MAX_DISCRETE_AUX_STEREO_BUSES + 1) as u8;
+        assert!(pcm_packet_extent(&worst).is_err());
+        worst[14] = 2;
+        worst[15] = 0b100;
+        assert!(pcm_packet_extent(&worst).is_err());
     }
 }

@@ -59,6 +59,12 @@ enum EditorTouchMode<'a> {
     Group(&'a protocol::EditorTouchPlanSet),
 }
 
+#[derive(Default)]
+struct ExchangeExtras<'a> {
+    sidechain: Option<&'a [[f32; 2]]>,
+    discrete_aux: Option<&'a mut protocol::DiscreteAuxOutputBlock>,
+}
+
 /// Unique actual child. Move this into the existing joining worker, never into
 /// the callback. Drop may wait for actual process retirement on that lane.
 pub struct Prepared {
@@ -66,6 +72,7 @@ pub struct Prepared {
     config: Configuration,
     ready: Ready,
     output_buses: Option<Box<[hex_plugin_state::buses::BusDescriptor]>>,
+    discrete_aux_outputs: Option<protocol::DiscreteAuxOutputConfig>,
     limits: Limits,
     sequence: u64,
     packet: Packet,
@@ -157,6 +164,10 @@ impl Prepared {
     pub fn negotiated_audio_outputs(&self) -> Option<&[hex_plugin_state::buses::BusDescriptor]> {
         self.output_buses.as_deref()
     }
+    /// Negotiated discrete auxiliary stereo output layout when opted in on `Source`.
+    pub fn discrete_aux_outputs_config(&self) -> Option<protocol::DiscreteAuxOutputConfig> {
+        self.discrete_aux_outputs
+    }
     pub fn ready(&self) -> &Ready {
         &self.ready
     }
@@ -192,22 +203,81 @@ impl Prepared {
         }
     }
 
+    /// Bind a preallocated discrete auxiliary stereo output block for one worker
+    /// exchange without allocating on the audio/exchange hot path.
+    pub fn with_discrete_aux_outputs_on_worker<'a>(
+        &'a mut self,
+        aux_outputs: &'a mut protocol::DiscreteAuxOutputBlock,
+    ) -> DiscreteAuxExchange<'a> {
+        DiscreteAuxExchange {
+            instance: self,
+            aux_outputs,
+        }
+    }
+
+    /// Exchange one PCM quantum for an instance opted into discrete auxiliary
+    /// output transport. Writes Main stereo output to the returned `Block` and
+    /// all discrete auxiliary stereo buses into `aux_outputs` without allocating.
+    pub fn exchange_discrete_on_worker(
+        &mut self,
+        block: Block,
+        aux_outputs: &mut protocol::DiscreteAuxOutputBlock,
+    ) -> Result<Block> {
+        self.exchange_on_worker_with_metadata(
+            block,
+            None,
+            None,
+            false,
+            None,
+            None,
+            ExchangeExtras {
+                sidechain: None,
+                discrete_aux: Some(aux_outputs),
+            },
+        )
+        .map(|reply| reply.block)
+    }
+
     /// Only on the existing joining transport worker. A failed operation
     /// permanently faults this lease; no foreign DSP retry/replay is possible.
     pub fn exchange_on_worker(&mut self, block: Block) -> Result<Block> {
-        self.exchange_on_worker_with_metadata(block, None, None, false, None, None, None)
-            .map(|reply| reply.block)
+        self.exchange_on_worker_with_metadata(
+            block,
+            None,
+            None,
+            false,
+            None,
+            None,
+            ExchangeExtras::default(),
+        )
+        .map(|reply| reply.block)
     }
 
     /// Return the original PCM reply and its helper-side diagnostic timing.
     pub fn exchange_timed_on_worker(&mut self, block: Block) -> Result<protocol::EditorPcm> {
-        self.exchange_on_worker_with_metadata(block, None, None, false, None, None, None)
+        self.exchange_on_worker_with_metadata(
+            block,
+            None,
+            None,
+            false,
+            None,
+            None,
+            ExchangeExtras::default(),
+        )
     }
 
     /// Opt this exchange into facts about the effective editor input. This
     /// does not drain or acknowledge the ordered editor receipt reader.
     pub fn exchange_editor_on_worker(&mut self, block: Block) -> Result<protocol::EditorPcm> {
-        self.exchange_on_worker_with_metadata(block, None, None, true, None, None, None)
+        self.exchange_on_worker_with_metadata(
+            block,
+            None,
+            None,
+            true,
+            None,
+            None,
+            ExchangeExtras::default(),
+        )
     }
     /// Apply an eligible unlaned editor touch with the original normalized base.
     /// The caller must bind this plan to the actual canonical source.
@@ -216,13 +286,13 @@ impl Prepared {
         block: Block,
         plan: protocol::EditorTouchPlan,
     ) -> Result<protocol::EditorPcm> {
-        self.exchange_editor_touch_with_sidechain(block, plan, None)
+        self.exchange_editor_touch_with_extras(block, plan, ExchangeExtras::default())
     }
-    fn exchange_editor_touch_with_sidechain(
+    fn exchange_editor_touch_with_extras(
         &mut self,
         block: Block,
         plan: protocol::EditorTouchPlan,
-        sidechain: Option<&[[f32; 2]]>,
+        extras: ExchangeExtras<'_>,
     ) -> Result<protocol::EditorPcm> {
         if !self.has_armed_authored_parameter(plan.parameter) || plan.reading {
             return Err(Error::Protocol(
@@ -236,7 +306,7 @@ impl Prepared {
             true,
             Some(EditorTouchMode::Single(plan)),
             None,
-            sidechain,
+            extras,
         )
     }
 
@@ -248,8 +318,15 @@ impl Prepared {
         block: Block,
         metadata: &AuthoredParameterMetadata,
     ) -> Result<Block> {
-        self.exchange_authored_with_manual_on_worker(block, metadata, None, false, None, None)
-            .map(|reply| reply.block)
+        self.exchange_authored_with_manual_on_worker(
+            block,
+            metadata,
+            None,
+            false,
+            None,
+            ExchangeExtras::default(),
+        )
+        .map(|reply| reply.block)
     }
 
     /// Deliver one dense authored lane using metadata from this exact lease.
@@ -270,7 +347,7 @@ impl Prepared {
             false,
             None,
             Some(dense),
-            None,
+            ExchangeExtras::default(),
         )
         .map(|reply| reply.block)
     }
@@ -284,21 +361,21 @@ impl Prepared {
         manual_parameter: Option<crate::transport::ParameterPoint>,
         observe_editor: bool,
     ) -> Result<protocol::EditorPcm> {
-        self.exchange_armed_dense_with_sidechain(
+        self.exchange_armed_dense_with_extras(
             block,
             dense,
             manual_parameter,
             observe_editor,
-            None,
+            ExchangeExtras::default(),
         )
     }
-    fn exchange_armed_dense_with_sidechain(
+    fn exchange_armed_dense_with_extras(
         &mut self,
         block: Block,
         dense: crate::transport::DenseParameterLane<'_>,
         manual_parameter: Option<crate::transport::ParameterPoint>,
         observe_editor: bool,
-        sidechain: Option<&[[f32; 2]]>,
+        extras: ExchangeExtras<'_>,
     ) -> Result<protocol::EditorPcm> {
         let metadata = self
             .authored_parameter_metadata
@@ -312,7 +389,7 @@ impl Prepared {
                 observe_editor,
                 None,
                 Some(dense),
-                sidechain,
+                extras,
             )
         } else {
             Err(Error::Protocol("authored parameter source differs"))
@@ -329,7 +406,7 @@ impl Prepared {
         manual_parameter: Option<crate::transport::ParameterPoint>,
         observe_editor: bool,
         editor_touch: Option<EditorTouchMode<'_>>,
-        sidechain: Option<&[[f32; 2]]>,
+        extras: ExchangeExtras<'_>,
     ) -> Result<protocol::EditorPcm> {
         if !metadata.matches(self) {
             return Err(Error::Protocol("authored parameter source differs"));
@@ -341,7 +418,7 @@ impl Prepared {
             observe_editor,
             editor_touch,
             None,
-            sidechain,
+            extras,
         )
     }
     /// Retain the exact capability observation with the lease that will run
@@ -378,8 +455,14 @@ impl Prepared {
         block: Block,
         manual_parameter: Option<crate::transport::ParameterPoint>,
     ) -> Result<Block> {
-        self.exchange_armed_with_mode(block, manual_parameter, false, None, None)
-            .map(|reply| reply.block)
+        self.exchange_armed_with_mode(
+            block,
+            manual_parameter,
+            false,
+            None,
+            ExchangeExtras::default(),
+        )
+        .map(|reply| reply.block)
     }
 
     /// Observe editor input alongside the exact source-bound authored quantum.
@@ -388,7 +471,13 @@ impl Prepared {
         block: Block,
         manual_parameter: Option<crate::transport::ParameterPoint>,
     ) -> Result<protocol::EditorPcm> {
-        self.exchange_armed_with_mode(block, manual_parameter, true, None, None)
+        self.exchange_armed_with_mode(
+            block,
+            manual_parameter,
+            true,
+            None,
+            ExchangeExtras::default(),
+        )
     }
 
     /// Return the original authored PCM reply and its helper-side diagnostic timing.
@@ -397,7 +486,7 @@ impl Prepared {
         block: Block,
         manual: Option<crate::transport::ParameterPoint>,
     ) -> Result<protocol::EditorPcm> {
-        self.exchange_armed_with_mode(block, manual, false, None, None)
+        self.exchange_armed_with_mode(block, manual, false, None, ExchangeExtras::default())
     }
 
     /// A scoped editor gesture may temporarily replace one authored parameter.
@@ -408,14 +497,19 @@ impl Prepared {
         plan: protocol::EditorTouchPlan,
         manual: Option<crate::transport::ParameterPoint>,
     ) -> Result<protocol::EditorPcm> {
-        self.exchange_armed_authored_with_editor_touch_and_sidechain(block, plan, manual, None)
+        self.exchange_armed_authored_with_editor_touch_and_extras(
+            block,
+            plan,
+            manual,
+            ExchangeExtras::default(),
+        )
     }
-    fn exchange_armed_authored_with_editor_touch_and_sidechain(
+    fn exchange_armed_authored_with_editor_touch_and_extras(
         &mut self,
         block: Block,
         plan: protocol::EditorTouchPlan,
         manual: Option<crate::transport::ParameterPoint>,
-        sidechain: Option<&[[f32; 2]]>,
+        extras: ExchangeExtras<'_>,
     ) -> Result<protocol::EditorPcm> {
         if !self.has_armed_authored_parameter(plan.parameter)
             || manual.is_some_and(|point| point.id == plan.parameter)
@@ -442,7 +536,7 @@ impl Prepared {
             manual,
             true,
             Some(EditorTouchMode::Single(plan)),
-            sidechain,
+            extras,
         )
     }
 
@@ -463,7 +557,7 @@ impl Prepared {
             true,
             Some(EditorTouchMode::Group(plan)),
             None,
-            None,
+            ExchangeExtras::default(),
         )
     }
 
@@ -474,16 +568,19 @@ impl Prepared {
         plan: &protocol::EditorTouchPlanSet,
         manual: Option<crate::transport::ParameterPoint>,
     ) -> Result<protocol::EditorPcm> {
-        self.exchange_armed_authored_with_editor_group_touch_and_sidechain(
-            block, plan, manual, None,
+        self.exchange_armed_authored_with_editor_group_touch_and_extras(
+            block,
+            plan,
+            manual,
+            ExchangeExtras::default(),
         )
     }
-    fn exchange_armed_authored_with_editor_group_touch_and_sidechain(
+    fn exchange_armed_authored_with_editor_group_touch_and_extras(
         &mut self,
         block: Block,
         plan: &protocol::EditorTouchPlanSet,
         manual: Option<crate::transport::ParameterPoint>,
-        sidechain: Option<&[[f32; 2]]>,
+        extras: ExchangeExtras<'_>,
     ) -> Result<protocol::EditorPcm> {
         self.validate_editor_group(&block, plan, manual)?;
         self.exchange_armed_with_mode(
@@ -491,7 +588,7 @@ impl Prepared {
             manual,
             true,
             Some(EditorTouchMode::Group(plan)),
-            sidechain,
+            extras,
         )
     }
 
@@ -541,7 +638,7 @@ impl Prepared {
         manual_parameter: Option<crate::transport::ParameterPoint>,
         observe_editor: bool,
         editor_touch: Option<EditorTouchMode<'_>>,
-        sidechain: Option<&[[f32; 2]]>,
+        extras: ExchangeExtras<'_>,
     ) -> Result<protocol::EditorPcm> {
         let metadata = self
             .authored_parameter_metadata
@@ -555,7 +652,7 @@ impl Prepared {
             manual_parameter,
             observe_editor,
             editor_touch,
-            sidechain,
+            extras,
         );
         self.authored_parameter_metadata = Some(metadata);
         result
@@ -570,7 +667,7 @@ impl Prepared {
         observe_editor: bool,
         editor_touch: Option<EditorTouchMode<'_>>,
         dense: Option<crate::transport::DenseParameterLane<'_>>,
-        sidechain: Option<&[[f32; 2]]>,
+        extras: ExchangeExtras<'_>,
     ) -> Result<protocol::EditorPcm> {
         if self.faulted || self.retired.is_some() {
             return Err(Error::Protocol("instance lease is retired or faulted"));
@@ -582,7 +679,7 @@ impl Prepared {
             observe_editor,
             editor_touch,
             dense,
-            sidechain,
+            extras,
         );
         if result.is_err() {
             self.faulted = true;
@@ -599,8 +696,26 @@ impl Prepared {
         observe_editor: bool,
         editor_touch: Option<EditorTouchMode<'_>>,
         dense: Option<crate::transport::DenseParameterLane<'_>>,
-        sidechain: Option<&[[f32; 2]]>,
+        extras: ExchangeExtras<'_>,
     ) -> Result<protocol::EditorPcm> {
+        let ExchangeExtras {
+            sidechain,
+            discrete_aux,
+        } = extras;
+        let expected_discrete_aux = match (self.discrete_aux_outputs, discrete_aux) {
+            (None, None) => None,
+            (Some(expected), Some(dst)) => Some((expected, dst)),
+            (Some(_), None) => {
+                return Err(Error::Protocol(
+                    "discrete auxiliary output instance requires a discrete output buffer",
+                ));
+            }
+            (None, Some(_)) => {
+                return Err(Error::Protocol(
+                    "discrete auxiliary outputs were not enabled during preparation",
+                ));
+            }
+        };
         self.check_live_capture_deadline()?;
         self.check_parameter_page_deadline()?;
         self.config.validate_block_fast(&block, self.sequence)?;
@@ -670,6 +785,9 @@ impl Prepared {
                 }
             }
         }
+        if expected_discrete_aux.is_some() {
+            bytes[4] |= protocol::DISCRETE_AUX_OUTPUTS_BIT as u8;
+        }
         if observe_editor {
             bytes[5] |= (protocol::EDITOR_PCM_BIT >> 8) as u8;
         }
@@ -695,32 +813,40 @@ impl Prepared {
             )?));
         }
         let output = if let Some(EditorTouchMode::Single(plan)) = editor_touch {
-            protocol::editor_touch_pcm(
+            protocol::editor_touch_pcm_with_discrete_aux(
                 self.packet.data(),
                 &self.config,
                 self.sequence,
                 self.last_pcm_edit_sequence,
                 plan,
                 self.last_pcm_restoration_sequence,
+                expected_discrete_aux,
             )?
         } else if let Some(EditorTouchMode::Group(plan)) = editor_touch {
-            protocol::editor_group_touch_pcm(
+            protocol::editor_group_touch_pcm_with_discrete_aux(
                 self.packet.data(),
                 &self.config,
                 self.sequence,
                 self.last_pcm_edit_sequence,
                 plan,
                 self.last_pcm_restoration_sequence,
+                expected_discrete_aux,
             )?
         } else if observe_editor {
-            protocol::editor_pcm(
+            protocol::editor_pcm_with_discrete_aux(
                 self.packet.data(),
                 &self.config,
                 self.sequence,
                 self.last_pcm_edit_sequence,
+                expected_discrete_aux,
             )?
         } else {
-            protocol::timed_pcm(self.packet.data(), &self.config, self.sequence)?
+            protocol::timed_pcm_with_discrete_aux(
+                self.packet.data(),
+                &self.config,
+                self.sequence,
+                expected_discrete_aux,
+            )?
         };
         if output.sdk_process_ns.is_none() {
             return Err(Error::Protocol("missing requested SDK processing timing"));
@@ -820,7 +946,13 @@ pub struct SidechainExchange<'a> {
     instance: &'a mut Prepared,
     sidechain: Option<&'a [[f32; 2]]>,
 }
-impl SidechainExchange<'_> {
+impl<'a> SidechainExchange<'a> {
+    fn extras(sidechain: Option<&'a [[f32; 2]]>) -> ExchangeExtras<'a> {
+        ExchangeExtras {
+            sidechain,
+            discrete_aux: None,
+        }
+    }
     pub fn exchange_timed_on_worker(self, block: Block) -> Result<protocol::EditorPcm> {
         self.instance.exchange_on_worker_with_metadata(
             block,
@@ -829,7 +961,7 @@ impl SidechainExchange<'_> {
             false,
             None,
             None,
-            self.sidechain,
+            Self::extras(self.sidechain),
         )
     }
     pub fn exchange_editor_on_worker(self, block: Block) -> Result<protocol::EditorPcm> {
@@ -840,7 +972,7 @@ impl SidechainExchange<'_> {
             true,
             None,
             None,
-            self.sidechain,
+            Self::extras(self.sidechain),
         )
     }
     pub fn exchange_editor_touch_on_worker(
@@ -849,7 +981,7 @@ impl SidechainExchange<'_> {
         plan: protocol::EditorTouchPlan,
     ) -> Result<protocol::EditorPcm> {
         self.instance
-            .exchange_editor_touch_with_sidechain(block, plan, self.sidechain)
+            .exchange_editor_touch_with_extras(block, plan, Self::extras(self.sidechain))
     }
     pub fn exchange_armed_dense_on_worker(
         self,
@@ -858,12 +990,12 @@ impl SidechainExchange<'_> {
         manual_parameter: Option<crate::transport::ParameterPoint>,
         observe_editor: bool,
     ) -> Result<protocol::EditorPcm> {
-        self.instance.exchange_armed_dense_with_sidechain(
+        self.instance.exchange_armed_dense_with_extras(
             block,
             dense,
             manual_parameter,
             observe_editor,
-            self.sidechain,
+            Self::extras(self.sidechain),
         )
     }
     pub fn exchange_armed_authored_with_editor_on_worker(
@@ -871,16 +1003,26 @@ impl SidechainExchange<'_> {
         block: Block,
         manual_parameter: Option<crate::transport::ParameterPoint>,
     ) -> Result<protocol::EditorPcm> {
-        self.instance
-            .exchange_armed_with_mode(block, manual_parameter, true, None, self.sidechain)
+        self.instance.exchange_armed_with_mode(
+            block,
+            manual_parameter,
+            true,
+            None,
+            Self::extras(self.sidechain),
+        )
     }
     pub fn exchange_armed_authored_timed_on_worker(
         self,
         block: Block,
         manual: Option<crate::transport::ParameterPoint>,
     ) -> Result<protocol::EditorPcm> {
-        self.instance
-            .exchange_armed_with_mode(block, manual, false, None, self.sidechain)
+        self.instance.exchange_armed_with_mode(
+            block,
+            manual,
+            false,
+            None,
+            Self::extras(self.sidechain),
+        )
     }
     pub fn exchange_armed_authored_with_editor_touch_on_worker(
         self,
@@ -889,11 +1031,11 @@ impl SidechainExchange<'_> {
         manual: Option<crate::transport::ParameterPoint>,
     ) -> Result<protocol::EditorPcm> {
         self.instance
-            .exchange_armed_authored_with_editor_touch_and_sidechain(
+            .exchange_armed_authored_with_editor_touch_and_extras(
                 block,
                 plan,
                 manual,
-                self.sidechain,
+                Self::extras(self.sidechain),
             )
     }
     pub fn exchange_armed_authored_with_editor_group_touch_on_worker(
@@ -903,11 +1045,129 @@ impl SidechainExchange<'_> {
         manual: Option<crate::transport::ParameterPoint>,
     ) -> Result<protocol::EditorPcm> {
         self.instance
-            .exchange_armed_authored_with_editor_group_touch_and_sidechain(
+            .exchange_armed_authored_with_editor_group_touch_and_extras(
                 block,
                 plan,
                 manual,
-                self.sidechain,
+                Self::extras(self.sidechain),
+            )
+    }
+}
+
+/// Scoped worker-lane exchange handle carrying a preallocated discrete
+/// auxiliary stereo output buffer for one zero-allocation PCM exchange.
+pub struct DiscreteAuxExchange<'a> {
+    instance: &'a mut Prepared,
+    aux_outputs: &'a mut protocol::DiscreteAuxOutputBlock,
+}
+impl<'a> DiscreteAuxExchange<'a> {
+    fn extras(aux_outputs: &'a mut protocol::DiscreteAuxOutputBlock) -> ExchangeExtras<'a> {
+        ExchangeExtras {
+            sidechain: None,
+            discrete_aux: Some(aux_outputs),
+        }
+    }
+    pub fn exchange_on_worker(self, block: Block) -> Result<Block> {
+        self.instance
+            .exchange_discrete_on_worker(block, self.aux_outputs)
+    }
+    pub fn exchange_timed_on_worker(self, block: Block) -> Result<protocol::EditorPcm> {
+        self.instance.exchange_on_worker_with_metadata(
+            block,
+            None,
+            None,
+            false,
+            None,
+            None,
+            Self::extras(self.aux_outputs),
+        )
+    }
+    pub fn exchange_editor_on_worker(self, block: Block) -> Result<protocol::EditorPcm> {
+        self.instance.exchange_on_worker_with_metadata(
+            block,
+            None,
+            None,
+            true,
+            None,
+            None,
+            Self::extras(self.aux_outputs),
+        )
+    }
+    pub fn exchange_editor_touch_on_worker(
+        self,
+        block: Block,
+        plan: protocol::EditorTouchPlan,
+    ) -> Result<protocol::EditorPcm> {
+        self.instance
+            .exchange_editor_touch_with_extras(block, plan, Self::extras(self.aux_outputs))
+    }
+    pub fn exchange_armed_dense_on_worker(
+        self,
+        block: Block,
+        dense: crate::transport::DenseParameterLane<'_>,
+        manual_parameter: Option<crate::transport::ParameterPoint>,
+        observe_editor: bool,
+    ) -> Result<protocol::EditorPcm> {
+        self.instance.exchange_armed_dense_with_extras(
+            block,
+            dense,
+            manual_parameter,
+            observe_editor,
+            Self::extras(self.aux_outputs),
+        )
+    }
+    pub fn exchange_armed_authored_with_editor_on_worker(
+        self,
+        block: Block,
+        manual_parameter: Option<crate::transport::ParameterPoint>,
+    ) -> Result<protocol::EditorPcm> {
+        self.instance.exchange_armed_with_mode(
+            block,
+            manual_parameter,
+            true,
+            None,
+            Self::extras(self.aux_outputs),
+        )
+    }
+    pub fn exchange_armed_authored_timed_on_worker(
+        self,
+        block: Block,
+        manual: Option<crate::transport::ParameterPoint>,
+    ) -> Result<protocol::EditorPcm> {
+        self.instance.exchange_armed_with_mode(
+            block,
+            manual,
+            false,
+            None,
+            Self::extras(self.aux_outputs),
+        )
+    }
+    pub fn exchange_armed_authored_with_editor_touch_on_worker(
+        self,
+        block: Block,
+        plan: protocol::EditorTouchPlan,
+        manual: Option<crate::transport::ParameterPoint>,
+    ) -> Result<protocol::EditorPcm> {
+        self.instance
+            .exchange_armed_authored_with_editor_touch_and_extras(
+                block,
+                plan,
+                manual,
+                Self::extras(self.aux_outputs),
+            )
+    }
+    pub fn exchange_armed_authored_with_editor_group_touch_on_worker(
+        self,
+        block: Block,
+        plan: &protocol::EditorTouchPlanSet,
+        manual: Option<crate::transport::ParameterPoint>,
+    ) -> Result<protocol::EditorPcm> {
+        self.instance
+            .exchange_armed_authored_with_editor_group_touch_and_extras(
+                block,
+                plan,
+                manual,
+                Self::extras(self.aux_outputs),
             )
     }
 }
