@@ -199,6 +199,7 @@ pub use candidate_custody::{
 };
 pub mod foreign_parameter_delivery;
 pub mod gain_recording;
+pub mod hardware_routing;
 mod lifecycle;
 mod live_delivery;
 pub mod midi_recording;

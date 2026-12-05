@@ -21,6 +21,7 @@ mod fm4_modulation_allocations;
 mod foreign_continuation_match;
 mod fresh_publication_cancellation;
 mod gate_modulation_allocations;
+mod hardware_routing;
 mod host_output_modulation_allocations;
 mod limiter_allocations;
 mod limiter_bypass;
