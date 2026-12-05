@@ -74,7 +74,7 @@ impl RuntimeIdentity {
                 .bytes()
                 .all(|b| b.is_ascii_alphanumeric() || b"._-".contains(&b))
             || self.images.is_empty()
-            || self.images.len() > 63
+            || self.images.len() > 255
         {
             return Err("loaded runtime UUID provenance refused".into());
         }

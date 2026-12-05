@@ -23,7 +23,7 @@ inline std::string text(const char* s) {
 // concurrent dlopen, enumeration callback, foreign pointer or thread retention.
 inline std::string snapshot() {
   utsname os{};if(uname(&os))throw std::runtime_error("runtime OS identity unavailable");
-  auto n=_dyld_image_count();if(n<2||n>64)throw std::runtime_error("runtime image bound");
+  auto n=_dyld_image_count();if(n<2||n>256)throw std::runtime_error("runtime image bound");
   std::string out="{\"kind\":\"loaded-image-uuid-v1\",\"shared_cache_uuid\":null,\"os_release\":"+text(os.release)+",\"images\":[";
   for(uint32_t i=1;i<n;i++) {
     auto* raw=_dyld_get_image_header(i);auto* path=_dyld_get_image_name(i);
