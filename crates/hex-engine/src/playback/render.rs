@@ -1078,6 +1078,21 @@ impl hex_lattice::foreign::ForeignProcessors for ShiftedForeign<'_> {
         }
         Ok(pushed)
     }
+    fn read_auxiliary_output(
+        &mut self,
+        node: hex_lattice::foreign::ForeignProcessorNode<'_>,
+        bus_index: usize,
+        frame_offset: usize,
+        dst: &mut [Frame],
+    ) -> Result<bool, hex_lattice_contract::DeviceContractError> {
+        let Some(offset) = self.offset.checked_add(frame_offset) else {
+            self.inner.reject_callback();
+            dst.fill([0.0; 2]);
+            return Err(hex_lattice_contract::DeviceContractError::ForeignProcessingFailed);
+        };
+        self.inner
+            .read_auxiliary_output(node, bus_index, offset, dst)
+    }
     fn committed_tail_is_drained(
         &self,
         node: hex_lattice::foreign::ForeignProcessorNode<'_>,

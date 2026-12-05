@@ -424,6 +424,17 @@ impl ForeignProcessors for CollectingForeign<'_> {
         self.inner.drain_output_notes(node, out)
     }
 
+    fn read_auxiliary_output(
+        &mut self,
+        node: ForeignProcessorNode<'_>,
+        bus_index: usize,
+        frame_offset: usize,
+        dst: &mut [StereoFrame],
+    ) -> Result<bool, DeviceContractError> {
+        self.inner
+            .read_auxiliary_output(node, bus_index, frame_offset, dst)
+    }
+
     fn committed_tail_is_drained(&self, node: ForeignProcessorNode<'_>) -> bool {
         self.inner.committed_tail_is_drained(node)
     }

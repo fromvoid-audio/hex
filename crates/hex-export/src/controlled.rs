@@ -5,6 +5,8 @@ mod control;
 mod foreign;
 #[cfg(test)]
 mod foreign_linear_tests;
+#[cfg(test)]
+mod multi_output_tests;
 mod render;
 mod runtime_prep;
 #[cfg(test)]

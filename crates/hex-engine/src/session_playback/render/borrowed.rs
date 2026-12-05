@@ -198,6 +198,9 @@ impl SessionPlayback {
         if let Some(router) = self.processor_midi_router.as_deref_mut() {
             router.begin_block();
         }
+        if let Some(router) = self.multi_output_router.as_deref_mut() {
+            router.begin_block();
+        }
         let main_tails_only = !self.clocks.playing
             && live_audio.is_none()
             && !self.foreign_arrangement.has_started()
@@ -253,6 +256,9 @@ impl SessionPlayback {
             if let Some(router) = self.processor_midi_router.as_deref_mut() {
                 router.rollback_block();
             }
+            if let Some(router) = self.multi_output_router.as_deref_mut() {
+                router.rollback_block();
+            }
             self.browser_audition.voices = audition_before;
             self.fail_midi_capture_render();
             for chain in self
@@ -297,6 +303,9 @@ impl SessionPlayback {
                 if let Some(router) = self.processor_midi_router.as_deref_mut() {
                     router.rollback_block();
                 }
+                if let Some(router) = self.multi_output_router.as_deref_mut() {
+                    router.rollback_block();
+                }
                 self.browser_audition.voices = audition_before;
                 self.fail_midi_capture_render();
                 if let Some(keyboard) = &mut self.computer_keyboard {
@@ -310,6 +319,9 @@ impl SessionPlayback {
             }
             self.foreign_arrangement.commit();
             if let Some(router) = self.processor_midi_router.as_deref_mut() {
+                router.commit_block();
+            }
+            if let Some(router) = self.multi_output_router.as_deref_mut() {
                 router.commit_block();
             }
             if self.clocks.playing {

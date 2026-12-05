@@ -42,6 +42,7 @@ mod instrument_move;
 mod instrument_removal;
 mod main_pass_delay;
 mod midi_capture;
+mod multi_output;
 mod mutable_checkpoint;
 mod processor_midi;
 mod render_work;
@@ -502,6 +503,7 @@ pub struct SessionPlayback {
     mutable_instruments: Vec<Option<MutableInstrumentTrackRuntime>>,
     foreign_arrangement: foreign_arrangement::ForeignArrangement,
     processor_midi_router: Option<Box<processor_midi::ProcessorMidiState>>,
+    multi_output_router: Option<Box<multi_output::MultiOutputState>>,
     mutable_onsets: MutableOnsetBuffer,
     mutable_events: Vec<hex_lattice::NativeInstrumentEvent>,
     retained_contexts: Vec<Option<Arc<crate::shared_analytic::SharedContextOwner>>>,

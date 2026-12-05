@@ -65,6 +65,7 @@ pub enum SessionPlaybackError {
     CandidateAlreadyUsed,
     Midi(crate::MidiTemplateError),
     ProcessorMidiRouting(crate::processor_midi_routing::ProcessorMidiRoutingError),
+    MultiOutputRouting(crate::multi_output_routing::MultiOutputError),
     Arrangement(&'static str),
 }
 
@@ -144,6 +145,7 @@ impl SessionPlaybackError {
             Self::CandidateAlreadyUsed => "session playback candidate has already been used",
             Self::Midi(error) => error.diagnostic_message(),
             Self::ProcessorMidiRouting(error) => error.message(),
+            Self::MultiOutputRouting(error) => error.message(),
             Self::Arrangement(message) => message,
             Self::SessionTempoUnavailable(error) => match error {
                 crate::PreparedTempoError::BeatToFrame(message)

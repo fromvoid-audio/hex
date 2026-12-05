@@ -944,6 +944,7 @@ impl SessionPlayback {
             mutable_instruments,
             foreign_arrangement,
             processor_midi_router: None,
+            multi_output_router: None,
             mutable_onsets: MutableOnsetBuffer::default(),
             mutable_events,
             tails: DetachedTailBank {

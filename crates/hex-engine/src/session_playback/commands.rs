@@ -241,6 +241,9 @@ impl SessionPlayback {
         if let Some(router) = self.processor_midi_router.as_deref_mut() {
             router.request_release_flush();
         }
+        if let Some(router) = self.multi_output_router.as_deref_mut() {
+            router.reset();
+        }
         let mut changed = self.clocks.performance_frame != 0;
         self.clocks.playing = false;
         self.monitor_source_releases = false;
@@ -516,6 +519,9 @@ impl SessionPlayback {
         self.foreign_arrangement.cut();
         if let Some(router) = self.processor_midi_router.as_deref_mut() {
             router.request_release_flush();
+        }
+        if let Some(router) = self.multi_output_router.as_deref_mut() {
+            router.reset();
         }
         for route in &mut self.route_state.routes {
             route.audio_release = None;

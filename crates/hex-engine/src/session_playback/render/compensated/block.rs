@@ -194,6 +194,9 @@ impl SessionPlayback {
             detached,
             detached_sends,
         };
+        if let Some(mo) = self.multi_output_router.as_deref_mut() {
+            mo.begin_chunk();
+        }
         let has_processor_midi = self.processor_midi_router.is_some();
         if has_processor_midi {
             let owner_count = self
@@ -346,6 +349,7 @@ impl SessionPlayback {
         }
 
         self.sum_compensated_tracks_and_returns_to_main(output, &ctx, scratch, capture)?;
+        self.flush_multi_output_routes(count, ctx.frame_offset, output, capture, false)?;
 
         // The handoff keeps flat detached track output post-fader. It joins
         // Main after current Returns and keeps its original track capture.
