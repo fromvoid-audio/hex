@@ -15,9 +15,7 @@ ROOT = Path(__file__).resolve().parents[2]
 SPEC = importlib.util.spec_from_file_location("identity_ci", ROOT / "scripts/local-ci.py")
 ci = importlib.util.module_from_spec(SPEC)
 sys.modules[SPEC.name] = ci
-source = (ROOT / "scripts/local-ci.py").read_bytes()
-ci._DELIVERY_RUNNER_SOURCE_SHA256 = hashlib.sha256(source).hexdigest()
-exec(compile(source, str(ROOT / "scripts/local-ci.py"), "exec", dont_inherit=True), ci.__dict__)
+SPEC.loader.exec_module(ci)
 DELIVERY_SPEC = importlib.util.spec_from_file_location("identity_delivery", ROOT / "scripts/hex-test-build.py")
 delivery = importlib.util.module_from_spec(DELIVERY_SPEC)
 sys.modules[DELIVERY_SPEC.name] = delivery

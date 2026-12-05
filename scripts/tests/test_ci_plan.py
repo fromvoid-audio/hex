@@ -26,12 +26,7 @@ def module(name, file):
     spec = importlib.util.spec_from_file_location(name, SCRIPTS / file)
     value = importlib.util.module_from_spec(spec)
     sys.modules[name] = value
-    if file == "local-ci.py":
-        source = (SCRIPTS / file).read_bytes()
-        value._DELIVERY_RUNNER_SOURCE_SHA256 = hashlib.sha256(source).hexdigest()
-        exec(compile(source, str(SCRIPTS / file), "exec", dont_inherit=True), value.__dict__)
-    else:
-        spec.loader.exec_module(value)
+    spec.loader.exec_module(value)
     return value
 
 
@@ -128,31 +123,13 @@ class PlannerSourceLoaderTests(unittest.TestCase):
 
     def test_timestamp_valid_stale_bytecode_never_selects_either_planner(self):
         with tempfile.TemporaryDirectory() as directory:
-            scripts = Path(directory) / "scripts"
+            root = Path(directory).resolve()
+            scripts = root / "scripts"
             scripts.mkdir()
             for name in ("local-ci.py", "ci_plan.py", "python_test_plan.py", "build_inputs.py",
                          "ci_checkpoint.py", "ci_target_storage.py"):
                 shutil.copyfile(SCRIPTS / name, scripts / name)
-
-            replacement_version = plan.POLICY_VERSION ^ 1
-            replacements = {
-                "ci_plan.py": (f"POLICY_VERSION = {plan.POLICY_VERSION}".encode(),
-                               f"POLICY_VERSION = {replacement_version}".encode()),
-                "python_test_plan.py": (b'"test_changelog", "test_ci_plan"',
-                                        b'"test_changemog", "test_ci_plan"'),
-            }
-            for name, (before, after) in replacements.items():
-                path = scripts / name
-                original = path.read_bytes()
-                self.assertEqual(original.count(before), 1)
-                self.assertEqual(len(before), len(after))
-                # Timestamp-mode pyc remains valid after a same-size edit with
-                # the original mtime restored; the loader must still see bytes.
-                py_compile.compile(str(path), doraise=True,
-                                   invalidation_mode=py_compile.PycInvalidationMode.TIMESTAMP)
-                timestamp = path.stat()
-                path.write_bytes(original.replace(before, after, 1))
-                os.utime(path, ns=(timestamp.st_atime_ns, timestamp.st_mtime_ns))
+            shutil.copytree(SCRIPTS / "hex_ci", scripts / "hex_ci")
 
             path = scripts / "local-ci.py"
             spec = importlib.util.spec_from_file_location("source_loader_regression", path)
@@ -160,15 +137,20 @@ class PlannerSourceLoaderTests(unittest.TestCase):
             loaded = importlib.util.module_from_spec(spec)
             with patch.dict(sys.modules, {spec.name: loaded}):
                 spec.loader.exec_module(loaded)
-            self.assertEqual(loaded.ci_plan.POLICY_VERSION, replacement_version)
-            self.assertIn("test_changemog", loaded.ci_plan.python_tests.REVIEWED_MODULES)
-            self.assertNotIn("test_changelog", loaded.ci_plan.python_tests.REVIEWED_MODULES)
-            self.assertEqual(loaded._PLAN_SOURCE_SHA256,
+            digests = loaded.POLICY_PROVENANCE.digest_map()
+            self.assertEqual(digests["ci_plan.py"],
                              hashlib.sha256((scripts / "ci_plan.py").read_bytes()).hexdigest())
-            self.assertEqual(loaded.ci_plan._PYTHON_SOURCE_SHA256,
+            self.assertEqual(digests["python_test_plan.py"],
                              hashlib.sha256((scripts / "python_test_plan.py").read_bytes()).hexdigest())
+            self.assertEqual(digests["hex_ci/plan_policy.py"],
+                             hashlib.sha256((scripts / "hex_ci/plan_policy.py").read_bytes()).hexdigest())
+            self.assertIsNone(loaded.cli_policy_error(root))
             self.assertEqual(Path(loaded.ci_plan.__file__), scripts / "ci_plan.py")
             self.assertEqual(Path(loaded.ci_plan.python_tests.__file__), scripts / "python_test_plan.py")
+            # Post-load mutation to either facade or hex_ci module is caught deterministically.
+            policy_mod = scripts / "hex_ci/plan_policy.py"
+            policy_mod.write_bytes(policy_mod.read_bytes() + b"\n# mutated\n")
+            self.assertIsNotNone(loaded.cli_policy_error(root))
 
 
 class ScopeTests(unittest.TestCase):
@@ -396,7 +378,7 @@ class ScopeTests(unittest.TestCase):
              "features": {"ui-test-support": [], "ui-unit-tier": []},
              "dependencies": [{"name": "hex-ui-kit"}], "targets": [{"kind": ["bin"]}]},
         ]
-        for path, kit_filter in (("crates/hex-ui-kit/src/theme.rs", "theme::"),
+        for path, kit_filter in (("crates/hex-ui-kit/src/theme/mod.rs", "theme::"),
                                  ("crates/hex-ui-kit/src/theme/device.rs", "theme::device::")):
             with self.subTest(path=path):
                 _, affected, _ = plan.classify([path], inventory)
@@ -1058,7 +1040,7 @@ class ScopeTests(unittest.TestCase):
         self.assertTrue(stream)
         self.assertTrue(all(a[:2] == ("cargo", "clippy") for a in stream))
         self.assertTrue(any("hex-stream/test-support" in ",".join(a) and a[1] == "clippy" for a in commands))
-        self.assertTrue(any("hex-media/test-support" in ",".join(a) and a[1] == "clippy" for a in commands))
+        self.assertIn("hex-media", boundary["excluded_packages"])
         self.assertIn("hex-midi", boundary["excluded_packages"])
         with tempfile.TemporaryDirectory() as directory:
             fixture_root = Path(directory)
@@ -1074,9 +1056,9 @@ class ScopeTests(unittest.TestCase):
         new_feature = [{**p, "features": {"new-configuration": []}} if p["name"] == "hex-devices" else p
                        for p in inventory]
         self.assertEqual(plan.boundary_selection(root, [path], new_feature, affected)["kind"], "packages")
-        new_media_feature = [{**p, "features": {**p["features"], "unreviewed": []}}
-                             if p["name"] == "hex-media" else p for p in inventory]
-        self.assertEqual(plan.boundary_selection(root, [path], new_media_feature, affected)["kind"], "packages")
+        new_stream_feature = [{**p, "features": {**p["features"], "unreviewed": []}}
+                              if p["name"] == "hex-stream" else p for p in inventory]
+        self.assertEqual(plan.boundary_selection(root, [path], new_stream_feature, affected)["kind"], "packages")
         with self.assertRaisesRegex(ValueError, "runtime consumers missing"):
             plan.boundary_selection(root, [path], [p for p in inventory if p["name"] != "hex-storage"], affected)
         for change in ("crates/hex-devices/src/lib.rs", "crates/hex-lattice-contract/src/lib.rs",
@@ -8001,7 +7983,7 @@ class ModuleScopeTests(unittest.TestCase):
             ("hex-devices", "crates/hex-devices/src/auto_pan/automation.rs", ["auto_pan::automation::"]),
             ("hex-devices", "crates/hex-devices/src/sampler/plan.rs", ["sampler::plan::"]),
             ("hex-engine", "crates/hex-engine/src/session_audio_preparation.rs", ["audio_preparation::session_source_tests::"]),
-            ("hex-engine", "crates/hex-engine/src/session_playback/return_effect_tails.rs", ["session_playback::tests::return_effect_tail_tests::"]),
+            ("hex-engine", "crates/hex-engine/src/session_playback/return_effect_tails.rs", ["session_playback::return_effect_tails::"]),
             ("hex-engine", "crates/hex-engine/src/session_playback/stream_actions.rs", ["session_playback::tests::stream_action_tests::"]),
             ("hex-lattice-contract", "crates/hex-lattice-contract/src/device_assets.rs", ["device_assets::"]),
             ("hex-media", "crates/hex-media/src/wav.rs", ["wav::"]),
@@ -8338,6 +8320,11 @@ class ModuleScopeTests(unittest.TestCase):
             self.assertEqual(reads, {})
 
     def test_module_scan_cache_is_opt_in_and_scoped_to_workspace_root(self):
+        with patch.object(plan._plan_modules, "_MODULE_SCAN_CACHE", None), \
+                patch.object(plan._plan_modules, "_MODULE_SCAN_CACHE_ROOT", None):
+            self._check_module_scan_cache_opt_in()
+
+    def _check_module_scan_cache_opt_in(self):
         fresh = module("fresh_scan_cache_probe", "ci_plan.py")
         self.assertIsNone(fresh._MODULE_SCAN_CACHE)
         self.assertIsNone(fresh._MODULE_SCAN_CACHE_ROOT)

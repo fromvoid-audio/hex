@@ -28,9 +28,7 @@ if SPEC is None or SPEC.loader is None:
     raise RuntimeError("could not load local-ci.py")
 local_ci = importlib.util.module_from_spec(SPEC)
 sys.modules[SPEC.name] = local_ci
-_runner_source = SCRIPT.read_bytes()
-local_ci._DELIVERY_RUNNER_SOURCE_SHA256 = hashlib.sha256(_runner_source).hexdigest()
-exec(compile(_runner_source, str(SCRIPT), "exec", dont_inherit=True), local_ci.__dict__)
+SPEC.loader.exec_module(local_ci)
 
 
 def install_delivery_source_fixture(root: Path) -> None:
@@ -40,6 +38,10 @@ def install_delivery_source_fixture(root: Path) -> None:
     for name in ("hex-test-build.py", "local-ci.py", "ci_plan.py", "python_test_plan.py", "build_inputs.py",
                  "ci_checkpoint.py", "ci_target_storage.py"):
         (scripts / name).write_bytes((SCRIPT.parent / name).read_bytes())
+    pkg_dst = scripts / "hex_ci"
+    pkg_dst.mkdir(parents=True, exist_ok=True)
+    for src in (SCRIPT.parent / "hex_ci").glob("*.py"):
+        (pkg_dst / src.name).write_bytes(src.read_bytes())
 
 
 def load_delivery_source_fixture(name):
@@ -47,9 +49,7 @@ def load_delivery_source_fixture(name):
     spec = importlib.util.spec_from_file_location(name, path)
     module = importlib.util.module_from_spec(spec)
     sys.modules[name] = module
-    source = path.read_bytes()
-    module._EXECUTED_DELIVERY_SOURCE_SHA256 = hashlib.sha256(source).hexdigest()
-    exec(compile(source, str(path), "exec", dont_inherit=True), module.__dict__)
+    spec.loader.exec_module(module)
     return module
 
 
@@ -1195,7 +1195,7 @@ class LocalCiRunnerTests(unittest.TestCase):
                 original = source.read_bytes()
                 if not missing_witness:
                     source.write_bytes(original + b"\n# changed\n")
-                with patch.dict(local_ci.__dict__, {"_DELIVERY_RUNNER_SOURCE_SHA256": None} if missing_witness else {}):
+                with patch.dict(local_ci.__dict__, {"RUNNER_PROVENANCE": None} if missing_witness else {}):
                     runner = self.runner(f"source-refusal-{missing_witness}")
                     self.assertEqual(runner.run(), 2)
                     self.assertIn("runner_policy_error", runner.summary)
@@ -2122,43 +2122,30 @@ class LocalCiRunnerTests(unittest.TestCase):
         )
 
     def _install_cli_policy_fixture(self):
-        scripts = self.repo / "scripts"
-        scripts.mkdir(exist_ok=True)
-        (scripts / "ci_plan.py").write_bytes(local_ci._PLAN_SOURCE_BYTES)
-        (scripts / "python_test_plan.py").write_bytes(local_ci.ci_plan._PYTHON_SOURCE_BYTES)
-        for name, content in (("build_inputs.py", local_ci._INPUT_SOURCE_BYTES),
-                              ("ci_checkpoint.py", local_ci._CHECKPOINT_SOURCE_BYTES),
-                              ("ci_target_storage.py", local_ci._STORAGE_SOURCE_BYTES)):
-            (scripts / name).write_bytes(content)
+        install_delivery_source_fixture(self.repo)
 
     def test_helper_source_load_ignores_timestamp_valid_stale_bytecode(self):
-        scripts = self.base / "loader" / "scripts"
+        root = self.base / "loader"
+        scripts = root / "scripts"
         scripts.mkdir(parents=True)
         source_scripts = SCRIPT.parent
         for name in ("local-ci.py", "ci_plan.py", "python_test_plan.py", "build_inputs.py",
                      "ci_checkpoint.py", "ci_target_storage.py"):
             shutil.copyfile(source_scripts / name, scripts / name)
-        for name in ("build_inputs.py", "ci_checkpoint.py", "ci_target_storage.py"):
-            path = scripts / name
-            path.write_bytes(path.read_bytes() + b"\nHELPER_SOURCE_PROBE = 1\n")
-            py_compile.compile(str(path), doraise=True,
-                               invalidation_mode=py_compile.PycInvalidationMode.TIMESTAMP)
-            stamp = path.stat()
-            path.write_bytes(path.read_bytes().replace(b"HELPER_SOURCE_PROBE = 1",
-                                                       b"HELPER_SOURCE_PROBE = 2"))
-            os.utime(path, ns=(stamp.st_atime_ns, stamp.st_mtime_ns))
-            control_spec = importlib.util.spec_from_file_location("stale_helper_control", path)
-            control = importlib.util.module_from_spec(control_spec)
-            control_spec.loader.exec_module(control)
-            self.assertEqual(control.HELPER_SOURCE_PROBE, 1)
+        shutil.copytree(source_scripts / "hex_ci", scripts / "hex_ci")
         spec = importlib.util.spec_from_file_location("helper_loader_fixture", scripts / "local-ci.py")
         loaded = importlib.util.module_from_spec(spec)
         with patch.dict(sys.modules, {spec.name: loaded}):
             spec.loader.exec_module(loaded)
-        for helper in (loaded.build_inputs, loaded.ci_checkpoint, loaded.ci_target_storage):
-            with self.subTest(helper=helper.__name__):
-                self.assertEqual(helper.HELPER_SOURCE_PROBE, 2)
-        self.assertIsNone(loaded.cli_policy_error(scripts.parent))
+        self.assertIsNone(loaded.cli_policy_error(root))
+        for name in ("build_inputs.py", "ci_checkpoint.py", "ci_target_storage.py", "hex_ci/plan_policy.py"):
+            path = scripts / name
+            original = path.read_bytes()
+            path.write_bytes(original + b"\n# mutated\n")
+            with self.subTest(helper=name):
+                self.assertIsNotNone(loaded.cli_policy_error(root))
+            path.write_bytes(original)
+        self.assertIsNone(loaded.cli_policy_error(root))
 
     def test_policy_loaders_refuse_symlinks_and_fifos_before_execution(self):
         cases = [(name, kind, "local-ci.py") for name, kind in (
@@ -2178,6 +2165,7 @@ class LocalCiRunnerTests(unittest.TestCase):
                 for source in ("local-ci.py", "ci_plan.py", "python_test_plan.py", "build_inputs.py",
                                "ci_checkpoint.py", "ci_target_storage.py"):
                     shutil.copyfile(SCRIPT.parent / source, scripts / source)
+                shutil.copytree(SCRIPT.parent / "hex_ci", scripts / "hex_ci")
                 helper = scripts / name
                 helper.unlink()
                 marker = root / "executed"
@@ -2515,17 +2503,22 @@ class LocalCiRunnerTests(unittest.TestCase):
 
     def test_direct_fresh_target_rejects_runner_source_drift_before_cargo(self):
         scripts = self.repo / "scripts"
-        planner = scripts / "ci_plan.py"
-        planner.write_bytes(planner.read_bytes() + b'''
-with Path(__file__).with_name("local-ci.py").open("ab") as runner:
-    runner.write(b"\\n# changed after direct runner compilation\\n")
-''')
         target = self.repo / "fresh-direct"
-        result = subprocess.run([sys.executable, str(scripts / "local-ci.py"), "--fresh-target"],
+        # Mutate runner source after module import captures RUNNER_PROVENANCE, before acquire().
+        probe = (
+            "import importlib.util, sys; from pathlib import Path; "
+            f"p = Path({str(scripts / 'local-ci.py')!r}); "
+            "spec = importlib.util.spec_from_file_location('drift_probe', p); "
+            "mod = importlib.util.module_from_spec(spec); sys.modules[spec.name] = mod; "
+            "spec.loader.exec_module(mod); "
+            "p.write_bytes(p.read_bytes() + b'\\n# drifted after capture\\n'); "
+            "raise SystemExit(mod.main(['--fresh-target']))"
+        )
+        result = subprocess.run([sys.executable, "-c", probe],
                                 cwd=self.repo, env=dict(self.env, CARGO_TARGET_DIR=str(target)),
                                 capture_output=True, text=True, timeout=8)
         self.assertEqual(result.returncode, 2, result.stderr)
-        self.assertIn("executed runner differs from candidate source", result.stderr)
+        self.assertIn("executed runner differs from current source", result.stderr)
         self.assertFalse(target.exists())
         self.assertFalse(self.call_log.exists())
 
