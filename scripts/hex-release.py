@@ -32,39 +32,16 @@ import subprocess
 import sys
 import tempfile
 
-ROOT = Path(__file__).resolve().parent.parent
+_SCRIPTS_DIR = Path(__file__).resolve().parent
+ROOT = _SCRIPTS_DIR.parent
+if str(_SCRIPTS_DIR) not in sys.path:
+    sys.path.insert(0, str(_SCRIPTS_DIR))
 
-
-def _delivery_source(path: Path) -> bytes:
-    """Read the delivery source from an opened regular file without links."""
-    directory = os.open(path.parent, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
-    try:
-        descriptor = os.open(path.name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=directory)
-        try:
-            if not stat.S_ISREG(os.fstat(descriptor).st_mode):
-                raise RuntimeError("delivery source is not a regular file")
-            with os.fdopen(descriptor, "rb", closefd=False) as source:
-                return source.read()
-        finally:
-            os.close(descriptor)
-    finally:
-        os.close(directory)
+from hex_ci.source_provenance import load_sibling_module, read_regular_source as _delivery_source
 
 
 def module(name, filename):
-    spec = importlib.util.spec_from_file_location(name, ROOT / "scripts" / filename)
-    if spec is None or spec.loader is None:
-        raise RuntimeError("release dependency unavailable")
-    value = importlib.util.module_from_spec(spec)
-    sys.modules[name] = value
-    if filename == "hex-test-build.py":
-        # Delivery authority must reflect source bytes, not a timestamp-valid pyc.
-        source = _delivery_source(Path(spec.origin))
-        value._EXECUTED_DELIVERY_SOURCE_SHA256 = hashlib.sha256(source).hexdigest()
-        exec(compile(source, spec.origin, "exec", dont_inherit=True), value.__dict__)
-    else:
-        spec.loader.exec_module(value)
-    return value
+    return load_sibling_module(name, ROOT / "scripts" / filename, owner="release dependency")
 
 
 delivery = module("hex_release_delivery", "hex-test-build.py")

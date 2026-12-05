@@ -15,33 +15,18 @@ import subprocess
 import sys
 import tempfile
 
-ROOT = Path(__file__).resolve().parent.parent
+_SCRIPTS_DIR = Path(__file__).resolve().parent
+ROOT = _SCRIPTS_DIR.parent
+if str(_SCRIPTS_DIR) not in sys.path:
+    sys.path.insert(0, str(_SCRIPTS_DIR))
 
+from hex_ci.source_provenance import load_sibling_module, read_regular_source as _delivery_source
 
-def _delivery_source(path: Path) -> bytes:
-    """Read the delivery source from an opened regular file without links."""
-    directory = os.open(path.parent, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
-    try:
-        descriptor = os.open(path.name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=directory)
-        try:
-            if not stat.S_ISREG(os.fstat(descriptor).st_mode):
-                raise RuntimeError("delivery source is not a regular file")
-            with os.fdopen(descriptor, "rb", closefd=False) as source:
-                return source.read()
-        finally:
-            os.close(descriptor)
-    finally:
-        os.close(directory)
-
-
-SPEC = importlib.util.spec_from_file_location("hex_launch_delivery", ROOT / "scripts/hex-test-build.py")
-if SPEC is None or SPEC.loader is None:
-    raise RuntimeError("launch delivery dependency unavailable")
-delivery = importlib.util.module_from_spec(SPEC)
-# Delivery authority must reflect source bytes, not a timestamp-valid pyc.
-_SOURCE = _delivery_source(Path(SPEC.origin))
-delivery._EXECUTED_DELIVERY_SOURCE_SHA256 = hashlib.sha256(_SOURCE).hexdigest()
-exec(compile(_SOURCE, SPEC.origin, "exec", dont_inherit=True), delivery.__dict__)
+delivery = load_sibling_module(
+    "hex_launch_delivery",
+    ROOT / "scripts/hex-test-build.py",
+    owner="launch delivery",
+)
 
 
 def optimized_scanner() -> Path:

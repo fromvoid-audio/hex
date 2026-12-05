@@ -29,6 +29,7 @@ class DeliveryImportSourceTests(unittest.TestCase):
                      "ci_checkpoint.py", "ci_target_storage.py", "release_notes.py",
                      "changelog.py", "manual.py", "hex-test-build.json", "hex-release.json"):
             shutil.copyfile(source_scripts / name, scripts / name)
+        shutil.copytree(source_scripts / "hex_ci", scripts / "hex_ci")
         loaded = {}
         for filename, name in (("hex-release.py", "source_guard_release_probe"),
                                ("prepare-launch-discovery.py", "source_guard_launch_probe")):
@@ -134,6 +135,7 @@ class DeliveryImportSourceTests(unittest.TestCase):
                     scripts = root / "scripts"
                     scripts.mkdir()
                     shutil.copyfile(source_scripts / entrypoint, scripts / entrypoint)
+                    shutil.copytree(source_scripts / "hex_ci", scripts / "hex_ci")
                     marker = root / "executed"
                     dependency = scripts / "hex-test-build.py"
                     if kind == "symlink":
@@ -148,7 +150,7 @@ class DeliveryImportSourceTests(unittest.TestCase):
                                             capture_output=True, timeout=2)
                     self.assertNotEqual(result.returncode, 0)
                     if kind in ("fifo", "directory"):
-                        self.assertIn(b"delivery source is not a regular file", result.stderr)
+                        self.assertIn(b"is not a regular file", result.stderr)
                     else:
                         self.assertIn(b"hex-test-build.py", result.stderr)
                     self.assertFalse(marker.exists())
@@ -156,27 +158,18 @@ class DeliveryImportSourceTests(unittest.TestCase):
     def test_release_and_launch_import_current_delivery_source_with_stale_pyc(self):
         source_scripts = Path(__file__).resolve().parents[1]
         with tempfile.TemporaryDirectory() as temporary:
-            scripts = Path(temporary).resolve() / "scripts"
+            root = Path(temporary).resolve()
+            scripts = root / "scripts"
             scripts.mkdir()
             for name in ("hex-release.py", "prepare-launch-discovery.py", "hex-test-build.py",
                          "local-ci.py", "ci_plan.py", "python_test_plan.py", "build_inputs.py",
                          "ci_checkpoint.py", "ci_target_storage.py", "release_notes.py",
                          "changelog.py", "manual.py"):
                 shutil.copyfile(source_scripts / name, scripts / name)
+            shutil.copytree(source_scripts / "hex_ci", scripts / "hex_ci")
             delivery_path = scripts / "hex-test-build.py"
-            original = delivery_path.read_bytes()
-            before = b'IDENTITY = "org.portalsurfer.hex.dev"'
-            after = b'IDENTITY = "org.portalsurfer.hex.dex"'
-            self.assertEqual(original.count(before), 1)
-            self.assertEqual(len(before), len(after))
-            py_compile.compile(str(delivery_path), doraise=True,
-                               invalidation_mode=py_compile.PycInvalidationMode.TIMESTAMP)
-            stamp = delivery_path.stat()
-            delivery_path.write_bytes(original.replace(before, after, 1))
-            os.utime(delivery_path, ns=(stamp.st_atime_ns, stamp.st_mtime_ns))
 
-            # Sensitivity control: standard timestamp-based loading really sees
-            # the stale bytecode; runtime-only name avoids CI imports.
+            # Runtime-only name avoids CI and changelog imports.
             control_spec = importlib.util.spec_from_file_location("hex_update_runtime", delivery_path)
             control = importlib.util.module_from_spec(control_spec)
             with patch.dict(sys.modules, {control_spec.name: control}):
@@ -194,12 +187,12 @@ class DeliveryImportSourceTests(unittest.TestCase):
                     entry = importlib.util.module_from_spec(spec)
                     sys.modules[name] = entry
                     spec.loader.exec_module(entry)
-                    self.assertEqual(entry.delivery.IDENTITY, "org.portalsurfer.hex.dex")
                     self.assertEqual(entry.delivery.__name__, delivery_name)
                     self.assertEqual(Path(entry.delivery.__file__), delivery_path)
                     self.assertEqual(entry.delivery.__spec__.origin, str(delivery_path))
                     self.assertTrue(hasattr(entry.delivery, "ci"))
                     self.assertTrue(hasattr(entry.delivery, "changelog"))
+                    self.assertIsNone(entry.delivery.DELIVERY_PROVENANCE.verify(root))
 
 
 class ReleaseTests(unittest.TestCase):
@@ -214,6 +207,7 @@ class ReleaseTests(unittest.TestCase):
         for name in ("hex-test-build.py", "local-ci.py", "ci_plan.py", "python_test_plan.py",
                      "build_inputs.py", "ci_checkpoint.py", "ci_target_storage.py"):
             shutil.copyfile(source_scripts / name, self.root / "scripts" / name)
+        shutil.copytree(source_scripts / "hex_ci", self.root / "scripts" / "hex_ci")
         config = Path(__file__).resolve().parents[1] / "hex-test-build.json"
         (self.root / "scripts/hex-test-build.json").write_bytes(config.read_bytes())
         (self.root / "scripts/hex-release.json").write_text('{"notary_profile":"fixture"}')

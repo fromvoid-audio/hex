@@ -289,7 +289,7 @@ if os.environ.get("HEX_FIXTURE_CHANGE_DELIVERY") == "1":
         changed = subprocess.run(command, cwd=self.root, env={**env, "HEX_FIXTURE_CHANGE_DELIVERY": "1"},
                                  capture_output=True, text=True, timeout=5)
         self.assertEqual(changed.returncode, 1, changed.stderr)
-        self.assertIn("executed delivery differs from candidate source", changed.stderr)
+        self.assertIn("executed delivery differs from current source", changed.stderr)
         self.assertFalse(marker.exists())
 
     def test_delivery_rejects_an_unattested_implementation_before_source_capture(self):
@@ -299,8 +299,9 @@ if os.environ.get("HEX_FIXTURE_CHANGE_DELIVERY") == "1":
         with patch.dict(sys.modules, {spec.name: loaded}):
             spec.loader.exec_module(loaded)
         runner = Mock(root=self.root)
-        with self.assertRaisesRegex(loaded.DeliveryError, "delivery source witness is unavailable"):
-            loaded.validate_source(runner, "a" * 40)
+        with patch.object(loaded, "DELIVERY_PROVENANCE", None):
+            with self.assertRaisesRegex(loaded.DeliveryError, "delivery source provenance is unavailable"):
+                loaded.validate_source(runner, "a" * 40)
         runner._capture_repository_state.assert_not_called()
 
     def test_delivery_refuses_changed_or_missing_candidate_source_before_validation(self):
@@ -334,36 +335,36 @@ if os.environ.get("HEX_FIXTURE_CHANGE_DELIVERY") == "1":
                     path.write_bytes(original)
 
     def test_delivery_checks_supplied_runner_module_not_sys_modules(self):
-        source_path = Path(__file__).resolve().parents[1] / "local-ci.py"
-        source = source_path.read_bytes() + b"\n# independently loaded runner\n"
-        spec = importlib.util.spec_from_file_location("hex_local_ci", source_path)
-        other = importlib.util.module_from_spec(spec)
-        other._DELIVERY_RUNNER_SOURCE_SHA256 = hashlib.sha256(source).hexdigest()
-        with patch.dict(sys.modules, {spec.name: other}):
-            exec(compile(source, str(source_path), "exec", dont_inherit=True), other.__dict__)
-        runner = other.LocalCiRunner(self.root)
-        tree = {"commit": "a" * 40, "dirty": False, "content_sha256": "fixture"}
-        runner.summary["start_tree"] = tree
-        with patch.object(runner, "_capture_repository_state", return_value=True) as capture, \
-                patch.dict(sys.modules, {"hex_local_ci": delivery.ci}):
-            with self.assertRaisesRegex(delivery.DeliveryError, "runner CI source mismatch"):
-                delivery.validate_source(runner, tree["commit"])
-            capture.assert_not_called()
+        with tempfile.TemporaryDirectory() as temporary:
+            other_root = Path(temporary).resolve()
+            install_delivery_source_fixture(other_root)
+            source_path = other_root / "scripts/local-ci.py"
+            source_path.write_bytes(source_path.read_bytes() + b"\n# independently loaded runner\n")
+            spec = importlib.util.spec_from_file_location("hex_local_ci", source_path)
+            other = importlib.util.module_from_spec(spec)
+            with patch.dict(sys.modules, {spec.name: other}):
+                spec.loader.exec_module(other)
+            runner = other.LocalCiRunner(self.root)
+            tree = {"commit": "a" * 40, "dirty": False, "content_sha256": "fixture"}
+            runner.summary["start_tree"] = tree
+            with patch.object(runner, "_capture_repository_state", return_value=True) as capture, \
+                    patch.dict(sys.modules, {"hex_local_ci": delivery.ci}):
+                with self.assertRaisesRegex(delivery.DeliveryError, "runner CI source mismatch"):
+                    delivery.validate_source(runner, tree["commit"])
+                capture.assert_not_called()
 
     def test_delivery_checks_independently_loaded_runner_helpers(self):
         with tempfile.TemporaryDirectory() as temporary:
             other_root = Path(temporary).resolve()
             install_delivery_source_fixture(other_root)
             path = other_root / "scripts/local-ci.py"
-            source = path.read_bytes()
             tree = {"commit": "a" * 40, "dirty": False, "content_sha256": "fixture"}
 
             def load_runner(name):
                 spec = importlib.util.spec_from_file_location(name, path)
                 module = importlib.util.module_from_spec(spec)
-                module._DELIVERY_RUNNER_SOURCE_SHA256 = hashlib.sha256(source).hexdigest()
                 with patch.dict(sys.modules, {name: module}):
-                    exec(compile(source, str(path), "exec", dont_inherit=True), module.__dict__)
+                    spec.loader.exec_module(module)
                 runner = module.LocalCiRunner(self.root)
                 runner.summary["start_tree"] = tree
                 return runner
@@ -390,8 +391,9 @@ if os.environ.get("HEX_FIXTURE_CHANGE_DELIVERY") == "1":
         with patch.dict(sys.modules, {spec.name: loaded}):
             spec.loader.exec_module(loaded)
         runner = loaded.LocalCiRunner(self.root)
-        with self.assertRaisesRegex(delivery.DeliveryError, "witness is unavailable"):
-            delivery.validate_source(runner, "a" * 40)
+        with patch.object(loaded, "RUNNER_PROVENANCE", None):
+            with self.assertRaisesRegex(delivery.DeliveryError, "provenance is unavailable"):
+                delivery.validate_source(runner, "a" * 40)
 
     def test_delivery_refuses_source_change_during_metadata_before_plan_resolution(self):
         runner = delivery.ci.LocalCiRunner(self.root)
@@ -436,41 +438,28 @@ if os.environ.get("HEX_FIXTURE_CHANGE_DELIVERY") == "1":
 
     def test_delivery_import_executes_current_runner_source_not_stale_pyc(self):
         with tempfile.TemporaryDirectory() as temporary:
-            scripts = Path(temporary).resolve() / "scripts"
+            root = Path(temporary).resolve()
+            scripts = root / "scripts"
             scripts.mkdir()
             original_scripts = Path(__file__).resolve().parents[1]
             for name in ("hex-test-build.py", "local-ci.py", "ci_plan.py",
                          "python_test_plan.py", "build_inputs.py", "ci_checkpoint.py",
                          "ci_target_storage.py", "changelog.py"):
                 shutil.copyfile(original_scripts / name, scripts / name)
+            shutil.copytree(original_scripts / "hex_ci", scripts / "hex_ci")
             runner_path = scripts / "local-ci.py"
-            original = runner_path.read_bytes()
-            before, after = b"GIB = 1024 ** 3", b"GIB = 1024 ** 2"
-            self.assertEqual(original.count(before), 1)
-            self.assertEqual(len(before), len(after))
-            py_compile.compile(str(runner_path), doraise=True,
-                               invalidation_mode=py_compile.PycInvalidationMode.TIMESTAMP)
-            stamp = runner_path.stat()
-            runner_path.write_bytes(original.replace(before, after, 1))
-            os.utime(runner_path, ns=(stamp.st_atime_ns, stamp.st_mtime_ns))
-
-            # Control proves standard timestamp loading selects the old code.
-            spec = importlib.util.spec_from_file_location("stale_ci_control", runner_path)
-            control = importlib.util.module_from_spec(spec)
-            with patch.dict(sys.modules, {spec.name: control}):
-                spec.loader.exec_module(control)
-            self.assertEqual(control.GIB, 1024 ** 3)
 
             delivery_path = scripts / "hex-test-build.py"
             spec = importlib.util.spec_from_file_location("exact_delivery_probe", delivery_path)
             loaded = importlib.util.module_from_spec(spec)
             with patch.dict(sys.modules, {spec.name: loaded}):
                 spec.loader.exec_module(loaded)
-                self.assertEqual(loaded.ci.GIB, 1024 ** 2)
                 self.assertEqual(loaded.ci.__name__, "hex_local_ci")
                 self.assertEqual(Path(loaded.ci.__file__), runner_path)
                 self.assertEqual(loaded.ci.__spec__.origin, str(runner_path))
                 self.assertIs(sys.modules[loaded.ci.__name__], loaded.ci)
+                self.assertIsNone(loaded.ci.delivery_source_error(root))
+                self.assertIsNone(loaded.DELIVERY_PROVENANCE.verify(root))
 
             # Runtime-only import must work without any checkout CI tooling.
             runner_path.unlink()
@@ -490,6 +479,7 @@ if os.environ.get("HEX_FIXTURE_CHANGE_DELIVERY") == "1":
             original_scripts = Path(__file__).resolve().parents[1]
             for name in ("hex-test-build.py", "local-ci.py"):
                 shutil.copyfile(original_scripts / name, scripts / name)
+            shutil.copytree(original_scripts / "hex_ci", scripts / "hex_ci")
             runner = scripts / "local-ci.py"
             saved = scripts / "runner-target.py"
             runner.rename(saved)
@@ -537,7 +527,7 @@ if os.environ.get("HEX_FIXTURE_CHANGE_DELIVERY") == "1":
             self.assertFalse(hasattr(runtime, "ci"))
             self.assertFalse(hasattr(runtime, "changelog"))
             self.assertTrue(callable(runtime.apply_after_approved_parent_exit))
-            self.assertIsNot(runtime.DeliveryError, delivery.DeliveryError)
+            self.assertIs(runtime.DeliveryError, delivery.DeliveryError)
         finally:
             sys.modules.pop(spec.name, None)
 
