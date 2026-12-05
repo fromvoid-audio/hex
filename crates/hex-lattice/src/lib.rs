@@ -43,6 +43,7 @@ mod modulation_graph_tests;
 mod modulation_note_counter;
 mod modulation_note_events;
 mod modulation_note_gate;
+mod modulation_note_snapshots;
 mod modulation_ramp;
 mod modulation_runtime;
 mod modulation_source_routes;
@@ -93,6 +94,7 @@ pub use modulation::{
     MAX_MODULATION_BLOCK_FRAMES, MAX_MODULATION_ROUTES, MAX_MODULATION_SOURCES, ModulationBlock,
     ModulationRoute, ModulationTarget, PreparedModulation, PreparedPressureRoute,
 };
+pub use modulation_note_snapshots::MAX_NOTE_SNAPSHOT_NOTES;
 pub use modulation_ramp::ModulationRampCurve;
 pub use modulation_runtime::ModulationRuntime;
 pub use modulation_source_routes::{SourceModulationParameter, SourceModulationRoute};

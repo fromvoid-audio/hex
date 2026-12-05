@@ -1,4 +1,4 @@
-//! Immutable built-in modulator registry covering all 16 native modulator codecs.
+//! Immutable built-in modulator registry covering all 17 native modulator codecs.
 //!
 //! `hex-engine` resolves modulator validation, output preparation, identity-range
 //! rules, and source-to-source target parameters through `native_modulator_registry()`
@@ -6,7 +6,7 @@
 
 use super::{
     adsr, ahd_release, audio_rate, button, buttons, envelope_follower, lfo, macro_four,
-    macro_value, math, mix, note_counter, note_pressure, ramp, random_hold, steps,
+    macro_value, math, mix, note_counter, note_pressure, note_snapshots, ramp, random_hold, steps,
 };
 use hex_lattice::{
     ModulationSourceId, ModulatorPreparationContext, ModulatorPreparedOutput,
@@ -493,6 +493,43 @@ impl NativeModulatorDefinition for NotePressureModulator {
     }
 }
 
+struct NoteSnapshotsModulator;
+impl NativeModulatorDefinition for NoteSnapshotsModulator {
+    fn type_id(&self) -> DeviceTypeId {
+        note_snapshots::TYPE_ID
+    }
+    fn display_name(&self) -> &'static str {
+        "note snapshots"
+    }
+    fn output_count(&self) -> usize {
+        note_snapshots::OUTPUT_COUNT
+    }
+    fn uses_identity_range(&self) -> bool {
+        true
+    }
+    fn default_state(&self) -> Result<NativeDeviceState, Error> {
+        note_snapshots::Settings::default().encode()
+    }
+    fn validate_state(&self, state: &NativeDeviceState) -> Result<(), Error> {
+        note_snapshots::Settings::decode(state).map(|_| ())
+    }
+    fn prepare_outputs(
+        &self,
+        id: ModulationSourceId,
+        state: &NativeDeviceState,
+        context: ModulatorPreparationContext,
+        out: &mut Vec<ModulatorPreparedOutput>,
+    ) -> Result<(), Error> {
+        let settings = note_snapshots::Settings::decode(state)?;
+        for number in 1..=note_snapshots::OUTPUT_COUNT as u32 {
+            let output = ModulationOutputId::new(number)?;
+            let source = settings.prepare(id, context.sample_rate, output)?;
+            out.push(ModulatorPreparedOutput { output, source });
+        }
+        Ok(())
+    }
+}
+
 struct RampModulator;
 impl NativeModulatorDefinition for RampModulator {
     fn type_id(&self) -> DeviceTypeId {
@@ -592,7 +629,7 @@ impl NativeModulatorDefinition for StepsModulator {
     }
 }
 
-static BUILTIN_MODULATORS: [&dyn NativeModulatorDefinition; 16] = [
+static BUILTIN_MODULATORS: [&dyn NativeModulatorDefinition; 17] = [
     &AdsrModulator,
     &AhdReleaseModulator,
     &AudioRateModulator,
@@ -606,12 +643,13 @@ static BUILTIN_MODULATORS: [&dyn NativeModulatorDefinition; 16] = [
     &MixModulator,
     &NoteCounterModulator,
     &NotePressureModulator,
+    &NoteSnapshotsModulator,
     &RampModulator,
     &RandomHoldModulator,
     &StepsModulator,
 ];
 
-/// The immutable catalog of all 16 built-in native modulators.
+/// The immutable catalog of all 17 built-in native modulators.
 pub fn native_modulator_registry() -> Result<NativeModulatorRegistry<'static>, Error> {
     NativeModulatorRegistry::new(&BUILTIN_MODULATORS)
 }
@@ -647,10 +685,12 @@ mod tests {
         }
         assert!(registry.uses_identity_range(button::TYPE_ID));
         assert!(registry.uses_identity_range(buttons::TYPE_ID));
+        assert!(registry.uses_identity_range(note_snapshots::TYPE_ID));
         assert!(!registry.uses_identity_range(lfo::TYPE_ID));
         assert!(registry.is_occurrence_owned(note_pressure::TYPE_ID));
         assert_eq!(registry.output_count(macro_four::TYPE_ID), Some(4));
         assert_eq!(registry.output_count(buttons::TYPE_ID), Some(2));
+        assert_eq!(registry.output_count(note_snapshots::TYPE_ID), Some(8));
         assert_eq!(registry.output_count(note_pressure::TYPE_ID), Some(0));
     }
 

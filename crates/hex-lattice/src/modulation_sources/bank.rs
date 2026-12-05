@@ -385,6 +385,9 @@ impl ModulationSourceBank {
                 SourceState::NoteCounter(counter) => {
                     counter.render(note_events.ok_or(Error::InvalidParameterValue)?, output);
                 }
+                SourceState::NoteSnapshots(snapshots) => {
+                    snapshots.render(note_events.ok_or(Error::InvalidParameterValue)?, output);
+                }
                 SourceState::Ramp(ramp) => {
                     ramp.render(note_events.ok_or(Error::InvalidParameterValue)?, output);
                 }
