@@ -1,6 +1,6 @@
 //! Observable chronology, bounded loss/storage and shutdown/failure regressions.
 use super::*;
-use std::{fs, io, sync::atomic::AtomicU64};
+use std::{env, fs, io, sync::atomic::AtomicU64};
 
 static NEXT: AtomicU64 = AtomicU64::new(0);
 pub(super) fn fixture() -> PathBuf {

@@ -427,7 +427,7 @@ impl EditorView {
     }
     pub(super) fn plugin_controls(&self, cx: &mut Context<Self>) -> Div {
         let state = &self.browser.plugins;
-        let sources = &self.browser.source_preferences.vst3_scan_sources;
+        let sources = self.browser.source_preferences.vst3_scan_sources();
         let has_source = sources.system
             || sources.user
             || (sources.custom_enabled && sources.custom_folder.is_some());
@@ -521,7 +521,7 @@ impl EditorView {
     }
 
     pub(super) fn plugin_scan_settings(&self, cx: &mut Context<Self>) -> Div {
-        let scan = &self.browser.source_preferences.vst3_scan_sources;
+        let scan = self.browser.source_preferences.vst3_scan_sources();
         let mut panel = div()
             .flex()
             .flex_col()
@@ -553,13 +553,22 @@ impl EditorView {
                             {
                                 return;
                             }
-                            let scan = &mut view.browser.source_preferences.vst3_scan_sources;
-                            let flag = match name {
-                                "system" => &mut scan.system,
-                                "user" => &mut scan.user,
-                                _ => &mut scan.custom_enabled,
+                            let scan = view.browser.source_preferences.vst3_scan_sources();
+                            let next = !match name {
+                                "system" => scan.system,
+                                "user" => scan.user,
+                                _ => scan.custom_enabled,
                             };
-                            *flag = !*flag;
+                            match name {
+                                "system" => {
+                                    view.browser.source_preferences.set_vst3_scan_system(next)
+                                }
+                                "user" => view.browser.source_preferences.set_vst3_scan_user(next),
+                                _ => view
+                                    .browser
+                                    .source_preferences
+                                    .set_vst3_scan_custom_enabled(next),
+                            }
                             view.queue_browser_places_save(cx);
                             cx.notify();
                         }),
@@ -622,10 +631,18 @@ impl EditorView {
                 view.browser.plugins.picking = false;
                 match picked {
                     Ok(Ok(Some(paths))) if paths.len() == 1 => {
-                        let scan = &mut view.browser.source_preferences.vst3_scan_sources;
-                        scan.custom_folder = paths.into_iter().next();
-                        scan.custom_enabled = true;
-                        view.queue_browser_places_save(cx);
+                        if let Err(err) = view
+                            .browser
+                            .source_preferences
+                            .set_vst3_scan_custom_folder(paths.into_iter().next())
+                        {
+                            view.browser.plugins.status = err.to_string();
+                        } else {
+                            view.browser
+                                .source_preferences
+                                .set_vst3_scan_custom_enabled(true);
+                            view.queue_browser_places_save(cx);
+                        }
                     }
                     Ok(Ok(_)) => {}
                     _ => view.browser.plugins.status = "plugin selection failed".into(),
@@ -660,7 +677,7 @@ impl EditorView {
                 self.start_plugin_scan(PluginScan::TestFolders(roots, mode), cx);
                 return;
             }
-            let scan = self.browser.source_preferences.vst3_scan_sources.clone();
+            let scan = self.browser.source_preferences.vst3_scan_sources().clone();
             self.start_plugin_scan(PluginScan::Configured(scan, mode), cx);
         }
         #[cfg(not(all(target_os = "macos", target_arch = "aarch64")))]

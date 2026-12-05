@@ -440,3 +440,107 @@ fn disabled_worker_parks_without_polling_and_same_owner_enable_preserves_master(
 
     worker.shutdown();
 }
+
+#[test]
+fn disable_after_shutdown_returns_unavailable_and_preserves_stopped_state() {
+    let (mut worker, handle, _probe, owner) = fixture();
+    handle.enable(publication(owner, 1)).unwrap();
+    wait(&handle, |s| s.state == State::Active);
+
+    // Shutdown cleanly and verify post-shutdown disable never overwrites State::Stopped.
+    worker.shutdown();
+    assert_eq!(handle.snapshot().unwrap().state, State::Stopped);
+    assert_eq!(handle.disable(owner), Err(ControlError::Unavailable));
+    assert_eq!(handle.snapshot().unwrap().state, State::Stopped);
+
+    // Also test the race window where shutdown is flagged while owner is still populated.
+    let detached = Handle(Arc::default());
+    let raced_owner = Owner {
+        client: detached.new_client().unwrap(),
+        generation: 1,
+    };
+    {
+        let mut state = detached.0.mailbox.lock().unwrap();
+        state.shutdown = true;
+        state.snapshot.owner = Some(raced_owner);
+        state.snapshot.state = State::Stopped;
+    }
+    assert_eq!(
+        detached.disable(raced_owner),
+        Err(ControlError::Unavailable)
+    );
+    let after = detached.snapshot().unwrap();
+    assert_eq!(after.state, State::Stopped);
+    assert_eq!(after.owner, Some(raced_owner));
+}
+
+#[test]
+fn enable_checked_add_overflow_leaves_mailbox_state_unmutated() {
+    let handle = Handle(Arc::default());
+    let owner = Owner {
+        client: handle.new_client().unwrap(),
+        generation: 1,
+    };
+    let initial = publication(owner, 1);
+    let next = publication(owner, 2);
+
+    // Case 1: Blocked state with exhausted attempt counter.
+    {
+        let mut state = handle.0.mailbox.lock().unwrap();
+        state.epoch = 5;
+        state.attempt = u64::MAX;
+        state.recover = true;
+        state.latest = Some(initial);
+        state.snapshot = Snapshot {
+            owner: Some(owner),
+            desired: Some(initial.revision),
+            published: None,
+            clients: 0,
+            state: State::Blocked {
+                recovery_available: true,
+            },
+        };
+    }
+    assert_eq!(handle.enable(next), Err(ControlError::Exhausted));
+    {
+        let state = handle.0.mailbox.lock().unwrap();
+        assert_eq!(state.epoch, 5);
+        assert_eq!(state.attempt, u64::MAX);
+        assert!(state.recover);
+        assert_eq!(state.latest.map(|p| p.revision), Some(initial.revision));
+        assert_eq!(state.snapshot.desired, Some(initial.revision));
+        assert_eq!(
+            state.snapshot.state,
+            State::Blocked {
+                recovery_available: true
+            }
+        );
+    }
+
+    // Case 2: Disabling state with valid epoch but exhausted attempt counter.
+    {
+        let mut state = handle.0.mailbox.lock().unwrap();
+        state.epoch = 5;
+        state.attempt = u64::MAX;
+        state.latest = Some(initial);
+        state.snapshot = Snapshot {
+            owner: Some(owner),
+            desired: Some(initial.revision),
+            published: None,
+            clients: 0,
+            state: State::Disabling,
+        };
+    }
+    assert_eq!(handle.enable(next), Err(ControlError::Exhausted));
+    {
+        let state = handle.0.mailbox.lock().unwrap();
+        assert_eq!(
+            state.epoch, 5,
+            "epoch must not increment if attempt overflows"
+        );
+        assert_eq!(state.attempt, u64::MAX);
+        assert_eq!(state.latest.map(|p| p.revision), Some(initial.revision));
+        assert_eq!(state.snapshot.desired, Some(initial.revision));
+        assert_eq!(state.snapshot.state, State::Disabling);
+    }
+}

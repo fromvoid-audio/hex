@@ -18,55 +18,26 @@ pub(crate) static NEXT_TEMPORARY: AtomicU64 = AtomicU64::new(0);
 
 /// Centralized application support directory derived from an explicit home path.
 ///
-/// Matches `hex-diagnostics` platform conventions:
-/// - macOS: `<home>/Library/Application Support/hex`
-/// - Windows: `<home>/AppData/Roaming/hex`
-/// - Linux / other Unix: `<home>/.local/share/hex`
+/// Delegates to [`hex_diagnostics::paths::app_support_dir_from`].
 pub fn app_support_dir_from(home: &Path) -> PathBuf {
-    if cfg!(target_os = "macos") {
-        home.join("Library").join("Application Support").join("hex")
-    } else if cfg!(windows) {
-        home.join("AppData").join("Roaming").join("hex")
-    } else {
-        home.join(".local").join("share").join("hex")
-    }
+    hex_diagnostics::paths::app_support_dir_from(home)
 }
 
 /// Resolve the application support directory from standard platform environment variables.
+///
+/// Delegates to [`hex_diagnostics::paths::app_support_dir`].
 pub fn app_support_dir() -> Result<PathBuf, String> {
-    app_support_dir_with_env(
-        std::env::var_os("HOME"),
-        std::env::var_os("USERPROFILE"),
-        std::env::var_os("APPDATA"),
-        std::env::var_os("XDG_DATA_HOME"),
-    )
+    hex_diagnostics::paths::app_support_dir()
 }
 
+#[cfg(test)]
 pub(crate) fn app_support_dir_with_env(
     home: Option<OsString>,
     user_profile: Option<OsString>,
     app_data: Option<OsString>,
     xdg_data_home: Option<OsString>,
 ) -> Result<PathBuf, String> {
-    if cfg!(windows) {
-        if let Some(appdata) = app_data.filter(|v| !v.is_empty()) {
-            return Ok(PathBuf::from(appdata).join("hex"));
-        }
-        if let Some(profile) = user_profile.filter(|v| !v.is_empty()) {
-            return Ok(app_support_dir_from(Path::new(&profile)));
-        }
-    } else if !cfg!(target_os = "macos")
-        && let Some(xdg) = xdg_data_home
-            .filter(|v| !v.is_empty())
-            .map(PathBuf::from)
-            .filter(|p| p.is_absolute())
-    {
-        return Ok(xdg.join("hex"));
-    }
-    let home = home
-        .filter(|value| !value.is_empty())
-        .ok_or_else(|| "home directory is unavailable".to_owned())?;
-    Ok(app_support_dir_from(Path::new(&home)))
+    hex_diagnostics::paths::app_support_dir_with_env(home, user_profile, app_data, xdg_data_home)
 }
 
 #[derive(Debug)]
@@ -132,14 +103,31 @@ impl From<io::Error> for PreferencesError {
     }
 }
 
+#[derive(Deserialize)]
+struct VersionHeader {
+    version: u32,
+}
+
 pub(crate) trait VersionedDocument {
     fn version(&self) -> u32;
 }
 
+/// Decode a versioned preferences document by probing `version` before strict
+/// `deny_unknown_fields` deserialization so newer/unsupported schema versions
+/// with added fields always report an explicit version error rather than an
+/// unknown-field parse failure.
 pub(crate) fn decode_versioned<D>(bytes: &[u8]) -> Result<D, PreferencesError>
 where
     D: DeserializeOwned + VersionedDocument,
 {
+    let header: VersionHeader = serde_json::from_slice(bytes)
+        .map_err(|error| PreferencesError::InvalidDocument(error.to_string()))?;
+    if header.version != DOCUMENT_VERSION {
+        return Err(PreferencesError::InvalidDocument(format!(
+            "unsupported version {}",
+            header.version
+        )));
+    }
     let document: D = serde_json::from_slice(bytes)
         .map_err(|error| PreferencesError::InvalidDocument(error.to_string()))?;
     if document.version() != DOCUMENT_VERSION {
@@ -190,8 +178,8 @@ pub(crate) fn read_document(path: &Path) -> Result<Option<Vec<u8>>, PreferencesE
     #[cfg(unix)]
     {
         use std::os::unix::fs::OpenOptionsExt;
-        // A preferences lookup must never wait for a pipe writer.
-        options.custom_flags(libc::O_NONBLOCK);
+        // A preferences lookup must never wait for a pipe writer or follow symlinks.
+        options.custom_flags(libc::O_NONBLOCK | libc::O_NOFOLLOW);
     }
     let file = match options.open(path) {
         Ok(file) => file,
@@ -216,6 +204,14 @@ pub(crate) fn read_document(path: &Path) -> Result<Option<Vec<u8>>, PreferencesE
                 }
             }
             return Ok(None);
+        }
+        #[cfg(unix)]
+        Err(error) if error.raw_os_error() == Some(libc::ELOOP) => {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "preferences path must not be a symlink",
+            )
+            .into());
         }
         Err(error) => return Err(error.into()),
     };
@@ -244,6 +240,15 @@ pub(crate) fn read_document(path: &Path) -> Result<Option<Vec<u8>>, PreferencesE
 }
 
 pub(crate) fn atomic_save(path: &Path, bytes: &[u8]) -> Result<(), PreferencesError> {
+    if let Ok(meta) = fs::symlink_metadata(path)
+        && meta.file_type().is_symlink()
+    {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "preferences target must not be a symlink",
+        )
+        .into());
+    }
     let parent = path
         .parent()
         .filter(|parent| !parent.as_os_str().is_empty())
@@ -254,6 +259,14 @@ pub(crate) fn atomic_save(path: &Path, bytes: &[u8]) -> Result<(), PreferencesEr
         temporary_file.write_all(bytes)?;
         temporary_file.sync_all()?;
         drop(temporary_file);
+        if let Ok(meta) = fs::symlink_metadata(path)
+            && meta.file_type().is_symlink()
+        {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "preferences target must not be a symlink",
+            ));
+        }
         fs::rename(&temporary_path, path)?;
         sync_directory(parent)?;
         Ok::<(), io::Error>(())
@@ -335,7 +348,12 @@ fn create_temporary(
 
 #[cfg(unix)]
 fn sync_directory(directory: &Path) -> io::Result<()> {
-    File::open(directory)?.sync_all()
+    use std::os::unix::fs::OpenOptionsExt;
+    OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_NOFOLLOW)
+        .open(directory)?
+        .sync_all()
 }
 
 #[cfg(not(unix))]

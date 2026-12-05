@@ -2,7 +2,9 @@
 //! Own bounded versioned application preferences independent of project documents and history.
 //!
 //! # Dependencies
-//! Uses serde/serde_json and the standard library for recoverable settings publication.
+//! Uses `hex-diagnostics` for centralized platform app-support directory
+//! resolution, `serde`/`serde_json`, and the standard library (plus `libc` on
+//! Unix for `O_NONBLOCK`/`O_NOFOLLOW` reads) for recoverable settings publication.
 //!
 //! # Does not own
 //! Does not mutate projects, decode media or run filesystem work on UI/audio callbacks. Preserve

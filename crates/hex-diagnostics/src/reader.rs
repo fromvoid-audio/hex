@@ -85,33 +85,36 @@ impl<'a> CompiledLogFilter<'a> {
         let Some(event) = line.event.as_ref() else {
             return true;
         };
-        matches_event_fields(
-            self.level,
-            self.category,
-            self.since_unix_nanos,
-            self.until_unix_nanos,
+        self.criteria().matches(
             &line.text,
             Some((
                 event.level.as_str(),
                 event.category.as_str(),
                 event.unix_nanos,
             )),
-            self.lowercase_query.as_deref(),
             scratch,
         )
     }
 
+    fn criteria(&self) -> EventFilterCriteria<'_> {
+        EventFilterCriteria {
+            level: self.level,
+            category: self.category,
+            since_unix_nanos: self.since_unix_nanos,
+            until_unix_nanos: self.until_unix_nanos,
+            lowercase_query: self.lowercase_query.as_deref(),
+        }
+    }
+
     fn matches_parts(&mut self, text: &str, event: Option<(&str, &str, u128)>) -> bool {
-        matches_event_fields(
-            self.level,
-            self.category,
-            self.since_unix_nanos,
-            self.until_unix_nanos,
-            text,
-            event,
-            self.lowercase_query.as_deref(),
-            &mut self.scratch,
-        )
+        let criteria = EventFilterCriteria {
+            level: self.level,
+            category: self.category,
+            since_unix_nanos: self.since_unix_nanos,
+            until_unix_nanos: self.until_unix_nanos,
+            lowercase_query: self.lowercase_query.as_deref(),
+        };
+        criteria.matches(text, event, &mut self.scratch)
     }
 }
 
@@ -155,39 +158,45 @@ impl<'a> LogFilter<'a> {
         query: Option<&str>,
         scratch: &mut String,
     ) -> bool {
-        matches_event_fields(
-            self.level,
-            self.category,
-            self.since_unix_nanos,
-            self.until_unix_nanos,
-            text,
-            event,
-            query,
-            scratch,
-        )
+        EventFilterCriteria {
+            level: self.level,
+            category: self.category,
+            since_unix_nanos: self.since_unix_nanos,
+            until_unix_nanos: self.until_unix_nanos,
+            lowercase_query: query,
+        }
+        .matches(text, event, scratch)
     }
 }
 
-#[allow(clippy::too_many_arguments)]
-fn matches_event_fields(
+struct EventFilterCriteria<'a> {
     level: Option<Level>,
-    category: Option<&str>,
+    category: Option<&'a str>,
     since_unix_nanos: Option<u128>,
     until_unix_nanos: Option<u128>,
-    text: &str,
-    event: Option<(&str, &str, u128)>,
-    query: Option<&str>,
-    scratch: &mut String,
-) -> bool {
-    let Some((event_level, event_category, unix_nanos)) = event else {
-        return true;
-    };
-    level.is_none_or(|minimum| {
-        Level::parse(event_level).is_some_and(|actual| actual.meets_minimum(minimum))
-    }) && category.is_none_or(|expected| event_category == expected)
-        && since_unix_nanos.is_none_or(|since| unix_nanos >= since)
-        && until_unix_nanos.is_none_or(|until| unix_nanos <= until)
-        && query.is_none_or(|query| contains_case_insensitive(text, query, scratch))
+    lowercase_query: Option<&'a str>,
+}
+
+impl EventFilterCriteria<'_> {
+    fn matches(&self, text: &str, event: Option<(&str, &str, u128)>, scratch: &mut String) -> bool {
+        let Some((event_level, event_category, unix_nanos)) = event else {
+            return true;
+        };
+        self.level.is_none_or(|minimum| {
+            Level::parse(event_level).is_some_and(|actual| actual.meets_minimum(minimum))
+        }) && self
+            .category
+            .is_none_or(|expected| event_category == expected)
+            && self
+                .since_unix_nanos
+                .is_none_or(|since| unix_nanos >= since)
+            && self
+                .until_unix_nanos
+                .is_none_or(|until| unix_nanos <= until)
+            && self
+                .lowercase_query
+                .is_none_or(|query| contains_case_insensitive(text, query, scratch))
+    }
 }
 
 fn contains_case_insensitive(text: &str, lowercase_query: &str, scratch: &mut String) -> bool {

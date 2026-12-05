@@ -992,7 +992,7 @@ fn browser_vst3_folder_scan(cx: &mut TestAppContext, custom: bool) {
             visual.run_until_parked();
         }
         editor.read_with(&visual, |view, _| {
-            let sources = &view.browser.source_preferences.vst3_scan_sources;
+            let sources = view.browser.source_preferences.vst3_scan_sources();
             assert!(!sources.system && !sources.user);
         });
         let choose = visual.debug_bounds("browser-vst3-choose-folder").unwrap();

@@ -237,26 +237,32 @@ mod tests {
 
     #[cfg(unix)]
     #[test]
-    fn playback_preferences_accept_regular_symlinks_and_refuse_special_files() {
+    fn playback_preferences_refuse_symlinks_and_special_files() {
         let dir = TestDirectory::new("hex-playback-file-kind");
         let regular = dir.0.join("stored.json");
         let selection = dir.0.join("playback.json");
         save_playback_preferences(&regular, PlaybackPreferences::default()).unwrap();
         std::os::unix::fs::symlink(&regular, &selection).unwrap();
-        assert_eq!(
-            load_playback_preferences(&selection).unwrap(),
-            PlaybackPreferences::default()
+        assert!(
+            matches!(load_playback_preferences(&selection), Err(PreferencesError::Io(error)) if error.kind() == std::io::ErrorKind::InvalidInput),
+            "symlink preferences path must be refused via O_NOFOLLOW"
         );
+        assert!(save_playback_preferences(&selection, PlaybackPreferences::default()).is_err());
+        assert_eq!(fs::read_link(&selection).unwrap(), regular);
         fs::remove_file(&selection).unwrap();
         std::os::unix::fs::symlink("/dev/null", &selection).unwrap();
         assert!(
-            matches!(load_playback_preferences(&selection), Err(PreferencesError::Io(error)) if error.kind()==std::io::ErrorKind::InvalidInput),
-            "special preferences path reached the JSON decoder"
+            matches!(load_playback_preferences(&selection), Err(PreferencesError::Io(error)) if error.kind() == std::io::ErrorKind::InvalidInput),
+            "special preferences symlink reached the JSON decoder"
         );
         assert!(save_playback_preferences(&selection, PlaybackPreferences::default()).is_err());
         assert_eq!(
             fs::read_link(&selection).unwrap(),
             std::path::Path::new("/dev/null")
+        );
+        assert!(
+            matches!(load_playback_preferences(std::path::Path::new("/dev/null")), Err(PreferencesError::Io(error)) if error.kind() == std::io::ErrorKind::InvalidInput),
+            "direct special file reached the JSON decoder"
         );
     }
 
