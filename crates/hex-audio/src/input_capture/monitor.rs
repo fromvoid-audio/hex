@@ -110,6 +110,7 @@ impl Drop for InputMonitor {
             // The input worker observes this even if the device supplies no
             // further callbacks. This feed is destroyed on control.
             self.shared.stop.store(true, Release);
+            self.shared.notify_control();
         }
     }
 }

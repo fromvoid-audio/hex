@@ -155,6 +155,9 @@ struct Shared {
     stop: AtomicBool,
     fault: AtomicU8,
     terminal: AtomicU8,
+    // Control/worker-only wakeup signal for phase, stop, and terminal transitions.
+    // Never locked or signaled from the real-time audio input callback.
+    control_wake: crate::WakeSignal,
 }
 impl Shared {
     fn opening() -> Arc<Self> {
@@ -163,7 +166,20 @@ impl Shared {
             stop: AtomicBool::new(false),
             fault: AtomicU8::new(NO_FAULT),
             terminal: AtomicU8::new(0),
+            control_wake: crate::WakeSignal::new(),
         })
+    }
+
+    fn notify_control(&self) {
+        self.control_wake.notify();
+    }
+
+    fn control_snapshot(&self) -> u64 {
+        self.control_wake.snapshot()
+    }
+
+    fn wait_control_since(&self, seen: u64, timeout: Duration) {
+        self.control_wake.wait_since(seen, timeout);
     }
 
     fn phase(&self) -> InputPhase {

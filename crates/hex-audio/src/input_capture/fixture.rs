@@ -76,6 +76,7 @@ fn fixture_worker(
     output: WriterOutput<cpal::StreamInstant>,
 ) -> Result<(CaptureWorker, InputObserver), InputCaptureError> {
     shared.phase.store(READY, Release);
+    shared.notify_control();
     let started = Arc::new(AtomicBool::new(false));
     let worker_started = Arc::clone(&started);
     let capture_frame = Arc::new(std::sync::atomic::AtomicU32::new(0));
@@ -96,6 +97,7 @@ fn fixture_worker(
             }
             if !worker_state.stop.load(Acquire) {
                 worker_state.phase.store(CAPTURING, Release);
+                worker_state.notify_control();
                 worker_started.store(true, Release);
                 let nanos = u64::from(worker_capture_frame.load(Acquire)) * 1_000_000_000 / 48_000;
                 let stamp = cpal::StreamInstant::new(
@@ -112,6 +114,7 @@ fn fixture_worker(
                 .terminal
                 .store(worker_state.fault.load(Acquire) + 1, Release);
             worker_state.phase.store(FINISHED, Release);
+            worker_state.notify_control();
         })
         .map_err(InputCaptureError::Spawn)?;
     let (_, error) = mpsc::sync_channel(1);

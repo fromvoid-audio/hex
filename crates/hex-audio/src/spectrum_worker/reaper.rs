@@ -3,11 +3,52 @@
 use super::{NativeSpectrumIdentity, SpectrumWorkerError};
 use std::{
     sync::{
-        Arc,
+        Arc, Condvar, Mutex, PoisonError,
         atomic::{AtomicBool, Ordering},
     },
     thread::JoinHandle,
+    time::Duration,
 };
+
+/// Control/worker-only stop signal that wakes the spectrum worker immediately
+/// on shutdown or drop. Never accessed by the real-time audio callback.
+pub(super) struct StopSignal {
+    stopped: AtomicBool,
+    lock: Mutex<bool>,
+    changed: Condvar,
+}
+
+impl StopSignal {
+    pub(super) fn new(stopped: bool) -> Self {
+        Self {
+            stopped: AtomicBool::new(stopped),
+            lock: Mutex::new(stopped),
+            changed: Condvar::new(),
+        }
+    }
+
+    pub(super) fn is_stopped(&self) -> bool {
+        self.stopped.load(Ordering::Acquire)
+    }
+
+    pub(super) fn request_stop(&self) {
+        self.stopped.store(true, Ordering::Release);
+        let mut guard = self.lock.lock().unwrap_or_else(PoisonError::into_inner);
+        *guard = true;
+        self.changed.notify_all();
+    }
+
+    pub(super) fn wait_timeout(&self, timeout: Duration) {
+        if self.is_stopped() || timeout.is_zero() {
+            return;
+        }
+        let guard = self.lock.lock().unwrap_or_else(PoisonError::into_inner);
+        if *guard || self.is_stopped() {
+            return;
+        }
+        let _ = self.changed.wait_timeout(guard, timeout);
+    }
+}
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum ReaperPhase {
@@ -20,7 +61,7 @@ pub(super) enum ReaperPhase {
 /// Lifecycle-side worker shutdown owner. The stream owner must first pause and
 /// drop the stream, which destroys its callback-held producer, then join here.
 pub struct SpectrumReaper {
-    pub(super) stop: Arc<AtomicBool>,
+    pub(super) stop: Arc<StopSignal>,
     pub(super) join: Option<JoinHandle<()>>,
     pub(super) native: Option<NativeSpectrumIdentity>,
     pub(super) phase: ReaperPhase,
@@ -31,7 +72,7 @@ impl SpectrumReaper {
     /// Request exit without joining. Safe to use while retaining a quarantined
     /// stream and callback; all destruction still waits for successful pause.
     pub fn request_stop(&self) {
-        self.stop.store(true, Ordering::Release);
+        self.stop.request_stop();
     }
 
     /// Stop and join after the callback producer has been destroyed by stream
@@ -71,7 +112,7 @@ impl SpectrumReaper {
     #[cfg(test)]
     pub(crate) fn failed_for_test() -> Self {
         Self {
-            stop: Arc::new(AtomicBool::new(true)),
+            stop: Arc::new(StopSignal::new(true)),
             join: None,
             native: None,
             phase: ReaperPhase::Failed,
@@ -84,6 +125,6 @@ impl Drop for SpectrumReaper {
     fn drop(&mut self) {
         // Dropping the control handle requests worker exit but never joins it.
         // Owners needing lifecycle confirmation must call shutdown_and_join.
-        self.stop.store(true, Ordering::Release);
+        self.stop.request_stop();
     }
 }

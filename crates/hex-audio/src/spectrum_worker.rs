@@ -13,7 +13,7 @@ use std::sync::atomic::Ordering;
 use std::{
     error::Error,
     fmt,
-    sync::{Arc, atomic::AtomicBool, mpsc::sync_channel},
+    sync::{Arc, mpsc::sync_channel},
     thread,
     time::{Duration, Instant},
 };
@@ -44,8 +44,8 @@ pub use project::{
     PROJECT_FAST_ANALYSIS_INTERVAL, ProjectSelection, PublishedProjectSpectrum,
 };
 pub use reader::SpectrumReader;
-use reaper::ReaperPhase;
 pub use reaper::SpectrumReaper;
+use reaper::{ReaperPhase, StopSignal};
 
 // Thirty-two complete visible-chain quanta absorb off-thread FFT scheduling.
 pub const CAPTURE_QUEUE_CAPACITY: usize = 32 * MAX_SPECTRUM_TARGETS;
@@ -181,7 +181,7 @@ fn spawn_worker(
     let (producer, consumer) = RingBuffer::new(CAPTURE_QUEUE_CAPACITY);
     let (input_producer, input_consumer) = RingBuffer::new(CAPTURE_QUEUE_CAPACITY);
     let (result_sender, result_receiver) = sync_channel(RESULT_QUEUE_CAPACITY);
-    let stop = Arc::new(AtomicBool::new(false));
+    let stop = Arc::new(StopSignal::new(false));
     let receipt = if fixed_native {
         Some(
             NativeSpectrumReceipt::new(native::NativeSpectrumParts {

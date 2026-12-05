@@ -275,8 +275,10 @@ impl HeadlessBackend {
     }
     /// Publish/release both real carriers. Their contents remain lifecycle-owned.
     pub fn close(&mut self) {
-        drop(self.data.take());
-        drop(self.errors.take());
+        let closed = self.data.take().is_some() | self.errors.take().is_some();
+        if closed {
+            crate::lifecycle::notify_retirement_progress();
+        }
     }
 }
 impl Drop for HeadlessBackend {
@@ -317,13 +319,21 @@ pub fn open_after_retirement(
 ) -> Result<(crate::WorkerPreparedOutput, HeadlessBackend), String> {
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
     loop {
+        let seen = crate::lifecycle::Lease::release_generation();
         match crate::device::headless_worker_output_with_outcomes(rate, reliable_action_outcomes) {
-            Err(error)
-                if error == "audio output is open or still shutting down"
-                    && std::time::Instant::now() < deadline =>
-            {
-                // Sleep rather than spin so waiting tests do not starve retirement.
-                std::thread::sleep(std::time::Duration::from_millis(1));
+            Err(error) if error == "audio output is open or still shutting down" => {
+                let Some(remaining) = deadline.checked_duration_since(std::time::Instant::now())
+                else {
+                    return Err(error);
+                };
+                if remaining.is_zero() {
+                    return Err(error);
+                }
+                // Wait on the lease-release condvar so retirement wakes us immediately.
+                crate::lifecycle::Lease::wait_released_since(
+                    seen,
+                    remaining.min(std::time::Duration::from_millis(20)),
+                );
             }
             result => return result,
         }

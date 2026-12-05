@@ -3,7 +3,7 @@
 use super::retirement::retire_prepared_output;
 use super::{
     AudioLifecycleFailure, LIFECYCLE_STATUS, Lease, LifecycleStatus, OCCUPIED, OPEN_STATE,
-    Retirement, SERVICE, cleanup_failure,
+    Retirement, SERVICE, SERVICE_QUEUE_SIGNAL, cleanup_failure,
 };
 use crate::device::{
     Opened, PreparedOutput, PreparedOutputKind, WorkerOutputProfile, WorkerPreparedOutput,
@@ -446,6 +446,7 @@ pub(super) fn run_lifecycle_observed<T: Send + 'static, R: Send + 'static>(
         |rate, kind, _| try_open(rate, kind),
         retire,
         status,
+        &crate::WakeSignal::new(),
     )
 }
 
@@ -459,6 +460,7 @@ pub(super) fn run_lifecycle_observed_with_selection<T: Send + 'static, R: Send +
     ) -> Option<Result<T, OutputOpenError>>,
     mut retire: impl FnMut(R),
     status: &LifecycleStatus,
+    queue_signal: &crate::WakeSignal,
 ) {
     enum Phase {
         Queued,
@@ -488,6 +490,7 @@ pub(super) fn run_lifecycle_observed_with_selection<T: Send + 'static, R: Send +
             }
             match receiver.recv() {
                 Ok(LifecycleMessage::Open(request)) => {
+                    queue_signal.notify();
                     request.abandoned.store(true, Release);
                     finish_request(&request);
                     let _ = request
@@ -495,6 +498,7 @@ pub(super) fn run_lifecycle_observed_with_selection<T: Send + 'static, R: Send +
                         .try_send(Err("audio lifecycle ownership mismatch".into()));
                 }
                 Ok(LifecycleMessage::Retire(value, root)) => {
+                    queue_signal.notify();
                     if failed_retirement.is_none() {
                         failed_retirement = Some(value);
                     } else {
@@ -507,11 +511,15 @@ pub(super) fn run_lifecycle_observed_with_selection<T: Send + 'static, R: Send +
                     }
                 }
                 Ok(LifecycleMessage::Cleanup(root)) => {
+                    queue_signal.notify();
                     if failed_cleanup.is_none() {
                         failed_cleanup = Some(root);
                     }
                 }
-                Err(_) => return,
+                Err(_) => {
+                    queue_signal.notify();
+                    return;
+                }
             }
             continue;
         }
@@ -569,6 +577,7 @@ pub(super) fn run_lifecycle_observed_with_selection<T: Send + 'static, R: Send +
 
         match receiver.recv_timeout(Duration::from_millis(5)) {
             Ok(LifecycleMessage::Retire(value, root)) => {
+                queue_signal.notify();
                 if let Some(root) = root {
                     if mismatched_cleanup(cleanup.as_ref(), &root, status) {
                         failed_retirement = Some(value);
@@ -583,6 +592,7 @@ pub(super) fn run_lifecycle_observed_with_selection<T: Send + 'static, R: Send +
                 retire(value);
             }
             Ok(LifecycleMessage::Cleanup(root)) => {
+                queue_signal.notify();
                 if mismatched_cleanup(cleanup.as_ref(), &root, status) {
                     failed_cleanup = Some(root);
                     continue;
@@ -592,6 +602,7 @@ pub(super) fn run_lifecycle_observed_with_selection<T: Send + 'static, R: Send +
                 }
             }
             Ok(LifecycleMessage::Open(request)) => {
+                queue_signal.notify();
                 if active.is_none() {
                     active = Some(Active {
                         request,
@@ -606,7 +617,10 @@ pub(super) fn run_lifecycle_observed_with_selection<T: Send + 'static, R: Send +
                 }
             }
             Err(mpsc::RecvTimeoutError::Timeout) => {}
-            Err(mpsc::RecvTimeoutError::Disconnected) => return,
+            Err(mpsc::RecvTimeoutError::Disconnected) => {
+                queue_signal.notify();
+                return;
+            }
         }
     }
 }
@@ -649,6 +663,7 @@ pub(super) fn service() -> Result<&'static SyncSender<LifecycleMessage<Opened, R
                         },
                         retire_prepared_output,
                         &LIFECYCLE_STATUS,
+                        &SERVICE_QUEUE_SIGNAL,
                     );
                 })
                 .map_err(|error| format!("could not start audio lifecycle worker: {error}"))?;

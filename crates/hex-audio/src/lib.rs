@@ -40,6 +40,64 @@ pub(crate) fn retry_pending_push<T: Copy>(
     }
 }
 
+/// Control/worker-side generation condvar for event-driven wakeups without
+/// `thread::sleep`. Never lock or signal from a real-time audio callback.
+pub(crate) struct WakeSignal {
+    generation: std::sync::Mutex<u64>,
+    changed: std::sync::Condvar,
+}
+
+impl WakeSignal {
+    pub(crate) const fn new() -> Self {
+        Self {
+            generation: std::sync::Mutex::new(0),
+            changed: std::sync::Condvar::new(),
+        }
+    }
+
+    pub(crate) fn snapshot(&self) -> u64 {
+        *self
+            .generation
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    pub(crate) fn notify(&self) {
+        let mut generation = self
+            .generation
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        *generation = generation.wrapping_add(1);
+        self.changed.notify_all();
+    }
+
+    /// Block up to `timeout` while the generation still matches `seen`.
+    /// Returns immediately if `notify()` already advanced the generation.
+    pub(crate) fn wait_since(&self, seen: u64, timeout: std::time::Duration) -> u64 {
+        if timeout.is_zero() {
+            return self.snapshot();
+        }
+        let guard = self
+            .generation
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if *guard != seen {
+            return *guard;
+        }
+        let (guard, _) = self
+            .changed
+            .wait_timeout(guard, timeout)
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        *guard
+    }
+}
+
+impl Default for WakeSignal {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 pub mod audio_diagnostics;
 pub mod callback_clock;
 pub mod clap_bridge;

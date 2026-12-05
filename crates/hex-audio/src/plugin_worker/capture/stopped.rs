@@ -20,7 +20,10 @@ impl State {
                 self.advance_controller(signal)?;
             }
             if self.capture.is_in_flight() || self.controller.is_in_flight() {
-                thread::sleep(Duration::from_millis(1));
+                let wait = self
+                    .next_control_poll_wait(Instant::now())
+                    .unwrap_or(Duration::from_millis(1));
+                signal.wait_control_cadence(wait);
             }
         }
         if let Some(Processor::Native(instance)) = self.processor.as_mut() {
@@ -39,7 +42,7 @@ impl State {
                 if instance.has_pending_control_capture_on_control()
                     || instance.has_pending_control_controller_on_control()
                 {
-                    thread::sleep(Duration::from_millis(1));
+                    signal.wait_control_cadence(Duration::from_millis(1));
                 }
             }
         }

@@ -48,6 +48,7 @@ fn mock_input_at(fail: bool, nanos: u32) -> (InputCapture, Receiver<()>) {
         stop: AtomicBool::new(false),
         fault: AtomicU8::new(input_capture::NO_FAULT),
         terminal: AtomicU8::new(0),
+        control_wake: crate::WakeSignal::new(),
     });
     let state = Arc::clone(&shared);
     let (started, signal) = mpsc::sync_channel(1);
@@ -111,6 +112,7 @@ fn input_with_preroll() -> (InputCapture, Receiver<()>) {
         stop: AtomicBool::new(false),
         fault: AtomicU8::new(input_capture::NO_FAULT),
         terminal: AtomicU8::new(0),
+        control_wake: crate::WakeSignal::new(),
     });
     let state = Arc::clone(&shared);
     let (started, signal) = mpsc::sync_channel(1);

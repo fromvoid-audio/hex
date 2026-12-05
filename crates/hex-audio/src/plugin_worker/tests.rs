@@ -617,3 +617,69 @@ fn ready_worker_control_stays_awake_with_unpublished_parameter_change_result() {
         "unpublished idle parameter flush result must prevent 50ms worker idle park"
     );
 }
+
+#[test]
+fn live_wait_for_blocks_wakes_immediately_on_completion_and_revoke() {
+    const QUANTUM: u16 = 64;
+    let (control, mut callback, worker) = channel(
+        Binding {
+            root: 11,
+            instance: 22,
+            graph: 33,
+            epoch: 44,
+        },
+        QUANTUM,
+    )
+    .unwrap();
+    let processor = Processor::Function(Box::new(Ok));
+    let mut reaper = spawn_processor_with(control, worker, processor, false, spawn_transport)
+        .unwrap_or_else(|failure| panic!("transport spawn: {}", failure.error));
+
+    let entered = Arc::new(std::sync::Barrier::new(2));
+    let trigger_entered = Arc::clone(&entered);
+    let trigger = thread::spawn(move || {
+        trigger_entered.wait();
+        thread::sleep(Duration::from_millis(2));
+        let mut output = [[0.0; 2]; QUANTUM as usize];
+        callback
+            .stage(&[[0.25; 2]; QUANTUM as usize], &[], &mut output)
+            .unwrap();
+        callback.finish(true).unwrap();
+        callback
+    });
+
+    entered.wait();
+    let wait_started = Instant::now();
+    reaper
+        .wait_for_blocks(1, Duration::from_millis(500))
+        .unwrap();
+    let elapsed = wait_started.elapsed();
+    let _callback = trigger.join().unwrap();
+    assert!(
+        reaper.completed_blocks() >= 1 && elapsed < Duration::from_millis(100),
+        "expected immediate live block wakeup, blocks={} elapsed={elapsed:?}",
+        reaper.completed_blocks()
+    );
+
+    // Waiting for a future block must also wake immediately on revoke.
+    let signal = Arc::clone(&reaper.completed);
+    let revoke_entered = Arc::new(std::sync::Barrier::new(2));
+    let revoker_entered = Arc::clone(&revoke_entered);
+    let revoker = thread::spawn(move || {
+        revoker_entered.wait();
+        thread::sleep(Duration::from_millis(2));
+        signal.notify_waiters();
+    });
+    revoke_entered.wait();
+    let revoke_wait_started = Instant::now();
+    reaper
+        .wait_for_blocks(99, Duration::from_millis(500))
+        .unwrap();
+    let revoke_elapsed = revoke_wait_started.elapsed();
+    revoker.join().unwrap();
+    assert!(
+        revoke_elapsed < Duration::from_millis(100),
+        "expected immediate live waiter wakeup on notify_waiters, elapsed={revoke_elapsed:?}"
+    );
+    reaper.join_on_control().unwrap();
+}

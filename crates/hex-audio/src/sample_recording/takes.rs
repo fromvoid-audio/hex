@@ -193,6 +193,7 @@ pub fn write_takes(mut reader: Reader, directory: &Path) -> io::Result<Takes> {
     let mut write_error = None;
     let mut encoded = [0; FRAMES * FRAME_BYTES as usize];
     let end = loop {
+        let seen = reader.wake_generation();
         let terminal = reader.drain_with_timing(|frames, _, pcm, clock| {
             if write_error.is_some() {
                 return;
@@ -245,7 +246,7 @@ pub fn write_takes(mut reader: Reader, directory: &Path) -> io::Result<Takes> {
         if let Some(end) = terminal {
             break end;
         }
-        thread::sleep(Duration::from_millis(1));
+        reader.wait_for_activity(seen, Duration::from_millis(1));
     };
     let timing: Arc<[TimingSpan]> = timing_index.into();
     let mut takes = Vec::with_capacity(files.len());
@@ -440,5 +441,30 @@ mod tests {
             Ok(Err(TakeWriteError::Storage(message)))
                 if message == "sample take storage is unavailable"
         ));
+    }
+
+    #[test]
+    fn reader_wait_for_activity_wakes_immediately_on_control_stop() {
+        let (mut control, _callback) = crate::sample_recording::channel(48_000);
+        let reader = control.start(1, &[], true).unwrap();
+        let entered = Arc::new(std::sync::Barrier::new(2));
+        let waiter_entered = Arc::clone(&entered);
+        let waiter = thread::spawn(move || {
+            let seen = reader.wake_generation();
+            waiter_entered.wait();
+            let started = Instant::now();
+            reader.wait_for_activity(seen, Duration::from_millis(500));
+            started.elapsed()
+        });
+        entered.wait();
+        thread::sleep(Duration::from_millis(2));
+        let stop_at = Instant::now();
+        control.stop();
+        let waited = waiter.join().unwrap();
+        let latency = stop_at.elapsed();
+        assert!(
+            waited < Duration::from_millis(100) && latency < Duration::from_millis(50),
+            "expected immediate sample_recording wakeup on Control::stop, waited={waited:?} latency={latency:?}"
+        );
     }
 }

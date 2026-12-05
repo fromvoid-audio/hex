@@ -3,17 +3,12 @@
 use super::{
     ACTIVE_POLL_HOLD, ACTIVE_POLL_INTERVAL, ANALYSIS_INTERVAL, CaptureBatch, IDLE_POLL_INTERVAL,
     MAX_BATCHES_PER_POLL, MAX_CAPTURE_FRAMES, PublishedSpectra, PublishedSpectrum, SpectrumStamp,
-    SpectrumTargetId, SpectrumWorkerError, project,
+    SpectrumTargetId, SpectrumWorkerError, StopSignal, project,
 };
 use crate::spectrum::{SpectrumBallistics, SpectrumKernel, SpectrumWindow};
 use rtrb::Consumer;
 use std::{
-    sync::{
-        Arc,
-        atomic::{AtomicBool, Ordering},
-        mpsc::SyncSender,
-    },
-    thread,
+    sync::{Arc, mpsc::SyncSender},
     time::{Duration, Instant},
 };
 
@@ -21,12 +16,12 @@ pub(super) fn worker_loop(
     mut consumer: Consumer<CaptureBatch>,
     mut input_consumer: Consumer<[[f32; 2]; MAX_CAPTURE_FRAMES]>,
     result_sender: SyncSender<PublishedSpectra>,
-    stop: Arc<AtomicBool>,
+    stop: Arc<StopSignal>,
     mut cores: Box<[SpectrumCore]>,
     mut project: Option<project::ProjectWorker>,
 ) {
     let mut last_activity: Option<Instant> = None;
-    while !stop.load(Ordering::Acquire) {
+    while !stop.is_stopped() {
         let mut drained = 0;
         while drained < MAX_BATCHES_PER_POLL {
             let Ok(batch) = consumer.pop() else {
@@ -61,7 +56,7 @@ pub(super) fn worker_loop(
             } else {
                 IDLE_POLL_INTERVAL
             };
-            thread::sleep(sleep_for);
+            stop.wait_timeout(sleep_for);
         }
     }
 }

@@ -7,6 +7,7 @@ use super::*;
 use crate::device::{PreparedOutputKind, WorkerOutputProfile};
 use std::sync::atomic::Ordering::{Acquire, Release};
 use std::sync::mpsc;
+use std::thread;
 use std::time::Instant;
 
 #[test]
@@ -410,13 +411,17 @@ fn failed_retirement_keeps_the_lease_so_no_recovery_open_is_delivered() {
 
 #[test]
 fn transient_queue_full_retirement_recovers_without_latching_lifecycle_failure() {
+    use std::sync::Arc;
+    let signal = Arc::new(crate::WakeSignal::new());
     let (sender, receiver) = mpsc::sync_channel::<LifecycleMessage<(), u32>>(1);
     let root = crate::candidate_custody::CandidateRoot::new(2).unwrap();
     // Saturate the 1-slot queue temporarily with a Cleanup message.
     sender.try_send(LifecycleMessage::Cleanup(root)).unwrap();
+    let drain_signal = Arc::clone(&signal);
     let drain_handle = thread::spawn(move || {
         thread::sleep(Duration::from_millis(10));
         let first = receiver.recv().unwrap();
+        drain_signal.notify();
         assert!(matches!(first, LifecycleMessage::Cleanup(_)));
         let second = receiver.recv_timeout(Duration::from_secs(1)).unwrap();
         match second {
@@ -424,7 +429,8 @@ fn transient_queue_full_retirement_recovers_without_latching_lifecycle_failure()
             _ => panic!("expected retired payload"),
         }
     });
-    let result = try_send_retirement_bounded(&sender, 42_u32, None, Duration::from_millis(250));
+    let result =
+        try_send_retirement_bounded(&sender, &signal, 42_u32, None, Duration::from_millis(250));
     assert!(
         result.is_ok(),
         "transient queue pressure must recover without quarantining"
@@ -435,8 +441,47 @@ fn transient_queue_full_retirement_recovers_without_latching_lifecycle_failure()
     let (dead_tx, dead_rx) = mpsc::sync_channel::<LifecycleMessage<(), u32>>(1);
     drop(dead_rx);
     assert_eq!(
-        try_send_retirement_bounded(&dead_tx, 99_u32, None, Duration::from_millis(250)),
+        try_send_retirement_bounded(&dead_tx, &signal, 99_u32, None, Duration::from_millis(250)),
         Err(99)
+    );
+}
+
+#[test]
+fn retirement_enqueue_wakes_immediately_when_queue_slot_frees() {
+    let signal = Arc::new(crate::WakeSignal::new());
+    let (sender, receiver) = mpsc::sync_channel::<LifecycleMessage<(), u32>>(1);
+    let root = crate::candidate_custody::CandidateRoot::new(7).unwrap();
+    sender.try_send(LifecycleMessage::Cleanup(root)).unwrap();
+
+    let started = Arc::new(std::sync::Barrier::new(2));
+    let worker_started = Arc::clone(&started);
+    let worker_signal = Arc::clone(&signal);
+    let drain_time = Arc::new(Mutex::new(None));
+    let worker_drain_time = Arc::clone(&drain_time);
+    let consumer = thread::spawn(move || {
+        worker_started.wait();
+        // Wait long enough that try_send_retirement_bounded has entered the
+        // condvar wait (backoff escalates up to 20ms), then free the slot and notify.
+        thread::sleep(Duration::from_millis(4));
+        *worker_drain_time.lock().unwrap() = Some(Instant::now());
+        let first = receiver.recv().unwrap();
+        worker_signal.notify();
+        assert!(matches!(first, LifecycleMessage::Cleanup(_)));
+        receiver.recv_timeout(Duration::from_secs(1)).unwrap()
+    });
+
+    started.wait();
+    let result =
+        try_send_retirement_bounded(&sender, &signal, 77_u32, None, Duration::from_millis(500));
+    let completed_at = Instant::now();
+    assert!(result.is_ok());
+    let received = consumer.join().unwrap();
+    assert!(matches!(received, LifecycleMessage::Retire(77, None)));
+    let drained_at = drain_time.lock().unwrap().unwrap();
+    let wakeup_latency = completed_at.saturating_duration_since(drained_at);
+    assert!(
+        wakeup_latency < Duration::from_millis(15),
+        "expected immediate condvar wakeup after slot freed, got {wakeup_latency:?}"
     );
 }
 

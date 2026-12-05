@@ -18,7 +18,7 @@ pub(crate) struct NativeSpectrumReceipt {
 pub(super) struct NativeSpectrumParts<'a> {
     pub(super) producer: &'a Producer<CaptureBatch>,
     pub(super) input_producer: &'a Producer<[[f32; 2]; MAX_CAPTURE_FRAMES]>,
-    pub(super) stop: &'a Arc<AtomicBool>,
+    pub(super) stop: &'a Arc<StopSignal>,
     pub(super) cores: &'a [SpectrumCore],
     pub(super) latest_targets: &'a [Option<PublishedSpectra>],
     pub(super) sample_rate: u32,
@@ -178,7 +178,7 @@ pub(crate) fn constructor_storage_quote() -> Option<usize> {
         .checked_add(
             ChannelStorage::ring_bytes::<[[f32; 2]; MAX_CAPTURE_FRAMES]>(CAPTURE_QUEUE_CAPACITY)?,
         )?
-        .checked_add(std::mem::size_of::<AtomicBool>())?
+        .checked_add(std::mem::size_of::<StopSignal>())?
         .checked_add(project::constructor_storage_quote()?)
 }
 

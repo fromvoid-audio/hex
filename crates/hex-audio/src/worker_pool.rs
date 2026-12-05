@@ -70,6 +70,11 @@ const DEADLINE_HOLD_WINDOW: Duration = Duration::from_millis(500);
 /// live in-flight chains, or degrading an unresponsive worker to inline fallback).
 const DEFAULT_STALL_BUDGET: Duration = Duration::from_millis(50);
 
+/// Additional bounded deadline during stall recovery to let a transiently
+/// OS-preempted live worker finish its single in-flight `WaveTaskSlot` and return
+/// its live `NativeRuntimeChain` before degrading the pool to inline fallback.
+const DEFAULT_LIVE_WORKER_RECOVERY_BUDGET: Duration = Duration::from_millis(800);
+
 /// Per-worker SPSC wave-framing capacity (1 `BeginWave` / `WaveDone` per wave).
 const WORKER_CONTROL_CAPACITY: usize = 4;
 
@@ -103,6 +108,7 @@ pub struct AudioWorkerPool {
     staged: usize,
     sample_rate: u32,
     stall_budget: Duration,
+    live_worker_recovery_budget: Duration,
     last_wave_epoch: u64,
     // LPT core-affinity planner state (fixed inline storage, zero callback allocation).
     lpt_wave_count: u64,
@@ -214,6 +220,7 @@ impl AudioWorkerPool {
             staged: 0,
             sample_rate,
             stall_budget: DEFAULT_STALL_BUDGET,
+            live_worker_recovery_budget: DEFAULT_LIVE_WORKER_RECOVERY_BUDGET,
             last_wave_epoch: 0,
             lpt_wave_count: 0,
             owner_ewma_ns: [0; MAX_WAVE_TASKS],
@@ -238,6 +245,11 @@ impl AudioWorkerPool {
     #[cfg(test)]
     pub(crate) fn waves_executed(&self) -> usize {
         self.waves_executed
+    }
+
+    #[cfg(test)]
+    pub(crate) fn set_live_worker_recovery_budget(&mut self, budget: Duration) {
+        self.live_worker_recovery_budget = budget;
     }
 
     /// Spawn a pool sized for the current machine (`available_parallelism - 1`, capped

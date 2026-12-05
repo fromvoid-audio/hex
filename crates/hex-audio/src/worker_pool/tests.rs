@@ -764,6 +764,241 @@ fn transient_stall_budget_expiration_preserves_live_chain_and_unwedged_clock() {
 }
 
 #[test]
+fn hung_live_worker_mid_dsp_aborts_within_recovery_budget_and_degrades_inline() {
+    use hex_lattice::{
+        DeviceMeter, DeviceResources, NativeProcessorRuntime, PreparedNativeProcessor,
+        PreparedProcessorInstance, ProcessorChainOwner, StereoFrame, StereoMatrix,
+    };
+    use hex_lattice_contract::DeviceTypeId;
+    use std::any::Any;
+    use std::sync::{Condvar, Mutex};
+
+    struct HangGateState {
+        blocked_owner: Option<usize>,
+        released: bool,
+    }
+
+    struct HangGate {
+        coordinator_tid: thread::ThreadId,
+        state: Mutex<HangGateState>,
+        cvar: Condvar,
+    }
+
+    impl HangGate {
+        fn release(&self) {
+            let mut guard = self.state.lock().unwrap_or_else(|e| e.into_inner());
+            guard.released = true;
+            self.cvar.notify_all();
+        }
+    }
+
+    struct ReleaseOnDrop(Arc<HangGate>);
+    impl Drop for ReleaseOnDrop {
+        fn drop(&mut self) {
+            self.0.release();
+        }
+    }
+
+    struct BlockingPrepared {
+        owner_index: usize,
+        gate: Arc<HangGate>,
+    }
+
+    struct BlockingRuntime {
+        owner_index: usize,
+        gate: Arc<HangGate>,
+    }
+
+    impl PreparedNativeProcessor for BlockingPrepared {
+        fn runtime_version(&self) -> u32 {
+            1
+        }
+        fn declared_runtime_bytes(&self) -> usize {
+            std::mem::size_of::<BlockingRuntime>()
+        }
+        fn create_runtime(&self) -> Box<dyn NativeProcessorRuntime> {
+            Box::new(BlockingRuntime {
+                owner_index: self.owner_index,
+                gate: Arc::clone(&self.gate),
+            })
+        }
+    }
+
+    impl NativeProcessorRuntime for BlockingRuntime {
+        fn process_block(&mut self, frames: &mut [StereoFrame], _resources: &dyn DeviceResources) {
+            for frame in frames.iter_mut() {
+                frame[0] *= 0.5;
+                frame[1] *= 0.5;
+            }
+            if thread::current().id() == self.gate.coordinator_tid {
+                // On the coordinator's first slot, wait briefly until a worker
+                // enters `process_block` and holds its `WaveTaskSlot` so the
+                // hung-worker scenario is deterministic under any scheduler order.
+                if self.owner_index == 0 {
+                    let guard = self.gate.state.lock().unwrap_or_else(|e| e.into_inner());
+                    let _ = self
+                        .gate
+                        .cvar
+                        .wait_timeout_while(guard, Duration::from_secs(1), |s| {
+                            s.blocked_owner.is_none() && !s.released
+                        });
+                }
+                return;
+            }
+            let mut guard = self.gate.state.lock().unwrap_or_else(|e| e.into_inner());
+            if guard.blocked_owner.is_none() && !guard.released {
+                guard.blocked_owner = Some(self.owner_index);
+                self.gate.cvar.notify_all();
+                drop(self.gate.cvar.wait_while(guard, |s| !s.released));
+            }
+        }
+        fn reset(&mut self) {}
+        fn can_copy_history_from(&self, _previous: &dyn NativeProcessorRuntime) -> bool {
+            false
+        }
+        fn copy_history_from(&mut self, _previous: &dyn NativeProcessorRuntime) {}
+        fn as_any(&self) -> &dyn Any {
+            self
+        }
+    }
+
+    let gate = Arc::new(HangGate {
+        coordinator_tid: thread::current().id(),
+        state: Mutex::new(HangGateState {
+            blocked_owner: None,
+            released: false,
+        }),
+        cvar: Condvar::new(),
+    });
+    let mut pool = AudioWorkerPool::new(2, 48_000).unwrap();
+    // Drop `_release_guard` before `pool` so the simulated hung worker always
+    // unblocks prior to `AudioWorkerPool::drop` joining worker threads.
+    let _release_guard = ReleaseOnDrop(Arc::clone(&gate));
+    pool.stall_budget = Duration::from_millis(5);
+    pool.set_live_worker_recovery_budget(Duration::from_millis(20));
+
+    let input = [[0.5_f32, -0.25_f32]; 16];
+    let clock = pool.prepare_clock().expect("clock available for wave 1");
+    clock.history_len = 0;
+    clock.incoming_len = 16;
+    clock.incoming[0].present = true;
+    clock.incoming[0].tempo_micro_bpm = Some(120_000_000);
+    clock.incoming[1].present = true;
+    clock.incoming[1].tempo_micro_bpm = Some(130_000_000);
+
+    let mut wave1_slots = Vec::new();
+    for owner_index in 0..6usize {
+        let prepared: Arc<dyn PreparedNativeProcessor> = Arc::new(BlockingPrepared {
+            owner_index,
+            gate: Arc::clone(&gate),
+        });
+        let instance = PreparedProcessorInstance {
+            meter: Arc::new(DeviceMeter::default()),
+            owner: ProcessorChainOwner::Track(owner_index as u64 + 1),
+            device_id: owner_index as u64 + 400,
+            device_type: DeviceTypeId::from_static("hex.test.blocking"),
+            matrix: StereoMatrix::identity(),
+            bypassed: false,
+            sample_rate: 48_000,
+            configuration: None,
+            definition: Some(prepared),
+        };
+        let chain = NativeRuntimeChain::new(vec![instance]).unwrap();
+        let slot = pool
+            .push_task(owner_index, chain, &input, 0, 0, 1, false, &[])
+            .ok()
+            .unwrap();
+        wave1_slots.push((owner_index, slot));
+    }
+
+    let start = Instant::now();
+    pool.execute_staged();
+    let elapsed = start.elapsed();
+    assert!(
+        elapsed < Duration::from_millis(500),
+        "live-worker stall recovery must exit within bounded budget, took {elapsed:?}"
+    );
+
+    let blocked_owner = gate
+        .state
+        .lock()
+        .unwrap()
+        .blocked_owner
+        .expect("a live worker must have entered mid-DSP holding a WaveTaskSlot");
+    assert!(
+        pool.shared.worker_exited.load(Acquire),
+        "timed-out live-worker recovery must degrade pool to inline fallback"
+    );
+    assert_eq!(pool.worker_count(), 0);
+    assert!(
+        pool.workers.iter().any(|w| w.exited.load(Acquire)),
+        "hung dispatched worker must be marked exited"
+    );
+
+    for (expected_owner, slot) in wave1_slots {
+        let mut out = [[0.0_f32; 2]; 16];
+        let (owner, chain, err) = pool.reclaim_task(slot, &mut out);
+        assert_eq!(owner, expected_owner);
+        if expected_owner == blocked_owner {
+            assert!(chain.is_empty());
+            assert_eq!(err, Some(DeviceContractError::InvalidDescriptor));
+        } else {
+            assert_eq!(chain.len(), 1);
+            assert!(err.is_none());
+            for (actual, src) in out.iter().zip(&input) {
+                assert!(
+                    (actual[0] - src[0] * 0.5).abs() < 1e-5
+                        && (actual[1] - src[1] * 0.5).abs() < 1e-5,
+                    "unaffected task {expected_owner} must still process audio: actual={actual:?}"
+                );
+            }
+        }
+    }
+    pool.finish_wave();
+
+    // While the hung worker is still blocked holding its old slot and clock Arc,
+    // subsequent waves must execute cleanly inline without wedging.
+    let clock2 = pool
+        .prepare_clock()
+        .expect("clock must remain available for inline fallback waves");
+    clock2.history_len = 0;
+    clock2.incoming_len = 0;
+    let mut wave2_slots = Vec::new();
+    for owner_index in 0..6usize {
+        let chain = utility_chain(owner_index as u64 + 1, owner_index as u64 + 500, 0.5);
+        let slot = pool
+            .push_task(owner_index, chain, &input, 0, 0, 1, false, &[])
+            .ok()
+            .unwrap();
+        wave2_slots.push((owner_index, slot));
+    }
+    let wave2_start = Instant::now();
+    pool.execute_staged();
+    assert!(
+        wave2_start.elapsed() < Duration::from_millis(100),
+        "subsequent inline fallback wave must complete promptly"
+    );
+    for (expected_owner, slot) in wave2_slots {
+        let mut out = [[0.0_f32; 2]; 16];
+        let (owner, chain, err) = pool.reclaim_task(slot, &mut out);
+        assert_eq!(owner, expected_owner);
+        assert_eq!(chain.len(), 1);
+        assert!(err.is_none());
+        for (actual, src) in out.iter().zip(&input) {
+            assert!(
+                (actual[0] - src[0] * 0.5).abs() < 1e-5 && (actual[1] - src[1] * 0.5).abs() < 1e-5,
+                "wave 2 task {expected_owner} must run inline cleanly: actual={actual:?}"
+            );
+        }
+    }
+    pool.finish_wave();
+
+    // Unblock the simulated hung worker and join all worker threads cleanly.
+    drop(_release_guard);
+    drop(pool);
+}
+
+#[test]
 fn portable_lock_free_wakeup_signals_and_times_out_without_mutex() {
     let wakeup = Arc::new(sync::PortableWakeup::new());
     wakeup.register_current_thread();
@@ -913,8 +1148,8 @@ fn setup_streamed_callback(
     wav: &TempStreamWav,
     track_count: usize,
 ) -> (
-    crate::prepared::Control,
-    crate::prepared::Callback,
+    Box<crate::prepared::Control>,
+    Box<crate::prepared::Callback>,
     crate::AudioCandidateDomainToken,
 ) {
     const RATE: u32 = 48_000;
@@ -986,11 +1221,13 @@ fn setup_streamed_callback(
     let playback =
         Playback::try_from_prepared_with_device_resources(Arc::new(revision), &resources).unwrap();
 
-    let (mut control, mut callback) = if worker_count == 0 {
+    let (control, callback) = if worker_count == 0 {
         crate::prepared::channel(RATE).unwrap()
     } else {
         crate::prepared::channel_with_worker_pool(RATE, worker_count).unwrap()
     };
+    let mut control = Box::new(control);
+    let mut callback = Box::new(callback);
     control.enable_native_custody().unwrap();
     control
         .configure_device_resource_publication_on_control(
