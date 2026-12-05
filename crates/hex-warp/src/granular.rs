@@ -631,25 +631,49 @@ fn synthesize_with_window(
     })
 }
 
+/// Validated grain-window geometry shared by resident [`grains`] and
+/// bounded sequential [`crate::SequentialGranular`].
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct GranularWindowSpec {
+    pub(crate) nominal: usize,
+    pub(crate) hop: usize,
+    pub(crate) ring: usize,
+    pub(crate) texture: Option<(u8, u64)>,
+}
+
+impl GranularWindowSpec {
+    pub(crate) fn from_mode(mode: Mode, sample_rate: u32) -> Result<Self, Error> {
+        let (grain_ms, texture) = match mode {
+            Mode::Tones { grain_ms } if (8..=200).contains(&grain_ms) => (grain_ms, None),
+            Mode::Texture {
+                grain_ms,
+                fluctuation,
+                seed,
+            } if (8..=200).contains(&grain_ms) && fluctuation <= 100 => {
+                (grain_ms, Some((fluctuation, seed)))
+            }
+            _ => return Err(Error::Invalid("invalid sequential granular mode")),
+        };
+        let nominal = (u64::from(sample_rate) * u64::from(grain_ms) / 1_000).max(16) as usize;
+        let hop = (nominal / 4).max(1);
+        let ring = nominal * 2 + hop + 4;
+        Ok(Self {
+            nominal,
+            hop,
+            ring,
+            texture,
+        })
+    }
+}
+
 pub(super) fn grains(
     request: &Request<'_>,
     pitch: f64,
     work: &mut Work<'_>,
 ) -> Result<Vec<Frame>, Error> {
-    let (grain_ms, texture) = match request.mode {
-        Mode::Tones { grain_ms } => (grain_ms, None),
-        Mode::Texture {
-            grain_ms,
-            fluctuation,
-            seed,
-        } => (grain_ms, Some((fluctuation, seed))),
-        _ => return Err(Error::Invalid("grain mode mismatch")),
-    };
-    let nominal =
-        (u64::from(request.input.sample_rate) * u64::from(grain_ms) / 1_000).max(16) as usize;
+    let spec = GranularWindowSpec::from_mode(request.mode, request.input.sample_rate)?;
+    let (nominal, hop, ring, texture) = (spec.nominal, spec.hop, spec.ring, spec.texture);
     let half_limit = nominal;
-    let hop = (nominal / 4).max(1);
-    let ring = half_limit * 2 + hop + 4;
     let baseline_extra = bank_bytes(work.resampler) + PERIOD_SCRATCH_BYTES;
     let cache_fits = |bytes: usize| {
         ring.checked_mul(24)

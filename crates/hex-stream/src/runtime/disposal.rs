@@ -132,6 +132,7 @@ impl PreparedStreamDisposal {
         }
         Ok(())
     }
+    #[cfg(test)]
     pub fn phase(&self) -> StreamDisposalPhase {
         self.phase
     }

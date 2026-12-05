@@ -89,15 +89,7 @@ impl SequentialGranular {
         config: SequentialGranularConfig,
         cancel: &mut dyn FnMut() -> bool,
     ) -> Result<Self, Error> {
-        let grain_ms = match config.mode {
-            Mode::Tones { grain_ms } if (8..=200).contains(&grain_ms) => grain_ms,
-            Mode::Texture {
-                grain_ms,
-                fluctuation,
-                ..
-            } if (8..=200).contains(&grain_ms) && fluctuation <= 100 => grain_ms,
-            _ => return Err(Error::Invalid("invalid sequential granular mode")),
-        };
+        let spec = crate::granular::GranularWindowSpec::from_mode(config.mode, config.sample_rate)?;
         if !(8_000..=192_000).contains(&config.sample_rate) || config.reference_channel > 1 {
             return Err(Error::Invalid("invalid sequential granular source"));
         }
@@ -113,10 +105,7 @@ impl SequentialGranular {
         if total == 0 || total > MAX_STREAMED_OUTPUT_FRAMES {
             return Err(Error::Invalid("invalid sequential granular extent"));
         }
-        let nominal =
-            (u64::from(config.sample_rate) * u64::from(grain_ms) / 1_000).max(16) as usize;
-        let hop = (nominal / 4).max(1);
-        let ring = nominal * 2 + hop + 4;
+        let (nominal, hop, ring) = (spec.nominal, spec.hop, spec.ring);
         let pitch = 2.0_f64.powf(f64::from(config.pitch_cents) / 1_200.0);
         // Full source interval spans at most 2*nominal at this pitch, plus
         // filter halo and rounding allowance, independent of output duration.

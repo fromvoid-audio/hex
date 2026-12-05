@@ -8,7 +8,9 @@ mod plan;
 mod stop;
 mod synthesis;
 use super::*;
+pub(crate) use envelope::{decay_scale, smooth_cubic, smooth_quintic};
 use resample::{Bandlimited, bank_bytes};
+pub(crate) use stop::{Baseline, restart_baseline_with};
 
 // Detected source onsets are independent of authored warp and envelope points.
 // Admit one full projected schedule's worth without changing either map limit.

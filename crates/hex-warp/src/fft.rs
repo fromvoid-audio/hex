@@ -210,7 +210,12 @@ impl FftPlan {
     }
 }
 
-/// Process-wide cache of precomputed FFT plans for sizes `2^1 ..= 2^13` (`2..=8192`).
+/// Control-only process-wide cache of precomputed FFT plans for sizes
+/// `2^1 ..= 2^13` (`2..=8192`).
+///
+/// Lazy initialization allocates plan tables once per size; callers must only
+/// invoke FFT transforms on control or background worker threads, never on an
+/// audio callback thread.
 static PLANS: [OnceLock<FftPlan>; 14] = [const { OnceLock::new() }; 14];
 
 fn plan_for(n: usize) -> Result<&'static FftPlan, Error> {
@@ -223,6 +228,7 @@ fn plan_for(n: usize) -> Result<&'static FftPlan, Error> {
     Ok(PLANS[idx].get_or_init(|| FftPlan::build(n)))
 }
 
+/// Execute an in-place complex radix-2/4 FFT (control/worker threads only).
 pub fn transform(values: &mut [Complex], inverse: bool) -> Result<(), Error> {
     let plan = plan_for(values.len())?;
     plan.execute_complex(values, inverse);
