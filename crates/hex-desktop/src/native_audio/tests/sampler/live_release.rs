@@ -65,7 +65,7 @@ fn check(key_up: &str) {
         hex_project::DeviceCommand::ReplaceDeviceState { device, state },
     )));
     (applied, _) = h.applied(applied);
-    let input = Arc::new(hex_engine::computer_keyboard::ComputerKeyboardInput::default());
+    let input = Arc::new(hex_live_input::ComputerKeyboardInput::default());
     let keyboard = h.run(Request::PrepareComputerKeyboard {
         project_generation: 0,
         revision: changed.state.revision,
@@ -152,7 +152,7 @@ fn check(key_up: &str) {
     let enabled_audio = status
         .applied_revision
         .load(std::sync::atomic::Ordering::Acquire);
-    let fresh = Arc::new(hex_engine::computer_keyboard::ComputerKeyboardInput::default());
+    let fresh = Arc::new(hex_live_input::ComputerKeyboardInput::default());
     let keyboard = h.run(Request::PrepareComputerKeyboard {
         project_generation: 0,
         revision: enabled.state.revision,

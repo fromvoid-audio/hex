@@ -562,11 +562,9 @@ fn marquee_points(
 }
 #[gpui::test]
 fn configured_controller_keeps_its_root_during_note_and_marquee_audition(cx: &mut TestAppContext) {
-    use hex_engine::{
-        PreparedRevision, SineTable,
-        computer_keyboard::{ComputerKeyboardInput, LiveNoteEvent},
-        playback::Playback,
-    };
+    use hex_devices::SineTable;
+    use hex_engine::{PreparedRevision, playback::Playback};
+    use hex_live_input::{ComputerKeyboardInput, LiveNoteEvent};
 
     let (mut visual, editor, _environment, _) = authored(cx);
     // Settle the Arrangement-to-detail focus handoff before admitting input.
@@ -757,7 +755,7 @@ fn assert_audition_bank(
     editor: &Entity<super::EditorView>,
     visual: &VisualTestContext,
     expected: &[(u8, u8)],
-) -> Arc<hex_engine::computer_keyboard::ComputerKeyboardInput> {
+) -> Arc<hex_live_input::ComputerKeyboardInput> {
     editor.read_with(visual, |v, _| {
         let input = v
             .recording
@@ -772,7 +770,7 @@ fn assert_audition_bank(
             "live audition was not triggered for {expected:?}, error={:?}",
             v.error
         );
-        let bank = (0..hex_engine::computer_keyboard::MAX_NOTE_AUDITION_NOTES)
+        let bank = (0..hex_live_input::MAX_NOTE_AUDITION_NOTES)
             .filter_map(|slot| {
                 let word = input.live_audition_word(slot).unwrap();
                 if word == 0 {

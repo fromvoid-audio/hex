@@ -2,7 +2,7 @@
 //! at most 32 hardware events, in addition to its authored and physical keys.
 //! The render transaction advances only the prefix that it staged.
 use super::{Input, next_note_id, note_pitch_bend};
-use crate::computer_keyboard::{LiveNoteActivation, LiveNoteBatch, LiveNoteEvent};
+use crate::live_keyboard_runtime::{LiveNoteActivation, LiveNoteBatch, LiveNoteEvent};
 use crate::midi_capture::{AcceptedMidiNote, CaptureStorage, MidiCaptureEvent, MidiCaptureSource};
 use crate::mutable_instrument::MutableInstrumentRuntimeError;
 use hex_lattice::{foreign::ForeignNote, foreign::ForeignNoteKind};
@@ -388,7 +388,7 @@ impl Gates {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::computer_keyboard::ComputerKeyboardInput;
+    use crate::live_keyboard_runtime::ComputerKeyboardInput;
     use std::sync::Arc;
 
     #[test]

@@ -12,7 +12,8 @@
 //!
 //! Usage:
 //! `cargo run --release -p hex-export --example effectful_return_stem_fixture -- [output_dir]`
-use hex_engine::{OutputCaptureId, PreparedRevision, SineTable, default_native_device_state};
+use hex_devices::SineTable;
+use hex_engine::{OutputCaptureId, PreparedRevision, default_native_device_state};
 use hex_export::{ExportControl, Stem, render_prepared_new, render_stems_new};
 use hex_lattice_contract::{DeviceTypeId, ParameterValue};
 use hex_project::{BeatTime, Command, Created, Editor, Project, TrackDeviceSlot};

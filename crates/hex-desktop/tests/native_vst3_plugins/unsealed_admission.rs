@@ -315,7 +315,7 @@ pub(super) fn hold_verified_eq_preview(files: &Files) -> HeldVerifiedEq {
         h.run_verified_device_insert(Command::from(hex_project::DeviceCommand::InsertDevice {
             track,
             before: None,
-            state: hex_engine::eq::EqState::default().encode().unwrap(),
+            state: hex_devices::eq::EqState::default().encode().unwrap(),
         }));
     let Some(Created::Device(device)) = inserted.created else {
         panic!("fixture EQ")
@@ -337,7 +337,7 @@ pub(super) fn hold_verified_eq_preview(files: &Files) -> HeldVerifiedEq {
     );
     facts.recv_timeout(Duration::from_secs(3)).unwrap();
 
-    let parameter = hex_engine::eq::OUTPUT_GAIN;
+    let parameter = hex_devices::eq::OUTPUT_GAIN;
     let value = ParameterValue::Float(0.5);
     let key = GestureKey {
         generation: predecessor.context.project_generation,

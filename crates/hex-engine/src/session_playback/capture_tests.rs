@@ -1359,10 +1359,10 @@ fn owned_stopped_monitor_drains_private_history_and_closes_transactions() {
         // Install an idle canonical keyboard fixture so the public renderer
         // enters stopped monitoring rather than its no-monitor silence path.
         let keyboard_project = project(0.375, 0, 1 << 26);
-        let keyboard = crate::computer_keyboard::ComputerKeyboardRuntime::prepare(
+        let keyboard = crate::live_keyboard_runtime::ComputerKeyboardRuntime::prepare(
             &keyboard_project,
             keyboard_project.tracks()[0].id(),
-            Arc::new(crate::computer_keyboard::ComputerKeyboardInput::default()),
+            Arc::new(crate::live_keyboard_runtime::ComputerKeyboardInput::default()),
         )
         .unwrap();
         tested.live_input.computer_keyboard = Some(Box::new(keyboard));

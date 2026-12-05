@@ -2,10 +2,10 @@
 //! dry, and fresh-processor references, with a parallel room tail.
 use allocation_counter::measure;
 use hex_audio::prepared;
+use hex_devices::SineTable;
 use hex_engine::playback::{Playback, PlaybackCommand};
 use hex_engine::{
     Audio, Frame, NodeSignalPhase, PreparedRevision, SessionPlayback, SessionPlaybackCommand,
-    SineTable,
 };
 use hex_lattice::{
     DevicePreparationContext, EMPTY_DEVICE_RESOURCES, NativeParameterAutomation,

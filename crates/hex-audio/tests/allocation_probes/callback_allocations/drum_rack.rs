@@ -1,7 +1,8 @@
 use allocation_counter::measure;
+use hex_devices::SineTable;
 use hex_engine::{
     AudioStorageLedgerReservation, Frame, NativeDeviceClass, OwnedAudioSource, PreparedRevision,
-    SessionPlayback, SessionPlaybackCommand, SineTable,
+    SessionPlayback, SessionPlaybackCommand,
     audio_transform::AudioTransformPreparation,
     default_native_device_state_for_class,
     native_device_resources::{

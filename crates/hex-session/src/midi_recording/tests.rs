@@ -63,9 +63,9 @@ fn note(start_frame: u64, end_frame: u64, pitch: u8) -> RecordedMidiNote {
 }
 
 fn capture_source() -> hex_engine::midi_capture::MidiCaptureSource {
-    let input = hex_engine::computer_keyboard::ComputerKeyboardInput::with_output_activation(
-        std::sync::Arc::new(Default::default()),
-    )
+    let input = hex_live_input::ComputerKeyboardInput::with_output_activation(std::sync::Arc::new(
+        Default::default(),
+    ))
     .unwrap()
     .with_recording_support()
     .unwrap();

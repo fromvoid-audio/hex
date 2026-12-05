@@ -763,7 +763,7 @@ mod tests {
             asset,
             hex_engine::Audio::new(48_000, (0..8192).map(sample).collect()).unwrap(),
         )]);
-        let table = Arc::new(hex_engine::SineTable::new());
+        let table = Arc::new(hex_devices::SineTable::new());
         let prepare = |project: &Project| {
             Arc::new(
                 hex_engine::PreparedRevision::prepare(project, &media, Arc::clone(&table), None)

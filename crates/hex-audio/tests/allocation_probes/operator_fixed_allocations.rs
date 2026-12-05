@@ -2,8 +2,9 @@
 use allocation_counter::measure;
 use hex_audio::prepared;
 use hex_audio::spectrum_worker::{SpectrumStamp, SpectrumTargetId, spawn_spectrum_worker};
+use hex_devices::SineTable;
 use hex_engine::{
-    PreparedRevision, SineTable,
+    PreparedRevision,
     playback::{Playback, PlaybackCommand},
 };
 use hex_lattice_contract::{DeviceTypeId, ParameterId, ParameterValue};

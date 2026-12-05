@@ -165,7 +165,7 @@ impl Session {
         prepare: impl FnOnce(
             &Project,
             &MediaBank,
-            Arc<hex_engine::SineTable>,
+            Arc<hex_devices::SineTable>,
             &hex_engine::audio_transform::AudioTransformPreparation,
             &std::cell::RefCell<BTreeMap<hex_project::ClipId, service::AudioClipWaveform>>,
             &hex_engine::native_device_resources::StagedNativeAssetView<'_>,
@@ -354,7 +354,7 @@ impl Session {
             &Project,
             &Project,
             &MediaBank,
-            Arc<hex_engine::SineTable>,
+            Arc<hex_devices::SineTable>,
             &hex_engine::audio_transform::AudioTransformPreparation,
             &std::cell::RefCell<BTreeMap<hex_project::ClipId, service::AudioClipWaveform>>,
             &hex_engine::native_device_resources::StagedNativeAssetView<'_>,

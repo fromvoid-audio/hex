@@ -1,5 +1,6 @@
+use hex_devices::SineTable;
 use hex_engine::{
-    NativeDeviceClass, PreparedRevision, SineTable, default_native_device_state_for_class,
+    NativeDeviceClass, PreparedRevision, default_native_device_state_for_class,
     patch_native_device_parameter_for_class,
 };
 use hex_lattice_contract::{DeviceTypeId, ParameterId, ParameterValue};

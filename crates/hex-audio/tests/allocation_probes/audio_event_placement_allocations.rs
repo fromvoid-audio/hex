@@ -1,8 +1,9 @@
 //! Finite whole-clip placement through actual publication, seek and callback.
 use allocation_counter::measure;
 use hex_audio::prepared::{self, PublicationPolicy};
+use hex_devices::SineTable;
 use hex_engine::{
-    Audio, Frame, PreparedRevision, SineTable,
+    Audio, Frame, PreparedRevision,
     playback::{Playback, PlaybackCommand},
 };
 use hex_project::{AudioEventEdit, Command, Created, Editor, Project, TrimEdge};

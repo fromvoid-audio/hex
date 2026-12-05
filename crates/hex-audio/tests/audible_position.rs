@@ -1,8 +1,9 @@
 //! Published audible playhead with a latent Main chain, through the real
 //! prepared callback; no native device or OS audio.
 use hex_audio::prepared;
+use hex_devices::SineTable;
 use hex_engine::{
-    Audio, PreparedRevision, SineTable,
+    Audio, PreparedRevision,
     playback::{Playback, PlaybackCommand},
 };
 use hex_lattice_contract::{NativeDeviceMetadata, ParameterValue};

@@ -240,7 +240,7 @@ pub enum Request {
         revision: u64,
         request_id: u64,
         track: hex_project::TrackId,
-        input: Arc<hex_engine::computer_keyboard::ComputerKeyboardInput>,
+        input: Arc<hex_live_input::ComputerKeyboardInput>,
     },
     SaveDevicePreset {
         owner: preset::Owner,

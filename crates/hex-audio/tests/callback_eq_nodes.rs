@@ -4,9 +4,10 @@ mod common;
 #[path = "allocation_probes/callback_allocations/probe.rs"]
 mod probe;
 use hex_audio::prepared;
+use hex_devices::SineTable;
 use hex_devices::eq::{EqState, Node, NodeId, NodeKind, NodeParameter, OUTPUT_GAIN};
 use hex_engine::{
-    Audio, PreparedRevision, SineTable,
+    Audio, PreparedRevision,
     playback::{Playback, PlaybackCommand},
 };
 use hex_lattice_contract::{DeviceAutomationTarget as Target, ParameterValue};

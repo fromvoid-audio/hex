@@ -1,10 +1,11 @@
 use hex_audio::prepared;
+use hex_devices::SineTable;
 use hex_devices::{
     eq::{EQ_DEFINITION, EQ_TYPE_ID, MODE, OUTPUT_GAIN},
     modulation::lfo::{Rate, Settings, Waveform},
 };
 use hex_engine::{
-    Audio, PreparedRevision, SineTable,
+    Audio, PreparedRevision,
     playback::{Playback, PlaybackCommand},
     project_device_modulation_target_supported,
 };

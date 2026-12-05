@@ -279,7 +279,7 @@ fn capture_source(binding: MidiCaptureBinding, voice: &Voice) -> Option<MidiCapt
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::computer_keyboard::tests::{fixture, playback};
+    use crate::live_keyboard_runtime::tests::{fixture, playback};
     use crate::playback::PlaybackCommand;
 
     fn setup(
@@ -558,7 +558,7 @@ mod tests {
         let (project, track, clock, input, _) = setup(false);
         assert!(project.loop_region().is_none());
         let runtime = crate::SessionPlayback::prepare_section_arrangement_preroll(
-            crate::computer_keyboard::tests::prepared(&project),
+            crate::live_keyboard_runtime::tests::prepared(&project),
             None,
             hex_project::LoopRegion::new(0, 24_000, true).unwrap(),
             0,

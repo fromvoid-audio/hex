@@ -1,7 +1,8 @@
 //! Independent early/diffuse decomposition proves real output-control lanes.
+use hex_devices::SineTable;
 use hex_devices::reverb::{REVERB_DEFINITION as D, parameter as p};
 use hex_engine::{
-    Audio, PreparedRevision, Renderer, SessionPlayback, SessionPlaybackCommand, SineTable, compile,
+    Audio, PreparedRevision, Renderer, SessionPlayback, SessionPlaybackCommand, compile,
 };
 use hex_lattice_contract::{NativeDeviceMetadata, ParameterId, ParameterValue};
 use hex_project::{

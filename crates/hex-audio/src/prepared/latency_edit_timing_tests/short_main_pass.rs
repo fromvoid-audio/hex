@@ -88,7 +88,7 @@ fn terminal_main_limiter_keeps_two_resident_tracks_aligned_until_stop() {
         };
         media.insert(asset, hex_engine::Audio::new(RATE, pcm.to_vec()).unwrap());
     }
-    let table = Arc::new(hex_engine::SineTable::new());
+    let table = Arc::new(hex_devices::SineTable::new());
     let prepare = |project: &Project| {
         Arc::new(
             hex_engine::PreparedRevision::prepare(project, &media, Arc::clone(&table), None)
@@ -275,7 +275,7 @@ fn multi_track_multi_device_main_and_return_latency_floor_retains_until_stop() {
     else {
         panic!("main limiter");
     };
-    let table = Arc::new(hex_engine::SineTable::new());
+    let table = Arc::new(hex_devices::SineTable::new());
     let prepare = |project: &Project| {
         Arc::new(
             hex_engine::PreparedRevision::prepare(project, &media, Arc::clone(&table), None)

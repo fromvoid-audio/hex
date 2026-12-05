@@ -1,7 +1,8 @@
 //! Optimized offline resident Console audio rendering; no physical device claim.
 //! Use `cargo run -r -p hex-engine --example profile_console_audio_loop --locked`.
+use hex_devices::SineTable;
 use hex_engine::{
-    Audio, LaunchQuantization, PreparedRevision, SessionPlayback, SessionPlaybackCommand, SineTable,
+    Audio, LaunchQuantization, PreparedRevision, SessionPlayback, SessionPlaybackCommand,
 };
 use hex_project::{Command, Created, Editor, Project, SessionAudioLoop};
 use std::{collections::BTreeMap, error::Error, hint::black_box, sync::Arc, time::Instant};

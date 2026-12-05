@@ -3,8 +3,9 @@
 #![cfg(feature = "allocation-probe")]
 
 use hex_audio::prepared;
+use hex_devices::SineTable;
+use hex_engine::PreparedRevision;
 use hex_engine::playback::{Playback, PlaybackCommand};
-use hex_engine::{PreparedRevision, SineTable};
 use hex_lattice::{
     DevicePreparationContext, DeviceResources, InstrumentHistoryRetargetPreparation,
     MutableInstrumentRuntime, NativeInstrumentDefinition, NativeInstrumentEvent,

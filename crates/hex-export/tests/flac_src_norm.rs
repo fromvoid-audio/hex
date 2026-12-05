@@ -83,7 +83,7 @@ fn sine_revision(
         PreparedRevision::prepare(
             editor.project(),
             &media,
-            Arc::new(hex_engine::SineTable::new()),
+            Arc::new(hex_devices::SineTable::new()),
             None,
         )
         .unwrap(),
@@ -112,7 +112,7 @@ fn silent_revision(sample_rate: u32, frames: usize) -> Arc<PreparedRevision> {
         PreparedRevision::prepare(
             editor.project(),
             &media,
-            Arc::new(hex_engine::SineTable::new()),
+            Arc::new(hex_devices::SineTable::new()),
             None,
         )
         .unwrap(),
@@ -380,7 +380,7 @@ fn flac_stem_batch_writes_dot_flac_files() {
         PreparedRevision::prepare(
             editor.project(),
             &media,
-            Arc::new(hex_engine::SineTable::new()),
+            Arc::new(hex_devices::SineTable::new()),
             None,
         )
         .unwrap(),

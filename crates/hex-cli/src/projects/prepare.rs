@@ -350,7 +350,7 @@ pub(super) fn load_and_prepare_project(
             &project,
             &prepared_sources,
             STREAM_GENERATION,
-            Arc::new(hex_engine::SineTable::new()),
+            Arc::new(hex_devices::SineTable::new()),
             None,
             &transforms,
             &device_resources,

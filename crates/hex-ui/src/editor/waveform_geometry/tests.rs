@@ -3054,9 +3054,8 @@ fn clip_detail_window_renders_exact_peaks_and_deep_zoom_sample_trace_at_nonzero_
 
 #[test]
 fn warped_musical_event_fade_uses_canonical_pcm_sample_trace_and_rms_during_fade_drag() {
-    use hex_engine::{
-        Audio, PreparedRevision, SineTable, audio_transform::AudioTransformPreparation,
-    };
+    use hex_devices::SineTable;
+    use hex_engine::{Audio, PreparedRevision, audio_transform::AudioTransformPreparation};
     use hex_project::{ClipFade, Command, Created, Editor, Project, WarpMode, default_audio_warp};
     use hex_session::service::{AudioClipWaveform, AudioEventSourceWaveform};
     use std::collections::BTreeMap;

@@ -1,9 +1,9 @@
 //! Live prepared `Playback` vs offline `hex-export` WAV bounce parity tests
 //! for admitted CLAP effects (`CLAP_DEVICE_TYPE_ID = "hex.clap"`, `#2532`).
 use super::*;
+use hex_devices::SineTable;
 use hex_engine::{
-    Audio, MediaPages, PlaybackCommand, PreparedRevision, SessionPlayback, SineTable,
-    playback::Playback,
+    Audio, MediaPages, PlaybackCommand, PreparedRevision, SessionPlayback, playback::Playback,
 };
 use hex_lattice::{
     DevicePreparationContext, NativeDeviceDefinition, NativeDeviceRegistry, OutputTail,

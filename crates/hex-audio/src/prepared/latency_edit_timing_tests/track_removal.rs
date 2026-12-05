@@ -167,7 +167,7 @@ fn shared_return_survives_track_removal(compensated: bool, session: bool, track_
     // The fader must complete its last (zero) frame, and the ring must emit
     // the previous (nonzero) frame before the successor can take over.
     let prefix = FADE + latency.saturating_sub(1);
-    let table = Arc::new(hex_engine::SineTable::new());
+    let table = Arc::new(hex_devices::SineTable::new());
     let prepare = |project: &Project, media: &BTreeMap<_, _>| {
         Arc::new(
             hex_engine::PreparedRevision::prepare(project, media, Arc::clone(&table), None)
@@ -453,7 +453,7 @@ fn removing_compensated_audio_track_drains_its_faded_pcm_before_installing() {
     else {
         panic!("added audio track");
     };
-    let table = Arc::new(hex_engine::SineTable::new());
+    let table = Arc::new(hex_devices::SineTable::new());
     let prepare = |project: &Project, departing: Vec<Frame>| {
         let media = BTreeMap::from([
             (

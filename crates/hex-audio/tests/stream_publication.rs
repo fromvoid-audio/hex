@@ -1,8 +1,9 @@
 //! Native publication refuses streams until callback page ownership is integrated.
 use hex_audio::prepared::{self, PublicationPolicy};
+use hex_devices::SineTable;
 use hex_engine::{
-    Audio, Clip, PreparedRevision, Project, SineTable, StreamSourceKey, StreamedSourceMetadata,
-    Track, compile::PreparedAudioSource, playback::Playback,
+    Audio, Clip, PreparedRevision, Project, StreamSourceKey, StreamedSourceMetadata, Track,
+    compile::PreparedAudioSource, playback::Playback,
 };
 use hex_project::{Command, Created, Editor, Project as CanonicalProject};
 use std::{

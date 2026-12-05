@@ -210,7 +210,7 @@ fn cancel_restores_latest_canonical_without_discarding_intervening_edit() {
     let prepared = hex_engine::PreparedRevision::prepare(
         &expected,
         &Default::default(),
-        Arc::new(hex_engine::SineTable::new()),
+        Arc::new(hex_devices::SineTable::new()),
         None,
     )
     .unwrap();

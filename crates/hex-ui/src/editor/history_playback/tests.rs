@@ -107,7 +107,7 @@ fn play_menu_preserves_history_through_delayed_ack_and_completed_repaints(cx: &m
         hex_engine::PreparedRevision::prepare_with_device_resources(
             &project,
             &std::collections::BTreeMap::new(),
-            Arc::new(hex_engine::SineTable::new()),
+            Arc::new(hex_devices::SineTable::new()),
             None,
             &hex_engine::audio_transform::AudioTransformPreparation::default(),
             &resources,

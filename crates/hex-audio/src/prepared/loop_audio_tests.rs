@@ -1,6 +1,7 @@
 //! Prepared callback applies the loop-end envelope without allocation.
 use super::*;
-use hex_engine::{Audio, PreparedRevision, SineTable};
+use hex_devices::SineTable;
+use hex_engine::{Audio, PreparedRevision};
 use hex_project::{Command, Created, Editor, Project};
 use std::collections::BTreeMap;
 

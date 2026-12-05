@@ -1075,7 +1075,7 @@ fn source_edit_cancels_a_published_seek(cx: &mut TestAppContext, kind: SourceEdi
         hex_engine::PreparedRevision::prepare(
             &state.project,
             &std::collections::BTreeMap::new(),
-            Arc::new(hex_engine::SineTable::new()),
+            Arc::new(hex_devices::SineTable::new()),
             None,
         )
         .unwrap(),

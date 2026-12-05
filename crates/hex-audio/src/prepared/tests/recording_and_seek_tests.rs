@@ -23,7 +23,7 @@ fn bound_timing_only_capture_tracks_loop_spans_and_output_confirmation() {
         hex_engine::PreparedRevision::prepare(
             editor.project(),
             &std::collections::BTreeMap::new(),
-            Arc::new(hex_engine::SineTable::new()),
+            Arc::new(hex_devices::SineTable::new()),
             None,
         )
         .unwrap(),
@@ -161,7 +161,7 @@ fn recorded_audible_clock_accounts_for_actual_main_limiter_delay() {
         hex_engine::PreparedRevision::prepare(
             editor.project(),
             &BTreeMap::from([(asset, hex_engine::Audio::new(48_000, pcm).unwrap())]),
-            Arc::new(hex_engine::SineTable::new()),
+            Arc::new(hex_devices::SineTable::new()),
             None,
         )
         .unwrap(),

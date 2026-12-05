@@ -136,7 +136,7 @@ fn spectrum_eq_graph_with_params(
     )
     .unwrap();
     if flexible {
-        use hex_engine::eq::{
+        use hex_devices::eq::{
             AutomationLane, AutomationPoint, EqState, Node, NodeId, NodeParameter,
         };
         let mut settings = EqState::default();
@@ -299,7 +299,7 @@ fn spectrum_eq_graph_with_params(
         hex_engine::PreparedRevision::prepare(
             &project,
             &media,
-            Arc::new(hex_engine::SineTable::new()),
+            Arc::new(hex_devices::SineTable::new()),
             None,
         )
         .unwrap(),
@@ -477,7 +477,7 @@ fn native_effect_track_and_return_graph(
         hex_engine::PreparedRevision::prepare(
             &project,
             &media,
-            Arc::new(hex_engine::SineTable::new()),
+            Arc::new(hex_devices::SineTable::new()),
             None,
         )
         .expect("prepared track and Return chain"),
@@ -630,7 +630,7 @@ fn compressor_track_and_return_graph(threshold_db: f32) -> Playback {
         hex_engine::PreparedRevision::prepare(
             &project,
             &media,
-            Arc::new(hex_engine::SineTable::new()),
+            Arc::new(hex_devices::SineTable::new()),
             None,
         )
         .expect("prepared compressor track and Return chain"),
@@ -810,7 +810,7 @@ fn native_track_and_return_graph(
         hex_engine::PreparedRevision::prepare(
             &project,
             &media,
-            Arc::new(hex_engine::SineTable::new()),
+            Arc::new(hex_devices::SineTable::new()),
             None,
         )
         .expect("prepared Gate track and Return chain"),
@@ -880,7 +880,7 @@ pub(super) fn metronome_graph() -> Playback {
     let revision = hex_engine::PreparedRevision::prepare(
         &hex_project::Project::from_snapshot(project).unwrap(),
         &std::collections::BTreeMap::new(),
-        Arc::new(hex_engine::SineTable::new()),
+        Arc::new(hex_devices::SineTable::new()),
         None,
     )
     .unwrap();
@@ -973,7 +973,7 @@ fn check_held_arrangement_loop_handoff(old_enabled: bool, new_enabled: bool, blo
             hex_engine::PreparedRevision::prepare(
                 project,
                 &std::collections::BTreeMap::new(),
-                Arc::new(hex_engine::SineTable::new()),
+                Arc::new(hex_devices::SineTable::new()),
                 None,
             )
             .unwrap(),
@@ -1480,7 +1480,7 @@ fn session_audio_graph() -> (
         hex_engine::PreparedRevision::prepare(
             &project,
             &media,
-            Arc::new(hex_engine::SineTable::new()),
+            Arc::new(hex_devices::SineTable::new()),
             None,
         )
         .unwrap(),
@@ -1567,7 +1567,7 @@ fn session_playback(track_id: u64) -> Playback {
         hex_engine::PreparedRevision::prepare(
             &project,
             &std::collections::BTreeMap::new(),
-            Arc::new(hex_engine::SineTable::new()),
+            Arc::new(hex_devices::SineTable::new()),
             None,
         )
         .unwrap(),

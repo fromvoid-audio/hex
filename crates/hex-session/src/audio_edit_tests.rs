@@ -354,7 +354,7 @@ fn extending_first_audio_repeat_boundary_preserves_silence_and_history() {
         hex_engine::PreparedRevision::prepare(
             &reopened,
             &session.media_bank().resident,
-            Arc::new(hex_engine::SineTable::new()),
+            Arc::new(hex_devices::SineTable::new()),
             None,
         )
         .unwrap(),
@@ -1867,7 +1867,7 @@ fn long_frame_events_stay_outside_the_gate_until_trimmed_and_reopen_at_original_
         let reopened = hex_engine::PreparedRevision::prepare(
             &opened,
             &media.resident,
-            Arc::new(hex_engine::SineTable::new()),
+            Arc::new(hex_devices::SineTable::new()),
             None,
         )
         .unwrap();

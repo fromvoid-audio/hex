@@ -153,7 +153,7 @@ fn assert_held_instrument_removal(
         ))
         .unwrap();
     let removed = editor.project();
-    let sine = Arc::new(hex_engine::SineTable::new());
+    let sine = Arc::new(hex_devices::SineTable::new());
     let cancel = AtomicBool::new(false);
     let prepare = |project: &Project| {
         let resources =
@@ -343,7 +343,7 @@ fn removing_a_routed_instrument_with_effect_and_shared_return_fades_cleanly_with
         ))
         .unwrap();
     let removed = editor.project();
-    let sine = Arc::new(hex_engine::SineTable::new());
+    let sine = Arc::new(hex_devices::SineTable::new());
     let prepare = |project: &Project| {
         let revision = Arc::new(
             hex_engine::PreparedRevision::prepare(project, &media, Arc::clone(&sine), None)
@@ -403,7 +403,7 @@ fn removing_a_routed_instrument_with_effect_and_shared_return_fades_cleanly_with
 
 #[test]
 fn removing_a_live_keyboard_instrument_fades_held_notes_and_keeps_the_bed_without_allocations() {
-    use hex_engine::computer_keyboard::ComputerKeyboardInput;
+    use hex_live_input::ComputerKeyboardInput;
 
     const REQUEST: usize = 512;
     const FADE: usize = 240;
@@ -439,7 +439,7 @@ fn removing_a_live_keyboard_instrument_fades_held_notes_and_keeps_the_bed_withou
         ))
         .unwrap();
     let removed = editor.project();
-    let sine = Arc::new(hex_engine::SineTable::new());
+    let sine = Arc::new(hex_devices::SineTable::new());
     let prepare_with_keys = |project: &Project, keys: Option<&Arc<ComputerKeyboardInput>>| {
         let revision = Arc::new(
             hex_engine::PreparedRevision::prepare(project, &media, Arc::clone(&sine), None)

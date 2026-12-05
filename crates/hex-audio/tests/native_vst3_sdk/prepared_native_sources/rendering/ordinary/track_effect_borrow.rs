@@ -517,7 +517,7 @@ fn prepare_registered_candidate(
         effects.prepare_registered_revision(
             project,
             &f.media,
-            Arc::new(hex_engine::SineTable::new()),
+            Arc::new(hex_devices::SineTable::new()),
             None,
             &hex_engine::audio_transform::AudioTransformPreparation::default(),
             &f.resources,

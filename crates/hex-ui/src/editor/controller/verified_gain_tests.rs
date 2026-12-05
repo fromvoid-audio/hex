@@ -268,7 +268,7 @@ fn verified_streaming_held_clip_move_submits_tracks_callback_ack_and_handles_ref
         hex_engine::PreparedRevision::prepare(
             canonical.project.as_ref(),
             &std::collections::BTreeMap::new(),
-            Arc::new(hex_engine::SineTable::new()),
+            Arc::new(hex_devices::SineTable::new()),
             None,
         )
         .unwrap(),
@@ -312,7 +312,7 @@ fn verified_streaming_held_clip_move_submits_tracks_callback_ack_and_handles_ref
         hex_engine::PreparedRevision::prepare(
             canonical.project.as_ref(),
             &std::collections::BTreeMap::new(),
-            Arc::new(hex_engine::SineTable::new()),
+            Arc::new(hex_devices::SineTable::new()),
             None,
         )
         .unwrap(),

@@ -1243,7 +1243,7 @@ fn default_worker_prepares_private_resident_graph_and_refuses_before_commit() {
     let loaded = receive();
     assert!(loaded.error.is_none(), "{:?}", loaded.error);
     assert!(loaded.playback.is_none());
-    let input = Arc::new(hex_engine::computer_keyboard::ComputerKeyboardInput::default());
+    let input = Arc::new(hex_live_input::ComputerKeyboardInput::default());
     input.set_key(0, Some((60, 127, 1))).unwrap();
     service
         .submit(Request::PrepareComputerKeyboard {
@@ -1347,7 +1347,7 @@ fn default_worker_prepares_private_resident_graph_and_refuses_before_commit() {
     expression.cancel();
     // A new keyboard client must not be refused because unrelated old monitor clients
     // were terminally canceled. Only this request's required input is strict.
-    let next_input = Arc::new(hex_engine::computer_keyboard::ComputerKeyboardInput::default());
+    let next_input = Arc::new(hex_live_input::ComputerKeyboardInput::default());
     service
         .submit(Request::PrepareComputerKeyboard {
             project_generation: 0,
@@ -1613,7 +1613,7 @@ fn default_worker_prepares_private_resident_graph_and_refuses_before_commit() {
     let installed = receive();
     assert!(installed.error.is_none(), "{:?}", installed.error);
     assert_eq!(installed.state.project, imported.state.project);
-    let retained_input = Arc::new(hex_engine::computer_keyboard::ComputerKeyboardInput::default());
+    let retained_input = Arc::new(hex_live_input::ComputerKeyboardInput::default());
     retained_input.set_key(0, Some((60, 127, 3))).unwrap();
     service
         .submit(Request::PrepareComputerKeyboard {
@@ -1921,9 +1921,9 @@ fn section_seek_publication_uses_actual_loop_metadata_allowance() {
 
 #[test]
 fn resident_keyboard_publication_admits_and_replaces_the_paused_route() {
-    use hex_engine::computer_keyboard::ComputerKeyboardInput;
     use hex_engine::playback::PlaybackCommand;
     use hex_lattice_contract::{DeviceTypeId, ParameterId, ParameterValue};
+    use hex_live_input::ComputerKeyboardInput;
 
     let class = hex_engine::NativeDeviceClass::Instrument;
     let state = hex_engine::default_native_device_state_for_class(
@@ -2153,7 +2153,7 @@ fn captured_seek_refuses_a_later_accepted_input_selection_at_the_same_project_re
     .unwrap();
     // Canonical control deliberately does not drive the result until after accepting the
     // new physical selection. No scheduler timing or worker-idle inference establishes this cut.
-    let input = Arc::new(hex_engine::computer_keyboard::ComputerKeyboardInput::default());
+    let input = Arc::new(hex_live_input::ComputerKeyboardInput::default());
     input.set_key(0, Some((60, 100, 1))).unwrap();
     let mut selected = current.inputs.clone();
     selected.keyboard = Some((track, Arc::clone(&input)));

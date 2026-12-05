@@ -3,7 +3,8 @@ use hex_audio::{
     gain_recording::{AbortReason, Receipt, Target},
     prepared,
 };
-use hex_engine::{Audio, PlaybackCommand, PreparedRevision, SineTable, playback::Playback};
+use hex_devices::SineTable;
+use hex_engine::{Audio, PlaybackCommand, PreparedRevision, playback::Playback};
 use hex_project::{Command, Created, Editor, Project};
 use std::{
     collections::BTreeMap,

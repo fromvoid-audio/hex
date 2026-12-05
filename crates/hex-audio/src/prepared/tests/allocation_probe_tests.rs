@@ -231,7 +231,7 @@ fn clip_gain_with_shaped_fades_and_replacement_allocates_and_frees_nothing_in_ca
         let revision = hex_engine::PreparedRevision::prepare(
             editor.project(),
             &media,
-            Arc::new(hex_engine::SineTable::new()),
+            Arc::new(hex_devices::SineTable::new()),
             None,
         )
         .unwrap();

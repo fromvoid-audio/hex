@@ -153,24 +153,14 @@ impl Playback {
             ..
         }) = action
         {
-            if let Some(runtime) = self.runtime.session() {
-                runtime
+            match &self.runtime {
+                PlaybackRuntime::Session(runtime) => runtime
                     .admits_note_chase(NoteChase::Off)
-                    .map_err(PlaybackActionError::Session)?;
-            } else if self
-                .project
-                .tracks()
-                .iter()
-                .any(crate::Track::has_instrument_source)
-                || self
-                    .prepared_revision
-                    .as_ref()
-                    .is_some_and(|revision| revision.requires_control_sampler_sources())
-            {
-                return Err(PlaybackActionError::SessionNotPrepared);
+                    .map_err(PlaybackActionError::Session)?,
+                PlaybackRuntime::Unavailable(error) => {
+                    return Err(PlaybackActionError::SessionUnavailable(*error));
+                }
             }
-            // Audio-only Arrangement fallback has no MIDI occurrences to
-            // chase; the ordinary start remains valid without Session support.
         }
         Ok(())
     }
@@ -180,11 +170,11 @@ impl Playback {
             PlaybackCommand::PlayFrom(frame) | PlaybackCommand::PlayFromWithNoteChase { frame, .. },
         ) = action
         {
-            return match self.runtime.session() {
-                Some(runtime) => runtime
+            return match &self.runtime {
+                PlaybackRuntime::Session(runtime) => runtime
                     .admits_play_from(frame)
                     .map_err(PlaybackActionError::Session),
-                None => Ok(()),
+                PlaybackRuntime::Unavailable(_) => Ok(()),
             };
         }
         let command = match action {
@@ -202,17 +192,14 @@ impl Playback {
                 ));
             }
         };
-        match self.runtime.session() {
-            Some(runtime) => runtime
+        match &self.runtime {
+            PlaybackRuntime::Session(runtime) => runtime
                 .admits_transport(&command)
                 .map_err(PlaybackActionError::Session),
-            None if matches!(action, PlaybackAction::Session(_)) => {
-                Err(match self.runtime.session_unavailable() {
-                    Some(error) => PlaybackActionError::SessionUnavailable(error),
-                    None => PlaybackActionError::SessionNotPrepared,
-                })
+            PlaybackRuntime::Unavailable(error) if matches!(action, PlaybackAction::Session(_)) => {
+                Err(PlaybackActionError::SessionUnavailable(*error))
             }
-            None => Ok(()),
+            PlaybackRuntime::Unavailable(_) => Ok(()),
         }
     }
 
@@ -274,7 +261,7 @@ impl Playback {
     /// `apply(Stop)`, queued Stop, seeks and lifecycle cancellation remain terminal.
     pub fn apply_priority_stop(
         &mut self,
-        clock: &crate::computer_keyboard::KeyboardActivationClock,
+        clock: &crate::live_keyboard_runtime::KeyboardActivationClock,
     ) {
         self.transport_fade.clear();
         if self
@@ -291,7 +278,7 @@ impl Playback {
     fn apply_action_inner(
         &mut self,
         action: PlaybackAction,
-        priority_stop: Option<&crate::computer_keyboard::KeyboardActivationClock>,
+        priority_stop: Option<&crate::live_keyboard_runtime::KeyboardActivationClock>,
     ) -> Result<(), PlaybackActionError> {
         if matches!(
             action,
@@ -327,8 +314,8 @@ impl Playback {
                 }
                 Ok(())
             }
-            PlaybackAction::Transport(command) => {
-                if let Some(runtime) = self.runtime.session_mut() {
+            PlaybackAction::Transport(command) => match &mut self.runtime {
+                PlaybackRuntime::Session(runtime) => {
                     let command = match command {
                         PlaybackCommand::Play => crate::SessionPlaybackCommand::Play,
                         PlaybackCommand::PlayFrom(frame) => {
@@ -346,14 +333,12 @@ impl Playback {
                         PlaybackCommand::Seek(frame) => crate::SessionPlaybackCommand::Seek(frame),
                     };
                     runtime.apply(command).map_err(PlaybackActionError::Session)
-                } else {
+                }
+                PlaybackRuntime::Unavailable(_) => {
                     match command {
                         PlaybackCommand::Play => self.playing = true,
                         PlaybackCommand::PlayFrom(frame)
                         | PlaybackCommand::PlayFromWithNoteChase { frame, .. } => {
-                            if let Some(runtime) = self.runtime.legacy_linear_mut() {
-                                runtime.reset();
-                            }
                             self.position = frame;
                             self.performance_frame = frame;
                             self.performance_clock_exhausted = false;
@@ -362,17 +347,11 @@ impl Playback {
                         PlaybackCommand::Pause => self.playing = false,
                         PlaybackCommand::Stop => {
                             self.playing = false;
-                            if let Some(runtime) = self.runtime.legacy_linear_mut() {
-                                runtime.reset();
-                            }
                             self.position = 0;
                             self.performance_frame = 0;
                             self.performance_clock_exhausted = false;
                         }
                         PlaybackCommand::Seek(frame) => {
-                            if let Some(runtime) = self.runtime.legacy_linear_mut() {
-                                runtime.reset();
-                            }
                             self.position = frame;
                             self.performance_frame = frame;
                             self.performance_clock_exhausted = false;
@@ -380,22 +359,21 @@ impl Playback {
                     }
                     Ok(())
                 }
-            }
-            PlaybackAction::Session(command) => {
-                let Some(runtime) = self.runtime.session_mut() else {
-                    return Err(match self.runtime.session_unavailable() {
-                        Some(error) => PlaybackActionError::SessionUnavailable(error),
-                        None => PlaybackActionError::SessionNotPrepared,
-                    });
-                };
-                runtime.apply(command).map_err(PlaybackActionError::Session)
-            }
+            },
+            PlaybackAction::Session(command) => match &mut self.runtime {
+                PlaybackRuntime::Session(runtime) => {
+                    runtime.apply(command).map_err(PlaybackActionError::Session)
+                }
+                PlaybackRuntime::Unavailable(error) => {
+                    Err(PlaybackActionError::SessionUnavailable(*error))
+                }
+            },
             PlaybackAction::LaunchAndPlay(command) => {
-                let Some(runtime) = self.runtime.session_mut() else {
-                    return Err(match self.runtime.session_unavailable() {
-                        Some(error) => PlaybackActionError::SessionUnavailable(error),
-                        None => PlaybackActionError::SessionNotPrepared,
-                    });
+                let runtime = match &mut self.runtime {
+                    PlaybackRuntime::Session(runtime) => runtime,
+                    PlaybackRuntime::Unavailable(error) => {
+                        return Err(PlaybackActionError::SessionUnavailable(*error));
+                    }
                 };
                 if !matches!(
                     command,
@@ -452,7 +430,7 @@ impl Playback {
     pub fn arm_midi_capture(
         &mut self,
         binding: crate::midi_capture::MidiCaptureBinding,
-        clock: &crate::computer_keyboard::KeyboardActivationClock,
+        clock: &crate::live_keyboard_runtime::KeyboardActivationClock,
     ) -> Result<crate::midi_capture::MidiCaptureClock, Invalid> {
         self.runtime
             .session_mut()

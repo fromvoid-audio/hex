@@ -1,7 +1,8 @@
 //! Overdrive controls reach Track/Return/Main through the ordinary shared lane.
+use hex_devices::SineTable;
 use hex_devices::overdrive::{OVERDRIVE_DEFINITION as D, parameter as p};
 use hex_engine::{
-    Audio, PreparedRevision, Renderer, SessionPlayback, SessionPlaybackCommand, SineTable, compile,
+    Audio, PreparedRevision, Renderer, SessionPlayback, SessionPlaybackCommand, compile,
 };
 use hex_lattice_contract::{NativeDeviceMetadata, ParameterValue};
 use hex_project::{

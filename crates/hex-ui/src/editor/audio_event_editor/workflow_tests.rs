@@ -379,7 +379,7 @@ fn render_state(v: &EditorView) -> Vec<hex_engine::Frame> {
     let prepared = hex_engine::PreparedRevision::prepare_with_audio_transforms(
         &state.project,
         &media,
-        Arc::new(hex_engine::SineTable::new()),
+        Arc::new(hex_devices::SineTable::new()),
         None,
         &hex_engine::audio_transform::AudioTransformPreparation::default(),
     )

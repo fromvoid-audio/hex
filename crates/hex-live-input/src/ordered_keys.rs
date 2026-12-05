@@ -4,8 +4,8 @@
 use super::*;
 use std::sync::atomic::Ordering::{AcqRel, SeqCst};
 
-pub(super) const CAPACITY: usize = 256;
-pub(super) const BATCH: usize = 128;
+pub const CAPACITY: usize = 256;
+pub const BATCH: usize = 128;
 const BITS: u32 = 3;
 const IDLE: u64 = 0;
 const PENDING: u64 = 1;
@@ -17,7 +17,7 @@ const FAULTED: u64 = 4;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct MidiKeyActivation(u64);
 impl MidiKeyActivation {
-    pub(crate) const fn placeholder() -> Self {
+    pub const fn placeholder() -> Self {
         Self(0)
     }
     pub fn epoch(self) -> u64 {
@@ -25,7 +25,7 @@ impl MidiKeyActivation {
     }
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) struct KeyEvent {
+pub struct KeyEvent {
     pub key: usize,
     pub word: u64,
     pub on: bool,
@@ -68,7 +68,7 @@ impl KeyEvent {
     }
 }
 #[derive(Clone, Copy)]
-pub(crate) struct KeyBatch {
+pub struct KeyBatch {
     pub activation: MidiKeyActivation,
     pub output_epoch: u64,
     pub events: [Option<KeyEvent>; BATCH],
@@ -78,7 +78,7 @@ pub(crate) struct KeyBatch {
     pub end: u64,
 }
 #[derive(Debug)]
-pub(crate) struct OrderedKeys {
+pub struct OrderedKeys {
     slots: [AtomicU64; CAPACITY],
     head: AtomicU64,
     tail: AtomicU64,
@@ -110,7 +110,7 @@ impl OrderedKeys {
     fn exact(&self, token: MidiKeyActivation, phase: u64) -> bool {
         self.state.load(Acquire) == ((token.0 << BITS) | phase)
     }
-    pub(super) fn begin(
+    pub fn begin(
         &self,
         words: [u64; COMPUTER_KEY_COUNT],
         output_epoch: u64,
@@ -133,7 +133,7 @@ impl OrderedKeys {
         self.state.store((epoch << BITS) | PENDING, Release);
         Ok(MidiKeyActivation(epoch))
     }
-    pub(super) fn publish_change(&self, key: usize, before: u64, after: u64) {
+    pub fn publish_change(&self, key: usize, before: u64, after: u64) {
         let raw = self.state.load(Acquire);
         if !matches!(Self::phase(raw), PENDING | ACTIVE) || before == after {
             return;
@@ -170,11 +170,7 @@ impl OrderedKeys {
             self.tail.store(next, Release);
         }
     }
-    pub(crate) fn accept(
-        &self,
-        token: MidiKeyActivation,
-        output_epoch: u64,
-    ) -> Result<(), Invalid> {
+    pub fn accept(&self, token: MidiKeyActivation, output_epoch: u64) -> Result<(), Invalid> {
         if self.output_epoch.load(Acquire) != output_epoch {
             return Err(Invalid("ordered key output activation is stale"));
         }
@@ -188,7 +184,7 @@ impl OrderedKeys {
             .map(|_| ())
             .map_err(|_| Invalid("ordered key activation is stale or faulted"))
     }
-    pub(super) fn seal(&self, token: MidiKeyActivation) -> Result<(), Invalid> {
+    pub fn seal(&self, token: MidiKeyActivation) -> Result<(), Invalid> {
         let raw = self.state.load(Acquire);
         if Self::token(raw) != token {
             return Err(Invalid("ordered key activation is stale"));
@@ -210,7 +206,7 @@ impl OrderedKeys {
             .map(|_| ())
             .map_err(|_| Invalid("ordered key seal raced activation"))
     }
-    pub(super) fn fault(&self, token: MidiKeyActivation) {
+    pub fn fault(&self, token: MidiKeyActivation) {
         let raw = self.state.load(Acquire);
         if Self::token(raw) == token {
             let _ = self
@@ -218,20 +214,20 @@ impl OrderedKeys {
                 .compare_exchange(raw, (token.0 << BITS) | FAULTED, AcqRel, Acquire);
         }
     }
-    pub(super) fn faulted(&self, token: MidiKeyActivation) -> bool {
+    pub fn faulted(&self, token: MidiKeyActivation) -> bool {
         self.exact(token, FAULTED)
     }
-    pub(crate) fn active(&self, token: MidiKeyActivation) -> bool {
+    pub fn active(&self, token: MidiKeyActivation) -> bool {
         self.exact(token, ACTIVE)
     }
-    pub(super) fn has_recording_prefix(&self) -> bool {
+    pub fn has_recording_prefix(&self) -> bool {
         matches!(
             Self::phase(self.state.load(Acquire)),
             PENDING | ACTIVE | SEALED
         )
     }
 
-    pub(super) fn baseline(&self) -> Option<[u64; COMPUTER_KEY_COUNT]> {
+    pub fn baseline(&self) -> Option<[u64; COMPUTER_KEY_COUNT]> {
         let raw = self.state.load(Acquire);
         if Self::phase(raw) != PENDING {
             return None;
@@ -239,7 +235,7 @@ impl OrderedKeys {
         let words = std::array::from_fn(|index| self.baseline[index].load(Acquire));
         (self.state.load(Acquire) == raw).then_some(words)
     }
-    pub(crate) fn snapshot(&self) -> Option<KeyBatch> {
+    pub fn snapshot(&self) -> Option<KeyBatch> {
         let raw = self.state.load(Acquire);
         if !matches!(Self::phase(raw), ACTIVE | SEALED) {
             return None;
@@ -275,7 +271,7 @@ impl OrderedKeys {
             end,
         })
     }
-    pub(crate) fn commit(&self, batch: &KeyBatch, consumed: usize) {
+    pub fn commit(&self, batch: &KeyBatch, consumed: usize) {
         if consumed > batch.len {
             return;
         }

@@ -1,8 +1,9 @@
 //! Combined borrowed pages/observation contracts; no native publication.
+use hex_devices::SineTable;
 use hex_engine::{
     Audio, BorrowedMediaPage, DeviceTypeId, Frame, LaunchQuantization, MediaPages,
     NativeDeviceClass, PostNodeIdentity, PreparedRevision, SessionPlayback, SessionPlaybackCommand,
-    SineTable, StreamSourceKey, StreamedSourceMetadata,
+    SessionPlaybackError, StreamSourceKey, StreamedSourceMetadata,
     compile::PreparedAudioSource,
     playback::{Playback, PlaybackCommand},
 };
@@ -381,17 +382,20 @@ fn pause_empty_misses_and_unavailable_data_preserve_render_contract() {
 #[test]
 fn new_observed_legacy_refusal_is_before_all_mutation_and_old_paths_remain_valid() {
     let mut f = fixture();
-    let mut legacy = Playback::from_shared(Arc::clone(f.streamed.arrangement()));
-    legacy.apply(PlaybackCommand::Play);
+    let mut unavailable = Playback::from_prepared_with_session_unavailable(
+        Arc::clone(&f.streamed),
+        SessionPlaybackError::InvalidCommand,
+    );
+    unavailable.apply(PlaybackCommand::Play);
     let before = (
-        legacy.position(),
-        legacy.performance_frame(),
-        legacy.playing(),
+        unavailable.position(),
+        unavailable.performance_frame(),
+        unavailable.playing(),
     );
     let mut output = [[9.0; 2]; 32];
     let mut calls = 0;
     assert!(
-        legacy
+        unavailable
             .render_with_pages_and_post_node_observer(
                 &mut output,
                 &mut f.pages,
@@ -404,13 +408,15 @@ fn new_observed_legacy_refusal_is_before_all_mutation_and_old_paths_remain_valid
     assert_eq!(f.pages.requests, 0);
     assert_eq!(
         (
-            legacy.position(),
-            legacy.performance_frame(),
-            legacy.playing()
+            unavailable.position(),
+            unavailable.performance_frame(),
+            unavailable.playing()
         ),
         before
     );
-    legacy
+    let mut shared = Playback::from_shared(Arc::clone(f.streamed.arrangement()));
+    shared.apply(PlaybackCommand::Play);
+    shared
         .render_with_pages_and_post_node_observer(&mut output, &mut f.pages, None)
         .unwrap();
     let mut old = Playback::from_shared(Arc::clone(f.streamed.arrangement()));
@@ -420,14 +426,17 @@ fn new_observed_legacy_refusal_is_before_all_mutation_and_old_paths_remain_valid
     assert_eq!(output, expected);
     for playing in [false, true] {
         for empty in [false, true] {
-            let mut legacy = Playback::from_shared(Arc::clone(f.streamed.arrangement()));
+            let mut unavailable = Playback::from_prepared_with_session_unavailable(
+                Arc::clone(&f.streamed),
+                SessionPlaybackError::InvalidCommand,
+            );
             if playing {
-                legacy.apply(PlaybackCommand::Play);
+                unavailable.apply(PlaybackCommand::Play);
             }
             let before = (
-                legacy.position(),
-                legacy.performance_frame(),
-                legacy.playing(),
+                unavailable.position(),
+                unavailable.performance_frame(),
+                unavailable.playing(),
                 f.pages.requests,
             );
             let mut untouched = [[9.0; 2]; 32];
@@ -437,7 +446,7 @@ fn new_observed_legacy_refusal_is_before_all_mutation_and_old_paths_remain_valid
                 &mut untouched[..]
             };
             assert!(
-                legacy
+                unavailable
                     .render_with_pages_and_post_node_observer(
                         target,
                         &mut f.pages,
@@ -448,9 +457,9 @@ fn new_observed_legacy_refusal_is_before_all_mutation_and_old_paths_remain_valid
             assert_eq!(untouched, [[9.0; 2]; 32]);
             assert_eq!(
                 (
-                    legacy.position(),
-                    legacy.performance_frame(),
-                    legacy.playing(),
+                    unavailable.position(),
+                    unavailable.performance_frame(),
+                    unavailable.playing(),
                     f.pages.requests
                 ),
                 before
@@ -462,9 +471,9 @@ fn new_observed_legacy_refusal_is_before_all_mutation_and_old_paths_remain_valid
     resident
         .render_with_post_node_observer(&mut expected, Some(&mut |_, _, _: &[Frame]| calls += 1))
         .unwrap();
-    assert_eq!(
-        calls, 0,
-        "legacy observed path still has its existing behavior"
+    assert!(
+        calls > 0,
+        "from_shared now executes through canonical SessionPlayback with node observation"
     );
     let mut session = SessionPlayback::new(Arc::clone(&f.streamed)).unwrap();
     session.apply(SessionPlaybackCommand::Play).unwrap();

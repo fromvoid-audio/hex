@@ -59,7 +59,7 @@ impl Playback {
     }
     pub(crate) fn apply_current_sampler_keyboard(
         &mut self,
-        frame: Option<crate::computer_keyboard::CurrentSamplerKeyboardFrame>,
+        frame: Option<crate::live_keyboard_runtime::CurrentSamplerKeyboardFrame>,
     ) -> Result<(), Invalid> {
         self.runtime
             .session_mut()
@@ -180,7 +180,7 @@ impl Playback {
         visit(10, 0, prepared_revision.is_some())?;
         visit(11, 0, metronome.is_some())?;
         visit(12, 0, runtime.session().is_some())?;
-        visit(13, 0, runtime.legacy_linear().is_some())?;
+        visit(13, 0, false)?;
         runtime
             .session()
             .ok_or(crate::AudioStorageError::UnsupportedGraph)?
@@ -190,21 +190,34 @@ impl Playback {
         Self::from_shared(Arc::new(project))
     }
 
-    /// Share a control-side compiled project without recompiling or copying its graph.
-    /// This constructor deliberately keeps legacy Arrangement-only behavior.
+    /// Share a control-side compiled project without recompiling its graph.
+    /// Wraps the arrangement in a minimal [`PreparedRevision`] and runs through
+    /// [`SessionPlayback`], falling back to [`PlaybackRuntime::Unavailable`]
+    /// only if preparation or runtime admission fails.
     pub fn from_shared(project: Arc<Project>) -> Self {
-        let linear_runtime = Some(Box::new(RendererRuntime::new(&project)));
-        let metronome = None;
+        let (prepared_revision, runtime) =
+            match PreparedRevision::from_arrangement(Arc::clone(&project)) {
+                Ok(revision) => {
+                    let revision = Arc::new(revision);
+                    match SessionPlayback::new(Arc::clone(&revision)) {
+                        Ok(session) => {
+                            (Some(revision), PlaybackRuntime::Session(Box::new(session)))
+                        }
+                        Err(error) => (Some(revision), PlaybackRuntime::Unavailable(error)),
+                    }
+                }
+                Err(error) => (
+                    None,
+                    PlaybackRuntime::Unavailable(crate::SessionPlaybackError::Arrangement(error.0)),
+                ),
+            };
         Self {
-            metronome,
+            metronome: None,
             tuning_audition: None,
             project,
-            prepared_revision: None,
+            prepared_revision,
             resident_pcm_publication: None,
-            runtime: PlaybackRuntime::LegacyLinear {
-                runtime: linear_runtime,
-                session_unavailable: None,
-            },
+            runtime,
             position: 0,
             performance_frame: 0,
             performance_clock_exhausted: false,
@@ -214,8 +227,8 @@ impl Playback {
     }
 
     /// Retain an accepted artifact with the shared prepared route runtime.
-    /// If Session runtime admission fails, its capability error stays explicit;
-    /// the existing finite fallback remains available where it is safe.
+    /// If Session runtime admission fails, the error stays explicit in
+    /// [`PlaybackRuntime::Unavailable`] with no silent renderer fallback.
     pub fn from_prepared(prepared_revision: Arc<PreparedRevision>) -> Self {
         match SessionPlayback::new(Arc::clone(&prepared_revision)) {
             Ok(runtime) => Self::from_parts(prepared_revision, Some(Box::new(runtime)), None),
@@ -329,8 +342,8 @@ impl Playback {
         }
     }
 
-    /// Retain a valid Arrangement artifact when the optional Session runtime
-    /// could not be prepared. The capability failure remains explicit.
+    /// Retain a prepared revision whose Session runtime could not be admitted.
+    /// Rendering, handoff, and Session actions fail explicitly with `error`.
     pub fn from_prepared_with_session_unavailable(
         prepared_revision: Arc<PreparedRevision>,
         error: crate::SessionPlaybackError,
@@ -349,20 +362,9 @@ impl Playback {
             .map(Box::new);
         let runtime = match session_runtime {
             Some(session) => PlaybackRuntime::Session(session),
-            None => {
-                let refuses_unowned_prepared_fallback = session_unavailable.is_some()
-                    && (prepared_revision.session().has_mutable_instruments()
-                        || !project.main_device_chain.is_empty()
-                        || project.tracks().iter().any(|track| {
-                            track.has_device_chain() || track.has_instrument_source()
-                        }));
-                let linear_runtime = (!refuses_unowned_prepared_fallback)
-                    .then(|| Box::new(RendererRuntime::new(&project)));
-                PlaybackRuntime::LegacyLinear {
-                    runtime: linear_runtime,
-                    session_unavailable,
-                }
-            }
+            None => PlaybackRuntime::Unavailable(
+                session_unavailable.unwrap_or(crate::SessionPlaybackError::InvalidCommand),
+            ),
         };
         Self {
             metronome,

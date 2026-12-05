@@ -1,8 +1,9 @@
 //! Real prepared publication with stateful Main; no native device or OS audio.
 use allocation_counter::measure;
 use hex_audio::prepared;
+use hex_devices::SineTable;
 use hex_engine::{
-    Audio, PreparedRevision, SessionPlayback, SessionPlaybackCommand, SineTable,
+    Audio, PreparedRevision, SessionPlayback, SessionPlaybackCommand,
     playback::{Playback, PlaybackCommand},
 };
 use hex_lattice_contract::{DeviceTypeId, ParameterId, ParameterValue};

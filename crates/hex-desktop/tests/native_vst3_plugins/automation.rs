@@ -411,7 +411,7 @@ fn signed_vst3_rows_admit_only_matching_arrangement_lane_edits() {
 #[test]
 #[ignore = "explicit original SDK helper and source fixtures required"]
 fn eq_creation_commits_and_cancels_after_vst3_worker_receives_the_preview() {
-    use hex_engine::eq::{EqState, Node, NodeId};
+    use hex_devices::eq::{EqState, Node, NodeId};
     use hex_session::device_gesture::{EqNodeCreationSnapshot, GestureKey, GestureRequest};
 
     const CHILD: &str = "HEX_DESKTOP_EQ_VST3_PREVIEW_CHILD";

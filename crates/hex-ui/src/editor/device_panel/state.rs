@@ -1013,7 +1013,7 @@ mod graph_capture_tests {
     use super::super::tests::{actor_editor_window, pump_until, receive_service_event};
     use super::*;
     use gpui::{Modifiers, MouseButton, TestAppContext, VisualTestContext, point, px, size};
-    use hex_engine::eq::{EQ_TYPE_ID, EqState};
+    use hex_devices::eq::{EQ_TYPE_ID, EqState};
     use hex_project::{Command, Created};
     use hex_session::service::{Request, Service};
 

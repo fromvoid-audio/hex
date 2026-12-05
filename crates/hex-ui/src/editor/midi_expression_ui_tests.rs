@@ -334,7 +334,7 @@ fn overlapping_note_expression_edit_uses_receipt_across_delayed_ack_and_produces
             hex_engine::PreparedRevision::prepare(
                 proj_ed.project(),
                 &std::collections::BTreeMap::new(),
-                std::sync::Arc::new(hex_engine::SineTable::new()),
+                std::sync::Arc::new(hex_devices::SineTable::new()),
                 None,
             )
             .unwrap(),

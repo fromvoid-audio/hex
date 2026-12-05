@@ -1,4 +1,5 @@
-use hex_engine::{Audio, PreparedRevision, SineTable};
+use hex_devices::SineTable;
+use hex_engine::{Audio, PreparedRevision};
 use hex_lattice_contract::{DeviceTypeId, ParameterId, ParameterValue};
 use hex_project::{Command, Created, Editor, Project};
 use std::{

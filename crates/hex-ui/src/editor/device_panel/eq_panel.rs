@@ -11,7 +11,7 @@
 //! the group in one atomic replacement, so one Undo reverts either.
 use super::*;
 use gpui::{Entity, Subscription};
-use hex_engine::eq::{self, EqState, Node, NodeId, NodeParameter};
+use hex_devices::eq::{self, EqState, Node, NodeId, NodeParameter};
 use hex_lattice_contract::ParameterId;
 use hex_session::device_gesture::{
     EqNodeCreationSnapshot, GestureKey, GesturePhase, GestureTarget, ParameterPairValue,

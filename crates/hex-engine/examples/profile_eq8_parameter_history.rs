@@ -1,5 +1,6 @@
 //! Registered EQ8 compatible parameter-handoff profiler; headless, not a device deadline.
-use hex_engine::{PreparedRevision, SessionPlayback, SessionPlaybackCommand, SineTable};
+use hex_devices::SineTable;
+use hex_engine::{PreparedRevision, SessionPlayback, SessionPlaybackCommand};
 use hex_lattice_contract::{DeviceTypeId, ParameterId, ParameterValue};
 use hex_project::{BeatTime, Command, Created, DeviceId, Editor, Project};
 use std::{collections::BTreeMap, error::Error, hint::black_box, sync::Arc, time::Instant};

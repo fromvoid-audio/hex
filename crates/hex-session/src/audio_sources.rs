@@ -559,7 +559,7 @@ impl MediaBank {
     pub(crate) fn prepare(
         &self,
         project: &Project,
-        table: Arc<hex_engine::SineTable>,
+        table: Arc<hex_devices::SineTable>,
         previous: Option<&PreparedSessionInventory>,
     ) -> Result<PreparedRevision, hex_engine::Invalid> {
         self.prepare_with_effects(project, table, previous, None, None)
@@ -613,7 +613,7 @@ impl MediaBank {
     pub(crate) fn prepare_with_effects(
         &self,
         project: &Project,
-        table: Arc<hex_engine::SineTable>,
+        table: Arc<hex_devices::SineTable>,
         previous: Option<&PreparedSessionInventory>,
         effects: Option<&hex_engine::AudioCandidateEffects<'_, '_>>,
         transforms: Option<&hex_engine::audio_transform::AudioTransformPreparation>,
@@ -667,7 +667,7 @@ impl MediaBank {
     pub(crate) fn prepare_with_device_resources(
         &self,
         project: &Project,
-        table: Arc<hex_engine::SineTable>,
+        table: Arc<hex_devices::SineTable>,
         previous: Option<&PreparedSessionInventory>,
         transforms: &hex_engine::audio_transform::AudioTransformPreparation,
         resources: &hex_engine::native_device_resources::PreparedDeviceResources,
@@ -691,7 +691,7 @@ impl MediaBank {
     pub(crate) fn prepare_with_device_resources_and_catalog(
         &self,
         project: &Project,
-        table: Arc<hex_engine::SineTable>,
+        table: Arc<hex_devices::SineTable>,
         previous: Option<&PreparedSessionInventory>,
         transforms: &hex_engine::audio_transform::AudioTransformPreparation,
         resources: &hex_engine::native_device_resources::PreparedDeviceResources,
@@ -720,7 +720,7 @@ impl MediaBank {
     pub(crate) fn prepare_with_device_resources_catalog_and_inputs(
         &self,
         project: &Project,
-        table: Arc<hex_engine::SineTable>,
+        table: Arc<hex_devices::SineTable>,
         previous: Option<&PreparedSessionInventory>,
         transforms: &hex_engine::audio_transform::AudioTransformPreparation,
         resources: &hex_engine::native_device_resources::PreparedDeviceResources,

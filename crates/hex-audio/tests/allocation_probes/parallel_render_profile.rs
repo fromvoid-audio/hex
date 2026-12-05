@@ -2,9 +2,10 @@
 //! prepared native shard. The collector accepts only the exact requested
 //! generation and block and never waits. This does not replace the device
 //! callback or establish a live, plugin, or graph-publication policy.
+use hex_devices::SineTable;
 use hex_engine::{
     Audio, DeviceTypeId, Frame, PreparedRevision, ProjectOutputTap, ProjectSignal, SessionPlayback,
-    SessionPlaybackCommand, SineTable, default_native_device_state,
+    SessionPlaybackCommand, default_native_device_state,
 };
 use hex_lattice::foreign::RefuseForeign;
 use hex_project::{BeatTime, Command, Created, Editor, GainInterpolation, GainPoint, Project};

@@ -251,7 +251,7 @@ fn verified_width_preserves_dc_filter_history_through_preview_terminals_and_undo
 
 #[test]
 fn verified_eq_node_drag_previews_cancels_and_commits_with_one_undo() {
-    use hex_engine::eq::{EqState, Node, NodeId, NodeParameter};
+    use hex_devices::eq::{EqState, Node, NodeId, NodeParameter};
     use hex_session::device_gesture::{DeviceParameterSnapshot, ParameterPairValue};
 
     let _native = native_fixture();

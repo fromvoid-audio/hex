@@ -1,8 +1,9 @@
 //! Canonical output-trim revisions through prepared publication and real callbacks.
 use allocation_counter::measure;
 use hex_audio::prepared::{self, PublicationPolicy};
+use hex_devices::SineTable;
 use hex_engine::{
-    Audio, Frame, PreparedRevision, SineTable,
+    Audio, Frame, PreparedRevision,
     playback::{Playback, PlaybackCommand},
 };
 use hex_project::{Command, Created, Editor, Project};

@@ -123,7 +123,7 @@ fn pressure_case(queued_play: bool) {
                         &sources,
                         11,
                         hex_engine::PreparedDeviceResourcesInputs {
-                            sine_table: Arc::new(hex_engine::SineTable::new()),
+                            sine_table: Arc::new(hex_devices::SineTable::new()),
                             previous_session: None,
                             transforms:
                                 &hex_engine::audio_transform::AudioTransformPreparation::default(),

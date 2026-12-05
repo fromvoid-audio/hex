@@ -1205,7 +1205,7 @@ fn v_paste_in_place_captures_audition_timing_only_when_playing_in_resident_mode(
         hex_engine::PreparedRevision::prepare(
             &empty_project,
             &std::collections::BTreeMap::new(),
-            Arc::new(hex_engine::SineTable::new()),
+            Arc::new(hex_devices::SineTable::new()),
             None,
         )
         .unwrap(),

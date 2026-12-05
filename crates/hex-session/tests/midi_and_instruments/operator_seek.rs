@@ -1,4 +1,5 @@
-use hex_engine::{NativeDeviceClass, PlaybackCommand, PreparedRevision, SineTable};
+use hex_devices::SineTable;
+use hex_engine::{NativeDeviceClass, PlaybackCommand, PreparedRevision};
 use hex_lattice_contract::{DeviceTypeId, ParameterId, ParameterValue};
 use hex_project::{BeatTime, Command, Created, Editor, Project};
 use hex_session::arrangement_seek::{

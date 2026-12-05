@@ -186,26 +186,24 @@ pub enum LiveNotePublishError {
 /// head advances; committing it acknowledges all included events atomically.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct LiveNoteBatch {
-    pub(crate) events: [LiveNoteEvent; LIVE_NOTE_BATCH_CAPACITY],
-    pub(crate) timestamps: [u64; LIVE_NOTE_BATCH_CAPACITY],
-    pub(crate) len: usize,
-    pub(crate) activation: LiveNoteActivation,
+    pub events: [LiveNoteEvent; LIVE_NOTE_BATCH_CAPACITY],
+    pub timestamps: [u64; LIVE_NOTE_BATCH_CAPACITY],
+    pub len: usize,
+    pub activation: LiveNoteActivation,
     start: u64,
     end: u64,
 }
 
 impl LiveNoteBatch {
-    pub(crate) fn events(&self) -> &[LiveNoteEvent] {
+    pub fn events(&self) -> &[LiveNoteEvent] {
         &self.events[..self.len]
     }
 
-    #[cfg_attr(not(test), allow(dead_code))]
-    pub(crate) fn timestamps(&self) -> &[u64] {
+    pub fn timestamps(&self) -> &[u64] {
         &self.timestamps[..self.len]
     }
 
-    #[cfg(test)]
-    pub(crate) fn is_empty(&self) -> bool {
+    pub fn is_empty(&self) -> bool {
         self.len == 0
     }
 }
@@ -304,7 +302,7 @@ impl LiveNoteInput {
     }
 
     /// Fail only the named activation, for a runtime-side bounded refusal.
-    pub(crate) fn fail_activation(
+    pub fn fail_activation(
         &self,
         activation: LiveNoteActivation,
     ) -> Result<(), LiveNotePublishError> {
@@ -529,7 +527,7 @@ impl LiveNoteInput {
         Self::state(self.activation.load(Ordering::Acquire)) == ACTIVATION_FAULTED
     }
 
-    pub(crate) fn activation_rejected(&self, activation: LiveNoteActivation) -> bool {
+    pub fn activation_rejected(&self, activation: LiveNoteActivation) -> bool {
         self.activation.load(Ordering::Acquire)
             == ((activation.epoch() << ACTIVATION_STATE_BITS) | ACTIVATION_FAULTED)
     }
@@ -541,7 +539,7 @@ impl LiveNoteInput {
 
     /// Copy at most 128 committed events without advancing the queue head.
     /// A final activation check rejects mixed snapshots across reconnects.
-    pub(crate) fn snapshot(&self) -> Result<LiveNoteBatch, LiveNotePublishError> {
+    pub fn snapshot(&self) -> Result<LiveNoteBatch, LiveNotePublishError> {
         let raw = self.activation.load(Ordering::Acquire);
         let activation = LiveNoteActivation(raw);
         self.require_active(activation)?;
@@ -592,7 +590,7 @@ impl LiveNoteInput {
 
     /// Acknowledge a prefix of one activation's snapshot. Old acknowledgements
     /// never fault or move the head of a newer activation.
-    pub(crate) fn commit(
+    pub fn commit(
         &self,
         batch: &LiveNoteBatch,
         consumed: usize,

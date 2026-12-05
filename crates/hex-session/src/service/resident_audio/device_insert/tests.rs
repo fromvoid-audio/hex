@@ -3124,7 +3124,7 @@ fn vst3_arrangement_workflow_covers_seamless_consent_cancel_undo_save_reopen_and
                 effects.prepare_semantic_revision(
                     &reopened,
                     &std::collections::BTreeMap::new(),
-                    Arc::new(hex_engine::SineTable::new()),
+                    Arc::new(hex_devices::SineTable::new()),
                     None,
                     &hex_engine::audio_transform::AudioTransformPreparation::default(),
                 )

@@ -4,7 +4,7 @@
 use super::ForeignArrangement;
 use crate::{
     Invalid,
-    computer_keyboard::KeyboardActivationClock,
+    live_keyboard_runtime::KeyboardActivationClock,
     midi_capture::{CaptureStorage, MidiCaptureBinding, MidiCaptureFault, MidiCaptureRender},
 };
 

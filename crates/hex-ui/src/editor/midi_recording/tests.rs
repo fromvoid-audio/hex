@@ -304,9 +304,9 @@ fn live_midi_recording_paints_completed_and_held_notes_on_arrangement_lane(
             performance_frame: 0,
             loop_pass: 0,
         };
-        let input = hex_engine::computer_keyboard::ComputerKeyboardInput::with_output_activation(
-            Arc::new(Default::default()),
-        )
+        let input = hex_live_input::ComputerKeyboardInput::with_output_activation(Arc::new(
+            Default::default(),
+        ))
         .unwrap()
         .with_recording_support()
         .unwrap();
@@ -532,7 +532,7 @@ fn overdub_with_selected_clip_stays_open_ended_across_subsequent_clip_boundary(
         hex_engine::PreparedRevision::prepare(
             &project,
             &Default::default(),
-            Arc::new(hex_engine::SineTable::new()),
+            Arc::new(hex_devices::SineTable::new()),
             None,
         )
         .unwrap(),

@@ -139,10 +139,11 @@ impl Control {
     /// Control-only input allocation; retains only the scalar output activation clock.
     pub fn new_computer_keyboard_input_on_control(
         &self,
-    ) -> Result<hex_engine::computer_keyboard::ComputerKeyboardInput, hex_engine::Invalid> {
-        hex_engine::computer_keyboard::ComputerKeyboardInput::with_output_activation(Arc::clone(
+    ) -> Result<hex_live_input::ComputerKeyboardInput, hex_engine::Invalid> {
+        hex_live_input::ComputerKeyboardInput::with_output_activation(Arc::clone(
             &self.status.keyboard_activation,
         ))
+        .map_err(Into::into)
     }
 
     pub fn stop(&self) {

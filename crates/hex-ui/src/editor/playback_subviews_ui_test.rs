@@ -136,7 +136,7 @@ fn steady_playback_ticks_do_not_rerender_root_editor_view(cx: &mut TestAppContex
         hex_engine::PreparedRevision::prepare(
             &project,
             &BTreeMap::new(),
-            Arc::new(hex_engine::SineTable::new()),
+            Arc::new(hex_devices::SineTable::new()),
             None,
         )
         .unwrap(),
@@ -1741,7 +1741,7 @@ fn unhovered_device_meters_tick_isolated_and_survive_transient_handoff_without_r
         hex_engine::PreparedRevision::prepare(
             &project,
             &Default::default(),
-            Arc::new(hex_engine::SineTable::new()),
+            Arc::new(hex_devices::SineTable::new()),
             None,
         )
         .expect("prepared revision"),
@@ -2081,7 +2081,7 @@ fn compressor_display_updates_live_across_modes_without_parameter_edits_or_edito
         hex_engine::PreparedRevision::prepare(
             &project,
             &Default::default(),
-            Arc::new(hex_engine::SineTable::new()),
+            Arc::new(hex_devices::SineTable::new()),
             None,
         )
         .expect("prepared revision"),

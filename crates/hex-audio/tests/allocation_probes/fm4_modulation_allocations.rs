@@ -277,9 +277,10 @@ fn probe_saved_instrument_bank(
     target: hex_project::DeviceAutomationTarget,
 ) {
     use hex_audio::prepared;
+    use hex_devices::SineTable;
     use hex_devices::modulation::lfo::{Rate, Settings, Waveform};
     use hex_engine::{
-        PreparedRevision, SineTable,
+        PreparedRevision,
         playback::{Playback, PlaybackCommand},
     };
     use hex_lattice_contract::HostGain;
@@ -470,12 +471,13 @@ fn probe_saved_instrument_bank(
 #[test]
 fn vector_adsr_follows_ordered_note_events_without_callback_allocations() {
     use hex_audio::prepared;
+    use hex_devices::SineTable;
     use hex_devices::{
         modulation::adsr,
         operator_state::{OPERATOR_METADATA, OPERATOR_TYPE_ID},
     };
     use hex_engine::{
-        PreparedRevision, SineTable,
+        PreparedRevision,
         playback::{Playback, PlaybackCommand},
     };
     use hex_lattice_contract::HostGain;
@@ -838,15 +840,16 @@ fn fm4_pressure_modulates_only_its_voice_and_preserves_release_and_retry() {
 #[test]
 fn saved_fm4_note_pressure_keeps_its_unclamped_source_value_during_detachment() {
     use hex_audio::prepared;
+    use hex_devices::SineTable;
     use hex_devices::{
         fm4::device::FM4_TYPE_ID,
         modulation::{macro_value, note_pressure},
     };
     use hex_engine::{
-        PreparedRevision, SineTable,
-        computer_keyboard::{ComputerKeyboardInput, LiveNoteEvent},
+        PreparedRevision,
         playback::{Playback, PlaybackCommand},
     };
+    use hex_live_input::{ComputerKeyboardInput, LiveNoteEvent};
     use hex_project::{
         Command, Created, DeviceAutomationTarget, DeviceModulation, DeviceModulationRoute, Editor,
         ModulationAmount, ModulationDestination, ModulationOutputId, ModulationRange,

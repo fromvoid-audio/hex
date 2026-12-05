@@ -3,7 +3,7 @@
 pub(super) const NOTE_KEYS: [&str; 17] = [
     "a", "w", "s", "e", "d", "f", "t", "g", "y", "h", "u", "j", "k", "o", "l", "p", ";",
 ];
-const VELOCITIES: [u8; 7] = hex_engine::computer_keyboard::COMPUTER_KEY_VELOCITIES;
+const VELOCITIES: [u8; 7] = hex_live_input::COMPUTER_KEY_VELOCITIES;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(in crate::editor) struct HeldKey {
@@ -21,7 +21,7 @@ pub(in crate::editor) struct ComputerKeyboard {
     physical: [Option<HeldKey>; NOTE_KEYS.len()],
     pub(super) tokens: [u64; NOTE_KEYS.len()],
     next_token: u64,
-    pub input: Option<std::sync::Arc<hex_engine::computer_keyboard::ComputerKeyboardInput>>,
+    pub input: Option<std::sync::Arc<hex_live_input::ComputerKeyboardInput>>,
     pub target: Option<(u64, u64, hex_project::TrackId)>,
     pub request_id: u64,
     pub prepared: bool,

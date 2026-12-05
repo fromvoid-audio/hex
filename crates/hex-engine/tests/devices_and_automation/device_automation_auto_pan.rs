@@ -1,7 +1,8 @@
 //! Shared normalized curves drive the original Auto Pan phase/transition law.
+use hex_devices::SineTable;
 use hex_devices::auto_pan::{AUTO_PAN_TYPE_ID, parameter as p};
 use hex_engine::{
-    Audio, PreparedRevision, Renderer, SessionPlayback, SessionPlaybackCommand, SineTable, compile,
+    Audio, PreparedRevision, Renderer, SessionPlayback, SessionPlaybackCommand, compile,
 };
 use hex_project::{
     AutomationInterpolation as Shape, AutomationPoint, AutomationValue, BeatTime, Command, Created,

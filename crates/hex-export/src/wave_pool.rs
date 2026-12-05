@@ -911,9 +911,10 @@ impl Drop for OfflineWaveExecutor {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use hex_devices::SineTable;
     use hex_engine::{
         Audio, OutputCapture, OutputCaptureId, PreparedRevision, SerialWaveExecutor,
-        SessionPlaybackCommand, SineTable, default_native_device_state,
+        SessionPlaybackCommand, default_native_device_state,
     };
     use hex_lattice_contract::DeviceTypeId;
     use hex_project::{Command, Created, Editor, Project};

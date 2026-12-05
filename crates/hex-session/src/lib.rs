@@ -307,7 +307,7 @@ pub struct Session {
     audio_clip_waveforms:
         std::cell::RefCell<BTreeMap<hex_project::ClipId, service::AudioClipWaveform>>,
     shutdown: Arc<std::sync::atomic::AtomicBool>,
-    sine_table: Arc<hex_engine::SineTable>,
+    sine_table: Arc<hex_devices::SineTable>,
     media: HashMap<AssetId, ResidentAsset>,
     native_assets: hex_engine::native_device_resources::ResidentDeviceAssets,
     native_reservation: Option<ResidentNativeReservation>,
@@ -437,7 +437,7 @@ impl Session {
         })
     }
 
-    pub fn sine_table(&self) -> Arc<hex_engine::SineTable> {
+    pub fn sine_table(&self) -> Arc<hex_devices::SineTable> {
         Arc::clone(&self.sine_table)
     }
 

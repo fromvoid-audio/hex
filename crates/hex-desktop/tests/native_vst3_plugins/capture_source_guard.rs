@@ -114,10 +114,14 @@ fn pause_guard_case(after_install: bool, with_lane: bool, late: LateEdit) {
     assert!(imported.error.is_none());
     let (mut applied, _) = h.applied(applied);
     let source_state = if late_editor {
-        let mut eq = hex_engine::eq::EqState::default();
-        let node =
-            hex_engine::eq::Node::new(hex_engine::eq::NodeId::new(800).unwrap(), 90.97308, 0.0, 0)
-                .unwrap();
+        let mut eq = hex_devices::eq::EqState::default();
+        let node = hex_devices::eq::Node::new(
+            hex_devices::eq::NodeId::new(800).unwrap(),
+            90.97308,
+            0.0,
+            0,
+        )
+        .unwrap();
         eq.add(node).unwrap();
         let event = h.run(Request::Edit(Command::from(
             hex_project::DeviceCommand::InsertMainDevice {

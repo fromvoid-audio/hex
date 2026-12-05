@@ -2,10 +2,10 @@ use super::*;
 
 #[test]
 fn per_note_expression_take_pairs_distinct_overlapping_notes_commits_replays_and_refuses_invalid() {
-    use hex_engine::computer_keyboard::ComputerKeyboardInput;
     use hex_engine::midi_capture::{
         AcceptedMidiNote, MidiCaptureClock, MidiCaptureEvent, MidiCaptureSource,
     };
+    use hex_live_input::ComputerKeyboardInput;
 
     let (project, track, arr_clip) = fixture();
     let mut editor = Editor::new(project, 16).unwrap();
@@ -209,7 +209,7 @@ fn per_note_expression_take_pairs_distinct_overlapping_notes_commits_replays_and
         hex_engine::PreparedRevision::prepare(
             editor.project(),
             &std::collections::BTreeMap::new(),
-            std::sync::Arc::new(hex_engine::SineTable::new()),
+            std::sync::Arc::new(hex_devices::SineTable::new()),
             None,
         )
         .unwrap(),

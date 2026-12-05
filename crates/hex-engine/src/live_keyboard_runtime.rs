@@ -14,61 +14,30 @@ use hex_lattice::{
 use hex_project::TrackId;
 use std::sync::{
     Arc,
-    atomic::{
-        AtomicBool, AtomicU64,
-        Ordering::{Acquire, Release},
-    },
+    atomic::{AtomicU64, Ordering::Acquire},
 };
 
-pub const COMPUTER_KEY_COUNT: usize = 17;
-pub const COMPUTER_KEY_VELOCITIES: [u8; 7] = [20, 40, 60, 80, 100, 120, 127];
-
-/// The existing physical-key word law, shared by all scalar input boundaries.
-pub fn valid_key_word(word: u64) -> bool {
-    word == 0
-        || ((1..=128).contains(&(word & 255))
-            && word >> 16 != 0
-            && COMPUTER_KEY_VELOCITIES.contains(&((word >> 8) as u8)))
-}
-
-/// Scalar desired-key snapshot for one output-bound native CURRENT activation.
-/// It carries no source, runtime or admission authority.
-#[derive(Clone, Copy, Debug)]
-pub struct CurrentSamplerKeyboardFrame {
-    pub epoch: u64,
-    pub track: u64,
-    pub device: u64,
-    pub words: [u64; COMPUTER_KEY_COUNT],
-}
 const VOICES: usize = 64;
-const COMPUTER_NOTES: usize = 128 * COMPUTER_KEY_VELOCITIES.len();
-const NOTES: usize = 128 * 127;
-/// Existing selected-keyboard runtime ceiling, including its bounded mutable pair/context.
-/// Control consumers reserve this before attachment and still validate actual graph storage.
-pub const MAX_COMPUTER_KEYBOARD_STORAGE_BYTES: usize = 3 * 1024 * 1024;
 
-mod activation;
+pub(crate) use hex_live_input::{
+    AuditionGate, COMPUTER_KEY_COUNT, COMPUTER_KEY_VELOCITIES, COMPUTER_NOTES,
+    ComputerKeyboardInput, CurrentSamplerKeyboardFrame, KeyboardActivationClock, KeyboardInput,
+    LiveNoteActivation, LiveNoteBatch, LiveNoteEvent, MidiKeyActivation, NOTES, NoteSnapshot,
+    live_notes, ordered_keys, valid_key_word,
+};
+#[cfg(test)]
+use hex_live_input::{
+    LiveNoteInput, LiveNotePublishError, MAX_COMPUTER_KEYBOARD_STORAGE_BYTES,
+    MAX_NOTE_AUDITION_GATE_FRAMES,
+};
+
 mod capture;
-mod live_notes;
 mod live_runtime;
-pub(crate) mod ordered_keys;
-mod source_input;
-pub(crate) use live_notes::LiveNoteBatch;
-pub use live_notes::{LiveNoteActivation, LiveNoteEvent, LiveNoteInput, LiveNotePublishError};
-pub use ordered_keys::MidiKeyActivation;
-/// Full exact-velocity hardware banks are prepared only for opted-in roots.
-pub const MAX_LIVE_KEYBOARD_STORAGE_BYTES: usize = 9 * 1024 * 1024;
 pub(crate) mod note_audition;
-pub use activation::KeyboardActivationClock;
-use note_audition::{AuditionGate, AuditionRequest};
-pub use note_audition::{MAX_NOTE_AUDITION_GATE_FRAMES, MAX_NOTE_AUDITION_NOTES};
-
-mod input;
 mod prepare;
 mod preservation;
 mod render;
-pub use input::ComputerKeyboardInput;
-pub(crate) use input::{KeyboardInput, NoteSnapshot};
+mod source_input;
 
 #[derive(Clone, Copy)]
 #[allow(clippy::large_enum_variant)] // One bounded selected-bank allocation; no per-note owners in the callback.
@@ -252,5 +221,5 @@ mod tests;
 pub(crate) mod clock_admission_tests;
 
 #[cfg(test)]
-#[path = "computer_keyboard/tuning_tests.rs"]
+#[path = "live_keyboard_runtime/tuning_tests.rs"]
 mod tuning_tests;

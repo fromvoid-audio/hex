@@ -533,7 +533,7 @@ fn device_backspace_keeps_eq_graph_removal_local(cx: &mut TestAppContext) {
         .submit(Request::AddNativeDevice {
             track,
             class: NativeDeviceClass::Effect,
-            type_id: Box::new(hex_engine::eq::EQ_TYPE_ID),
+            type_id: Box::new(hex_devices::eq::EQ_TYPE_ID),
             before: None,
         })
         .unwrap();
@@ -553,7 +553,7 @@ fn device_backspace_keeps_eq_graph_removal_local(cx: &mut TestAppContext) {
     eq_ui_tests::eq_double_click(&mut visual, graph.center());
     pump_until(&editor, cx, |view| {
         settled(view)
-            && hex_engine::eq::EqState::decode(
+            && hex_devices::eq::EqState::decode(
                 view.state
                     .as_ref()
                     .unwrap()
@@ -611,7 +611,7 @@ fn device_backspace_keeps_eq_graph_removal_local(cx: &mut TestAppContext) {
     visual.simulate_keystrokes("backspace");
     pump_until(&editor, cx, |view| {
         settled(view)
-            && hex_engine::eq::EqState::decode(
+            && hex_devices::eq::EqState::decode(
                 view.state
                     .as_ref()
                     .unwrap()
@@ -1313,7 +1313,7 @@ fn device_slash_refuses_retired_hidden_pending_and_unselected_card_handlers(
                 } else {
                     Command::from(hex_project::DeviceCommand::ReplaceDeviceState {
                         device,
-                        state: hex_engine::eq::EqState::default().encode().unwrap(),
+                        state: hex_devices::eq::EqState::default().encode().unwrap(),
                     })
                 };
                 changed.execute(command).unwrap();

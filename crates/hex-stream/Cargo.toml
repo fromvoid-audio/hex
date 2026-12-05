@@ -24,6 +24,7 @@ rtrb = "=0.3.4"
 qos-threads = "=0.1.3"
 
 [dev-dependencies]
+hex-devices = { path = "../hex-devices" }
 hex-media = { path = "../hex-media", features = ["test-support"] }
 allocation-counter = "=0.8.1"
 

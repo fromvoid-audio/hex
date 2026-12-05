@@ -121,7 +121,7 @@ impl SessionPlayback {
         sources: &crate::native_device_resources::current_sampler::CurrentSamplerSources,
     ) -> Result<Self, crate::AudioStorageError> {
         use crate::{
-            AudioStorageError as Error, computer_keyboard::ComputerKeyboardRuntime as Keyboard,
+            AudioStorageError as Error, live_keyboard_runtime::ComputerKeyboardRuntime as Keyboard,
         };
         let allowance = Self::current_sampler_runtime_preflight(&revision, sources)?;
         let runtime_limit = MAX_ARRANGEMENT_PREROLL_STORAGE_BYTES;
@@ -184,7 +184,7 @@ impl SessionPlayback {
         sources: &crate::native_device_resources::current_sampler::CurrentSamplerSources,
     ) -> Result<usize, crate::AudioStorageError> {
         use crate::{
-            AudioStorageError as Error, computer_keyboard::ComputerKeyboardRuntime as Keyboard,
+            AudioStorageError as Error, live_keyboard_runtime::ComputerKeyboardRuntime as Keyboard,
         };
         if revision.resource_scope != Some(sources.metadata.id) {
             return Err(Error::SourceMismatch);

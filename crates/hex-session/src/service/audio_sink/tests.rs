@@ -729,7 +729,7 @@ fn plugin_source_selection_retains_base_lanes_as_well_as_reading_lanes() {
                         id: source,
                         color: Default::default(),
                         enabled: false,
-                        state: hex_engine::lfo_modulator::Settings::default()
+                        state: hex_devices::modulation::lfo::Settings::default()
                             .encode()
                             .unwrap(),
                     }],

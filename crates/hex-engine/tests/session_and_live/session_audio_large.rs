@@ -2,9 +2,10 @@
 #[path = "../../examples/support/session_audio_fixture.rs"]
 mod fixture;
 
+use hex_devices::SineTable;
 use hex_engine::{
     LaunchQuantization, PlaybackAction, PlaybackCommand, PreparedRevision, SessionPlaybackCommand,
-    SessionPlaybackOwner, SineTable, playback::Playback,
+    SessionPlaybackOwner, playback::Playback,
 };
 use hex_project::{BeatTime, Command, Editor, Tempo};
 use std::{error::Error, sync::Arc};

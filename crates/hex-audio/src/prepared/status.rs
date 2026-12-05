@@ -8,7 +8,7 @@ pub struct Status {
     pub(super) diagnostics_dropped: AtomicU64,
     pub(super) sampler_edit: sampler_edit::Fence,
     pub(super) sampler_keyboard: sampler_keyboard::Mailbox,
-    pub(super) keyboard_activation: Arc<hex_engine::computer_keyboard::KeyboardActivationClock>,
+    pub(super) keyboard_activation: Arc<hex_live_input::KeyboardActivationClock>,
     pub(super) project_spectrum: crate::spectrum_worker::ProjectSelectionMailbox,
     pub(super) pending_stop_marker: AtomicU64,
     // Only the callback writes this: even when idle, odd while handling Stop.
@@ -295,9 +295,7 @@ impl Status {
             .checked_mul(std::mem::size_of::<AtomicRouteSlot>())
             .and_then(|bytes| bytes.checked_add(std::mem::size_of_val(self)))
             .and_then(|bytes| {
-                bytes.checked_add(std::mem::size_of::<
-                    hex_engine::computer_keyboard::KeyboardActivationClock,
-                >())
+                bytes.checked_add(std::mem::size_of::<hex_live_input::KeyboardActivationClock>())
             })
             .and_then(|bytes| bytes.checked_add(2 * std::mem::size_of::<usize>()))
     }

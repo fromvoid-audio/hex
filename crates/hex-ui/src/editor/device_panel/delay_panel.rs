@@ -2,7 +2,7 @@
 //! view-local; every sound control uses the shared binding/Session contracts.
 use super::*;
 use crate::device_composition::plot;
-use hex_engine::delay::*;
+use hex_devices::delay::*;
 use hex_session::device_gesture::{GestureKey, ParameterPairValue};
 use hex_widgets::{
     ResponseGraph, ResponseGraphEvent, ResponseGraphModel, ResponseGraphNode, ResponseGraphPhase,

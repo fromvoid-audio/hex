@@ -441,7 +441,7 @@ fn native_tuning_live_keyboard_uses_the_same_effective_non_octave_table() {
             let (tuning, cents, count, period) = unequal_tuning(tritave);
             let (project, _) = project(kind, 69, tuning);
             let track = project.tracks()[0].id();
-            let input = Arc::new(hex_engine::computer_keyboard::ComputerKeyboardInput::default());
+            let input = Arc::new(hex_live_input::ComputerKeyboardInput::default());
             input.set_key(0, Some((69, 127, 1))).unwrap();
             let mut playback = Playback::from_prepared(prepare(&project, None));
             playback
@@ -489,7 +489,7 @@ fn native_tuning_held_and_released_live_voices_retarget_unequal_maps_without_res
                 }),
             );
             let track = project.tracks()[0].id();
-            let input = Arc::new(hex_engine::computer_keyboard::ComputerKeyboardInput::default());
+            let input = Arc::new(hex_live_input::ComputerKeyboardInput::default());
             input.set_key(0, Some((69, 127, 1))).unwrap();
             let mut old = Playback::from_prepared(first);
             old.prepare_computer_keyboard(&project, track, Arc::clone(&input))
@@ -560,7 +560,7 @@ fn native_tuning_fresh_or_ordinary_edit_sources_cannot_rebind_a_keyboard_family(
         let target = Project::from_snapshot(snapshot).unwrap();
         let track = project.tracks()[0].id();
         let revision = prepare(&project, None);
-        let input = Arc::new(hex_engine::computer_keyboard::ComputerKeyboardInput::default());
+        let input = Arc::new(hex_live_input::ComputerKeyboardInput::default());
         input.set_key(0, Some((69, 127, 1))).unwrap();
         let mut old = Playback::from_prepared(Arc::clone(&revision));
         old.prepare_computer_keyboard(&project, track, Arc::clone(&input))

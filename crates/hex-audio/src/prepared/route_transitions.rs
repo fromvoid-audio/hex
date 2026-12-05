@@ -112,10 +112,11 @@ impl RouteTransitionControl {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use hex_devices::SineTable;
     use hex_engine::playback::{Playback, PlaybackCommand};
     use hex_engine::{
         AppliedSessionRouteTarget, LaunchQuantization, PreparedRevision, SessionMidiOrigin,
-        SessionPlaybackCommand, SineTable,
+        SessionPlaybackCommand,
     };
     use hex_project::{BeatTime, ClipId, Command, Created, Editor, Project, SceneId, TrackId};
     use std::collections::BTreeMap;

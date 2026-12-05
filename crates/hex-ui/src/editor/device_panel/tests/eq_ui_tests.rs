@@ -1,5 +1,5 @@
 use super::*;
-use hex_engine::eq::{EQ_TYPE_ID, EqState};
+use hex_devices::eq::{EQ_TYPE_ID, EqState};
 fn fixture(legacy: bool) -> (Service, Arc<ViewState>, TrackId, DeviceId) {
     let service = Service::new(48000, 16, 8000000).unwrap();
     let _ = receive_service_event(&service);
@@ -88,10 +88,10 @@ fn seed_existing_lane(
         let expected_variant = entry.active_variant();
         let mut state = EqState::decode(&expected_state).unwrap();
         state
-            .set_lane(hex_engine::eq::AutomationLane {
+            .set_lane(hex_devices::eq::AutomationLane {
                 node: state.nodes[0].id,
-                parameter: hex_engine::eq::NodeParameter::Gain,
-                points: vec![hex_engine::eq::AutomationPoint {
+                parameter: hex_devices::eq::NodeParameter::Gain,
+                points: vec![hex_devices::eq::AutomationPoint {
                     beat: 0,
                     normalized: 0.75,
                 }],
@@ -299,7 +299,7 @@ fn eq_backspace_refuses_pending_work_and_keeps_numeric_editing_local(cx: &mut Te
     enter_typed_value(
         &mut visual,
         device,
-        id.parameter(hex_engine::eq::NodeParameter::Frequency)
+        id.parameter(hex_devices::eq::NodeParameter::Frequency)
             .unwrap(),
         "1234",
     );
@@ -416,21 +416,21 @@ fn eq_layout_contains_full_controls_without_overlap_at_supported_widths(cx: &mut
             format!(
                 "eq-control-{}-{}",
                 device.value(),
-                hex_engine::eq::MODE.value()
+                hex_devices::eq::MODE.value()
             ),
             format!(
                 "eq-control-{}-{}",
                 device.value(),
-                hex_engine::eq::OUTPUT_GAIN.value()
+                hex_devices::eq::OUTPUT_GAIN.value()
             ),
         ];
         for field in [
-            hex_engine::eq::NodeParameter::Enabled,
-            hex_engine::eq::NodeParameter::Kind,
-            hex_engine::eq::NodeParameter::Frequency,
-            hex_engine::eq::NodeParameter::Gain,
-            hex_engine::eq::NodeParameter::Q,
-            hex_engine::eq::NodeParameter::Slope,
+            hex_devices::eq::NodeParameter::Enabled,
+            hex_devices::eq::NodeParameter::Kind,
+            hex_devices::eq::NodeParameter::Frequency,
+            hex_devices::eq::NodeParameter::Gain,
+            hex_devices::eq::NodeParameter::Q,
+            hex_devices::eq::NodeParameter::Slope,
         ] {
             names.push(format!(
                 "eq-control-{}-{}",
@@ -481,9 +481,9 @@ fn eq_layout_contains_full_controls_without_overlap_at_supported_widths(cx: &mut
             assert_action_label_fits(&mut visual, label, bounds);
         }
         for field in [
-            hex_engine::eq::NodeParameter::Frequency,
-            hex_engine::eq::NodeParameter::Gain,
-            hex_engine::eq::NodeParameter::Q,
+            hex_devices::eq::NodeParameter::Frequency,
+            hex_devices::eq::NodeParameter::Gain,
+            hex_devices::eq::NodeParameter::Q,
         ] {
             let id = node.parameter(field).unwrap();
             let key = Box::leak(
@@ -623,10 +623,10 @@ fn creation_history_and_round_trip(cx: &mut TestAppContext, owner: CreationOwner
         "editable EQ graph must occupy the visible housing: graph={graph:?}, shell={shell:?}"
     );
     for (index, (x, y, kind, hint)) in [
-        (0.02, 0.4, hex_engine::eq::NodeKind::LowCut, "low-cut"),
-        (0.98, 0.4, hex_engine::eq::NodeKind::HighCut, "high-cut"),
-        (0.5, 0.4, hex_engine::eq::NodeKind::Bell, "bell"),
-        (0.5, 0.02, hex_engine::eq::NodeKind::Notch, "notch"),
+        (0.02, 0.4, hex_devices::eq::NodeKind::LowCut, "low-cut"),
+        (0.98, 0.4, hex_devices::eq::NodeKind::HighCut, "high-cut"),
+        (0.5, 0.4, hex_devices::eq::NodeKind::Bell, "bell"),
+        (0.5, 0.02, hex_devices::eq::NodeKind::Notch, "notch"),
     ]
     .into_iter()
     .enumerate()
@@ -680,7 +680,7 @@ fn creation_history_and_round_trip(cx: &mut TestAppContext, owner: CreationOwner
             "creation shape follows the press zone, not the release"
         );
         assert!((node.frequency_hz - 20.0 * 1000.0_f32.powf(0.6)).abs() < 0.1);
-        if kind == hex_engine::eq::NodeKind::Bell {
+        if kind == hex_devices::eq::NodeKind::Bell {
             assert!((node.gain_db - 9.6).abs() < 0.001);
         } else {
             assert_eq!(node.gain_db, 0.0);
@@ -706,7 +706,7 @@ fn creation_history_and_round_trip(cx: &mut TestAppContext, owner: CreationOwner
         enter_typed_value(
             &mut visual,
             device,
-            id.parameter(hex_engine::eq::NodeParameter::Frequency)
+            id.parameter(hex_devices::eq::NodeParameter::Frequency)
                 .unwrap(),
             "1234",
         );
@@ -852,7 +852,7 @@ fn creation_cancellation(cx: &mut TestAppContext, origin: [f32; 2]) {
     editor.update(cx, |v, _| {
         assert!(v.enqueue(Request::SetDeviceParameter {
             device,
-            parameter: hex_engine::eq::OUTPUT_GAIN,
+            parameter: hex_devices::eq::OUTPUT_GAIN,
             value: ParameterValue::Float(0.5),
         }))
     });
@@ -899,7 +899,7 @@ fn eq_creation_outside_release_clamps_and_allocator_or_project_change_cancels(
     });
     editor.read_with(cx, |v, _| {
         let state = read(v, device);
-        assert_eq!(state.nodes[0].kind, hex_engine::eq::NodeKind::LowCut);
+        assert_eq!(state.nodes[0].kind, hex_devices::eq::NodeKind::LowCut);
         assert!((state.nodes[0].frequency_hz - 20000.0).abs() < 0.1);
     });
     visual.run_until_parked();
@@ -1139,9 +1139,9 @@ fn eq_node_controls_stay_bound_without_a_local_automation_editor(cx: &mut TestAp
     visual.simulate_click(location, Modifiers::default());
     visual.run_until_parked();
     for (field, value) in [
-        (hex_engine::eq::NodeParameter::Frequency, "1234"),
-        (hex_engine::eq::NodeParameter::Gain, "6"),
-        (hex_engine::eq::NodeParameter::Q, "2"),
+        (hex_devices::eq::NodeParameter::Frequency, "1234"),
+        (hex_devices::eq::NodeParameter::Gain, "6"),
+        (hex_devices::eq::NodeParameter::Q, "2"),
     ] {
         let before = editor.read_with(cx, |v, _| read(v, device));
         enter_typed_value(&mut visual, device, id.parameter(field).unwrap(), value);
@@ -1160,12 +1160,12 @@ fn eq_node_controls_stay_bound_without_a_local_automation_editor(cx: &mut TestAp
     }
     for (field, option, expected) in [
         (
-            hex_engine::eq::NodeParameter::Kind,
+            hex_devices::eq::NodeParameter::Kind,
             4,
             ParameterValue::Choice(4),
         ),
         (
-            hex_engine::eq::NodeParameter::Slope,
+            hex_devices::eq::NodeParameter::Slope,
             3,
             ParameterValue::Choice(3),
         ),
@@ -1206,7 +1206,7 @@ fn eq_node_controls_stay_bound_without_a_local_automation_editor(cx: &mut TestAp
     click_toggle(
         &mut visual,
         device,
-        id.parameter(hex_engine::eq::NodeParameter::Enabled)
+        id.parameter(hex_devices::eq::NodeParameter::Enabled)
             .unwrap(),
     );
     pump_until(&editor, cx, |v| {
@@ -1276,10 +1276,10 @@ fn eq_notch_hover_matches_creation_and_node_priority_at_narrow_and_wide_sizes(
         visual.simulate_resize(size(px(width), px(650.0)));
         visual.run_until_parked();
         for (x, y, kind, hint) in [
-            (0.5, 0.025, hex_engine::eq::NodeKind::Notch, "notch"),
-            (0.5, 0.5, hex_engine::eq::NodeKind::Bell, "bell"),
-            (0.02, 0.025, hex_engine::eq::NodeKind::LowCut, "low-cut"),
-            (0.98, 0.025, hex_engine::eq::NodeKind::HighCut, "high-cut"),
+            (0.5, 0.025, hex_devices::eq::NodeKind::Notch, "notch"),
+            (0.5, 0.5, hex_devices::eq::NodeKind::Bell, "bell"),
+            (0.02, 0.025, hex_devices::eq::NodeKind::LowCut, "low-cut"),
+            (0.98, 0.025, hex_devices::eq::NodeKind::HighCut, "high-cut"),
         ] {
             // Undo rebuilds detail selection under the existing owner. Select
             // the intended bank again before each independent creation.
@@ -1331,7 +1331,7 @@ fn eq_notch_hover_matches_creation_and_node_priority_at_narrow_and_wide_sizes(
                 authored.nodes[0].bank, bank,
                 "{hint} at {width}px must retain its selected bank"
             );
-            if kind != hex_engine::eq::NodeKind::Bell {
+            if kind != hex_devices::eq::NodeKind::Bell {
                 assert_eq!(authored.nodes[0].gain_db, 0.0);
                 assert!((authored.nodes[0].q - 0.1 * 180.0_f32.powf(y)).abs() < 0.001);
             }
@@ -1408,7 +1408,7 @@ fn eq_notch_hint_retires_for_real_pending_work_and_invalid_numeric_draft(cx: &mu
     visual.simulate_mouse_move(start, None, Modifiers::default());
     visual.run_until_parked();
     assert!(visual.debug_bounds(hint_selector).is_some());
-    enter_typed_value(&mut visual, device, hex_engine::eq::OUTPUT_GAIN, "invalid");
+    enter_typed_value(&mut visual, device, hex_devices::eq::OUTPUT_GAIN, "invalid");
     editor.read_with(cx, |v, cx| assert!(v.device_panel.has_pending_draft(cx)));
     visual.simulate_mouse_move(start, None, Modifiers::default());
     visual.run_until_parked();

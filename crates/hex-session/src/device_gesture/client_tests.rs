@@ -135,15 +135,15 @@ fn stranded_commit_overlays_released_pair_values_while_refused_cancel_stays_unre
     let hex_project::Created::Track(track) = track else {
         unreachable!();
     };
-    let mut eq = hex_engine::eq::EqState::decode(
+    let mut eq = hex_devices::eq::EqState::decode(
         &hex_engine::default_native_device_state(DeviceTypeId::from_static("hex.eq")).unwrap(),
     )
     .unwrap();
     let node_id = if let Some(first_node) = eq.nodes.first() {
         first_node.id
     } else {
-        let id = hex_engine::eq::NodeId::new(1).unwrap();
-        eq.add(hex_engine::eq::Node::new(id, 100.0, 0.0, 0).unwrap())
+        let id = hex_devices::eq::NodeId::new(1).unwrap();
+        eq.add(hex_devices::eq::Node::new(id, 100.0, 0.0, 0).unwrap())
             .unwrap();
         id
     };
@@ -162,10 +162,10 @@ fn stranded_commit_overlays_released_pair_values_while_refused_cancel_stays_unre
         unreachable!();
     };
     let first = node_id
-        .parameter(hex_engine::eq::NodeParameter::Frequency)
+        .parameter(hex_devices::eq::NodeParameter::Frequency)
         .unwrap();
     let second = node_id
-        .parameter(hex_engine::eq::NodeParameter::Gain)
+        .parameter(hex_devices::eq::NodeParameter::Gain)
         .unwrap();
     let mut client = GestureClient::default();
     client
@@ -223,7 +223,8 @@ fn stranded_commit_overlays_released_pair_values_while_refused_cancel_stays_unre
         .expect("native EQ pair must produce canonical command");
     session.command_prepared_revision(command, None).unwrap();
     let decoded =
-        hex_engine::eq::EqState::decode(session.project().device(device).unwrap().state()).unwrap();
+        hex_devices::eq::EqState::decode(session.project().device(device).unwrap().state())
+            .unwrap();
     assert!((decoded.nodes[0].frequency_hz - 480.0).abs() < 1e-3);
     assert!((decoded.nodes[0].gain_db - (-4.5)).abs() < 1e-3);
 

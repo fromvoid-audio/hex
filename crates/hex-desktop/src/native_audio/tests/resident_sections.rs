@@ -608,7 +608,7 @@ fn live_section_moves_duplicates_and_history_keep_advancing_audio_and_atomic_ref
             hex_engine::PreparedRevision::prepare(
                 &event.state.project,
                 &media,
-                Arc::new(hex_engine::SineTable::new()),
+                Arc::new(hex_devices::SineTable::new()),
                 None,
             )
             .unwrap(),

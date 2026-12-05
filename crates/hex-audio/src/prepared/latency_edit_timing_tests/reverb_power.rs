@@ -50,7 +50,7 @@ fn reverb_power_cycle_installs_the_exact_new_room_without_callback_allocations()
     else {
         panic!("reverb insertion");
     };
-    let table = Arc::new(hex_engine::SineTable::new());
+    let table = Arc::new(hex_devices::SineTable::new());
     let prepare = |project: &Project| {
         Arc::new(
             hex_engine::PreparedRevision::prepare(project, &media, Arc::clone(&table), None)

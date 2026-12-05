@@ -123,7 +123,7 @@ fn sampler_epochs() {
         hex_engine::PreparedRevision::prepare_with_device_resources(
             dry_editor.project(),
             &f.media,
-            Arc::new(hex_engine::SineTable::new()),
+            Arc::new(hex_devices::SineTable::new()),
             None,
             &hex_engine::audio_transform::AudioTransformPreparation::default(),
             &dry_resources,

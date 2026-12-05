@@ -1,6 +1,6 @@
 //! Actual service request resolution and prepare-before-commit publication.
 use super::*;
-use hex_engine::lfo_modulator::Settings;
+use hex_devices::modulation::lfo::Settings;
 use hex_lattice_contract::DeviceTypeId;
 use hex_project::{DeviceModulation, ModulationSourceId, Modulator};
 

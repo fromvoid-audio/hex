@@ -1,10 +1,11 @@
 //! Ordinary source receiver render and continuation keep modulation off the allocator.
+use hex_devices::SineTable;
 use hex_devices::{
     compressor::{COMPRESSOR_DEFINITION, parameter::DRY_WET},
     modulation::lfo::{Rate, Settings, Waveform},
     utility::{UTILITY_DEFINITION, parameter::GAIN},
 };
-use hex_engine::{PreparedRevision, SessionPlayback, SessionPlaybackCommand, SineTable};
+use hex_engine::{PreparedRevision, SessionPlayback, SessionPlaybackCommand};
 use hex_lattice_contract::NativeDeviceMetadata;
 use hex_project::{
     BeatTime, Command, Created, DeviceAutomationTarget, DeviceModulation, DeviceModulationRoute,

@@ -1,6 +1,7 @@
 //! Finite prepared stereo export profile with a complete PCM oracle.
 //! This is a resident, one-track workload, not a device deadline or streaming benchmark.
-use hex_engine::{Audio, PreparedRevision, SineTable};
+use hex_devices::SineTable;
+use hex_engine::{Audio, PreparedRevision};
 use hex_project::{Command, Created, Editor, Project};
 use std::{
     collections::BTreeMap,

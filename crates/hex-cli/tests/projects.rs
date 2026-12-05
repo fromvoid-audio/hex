@@ -569,7 +569,7 @@ fn render_project_includes_effect_tail_and_matches_canonical_export_bytes() {
         hex_engine::PreparedRevision::prepare(
             &project,
             &bank,
-            std::sync::Arc::new(hex_engine::SineTable::new()),
+            std::sync::Arc::new(hex_devices::SineTable::new()),
             None,
         )
         .unwrap(),

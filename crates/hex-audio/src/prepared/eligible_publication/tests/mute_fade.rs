@@ -80,7 +80,7 @@ fn resident_live_mute_unmute_and_solo_fade_smoothly_with_zero_allocations() {
             hex_engine::Audio::new(RATE, vec![SIG_B; LEN]).unwrap(),
         ),
     ]);
-    let table = Arc::new(hex_engine::SineTable::new());
+    let table = Arc::new(hex_devices::SineTable::new());
     let build = |project: &Project| {
         let rev = Arc::new(
             hex_engine::PreparedRevision::prepare(project, &media, Arc::clone(&table), None)

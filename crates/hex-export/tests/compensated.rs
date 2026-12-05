@@ -1,6 +1,7 @@
 #![cfg(feature = "instrument-test-support")]
 //! Export's source range excludes causal startup while retaining its final sample.
-use hex_engine::{Audio, PreparedRevision, SineTable, compile};
+use hex_devices::SineTable;
+use hex_engine::{Audio, PreparedRevision, compile};
 #[path = "../../hex-engine/examples/support/latency_fixture.rs"]
 mod latency_fixture;
 use hex_lattice::{NativeDeviceDefinition, NativeDeviceRegistry};

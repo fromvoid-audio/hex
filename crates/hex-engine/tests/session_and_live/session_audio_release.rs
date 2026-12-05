@@ -2,11 +2,11 @@
 //! length `F` at launch, stop and replace, independent of block size, for
 //! resident and streamed sources, and a release that would overlap a still
 //! sounding one is refused explicitly.
+use hex_devices::SineTable;
 use hex_engine::{
     Audio, BorrowedMediaPage, Frame, LaunchQuantization, MediaPages, PreparedRevision,
     STREAM_PAGE_FRAMES, SessionPlayback, SessionPlaybackCommand, SessionPlaybackError,
-    SessionPlaybackOwner, SineTable, StreamSourceKey, StreamedSourceMetadata,
-    compile::PreparedAudioSource,
+    SessionPlaybackOwner, StreamSourceKey, StreamedSourceMetadata, compile::PreparedAudioSource,
 };
 use hex_project::{AssetId, ClipId, Command, Created, Editor, Project, SceneId, TrackId};
 use std::{collections::BTreeMap, sync::Arc};

@@ -1,6 +1,7 @@
+use hex_devices::SineTable;
 use hex_devices::utility::{UTILITY_DEFINITION, parameter as utility_parameter};
 use hex_engine::{
-    Audio, BorrowedMediaPage, Frame, PlaybackAction, PlaybackCommand, PreparedRevision, SineTable,
+    Audio, BorrowedMediaPage, Frame, PlaybackAction, PlaybackCommand, PreparedRevision,
     StreamSourceKey, StreamedSourceMetadata, compile::PreparedAudioSource, playback::Playback,
 };
 use hex_lattice_contract::{NativeDeviceMetadata, ParameterValue};

@@ -20,6 +20,7 @@ hex-plugin-worker = { path = "../hex-plugin-worker" }
 hex-plugin-state = { path = "../hex-plugin-state" }
 hex-lattice = { path = "../hex-lattice" }
 hex-lattice-contract = { path = "../hex-lattice-contract" }
+hex-live-input = { path = "../hex-live-input" }
 hex-engine = { path = "../hex-engine" }
 hex-stream = { path = "../hex-stream" }
 cpal = "=0.17.3"

@@ -106,7 +106,7 @@ pub(crate) struct Preparation<'a> {
     pub project: &'a Project,
     pub media: &'a crate::MediaBank,
     pub native: &'a hex_engine::native_device_resources::ResidentDeviceAssets,
-    pub table: Arc<hex_engine::SineTable>,
+    pub table: Arc<hex_devices::SineTable>,
     pub transforms: &'a hex_engine::audio_transform::AudioTransformPreparation,
     /// Private import-candidate display state, published only after final admission.
     /// Preparation may replace its map without changing the canonical Session.

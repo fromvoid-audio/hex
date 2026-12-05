@@ -4,7 +4,8 @@
 #[path = "profile_stateful_mixed.rs"]
 mod mixed;
 
-use hex_engine::{PreparedRevision, SessionPlayback, SineTable};
+use hex_devices::SineTable;
+use hex_engine::{PreparedRevision, SessionPlayback};
 use hex_project::Project;
 use std::{error::Error, hint::black_box, sync::Arc, time::Instant};
 

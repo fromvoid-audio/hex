@@ -716,7 +716,7 @@ impl NoteEndpoint {
 
 #[test]
 fn paused_vst3_instrument_preserves_downstream_arrangement_pcm() {
-    use crate::computer_keyboard::ComputerKeyboardInput;
+    use crate::live_keyboard_runtime::ComputerKeyboardInput;
     use crate::playback::{Playback, PlaybackCommand};
 
     let (mut editor, identity) = fixture();
@@ -895,7 +895,7 @@ fn linear_foreign_export_requires_a_renderer_and_delivers_authored_notes() {
 #[test]
 fn vst_note_audition_sends_a_finite_exact_velocity_chord_once() {
     use crate::{
-        computer_keyboard::{ComputerKeyboardInput, KeyboardActivationClock},
+        live_keyboard_runtime::{ComputerKeyboardInput, KeyboardActivationClock},
         playback::Playback,
     };
     let (editor, identity) = fixture();
@@ -961,7 +961,7 @@ fn vst_note_audition_sends_a_finite_exact_velocity_chord_once() {
 #[test]
 fn vst_audition_rolls_back_failed_audio_and_keeps_gate_across_handoff() {
     use crate::{
-        computer_keyboard::{ComputerKeyboardInput, KeyboardActivationClock},
+        live_keyboard_runtime::{ComputerKeyboardInput, KeyboardActivationClock},
         playback::Playback,
     };
     let (editor, identity) = fixture();
@@ -1048,7 +1048,7 @@ fn vst_audition_rolls_back_failed_audio_and_keeps_gate_across_handoff() {
 
 #[test]
 fn vst_audition_cancel_releases_the_original_note() {
-    use crate::{computer_keyboard::ComputerKeyboardInput, playback::Playback};
+    use crate::{live_keyboard_runtime::ComputerKeyboardInput, playback::Playback};
     let (editor, identity) = fixture();
     let project = editor.project();
     let track = project.tracks()[0].id();
@@ -1086,7 +1086,7 @@ fn vst_audition_cancel_releases_the_original_note() {
 #[test]
 fn computer_keyboard_uses_the_same_worker_while_stopped_playing_and_rearmed_after_stop() {
     use crate::{
-        computer_keyboard::{ComputerKeyboardInput, KeyboardActivationClock},
+        live_keyboard_runtime::{ComputerKeyboardInput, KeyboardActivationClock},
         playback::{Playback, PlaybackCommand},
     };
     let (editor, identity) = fixture();
@@ -1162,7 +1162,7 @@ fn computer_keyboard_uses_the_same_worker_while_stopped_playing_and_rearmed_afte
 #[test]
 fn live_audition_releases_only_its_own_vst_occurrence() {
     use crate::{
-        computer_keyboard::{ComputerKeyboardInput, LiveNoteEvent},
+        live_keyboard_runtime::{ComputerKeyboardInput, LiveNoteEvent},
         playback::Playback,
     };
     let (editor, identity) = fixture();
@@ -1238,7 +1238,7 @@ fn live_audition_releases_only_its_own_vst_occurrence() {
 #[test]
 fn vst_live_audition_input_retriggers_across_dragged_pitches_without_repreparing() {
     use crate::{
-        computer_keyboard::{ComputerKeyboardInput, KeyboardActivationClock},
+        live_keyboard_runtime::{ComputerKeyboardInput, KeyboardActivationClock},
         playback::Playback,
     };
     let (editor, identity) = fixture();
@@ -1300,7 +1300,7 @@ fn vst_live_audition_input_retriggers_across_dragged_pitches_without_repreparing
 #[test]
 fn hardware_midi_keeps_ordered_taps_exact_release_and_activation_scope() {
     use crate::{
-        computer_keyboard::{ComputerKeyboardInput, KeyboardActivationClock, LiveNoteEvent},
+        live_keyboard_runtime::{ComputerKeyboardInput, KeyboardActivationClock, LiveNoteEvent},
         playback::{Playback, PlaybackCommand},
     };
     let (editor, identity) = fixture();
@@ -4888,7 +4888,9 @@ fn live_and_paused_vst3_instrument_remove_and_undo_with_active_downstream_vst3_e
 
 #[test]
 fn vst3_instrument_records_hardware_and_computer_keyboard_midi_excluding_pre_arm_notes() {
-    use crate::computer_keyboard::{ComputerKeyboardInput, KeyboardActivationClock, LiveNoteEvent};
+    use crate::live_keyboard_runtime::{
+        ComputerKeyboardInput, KeyboardActivationClock, LiveNoteEvent,
+    };
     use crate::midi_capture::{
         MidiCaptureBinding, MidiCaptureEvent, MidiCaptureRoute, MidiCaptureSource,
         OPEN_ENDED_CAPTURE_END_FRAME,

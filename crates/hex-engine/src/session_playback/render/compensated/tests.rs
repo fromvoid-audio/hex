@@ -1253,7 +1253,7 @@ fn block_compensated_route_matches_scalar_with_sidechain_group_return_and_main_l
 #[test]
 fn monitored_keyboard_blocks_match_scalar_press_and_release() {
     use crate::{
-        computer_keyboard::ComputerKeyboardInput,
+        live_keyboard_runtime::ComputerKeyboardInput,
         playback::{Playback, PlaybackCommand},
     };
     use hex_lattice_contract::NativeDeviceMetadata;

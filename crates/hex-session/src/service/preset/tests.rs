@@ -921,7 +921,7 @@ fn worker_restores_a_complete_unit_and_uses_it_for_new_defaults() {
                         id: slot,
                         color: ElementColor::Cyan,
                         enabled: true,
-                        state: hex_engine::macro_modulator::Settings { value: 0.625 }
+                        state: hex_devices::modulation::macro_value::Settings { value: 0.625 }
                             .encode()
                             .unwrap(),
                     }],
@@ -1382,8 +1382,9 @@ fn stale_preset_and_default_requests_preflight_fail_without_committing_active_ge
 
 #[test]
 fn full_unit_preset_and_fresh_default_live_playback_undo_redo_and_malformed_refusal() {
+    use hex_devices::SineTable;
     use hex_engine::{
-        PreparedRevision, SineTable,
+        PreparedRevision,
         session_playback::{SessionPlayback, SessionPlaybackCommand},
     };
     use hex_lattice_contract::{DeviceAutomationTarget, ParameterId, ParameterValue};
@@ -1512,7 +1513,7 @@ fn full_unit_preset_and_fresh_default_live_playback_undo_redo_and_malformed_refu
                         id: slot,
                         color: ElementColor::Cyan,
                         enabled: true,
-                        state: hex_engine::macro_modulator::Settings { value: 0.5 }
+                        state: hex_devices::modulation::macro_value::Settings { value: 0.5 }
                             .encode()
                             .unwrap(),
                     }],

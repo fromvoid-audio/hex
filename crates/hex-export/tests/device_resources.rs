@@ -1,10 +1,10 @@
 //! Ordinary resource export uses real registered DSP and an independent scalar mix oracle.
+use hex_devices::SineTable;
 use hex_engine::native_device_resources::{
     PreparedDeviceResources, ResidentDeviceAssets, ResourcePreparationError,
 };
 use hex_engine::{
     Audio, AudioStorageLedgerReservation, OutputCaptureId, PreparedRevision, SessionPlayback,
-    SineTable,
 };
 use hex_export::{ExportControl, ExportSignal, Stem};
 use hex_lattice_contract::{

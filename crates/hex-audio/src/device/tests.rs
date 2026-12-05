@@ -5,7 +5,8 @@ use super::{
 use crate::gain_recording::{AbortReason, Receipt, Target};
 use crate::prepared;
 use cpal::{FromSample, SizedSample};
-use hex_engine::{Audio, PlaybackCommand, PreparedRevision, SineTable, playback::Playback};
+use hex_devices::SineTable;
+use hex_engine::{Audio, PlaybackCommand, PreparedRevision, playback::Playback};
 use std::{
     collections::BTreeMap,
     sync::{Arc, atomic::Ordering::Acquire},

@@ -1,9 +1,9 @@
 //! Loop launch, dense wrapping and stop through the real prepared callback.
 use allocation_counter::measure;
 use hex_audio::prepared;
+use hex_devices::SineTable;
 use hex_engine::{
-    Audio, LaunchQuantization, PreparedRevision, SessionPlaybackCommand, SineTable,
-    playback::Playback,
+    Audio, LaunchQuantization, PreparedRevision, SessionPlaybackCommand, playback::Playback,
 };
 use hex_project::{Command, Created, Editor, Project, SessionAudioLoop};
 use std::{collections::BTreeMap, sync::Arc};

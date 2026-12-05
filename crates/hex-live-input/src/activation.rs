@@ -20,15 +20,15 @@ impl KeyboardActivationClock {
     pub fn revoke_reserved_prefix(&self) {
         self.revoked.fetch_max(self.reserved.load(Acquire), AcqRel);
     }
-    pub(super) fn permits(&self, epoch: u64) -> bool {
+    pub fn permits(&self, epoch: u64) -> bool {
         epoch != 0 && epoch > self.revoked.load(Acquire) && epoch <= self.reserved.load(Acquire)
     }
 }
 
 #[derive(Debug)]
-pub(super) struct OutputActivation {
-    pub(super) clock: Arc<KeyboardActivationClock>,
-    pub(super) epoch: AtomicU64,
+pub struct OutputActivation {
+    pub clock: Arc<KeyboardActivationClock>,
+    pub epoch: AtomicU64,
 }
 impl ComputerKeyboardInput {
     /// Allocate the input on control, using only the output's scalar clock. This retains no
@@ -65,7 +65,7 @@ impl ComputerKeyboardInput {
                 std::mem::size_of::<KeyboardActivationClock>() + 2 * std::mem::size_of::<usize>()
             })
     }
-    pub(super) fn begin_write(&self) -> Result<u64, Invalid> {
+    pub fn begin_write(&self) -> Result<u64, Invalid> {
         let before = self.sequence.load(SeqCst);
         let after = before
             .checked_add(2)
@@ -136,7 +136,7 @@ impl ComputerKeyboardInput {
         }
         Ok(())
     }
-    pub(crate) fn live_monitor_input(&self) -> Option<&super::LiveNoteInput> {
+    pub fn live_monitor_input(&self) -> Option<&super::LiveNoteInput> {
         if self.is_cancelled()
             || self.output_activation.as_ref().is_some_and(|activation| {
                 let epoch = self.live_output_epoch.load(Acquire);
@@ -148,7 +148,7 @@ impl ComputerKeyboardInput {
         self.live_notes()
     }
 
-    pub(crate) fn note_snapshot(&self) -> NoteSnapshot {
+    pub fn note_snapshot(&self) -> NoteSnapshot {
         for _ in 0..2 {
             let before = self.sequence.load(SeqCst);
             if before & 1 != 0 || self.is_cancelled() {

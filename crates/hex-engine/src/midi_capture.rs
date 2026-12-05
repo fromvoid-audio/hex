@@ -7,7 +7,7 @@
 //! validate transport/source identity and successful host delivery before recording.
 use crate::{
     Invalid,
-    computer_keyboard::{LiveNoteActivation, MidiKeyActivation},
+    live_keyboard_runtime::{LiveNoteActivation, MidiKeyActivation},
 };
 use hex_project::{ClipId, DeviceId, TrackId};
 
@@ -191,7 +191,7 @@ pub struct MidiCaptureRender<'a> {
     pub events: &'a [AcceptedMidiNote],
 }
 pub(crate) struct CaptureStorage {
-    pub(crate) key_batch: Option<crate::computer_keyboard::ordered_keys::KeyBatch>,
+    pub(crate) key_batch: Option<crate::live_keyboard_runtime::ordered_keys::KeyBatch>,
     pub(crate) keys_consumed: usize,
     pub(crate) next_keys: bool,
     pub(crate) scratch_next_keys: bool,

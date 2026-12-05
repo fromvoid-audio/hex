@@ -107,7 +107,7 @@ fn concurrent_route_reader_never_observes_mixed_revision_or_track_list() {
 #[cfg(feature = "allocation-probe")]
 #[test]
 fn contextual_monitor_input_rebind_keeps_keys_across_edits_and_fresh_seek_without_history() {
-    use hex_engine::computer_keyboard::ComputerKeyboardInput;
+    use hex_live_input::ComputerKeyboardInput;
     use hex_project::{Command, Created, Editor, Project};
     // An explicit generation zero is legitimate; the legacy default zero is unknown.
     for (old_context, next_context, fresh, retained) in [
@@ -141,7 +141,7 @@ fn contextual_monitor_input_rebind_keeps_keys_across_edits_and_fresh_seek_withou
                 hex_engine::PreparedRevision::prepare(
                     project,
                     &std::collections::BTreeMap::new(),
-                    Arc::new(hex_engine::SineTable::new()),
+                    Arc::new(hex_devices::SineTable::new()),
                     None,
                 )
                 .unwrap(),
@@ -244,7 +244,7 @@ fn contextual_monitor_input_rebind_keeps_keys_across_edits_and_fresh_seek_withou
 #[test]
 fn computer_keyboard_callback_publication_polyphony_release_pressure_stop_and_retirement_allocate_nothing()
  {
-    use hex_engine::computer_keyboard::ComputerKeyboardInput;
+    use hex_live_input::ComputerKeyboardInput;
     use hex_project::{Command, Created, Editor, Project};
     for (routed, mutable) in [(false, false), (true, false), (false, true), (true, true)] {
         let mut editor = Editor::new(Project::new(48_000).unwrap(), 8).unwrap();
@@ -310,7 +310,7 @@ fn computer_keyboard_callback_publication_polyphony_release_pressure_stop_and_re
             hex_engine::PreparedRevision::prepare(
                 editor.project(),
                 &std::collections::BTreeMap::new(),
-                Arc::new(hex_engine::SineTable::new()),
+                Arc::new(hex_devices::SineTable::new()),
                 None,
             )
             .unwrap(),

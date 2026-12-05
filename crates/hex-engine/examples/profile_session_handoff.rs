@@ -1,6 +1,7 @@
 //! Canonical revision handoff benchmark; no device or UI runtime.
 mod support;
-use hex_engine::{PreparedRevision, SessionPlayback, SineTable};
+use hex_devices::SineTable;
+use hex_engine::{PreparedRevision, SessionPlayback};
 use hex_project::{Command, Editor};
 use std::{collections::BTreeMap, error::Error, hint::black_box, sync::Arc, time::Instant};
 use support::session_fixture::{self, RATE};

@@ -1,6 +1,7 @@
 //! Owned Delay targets use the native ramp across every effect owner.
+use hex_devices::SineTable;
 use hex_devices::delay::{self as p, DEFINITION as D};
-use hex_engine::{Audio, PreparedRevision, SessionPlayback, SessionPlaybackCommand, SineTable};
+use hex_engine::{Audio, PreparedRevision, SessionPlayback, SessionPlaybackCommand};
 use hex_lattice_contract::NativeDeviceMetadata;
 use hex_project::{
     AutomationInterpolation, AutomationPoint, AutomationValue, BeatTime, Command, Created, Editor,

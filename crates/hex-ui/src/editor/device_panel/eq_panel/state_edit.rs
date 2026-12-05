@@ -3,7 +3,7 @@
 //! Automation remains device-global across A/B. The model owns the exact
 //! inventory/state/variant/allocator comparison and one-step history publication.
 //! No DSP, curve evaluation, resource custody or window interaction lives here.
-use hex_engine::eq::{EQ_TYPE_ID, EqState, NodeParameter};
+use hex_devices::eq::{EQ_TYPE_ID, EqState, NodeParameter};
 use hex_lattice_contract::{DeviceTypeId, NativeDeviceState};
 use hex_project::{Device, DeviceAutomationReplacement, Invalid};
 
@@ -78,7 +78,7 @@ pub(super) fn prepare(
 #[cfg(all(test, feature = "ui-unit-tier"))]
 mod tests {
     use super::*;
-    use hex_engine::eq::{Node, NodeId, OUTPUT_GAIN};
+    use hex_devices::eq::{Node, NodeId, OUTPUT_GAIN};
     use hex_lattice_contract::{
         DeviceAutomationTarget as Target, NativeDeviceMetadata, ParameterId,
     };

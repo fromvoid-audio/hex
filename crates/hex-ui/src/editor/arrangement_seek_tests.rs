@@ -3,7 +3,8 @@ use super::{
     latch_latest_intent, requires_preroll, resolve_prepared_seek_terminal,
 };
 use hex_audio::prepared::{self, FreshRuntimeCancellationResult, PublicationPolicy};
-use hex_engine::{NativeDeviceClass, PreparedRevision, SineTable, playback::Playback};
+use hex_devices::SineTable;
+use hex_engine::{NativeDeviceClass, PreparedRevision, playback::Playback};
 use hex_lattice_contract::ParameterValue;
 use hex_project::{Command, Editor, Project};
 use hex_session::{arrangement_seek::ArrangementSeekMode, service::Service};

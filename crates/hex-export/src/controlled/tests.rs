@@ -238,7 +238,7 @@ fn shared_instrument_effect_range_matches_the_uninterrupted_export() {
         PreparedRevision::prepare(
             editor.project(),
             &Default::default(),
-            Arc::new(hex_engine::SineTable::new()),
+            Arc::new(hex_devices::SineTable::new()),
             None,
         )
         .unwrap(),
@@ -284,7 +284,7 @@ fn preroll_progress_cancel_and_budget_refusal_never_return_partial_history() {
         PreparedRevision::prepare(
             editor.project(),
             &std::collections::BTreeMap::new(),
-            Arc::new(hex_engine::SineTable::new()),
+            Arc::new(hex_devices::SineTable::new()),
             None,
         )
         .unwrap(),
@@ -364,7 +364,7 @@ fn late_clip_bounce_past_interactive_preroll_budget_skips_empty_leading_silence(
         PreparedRevision::prepare(
             editor.project(),
             &media,
-            Arc::new(hex_engine::SineTable::new()),
+            Arc::new(hex_devices::SineTable::new()),
             None,
         )
         .unwrap(),
@@ -435,7 +435,7 @@ fn render_prepared_with_options_preflights_collision_before_rendering() {
         PreparedRevision::prepare(
             &project,
             &std::collections::BTreeMap::new(),
-            Arc::new(hex_engine::SineTable::new()),
+            Arc::new(hex_devices::SineTable::new()),
             None,
         )
         .unwrap(),
@@ -560,7 +560,7 @@ fn late_clip_bounce_with_automated_delay_settles_before_onset_without_cold_slew(
         PreparedRevision::prepare(
             editor.project(),
             &media,
-            Arc::new(hex_engine::SineTable::new()),
+            Arc::new(hex_devices::SineTable::new()),
             None,
         )
         .unwrap(),

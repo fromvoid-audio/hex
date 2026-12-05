@@ -1932,7 +1932,7 @@ fn loop_worker_edit_is_dirty_undoable_compiled_and_saved_with_extended_view_hori
     let revision = PreparedRevision::prepare(
         &looped.state.project,
         &media,
-        std::sync::Arc::new(hex_engine::SineTable::new()),
+        std::sync::Arc::new(hex_devices::SineTable::new()),
         None,
     )
     .expect("canonical loop graph");

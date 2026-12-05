@@ -10,11 +10,11 @@ fn saved_vst3_reopens_and_renders_through_the_verified_output() {
     let saved = nondefault_fixture();
     let mut editor = Editor::new(saved.project.clone(), 8).unwrap();
     let track = editor.project().tracks()[0].id();
-    let eq = hex_engine::eq::EqState::default().encode().unwrap();
+    let eq = hex_devices::eq::EqState::default().encode().unwrap();
     let eq = hex_engine::patch_native_device_parameter_for_class(
         hex_engine::NativeDeviceClass::Effect,
         &eq,
-        hex_engine::eq::OUTPUT_GAIN,
+        hex_devices::eq::OUTPUT_GAIN,
         hex_session::device_gesture::ParameterValue::Float(0.5),
     )
     .unwrap();

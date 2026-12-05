@@ -1,8 +1,9 @@
 //! Saved touch ramps execute on the actual callback without heap activity.
 use allocation_counter::measure;
 use hex_audio::prepared;
+use hex_devices::SineTable;
 use hex_engine::{
-    Audio, PreparedRevision, SineTable,
+    Audio, PreparedRevision,
     playback::{Playback, PlaybackCommand},
 };
 use hex_project::{

@@ -147,7 +147,7 @@ fn sealed_take_cannot_be_bound_to_another_parameter_device_or_track_gain_target(
         hex_engine::PreparedRevision::prepare_with_scalar_automation(
             project,
             &media,
-            Arc::new(hex_engine::SineTable::new()),
+            Arc::new(hex_devices::SineTable::new()),
             None,
             hex_engine::ScalarAutomationBinding {
                 device,
@@ -192,7 +192,7 @@ fn compile(
                     hex_engine::compile::PreparedAudioSource::Streamed(Arc::new(audio.clone())),
                 )]),
                 audio.key().generation(),
-                Arc::new(hex_engine::SineTable::new()),
+                Arc::new(hex_devices::SineTable::new()),
                 None,
                 binding,
             )
@@ -203,7 +203,7 @@ fn compile(
                 asset,
                 hex_engine::Audio::new(48_000, vec![[0.25; 2]; 8192]).unwrap(),
             )]),
-            Arc::new(hex_engine::SineTable::new()),
+            Arc::new(hex_devices::SineTable::new()),
             None,
             binding,
         ),
@@ -427,7 +427,7 @@ fn scalar_case(target: DeviceAutomationTarget, mixed: bool) -> f32 {
                 project,
                 &sources,
                 audio.key().generation(),
-                Arc::new(hex_engine::SineTable::new()),
+                Arc::new(hex_devices::SineTable::new()),
                 None,
                 vec![
                     hex_engine::ScalarAutomationBinding {
@@ -708,7 +708,7 @@ fn delayed_scalar_native_publication_reads_stage_origins_without_callback_alloca
             asset,
             hex_engine::Audio::new(48_000, vec![[0.25; 2]; 8192]).unwrap(),
         )]),
-        Arc::new(hex_engine::SineTable::new()),
+        Arc::new(hex_devices::SineTable::new()),
         None,
         hex_engine::ScalarAutomationBinding {
             device,

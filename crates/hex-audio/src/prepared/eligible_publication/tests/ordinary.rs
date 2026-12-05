@@ -51,7 +51,7 @@ fn compile_with_resources(
             project,
             &sources,
             generation,
-            Arc::new(hex_engine::SineTable::new()),
+            Arc::new(hex_devices::SineTable::new()),
             None,
             &hex_engine::audio_transform::AudioTransformPreparation::default(),
             &resources,
@@ -338,7 +338,7 @@ fn streamed_retained_restart_under_live_fence_keeps_audio_and_cursor() {
     let resident = hex_engine::PreparedRevision::prepare_with_device_resources(
         &retained,
         &BTreeMap::from([(asset, audio)]),
-        Arc::new(hex_engine::SineTable::new()),
+        Arc::new(hex_devices::SineTable::new()),
         None,
         &hex_engine::audio_transform::AudioTransformPreparation::default(),
         &resources,
@@ -725,7 +725,7 @@ fn ordinary_publication_reports_changed_source_after_catalog_admission() {
     let revision = hex_engine::PreparedRevision::prepare_with_device_resources(
         &project,
         &BTreeMap::from([(asset, audio)]),
-        Arc::new(hex_engine::SineTable::new()),
+        Arc::new(hex_devices::SineTable::new()),
         None,
         &hex_engine::audio_transform::AudioTransformPreparation::default(),
         &resources,
@@ -985,7 +985,7 @@ fn ordinary_case(sampler: bool, keyboard: bool, grouped: bool, stop_restart: boo
             asset,
             hex_engine::Audio::new(48_000, vec![[0.25; 2]; frames]).unwrap(),
         )]),
-        Arc::new(hex_engine::SineTable::new()),
+        Arc::new(hex_devices::SineTable::new()),
         None,
         &hex_engine::audio_transform::AudioTransformPreparation::default(),
         &resources,
@@ -997,7 +997,7 @@ fn ordinary_case(sampler: bool, keyboard: bool, grouped: bool, stop_restart: boo
     let mut oracle =
         Playback::try_from_prepared_with_device_resources(Arc::clone(&oracle_revision), &resources)
             .unwrap();
-    let input = Arc::new(hex_engine::computer_keyboard::ComputerKeyboardInput::default());
+    let input = Arc::new(hex_live_input::ComputerKeyboardInput::default());
     if keyboard {
         input.set_key(0, Some((60, 127, 1))).unwrap();
         let target = project

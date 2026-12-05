@@ -245,7 +245,9 @@ fn eq_real_selectors_keep_popup_anchor_keyboard_cancel_and_canonical_history(
         settled(view) && read(view, device).nodes.len() == 1
     });
     let node = editor.read_with(cx, |view, _| read(view, device).nodes[0].id);
-    let shape = node.parameter(hex_engine::eq::NodeParameter::Kind).unwrap();
+    let shape = node
+        .parameter(hex_devices::eq::NodeParameter::Kind)
+        .unwrap();
     let name = |suffix: &str| {
         Box::leak(
             format!(
@@ -301,7 +303,7 @@ fn eq_real_selectors_keep_popup_anchor_keyboard_cancel_and_canonical_history(
     enter_typed_value(
         &mut visual,
         device,
-        node.parameter(hex_engine::eq::NodeParameter::Frequency)
+        node.parameter(hex_devices::eq::NodeParameter::Frequency)
             .unwrap(),
         "20000",
     );
@@ -313,7 +315,7 @@ fn eq_real_selectors_keep_popup_anchor_keyboard_cancel_and_canonical_history(
     enter_typed_value(
         &mut visual,
         device,
-        node.parameter(hex_engine::eq::NodeParameter::Frequency)
+        node.parameter(hex_devices::eq::NodeParameter::Frequency)
             .unwrap(),
         "bad",
     );
@@ -451,7 +453,7 @@ fn eq_long_numbers_channel_names_and_cut_slopes_fit_and_edit_through_real_contro
         settled(view) && read(view, device).nodes.len() == 1
     });
     let node = editor.read_with(cx, |view, _| read(view, device).nodes[0].id);
-    choose_option(&mut visual, device, hex_engine::eq::MODE, 1);
+    choose_option(&mut visual, device, hex_devices::eq::MODE, 1);
     pump_until(&editor, cx, |view| {
         settled(view) && read(view, device).mode == 1
     });
@@ -460,7 +462,7 @@ fn eq_long_numbers_channel_names_and_cut_slopes_fit_and_edit_through_real_contro
             format!(
                 "device-{}-parameter-{}",
                 device.value(),
-                hex_engine::eq::MODE.value()
+                hex_devices::eq::MODE.value()
             )
             .into_boxed_str(),
         ))
@@ -473,15 +475,17 @@ fn eq_long_numbers_channel_names_and_cut_slopes_fit_and_edit_through_real_contro
     pump_until(&editor, cx, |view| {
         settled(view) && read(view, device).mode == 0
     });
-    let shape = node.parameter(hex_engine::eq::NodeParameter::Kind).unwrap();
+    let shape = node
+        .parameter(hex_devices::eq::NodeParameter::Kind)
+        .unwrap();
     choose_option(&mut visual, device, shape, 2);
     pump_until(&editor, cx, |view| {
-        settled(view) && read(view, device).nodes[0].kind == hex_engine::eq::NodeKind::HighShelf
+        settled(view) && read(view, device).nodes[0].kind == hex_devices::eq::NodeKind::HighShelf
     });
     for (field, text) in [
-        (hex_engine::eq::NodeParameter::Frequency, "20000"),
-        (hex_engine::eq::NodeParameter::Gain, "24"),
-        (hex_engine::eq::NodeParameter::Q, "18"),
+        (hex_devices::eq::NodeParameter::Frequency, "20000"),
+        (hex_devices::eq::NodeParameter::Gain, "24"),
+        (hex_devices::eq::NodeParameter::Q, "18"),
     ] {
         let parameter = node.parameter(field).unwrap();
         enter_typed_value(&mut visual, device, parameter, text);
@@ -519,12 +523,12 @@ fn eq_long_numbers_channel_names_and_cut_slopes_fit_and_edit_through_real_contro
     });
     choose_option(&mut visual, device, shape, 4);
     pump_until(&editor, cx, |view| {
-        settled(view) && read(view, device).nodes[0].kind == hex_engine::eq::NodeKind::HighCut
+        settled(view) && read(view, device).nodes[0].kind == hex_devices::eq::NodeKind::HighCut
     });
     choose_option(
         &mut visual,
         device,
-        node.parameter(hex_engine::eq::NodeParameter::Slope)
+        node.parameter(hex_devices::eq::NodeParameter::Slope)
             .unwrap(),
         3,
     );
@@ -651,7 +655,8 @@ fn eq_spectrum_follows_the_installed_graph_during_pending_and_refused_publicatio
 ) {
     use crate::editor::audio_admission::ProjectRevision;
     use hex_audio::prepared::PublicationPolicy;
-    use hex_engine::{AudioSourceContext, PreparedRevision, SineTable, playback::Playback};
+    use hex_devices::SineTable;
+    use hex_engine::{AudioSourceContext, PreparedRevision, playback::Playback};
 
     let _guard = status_fixture_guard();
     let (service, state, track, device) = fixture(false);
@@ -1378,11 +1383,12 @@ fn eq_production_rail_screenshot_sizes_keep_controls_disjoint_and_slope_popup_op
     choose_option(
         &mut visual,
         device,
-        node.parameter(hex_engine::eq::NodeParameter::Kind).unwrap(),
+        node.parameter(hex_devices::eq::NodeParameter::Kind)
+            .unwrap(),
         4,
     );
     pump_until(&editor, cx, |view| {
-        settled(view) && read(view, device).nodes[0].kind == hex_engine::eq::NodeKind::HighCut
+        settled(view) && read(view, device).nodes[0].kind == hex_devices::eq::NodeKind::HighCut
     });
     let parameter_name = |id: hex_lattice_contract::ParameterId, suffix: &str| {
         Box::leak(
@@ -1422,12 +1428,12 @@ fn eq_production_rail_screenshot_sizes_keep_controls_disjoint_and_slope_popup_op
         );
         let mut rows: Vec<gpui::Bounds<gpui::Pixels>> = Vec::new();
         for field in [
-            hex_engine::eq::NodeParameter::Enabled,
-            hex_engine::eq::NodeParameter::Kind,
-            hex_engine::eq::NodeParameter::Frequency,
-            hex_engine::eq::NodeParameter::Gain,
-            hex_engine::eq::NodeParameter::Q,
-            hex_engine::eq::NodeParameter::Slope,
+            hex_devices::eq::NodeParameter::Enabled,
+            hex_devices::eq::NodeParameter::Kind,
+            hex_devices::eq::NodeParameter::Frequency,
+            hex_devices::eq::NodeParameter::Gain,
+            hex_devices::eq::NodeParameter::Q,
+            hex_devices::eq::NodeParameter::Slope,
         ] {
             let id = node.parameter(field).unwrap();
             let row = visual
@@ -1466,7 +1472,7 @@ fn eq_production_rail_screenshot_sizes_keep_controls_disjoint_and_slope_popup_op
             continue;
         }
         let slope = node
-            .parameter(hex_engine::eq::NodeParameter::Slope)
+            .parameter(hex_devices::eq::NodeParameter::Slope)
             .unwrap();
         let field = visual.debug_bounds(parameter_name(slope, "")).unwrap();
         assert!(

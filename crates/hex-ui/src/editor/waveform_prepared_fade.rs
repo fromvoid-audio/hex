@@ -417,9 +417,8 @@ fn scale(mut peaks: [CachedPeak; 2], fade: f32, gain: f32) -> [CachedPeak; 2] {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use hex_engine::{
-        Audio, PreparedRevision, SineTable, audio_transform::AudioTransformPreparation,
-    };
+    use hex_devices::SineTable;
+    use hex_engine::{Audio, PreparedRevision, audio_transform::AudioTransformPreparation};
     use hex_media::waveform::{self, Repeat};
     use hex_project::{AudioEventEdit, Command, Created, Editor};
     use std::{collections::BTreeMap, sync::Arc};

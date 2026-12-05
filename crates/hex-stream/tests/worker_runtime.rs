@@ -2188,7 +2188,7 @@ fn canonical_repitch_projection_drives_actual_worker_pages() {
             &sources,
             derived_sources,
             811,
-            Arc::new(hex_engine::SineTable::new()),
+            Arc::new(hex_devices::SineTable::new()),
             None,
         )
     };
@@ -2221,7 +2221,7 @@ fn canonical_repitch_projection_drives_actual_worker_pages() {
     let resident = hex_engine::PreparedRevision::prepare_with_audio_transforms(
         editor.project(),
         &BTreeMap::from([(asset, Audio::new(48_000, pcm.clone()).unwrap())]),
-        Arc::new(hex_engine::SineTable::new()),
+        Arc::new(hex_devices::SineTable::new()),
         None,
         &hex_engine::audio_transform::AudioTransformPreparation::default(),
     )

@@ -1,8 +1,9 @@
 //! Actual prepared-callback coverage for Vector global/controller transitions.
 use allocation_counter::measure;
 use hex_audio::prepared::{self, PublicationPolicy};
+use hex_devices::SineTable;
 use hex_engine::{
-    NativeDeviceClass, PreparedRevision, SineTable,
+    NativeDeviceClass, PreparedRevision,
     live_expression::{LiveExpressionInput, Snapshot},
     playback::{Playback, PlaybackCommand},
 };

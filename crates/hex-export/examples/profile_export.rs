@@ -5,7 +5,8 @@
 //! Run:
 //!   cargo run --release -p hex-export --example profile_export
 
-use hex_engine::{Audio, Clip, Frame, PreparedRevision, Project, SineTable, Track};
+use hex_devices::SineTable;
+use hex_engine::{Audio, Clip, Frame, PreparedRevision, Project, Track};
 use hex_export::{
     ExportControl, ExportFormat, ExportJobSpec, ExportNormalization, ExportOptions, ExportSignal,
     Publication, measure_integrated_lufs, render_new, render_prepared_with_options,

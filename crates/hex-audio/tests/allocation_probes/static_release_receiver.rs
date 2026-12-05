@@ -2,8 +2,9 @@
 //! and wet references for the receiver, a second source, and a later onset.
 use allocation_counter::measure;
 use hex_audio::prepared;
+use hex_devices::SineTable;
 use hex_engine::{
-    Frame, NodeSignalPhase, PreparedRevision, SessionPlayback, SessionPlaybackCommand, SineTable,
+    Frame, NodeSignalPhase, PreparedRevision, SessionPlayback, SessionPlaybackCommand,
     native_device_resources::{
         PreparedDeviceResources, ResidentDeviceAssets, ResourcePreparationError,
     },

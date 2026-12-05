@@ -137,7 +137,7 @@ fn worker_preview_ack_case(cx: &mut gpui::TestAppContext, loaded_sampler: bool) 
         hex_engine::PreparedRevision::prepare_with_device_resources(
             &event.state.project,
             &std::collections::BTreeMap::new(),
-            Arc::new(hex_engine::SineTable::new()),
+            Arc::new(hex_devices::SineTable::new()),
             None,
             &hex_engine::audio_transform::AudioTransformPreparation::default(),
             &resources,
@@ -537,7 +537,7 @@ fn worker_preview_ack_case(cx: &mut gpui::TestAppContext, loaded_sampler: bool) 
             hex_engine::PreparedRevision::prepare(
                 &authored.project,
                 &std::collections::BTreeMap::new(),
-                Arc::new(hex_engine::SineTable::new()),
+                Arc::new(hex_devices::SineTable::new()),
                 None,
             )
             .unwrap(),

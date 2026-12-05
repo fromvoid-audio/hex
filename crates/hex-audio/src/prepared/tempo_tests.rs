@@ -1,6 +1,7 @@
 //! Callback publication of a compensated tempo edit, including allocation custody.
 use super::*;
-use hex_engine::{Audio, PreparedRevision, SineTable};
+use hex_devices::SineTable;
+use hex_engine::{Audio, PreparedRevision};
 use hex_project::{BeatTime, Command, Created, Editor, Project, Tempo};
 use std::collections::BTreeMap;
 

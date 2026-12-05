@@ -1,11 +1,12 @@
 //! Actual callback publication preserves a held keyboard during controller activation.
 use allocation_counter::measure;
 use hex_audio::prepared::{self, PublicationPolicy};
+use hex_devices::SineTable;
 use hex_engine::{
-    NativeDeviceClass, PreparedRevision, SineTable, computer_keyboard::ComputerKeyboardInput,
-    live_expression::LiveExpressionInput, playback::Playback,
+    NativeDeviceClass, PreparedRevision, live_expression::LiveExpressionInput, playback::Playback,
 };
 use hex_lattice_contract::DeviceTypeId;
+use hex_live_input::ComputerKeyboardInput;
 use hex_project::{Command, Created, Editor, Project};
 use std::{collections::BTreeMap, error::Error, sync::Arc};
 
@@ -147,7 +148,7 @@ fn held_keyboard_controller_publication_note_off_and_retirement_have_zero_callba
 #[test]
 fn live_audition_trigger_expiry_and_hardware_release_are_allocation_free()
 -> Result<(), Box<dyn Error>> {
-    use hex_engine::computer_keyboard::LiveNoteEvent;
+    use hex_live_input::LiveNoteEvent;
 
     let mut editor = Editor::new(Project::new(48_000)?, 8)?;
     let Created::Track(track) = editor.execute(Command::from(

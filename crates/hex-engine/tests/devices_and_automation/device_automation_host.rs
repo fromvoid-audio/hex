@@ -1,7 +1,8 @@
 //! Typed host gain delivery exercises real native DSP and both render owners.
+use hex_devices::SineTable;
 use hex_engine::{
     Audio, NativeDeviceClass, PreparedRevision, Renderer, SessionPlayback, SessionPlaybackCommand,
-    SineTable, compile,
+    compile,
 };
 use hex_lattice_contract::{
     DeviceAutomationTarget as Target, DeviceTypeId, HostGain, NativeDeviceState,

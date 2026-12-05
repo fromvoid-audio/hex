@@ -699,12 +699,12 @@ mod tests {
                     let (revision, resources, expected, _, canonical) = fixture(false, false, true);
                     let contributor = canonical.tracks()[1].id();
                     let input =
-                        Arc::new(crate::computer_keyboard::ComputerKeyboardInput::default());
+                        Arc::new(crate::live_keyboard_runtime::ComputerKeyboardInput::default());
                     input.set_key(0, Some((60, 127, 1))).unwrap();
                     let mut playback =
                         SessionPlayback::new_with_device_resources(revision, &resources).unwrap();
                     let keyboard =
-                        crate::computer_keyboard::ComputerKeyboardRuntime::prepare_source_input(
+                        crate::live_keyboard_runtime::ComputerKeyboardRuntime::prepare_source_input(
                             &canonical,
                             contributor,
                             Arc::clone(&input),
@@ -789,7 +789,7 @@ mod tests {
                     let (revision, resources, expected, _, canonical) = fixture(false, false, true);
                     let contributor = canonical.tracks()[1].id();
                     let input = Arc::new(
-                        crate::computer_keyboard::ComputerKeyboardInput::default()
+                        crate::live_keyboard_runtime::ComputerKeyboardInput::default()
                             .with_live_notes()
                             .unwrap(),
                     );
@@ -797,7 +797,7 @@ mod tests {
                     let mut playback =
                         SessionPlayback::new_with_device_resources(revision, &resources).unwrap();
                     let keyboard =
-                        crate::computer_keyboard::ComputerKeyboardRuntime::prepare_source_input(
+                        crate::live_keyboard_runtime::ComputerKeyboardRuntime::prepare_source_input(
                             &canonical,
                             contributor,
                             Arc::clone(&input),
@@ -809,7 +809,7 @@ mod tests {
                     playback.live_input.computer_keyboard = Some(Box::new(keyboard));
                     let live = input.live_notes().unwrap();
                     let activation = live.current_activation_on_control().unwrap();
-                    let on = crate::computer_keyboard::LiveNoteEvent::NoteOn {
+                    let on = crate::live_keyboard_runtime::LiveNoteEvent::NoteOn {
                         channel: 3,
                         pitch: 60,
                         velocity: 127,
@@ -823,7 +823,7 @@ mod tests {
                     assert!(
                         live.publish(
                             activation,
-                            crate::computer_keyboard::LiveNoteEvent::AllNotesOff
+                            crate::live_keyboard_runtime::LiveNoteEvent::AllNotesOff
                         )
                         .is_err()
                     );

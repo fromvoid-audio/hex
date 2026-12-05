@@ -280,9 +280,9 @@ fn note_pressure_targets_distinct_held_occurrences_and_retries_without_allocatio
 mod live {
     use super::*;
     use hex_audio::prepared;
+    use hex_devices::SineTable;
     use hex_engine::{
-        PreparedRevision, SineTable,
-        computer_keyboard::{ComputerKeyboardInput, LiveNoteEvent},
+        PreparedRevision,
         playback::{Playback, PlaybackCommand},
     };
     use hex_lattice::{
@@ -293,6 +293,7 @@ mod live {
         DeviceContractError, DeviceTypeId, NativeDeviceMetadata, NativeDeviceState,
         ParameterDescriptor, ParameterId, ParameterValue,
     };
+    use hex_live_input::{ComputerKeyboardInput, LiveNoteEvent};
     use hex_project::{BeatTime, Command, Created, Editor, Project};
     use std::{collections::BTreeMap, sync::Arc};
 
@@ -499,7 +500,7 @@ mod live {
         }
         assert_eq!(
             queue.publish(activation, pressure(1, 12)),
-            Err(hex_engine::computer_keyboard::LiveNotePublishError::Full)
+            Err(hex_live_input::LiveNotePublishError::Full)
         );
         render([[0.0; 2]; 7]);
         let replacement = input.begin_live_notes_activation_on_control().unwrap();

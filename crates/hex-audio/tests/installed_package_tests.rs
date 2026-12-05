@@ -1549,6 +1549,7 @@ fn vector_operator_and_fm4_instrument_packages_pass_odd_blocks_expression_tails_
 
 #[test]
 fn installed_package_borrowed_resources_leases_tails_and_zero_alloc() {
+    use hex_devices::SineTable;
     use hex_engine::native_device_resources::{
         DeviceResourceAdmission, DeviceResourcePhase, DeviceResourcePublication,
         DeviceResourcePublishError, PreparedDeviceResources, ResidentDeviceAssets,
@@ -1557,7 +1558,7 @@ fn installed_package_borrowed_resources_leases_tails_and_zero_alloc() {
     use hex_engine::playback::{Playback, PlaybackCommand};
     use hex_engine::{
         Audio, AudioStorageLedgerReservation, OwnedAudioSource, PreparedRevision, SessionPlayback,
-        SessionPlaybackCommand, SineTable,
+        SessionPlaybackCommand,
     };
     use hex_lattice_contract::package_abi::CAP_BORROWED_RESOURCES;
     use hex_lattice_contract::{
@@ -2137,6 +2138,7 @@ fn installed_package_borrowed_resources_leases_tails_and_zero_alloc() {
 
 #[test]
 fn sampler_native_package_empty_loaded_ab_replacement_save_reopen_and_zero_alloc() {
+    use hex_devices::SineTable;
     use hex_engine::native_device_resources::{
         DeviceResourcePublication, DeviceResourcePublishError, PreparedDeviceResources,
         ResidentDeviceAssets, ResourcePreparationError,
@@ -2144,7 +2146,7 @@ fn sampler_native_package_empty_loaded_ab_replacement_save_reopen_and_zero_alloc
     use hex_engine::playback::{Playback, PlaybackCommand};
     use hex_engine::{
         AudioStorageLedgerReservation, OwnedAudioSource, PreparedRevision, SessionPlayback,
-        SessionPlaybackCommand, SineTable,
+        SessionPlaybackCommand,
     };
     use hex_lattice_contract::package_abi::CAP_BORROWED_RESOURCES;
     use hex_lattice_contract::{

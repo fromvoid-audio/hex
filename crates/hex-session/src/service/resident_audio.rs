@@ -95,7 +95,7 @@ impl Snapshot {
 /// Borrowed media/waveform compilation inputs shared by resident snapshot preparation.
 pub(super) struct CompileResources<'a> {
     pub(super) media: &'a MediaBank,
-    pub(super) table: Arc<hex_engine::SineTable>,
+    pub(super) table: Arc<hex_devices::SineTable>,
     pub(super) transforms: &'a hex_engine::audio_transform::AudioTransformPreparation,
     pub(super) waveforms: &'a std::cell::RefCell<BTreeMap<hex_project::ClipId, AudioClipWaveform>>,
 }

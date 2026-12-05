@@ -1,6 +1,6 @@
 // Runtime consumers use more methods than this unit-only target.
 #[allow(unused_imports)]
-use hex_engine::eq::{self, NodeId};
+use hex_devices::eq::{self, NodeId};
 
 #[allow(dead_code, unused_imports)]
 #[path = "../../src/editor/device_panel/eq_panel/selection.rs"]

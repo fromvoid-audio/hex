@@ -6,7 +6,8 @@ use hex_session::service::{PausedInputMonitorRequest, ResidentGraphSubmission};
 #[test]
 #[ignore = "explicit original SDK helper and source fixtures required"]
 fn session_automatically_auditions_notes_after_pause_without_physical_input() {
-    use hex_engine::{PlaybackCommand, computer_keyboard::ComputerKeyboardInput};
+    use hex_engine::PlaybackCommand;
+    use hex_live_input::ComputerKeyboardInput;
 
     let _native = native_fixture();
     let files = Files::new();

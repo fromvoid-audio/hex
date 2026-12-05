@@ -784,7 +784,7 @@ fn exercise_sampler_modulation_mapper(cx: &mut TestAppContext, host_output: bool
     visual.run_until_parked();
     let source = editor.read_with(cx, |view, _| bank(view).sources()[0].id);
     click_modulator_control(&mut visual, format!("lfo-{}-map", source.value()), true);
-    let parameter = hex_engine::SAMPLER_GAIN_PARAMETER;
+    let parameter = hex_devices::sampler::catalog::GAIN;
     let destination = if host_output {
         DeviceAutomationTarget::HostOutputGain
     } else {
@@ -1161,7 +1161,10 @@ fn exercise_fm4_modulation_mapper(cx: &mut TestAppContext, fixture: Fm4MappingFi
         let source = editor.read_with(cx, |view, _| {
             let bank = bank(view);
             let source = &bank.sources()[0];
-            assert_eq!(source.state.type_id(), hex_engine::steps_modulator::TYPE_ID);
+            assert_eq!(
+                source.state.type_id(),
+                hex_devices::modulation::steps::TYPE_ID
+            );
             source.id
         });
         let key = |suffix| Box::leak(format!("steps-{}-{suffix}", source.value()).into_boxed_str());
@@ -1210,7 +1213,7 @@ fn exercise_fm4_modulation_mapper(cx: &mut TestAppContext, fixture: Fm4MappingFi
     visual.run_until_parked();
     let source = editor.read_with(cx, |view, _| bank(view).sources()[0].id);
     if counter {
-        use hex_engine::note_counter_modulator::Settings;
+        use hex_devices::modulation::note_counter::Settings;
         let settings =
             |view: &EditorView| Settings::decode(&bank(view).sources()[0].state).unwrap();
         let edits = [
@@ -1250,7 +1253,7 @@ fn exercise_fm4_modulation_mapper(cx: &mut TestAppContext, fixture: Fm4MappingFi
         }
     }
     if ramp {
-        use hex_engine::ramp_modulator::{Curve, Settings};
+        use hex_devices::modulation::ramp::{Curve, Settings};
         let settings =
             |view: &EditorView| Settings::decode(&bank(view).sources()[0].state).unwrap();
         for (suffix, expected) in [
@@ -1298,7 +1301,7 @@ fn exercise_fm4_modulation_mapper(cx: &mut TestAppContext, fixture: Fm4MappingFi
         }
     }
     if ahd_release {
-        use hex_engine::ahd_release_modulator::{Curve, Settings};
+        use hex_devices::modulation::ahd_release::{Curve, Settings};
         let settings =
             |view: &EditorView| Settings::decode(&bank(view).sources()[0].state).unwrap();
         let mut expected = Settings::default();
@@ -1324,7 +1327,7 @@ fn exercise_fm4_modulation_mapper(cx: &mut TestAppContext, fixture: Fm4MappingFi
         }
     }
     if adsr {
-        use hex_engine::adsr_modulator::Settings;
+        use hex_devices::modulation::adsr::Settings;
         let settings =
             |view: &EditorView| Settings::decode(&bank(view).sources()[0].state).unwrap();
         let mut expected = Settings::default();
@@ -1531,7 +1534,7 @@ fn exercise_fm4_modulation_mapper(cx: &mut TestAppContext, fixture: Fm4MappingFi
                 assert_eq!([route.range.start.get(), route.range.end.get()], [0.0, 1.0]);
                 assert_eq!(
                     current.modulation().sources()[0].state.type_id(),
-                    hex_engine::note_pressure_modulator::TYPE_ID
+                    hex_devices::modulation::note_pressure::TYPE_ID
                 );
             }
             assert_eq!(
@@ -1739,7 +1742,7 @@ fn assert_modulation_mapping(
     pump_until(&editor, cx, |view| source(view).is_some());
     let source_id = editor.read_with(cx, |view, _| source(view).unwrap());
     visual.run_until_parked();
-    if type_id == hex_engine::macro_modulator::TYPE_ID {
+    if type_id == hex_devices::modulation::macro_value::TYPE_ID {
         click_modulator_control(
             &mut visual,
             format!("macro-{}-more", source_id.value()),
@@ -1749,7 +1752,7 @@ fn assert_modulation_mapping(
             let bank = view.state.as_ref()?.project.device(device)?.modulation();
             let source = bank.sources().first()?;
             Some(
-                hex_engine::macro_modulator::Settings::decode(&source.state)
+                hex_devices::modulation::macro_value::Settings::decode(&source.state)
                     .ok()?
                     .value,
             )
@@ -1766,7 +1769,7 @@ fn assert_modulation_mapping(
         visual.run_until_parked();
     }
 
-    if type_id == hex_engine::random_modulator::TYPE_ID {
+    if type_id == hex_devices::modulation::random_hold::TYPE_ID {
         let settings = |view: &EditorView| {
             let slot = view
                 .state
@@ -1776,7 +1779,7 @@ fn assert_modulation_mapping(
                 .modulation()
                 .sources()
                 .first()?;
-            hex_engine::random_modulator::Settings::decode(&slot.state).ok()
+            hex_devices::modulation::random_hold::Settings::decode(&slot.state).ok()
         };
         let initial = editor.read_with(cx, |view, _| settings(view).unwrap());
         let pending = |view: &EditorView| {
@@ -1858,12 +1861,12 @@ fn assert_modulation_mapping(
     editor.read_with(cx, |view, _| {
         let project = &view.state.as_ref().unwrap().project;
         let current = project.device(device).unwrap();
-        if device_type == hex_engine::eq::EQ_TYPE_ID
+        if device_type == hex_devices::eq::EQ_TYPE_ID
             || matches!(
                 type_id,
-                hex_engine::macro_modulator::TYPE_ID
-                    | hex_engine::random_modulator::TYPE_ID
-                    | hex_engine::audio_rate_modulator::TYPE_ID
+                hex_devices::modulation::macro_value::TYPE_ID
+                    | hex_devices::modulation::random_hold::TYPE_ID
+                    | hex_devices::modulation::audio_rate::TYPE_ID
             )
         {
             let bytes = hex_storage::encode(project).unwrap();
@@ -1884,12 +1887,12 @@ fn assert_modulation_mapping(
                 .all(|route| route.source == source_id)
         );
     });
-    if type_id == hex_engine::button_modulator::TYPE_ID {
+    if type_id == hex_devices::modulation::button::TYPE_ID {
         let on = |view: &EditorView| {
             let project = &view.state.as_ref().unwrap().project;
             let slot = &project.device(device).unwrap().modulation().sources()[0];
             assert_eq!(slot.id, source_id);
-            hex_engine::button_modulator::decode(&slot.state).unwrap()
+            hex_devices::modulation::button::decode(&slot.state).unwrap()
         };
         assert!(!editor.read_with(cx, |view, _| on(view)));
         click_modulator_control(
@@ -1929,7 +1932,7 @@ fn assert_modulation_mapping(
             ))
             .is_none()
     );
-    if type_id == hex_engine::audio_rate_modulator::TYPE_ID {
+    if type_id == hex_devices::modulation::audio_rate::TYPE_ID {
         use hex_project::ModulationAmount;
         let route = |view: &EditorView| {
             view.state
@@ -1964,7 +1967,7 @@ fn assert_modulation_mapping(
             assert_eq!(loaded.device(device).unwrap().state(), &original);
         });
     }
-    if type_id == hex_engine::lfo_modulator::TYPE_ID {
+    if type_id == hex_devices::modulation::lfo::TYPE_ID {
         use hex_project::{ModulationAmount, ModulationRange};
         let routes = |view: &EditorView| {
             view.state
@@ -2015,7 +2018,7 @@ fn assert_modulation_mapping(
         click_route("toggle");
         pump_until(&editor, cx, |view| routes(view) == active);
 
-        use hex_engine::lfo_modulator::{Settings, Waveform};
+        use hex_devices::modulation::lfo::{Settings, Waveform};
         let shape = |view: &EditorView| {
             let project = &view.state.as_ref().unwrap().project;
             let slot = &project.device(device).unwrap().modulation().sources()[0];
@@ -2401,7 +2404,7 @@ fn clicking_a_device_meter_clears_its_held_overload_line(cx: &mut TestAppContext
         hex_engine::PreparedRevision::prepare(
             &state.project,
             &Default::default(),
-            Arc::new(hex_engine::SineTable::new()),
+            Arc::new(hex_devices::SineTable::new()),
             None,
         )
         .expect("prepared revision"),
@@ -2510,7 +2513,7 @@ fn modulation_panel_adds_and_maps_an_audio_rate_modulator(cx: &mut TestAppContex
         cx,
         hex_devices::utility::UTILITY_TYPE_ID,
         "audio rate",
-        hex_engine::audio_rate_modulator::TYPE_ID,
+        hex_devices::modulation::audio_rate::TYPE_ID,
         &[hex_devices::utility::parameter::GAIN],
     );
 }

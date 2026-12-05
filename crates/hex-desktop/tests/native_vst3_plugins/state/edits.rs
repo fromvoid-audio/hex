@@ -954,8 +954,8 @@ fn gain_modulation(first_id: u64) -> hex_project::DeviceModulation {
             id: source,
             color: Default::default(),
             enabled: true,
-            state: hex_engine::lfo_modulator::Settings {
-                rate: hex_engine::lfo_modulator::Rate::Hertz(0.0),
+            state: hex_devices::modulation::lfo::Settings {
+                rate: hex_devices::modulation::lfo::Rate::Hertz(0.0),
                 phase: 0.25,
                 ..Default::default()
             }

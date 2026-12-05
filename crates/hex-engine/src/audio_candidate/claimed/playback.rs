@@ -461,7 +461,7 @@ impl ClaimedAudioCandidateRuntime {
     pub fn arm_midi_capture(
         &mut self,
         binding: crate::midi_capture::MidiCaptureBinding,
-        clock: &crate::computer_keyboard::KeyboardActivationClock,
+        clock: &crate::live_keyboard_runtime::KeyboardActivationClock,
     ) -> Result<crate::midi_capture::MidiCaptureClock, crate::Invalid> {
         self.current_playback_mut()
             .ok_or(crate::Invalid("candidate runtime is not current"))?

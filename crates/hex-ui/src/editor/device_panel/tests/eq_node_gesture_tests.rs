@@ -25,7 +25,7 @@ fn node_window(
 
 #[gpui::test]
 fn eq_graph_drag_remembers_the_latest_axis_for_arrangement_automation(cx: &mut TestAppContext) {
-    use hex_engine::eq::NodeParameter;
+    use hex_devices::eq::NodeParameter;
     use hex_lattice_contract::DeviceAutomationTarget;
 
     let (handle, editor, _root, device) = node_window(cx, 0.5);
@@ -75,8 +75,8 @@ fn eq_graph_drag_remembers_the_latest_axis_for_arrangement_automation(cx: &mut T
 #[gpui::test]
 fn eq_graph_follows_authored_gain_on_the_applied_playback_source(cx: &mut TestAppContext) {
     use crate::editor::worker_ui_fixture;
+    use hex_devices::eq::{Node, NodeId, NodeParameter};
     use hex_engine::PlaybackCommand;
-    use hex_engine::eq::{Node, NodeId, NodeParameter};
     use hex_project::{AutomationInterpolation, AutomationPoint, AutomationValue, BeatTime};
     use std::sync::atomic::Ordering::Acquire;
 
@@ -673,7 +673,7 @@ fn eq_cut_wheel_preserves_modified_input_and_active_numeric_text_focus(cx: &mut 
     assert_eq!(editor.read_with(cx, |view, _| read(view, device)), before);
     let q = before.nodes[0]
         .id
-        .parameter(hex_engine::eq::NodeParameter::Q)
+        .parameter(hex_devices::eq::NodeParameter::Q)
         .unwrap();
     enter_typed_value(&mut visual, device, q, "3");
     visual.run_until_parked();
@@ -787,7 +787,7 @@ fn eq_option_drag_refused_begin_preserves_the_other_canonical_gesture_key(cx: &m
         view.begin_device_gesture(
             hex_session::device_gesture::GestureTarget::DeviceParameter {
                 device,
-                parameter: hex_engine::eq::OUTPUT_GAIN,
+                parameter: hex_devices::eq::OUTPUT_GAIN,
             },
             ParameterValue::Float(before.output_gain),
         )
@@ -830,7 +830,7 @@ fn eq_review_option_q_moves_both_ways_at_both_gain_boundaries(cx: &mut TestAppCo
         let mut visual = VisualTestContext::from_window(handle, cx);
         visual.run_until_parked();
         let id = editor.read_with(cx, |view, _| read(view, device).nodes[0].id);
-        let gain_parameter = id.parameter(hex_engine::eq::NodeParameter::Gain).unwrap();
+        let gain_parameter = id.parameter(hex_devices::eq::NodeParameter::Gain).unwrap();
         enter_typed_value(&mut visual, device, gain_parameter, &gain.to_string());
         visual.simulate_keystrokes("enter");
         pump_until(&editor, cx, |view| {
@@ -1099,8 +1099,8 @@ fn eq_review_physical_end_then_momentum_never_restarts_slope_history(cx: &mut Te
 fn eq_review_nearest_unsupported_node_blocks_nearby_cut_and_bubbles(cx: &mut TestAppContext) {
     let mut completed = 0;
     for kind in [
-        hex_engine::eq::NodeKind::Bell,
-        hex_engine::eq::NodeKind::Notch,
+        hex_devices::eq::NodeKind::Bell,
+        hex_devices::eq::NodeKind::Notch,
     ] {
         let cx = &mut cx.new_app();
         let (handle, editor, _root, device) = node_window(cx, 0.02);
@@ -1128,15 +1128,15 @@ fn eq_review_nearest_unsupported_node_blocks_nearby_cut_and_bubbles(cx: &mut Tes
         let id = editor.read_with(cx, |view, _| read(view, device).nodes[1].id);
         for (parameter, value) in [
             (
-                hex_engine::eq::NodeParameter::Kind,
+                hex_devices::eq::NodeParameter::Kind,
                 ParameterValue::Choice(kind as u32),
             ),
             (
-                hex_engine::eq::NodeParameter::Frequency,
+                hex_devices::eq::NodeParameter::Frequency,
                 ParameterValue::Float(frequency),
             ),
             (
-                hex_engine::eq::NodeParameter::Q,
+                hex_devices::eq::NodeParameter::Q,
                 ParameterValue::Float(cut_q),
             ),
         ] {
@@ -1155,7 +1155,7 @@ fn eq_review_nearest_unsupported_node_blocks_nearby_cut_and_bubbles(cx: &mut Tes
         // Align both real node heights: notch Q uses the cut axis; Bell gain
         // defaults to zero, matching the node created at the plot midpoint.
         let x = (frequency / 20.0).ln() / 1000.0_f32.ln();
-        let y = if kind == hex_engine::eq::NodeKind::Bell {
+        let y = if kind == hex_devices::eq::NodeKind::Bell {
             0.5
         } else {
             cut_y
@@ -1692,9 +1692,9 @@ fn four_review_three_cut_fifo_and_return_to_a_use_installed_state_and_four_undos
             v.enqueue(Request::SetDeviceParameter {
                 device,
                 parameter: third
-                    .parameter(hex_engine::eq::NodeParameter::Kind)
+                    .parameter(hex_devices::eq::NodeParameter::Kind)
                     .unwrap(),
-                value: ParameterValue::Choice(hex_engine::eq::NodeKind::LowCut as u32),
+                value: ParameterValue::Choice(hex_devices::eq::NodeKind::LowCut as u32),
             })
         )
     });
@@ -1940,7 +1940,7 @@ fn four_review_real_worker_refusal_and_context_changes_never_replay_stale_queue(
                     revision: v.state.as_ref().unwrap().revision,
                     device,
                     class: NativeDeviceClass::Effect,
-                    type_id: hex_engine::eq::EQ_TYPE_ID,
+                    type_id: hex_devices::eq::EQ_TYPE_ID,
                 },
                 expected: hex_project::DeviceVariant::A,
                 action: hex_project::DeviceComparisonAction::Switch,
@@ -1949,7 +1949,7 @@ fn four_review_real_worker_refusal_and_context_changes_never_replay_stale_queue(
                 device,
                 parameter: before.nodes[1]
                     .id
-                    .parameter(hex_engine::eq::NodeParameter::Frequency)
+                    .parameter(hex_devices::eq::NodeParameter::Frequency)
                     .unwrap(),
                 value: ParameterValue::Float(1000.0),
             },

@@ -105,7 +105,7 @@ pub(super) fn assert_guarded_continuation(
                 effects.prepare_registered_revision(
                     f.editor.project(),
                     &f.media,
-                    Arc::new(hex_engine::SineTable::new()),
+                    Arc::new(hex_devices::SineTable::new()),
                     None,
                     &hex_engine::audio_transform::AudioTransformPreparation::default(),
                     &f.resources,

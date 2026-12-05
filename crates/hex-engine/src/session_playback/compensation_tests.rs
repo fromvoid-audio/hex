@@ -62,7 +62,7 @@ fn idle_pause_freezes_queued_arrangement_pcm() {
 
 #[test]
 fn paused_keyboard_audition_preserves_queued_arrangement_pcm() {
-    use crate::computer_keyboard::ComputerKeyboardInput;
+    use crate::live_keyboard_runtime::ComputerKeyboardInput;
     use crate::playback::{Playback, PlaybackCommand};
     use hex_project::Command;
 
@@ -149,7 +149,7 @@ fn paused_keyboard_audition_preserves_queued_arrangement_pcm() {
 
 #[test]
 fn resident_keyboard_pause_resumes_with_the_arrangement_history() {
-    use crate::computer_keyboard::ComputerKeyboardInput;
+    use crate::live_keyboard_runtime::ComputerKeyboardInput;
     use crate::playback::{Playback, PlaybackCommand};
     use hex_project::Command;
 
@@ -233,7 +233,7 @@ fn resident_keyboard_pause_resumes_with_the_arrangement_history() {
 
 #[test]
 fn paused_keyboard_monitor_checks_admission_and_exact_revision() {
-    use crate::computer_keyboard::ComputerKeyboardInput;
+    use crate::live_keyboard_runtime::ComputerKeyboardInput;
     use crate::{PausedKeyboardMonitor, PausedMonitorAdmissionError};
     use hex_project::Command;
 
@@ -323,7 +323,7 @@ fn check_authored_pause_release(
     instrument: hex_lattice_contract::NativeDeviceState,
     mutable: bool,
 ) {
-    use crate::computer_keyboard::ComputerKeyboardInput;
+    use crate::live_keyboard_runtime::ComputerKeyboardInput;
     use crate::playback::{Playback, PlaybackCommand};
     use hex_project::{Command, Created};
 
@@ -2585,7 +2585,7 @@ fn computer_keyboard_plays_through_positive_latency_on_another_track() {
         let revision = prepare(&f).unwrap();
         let latency = revision.arrangement().main_latency_frames() as usize;
         let mut playback = crate::playback::Playback::from_prepared(revision);
-        let input = Arc::new(crate::computer_keyboard::ComputerKeyboardInput::default());
+        let input = Arc::new(crate::live_keyboard_runtime::ComputerKeyboardInput::default());
         input.set_key(0, Some((60, 100, 1))).unwrap();
         playback
             .prepare_computer_keyboard(f.editor.project(), f.tracks[1], input)
@@ -2656,7 +2656,7 @@ fn paused_source_monitor_preserves_buffered_arrangement_audio() {
         let revision = prepare(&f).unwrap();
         let mut actual = Playback::from_prepared(Arc::clone(&revision));
         let mut oracle = Playback::from_prepared(revision);
-        let keys = Arc::new(crate::computer_keyboard::ComputerKeyboardInput::default());
+        let keys = Arc::new(crate::live_keyboard_runtime::ComputerKeyboardInput::default());
         if keyboard {
             actual
                 .prepare_computer_keyboard(f.editor.project(), keyboard_track, Arc::clone(&keys))
@@ -2721,7 +2721,7 @@ fn paused_keyboard_preserves_same_track_device_history() {
     let revision = prepare(&f).unwrap();
     let mut monitored = Playback::from_prepared(Arc::clone(&revision));
     let mut oracle = Playback::from_prepared(revision);
-    let keys = Arc::new(crate::computer_keyboard::ComputerKeyboardInput::default());
+    let keys = Arc::new(crate::live_keyboard_runtime::ComputerKeyboardInput::default());
     monitored
         .prepare_computer_keyboard(f.editor.project(), f.tracks[0], keys)
         .unwrap();
@@ -2773,7 +2773,7 @@ fn paused_keyboard_sounds_without_consuming_same_track_clip_history() {
     let mut actual = Playback::from_prepared(Arc::clone(&with_clip));
     let mut live_only = Playback::from_prepared(without_clip);
     let mut oracle = Playback::from_prepared(with_clip);
-    let keys = Arc::new(crate::computer_keyboard::ComputerKeyboardInput::default());
+    let keys = Arc::new(crate::live_keyboard_runtime::ComputerKeyboardInput::default());
     for playback in [&mut actual, &mut live_only] {
         playback
             .prepare_computer_keyboard(f.editor.project(), f.tracks[0], Arc::clone(&keys))

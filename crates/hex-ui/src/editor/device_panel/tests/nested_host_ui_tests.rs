@@ -197,7 +197,7 @@ fn vector_to_delay_renders_full_card_meter_marker_collapse_power_and_descendant_
     assert!(visual.debug_bounds(parent_off_marker_sel).is_none());
 
     // Descendant edit on Delay inside Vector + Undo restores original value.
-    let dry_wet = hex_engine::delay::DRY_WET;
+    let dry_wet = hex_devices::delay::DRY_WET;
     let initial_wet = editor.read_with(&visual, |view, _| {
         hex_engine::native_device_parameter_for_class(
             NativeDeviceClass::Effect,

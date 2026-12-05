@@ -407,7 +407,7 @@ impl Session {
         publish: ResidentPublishContext<'_>,
         selected: RuntimeInputs,
         required: Option<RequiredInput>,
-    ) -> Result<Option<hex_engine::computer_keyboard::ComputerKeyboardTuningHint>, SessionError>
+    ) -> Result<Option<hex_engine::live_keyboard_runtime::ComputerKeyboardTuningHint>, SessionError>
     {
         let context = publish.metadata.context;
         let (hint, accepted, submission) = self.prepare_resident_runtime_inputs(
@@ -431,7 +431,7 @@ impl Session {
         required: Option<RequiredInput>,
     ) -> Result<
         (
-            Option<hex_engine::computer_keyboard::ComputerKeyboardTuningHint>,
+            Option<hex_engine::live_keyboard_runtime::ComputerKeyboardTuningHint>,
             RuntimeInputs,
             ResidentPublicationAcceptance,
         ),

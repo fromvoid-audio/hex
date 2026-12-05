@@ -1,6 +1,7 @@
 //! Real section publication and copied note transport with a headless worker.
 use super::*;
-use hex_engine::{LaunchQuantization, PreparedRevision, SessionPlayback, SineTable};
+use hex_devices::SineTable;
+use hex_engine::{LaunchQuantization, PreparedRevision, SessionPlayback};
 use hex_lattice::{
     DevicePreparationContext, NativeDeviceDefinition, NativeDeviceRegistry,
     PreparedProcessorFactory, ProcessorChainOwner, ProcessorInstanceIdentity, StereoMatrix,
@@ -218,7 +219,7 @@ fn section_jump_releases_original_note_and_stages_destination_at_physical_offset
             )
             .with_instrument_profile_for_test(),
         );
-        let keys = Arc::new(hex_engine::computer_keyboard::ComputerKeyboardInput::default());
+        let keys = Arc::new(hex_live_input::ComputerKeyboardInput::default());
         keys.set_key(0, Some((67, 100, 1))).unwrap();
         let mut old = Playback::try_from_prepared_with_session(Arc::clone(&source)).unwrap();
         old.apply(PlaybackCommand::PlayFrom(23_990));

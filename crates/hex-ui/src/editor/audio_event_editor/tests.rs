@@ -1483,7 +1483,7 @@ fn pasted_group_waveform_reads_the_copied_child_when_source_offsets_coincide() {
     let prepared = hex_engine::PreparedRevision::prepare_with_audio_transforms(
         editor.project(),
         &media,
-        Arc::new(hex_engine::SineTable::new()),
+        Arc::new(hex_devices::SineTable::new()),
         None,
         &Default::default(),
     )
@@ -1576,7 +1576,7 @@ fn copied_event_waveform_skips_muted_and_partial_reads() {
     let prepared = hex_engine::PreparedRevision::prepare_with_audio_transforms(
         editor.project(),
         &media,
-        Arc::new(hex_engine::SineTable::new()),
+        Arc::new(hex_devices::SineTable::new()),
         None,
         &Default::default(),
     )
@@ -1650,7 +1650,7 @@ fn moved_and_pasted_waveform_positions_read_event_composed_pcm() {
     let prepared = hex_engine::PreparedRevision::prepare_with_audio_transforms(
         editor.project(),
         &media,
-        Arc::new(hex_engine::SineTable::new()),
+        Arc::new(hex_devices::SineTable::new()),
         None,
         &hex_engine::audio_transform::AudioTransformPreparation::default(),
     )

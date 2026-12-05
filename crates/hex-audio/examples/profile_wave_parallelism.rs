@@ -5,9 +5,9 @@
 //! `cargo run --release -p hex-audio --example profile_wave_parallelism`
 
 use hex_audio::AudioWorkerPool;
+use hex_devices::SineTable;
 use hex_engine::{
-    Audio, Frame, PreparedRevision, SessionPlayback, SessionPlaybackCommand, SineTable,
-    WaveExecutor,
+    Audio, Frame, PreparedRevision, SessionPlayback, SessionPlaybackCommand, WaveExecutor,
 };
 use hex_lattice_contract::NativeDeviceMetadata;
 use hex_project::{Command, Created, Editor, Project, TrackSelectionIds};

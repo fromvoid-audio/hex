@@ -1107,7 +1107,7 @@ fn section_autoplay_click_dispatches_stateless_loop_and_toggle_off_cancels(
         hex_engine::PreparedRevision::prepare(
             &source,
             &std::collections::BTreeMap::new(),
-            Arc::new(hex_engine::SineTable::new()),
+            Arc::new(hex_devices::SineTable::new()),
             None,
         )
         .unwrap(),

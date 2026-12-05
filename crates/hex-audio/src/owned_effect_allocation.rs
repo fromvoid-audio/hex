@@ -54,7 +54,7 @@ fn compensated_printed_branch_renders_without_allocations_or_frees() {
     let revision = hex_engine::PreparedRevision::prepare(
         editor.project(),
         &std::collections::BTreeMap::new(),
-        Arc::new(hex_engine::SineTable::new()),
+        Arc::new(hex_devices::SineTable::new()),
         None,
     )
     .unwrap();

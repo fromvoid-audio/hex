@@ -597,10 +597,8 @@ fn sampler_gain_cancel_after_real_sealing_and_fenced_late_keyboard_preserve_old_
         .reserve_sampler_keyboard_epoch()
         .unwrap();
     let input = Arc::new(
-        hex_engine::computer_keyboard::ComputerKeyboardInput::with_native_sampler_activation(
-            identity, epoch,
-        )
-        .unwrap(),
+        hex_live_input::ComputerKeyboardInput::with_native_sampler_activation(identity, epoch)
+            .unwrap(),
     );
     input.set_key(0, Some((60, 127, 1))).unwrap();
     let gain = edit(&before, track, device);
@@ -652,10 +650,8 @@ fn sampler_gain_fence_cancels_actual_old_epoch_before_deferring_a_new_bound_epoc
             .reserve_sampler_keyboard_epoch()
             .unwrap();
         let input = Arc::new(
-            hex_engine::computer_keyboard::ComputerKeyboardInput::with_native_sampler_activation(
-                output, epoch,
-            )
-            .unwrap(),
+            hex_live_input::ComputerKeyboardInput::with_native_sampler_activation(output, epoch)
+                .unwrap(),
         );
         input.set_key(0, Some((60, 127, 1))).unwrap();
         let event = h.run(Request::PrepareComputerKeyboard {

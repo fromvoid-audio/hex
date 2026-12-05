@@ -37,7 +37,7 @@ fn eq8_upgrade_refuses_a_retained_comparison_before_emission() {
     let state = hex_devices::eq8::EQ8_DEFINITION
         .patch_parameter(
             e.project().device(device).unwrap().state(),
-            hex_engine::eq::OUTPUT_GAIN,
+            hex_devices::eq::OUTPUT_GAIN,
             ParameterValue::Float(0.5),
         )
         .unwrap();
@@ -195,7 +195,7 @@ fn every_bank_slot_field_host_metadata_touch_and_history_converts_atomically() {
         hex_engine::PreparedRevision::prepare(
             p,
             &std::collections::BTreeMap::new(),
-            std::sync::Arc::new(hex_engine::SineTable::new()),
+            std::sync::Arc::new(hex_devices::SineTable::new()),
             None,
         )
         .map(|_| ())
@@ -226,7 +226,7 @@ fn every_bank_slot_field_host_metadata_touch_and_history_converts_atomically() {
             NodeParameter::Gain,
             NodeParameter::Q,
         ][((id.value() - 1) % 5) as usize];
-        let node = hex_engine::eq::NodeId::new(first + u64::from(slot)).unwrap();
+        let node = hex_devices::eq::NodeId::new(first + u64::from(slot)).unwrap();
         let target = node.parameter(field).unwrap();
         let mapped = d
             .automation()
@@ -360,8 +360,8 @@ fn equal_kind_buckets_keep_linear_flags_and_mode_output_only_still_replace_inven
         &mut e,
         device,
         vec![
-            row(Target::Parameter(hex_engine::eq::MODE), false),
-            row(Target::Parameter(hex_engine::eq::OUTPUT_GAIN), false),
+            row(Target::Parameter(hex_devices::eq::MODE), false),
+            row(Target::Parameter(hex_devices::eq::OUTPUT_GAIN), false),
         ],
     );
     let before = e.project().snapshot();

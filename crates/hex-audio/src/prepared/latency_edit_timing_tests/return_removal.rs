@@ -169,7 +169,7 @@ fn flat_return_fade_excludes_an_unavailable_hosted_stage_at_zero_latency() {
             effects.prepare_semantic_revision(
                 editor.project(),
                 &media,
-                Arc::new(hex_engine::SineTable::new()),
+                Arc::new(hex_devices::SineTable::new()),
                 None,
                 &Default::default(),
             )
@@ -551,7 +551,7 @@ fn fitting_hosted_return_power_on_fades_drains_and_installs_without_callback_all
             hex_engine::Audio::new(RATE, (0..FRAMES).map(|f| [0.0, bed_r(f)]).collect()).unwrap(),
         ),
     ]);
-    let table = Arc::new(hex_engine::SineTable::new());
+    let table = Arc::new(hex_devices::SineTable::new());
     let identity =
         ProcessorInstanceIdentity::new(ProcessorChainOwner::Return(bus.value()), device.value())
             .unwrap();

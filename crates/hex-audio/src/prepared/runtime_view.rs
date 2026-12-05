@@ -328,7 +328,7 @@ impl RuntimeMut<'_> {
     pub(super) fn arm_midi_capture(
         &mut self,
         binding: hex_engine::midi_capture::MidiCaptureBinding,
-        clock: &hex_engine::computer_keyboard::KeyboardActivationClock,
+        clock: &hex_live_input::KeyboardActivationClock,
     ) -> Result<hex_engine::midi_capture::MidiCaptureClock, Invalid> {
         match self {
             Self::Legacy(p) => p.arm_midi_capture(binding, clock),
@@ -410,7 +410,7 @@ impl RuntimeMut<'_> {
     }
     pub(super) fn apply_priority_stop(
         &mut self,
-        clock: &hex_engine::computer_keyboard::KeyboardActivationClock,
+        clock: &hex_live_input::KeyboardActivationClock,
     ) -> Result<(), hex_engine::PlaybackActionError> {
         match self {
             Self::Legacy(p) => {
@@ -602,7 +602,7 @@ mod tests {
             })
             .unwrap();
         let (mut runtime, mut anchor) = owner.split_constructor_on_control().ok().unwrap();
-        let clock = hex_engine::computer_keyboard::KeyboardActivationClock::default();
+        let clock = hex_live_input::KeyboardActivationClock::default();
 
         // On a Current Eligible runtime, priority Stop and Stop transport commands succeed
         // with zero callback allocations.

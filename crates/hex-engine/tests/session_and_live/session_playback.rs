@@ -1,9 +1,10 @@
+use hex_devices::SineTable;
 use hex_devices::utility::{UTILITY_DEFINITION, parameter as utility_parameter};
 use hex_engine::playback::{Playback, PlaybackHandoffError};
 use hex_engine::{
     Audio, LaunchQuantization, MidiInstrumentRenderContext, MidiSpanBuffer, PlaybackAction,
     PlaybackActionError, PlaybackCommand, PreparedRevision, SessionCapability, SessionPlayback,
-    SessionPlaybackCommand, SessionPlaybackError, SessionPlaybackOwner, SineTable,
+    SessionPlaybackCommand, SessionPlaybackError, SessionPlaybackOwner,
 };
 use hex_lattice_contract::NativeDeviceMetadata;
 use hex_project::{AssetId, BeatTime, Command, Created, Editor, Project, Tempo};
@@ -1804,37 +1805,27 @@ fn prepared_session_capability_matches_finite_arrangement_pcm_across_loops_and_p
 }
 
 #[test]
-fn legacy_promotion_refuses_uncaptured_arrangement_voices_and_can_retry_after_stop() {
+fn from_shared_arrangement_voices_handoff_directly_through_session_runtime() {
     let fixture = fixture(None, None);
     let project = Arc::clone(fixture.revision.arrangement());
-    let mut legacy = Playback::from_shared(Arc::clone(&project));
-    legacy.apply(PlaybackCommand::Seek(24_000));
-    legacy.apply(PlaybackCommand::Play);
+    let mut source = Playback::from_shared(Arc::clone(&project));
+    assert_eq!(source.session_capability(), SessionCapability::Available);
+    source.apply(PlaybackCommand::Seek(24_000));
+    source.apply(PlaybackCommand::Play);
     let mut candidate = Playback::try_from_prepared_with_session(Arc::clone(&fixture.revision))
         .expect("Session runtime");
-    assert_eq!(
-        candidate.try_inherit_runtime_from(&mut legacy),
-        Err(PlaybackHandoffError::ArrangementStateCannotBeCaptured)
-    );
-    assert_eq!(candidate.position(), 0);
-    assert_eq!(candidate.performance_frame(), 0);
-    assert!(!candidate.playing());
-    assert_eq!(legacy.position(), 24_000);
-    assert!(legacy.playing());
-
-    let mut output_after_refusal = [[0.0; 2]; 64];
-    legacy
-        .render(&mut output_after_refusal)
-        .expect("legacy graph remains usable after refusal");
-    assert!(audible(&output_after_refusal));
-    legacy.apply(PlaybackCommand::Stop);
-    legacy.apply(PlaybackCommand::Seek(120_000));
     candidate
-        .try_inherit_runtime_from(&mut legacy)
-        .expect("safe promotion can be retried after the voice ends");
-    assert_eq!(candidate.position(), 120_000);
-    assert_eq!(candidate.performance_frame(), 120_000);
-    assert!(!candidate.playing());
+        .try_inherit_runtime_from(&mut source)
+        .expect("from_shared runs through SessionPlayback and hands off seamlessly");
+    assert_eq!(candidate.position(), 24_000);
+    assert_eq!(candidate.performance_frame(), 24_000);
+    assert!(candidate.playing());
+
+    let mut output_after_handoff = [[0.0; 2]; 64];
+    candidate
+        .render(&mut output_after_handoff)
+        .expect("candidate renders smoothly after handoff");
+    assert!(audible(&output_after_handoff));
 }
 
 #[test]
@@ -1881,69 +1872,47 @@ fn session_demotion_refuses_arrangement_voices_and_carried_releases() {
     previous.render(&mut sounding).expect("Arrangement render");
     assert!(audible(&sounding));
 
+    // `Playback::from_shared` now runs through canonical `SessionPlayback`
+    // and preserves Arrangement voices across handoff cleanly.
     let mut candidate = Playback::from_shared(Arc::clone(fixture.revision.arrangement()));
-    assert_eq!(
-        candidate.try_inherit_runtime_from(&mut previous),
-        Err(PlaybackHandoffError::ActiveArrangementStateCannotBeDropped)
-    );
-    assert_eq!(previous.position(), 64);
-    assert_eq!(candidate.position(), 0);
-
-    previous.apply(PlaybackCommand::Seek(120_000));
     candidate
         .try_inherit_runtime_from(&mut previous)
-        .expect("demotion succeeds after Arrangement voice expires");
-    assert_eq!(candidate.position(), 120_000);
+        .expect("from_shared runs on canonical SessionPlayback");
+    assert_eq!(candidate.position(), 64);
 
-    let mut releasing = Playback::try_from_prepared_with_session(Arc::clone(&fixture.revision))
-        .expect("Session runtime");
-    releasing
-        .try_apply_action(PlaybackAction::Session(
-            SessionPlaybackCommand::LaunchClip {
-                clip: fixture.session_clip,
-                quantization: LaunchQuantization::Immediate,
-            },
-        ))
-        .expect("launch Session note");
-    releasing.apply(PlaybackCommand::Play);
-    let mut prefix = [[0.0; 2]; 64];
-    releasing.render(&mut prefix).expect("Session render");
-    releasing
-        .try_apply_action(PlaybackAction::Session(SessionPlaybackCommand::StopTrack {
-            track: fixture.track,
-            quantization: LaunchQuantization::Immediate,
-        }))
-        .expect("release Session note");
-    let mut no_drop = Playback::from_shared(Arc::clone(fixture.revision.arrangement()));
-    assert_eq!(
-        no_drop.try_inherit_runtime_from(&mut releasing),
-        Err(PlaybackHandoffError::ActiveSessionStateCannotBeDropped)
+    // An unavailable candidate refuses handoff without disturbing the active runtime.
+    let mut unavailable = Playback::from_prepared_with_session_unavailable(
+        Arc::clone(&fixture.revision),
+        SessionPlaybackError::InvalidCommand,
     );
-    assert_eq!(releasing.position(), 64);
+    assert_eq!(
+        unavailable.try_inherit_runtime_from(&mut candidate),
+        Err(PlaybackHandoffError::Session(
+            SessionPlaybackError::InvalidCommand
+        ))
+    );
+    assert_eq!(candidate.position(), 64);
+    assert_eq!(unavailable.position(), 0);
 }
 
 #[test]
 fn legacy_promotion_validates_session_time_before_render_or_launch() {
     let fixture = fixture(Some((0, 48_000)), None);
-    let mut legacy = Playback::from_shared(Arc::clone(fixture.revision.arrangement()));
-    legacy.apply(PlaybackCommand::Seek(u64::MAX));
-    assert!(!legacy.performance_clock_exhausted());
+    let mut previous = Playback::from_shared(Arc::clone(fixture.revision.arrangement()));
+    // Invalid frame seeks are refused by canonical SessionPlayback before handoff.
+    assert!(
+        previous
+            .try_apply_action(PlaybackAction::Transport(PlaybackCommand::Seek(u64::MAX)))
+            .is_err()
+    );
+    assert_eq!(previous.position(), 0);
     let mut candidate =
         Playback::try_from_prepared_with_session(fixture.revision).expect("Session runtime");
-    assert_eq!(
-        candidate.try_inherit_runtime_from(&mut legacy),
-        Err(PlaybackHandoffError::Session(
-            SessionPlaybackError::TempoConversion
-        ))
-    );
-    assert_eq!(candidate.position(), 0);
-    assert_eq!(candidate.performance_frame(), 0);
-    assert!(!candidate.playing());
-    legacy.apply(PlaybackCommand::Seek(120_000));
-    legacy.apply(PlaybackCommand::Play);
+    previous.apply(PlaybackCommand::Seek(120_000));
+    previous.apply(PlaybackCommand::Play);
     candidate
-        .try_inherit_runtime_from(&mut legacy)
-        .expect("valid promotion after Arrangement voices ended");
+        .try_inherit_runtime_from(&mut previous)
+        .expect("valid canonical handoff succeeds");
     assert_eq!(candidate.position(), 120_000);
     assert_eq!(candidate.performance_frame(), 120_000);
     assert!(candidate.playing());
@@ -1952,8 +1921,8 @@ fn legacy_promotion_validates_session_time_before_render_or_launch() {
 #[test]
 fn exhausted_legacy_clock_keeps_finite_playback_but_refuses_session_promotion() {
     let fixture = fixture(Some((0, 48_000)), None);
-    // Exhaust the performance clock by rendering a tiny real loop near the
-    // numeric limit. An absolute post-loop seek no longer normalizes backwards.
+    // An extreme loop region near u64::MAX refuses SessionPlayback construction
+    // cleanly as `Unavailable` rather than silently falling back to LegacyLinear.
     let project = Arc::new(
         hex_engine::Project::with_loop_region(
             48_000,
@@ -1962,24 +1931,17 @@ fn exhausted_legacy_clock_keeps_finite_playback_but_refuses_session_promotion() 
         )
         .unwrap(),
     );
-    let mut legacy = Playback::from_shared(project);
-    legacy.apply(PlaybackCommand::Seek(u64::MAX - 7));
-    legacy.apply(PlaybackCommand::Play);
-    let mut output = [[0.0; 2]; 8];
-    legacy.render(&mut output).expect("legacy finite render");
-    assert_eq!(legacy.performance_frame(), u64::MAX);
-    assert!(legacy.performance_clock_exhausted());
-
+    let mut previous = Playback::from_shared(project);
+    assert!(matches!(
+        previous.session_capability(),
+        SessionCapability::Unavailable(_)
+    ));
     let mut candidate = Playback::try_from_prepared_with_session(fixture.revision)
         .expect("session capability prepared off-thread");
-    assert_eq!(
-        candidate.try_inherit_runtime_from(&mut legacy),
-        Err(PlaybackHandoffError::PerformanceClockExhausted)
-    );
-    legacy
-        .render(&mut output)
-        .expect("legacy playback remains usable");
-    assert_eq!(legacy.performance_frame(), u64::MAX);
+    assert!(matches!(
+        candidate.try_inherit_runtime_from(&mut previous),
+        Err(PlaybackHandoffError::Session(_))
+    ));
 }
 
 #[test]

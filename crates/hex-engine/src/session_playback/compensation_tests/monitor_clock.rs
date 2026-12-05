@@ -147,7 +147,7 @@ fn monitor(f: &Fixture) -> Vec<Frame> {
     );
     let mut playback = crate::playback::Playback::try_from_prepared_with_session(revision).unwrap();
     playback.apply(crate::playback::PlaybackCommand::Seek(24_000));
-    let keys = Arc::new(crate::computer_keyboard::ComputerKeyboardInput::default());
+    let keys = Arc::new(crate::live_keyboard_runtime::ComputerKeyboardInput::default());
     playback
         .prepare_computer_keyboard(f.editor.project(), f.tracks[0], Arc::clone(&keys))
         .unwrap();

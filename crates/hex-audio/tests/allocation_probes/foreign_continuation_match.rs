@@ -1,8 +1,8 @@
 //! Callback-side foreign configuration matching uses no allocation or frees.
 use hex_audio::prepared;
+use hex_devices::SineTable;
 use hex_engine::{
-    Audio, Frame, PlaybackCommand, PreparedRevision, SineTable, TimedTransportCommand,
-    playback::Playback,
+    Audio, Frame, PlaybackCommand, PreparedRevision, TimedTransportCommand, playback::Playback,
 };
 use hex_lattice::{
     DevicePreparationContext, ForeignConfigurationContinuation, NativeDeviceDefinition,

@@ -1,7 +1,8 @@
 //! Saturator adoption uses the shared program/clock and an independent PCM law.
+use hex_devices::SineTable;
 use hex_devices::saturator::{SATURATOR_TYPE_ID, parameter as p};
 use hex_engine::{
-    Audio, PreparedRevision, Renderer, SessionPlayback, SessionPlaybackCommand, SineTable, compile,
+    Audio, PreparedRevision, Renderer, SessionPlayback, SessionPlaybackCommand, compile,
 };
 use hex_lattice_contract::{ParameterId, ParameterValue};
 use hex_project::{

@@ -4,7 +4,7 @@
 //! native state and uses the canonical identity-reservation command; callbacks
 //! receive only the existing prepared playback/identity metadata.
 use super::*;
-use hex_engine::eq::{EqState, Node, NodeId};
+use hex_devices::eq::{EqState, Node, NodeId};
 use hex_lattice_contract::NativeDeviceState;
 use hex_project::{Command, DeviceVariant};
 

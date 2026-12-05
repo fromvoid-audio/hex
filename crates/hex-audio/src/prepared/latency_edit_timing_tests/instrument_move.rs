@@ -92,7 +92,7 @@ fn direct_sine_move_cuts_the_donor_gate_and_only_plays_new_receiver_onsets() {
         .unwrap();
     let predating_note = make_note(editor.project(), receiver_clip, 128, 6800, 84);
     editor.execute(predating_note).unwrap();
-    let table = Arc::new(hex_engine::SineTable::new());
+    let table = Arc::new(hex_devices::SineTable::new());
     let prepare = |editor: &Editor| {
         Arc::new(
             hex_engine::PreparedRevision::prepare(
@@ -276,7 +276,7 @@ fn reversing_a_sine_move_does_not_revive_the_cut_gate() {
             gains: vec![(source, 0.25), (destination, 0.75)],
         }))
         .unwrap();
-    let table = Arc::new(hex_engine::SineTable::new());
+    let table = Arc::new(hex_devices::SineTable::new());
     let prepare = |project: &Project| {
         Arc::new(
             hex_engine::PreparedRevision::prepare(

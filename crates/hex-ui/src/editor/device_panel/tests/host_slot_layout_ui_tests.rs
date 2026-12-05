@@ -121,7 +121,7 @@ fn real_macro_and_modulator_slots_obey_horizontal_order_uniform_sizes_focus_and_
         visual.simulate_keystrokes("up");
         let expected = step as f32 * 0.05;
         pump_until(&editor, cx, |view| {
-            hex_engine::macro_modulator::Settings::decode(&bank(view).sources()[0].state)
+            hex_devices::modulation::macro_value::Settings::decode(&bank(view).sources()[0].state)
                 .is_ok_and(|s| (s.value - expected).abs() < 1e-4)
         });
         visual.run_until_parked();

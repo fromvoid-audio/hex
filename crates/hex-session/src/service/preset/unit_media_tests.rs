@@ -245,7 +245,7 @@ fn two_project_media_unit_preset_and_default_roundtrip_remaps_identities_and_kee
                         id: mod_source1,
                         color: ElementColor::Cyan,
                         enabled: true,
-                        state: hex_engine::macro_modulator::Settings { value: 0.7 }
+                        state: hex_devices::modulation::macro_value::Settings { value: 0.7 }
                             .encode()
                             .unwrap(),
                     }],

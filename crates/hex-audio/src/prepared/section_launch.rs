@@ -185,7 +185,8 @@ impl Callback {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use hex_engine::{Audio, LaunchQuantization, PreparedRevision, SessionPlayback, SineTable};
+    use hex_devices::SineTable;
+    use hex_engine::{Audio, LaunchQuantization, PreparedRevision, SessionPlayback};
     use hex_project::{Command, Created, Editor, LoopRegion, Project};
     use std::collections::BTreeMap;
 

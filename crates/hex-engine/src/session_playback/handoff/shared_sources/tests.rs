@@ -742,14 +742,14 @@ fn shared_operator_class_adoption_imports_every_contributor_before_receiver_effe
 
 fn live_playback(
     f: &Fixture,
-    input: &Arc<crate::computer_keyboard::ComputerKeyboardInput>,
+    input: &Arc<crate::live_keyboard_runtime::ComputerKeyboardInput>,
 ) -> (crate::playback::Playback, Arc<PreparedRevision>) {
     live_playback_on(f, input, f.contributor)
 }
 
 fn live_playback_on(
     f: &Fixture,
-    input: &Arc<crate::computer_keyboard::ComputerKeyboardInput>,
+    input: &Arc<crate::live_keyboard_runtime::ComputerKeyboardInput>,
     track: TrackId,
 ) -> (crate::playback::Playback, Arc<PreparedRevision>) {
     let cancel = AtomicBool::new(false);
@@ -1072,7 +1072,7 @@ fn operator_mute_retains_prepared_arrangement_identity() {
 #[test]
 fn shared_source_unchanged_peak_keeps_gain_edit_with_held_live_keys() {
     on_control(|| {
-        use crate::computer_keyboard::ComputerKeyboardInput;
+        use crate::live_keyboard_runtime::ComputerKeyboardInput;
         use crate::playback::PlaybackCommand;
         let mut f = fixture();
         let clip = f.editor.project().track(f.receiver).unwrap().midi_clips()[0].id();
@@ -1130,7 +1130,7 @@ fn shared_source_unchanged_peak_keeps_gain_edit_with_held_live_keys() {
 #[test]
 fn shared_source_arrangement_peak_increase_with_held_live_keys_is_safe() {
     on_control(|| {
-        use crate::computer_keyboard::ComputerKeyboardInput;
+        use crate::live_keyboard_runtime::ComputerKeyboardInput;
         use crate::playback::{PlaybackCommand, PlaybackHandoffError, PlaybackHandoffRejection};
         let mut f = fixture();
         let input = Arc::new(ComputerKeyboardInput::default());
@@ -1461,7 +1461,7 @@ fn shared_source_future_notes_do_not_overrun_retained_authored_releases() {
 #[test]
 fn shared_source_peak_increase_with_held_live_keys_is_safe() {
     on_control(|| {
-        use crate::computer_keyboard::ComputerKeyboardInput;
+        use crate::live_keyboard_runtime::ComputerKeyboardInput;
         use crate::playback::{PlaybackAction, PlaybackActionError, PlaybackCommand};
         let mut f = fixture();
         let input = Arc::new(ComputerKeyboardInput::default());
@@ -1564,7 +1564,7 @@ fn shared_source_peak_increase_with_held_live_keys_is_safe() {
 #[test]
 fn shared_source_session_launch_with_live_keys_respects_reserved_capacity() {
     on_control(|| {
-        use crate::computer_keyboard::ComputerKeyboardInput;
+        use crate::live_keyboard_runtime::ComputerKeyboardInput;
         use crate::playback::{PlaybackAction, PlaybackCommand};
 
         let mut f = fixture();
@@ -1861,7 +1861,7 @@ fn shared_source_refuses_session_launch_at_retained_voice_capacity_atomically() 
 #[test]
 fn shared_source_rejects_live_key_at_capacity_without_fault_or_stuck_input() {
     on_control(|| {
-        use crate::computer_keyboard::ComputerKeyboardInput;
+        use crate::live_keyboard_runtime::ComputerKeyboardInput;
         use crate::playback::PlaybackCommand;
 
         let mut f = fixture();
@@ -2002,7 +2002,7 @@ fn shared_source_rejects_live_key_at_capacity_without_fault_or_stuck_input() {
 #[test]
 fn live_sampler_power_cycles_without_reusing_old_input_ids() {
     on_control(|| {
-        use crate::computer_keyboard::ComputerKeyboardInput;
+        use crate::live_keyboard_runtime::ComputerKeyboardInput;
         use crate::playback::PlaybackCommand;
         for (key_up, utility_gain_db) in [
             ("before-disable", None),
@@ -2196,8 +2196,8 @@ fn shared_operator_class_adoption_preserves_live_generation_and_real_key_off() {
                 },
             ))
             .unwrap();
-        let input = Arc::new(crate::computer_keyboard::ComputerKeyboardInput::default());
-        let oracle_input = Arc::new(crate::computer_keyboard::ComputerKeyboardInput::default());
+        let input = Arc::new(crate::live_keyboard_runtime::ComputerKeyboardInput::default());
+        let oracle_input = Arc::new(crate::live_keyboard_runtime::ComputerKeyboardInput::default());
         for input in [&input, &oracle_input] {
             input.set_key(0, Some((60, 127, 1))).unwrap();
         }
@@ -2294,7 +2294,7 @@ fn singleton_clip_activation_and_effect_edit_keep_live_source_phase_and_key_off(
                 gain: 0.25,
             }))
             .unwrap();
-        let input = Arc::new(crate::computer_keyboard::ComputerKeyboardInput::default());
+        let input = Arc::new(crate::live_keyboard_runtime::ComputerKeyboardInput::default());
         input.set_key(0, Some((60, 127, 1))).unwrap();
         let (mut previous, _) = live_playback(&f, &input);
         previous.apply(PlaybackCommand::Play);
@@ -3103,7 +3103,7 @@ fn completed_one_shot_keeps_past_notes_silent_across_live_and_receiver_handoffs(
                 velocity: 127,
             }))
             .unwrap();
-        let input = Arc::new(crate::computer_keyboard::ComputerKeyboardInput::default());
+        let input = Arc::new(crate::live_keyboard_runtime::ComputerKeyboardInput::default());
         input.set_key(0, Some((60, 127, 1))).unwrap();
         let (mut old, _) = live_playback(&f, &input);
         old.apply(PlaybackCommand::Play);
@@ -3128,7 +3128,7 @@ fn completed_one_shot_keeps_past_notes_silent_across_live_and_receiver_handoffs(
                 },
             ))
             .unwrap();
-        let oracle_input = Arc::new(crate::computer_keyboard::ComputerKeyboardInput::default());
+        let oracle_input = Arc::new(crate::live_keyboard_runtime::ComputerKeyboardInput::default());
         oracle_input.set_key(0, Some((60, 127, 1))).unwrap();
         let (mut oracle, _) = live_playback(&f, &oracle_input);
         oracle.apply(PlaybackCommand::Play);
@@ -3189,7 +3189,8 @@ fn ended_one_shot_cannot_chase_authored_or_held_input_into_analytic_class() {
                         )))
                         .unwrap();
                 }
-                let input = Arc::new(crate::computer_keyboard::ComputerKeyboardInput::default());
+                let input =
+                    Arc::new(crate::live_keyboard_runtime::ComputerKeyboardInput::default());
                 input.set_key(0, Some((60, 127, 1))).unwrap();
                 let (mut old, _) = live_playback(&f, &input);
                 old.apply(crate::playback::PlaybackCommand::Play);
@@ -4304,7 +4305,7 @@ fn muting_shared_contributor_fades_its_live_key_with_authored_voice() {
                     use crate::playback::PlaybackCommand;
                     let mut f = fixture_at(rate);
                     let input =
-                        Arc::new(crate::computer_keyboard::ComputerKeyboardInput::default());
+                        Arc::new(crate::live_keyboard_runtime::ComputerKeyboardInput::default());
                     input.set_key(0, Some((60, 127, 1))).unwrap();
                     let (mut old, _) = live_playback(&f, &input);
                     old.apply(PlaybackCommand::Play);
@@ -4361,7 +4362,7 @@ fn live_contributor_rapid_unmute_preserves_key_up() {
         on_control(move || {
             use crate::playback::PlaybackCommand;
             let mut f = fixture();
-            let input = Arc::new(crate::computer_keyboard::ComputerKeyboardInput::default());
+            let input = Arc::new(crate::live_keyboard_runtime::ComputerKeyboardInput::default());
             input.set_key(0, Some((60, 127, 1))).unwrap();
             let (mut old, _) = live_playback(&f, &input);
             old.apply(PlaybackCommand::Play);
@@ -4432,7 +4433,7 @@ fn keyboard_tracks_only_a_held_press_suppressed_by_source_mute() {
                 muted: true,
             }))
             .unwrap();
-        let input = Arc::new(crate::computer_keyboard::ComputerKeyboardInput::default());
+        let input = Arc::new(crate::live_keyboard_runtime::ComputerKeyboardInput::default());
         input.set_key(0, Some((60, 127, 1))).unwrap();
         let (mut old, _) = live_playback(&f, &input);
         old.apply(PlaybackCommand::Play);
@@ -4483,7 +4484,7 @@ fn keyboard_tracks_only_a_held_press_suppressed_by_source_mute() {
         input.cancel();
         next.render(&mut [[0.0; 2]; 8]).unwrap();
         assert_eq!(count(&mut next), 0);
-        let input = Arc::new(crate::computer_keyboard::ComputerKeyboardInput::default());
+        let input = Arc::new(crate::live_keyboard_runtime::ComputerKeyboardInput::default());
         f.editor
             .execute(Command::from(hex_project::TrackCommand::Mute {
                 track: f.contributor,
@@ -4512,7 +4513,7 @@ fn live_key_started_while_muted_resumes_on_unmute() {
                 muted: true,
             }))
             .unwrap();
-        let input = Arc::new(crate::computer_keyboard::ComputerKeyboardInput::default());
+        let input = Arc::new(crate::live_keyboard_runtime::ComputerKeyboardInput::default());
         input.set_key(0, Some((60, 127, 1))).unwrap();
         let (mut old, _) = live_playback(&f, &input);
         old.apply(PlaybackCommand::Play);
@@ -4568,7 +4569,7 @@ fn muted_live_key_continuation_refuses_source_replacement_and_multiple_keys() {
                     muted: true,
                 }))
                 .unwrap();
-            let input = Arc::new(crate::computer_keyboard::ComputerKeyboardInput::default());
+            let input = Arc::new(crate::live_keyboard_runtime::ComputerKeyboardInput::default());
             input.set_key(0, Some((60, 127, 1))).unwrap();
             if multiple {
                 input.set_key(1, Some((62, 127, 2))).unwrap();
@@ -4642,7 +4643,7 @@ fn muted_live_key_released_before_first_render_is_not_replayed() {
                 muted: true,
             }))
             .unwrap();
-        let input = Arc::new(crate::computer_keyboard::ComputerKeyboardInput::default());
+        let input = Arc::new(crate::live_keyboard_runtime::ComputerKeyboardInput::default());
         input.set_key(0, Some((60, 127, 1))).unwrap();
         let (mut old, _) = live_playback(&f, &input);
         old.apply(PlaybackCommand::Play);
@@ -4683,7 +4684,7 @@ fn muted_live_key_keeps_peer_phase_through_unchanged_handoff() {
                 muted: true,
             }))
             .unwrap();
-        let input = Arc::new(crate::computer_keyboard::ComputerKeyboardInput::default());
+        let input = Arc::new(crate::live_keyboard_runtime::ComputerKeyboardInput::default());
         input.set_key(0, Some((60, 127, 1))).unwrap();
         let (mut old, _) = live_playback(&f, &input);
         old.apply(PlaybackCommand::Play);
@@ -4716,8 +4717,9 @@ fn resumed_live_key_rolls_back_when_later_route_fails() {
                 muted: true,
             }))
             .unwrap();
-        let input = Arc::new(crate::computer_keyboard::ComputerKeyboardInput::default());
-        let reference_input = Arc::new(crate::computer_keyboard::ComputerKeyboardInput::default());
+        let input = Arc::new(crate::live_keyboard_runtime::ComputerKeyboardInput::default());
+        let reference_input =
+            Arc::new(crate::live_keyboard_runtime::ComputerKeyboardInput::default());
         input.set_key(0, Some((60, 127, 1))).unwrap();
         reference_input.set_key(0, Some((60, 127, 1))).unwrap();
         let (mut old, _) = live_playback(&f, &input);
@@ -4772,7 +4774,7 @@ fn resumed_live_key_rolls_back_when_later_route_fails() {
 fn live_contributor_fade_advances_during_stopped_monitoring() {
     on_control(|| {
         let mut f = fixture();
-        let input = Arc::new(crate::computer_keyboard::ComputerKeyboardInput::default());
+        let input = Arc::new(crate::live_keyboard_runtime::ComputerKeyboardInput::default());
         input.set_key(0, Some((60, 127, 1))).unwrap();
         let (mut old, _) = live_playback(&f, &input);
         old.render(&mut [[0.0; 2]; 7]).unwrap();
@@ -4864,7 +4866,7 @@ fn live_key_up_while_muted_does_not_revive_a_long_release() {
                 },
             ))
             .unwrap();
-        let input = Arc::new(crate::computer_keyboard::ComputerKeyboardInput::default());
+        let input = Arc::new(crate::live_keyboard_runtime::ComputerKeyboardInput::default());
         input.set_key(0, Some((60, 127, 1))).unwrap();
         let (mut old, _) = live_playback(&f, &input);
         old.apply(PlaybackCommand::Play);

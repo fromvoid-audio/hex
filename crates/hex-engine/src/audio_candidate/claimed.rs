@@ -411,7 +411,7 @@ impl ClaimedAudioCandidateRuntime {
     /// Scalar input only; the current runtime retains its exact constructor bank.
     pub fn apply_current_sampler_keyboard(
         &mut self,
-        frame: Option<crate::computer_keyboard::CurrentSamplerKeyboardFrame>,
+        frame: Option<crate::live_keyboard_runtime::CurrentSamplerKeyboardFrame>,
     ) -> Result<bool, crate::Invalid> {
         if self.inner.phase != ClaimedPhase::Current {
             return Err(crate::Invalid("sampler runtime is not current"));
@@ -431,7 +431,7 @@ impl ClaimedAudioCandidateRuntime {
     /// only its matching output-bound input; legacy native CURRENT keeps terminal Stop.
     pub fn apply_priority_stop(
         &mut self,
-        clock: &crate::computer_keyboard::KeyboardActivationClock,
+        clock: &crate::live_keyboard_runtime::KeyboardActivationClock,
     ) -> Result<(), crate::PlaybackActionError> {
         if self.inner.phase != ClaimedPhase::Current {
             return Err(crate::PlaybackActionError::SessionNotPrepared);

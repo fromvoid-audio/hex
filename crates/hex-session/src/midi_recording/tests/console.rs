@@ -235,7 +235,7 @@ fn console_midi_take_maps_linear_and_looping_passes_quantizes_overwrites_and_rep
         hex_engine::PreparedRevision::prepare(
             editor.project(),
             &std::collections::BTreeMap::new(),
-            std::sync::Arc::new(hex_engine::SineTable::new()),
+            std::sync::Arc::new(hex_devices::SineTable::new()),
             None,
         )
         .unwrap(),

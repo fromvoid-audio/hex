@@ -1,6 +1,6 @@
 //! Actual shared controls/worker history and delayed terminal display custody.
 use super::*;
-use hex_engine::delay::*;
+use hex_devices::delay::*;
 use hex_lattice_contract::ParameterId;
 use std::sync::{
     Condvar, Mutex,

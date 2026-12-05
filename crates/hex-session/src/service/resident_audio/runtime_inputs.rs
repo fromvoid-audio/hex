@@ -2,10 +2,8 @@
 //! Candidate construction never cancels shared clients. Only accepted canonical replacement
 //! retires invalid selections; actual callback installation handles matching client rebinding.
 use super::*;
-use hex_engine::{
-    computer_keyboard::ComputerKeyboardInput, live_expression::LiveExpressionInput,
-    tuning_audition::TuningAuditionInput,
-};
+use hex_engine::{live_expression::LiveExpressionInput, tuning_audition::TuningAuditionInput};
+use hex_live_input::ComputerKeyboardInput;
 
 pub(in crate::service) const LIVE_EXPRESSION_UNSUPPORTED: &str =
     "this instrument does not accept live controller input";

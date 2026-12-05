@@ -151,7 +151,7 @@ fn granular_semantic_projection_preserves_exact_converted_trimmed_root() {
             .unwrap();
             let prepared = fixture
                 .bank()
-                .prepare(project, Arc::new(hex_engine::SineTable::new()), None)
+                .prepare(project, Arc::new(hex_devices::SineTable::new()), None)
                 .unwrap();
             let metadata: Vec<_> = prepared.streamed_sources().collect();
             assert_eq!(metadata, vec![root.metadata()]);
@@ -198,7 +198,7 @@ fn granular_projection_refuses_unsupported_shape_and_mismatched_file_facts() {
             .bank()
             .prepare(
                 fixture.editor.project(),
-                Arc::new(hex_engine::SineTable::new()),
+                Arc::new(hex_devices::SineTable::new()),
                 None
             )
             .is_err()
@@ -217,7 +217,7 @@ fn granular_projection_refuses_unsupported_shape_and_mismatched_file_facts() {
             .bank()
             .prepare(
                 fixture.editor.project(),
-                Arc::new(hex_engine::SineTable::new()),
+                Arc::new(hex_devices::SineTable::new()),
                 None
             )
             .is_err()

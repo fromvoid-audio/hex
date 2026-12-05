@@ -312,7 +312,7 @@ fn compile_with_bindings(f: &OrdinaryFixture, bindings: &[Binding]) -> Playback 
                 effects.prepare_registered_revision(
                     f.editor.project(),
                     &f.media,
-                    Arc::new(hex_engine::SineTable::new()),
+                    Arc::new(hex_devices::SineTable::new()),
                     None,
                     &hex_engine::audio_transform::AudioTransformPreparation::default(),
                     &f.resources,
@@ -1195,7 +1195,7 @@ fn actual_paused_vst3_instrument_auditions_on_its_original_worker() {
         );
         return;
     }
-    use hex_engine::computer_keyboard::ComputerKeyboardInput;
+    use hex_live_input::ComputerKeyboardInput;
     use hex_lattice_contract::DeviceTypeId;
     const QUANTUM: usize = 256;
     let _serial = serial();

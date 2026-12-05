@@ -113,7 +113,7 @@ fn modulation_panel_adds_and_maps_an_envelope_follower(cx: &mut TestAppContext) 
         cx,
         hex_devices::utility::UTILITY_TYPE_ID,
         "follower",
-        hex_engine::follower_modulator::TYPE_ID,
+        hex_devices::modulation::envelope_follower::TYPE_ID,
         &[hex_devices::utility::parameter::GAIN],
     );
 }
@@ -125,7 +125,7 @@ fn modulation_panel_adds_and_maps_a_manual_macro(cx: &mut TestAppContext) {
         cx,
         hex_devices::utility::UTILITY_TYPE_ID,
         "macro",
-        hex_engine::macro_modulator::TYPE_ID,
+        hex_devices::modulation::macro_value::TYPE_ID,
         &[parameter::GAIN, parameter::WIDTH],
     );
 }
@@ -134,8 +134,8 @@ fn modulation_panel_adds_and_maps_a_manual_macro(cx: &mut TestAppContext) {
 fn modulation_panel_maps_independent_macro_four_outputs_and_an_incoming_control(
     cx: &mut TestAppContext,
 ) {
+    use hex_devices::modulation::macro_four;
     use hex_devices::utility::parameter;
-    use hex_engine::macro_four_modulator as macro_four;
     use hex_project::{DeviceModulation, ModulationDestination, ModulationOutputId};
 
     let (service, state, track, device, _, _) = actor_utility_fixture();
@@ -244,8 +244,8 @@ fn modulation_panel_maps_independent_macro_four_outputs_and_an_incoming_control(
 
 #[gpui::test]
 fn modulation_panel_maps_two_math_inputs_and_the_result(cx: &mut TestAppContext) {
+    use hex_devices::modulation::math;
     use hex_devices::utility::parameter;
-    use hex_engine::math_modulator as math;
     use hex_project::{DeviceModulation, ModulationDestination};
 
     let (service, state, track, device, _, _) = actor_utility_fixture();
@@ -414,8 +414,8 @@ fn modulation_panel_closes_the_add_menu_when_its_device_is_removed(cx: &mut Test
 
 #[gpui::test]
 fn modulation_panel_maps_all_three_mix_inputs_and_the_result(cx: &mut TestAppContext) {
+    use hex_devices::modulation::mix;
     use hex_devices::utility::parameter::GAIN;
-    use hex_engine::mix_modulator as mix;
     use hex_project::{DeviceAutomationTarget, DeviceModulation, ModulationDestination};
 
     let (service, state, track, device, _, _) = actor_utility_fixture();
@@ -620,8 +620,8 @@ fn modulation_panel_maps_an_lfo_into_a_macro_and_then_a_device_parameter(cx: &mu
             mapped.routes()[0].destination,
             ModulationDestination::Modulator {
                 source: manual,
-                module_type: hex_engine::macro_modulator::TYPE_ID,
-                parameter: hex_engine::macro_modulator::VALUE_PARAMETER,
+                module_type: hex_devices::modulation::macro_value::TYPE_ID,
+                parameter: hex_devices::modulation::macro_value::VALUE_PARAMETER,
             }
         );
         assert_eq!(mapped.routes()[1].source, manual);
@@ -648,8 +648,8 @@ fn modulation_panel_maps_an_lfo_into_a_macro_and_then_a_device_parameter(cx: &mu
 fn modulation_panel_maps_both_lfo_rate_modes_and_preserves_assignments_on_sync(
     cx: &mut TestAppContext,
 ) {
+    use hex_devices::modulation::lfo;
     use hex_devices::utility::parameter;
-    use hex_engine::lfo_modulator as lfo;
     use hex_project::{DeviceModulation, ModulationDestination};
 
     let (service, state, track, device, _, _) = actor_utility_fixture();
@@ -805,7 +805,7 @@ fn modulation_panel_adds_and_maps_seeded_random(cx: &mut TestAppContext) {
         cx,
         hex_devices::utility::UTILITY_TYPE_ID,
         "random",
-        hex_engine::random_modulator::TYPE_ID,
+        hex_devices::modulation::random_hold::TYPE_ID,
         &[hex_devices::utility::parameter::GAIN],
     );
 }
@@ -817,15 +817,15 @@ fn modulation_panel_maps_and_toggles_a_button(cx: &mut TestAppContext) {
         cx,
         UTILITY_TYPE_ID,
         "button",
-        hex_engine::button_modulator::TYPE_ID,
+        hex_devices::modulation::button::TYPE_ID,
         &[GAIN],
     );
 }
 
 #[gpui::test]
 fn modulation_panel_maps_and_toggles_two_independent_buttons(cx: &mut TestAppContext) {
+    use hex_devices::modulation::buttons;
     use hex_devices::utility::parameter::GAIN;
-    use hex_engine::buttons_modulator as buttons;
     use hex_project::{DeviceModulation, ModulationOutputId};
 
     let (service, state, track, device, _, _) = actor_utility_fixture();
@@ -1258,7 +1258,7 @@ fn note_snapshots_live_keyboard_mapping_captures_relative_offsets_preserves_base
     cx: &mut TestAppContext,
 ) {
     use hex_devices::fm4::device::{FM4_DEFINITION, parameter as fm4};
-    use hex_engine::note_snapshots_modulator as note_snapshots;
+    use hex_devices::modulation::note_snapshots;
     use hex_lattice_contract::{NativeDeviceMetadata, ParameterValue};
     use hex_project::{DeviceAutomationTarget, ModulationDestination, TrackDeviceSlot};
 

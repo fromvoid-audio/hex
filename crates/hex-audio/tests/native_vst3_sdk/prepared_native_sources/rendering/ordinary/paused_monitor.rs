@@ -33,7 +33,8 @@ fn paused_notes_use_original_generator_and_private_effect_after_host_acceptance(
         }
         return;
     }
-    use hex_engine::{PausedSourceMonitor, computer_keyboard::ComputerKeyboardInput};
+    use hex_engine::PausedSourceMonitor;
+    use hex_live_input::ComputerKeyboardInput;
     const Q: usize = 32;
     let _serial = serial();
     let mut f = fixture_with_authored_mode_and_capacity("processing", 0, Q as u16, &[], true, 3);

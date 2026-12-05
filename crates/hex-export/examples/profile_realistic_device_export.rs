@@ -10,9 +10,8 @@
 //! 3. Mid-export cancellation responsiveness (`ExportControl::cancel`).
 //!
 //! This is an offline export measurement, not a real-time physical audio device deadline claim.
-use hex_engine::{
-    Audio, OutputCaptureId, PreparedRevision, SineTable, default_native_device_state,
-};
+use hex_devices::SineTable;
+use hex_engine::{Audio, OutputCaptureId, PreparedRevision, default_native_device_state};
 use hex_export::{ExportControl, ExportError, Stem, render_prepared_new, render_stems_new};
 use hex_lattice_contract::DeviceTypeId;
 use hex_project::{Command, Created, Editor, Project};

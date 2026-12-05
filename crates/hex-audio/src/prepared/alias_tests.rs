@@ -88,7 +88,7 @@ fn alias_edit_unique_removal_and_shutdown_do_not_reclaim_sources_in_callback() {
             hex_engine::PreparedRevision::prepare(
                 editor.project(),
                 &std::collections::BTreeMap::new(),
-                Arc::new(hex_engine::SineTable::new()),
+                Arc::new(hex_devices::SineTable::new()),
                 None,
             )
             .unwrap(),
@@ -171,7 +171,7 @@ fn alias_source_edit_undo_redo_reaches_active_callback_without_allocations() {
             hex_engine::PreparedRevision::prepare(
                 editor.project(),
                 &std::collections::BTreeMap::new(),
-                Arc::new(hex_engine::SineTable::new()),
+                Arc::new(hex_devices::SineTable::new()),
                 None,
             )
             .unwrap(),

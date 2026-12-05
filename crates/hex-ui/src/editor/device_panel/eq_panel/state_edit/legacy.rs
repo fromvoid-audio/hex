@@ -55,7 +55,7 @@ pub(super) fn prepare(
             }
         };
         let source = parameter(&old, id)?;
-        if matches!(id, hex_engine::eq::MODE | hex_engine::eq::OUTPUT_GAIN) {
+        if matches!(id, hex_devices::eq::MODE | hex_devices::eq::OUTPUT_GAIN) {
             compatible(source, parameter(&new, id)?)?;
             rows.push(row.clone());
             continue;

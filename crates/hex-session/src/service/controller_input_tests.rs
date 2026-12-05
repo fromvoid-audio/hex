@@ -126,8 +126,8 @@ fn live_expression_worker_preserves_parameter_revisions_and_rejects_stale_genera
 
 #[test]
 fn controller_activation_preserves_worker_prepared_computer_and_hardware_notes() {
-    use hex_engine::computer_keyboard::ComputerKeyboardInput;
     use hex_engine::playback::Playback;
+    use hex_live_input::ComputerKeyboardInput;
     let service = Service::new(48_000, 8, 8_000_000).unwrap();
     next(&service);
     service
@@ -171,7 +171,7 @@ fn controller_activation_preserves_worker_prepared_computer_and_hardware_notes()
         let live = input.live_notes().unwrap();
         live.publish(
             live.current_activation_on_control().unwrap(),
-            hex_engine::computer_keyboard::LiveNoteEvent::NoteOn {
+            hex_live_input::LiveNoteEvent::NoteOn {
                 channel: 3,
                 pitch: 64,
                 velocity: 37,
@@ -232,7 +232,7 @@ fn controller_activation_preserves_worker_prepared_computer_and_hardware_notes()
         let live = input.live_notes().unwrap();
         live.publish(
             live.current_activation_on_control().unwrap(),
-            hex_engine::computer_keyboard::LiveNoteEvent::NoteOff {
+            hex_live_input::LiveNoteEvent::NoteOff {
                 channel: 3,
                 pitch: 64,
                 velocity: 0,

@@ -1,7 +1,8 @@
 //! Offline scene-cell scaling probe; direct actions, no callback queue or device.
+use hex_devices::SineTable;
 use hex_engine::{
     Audio, Frame, LaunchQuantization, PlaybackAction, PreparedRevision, SessionPlaybackCommand,
-    SineTable, playback::Playback,
+    playback::Playback,
 };
 use hex_project::{
     AssetSnapshot, BeatTime, Meter, MeterPoint, Project, SceneId, SceneSnapshot,

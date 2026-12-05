@@ -203,7 +203,7 @@ fn sampler_constructor_case(grouped: bool) {
             0
         }
     });
-    let frame = crate::computer_keyboard::CurrentSamplerKeyboardFrame {
+    let frame = crate::live_keyboard_runtime::CurrentSamplerKeyboardFrame {
         epoch: 1,
         track: track.value(),
         device: device.value(),
@@ -574,7 +574,7 @@ fn current_sampler_without_arrangement_notes_has_a_constructor_owned_live_keyboa
         .unwrap()
         .playback
         .apply_current_sampler_keyboard(Some(
-            crate::computer_keyboard::CurrentSamplerKeyboardFrame {
+            crate::live_keyboard_runtime::CurrentSamplerKeyboardFrame {
                 epoch: 1,
                 track,
                 device,
@@ -591,7 +591,7 @@ fn current_sampler_without_arrangement_notes_has_a_constructor_owned_live_keyboa
     let mut output = [[0.0; 2]; 2];
     owner.test_render(&mut output).unwrap();
     assert_eq!(output, [[0.125, -0.25], [0.3125, -0.125]]);
-    let invalid = crate::computer_keyboard::CurrentSamplerKeyboardFrame {
+    let invalid = crate::live_keyboard_runtime::CurrentSamplerKeyboardFrame {
         epoch: 2,
         track,
         device,
@@ -750,13 +750,13 @@ fn current_sampler_keyboard_pool_preflight_and_host_route_gains_are_bounded_once
             .with(|n| n.replace(bytes - 1));
         let _restore = Restore(previous);
         let before =
-            crate::computer_keyboard::CURRENT_SAMPLER_CONSTRUCTION_ENTRIES.with(|n| n.get());
+            crate::live_keyboard_runtime::CURRENT_SAMPLER_CONSTRUCTION_ENTRIES.with(|n| n.get());
         assert!(
             crate::SessionPlayback::new_current_sampler_candidate(Arc::clone(revision), sources)
                 .is_err()
         );
         assert_eq!(
-            crate::computer_keyboard::CURRENT_SAMPLER_CONSTRUCTION_ENTRIES.with(|n| n.get()),
+            crate::live_keyboard_runtime::CURRENT_SAMPLER_CONSTRUCTION_ENTRIES.with(|n| n.get()),
             before
         );
         crate::session_playback::CURRENT_SAMPLER_RUNTIME_TEST_LIMIT.with(|n| n.set(bytes));
@@ -766,13 +766,13 @@ fn current_sampler_keyboard_pool_preflight_and_host_route_gains_are_bounded_once
         assert!(candidate.release_storage_capacity() > 0);
         assert!(candidate.accounted_runtime_storage_bytes().unwrap() <= bytes);
         assert_eq!(
-            crate::computer_keyboard::CURRENT_SAMPLER_CONSTRUCTION_ENTRIES.with(|n| n.get()),
+            crate::live_keyboard_runtime::CURRENT_SAMPLER_CONSTRUCTION_ENTRIES.with(|n| n.get()),
             before + 1
         );
         drop(candidate);
     }
     let device = project.track(track).unwrap().instrument().unwrap().id();
-    let mut frame = crate::computer_keyboard::CurrentSamplerKeyboardFrame {
+    let mut frame = crate::live_keyboard_runtime::CurrentSamplerKeyboardFrame {
         epoch: 1,
         track: track.value(),
         device: device.value(),

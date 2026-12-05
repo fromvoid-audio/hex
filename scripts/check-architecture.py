@@ -13,6 +13,8 @@ ALLOWED = {
     # Zero-dependency PCM frame/buffer contracts and audio container header metadata scanner.
     'hex-pcm': set(),
     'hex-midi': set(),
+    # Lock-free live MIDI/keyboard/audition input queues and activation clocks; no DSP, UI, or device I/O.
+    'hex-live-input': set(),
     # Standalone scanner executables share one Linux child supervisor; no library
     # or host may depend on it because it owns process-wide child disposition.
     'hex-scan-supervisor': set(),
@@ -38,9 +40,9 @@ ALLOWED = {
     'hex-media': {'hex-pcm', 'hex-project'},
     'hex-storage': {'hex-project', 'hex-text', 'hex-lattice-contract', 'hex-tuning', 'hex-plugin-state'},
     # Pure captured-save envelope validation; no native runtime/ABI ownership.
-    'hex-session': {'hex-tuning', 'hex-project', 'hex-media', 'hex-engine', 'hex-storage', 'hex-export', 'hex-preferences', 'hex-lattice-contract', 'hex-plugin-state'},
+    'hex-session': {'hex-tuning', 'hex-project', 'hex-media', 'hex-devices', 'hex-live-input', 'hex-engine', 'hex-storage', 'hex-export', 'hex-preferences', 'hex-lattice-contract', 'hex-plugin-state'},
     'hex-warp': {'hex-dsp'},
-    'hex-engine': {'hex-pcm', 'hex-warp', 'hex-project', 'hex-devices', 'hex-lattice', 'hex-lattice-contract'},
+    'hex-engine': {'hex-pcm', 'hex-warp', 'hex-project', 'hex-devices', 'hex-live-input', 'hex-lattice', 'hex-lattice-contract'},
     'hex-stream': {'hex-engine', 'hex-media', 'hex-project', 'hex-storage', 'hex-warp'},
     'hex-export': {'hex-dsp', 'hex-engine', 'hex-media'},
     'hex-library': {'hex-pcm'},
@@ -53,12 +55,12 @@ ALLOWED = {
     # Disposable native preview mounts the production UI owners via Cargo edges, without audio/session.
     'hex-sandbox': {'hex-devices', 'hex-preferences', 'hex-project', 'hex-ui-model', 'hex-ui-kit', 'hex-widgets'},
     # Concrete catalog/pair custody and control disposal, never an engine->stream edge.
-    'hex-audio': {'hex-engine', 'hex-stream', 'hex-plugin-host', 'hex-plugin-state', 'hex-plugin-worker', 'hex-lattice', 'hex-lattice-contract'},
-    'hex-ui': {'hex-devices', 'hex-plugin-catalog', 'hex-mts', 'hex-tuning', 'hex-midi', 'hex-diagnostics', 'hex-report', 'hex-engine', 'hex-audio', 'hex-session', 'hex-project', 'hex-library', 'hex-preferences', 'hex-lattice-contract', 'hex-ui-model', 'hex-ui-kit', 'hex-widgets'},
+    'hex-audio': {'hex-live-input', 'hex-engine', 'hex-stream', 'hex-plugin-host', 'hex-plugin-state', 'hex-plugin-worker', 'hex-lattice', 'hex-lattice-contract'},
+    'hex-ui': {'hex-devices', 'hex-plugin-catalog', 'hex-mts', 'hex-tuning', 'hex-midi', 'hex-live-input', 'hex-diagnostics', 'hex-report', 'hex-engine', 'hex-audio', 'hex-session', 'hex-project', 'hex-library', 'hex-preferences', 'hex-lattice-contract', 'hex-ui-model', 'hex-ui-kit', 'hex-widgets'},
     # Desktop injects the Session sink and binds neutral source facts to actual
     # audio/stream constructor custody; Session has no device/stream edge.
-    'hex-desktop': {'hex-mts', 'hex-midi', 'hex-diagnostics', 'hex-report', 'hex-ui', 'hex-audio', 'hex-engine', 'hex-session', 'hex-stream', 'hex-media', 'hex-export', 'hex-plugin-catalog', 'hex-preferences'},
-    'hex-cli': {'hex-engine', 'hex-project', 'hex-media', 'hex-storage', 'hex-export'},
+    'hex-desktop': {'hex-mts', 'hex-midi', 'hex-live-input', 'hex-diagnostics', 'hex-report', 'hex-ui', 'hex-audio', 'hex-engine', 'hex-session', 'hex-stream', 'hex-media', 'hex-export', 'hex-plugin-catalog', 'hex-preferences'},
+    'hex-cli': {'hex-devices', 'hex-engine', 'hex-project', 'hex-media', 'hex-storage', 'hex-export'},
 }
 # These narrow test-only edges exercise canonical publication and prepared
 # mutable-instrument fixtures. They do not grant production audio/export code
@@ -70,7 +72,8 @@ DEV_ALLOWED = {
     'hex-engine': {'hex-tuning'},
     'hex-session': {'hex-tuning'},
     # Actual Session -> native adapter fixtures, never a production editor model.
-    'hex-desktop': {'hex-project', 'hex-tuning', 'hex-storage', 'hex-plugin-state'},
+    'hex-desktop': {'hex-devices', 'hex-project', 'hex-tuning', 'hex-storage', 'hex-plugin-state'},
+    'hex-stream': {'hex-devices'},
     # Actual provider/pair callback allocation probes; never a production edge.
     'hex-audio': {'hex-project', 'hex-storage', 'hex-lattice-contract', 'hex-lattice', 'hex-media', 'hex-tuning', 'hex-devices', 'hex-device-packages', 'hex-plugin-worker', 'hex-plugin-state'},
     # Listening fixtures author real effect parameters and reopen the exported project.

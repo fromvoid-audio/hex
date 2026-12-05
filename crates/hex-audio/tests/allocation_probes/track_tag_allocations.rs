@@ -1,8 +1,9 @@
 //! Canonical tag edits must be inaudible through ordinary callback publication.
 //! An uninterrupted independent playback is the PCM/note-off/tail oracle.
 use hex_audio::prepared::{self, PublicationPolicy};
+use hex_devices::SineTable;
 use hex_engine::{
-    PreparedRevision, SineTable,
+    PreparedRevision,
     playback::{Playback, PlaybackCommand},
 };
 use hex_project::{BeatTime, Command, Created, Editor, Project, TrackTag};

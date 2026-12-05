@@ -1,8 +1,9 @@
 use super::*;
+use hex_devices::SineTable;
 use hex_engine::native_device_resources::{
     PreparedDeviceResources, ResidentDeviceAssets, ResourcePreparationError,
 };
-use hex_engine::{AudioStorageLedgerReservation, PreparedRevision, SineTable};
+use hex_engine::{AudioStorageLedgerReservation, PreparedRevision};
 use hex_project::{BeatTime, Command, Created, Editor, Project};
 use std::collections::BTreeMap;
 
@@ -180,7 +181,7 @@ fn shared_sampler_scalar_retarget_keeps_live_and_authored_history_without_callba
             }))
             .unwrap();
     }
-    let input = Arc::new(hex_engine::computer_keyboard::ComputerKeyboardInput::default());
+    let input = Arc::new(hex_live_input::ComputerKeyboardInput::default());
     input.set_key(0, Some((60, 127, 1))).unwrap();
     let prepare = |editor: &Editor, live: bool| {
         let mut playback = compile(editor, &sources);
@@ -375,7 +376,7 @@ fn shared_sampler_tuning_preview_cancel_keeps_actual_live_cursor_without_callbac
             }))
             .unwrap();
     }
-    let input = Arc::new(hex_engine::computer_keyboard::ComputerKeyboardInput::default());
+    let input = Arc::new(hex_live_input::ComputerKeyboardInput::default());
     input.set_key(0, Some((60, 127, 1))).unwrap();
     let (mut initial, neutral_revision) = compile_with_tuning(&editor, &sources, None);
     let neutral = editor.project().clone();
@@ -886,12 +887,10 @@ fn ordinary_sampler_keyboard_rebind_honors_mute_and_leaves_other_audio_playing()
         audio,
         hex_engine::Audio::new(8000, vec![[0.125; 2]; 1024]).unwrap(),
     )]);
-    let keys = Arc::new(hex_engine::computer_keyboard::ComputerKeyboardInput::default());
+    let keys = Arc::new(hex_live_input::ComputerKeyboardInput::default());
     keys.set_key(0, Some((60, 127, 1))).unwrap();
     let graph =
-        |project: &Project,
-         attach: bool,
-         input: &Arc<hex_engine::computer_keyboard::ComputerKeyboardInput>| {
+        |project: &Project, attach: bool, input: &Arc<hex_live_input::ComputerKeyboardInput>| {
             let cancel = AtomicBool::new(false);
             let resources =
                 PreparedDeviceResources::prepare_on_control(&sources, project, 1_000_000, &cancel)
@@ -964,7 +963,7 @@ fn ordinary_sampler_keyboard_rebind_honors_mute_and_leaves_other_audio_playing()
     }
     // Independent uninterrupted key-off oracle: removal releases the old
     // source through its finite envelope instead of cutting off its PCM.
-    let oracle_keys = Arc::new(hex_engine::computer_keyboard::ComputerKeyboardInput::default());
+    let oracle_keys = Arc::new(hex_live_input::ComputerKeyboardInput::default());
     oracle_keys.set_key(0, Some((60, 127, 1))).unwrap();
     let mut oracle = graph(editor.project(), true, &oracle_keys);
     oracle.apply(PlaybackCommand::Play);
@@ -1442,7 +1441,7 @@ fn one_voice_sampler_retrigger_steals_its_release_without_callback_allocation() 
 
 #[test]
 fn sampler_gain_modulation_renders_through_ordinary_publication_without_allocations() {
-    use hex_engine::lfo_modulator::{Rate, Settings, Waveform};
+    use hex_devices::modulation::lfo::{Rate, Settings, Waveform};
     use hex_project::{
         DeviceAutomationTarget, DeviceModulation, DeviceModulationRoute, ModulationAmount,
         ModulationDestination, ModulationOutputId, ModulationRange, ModulationRouteId,

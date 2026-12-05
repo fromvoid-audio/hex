@@ -6,8 +6,8 @@ use super::*;
 pub(super) fn sink(
     input: Option<Arc<LiveExpressionInput>>,
     notes: Arc<hex_midi::HeldNoteInput>,
-    note_input: Arc<hex_engine::computer_keyboard::ComputerKeyboardInput>,
-    activation: hex_engine::computer_keyboard::LiveNoteActivation,
+    note_input: Arc<hex_live_input::ComputerKeyboardInput>,
+    activation: hex_live_input::LiveNoteActivation,
 ) -> hex_midi::Sink {
     sink_with_capture(input, notes, note_input, activation, None)
 }
@@ -15,8 +15,8 @@ pub(super) fn sink(
 pub(super) fn sink_with_capture(
     input: Option<Arc<LiveExpressionInput>>,
     notes: Arc<hex_midi::HeldNoteInput>,
-    note_input: Arc<hex_engine::computer_keyboard::ComputerKeyboardInput>,
-    activation: hex_engine::computer_keyboard::LiveNoteActivation,
+    note_input: Arc<hex_live_input::ComputerKeyboardInput>,
+    activation: hex_live_input::LiveNoteActivation,
     capture: Option<Arc<super::super::capture_midi::HardwareCapture>>,
 ) -> hex_midi::Sink {
     let capture_cancel = capture.clone();
@@ -31,7 +31,7 @@ pub(super) fn sink_with_capture(
     let held_cancel = Arc::clone(&notes);
     hex_midi::Sink {
         note: Box::new(move |timed| {
-            use hex_engine::computer_keyboard::LiveNoteEvent;
+            use hex_live_input::LiveNoteEvent;
             let Some(input) = note_writer.live_notes() else {
                 return;
             };
@@ -96,7 +96,7 @@ pub(super) fn sink_with_capture(
                 }
             };
             if let Err(error) = input.publish_at(activation, event, timed.timestamp_ns) {
-                use hex_engine::computer_keyboard::LiveNotePublishError as Error;
+                use hex_live_input::LiveNotePublishError as Error;
                 if matches!(
                     error,
                     Error::Full
@@ -150,7 +150,8 @@ pub(super) fn sink_with_capture(
 #[cfg(all(test, feature = "ui-test-support"))]
 mod tests {
     use super::*;
-    use hex_engine::{PreparedRevision, SineTable, playback::Playback};
+    use hex_devices::SineTable;
+    use hex_engine::{PreparedRevision, playback::Playback};
     use hex_project::{Command, Created, Editor, Project};
 
     #[test]
@@ -182,7 +183,7 @@ mod tests {
             .unwrap(),
         );
         let input = Arc::new(
-            hex_engine::computer_keyboard::ComputerKeyboardInput::default()
+            hex_live_input::ComputerKeyboardInput::default()
                 .with_live_notes()
                 .unwrap(),
         );
@@ -223,7 +224,7 @@ mod tests {
         let mut actual = [[0.0; 2]; 64];
         playback.render(&mut actual).unwrap();
         let oracle = Arc::new(
-            hex_engine::computer_keyboard::ComputerKeyboardInput::default()
+            hex_live_input::ComputerKeyboardInput::default()
                 .with_note_audition(&[(60, 37)], 1)
                 .unwrap(),
         );
@@ -266,7 +267,7 @@ mod tests {
             .unwrap()
             .publish(
                 fresh,
-                hex_engine::computer_keyboard::LiveNoteEvent::NoteOn {
+                hex_live_input::LiveNoteEvent::NoteOn {
                     channel: 2,
                     pitch: 64,
                     velocity: 93,
@@ -308,7 +309,7 @@ mod tests {
             .unwrap(),
         );
         let input = Arc::new(
-            hex_engine::computer_keyboard::ComputerKeyboardInput::default()
+            hex_live_input::ComputerKeyboardInput::default()
                 .with_live_notes()
                 .unwrap(),
         );
@@ -358,7 +359,7 @@ mod tests {
 
         // Compare against unbent two-voice baseline to prove per-note MPE expression modulated PCM.
         let baseline_input = Arc::new(
-            hex_engine::computer_keyboard::ComputerKeyboardInput::default()
+            hex_live_input::ComputerKeyboardInput::default()
                 .with_live_notes()
                 .unwrap(),
         );
@@ -375,7 +376,7 @@ mod tests {
                 .unwrap()
                 .publish(
                     plain_act,
-                    hex_engine::computer_keyboard::LiveNoteEvent::NoteOn {
+                    hex_live_input::LiveNoteEvent::NoteOn {
                         channel: ch,
                         pitch: 60,
                         velocity: 100,
@@ -410,7 +411,7 @@ mod unit_tests {
     #[test]
     fn notes_only_sink_tracks_the_selected_port_and_cancels_its_activation() {
         let input = Arc::new(
-            hex_engine::computer_keyboard::ComputerKeyboardInput::default()
+            hex_live_input::ComputerKeyboardInput::default()
                 .with_live_notes()
                 .unwrap(),
         );
@@ -451,7 +452,7 @@ mod unit_tests {
     fn worker_and_ui_retirement_end_hardware_capture_once() {
         for worker_first in [true, false] {
             let input = Arc::new(
-                hex_engine::computer_keyboard::ComputerKeyboardInput::default()
+                hex_live_input::ComputerKeyboardInput::default()
                     .with_live_notes()
                     .unwrap(),
             );
@@ -506,7 +507,7 @@ mod unit_tests {
     #[test]
     fn poly_pressure_reaches_the_bounded_note_queue_and_cancels_on_overflow() {
         let input = Arc::new(
-            hex_engine::computer_keyboard::ComputerKeyboardInput::default()
+            hex_live_input::ComputerKeyboardInput::default()
                 .with_live_notes()
                 .unwrap(),
         );

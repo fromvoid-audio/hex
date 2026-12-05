@@ -94,7 +94,7 @@ fn assert_reorder(session: bool, grouped: bool) {
             }
         }
     }
-    let table = Arc::new(hex_engine::SineTable::new());
+    let table = Arc::new(hex_devices::SineTable::new());
     let prepare = |project: &Project, pcm: &BTreeMap<_, _>| {
         Arc::new(
             hex_engine::PreparedRevision::prepare(project, pcm, Arc::clone(&table), None).unwrap(),

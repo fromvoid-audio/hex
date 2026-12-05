@@ -84,7 +84,7 @@ fn rendered_ruler_case(cx: &mut TestAppContext, stateful: bool) {
             assert!(view.enqueue(Request::AddNativeDevice {
                 track: view.selected_track.unwrap(),
                 class: hex_engine::NativeDeviceClass::Effect,
-                type_id: Box::new(hex_engine::eq::EQ_TYPE_ID),
+                type_id: Box::new(hex_devices::eq::EQ_TYPE_ID),
                 before: None,
             }));
         });

@@ -4632,7 +4632,7 @@ fn loaded_resident_preview_refused_commit_keeps_pcm_and_cancel_restores_canonica
         .instrument()
         .unwrap()
         .id();
-    let input = Arc::new(hex_engine::computer_keyboard::ComputerKeyboardInput::default());
+    let input = Arc::new(hex_live_input::ComputerKeyboardInput::default());
     h.run(Request::PrepareComputerKeyboard {
         project_generation: 0,
         revision: loaded.state.revision,
@@ -4947,7 +4947,7 @@ fn loaded_resident_tuning_and_preview_seek_use_actual_sources_and_keep_refused_o
     let identity = preview.device_preview.as_ref().unwrap().identity;
 
     // An explicit input request during a live overlay must not publish the canonical gain.
-    let input = Arc::new(hex_engine::computer_keyboard::ComputerKeyboardInput::default());
+    let input = Arc::new(hex_live_input::ComputerKeyboardInput::default());
     input.set_key(0, Some((60, 127, 1))).unwrap();
     let keyboard = h.run(Request::PrepareComputerKeyboard {
         project_generation: 0,
@@ -4975,7 +4975,7 @@ fn loaded_resident_tuning_and_preview_seek_use_actual_sources_and_keep_refused_o
     );
     // A refused replacement input must not cancel the installed client or advance its selection.
     h.refuse.store(true, std::sync::atomic::Ordering::Release);
-    let rejected_input = Arc::new(hex_engine::computer_keyboard::ComputerKeyboardInput::default());
+    let rejected_input = Arc::new(hex_live_input::ComputerKeyboardInput::default());
     h.service
         .submit(Request::PrepareComputerKeyboard {
             project_generation: 0,
@@ -5153,7 +5153,7 @@ fn loaded_resident_tuning_and_preview_seek_use_actual_sources_and_keep_refused_o
             .tuning(),
         tuned
     );
-    let next = Arc::new(hex_engine::computer_keyboard::ComputerKeyboardInput::default());
+    let next = Arc::new(hex_live_input::ComputerKeyboardInput::default());
     next.set_key(0, Some((60, 127, 1))).unwrap();
     let prepared = h.run(Request::PrepareComputerKeyboard {
         project_generation: 0,
@@ -5380,7 +5380,7 @@ fn midi_recording_wire_and_physical_input_deliver_then_commit_one_native_history
         &held,
         &|_| {},
         &|event| {
-            use hex_engine::computer_keyboard::LiveNoteEvent;
+            use hex_live_input::LiveNoteEvent;
             let event = match event {
                 hex_midi::NoteEvent::On {
                     channel,

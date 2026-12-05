@@ -1,9 +1,10 @@
 //! Headless allocation/retirement proof; this does not measure native deadlines.
 use allocation_counter::measure;
 use hex_audio::prepared;
+use hex_devices::SineTable;
 use hex_engine::{
     Audio, BorrowedMediaPage, Frame, MediaPages, PreparedRevision, SessionPlayback,
-    SessionPlaybackCommand, SineTable, StreamSourceKey,
+    SessionPlaybackCommand, StreamSourceKey,
     playback::{Playback, PlaybackCommand},
 };
 use hex_project::{Command, Created, Editor, Project};

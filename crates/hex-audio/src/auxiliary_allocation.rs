@@ -133,7 +133,8 @@ fn compressor_auxiliary_transaction_does_not_allocate_or_free() {
 #[test]
 fn routed_compressor_callback_allocates_nothing_through_publication_and_return() {
     use crate::prepared;
-    use hex_engine::{Audio, PlaybackCommand, PreparedRevision, SineTable, playback::Playback};
+    use hex_devices::SineTable;
+    use hex_engine::{Audio, PlaybackCommand, PreparedRevision, playback::Playback};
     use hex_lattice_contract::NativeDeviceMetadata;
     use hex_project::{Command, Created, Editor, Project};
     use std::{collections::BTreeMap, sync::Arc};

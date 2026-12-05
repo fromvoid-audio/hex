@@ -1,9 +1,7 @@
 //! Fixed scalar output mailbox: control is the sole binding writer, UI the sole
 //! key writer. Cancellation is an independent monotonic atomic high-water mark.
 use super::*;
-use hex_engine::computer_keyboard::{
-    COMPUTER_KEY_COUNT, CurrentSamplerKeyboardFrame, valid_key_word,
-};
+use hex_live_input::{COMPUTER_KEY_COUNT, CurrentSamplerKeyboardFrame, valid_key_word};
 #[derive(Default)]
 struct Key {
     sequence: AtomicU64,

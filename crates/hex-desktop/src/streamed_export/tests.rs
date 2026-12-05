@@ -101,7 +101,7 @@ fn pitched_and_raw_file_pages_case() {
                 expected_generation: 7,
             },
             hex_engine::PreparedDeviceResourcesInputs {
-                sine_table: Arc::new(hex_engine::SineTable::new()),
+                sine_table: Arc::new(hex_devices::SineTable::new()),
                 previous_session: None,
                 transforms: &transforms,
                 resources: &resources,
@@ -116,7 +116,7 @@ fn pitched_and_raw_file_pages_case() {
         hex_engine::PreparedRevision::prepare_with_device_resources(
             editor.project(),
             &resident,
-            Arc::new(hex_engine::SineTable::new()),
+            Arc::new(hex_devices::SineTable::new()),
             None,
             &transforms,
             &resources,
@@ -174,7 +174,7 @@ fn pitched_and_raw_file_pages_case() {
                 expected_generation: 7,
             },
             hex_engine::PreparedDeviceResourcesInputs {
-                sine_table: Arc::new(hex_engine::SineTable::new()),
+                sine_table: Arc::new(hex_devices::SineTable::new()),
                 previous_session: None,
                 transforms: &transforms,
                 resources: &resources,
@@ -287,7 +287,7 @@ fn pitched_and_raw_file_pages_case() {
                 expected_generation: 7,
             },
             hex_engine::PreparedDeviceResourcesInputs {
-                sine_table: Arc::new(hex_engine::SineTable::new()),
+                sine_table: Arc::new(hex_devices::SineTable::new()),
                 previous_session: None,
                 transforms: &transforms,
                 resources: &resources,
@@ -471,7 +471,7 @@ fn scalar_offline_capture_refuses_before_source_resolution() {
     let prepared = hex_engine::PreparedRevision::prepare_with_scalar_automation(
         editor.project(),
         &std::collections::BTreeMap::new(),
-        Arc::new(hex_engine::SineTable::new()),
+        Arc::new(hex_devices::SineTable::new()),
         None,
         hex_engine::ScalarAutomationBinding {
             device,
@@ -718,7 +718,7 @@ fn history_seek_case(mode: Option<hex_project::WarpMode>) {
                 expected_generation: 1,
             },
             hex_engine::PreparedDeviceResourcesInputs {
-                sine_table: Arc::new(hex_engine::SineTable::new()),
+                sine_table: Arc::new(hex_devices::SineTable::new()),
                 previous_session: None,
                 transforms: &hex_engine::audio_transform::AudioTransformPreparation::default(),
                 resources: &resources,
@@ -733,7 +733,7 @@ fn history_seek_case(mode: Option<hex_project::WarpMode>) {
         hex_engine::PreparedRevision::prepare_with_device_resources(
             project,
             &resident,
-            Arc::new(hex_engine::SineTable::new()),
+            Arc::new(hex_devices::SineTable::new()),
             None,
             &hex_engine::audio_transform::AudioTransformPreparation::default(),
             &resources,

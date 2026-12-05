@@ -1,6 +1,7 @@
 //! Shared EQ8 gain preserves its native smoother across every effect owner.
+use hex_devices::SineTable;
 use hex_devices::eq8::{EQ8_DEFINITION as D, parameter as p};
-use hex_engine::{Audio, PreparedRevision, SessionPlayback, SessionPlaybackCommand, SineTable};
+use hex_engine::{Audio, PreparedRevision, SessionPlayback, SessionPlaybackCommand};
 use hex_lattice_contract::NativeDeviceMetadata;
 use hex_project::{
     AutomationInterpolation, AutomationPoint, AutomationValue, BeatTime, Command, Created, Editor,

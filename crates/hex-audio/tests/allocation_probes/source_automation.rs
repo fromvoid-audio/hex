@@ -1,7 +1,8 @@
 //! A reopened authored source effect uses the ordinary shared-source callback.
+use hex_devices::SineTable;
 use hex_devices::utility::{MAX_UTILITY_GAIN, UTILITY_DEFINITION, parameter};
 use hex_engine::playback::Playback;
-use hex_engine::{PreparedRevision, SessionPlayback, SessionPlaybackCommand, SineTable};
+use hex_engine::{PreparedRevision, SessionPlayback, SessionPlaybackCommand};
 use hex_lattice_contract::NativeDeviceMetadata;
 use hex_project::{
     AutomationInterpolation, AutomationPoint, AutomationValue, BeatTime, Command, Created,

@@ -7,6 +7,7 @@ publish.workspace = true
 
 [dependencies]
 hex-storage = { path = "../hex-storage" }
+hex-devices = { path = "../hex-devices" }
 hex-media = { path = "../hex-media" }
 hex-engine = { path = "../hex-engine" }
 hex-project = { path = "../hex-project" }

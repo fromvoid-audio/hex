@@ -390,13 +390,6 @@ impl SourceEffectStages {
             .map(|stage| &mut stage.chain)
     }
 
-    pub(crate) fn has_stateful_processors(&self) -> bool {
-        self.chains
-            .iter()
-            .flatten()
-            .any(|stage| stage.chain.has_stateful_processors())
-    }
-
     pub(crate) fn process_isolated(
         &mut self,
         project: &Project,
