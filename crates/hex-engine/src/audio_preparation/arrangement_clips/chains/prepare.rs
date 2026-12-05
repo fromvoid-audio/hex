@@ -100,22 +100,28 @@ impl ChainCustody {
             return Err(AudioStorageError::UnknownStorage);
         }
         let mut admission = StereoMatrix::identity();
-        for entry in crate::serial_effect_power::EffectPower::new(devices)
-            .map_err(|_| AudioStorageError::UnsupportedGraph)?
-        {
-            let (device, bypassed) = entry.map_err(|_| AudioStorageError::UnsupportedGraph)?;
+        let mut power = crate::serial_effect_power::EffectPower::new(devices)
+            .map_err(|_| AudioStorageError::UnsupportedGraph)?;
+        while let Some(entry) = power.next_with_automation() {
+            let (device, bypassed, bypass_override) =
+                entry.map_err(|_| AudioStorageError::UnsupportedGraph)?;
             let mut automation = if let Some(effects) = effects {
-                crate::device_automation::prepare_closed_effect(device, effects, native_input)
-            } else if native_input.is_some() {
+                crate::device_automation::prepare_closed_effect_with_bypass(
+                    device,
+                    effects,
+                    native_input,
+                    &bypass_override,
+                )
+            } else {
                 let automation_registry = hex_devices::native_registry()
                     .map_err(|_| AudioStorageError::UnsupportedGraph)?;
-                crate::device_automation::prepare_with_registry_and_input(
+                crate::device_automation::prepare_with_registry_inputs_external_and_bypass(
                     device,
                     &automation_registry,
                     native_input,
+                    &[],
+                    &bypass_override,
                 )
-            } else {
-                crate::device_automation::prepare(device)
             }
             .map_err(|_| AudioStorageError::UnsupportedGraph)?;
             let modulation =

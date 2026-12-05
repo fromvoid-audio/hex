@@ -14,6 +14,11 @@ impl Target {
             DeviceAutomationTarget::Parameter(id) => Self::Parameter(id.value()),
             DeviceAutomationTarget::HostInputGain => Self::HostInputGain,
             DeviceAutomationTarget::HostOutputGain => Self::HostOutputGain,
+            DeviceAutomationTarget::HostBypass => {
+                return Err(StorageError::Invalid(
+                    "older schema cannot save device bypass automation",
+                ));
+            }
             DeviceAutomationTarget::Vst3 { parameter } => Self::Vst3 {
                 parameter,
                 class: lane

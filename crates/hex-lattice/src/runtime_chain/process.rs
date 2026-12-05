@@ -32,6 +32,8 @@ impl NativeRuntimeChain {
                 entry.scratch_transient_output_gain = entry.committed_transient_output_gain;
                 entry.scratch_matrix_ramp = entry.committed_matrix_ramp;
                 entry.scratch_bypass_ramp = entry.committed_bypass_ramp;
+                entry.scratch_effective_bypassed = entry.committed_effective_bypassed;
+                entry.scratch_bypass_initialized = entry.committed_bypass_initialized;
                 bypass_ramp::copy_dry(&mut entry.scratch_aligned_dry, &entry.committed_aligned_dry);
                 if !entry.direct_commit && !entry.powered_off(entry.committed_bypass_ramp) {
                     entry.runtime.begin();
@@ -48,6 +50,8 @@ impl NativeRuntimeChain {
             entry.scratch_transient_output_gain = entry.committed_transient_output_gain;
             entry.scratch_matrix_ramp = entry.committed_matrix_ramp;
             entry.scratch_bypass_ramp = entry.committed_bypass_ramp;
+            entry.scratch_effective_bypassed = entry.committed_effective_bypassed;
+            entry.scratch_bypass_initialized = entry.committed_bypass_initialized;
             bypass_ramp::copy_dry(&mut entry.scratch_aligned_dry, &entry.committed_aligned_dry);
             if !entry.powered_off(entry.committed_bypass_ramp) {
                 entry.runtime.begin();
@@ -269,7 +273,7 @@ impl NativeRuntimeChain {
             return Err(DeviceContractError::InvalidDescriptor);
         }
         if entry.powered_off(entry.committed_bypass_ramp)
-            || (entry.bypassed && input.operation.target().is_host())
+            || (entry.bypassed && input.operation.target().is_host_gain())
         {
             return Err(DeviceContractError::UnsupportedProcessingClass);
         }
@@ -495,6 +499,7 @@ impl NativeRuntimeChain {
                             || matches!(
                                 operation.target(),
                                 hex_lattice_contract::DeviceAutomationTarget::Parameter(_)
+                                    | hex_lattice_contract::DeviceAutomationTarget::HostBypass
                             ))
                     {
                         applied = Some(NativeTransientApplication {
@@ -550,6 +555,8 @@ impl NativeRuntimeChain {
                 entry.committed_matrix_ramp = entry.scratch_matrix_ramp;
                 let was_powered_off = entry.powered_off(entry.committed_bypass_ramp);
                 entry.committed_bypass_ramp = entry.scratch_bypass_ramp;
+                entry.committed_effective_bypassed = entry.scratch_effective_bypassed;
+                entry.committed_bypass_initialized = entry.scratch_bypass_initialized;
                 std::mem::swap(
                     &mut entry.committed_aligned_dry,
                     &mut entry.scratch_aligned_dry,
@@ -562,7 +569,7 @@ impl NativeRuntimeChain {
                         entry.runtime.reset();
                     }
                     if entry.metering
-                        && !entry.bypassed
+                        && !entry.committed_effective_bypassed
                         && let Some(reading) = entry.runtime.take_dynamics_meter()
                     {
                         entry.meter.observe_dynamics(reading);
@@ -583,6 +590,8 @@ impl NativeRuntimeChain {
             entry.committed_matrix_ramp = entry.scratch_matrix_ramp;
             let was_powered_off = entry.powered_off(entry.committed_bypass_ramp);
             entry.committed_bypass_ramp = entry.scratch_bypass_ramp;
+            entry.committed_effective_bypassed = entry.scratch_effective_bypassed;
+            entry.committed_bypass_initialized = entry.scratch_bypass_initialized;
             std::mem::swap(
                 &mut entry.committed_aligned_dry,
                 &mut entry.scratch_aligned_dry,
@@ -593,7 +602,9 @@ impl NativeRuntimeChain {
                     entry.runtime.reset();
                 }
                 let reading = entry.runtime.take_dynamics_meter();
-                if let Some(reading) = reading.filter(|_| entry.metering && !entry.bypassed) {
+                if let Some(reading) =
+                    reading.filter(|_| entry.metering && !entry.committed_effective_bypassed)
+                {
                     entry.meter.observe_dynamics(reading);
                 }
             }
@@ -610,6 +621,8 @@ impl NativeRuntimeChain {
             entry.scratch_transient_output_gain = entry.committed_transient_output_gain;
             entry.scratch_matrix_ramp = entry.committed_matrix_ramp;
             entry.scratch_bypass_ramp = entry.committed_bypass_ramp;
+            entry.scratch_effective_bypassed = entry.committed_effective_bypassed;
+            entry.scratch_bypass_initialized = entry.committed_bypass_initialized;
             bypass_ramp::copy_dry(&mut entry.scratch_aligned_dry, &entry.committed_aligned_dry);
             if !entry.direct_commit && !entry.powered_off(entry.committed_bypass_ramp) {
                 entry.runtime.rollback();
@@ -633,6 +646,10 @@ impl NativeRuntimeChain {
             entry.scratch_matrix_ramp = matrix_ramp::MatrixRamp::INACTIVE;
             entry.committed_bypass_ramp = bypass_ramp::BypassRamp::INACTIVE;
             entry.scratch_bypass_ramp = bypass_ramp::BypassRamp::INACTIVE;
+            entry.committed_effective_bypassed = entry.bypassed;
+            entry.scratch_effective_bypassed = entry.bypassed;
+            entry.committed_bypass_initialized = !entry.automation.has_host_bypass();
+            entry.scratch_bypass_initialized = !entry.automation.has_host_bypass();
             if let Some(history) = &mut entry.committed_aligned_dry {
                 history.reset();
             }

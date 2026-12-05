@@ -318,7 +318,7 @@ pub(super) fn render_parameter(
     let style = super::automation_tint::style(parameter_style(presentation), automated);
     let descriptor = parameter.descriptor;
     let target = automation_target(key.parameter);
-    let value = if target.is_host() {
+    let value = if target.is_host_gain() {
         parameter_display_override(view, key)
             .or_else(|| {
                 let owner = view.device_panel.owner?;

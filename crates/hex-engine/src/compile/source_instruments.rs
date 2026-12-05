@@ -77,7 +77,7 @@ pub(crate) fn prepare_source_instruments_with_cache(
                 samplers,
             )?),
         };
-        let enabled = !device.bypassed();
+        let enabled = !device.bypassed() || device.has_reading_host_bypass_automation();
         let latency = if enabled {
             config.algorithmic_latency_frames()
         } else {
@@ -163,18 +163,23 @@ pub(super) fn prepare_foreign_instrument(
             "vst3 instrument worker binding or processing role differs",
         ));
     }
-    let automation = crate::foreign_automation::candidate::prepare_device(
+    let host_bypass = crate::device_automation::prepare_host_bypass_only(device)?;
+    let foreign_program = crate::foreign_automation::candidate::prepare_device(
         device,
         identity,
         registry,
         facts,
         arrangement.tempo_map(),
         arrangement.loop_region(),
-    )?
-    .map_or_else(
-        hex_lattice::PreparedParameterAutomation::default,
-        hex_lattice::PreparedParameterAutomation::for_foreign,
-    );
+    )?;
+    let automation = match (host_bypass, foreign_program) {
+        (Some(bypass), Some(program)) => bypass.with_foreign(program).map_err(|_| {
+            Invalid("vst3 instrument playback does not support native parameter automation")
+        })?,
+        (Some(bypass), None) => bypass,
+        (None, Some(program)) => hex_lattice::PreparedParameterAutomation::for_foreign(program),
+        (None, None) => hex_lattice::PreparedParameterAutomation::default(),
+    };
     Ok(Some(hex_lattice::PreparedRuntimeInstance {
         modulation: None,
         automation,

@@ -125,7 +125,7 @@ pub fn native_parameter_input_target(
         let registry = hex_devices::native_registry()
             .map_err(|_| Invalid("native effect registry is invalid"))?;
         let (state, source_effect_receiver) = if instrument.id() == device {
-            if instrument.bypassed()
+            if (instrument.bypassed() && target != DeviceAutomationTarget::HostBypass)
                 || !instrument_automation_chain_supported(source, &registry)
                 || !instrument_target_supported(instrument.state(), target)
             {
@@ -142,8 +142,8 @@ pub fn native_parameter_input_target(
                 .ok_or(Invalid(
                     "native source effect is not in the post-instrument stage",
                 ))?;
-            if instrument.bypassed()
-                || effect.bypassed()
+            if (instrument.bypassed() || effect.bypassed())
+                && target != DeviceAutomationTarget::HostBypass
                 || !source_effect_target_supported(source, effect, target, &registry)
             {
                 return Err(Invalid(
@@ -178,7 +178,11 @@ pub fn native_parameter_input_target(
     }
     let registry =
         hex_devices::native_registry().map_err(|_| Invalid("native effect registry is invalid"))?;
-    if !target_supported(&registry, current.state(), target) {
+    if matches!(
+        current.state().type_id(),
+        hex_lattice_contract::VST3_DEVICE_TYPE_ID | hex_lattice_contract::CLAP_DEVICE_TYPE_ID
+    ) || !target_supported(&registry, current.state(), target)
+    {
         return Err(Invalid("native parameter input target is unsupported"));
     }
     Ok(NativeParameterInputTarget {
@@ -246,6 +250,7 @@ pub fn armed_track_native_parameter_targets(
             for kind in [
                 DeviceAutomationTarget::HostInputGain,
                 DeviceAutomationTarget::HostOutputGain,
+                DeviceAutomationTarget::HostBypass,
             ] {
                 if targets.len() >= MAX_EXTERNAL_PARAMETER_TARGETS {
                     break;
@@ -256,6 +261,15 @@ pub fn armed_track_native_parameter_targets(
                     targets.push(resolved);
                 }
             }
+        } else if targets.len() < MAX_EXTERNAL_PARAMETER_TARGETS
+            && let Ok(resolved) = native_parameter_input_target(
+                project,
+                device.id(),
+                DeviceAutomationTarget::HostBypass,
+            )
+            && !targets.contains(&resolved)
+        {
+            targets.push(resolved);
         }
         Ok(())
     };
@@ -326,6 +340,9 @@ pub fn native_device_automation_target_supported(
     state: &NativeDeviceState,
     target: DeviceAutomationTarget,
 ) -> bool {
+    if target == DeviceAutomationTarget::HostBypass {
+        return true;
+    }
     if class == NativeDeviceClass::Instrument {
         return instrument_target_supported(state, target);
     }
@@ -337,12 +354,13 @@ pub fn native_device_automation_target_supported(
     };
     target_supported(&registry, state, target)
 }
-/// Actual-owner query for supported effects and FM4 provider lanes. A receiving
-/// FM4 can retain an admitted native effect suffix. The generator program runs
-/// before that suffix, which processes the shared sum once for all contributors.
-/// Unbinding the receiver leaves lanes dormant until a new receiver is bound.
-/// This metadata query grants no runtime/resource custody; preparation validates
-/// the actual factory grants and bounded program storage before publication.
+/// Actual-owner query for supported effects, instruments, MIDI processors,
+/// and host bypass lanes. A receiving FM4 can retain an admitted native effect
+/// suffix. The generator program runs before that suffix, which processes the
+/// shared sum once for all contributors. Unbinding the receiver leaves lanes
+/// dormant until a new receiver is bound. This metadata query grants no
+/// runtime/resource custody; preparation validates the actual factory grants
+/// and bounded program storage before publication.
 pub fn project_device_automation_target_supported(
     project: &hex_project::Project,
     device: hex_project::DeviceId,
@@ -356,6 +374,9 @@ pub fn project_device_automation_target_supported(
         .iter()
         .find(|source| source.instrument().id() == device)
     {
+        if target == DeviceAutomationTarget::HostBypass {
+            return source.receiver().is_some();
+        }
         return source.receiver().is_some()
             && instrument_automation_chain_supported(source, &registry)
             && instrument_target_supported(source.instrument().state(), target);
@@ -363,6 +384,14 @@ pub fn project_device_automation_target_supported(
     let Some(location) = project.device_location(device) else {
         return false;
     };
+    if target == DeviceAutomationTarget::HostBypass {
+        return match location.owner {
+            hex_project::DeviceOwner::Source(source) => project
+                .native_source(source)
+                .is_some_and(|source| source.receiver().is_some()),
+            _ => true,
+        };
+    }
     match location.owner {
         hex_project::DeviceOwner::Source(source) => {
             project.native_source(source).is_some_and(|source| {
@@ -426,6 +455,7 @@ fn target_supported(
     match target {
         DeviceAutomationTarget::Parameter(id) => supported(registry, state, id),
         DeviceAutomationTarget::Vst3 { .. } => false,
+        DeviceAutomationTarget::HostBypass => true,
         DeviceAutomationTarget::HostInputGain | DeviceAutomationTarget::HostOutputGain => {
             // Registry presence alone must not grant foreign providers a host
             // law that would bypass their aligned dry-input history.
@@ -457,6 +487,9 @@ fn supported(
             })
 }
 fn instrument_target_supported(state: &NativeDeviceState, target: DeviceAutomationTarget) -> bool {
+    if target == DeviceAutomationTarget::HostBypass {
+        return true;
+    }
     let DeviceAutomationTarget::Parameter(id) = target else {
         return false;
     };
@@ -490,6 +523,9 @@ pub(crate) fn validate_project_with_registry(
     if project.native_sources().iter().any(|source| {
         source.devices().any(|device| {
             device.automation().iter().any(|lane| {
+                if lane.target == DeviceAutomationTarget::HostBypass {
+                    return false;
+                }
                 if device.id() == source.instrument().id() {
                     !(crate::compile::is_vst3_instrument(device)
                         && matches!(lane.target, DeviceAutomationTarget::Vst3 { .. })
@@ -499,6 +535,16 @@ pub(crate) fn validate_project_with_registry(
                     !source_effect_target_supported(source, device, lane.target, registry)
                 }
             })
+        })
+    }) {
+        return Err(Invalid(DEVICE_AUTOMATION_PLAYBACK_UNSUPPORTED));
+    }
+    if project.tracks().iter().any(|track| {
+        track.midi_processor().is_some_and(|device| {
+            device
+                .automation()
+                .iter()
+                .any(|lane| lane.target != DeviceAutomationTarget::HostBypass)
         })
     }) {
         return Err(Invalid(DEVICE_AUTOMATION_PLAYBACK_UNSUPPORTED));
@@ -670,6 +716,7 @@ fn prepared_counts(
     let provider = eligible().filter(|lane| !lane.target.is_host()).count();
     Ok((provider, eligible().count() - provider, points))
 }
+#[cfg(test)]
 pub(crate) fn prepare(
     device: &hex_project::Device,
 ) -> Result<hex_lattice::PreparedParameterAutomation, Invalid> {
@@ -677,6 +724,7 @@ pub(crate) fn prepare(
         hex_devices::native_registry().map_err(|_| Invalid("native effect registry is invalid"))?;
     prepare_with_registry(device, &registry)
 }
+#[cfg(test)]
 pub(crate) fn prepare_with_registry(
     device: &hex_project::Device,
     registry: &hex_lattice::NativeDeviceRegistry<'_>,
@@ -688,6 +736,7 @@ pub(crate) fn prepare_with_registry(
 /// when no reading lane exists. Budget callers must charge that slot plus the
 /// old ID/metadata growth overlap returned before arm_provider_input; host-only
 /// arming adds inline target metadata and never invents a provider runtime.
+#[cfg(test)]
 pub(crate) fn prepare_with_registry_and_input(
     device: &hex_project::Device,
     registry: &hex_lattice::NativeDeviceRegistry<'_>,
@@ -700,21 +749,40 @@ pub(crate) fn prepare_with_registry_and_input(
 /// live-input arm. External targets only add reading slots; they do not arm a
 /// gesture, add authored points or own a source. Budget callers must account
 /// for each missing slot and transient vector growth before using this path.
+#[cfg(test)]
 pub(crate) fn prepare_with_registry_inputs_and_external(
     device: &hex_project::Device,
     registry: &hex_lattice::NativeDeviceRegistry<'_>,
     input: Option<NativeParameterInputTarget>,
     external: &[NativeParameterInputTarget],
 ) -> Result<hex_lattice::PreparedParameterAutomation, Invalid> {
-    prepare_with_reading_routes(device, registry, input, external, false)
+    prepare_with_reading_routes(
+        device,
+        registry,
+        input,
+        external,
+        false,
+        &crate::serial_effect_power::EffectiveBypassAutomation::Unchanged,
+    )
 }
 
-pub(crate) fn prepare_closed_effect(
+pub(crate) fn prepare_with_registry_inputs_external_and_bypass(
     device: &hex_project::Device,
     registry: &hex_lattice::NativeDeviceRegistry<'_>,
     input: Option<NativeParameterInputTarget>,
+    external: &[NativeParameterInputTarget],
+    bypass_override: &crate::serial_effect_power::EffectiveBypassAutomation,
 ) -> Result<hex_lattice::PreparedParameterAutomation, Invalid> {
-    prepare_with_reading_routes(device, registry, input, &[], true)
+    prepare_with_reading_routes(device, registry, input, external, false, bypass_override)
+}
+
+pub(crate) fn prepare_closed_effect_with_bypass(
+    device: &hex_project::Device,
+    registry: &hex_lattice::NativeDeviceRegistry<'_>,
+    input: Option<NativeParameterInputTarget>,
+    bypass_override: &crate::serial_effect_power::EffectiveBypassAutomation,
+) -> Result<hex_lattice::PreparedParameterAutomation, Invalid> {
+    prepare_with_reading_routes(device, registry, input, &[], true, bypass_override)
 }
 
 fn prepare_with_reading_routes(
@@ -723,11 +791,13 @@ fn prepare_with_reading_routes(
     input: Option<NativeParameterInputTarget>,
     external: &[NativeParameterInputTarget],
     foreign_preflighted: bool,
+    bypass_override: &crate::serial_effect_power::EffectiveBypassAutomation,
 ) -> Result<hex_lattice::PreparedParameterAutomation, Invalid> {
     if external.len() > MAX_EXTERNAL_PARAMETER_TARGETS {
         return Err(Invalid("recorded parameter target limit exceeded"));
     }
-    let mut program = prepare_envelopes_with_registry(device, registry, foreign_preflighted)?;
+    let mut program =
+        prepare_envelopes_with_registry(device, registry, foreign_preflighted, bypass_override)?;
     // Reading selects values; retained targets keep the same prepared family,
     // latency and resource promise through Base/Authored changes. Existing
     // base-fallback slots hold metadata without points, a clock or a live arm.
@@ -741,7 +811,17 @@ fn prepare_with_reading_routes(
                         Invalid("retained native target preparation exceeds its budget")
                     })?;
             }
-            DeviceAutomationTarget::HostInputGain | DeviceAutomationTarget::HostOutputGain => {
+            DeviceAutomationTarget::HostInputGain
+            | DeviceAutomationTarget::HostOutputGain
+            | DeviceAutomationTarget::HostBypass => {
+                if lane.target == DeviceAutomationTarget::HostBypass
+                    && !matches!(
+                        bypass_override,
+                        crate::serial_effect_power::EffectiveBypassAutomation::Unchanged
+                    )
+                {
+                    continue;
+                }
                 program
                     .prepare_external_host(lane.target)
                     .map_err(|_| Invalid("retained host target preparation exceeds its budget"))?;
@@ -832,23 +912,108 @@ fn provider_description(
             .ok_or(Invalid("native parameter input semantics are undeclared"))?;
     Ok((descriptor, semantics))
 }
+/// Compile only a device's reading `HostBypass` automation lane (plus any
+/// recorded touch spans), independent of provider descriptor lookup. Used for
+/// MIDI processors and foreign instruments whose provider parameters travel
+/// on separate paths.
+pub(crate) fn prepare_host_bypass_only(
+    device: &hex_project::Device,
+) -> Result<Option<hex_lattice::PreparedParameterAutomation>, Invalid> {
+    let Some(lane) = device
+        .automation_target(DeviceAutomationTarget::HostBypass)
+        .filter(|lane| lane.is_reading())
+    else {
+        return Ok(None);
+    };
+    let count = lane.point_count();
+    let mut points = Vec::new();
+    points
+        .try_reserve_exact(count)
+        .map_err(|_| Invalid("could not reserve bypass automation points"))?;
+    points.extend(
+        lane.points
+            .iter()
+            .map(|point| hex_lattice::ParameterAutomationPoint {
+                beat_raw: point.beat.raw(),
+                normalized: point.value.get(),
+                step: point.outgoing == hex_project::AutomationInterpolation::Step,
+                curve_tension_millis: point.outgoing.curve_tension_millis(),
+            }),
+    );
+    let host = vec![hex_lattice::HostAutomationLane {
+        target: DeviceAutomationTarget::HostBypass,
+        points: 0..points.len(),
+    }];
+    let mut touch = Vec::new();
+    touch
+        .try_reserve_exact(lane.touch.len())
+        .map_err(|_| Invalid("could not reserve bypass automation touch spans"))?;
+    for span in &lane.touch {
+        let start = points.len();
+        points.extend(
+            span.steps
+                .iter()
+                .map(|step| hex_lattice::ParameterAutomationPoint {
+                    beat_raw: step.beat.raw(),
+                    normalized: step.value.get(),
+                    step: true,
+                    curve_tension_millis: 0,
+                }),
+        );
+        touch.push(hex_lattice::ParameterAutomationTouchSpan {
+            target: DeviceAutomationTarget::HostBypass,
+            start_beat: span.start.raw(),
+            end_beat: span.end.raw(),
+            points: start..points.len(),
+        });
+    }
+    hex_lattice::PreparedParameterAutomation::new_with_host_and_touch(
+        Vec::new(),
+        host,
+        points,
+        touch,
+    )
+    .map(Some)
+    .map_err(|_| Invalid("device bypass automation program is invalid or exceeds its budget"))
+}
+
 fn prepare_envelopes_with_registry(
     device: &hex_project::Device,
     registry: &hex_lattice::NativeDeviceRegistry<'_>,
     foreign_preflighted: bool,
+    bypass_override: &crate::serial_effect_power::EffectiveBypassAutomation,
 ) -> Result<hex_lattice::PreparedParameterAutomation, Invalid> {
-    let local = |lane: &&hex_project::DeviceAutomation| {
-        !foreign_preflighted || !matches!(lane.target, DeviceAutomationTarget::Vst3 { .. })
+    use crate::serial_effect_power::EffectiveBypassAutomation;
+    let skip_own_bypass = !matches!(bypass_override, EffectiveBypassAutomation::Unchanged);
+    let merged_bypass = match bypass_override {
+        EffectiveBypassAutomation::Merged(lane) => Some(lane),
+        EffectiveBypassAutomation::Unchanged
+        | EffectiveBypassAutomation::SuppressedByStaticAncestor => None,
     };
-    if !device.automation().iter().any(|lane| local(&lane)) {
+    let local = |lane: &&hex_project::DeviceAutomation| {
+        (!foreign_preflighted || !matches!(lane.target, DeviceAutomationTarget::Vst3 { .. }))
+            && (!skip_own_bypass || lane.target != DeviceAutomationTarget::HostBypass)
+    };
+    if !device.automation().iter().any(|lane| local(&lane)) && merged_bypass.is_none() {
         return Ok(Default::default());
     }
-    let definition = registry
-        .definition(device.state().type_id())
-        .ok_or(Invalid(DEVICE_AUTOMATION_PLAYBACK_UNSUPPORTED))?;
+    let needs_provider_definition = device
+        .reading_automation()
+        .filter(local)
+        .any(|lane| lane.target.provider_parameter().is_some());
+    let definition = if needs_provider_definition {
+        Some(
+            registry
+                .definition(device.state().type_id())
+                .ok_or(Invalid(DEVICE_AUTOMATION_PLAYBACK_UNSUPPORTED))?,
+        )
+    } else {
+        None
+    };
     let count = device
         .reading_automation()
         .filter(local)
+        .chain(merged_bypass)
         .try_fold(0usize, |sum, lane| sum.checked_add(lane.point_count()))
         .ok_or(Invalid("device automation point count overflow"))?;
     let mut lanes = Vec::new();
@@ -867,7 +1032,8 @@ fn prepare_envelopes_with_registry(
             .reading_automation()
             .filter(local)
             .filter(|lane| lane.target.is_host())
-            .count(),
+            .count()
+            + usize::from(merged_bypass.is_some()),
     )
     .map_err(|_| Invalid("could not reserve host automation lanes"))?;
     let mut points = Vec::new();
@@ -896,6 +1062,7 @@ fn prepare_envelopes_with_registry(
                 }),
         );
         if let Some(parameter) = lane.target.provider_parameter() {
+            let definition = definition.ok_or(Invalid(DEVICE_AUTOMATION_PLAYBACK_UNSUPPORTED))?;
             if cached_descriptors.is_none() {
                 let resolved = match definition
                     .static_descriptors_for_state(device.state())
@@ -941,11 +1108,33 @@ fn prepare_envelopes_with_registry(
             });
         }
     }
+    if let Some(lane) = merged_bypass {
+        let start = points.len();
+        points.extend(
+            lane.points
+                .iter()
+                .map(|point| hex_lattice::ParameterAutomationPoint {
+                    beat_raw: point.beat.raw(),
+                    normalized: point.value.get(),
+                    step: point.outgoing == hex_project::AutomationInterpolation::Step,
+                    curve_tension_millis: point.outgoing.curve_tension_millis(),
+                }),
+        );
+        host.push(hex_lattice::HostAutomationLane {
+            target: DeviceAutomationTarget::HostBypass,
+            points: start..points.len(),
+        });
+    }
     let mut touch = Vec::new();
+    let local_touch_count: usize = device
+        .reading_automation()
+        .filter(local)
+        .map(|lane| lane.touch.len())
+        .sum();
     touch
-        .try_reserve_exact(reading_touch_count(device))
+        .try_reserve_exact(local_touch_count)
         .map_err(|_| Invalid("could not reserve device automation touch spans"))?;
-    for lane in device.reading_automation() {
+    for lane in device.reading_automation().filter(local) {
         for span in &lane.touch {
             let start = points.len();
             points.extend(

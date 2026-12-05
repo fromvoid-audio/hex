@@ -154,7 +154,7 @@ pub(crate) fn validate_prepared_graph_budget(
         let Some(track_id) = track.canonical_track_id() else {
             return Err(MutableInstrumentRuntimeError::Budget);
         };
-        if let Some((_, _, prepared)) = session.mutable_midi_processor(track_id) {
+        if let Some((_, _, _, prepared)) = session.mutable_midi_processor(track_id) {
             midi_count = midi_count
                 .checked_add(1)
                 .ok_or(MutableInstrumentRuntimeError::Budget)?;

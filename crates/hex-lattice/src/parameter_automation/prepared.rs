@@ -7,6 +7,7 @@ pub struct PreparedParameterAutomation {
     pub(super) points: Vec<PreparedParameterAutomationPoint>,
     pub(super) host_input: Option<usize>,
     pub(super) host_output: Option<usize>,
+    pub(super) host_bypass: Option<usize>,
     pub(super) input_target: Option<DeviceAutomationTarget>,
     pub(super) allow_prepared_inputs: bool,
     pub(super) foreign: Option<PreparedForeignAutomation>,
@@ -20,6 +21,21 @@ impl PreparedParameterAutomation {
             foreign: Some(program),
             ..Self::default()
         }
+    }
+
+    /// Attach a prepared foreign SDK parameter program while preserving any
+    /// host-owned bypass automation lane. Refuses if native provider or host
+    /// gain targets are present.
+    pub fn with_foreign(mut self, program: PreparedForeignAutomation) -> Result<Self, Error> {
+        if !self.ids.is_empty()
+            || self.has_host_gain_targets()
+            || self.foreign.is_some()
+            || self.input_target.is_some()
+        {
+            return Err(Error::UnsupportedProcessingClass);
+        }
+        self.foreign = Some(program);
+        Ok(self)
     }
 
     pub fn foreign(&self) -> Option<&PreparedForeignAutomation> {
@@ -48,6 +64,7 @@ impl PreparedParameterAutomation {
             points,
             host_input,
             host_output,
+            host_bypass,
             input_target,
             allow_prepared_inputs,
             foreign,
@@ -58,6 +75,7 @@ impl PreparedParameterAutomation {
             && points == &other.points
             && host_input == &other.host_input
             && host_output == &other.host_output
+            && host_bypass == &other.host_bypass
             && input_target == &other.input_target
             && allow_prepared_inputs == &other.allow_prepared_inputs
             && touch == &other.touch
@@ -193,6 +211,7 @@ impl PreparedParameterAutomation {
         }
         let mut host_input = None;
         let mut host_output = None;
+        let mut host_bypass = None;
         let mut previous = None;
         for lane in host {
             if !lane.target.is_host()
@@ -206,11 +225,21 @@ impl PreparedParameterAutomation {
             let values = points
                 .get(lane.points.clone())
                 .ok_or(Error::InvalidDescriptor)?;
-            let constant = compile_points(Mapping::HostGain, values, &mut compiled_points, true)?;
+            let mapping = match lane.target {
+                DeviceAutomationTarget::HostInputGain | DeviceAutomationTarget::HostOutputGain => {
+                    Mapping::HostGain
+                }
+                DeviceAutomationTarget::HostBypass => Mapping::HostBypass,
+                DeviceAutomationTarget::Parameter(_) | DeviceAutomationTarget::Vst3 { .. } => {
+                    return Err(Error::InvalidDescriptor);
+                }
+            };
+            let constant = compile_points(mapping, values, &mut compiled_points, true)?;
             previous = Some(lane.target);
             match lane.target {
                 DeviceAutomationTarget::HostInputGain => host_input = Some(prepared.len()),
                 DeviceAutomationTarget::HostOutputGain => host_output = Some(prepared.len()),
+                DeviceAutomationTarget::HostBypass => host_bypass = Some(prepared.len()),
                 DeviceAutomationTarget::Parameter(_) | DeviceAutomationTarget::Vst3 { .. } => {
                     return Err(Error::InvalidDescriptor);
                 }
@@ -218,7 +247,7 @@ impl PreparedParameterAutomation {
             end = lane.points.end;
             prepared.push(PreparedParameterAutomationLane {
                 descriptor: None,
-                mapping: Mapping::HostGain,
+                mapping,
                 touch: 0..0,
                 source: PreparedLaneSource::Curve {
                     points: lane.points,
@@ -232,6 +261,7 @@ impl PreparedParameterAutomation {
             points: compiled_points,
             host_input,
             host_output,
+            host_bypass,
             input_target: None,
             allow_prepared_inputs: false,
             foreign: None,
@@ -256,6 +286,7 @@ impl PreparedParameterAutomation {
                 DeviceAutomationTarget::Parameter(id) => self.ids.binary_search(&id).ok(),
                 DeviceAutomationTarget::HostInputGain => self.host_input,
                 DeviceAutomationTarget::HostOutputGain => self.host_output,
+                DeviceAutomationTarget::HostBypass => self.host_bypass,
                 DeviceAutomationTarget::Vst3 { .. } => None,
             };
             let lane = self
@@ -399,15 +430,19 @@ impl PreparedParameterAutomation {
                 if let Some(slot) = &mut self.host_output {
                     *slot += 1;
                 }
+                if let Some(slot) = &mut self.host_bypass {
+                    *slot += 1;
+                }
             }
         }
         Ok(())
     }
     /// Host reading slots use the same normalization as authored host curves.
     pub fn prepare_external_host(&mut self, target: DeviceAutomationTarget) -> Result<(), Error> {
-        let slot = match target {
-            DeviceAutomationTarget::HostInputGain => self.host_input,
-            DeviceAutomationTarget::HostOutputGain => self.host_output,
+        let (slot, mapping) = match target {
+            DeviceAutomationTarget::HostInputGain => (self.host_input, Mapping::HostGain),
+            DeviceAutomationTarget::HostOutputGain => (self.host_output, Mapping::HostGain),
+            DeviceAutomationTarget::HostBypass => (self.host_bypass, Mapping::HostBypass),
             DeviceAutomationTarget::Parameter(_) | DeviceAutomationTarget::Vst3 { .. } => {
                 return Err(Error::InvalidDescriptor);
             }
@@ -424,13 +459,14 @@ impl PreparedParameterAutomation {
         let index = self.lanes.len();
         self.lanes.push(PreparedParameterAutomationLane {
             descriptor: None,
-            mapping: Mapping::HostGain,
+            mapping,
             touch: 0..0,
             source: PreparedLaneSource::BaseFallback,
         });
         match target {
             DeviceAutomationTarget::HostInputGain => self.host_input = Some(index),
             DeviceAutomationTarget::HostOutputGain => self.host_output = Some(index),
+            DeviceAutomationTarget::HostBypass => self.host_bypass = Some(index),
             DeviceAutomationTarget::Parameter(_) | DeviceAutomationTarget::Vst3 { .. } => {
                 return Err(Error::InvalidDescriptor);
             }
@@ -475,7 +511,9 @@ impl PreparedParameterAutomation {
             return false;
         }
         match target {
-            DeviceAutomationTarget::HostInputGain | DeviceAutomationTarget::HostOutputGain => true,
+            DeviceAutomationTarget::HostInputGain
+            | DeviceAutomationTarget::HostOutputGain
+            | DeviceAutomationTarget::HostBypass => true,
             DeviceAutomationTarget::Parameter(id) => self.ids.binary_search(&id).is_ok(),
             DeviceAutomationTarget::Vst3 { .. } => false,
         }
@@ -502,14 +540,29 @@ impl PreparedParameterAutomation {
             && self.points.is_empty()
             && self.ids.is_empty()
             && self.host_input.is_none()
-            && self.input_target != Some(DeviceAutomationTarget::HostInputGain)
+            && self.host_bypass.is_none()
+            && !matches!(
+                self.input_target,
+                Some(DeviceAutomationTarget::HostInputGain | DeviceAutomationTarget::HostBypass)
+            )
     }
     pub fn has_host_target(&self, target: DeviceAutomationTarget) -> bool {
         match target {
             DeviceAutomationTarget::HostInputGain => self.host_input.is_some(),
             DeviceAutomationTarget::HostOutputGain => self.host_output.is_some(),
+            DeviceAutomationTarget::HostBypass => self.host_bypass.is_some(),
             DeviceAutomationTarget::Parameter(_) | DeviceAutomationTarget::Vst3 { .. } => false,
         }
+    }
+    pub fn has_host_bypass(&self) -> bool {
+        self.host_bypass.is_some() || self.input_target == Some(DeviceAutomationTarget::HostBypass)
+    }
+    pub fn has_host_gain_targets(&self) -> bool {
+        self.host_input.is_some()
+            || self.host_output.is_some()
+            || self
+                .input_target
+                .is_some_and(DeviceAutomationTarget::is_host_gain)
     }
     /// True when two prepared programs have identical `HostOutputGain` lane
     /// curves and touch spans. Allocation-free for real-time handoff checks.
@@ -546,6 +599,7 @@ impl PreparedParameterAutomation {
     pub fn has_host_targets(&self) -> bool {
         self.host_input.is_some()
             || self.host_output.is_some()
+            || self.host_bypass.is_some()
             || self.input_target.is_some_and(|target| target.is_host())
     }
     pub fn parameter_ids(&self) -> &[ParameterId] {
@@ -659,6 +713,7 @@ impl PreparedParameterAutomation {
                     normalized: NormalizedAutomationValue(gain.normalized()),
                     linear: gain.linear(),
                 },
+                NativeTransientValue::HostBypass(bypassed) => CanonicalValue::HostBypass(bypassed),
             };
             block.input = Some((input.target(), value));
         }

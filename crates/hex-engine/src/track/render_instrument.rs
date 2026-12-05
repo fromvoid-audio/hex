@@ -191,7 +191,21 @@ impl Track {
                 let chunk_end = chunk_start.saturating_add(256).min(end_frame);
                 let output_start = (chunk_start - start_frame) as usize;
                 let output_end = (chunk_end - start_frame) as usize;
-                let target = &mut output[output_start..output_end];
+                let chunk_len = output_end - output_start;
+                let mut bypass_scratch = [[0.0_f32; 2]; 256];
+                let mut bypass_capture_scratch = [[0.0_f32; 2]; 256];
+                let target = if self.instrument_bypass_lane.is_some() {
+                    &mut bypass_scratch[..chunk_len]
+                } else {
+                    &mut output[output_start..output_end]
+                };
+                let mut chunk_capture = if self.instrument_bypass_lane.is_some() {
+                    capture
+                        .as_ref()
+                        .map(|_| &mut bypass_capture_scratch[..chunk_len])
+                } else {
+                    None
+                };
                 let chunk_performance_frame = performance_frame
                     .checked_add(chunk_start - start_frame)
                     .ok_or(Invalid("midi performance frame overflow"))?;
@@ -375,12 +389,17 @@ impl Track {
                                         sample[0] = (f64::from(sample[0]) * gain) as f32;
                                         sample[1] = (f64::from(sample[1]) * gain) as f32;
                                     }
+                                    let cap_slot = if let Some(cap) = chunk_capture.as_deref_mut() {
+                                        cap.get_mut((frame_position - chunk_start) as usize)
+                                    } else {
+                                        capture.as_deref_mut().and_then(|frames| {
+                                            frames.get_mut((frame_position - start_frame) as usize)
+                                        })
+                                    };
                                     source_mix.add_captured(
                                         &mut target[(frame_position - chunk_start) as usize],
                                         sample,
-                                        capture.as_deref_mut().and_then(|frames| {
-                                            frames.get_mut((frame_position - start_frame) as usize)
-                                        }),
+                                        cap_slot,
                                     );
                                 }
                                 Err(error) => {
@@ -393,6 +412,21 @@ impl Track {
                 );
                 if let Some(error) = failure {
                     return Err(error);
+                }
+                if let Some(bypass_lane) = &self.instrument_bypass_lane {
+                    for i in 0..chunk_len {
+                        let gain = bypass_lane.gain_at(chunk_start + i as u64);
+                        if gain != 0.0 {
+                            let s = bypass_scratch[i];
+                            output[output_start + i][0] += s[0] * gain;
+                            output[output_start + i][1] += s[1] * gain;
+                            if let Some(cap) = capture.as_deref_mut() {
+                                let c = bypass_capture_scratch[i];
+                                cap[output_start + i][0] += c[0] * gain;
+                                cap[output_start + i][1] += c[1] * gain;
+                            }
+                        }
+                    }
                 }
             }
         }

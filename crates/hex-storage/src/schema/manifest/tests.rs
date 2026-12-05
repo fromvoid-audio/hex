@@ -2081,6 +2081,121 @@ fn schema_139_round_trips_clap_opaque_state_undo_redo_future_version_and_refuses
 }
 
 #[test]
+fn schema_140_round_trips_device_bypass_automation_and_refuses_downgrade() {
+    use hex_lattice_contract::{DeviceAutomationTarget, DeviceTypeId, NativeDeviceState};
+    use hex_project::{AutomationInterpolation, AutomationPoint, AutomationValue, BeatTime};
+
+    let mut editor = Editor::new(Project::new(48_000).unwrap(), 16).unwrap();
+    let Created::Track(track) = editor
+        .execute(Command::from(hex_project::MidiCommand::AddMidiTrack {
+            name: "bypass track".into(),
+        }))
+        .unwrap()
+    else {
+        panic!("midi track");
+    };
+    let Created::Device(instrument) = editor
+        .execute(Command::from(
+            hex_project::DeviceCommand::InsertInstrument {
+                track,
+                state: NativeDeviceState::new(
+                    DeviceTypeId::from_static("hex.instrument.subtractive"),
+                    1,
+                    vec![],
+                )
+                .unwrap(),
+            },
+        ))
+        .unwrap()
+    else {
+        panic!("instrument");
+    };
+    let Created::Device(midi_proc) = editor
+        .execute(Command::from(
+            hex_project::DeviceCommand::InsertMidiProcessor {
+                track,
+                state: NativeDeviceState::new(
+                    DeviceTypeId::from_static("hex.midi.pitch"),
+                    1,
+                    vec![],
+                )
+                .unwrap(),
+            },
+        ))
+        .unwrap()
+    else {
+        panic!("midi processor");
+    };
+    let Created::Device(effect) = editor
+        .execute(Command::from(hex_project::DeviceCommand::InsertDevice {
+            track,
+            before: None,
+            state: NativeDeviceState::new(DeviceTypeId::from_static("hex.utility"), 1, vec![])
+                .unwrap(),
+        }))
+        .unwrap()
+    else {
+        panic!("effect");
+    };
+    // Without HostBypass automation, project stays below schema 140.
+    assert!(
+        crate::schema_version_for(editor.project())
+            < crate::DEVICE_BYPASS_AUTOMATION_SCHEMA_VERSION
+    );
+
+    let points = vec![
+        AutomationPoint {
+            beat: BeatTime::ZERO,
+            value: AutomationValue::new(0.0).unwrap(),
+            outgoing: AutomationInterpolation::Step,
+        },
+        AutomationPoint {
+            beat: BeatTime::from_quarters(2).unwrap(),
+            value: AutomationValue::new(1.0).unwrap(),
+            outgoing: AutomationInterpolation::Step,
+        },
+    ];
+    for device in [instrument, midi_proc, effect] {
+        editor
+            .execute(Command::from(
+                hex_project::AutomationCommand::ReplaceDeviceAutomationTarget {
+                    device,
+                    target: DeviceAutomationTarget::HostBypass,
+                    points: points.clone(),
+                },
+            ))
+            .unwrap();
+    }
+
+    let project = editor.project().clone();
+    assert_eq!(
+        crate::schema_version_for(&project),
+        crate::DEVICE_BYPASS_AUTOMATION_SCHEMA_VERSION
+    );
+    let encoded = crate::encode(&project).unwrap();
+    let json: Value = serde_json::from_slice(&encoded).unwrap();
+    assert_eq!(
+        json["version"],
+        crate::DEVICE_BYPASS_AUTOMATION_SCHEMA_VERSION
+    );
+    let caps = json["capabilities"].as_array().unwrap();
+    assert!(caps.iter().any(|cap| cap == "device_bypass_automation"));
+
+    let decoded = crate::decode(&encoded).unwrap();
+    assert_eq!(decoded, project);
+
+    // Schema 139 must refuse device_bypass_automation payloads cleanly.
+    let mut downgraded = json.clone();
+    downgraded["version"] = serde_json::json!(crate::CLAP_DEVICE_STATE_SCHEMA_VERSION);
+    assert!(crate::decode(&serde_json::to_vec(&downgraded).unwrap()).is_err());
+
+    // Newer schema than NEWEST_SCHEMA_VERSION is refused.
+    let mut future = json;
+    future["version"] = serde_json::json!(crate::NEWEST_SCHEMA_VERSION + 1);
+    assert!(crate::decode(&serde_json::to_vec(&future).unwrap()).is_err());
+}
+
+#[test]
 fn capability_manifest_version_registry_covers_exact_inclusive_range() {
     assert!(!crate::is_capability_manifest_schema(
         crate::CAPABILITY_MANIFEST_SCHEMA_VERSION - 1

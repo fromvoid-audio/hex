@@ -126,6 +126,117 @@ impl NativeRuntimeChain {
         frames: &mut [StereoFrame],
         context: EntryProcessContext<'_>,
     ) -> Result<(), DeviceContractError> {
+        if !entry.automation.has_host_bypass() || frames.is_empty() {
+            return Self::process_entry_with_foreign_run(entry, frames, context);
+        }
+        if entry.automation_frozen {
+            let saved_bypassed = entry.bypassed;
+            entry.bypassed = entry.committed_effective_bypassed;
+            let result = Self::process_entry_with_foreign_run(entry, frames, context);
+            entry.bypassed = saved_bypassed;
+            return result;
+        }
+        let EntryProcessContext {
+            key,
+            frame_offset,
+            clock,
+            output_clock,
+            foreign,
+            input,
+            external,
+        } = context;
+        let is_foreign = matches!(entry.runtime, RuntimeOwnership::Foreign(_));
+        let can_smooth = !is_foreign;
+        let mut offset = 0usize;
+        while offset < frames.len() {
+            let (run_bypassed, run_end) = {
+                let ext_window = external.filter(|window| {
+                    window.identity.owner() == entry.owner
+                        && window.identity.device_id() == entry.device_id
+                });
+                let seg = if let Some(window) = ext_window {
+                    let start = frame_offset
+                        .checked_sub(window.frame_offset)
+                        .ok_or(DeviceContractError::InvalidDescriptor)?;
+                    let end = start
+                        .checked_add(frames.len())
+                        .ok_or(DeviceContractError::InvalidDescriptor)?;
+                    if end > window.values.frames() {
+                        return Err(DeviceContractError::InvalidDescriptor);
+                    }
+                    Some(ExternalSegment {
+                        values: window.values,
+                        start,
+                        frames: frames.len(),
+                    })
+                } else {
+                    None
+                };
+                let block = entry.automation.block_with_optional_external(
+                    clock,
+                    frames.len(),
+                    input,
+                    seg.as_ref().map(|s| s as &dyn ExternalParameterAutomation),
+                )?;
+                let first = block.host_bypass_at(offset).unwrap_or(entry.bypassed);
+                let mut end = offset + 1;
+                while end < frames.len()
+                    && block.host_bypass_at(end).unwrap_or(entry.bypassed) == first
+                {
+                    end += 1;
+                }
+                (first, end)
+            };
+            if !entry.scratch_bypass_initialized {
+                entry.scratch_bypass_initialized = true;
+                entry.scratch_effective_bypassed = run_bypassed;
+            } else if run_bypassed != entry.scratch_effective_bypassed {
+                if can_smooth {
+                    entry.scratch_bypass_ramp = bypass_ramp::BypassRamp::inherited(
+                        entry.scratch_bypass_ramp,
+                        entry.scratch_effective_bypassed,
+                        run_bypassed,
+                        entry.sample_rate,
+                    );
+                }
+                entry.scratch_effective_bypassed = run_bypassed;
+            }
+            let shifted_clock = clock.map(|c| OffsetClock { clock: c, offset });
+            let shifted_output_clock = output_clock.map(|c| OffsetClock { clock: c, offset });
+            let shifted_frame_offset = frame_offset
+                .checked_add(offset)
+                .ok_or(DeviceContractError::InvalidDescriptor)?;
+            let saved_bypassed = entry.bypassed;
+            entry.bypassed = entry.scratch_effective_bypassed;
+            let result = Self::process_entry_with_foreign_run(
+                entry,
+                &mut frames[offset..run_end],
+                EntryProcessContext {
+                    key: key.map(|k| &k[offset..run_end]),
+                    frame_offset: shifted_frame_offset,
+                    clock: shifted_clock
+                        .as_ref()
+                        .map(|c| c as &dyn NativeInstrumentClock),
+                    output_clock: shifted_output_clock
+                        .as_ref()
+                        .map(|c| c as &dyn NativeInstrumentClock),
+                    foreign,
+                    input,
+                    external,
+                },
+            );
+            entry.bypassed = saved_bypassed;
+            result?;
+            offset = run_end;
+        }
+        Ok(())
+    }
+
+    fn process_entry_with_foreign_run(
+        entry: &mut RuntimeEntry,
+        frames: &mut [StereoFrame],
+        context: EntryProcessContext<'_>,
+    ) -> Result<(), DeviceContractError> {
         let EntryProcessContext {
             key,
             frame_offset,
@@ -136,8 +247,11 @@ impl NativeRuntimeChain {
             external,
         } = context;
         let aligned = entry.scratch_aligned_dry.is_some();
-        let aligned_bypass =
-            aligned && entry.bypassed && (!entry.supports_power_off || entry.removal_bypassing);
+        let aligned_bypass = aligned
+            && entry.bypassed
+            && (!entry.supports_power_off
+                || entry.removal_bypassing
+                || entry.automation.has_host_bypass());
         if !entry.scratch_bypass_ramp.is_active() && !aligned_bypass {
             if !entry.powered_off(entry.scratch_bypass_ramp)
                 && !entry.direct_commit

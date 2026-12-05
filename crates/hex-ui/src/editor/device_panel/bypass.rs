@@ -20,6 +20,10 @@ struct Pending {
 }
 
 impl State {
+    pub(in crate::editor) fn has_pending(&self, device: DeviceId) -> bool {
+        self.pending.iter().any(|p| p.device == device)
+    }
+
     pub(in crate::editor) fn displayed(&self, device: DeviceId, canonical: bool) -> bool {
         canonical ^ (self.pending.iter().filter(|p| p.device == device).count() % 2 == 1)
     }
@@ -49,7 +53,6 @@ impl super::DevicePanelState {
         self.bypass.retire_unsubmitted(request)
     }
 
-    #[cfg(all(test, feature = "ui-test-support"))]
     pub(in crate::editor) fn displayed_bypass(&self, device: DeviceId, canonical: bool) -> bool {
         self.bypass.displayed(device, canonical)
     }

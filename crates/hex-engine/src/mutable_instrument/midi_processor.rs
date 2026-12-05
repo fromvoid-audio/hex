@@ -18,9 +18,9 @@ use super::{
     MAX_MUTABLE_EVENTS_PER_QUERY, MAX_SIMULTANEOUS_VOICES_PER_TRACK, MutableInstrumentRuntimeError,
 };
 use hex_lattice::{
-    NativeInstrumentClock, NativeInstrumentEvent, midi_processor::NativeMidiProcessorError,
-    midi_processor::NativeMidiProcessorLimits, midi_processor::NativeMidiProcessorRuntimePair,
-    midi_processor::PreparedNativeMidiProcessor,
+    NativeInstrumentClock, NativeInstrumentEvent, PreparedParameterAutomation,
+    midi_processor::NativeMidiProcessorError, midi_processor::NativeMidiProcessorLimits,
+    midi_processor::NativeMidiProcessorRuntimePair, midi_processor::PreparedNativeMidiProcessor,
 };
 use std::num::NonZeroU64;
 
@@ -44,6 +44,7 @@ pub(crate) fn midi_processor_limits() -> NativeMidiProcessorLimits {
 pub(crate) struct MidiProcessorStage {
     identity: NonZeroU64,
     bypassed: bool,
+    bypass_automation: Option<PreparedParameterAutomation>,
     pair: NativeMidiProcessorRuntimePair,
     bypassed_primary: [Option<u64>; MAX_SIMULTANEOUS_VOICES_PER_TRACK],
     bypassed_scratch: [Option<u64>; MAX_SIMULTANEOUS_VOICES_PER_TRACK],
@@ -53,10 +54,11 @@ pub(crate) struct MidiProcessorStage {
 }
 
 impl MidiProcessorStage {
-    pub(crate) fn new_with_bypass(
+    pub(crate) fn new_with_bypass_and_automation(
         identity: NonZeroU64,
         prepared: &dyn PreparedNativeMidiProcessor,
         bypassed: bool,
+        bypass_automation: Option<PreparedParameterAutomation>,
     ) -> Result<Self, MutableInstrumentRuntimeError> {
         let pair = NativeMidiProcessorRuntimePair::new(prepared, midi_processor_limits())
             .map_err(MutableInstrumentRuntimeError::MidiProcessor)?;
@@ -67,6 +69,7 @@ impl MidiProcessorStage {
         Ok(Self {
             identity,
             bypassed,
+            bypass_automation,
             pair,
             bypassed_primary: [None; MAX_SIMULTANEOUS_VOICES_PER_TRACK],
             bypassed_scratch: [None; MAX_SIMULTANEOUS_VOICES_PER_TRACK],
@@ -77,7 +80,13 @@ impl MidiProcessorStage {
     }
 
     pub(crate) fn storage_bytes(&self) -> Option<usize> {
-        std::mem::size_of::<Self>().checked_add(self.pair.fixed_storage_pair_bytes()?)
+        let automation_bytes = match self.bypass_automation.as_ref() {
+            Some(automation) => automation.storage_bytes()?,
+            None => 0,
+        };
+        std::mem::size_of::<Self>()
+            .checked_add(self.pair.fixed_storage_pair_bytes()?)?
+            .checked_add(automation_bytes)
     }
 
     pub(crate) fn declared_pair_bytes(&self) -> usize {
@@ -105,9 +114,13 @@ impl MidiProcessorStage {
         events: &mut Vec<NativeInstrumentEvent>,
         frame_count: usize,
         clock: Option<&dyn NativeInstrumentClock>,
+        arrangement_clock: Option<&dyn NativeInstrumentClock>,
     ) -> Result<(), MutableInstrumentRuntimeError> {
         let capacity = events.capacity().min(self.output_events.len());
-        if !self.bypassed && !Self::has_bypassed(&self.bypassed_scratch) {
+        if self.bypass_automation.is_none()
+            && !self.bypassed
+            && !Self::has_bypassed(&self.bypassed_scratch)
+        {
             let written = self
                 .pair
                 .process_block(
@@ -121,6 +134,16 @@ impl MidiProcessorStage {
             events.extend_from_slice(&self.output_events[..written]);
             return Ok(());
         }
+        let bypass_block = self
+            .bypass_automation
+            .as_ref()
+            .map(|program| program.block(arrangement_clock, frame_count));
+        let bypassed_at = |offset: usize| -> bool {
+            bypass_block
+                .as_ref()
+                .and_then(|block| block.host_bypass_at(offset))
+                .unwrap_or(self.bypassed)
+        };
 
         // Validate basic batch ordering and bounds up front before touching scratch.
         if events.len() > MAX_MUTABLE_EVENTS_PER_QUERY {
@@ -159,7 +182,7 @@ impl MidiProcessorStage {
                             NativeMidiProcessorError::DuplicateOccurrence,
                         ));
                     }
-                    if self.bypassed {
+                    if bypassed_at(event.frame_offset()) {
                         if bypass_out_len >= capacity {
                             return Err(MutableInstrumentRuntimeError::MidiProcessor(
                                 NativeMidiProcessorError::OutputEventCapacityExceeded,
@@ -222,7 +245,7 @@ impl MidiProcessorStage {
                             NativeMidiProcessorError::InvalidEventPayload,
                         ));
                     }
-                    if self.bypassed {
+                    if bypassed_at(event.frame_offset()) {
                         if bypass_out_len >= capacity {
                             return Err(MutableInstrumentRuntimeError::MidiProcessor(
                                 NativeMidiProcessorError::OutputEventCapacityExceeded,
@@ -241,7 +264,7 @@ impl MidiProcessorStage {
                             NativeMidiProcessorError::InvalidEventPayload,
                         ));
                     }
-                    if self.bypassed {
+                    if bypassed_at(event.frame_offset()) {
                         if bypass_out_len >= capacity {
                             return Err(MutableInstrumentRuntimeError::MidiProcessor(
                                 NativeMidiProcessorError::OutputEventCapacityExceeded,
@@ -260,7 +283,7 @@ impl MidiProcessorStage {
                             NativeMidiProcessorError::InvalidEventPayload,
                         ));
                     }
-                    if self.bypassed {
+                    if bypassed_at(event.frame_offset()) {
                         if bypass_out_len >= capacity {
                             return Err(MutableInstrumentRuntimeError::MidiProcessor(
                                 NativeMidiProcessorError::OutputEventCapacityExceeded,

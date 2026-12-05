@@ -106,6 +106,10 @@ pub(crate) struct RuntimeEntry {
     pub(crate) device_type: DeviceTypeId,
     pub(crate) matrix: StereoMatrix,
     pub(crate) bypassed: bool,
+    pub(crate) committed_effective_bypassed: bool,
+    pub(crate) scratch_effective_bypassed: bool,
+    pub(crate) committed_bypass_initialized: bool,
+    pub(crate) scratch_bypass_initialized: bool,
     pub(crate) powered_off: bool,
     // A pending removal may still be cancelled after the dry ramp commits.
     // Keep its runtime reversible until publication decides its custody.
@@ -140,7 +144,11 @@ impl RuntimeEntry {
     }
 
     pub(crate) fn powered_off(&self, ramp: bypass_ramp::BypassRamp) -> bool {
-        self.supports_power_off && self.bypassed && !self.removal_bypassing && !ramp.is_active()
+        self.supports_power_off
+            && self.bypassed
+            && !self.removal_bypassing
+            && !self.automation.has_host_bypass()
+            && !ramp.is_active()
     }
 
     fn committed_is_quiescent(&self) -> bool {

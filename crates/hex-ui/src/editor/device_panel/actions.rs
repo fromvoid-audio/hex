@@ -82,12 +82,25 @@ pub(in crate::editor) fn bypass_action(
     cx: &mut Context<EditorView>,
 ) -> Stateful<Div> {
     let id = device.id();
-    let authored_bypassed = view.device_panel.bypass.displayed(id, device.bypassed());
+    let base_bypassed = if view.device_panel.bypass.has_pending(id) {
+        device.bypassed()
+    } else {
+        view.device_panel
+            .playback_values
+            .bypass(id)
+            .unwrap_or(device.bypassed())
+    };
+    let authored_bypassed = view.device_panel.bypass.displayed(id, base_bypassed);
     let ancestor_bypassed = view
         .state
         .as_ref()
         .is_some_and(|state| nested::ancestor_displayed_bypassed(view, &state.project, id));
     let effective_enabled = !authored_bypassed && !ancestor_bypassed;
+    let automated = super::automation_tint::authored(
+        Some(device),
+        hex_lattice_contract::DeviceAutomationTarget::HostBypass,
+    )
+    .is_some();
     let (on_color, off_color) = theme::device_enable_colors();
     let tooltip = if ancestor_bypassed {
         if authored_bypassed {
@@ -100,7 +113,7 @@ pub(in crate::editor) fn bypass_action(
     } else {
         "toggle device bypass"
     };
-    hex_widgets::device_state_indicator(
+    let control = hex_widgets::device_state_indicator(
         format!("device-bypass-{}", id.value()).into(),
         effective_enabled,
         on_color,
@@ -120,12 +133,34 @@ pub(in crate::editor) fn bypass_action(
         })
         .into()
     })
+    .on_mouse_down(
+        gpui::MouseButton::Right,
+        cx.listener(move |view, event: &gpui::MouseDownEvent, window, cx| {
+            view.open_parameter_automation_menu(
+                event.position,
+                id,
+                hex_lattice_contract::DeviceAutomationTarget::HostBypass,
+                window,
+                cx,
+            );
+            cx.stop_propagation();
+        }),
+    )
     .on_click(cx.listener(move |view, _, _, cx| {
         if finalize_controls(view, cx) {
+            view.remember_automation_parameter(
+                id,
+                hex_lattice_contract::DeviceAutomationTarget::HostBypass,
+            );
             view.toggle_device_bypass(id);
         }
         cx.notify();
-    }))
+    }));
+    if automated {
+        super::automation_tint::mark(control)
+    } else {
+        control
+    }
 }
 
 pub(in crate::editor) fn device_actions(

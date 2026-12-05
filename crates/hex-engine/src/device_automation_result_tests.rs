@@ -261,3 +261,438 @@ fn recorded_touch_replays_half_open_and_preserves_original_pcm_across_partitions
         }
     }
 }
+
+#[test]
+fn host_bypass_automation_drives_effects_nested_chains_instruments_midi_processors_and_vst3() {
+    use crate::{PreparedRevision, SessionPlayback, SessionPlaybackCommand, SineTable};
+    use hex_lattice_contract::{DeviceAutomationTarget, DeviceTypeId, NativeDeviceState};
+    use std::collections::BTreeMap;
+
+    let sample_rate = 8_000_u32;
+    let normalized = |v| AutomationValue::new(v).unwrap();
+    let step = |beat, v| AutomationPoint {
+        beat,
+        value: normalized(v),
+        outgoing: AutomationInterpolation::Step,
+    };
+
+    // 1. Track audio effect + nested serial parent/child bypass automation (starting from static bypassed=true).
+    {
+        let mut editor = Editor::new(Project::new(sample_rate).unwrap(), 16).unwrap();
+        let Created::Imported { track, asset, .. } = editor
+            .execute(Command::from(
+                hex_project::ClipCommand::ImportPreparedAudioTrack {
+                    name: "fx".into(),
+                    path: "fx-bypass.wav".into(),
+                    source_sample_rate: sample_rate,
+                    source_frames: 600,
+                    playback_frames: 600,
+                    conversion_version: hex_project::IDENTITY_CONVERSION,
+                },
+            ))
+            .unwrap()
+        else {
+            panic!("import");
+        };
+        // Parent utility with +0 dB (neutral), child utility with Mute=true (silences wet signal).
+        let parent_state = hex_devices::utility::UTILITY_DEFINITION
+            .default_state()
+            .unwrap();
+        let child_state = hex_devices::utility::UTILITY_DEFINITION
+            .default_state()
+            .unwrap();
+        let child_state = crate::patch_native_device_parameter(
+            &child_state,
+            hex_devices::utility::parameter::MUTE,
+            ParameterValue::Bool(true),
+        )
+        .unwrap();
+        let Created::Device(parent) = editor
+            .execute(Command::from(hex_project::DeviceCommand::InsertDevice {
+                track,
+                before: None,
+                state: parent_state,
+            }))
+            .unwrap()
+        else {
+            panic!("parent");
+        };
+        let Created::Device(_child) = editor
+            .execute(Command::from(
+                hex_project::DeviceCommand::InsertNestedDevice {
+                    parent,
+                    state: child_state,
+                },
+            ))
+            .unwrap()
+        else {
+            panic!("child");
+        };
+        // Mark parent statically bypassed; HostBypass automation overrides it.
+        editor
+            .execute(Command::from(hex_project::DeviceCommand::SetDeviceBypass {
+                device: parent,
+                bypassed: true,
+            }))
+            .unwrap();
+        let beat = |frame| editor.project().tempo_map().frame_to_beat(frame).unwrap();
+        // Parent active [0..200) -> child mutes audio (0.0);
+        // Parent bypassed [200..600) -> child bypassed too, dry 0.5 passes through!
+        editor
+            .execute(Command::from(
+                hex_project::AutomationCommand::ReplaceDeviceAutomationTarget {
+                    device: parent,
+                    target: DeviceAutomationTarget::HostBypass,
+                    points: vec![step(beat(0), 0.0), step(beat(200), 1.0)],
+                },
+            ))
+            .unwrap();
+        let media = BTreeMap::from([(
+            asset,
+            Audio::new(sample_rate, vec![[0.5, -0.5]; 600]).unwrap(),
+        )]);
+        let rev = Arc::new(
+            PreparedRevision::prepare(editor.project(), &media, Arc::new(SineTable::new()), None)
+                .unwrap(),
+        );
+        let mut playback = SessionPlayback::new(rev).unwrap();
+        playback.apply(SessionPlaybackCommand::Play).unwrap();
+        let mut out = vec![[0.0_f32; 2]; 400];
+        for chunk in out.chunks_mut(64) {
+            playback.render(chunk).unwrap();
+        }
+        // Before 200: parent active => child active => muted (0.0).
+        assert!(
+            out[50][0].abs() < 1e-5,
+            "expected muted at 50, got {:?}",
+            out[50]
+        );
+        // After 200 + 40-sample 5ms ramp: parent bypassed => child bypassed => dry 0.5.
+        assert!(
+            (out[300][0] - 0.5).abs() < 1e-4,
+            "expected dry 0.5 at 300, got {:?}",
+            out[300]
+        );
+    }
+
+    // 2. Native mutable instrument (Subtractive) starting statically bypassed, automated active then bypassed.
+    {
+        let mut editor = Editor::new(Project::new(sample_rate).unwrap(), 16).unwrap();
+        let Created::Track(track) = editor
+            .execute(Command::from(hex_project::MidiCommand::AddMidiTrack {
+                name: "sub".into(),
+            }))
+            .unwrap()
+        else {
+            panic!("track");
+        };
+        let Created::Device(inst) = editor
+            .execute(Command::from(
+                hex_project::DeviceCommand::InsertInstrument {
+                    track,
+                    state: crate::default_native_device_state_for_class(
+                        crate::NativeDeviceClass::Instrument,
+                        DeviceTypeId::from_static("hex.instrument.subtractive"),
+                    )
+                    .unwrap(),
+                },
+            ))
+            .unwrap()
+        else {
+            panic!("instrument");
+        };
+        editor
+            .execute(Command::from(
+                hex_project::MidiCommand::PlaceMidiClipWithNotes {
+                    track,
+                    start: BeatTime::ZERO,
+                    length: BeatTime::from_quarters(4).unwrap(),
+                    notes: vec![hex_project::MidiNoteInsert {
+                        active: true,
+                        start: BeatTime::ZERO,
+                        duration: BeatTime::from_quarters(4).unwrap(),
+                        pitch: 60,
+                        channel: 0,
+                        velocity: 110,
+                    }],
+                },
+            ))
+            .unwrap();
+        // Statically bypassed, yet HostBypass lane turns it active [0..300) then bypassed [300..).
+        editor
+            .execute(Command::from(hex_project::DeviceCommand::SetDeviceBypass {
+                device: inst,
+                bypassed: true,
+            }))
+            .unwrap();
+        let beat = |frame| editor.project().tempo_map().frame_to_beat(frame).unwrap();
+        editor
+            .execute(Command::from(
+                hex_project::AutomationCommand::ReplaceDeviceAutomationTarget {
+                    device: inst,
+                    target: DeviceAutomationTarget::HostBypass,
+                    points: vec![step(beat(0), 0.0), step(beat(300), 1.0)],
+                },
+            ))
+            .unwrap();
+        let rev = Arc::new(
+            PreparedRevision::prepare(
+                editor.project(),
+                &BTreeMap::new(),
+                Arc::new(SineTable::new()),
+                None,
+            )
+            .unwrap(),
+        );
+        let mut playback = SessionPlayback::new(rev).unwrap();
+        playback.apply(SessionPlaybackCommand::Play).unwrap();
+        let mut out = vec![[0.0_f32; 2]; 500];
+        for chunk in out.chunks_mut(64) {
+            playback.render(chunk).unwrap();
+        }
+        let active_peak = out[50..250]
+            .iter()
+            .fold(0.0_f32, |m, f| m.max(f[0].abs()).max(f[1].abs()));
+        let bypassed_peak = out[380..500]
+            .iter()
+            .fold(0.0_f32, |m, f| m.max(f[0].abs()).max(f[1].abs()));
+        assert!(
+            active_peak > 0.01,
+            "instrument must sound when automated active, peak={active_peak}"
+        );
+        assert!(
+            bypassed_peak < 1e-5,
+            "instrument must be silent when automated bypassed, peak={bypassed_peak}"
+        );
+    }
+
+    // 3. Analytic Sine instrument HostBypass automation in both Renderer and SessionPlayback.
+    {
+        let mut editor = Editor::new(Project::new(sample_rate).unwrap(), 16).unwrap();
+        let Created::Track(track) = editor
+            .execute(Command::from(hex_project::MidiCommand::AddMidiTrack {
+                name: "sine".into(),
+            }))
+            .unwrap()
+        else {
+            panic!("track");
+        };
+        let Created::Device(inst) = editor
+            .execute(Command::from(
+                hex_project::DeviceCommand::InsertInstrument {
+                    track,
+                    state: crate::default_native_device_state_for_class(
+                        crate::NativeDeviceClass::Instrument,
+                        DeviceTypeId::from_static("hex.instrument.sine"),
+                    )
+                    .unwrap(),
+                },
+            ))
+            .unwrap()
+        else {
+            panic!("sine");
+        };
+        editor
+            .execute(Command::from(
+                hex_project::MidiCommand::PlaceMidiClipWithNotes {
+                    track,
+                    start: BeatTime::ZERO,
+                    length: BeatTime::from_quarters(4).unwrap(),
+                    notes: vec![hex_project::MidiNoteInsert {
+                        active: true,
+                        start: BeatTime::ZERO,
+                        duration: BeatTime::from_quarters(4).unwrap(),
+                        pitch: 69,
+                        channel: 0,
+                        velocity: 100,
+                    }],
+                },
+            ))
+            .unwrap();
+        editor
+            .execute(Command::from(hex_project::DeviceCommand::SetDeviceBypass {
+                device: inst,
+                bypassed: true,
+            }))
+            .unwrap();
+        let beat = |frame| editor.project().tempo_map().frame_to_beat(frame).unwrap();
+        editor
+            .execute(Command::from(
+                hex_project::AutomationCommand::ReplaceDeviceAutomationTarget {
+                    device: inst,
+                    target: DeviceAutomationTarget::HostBypass,
+                    points: vec![step(beat(0), 0.0), step(beat(200), 1.0)],
+                },
+            ))
+            .unwrap();
+        let graph = compile::project(editor.project(), &BTreeMap::new()).unwrap();
+        let mut renderer = Renderer::new(&graph);
+        renderer.play();
+        let mut offline = vec![[0.0_f32; 2]; 400];
+        renderer.render(&mut offline).unwrap();
+        let active_peak = offline[20..180]
+            .iter()
+            .fold(0.0_f32, |m, f| m.max(f[0].abs()));
+        let bypassed_peak = offline[280..400]
+            .iter()
+            .fold(0.0_f32, |m, f| m.max(f[0].abs()));
+        assert!(
+            active_peak > 0.05,
+            "sine must sound when active, peak={active_peak}"
+        );
+        assert!(
+            bypassed_peak < 1e-5,
+            "sine must be silent when bypassed, peak={bypassed_peak}"
+        );
+    }
+
+    // 4. MIDI Processor (Pitch +12st) HostBypass automation toggling mid-held-note with zero stuck notes.
+    {
+        let mut editor = Editor::new(Project::new(sample_rate).unwrap(), 16).unwrap();
+        let Created::Track(track) = editor
+            .execute(Command::from(hex_project::MidiCommand::AddMidiTrack {
+                name: "midi proc".into(),
+            }))
+            .unwrap()
+        else {
+            panic!("track");
+        };
+        let Created::Device(_inst) = editor
+            .execute(Command::from(
+                hex_project::DeviceCommand::InsertInstrument {
+                    track,
+                    state: crate::default_native_device_state_for_class(
+                        crate::NativeDeviceClass::Instrument,
+                        DeviceTypeId::from_static("hex.instrument.subtractive"),
+                    )
+                    .unwrap(),
+                },
+            ))
+            .unwrap()
+        else {
+            panic!("inst");
+        };
+        let pitch_state = crate::default_native_device_state_for_class(
+            crate::NativeDeviceClass::MidiProcessor,
+            DeviceTypeId::from_static("hex.midi.pitch"),
+        )
+        .unwrap();
+        let pitch_state = crate::patch_native_device_parameter_for_class(
+            crate::NativeDeviceClass::MidiProcessor,
+            &pitch_state,
+            hex_devices::midi_pitch::parameter::PITCH,
+            ParameterValue::Float(12.0),
+        )
+        .unwrap();
+        let Created::Device(midi_proc) = editor
+            .execute(Command::from(
+                hex_project::DeviceCommand::InsertMidiProcessor {
+                    track,
+                    state: pitch_state,
+                },
+            ))
+            .unwrap()
+        else {
+            panic!("midi proc");
+        };
+        let tempo = editor.project().tempo_map().clone();
+        let beat = |frame| tempo.frame_to_beat(frame).unwrap();
+        editor
+            .execute(Command::from(
+                hex_project::MidiCommand::PlaceMidiClipWithNotes {
+                    track,
+                    start: BeatTime::ZERO,
+                    length: BeatTime::from_quarters(4).unwrap(),
+                    notes: vec![hex_project::MidiNoteInsert {
+                        active: true,
+                        start: beat(0),
+                        duration: beat(400),
+                        pitch: 60,
+                        channel: 0,
+                        velocity: 100,
+                    }],
+                },
+            ))
+            .unwrap();
+        editor
+            .execute(Command::from(
+                hex_project::AutomationCommand::ReplaceDeviceAutomationTarget {
+                    device: midi_proc,
+                    target: DeviceAutomationTarget::HostBypass,
+                    points: vec![step(beat(0), 0.0), step(beat(200), 1.0)],
+                },
+            ))
+            .unwrap();
+
+        let rev = Arc::new(
+            PreparedRevision::prepare(
+                editor.project(),
+                &BTreeMap::new(),
+                Arc::new(SineTable::new()),
+                None,
+            )
+            .unwrap(),
+        );
+        let mut playback = SessionPlayback::new(rev).unwrap();
+        playback.apply(SessionPlaybackCommand::Play).unwrap();
+        let mut out = vec![[0.0_f32; 2]; 2_400];
+        for chunk in out.chunks_mut(128) {
+            playback.render(chunk).unwrap();
+        }
+        // Note sounded while held, and released cleanly (no stuck note after release tail).
+        let held_peak = out[50..350].iter().fold(0.0_f32, |m, f| m.max(f[0].abs()));
+        let tail_end_peak = out[2_200..2_400]
+            .iter()
+            .fold(0.0_f32, |m, f| m.max(f[0].abs()));
+        assert!(held_peak > 0.01, "held note should sound, peak={held_peak}");
+        assert!(
+            tail_end_peak < 1e-4,
+            "note must release cleanly without sticking, tail_peak={tail_end_peak}"
+        );
+    }
+
+    // 5. Foreign VST3 device admits HostBypass alongside VST3 parameter automation.
+    {
+        let mut editor = Editor::new(Project::new(sample_rate).unwrap(), 16).unwrap();
+        let Created::Track(track) = editor
+            .execute(Command::from(hex_project::MidiCommand::AddMidiTrack {
+                name: "vst3".into(),
+            }))
+            .unwrap()
+        else {
+            panic!("track");
+        };
+        let vst3_state =
+            NativeDeviceState::new(hex_lattice_contract::VST3_DEVICE_TYPE_ID, 1, vec![]).unwrap();
+        let Created::Device(vst3) = editor
+            .execute(Command::from(hex_project::DeviceCommand::InsertDevice {
+                track,
+                before: None,
+                state: vst3_state,
+            }))
+            .unwrap()
+        else {
+            panic!("vst3");
+        };
+        assert!(crate::project_device_automation_target_supported(
+            editor.project(),
+            vst3,
+            DeviceAutomationTarget::HostBypass,
+        ));
+        editor
+            .execute(Command::from(
+                hex_project::AutomationCommand::ReplaceDeviceAutomationTarget {
+                    device: vst3,
+                    target: DeviceAutomationTarget::HostBypass,
+                    points: vec![step(BeatTime::ZERO, 1.0)],
+                },
+            ))
+            .unwrap();
+        let prepared = crate::device_automation::prepare_host_bypass_only(
+            editor.project().device(vst3).unwrap(),
+        )
+        .unwrap()
+        .expect("HostBypass automation should prepare for VST3 device");
+        assert!(prepared.has_host_bypass());
+    }
+}

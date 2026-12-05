@@ -2,9 +2,10 @@
 //! and unified capability-manifest version gates.
 use super::capabilities::{
     contains_auto_first_section, contains_automation_curves_and_freeze, contains_clap_device_state,
-    contains_device_output_routes, contains_fade_endpoint_floors, contains_linked_scene_placements,
-    contains_midi_expression, contains_midi_processor, contains_session_follow_action,
-    contains_track_focal_ranges, contains_track_io_routing, contains_track_mark_types,
+    contains_device_bypass_automation, contains_device_output_routes,
+    contains_fade_endpoint_floors, contains_linked_scene_placements, contains_midi_expression,
+    contains_midi_processor, contains_session_follow_action, contains_track_focal_ranges,
+    contains_track_io_routing, contains_track_mark_types,
 };
 use super::dto::ProjectDe;
 use crate::{CAPABILITY_MANIFEST_SCHEMA_VERSION, Project, StorageError};
@@ -230,6 +231,15 @@ pub(crate) const SCHEMA_FEATURES: &[SchemaFeature] = &[
         crate::DEVICE_AUTOMATION_TOUCH_SCHEMA_VERSION,
         "older schema cannot save device automation touches",
         crate::schema::device_automation_touch::contains,
+    ),
+    SchemaFeature::manifest(
+        "device_bypass_automation",
+        crate::DEVICE_BYPASS_AUTOMATION_SCHEMA_VERSION,
+        "older schema cannot save device bypass automation",
+        contains_device_bypass_automation,
+        ManifestGate::DecodedProject {
+            refusal: "schemas before 140 cannot carry device_bypass_automation",
+        },
     ),
     SchemaFeature::legacy(
         "device_modulation",

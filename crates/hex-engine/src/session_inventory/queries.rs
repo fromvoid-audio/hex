@@ -403,11 +403,11 @@ impl PreparedSessionInventory {
         canonical: &Project,
         arrangement: &crate::Project,
     ) -> Result<(), crate::Invalid> {
-        for source in canonical
-            .native_sources()
-            .iter()
-            .filter(|source| source.receiver().is_some() && !source.instrument().bypassed())
-        {
+        for source in canonical.native_sources().iter().filter(|source| {
+            source.receiver().is_some()
+                && (!source.instrument().bypassed()
+                    || source.instrument().has_reading_host_bypass_automation())
+        }) {
             if !requires_shared_source_admission(
                 source.receiver(),
                 canonical
@@ -527,13 +527,21 @@ impl PreparedSessionInventory {
     ) -> Option<(
         std::num::NonZeroU64,
         bool,
+        Option<&hex_lattice::PreparedParameterAutomation>,
         &dyn hex_lattice::midi_processor::PreparedNativeMidiProcessor,
     )> {
         self.mutable_instruments
             .iter()
             .find(|instrument| instrument.track == track)
             .and_then(|instrument| instrument.midi_processor.as_ref())
-            .map(|proc| (proc.identity, proc.bypassed, proc.factory.as_ref()))
+            .map(|proc| {
+                (
+                    proc.identity,
+                    proc.bypassed,
+                    proc.bypass_automation.as_ref(),
+                    proc.factory.as_ref(),
+                )
+            })
     }
 
     pub(crate) fn mutable_history_retarget(

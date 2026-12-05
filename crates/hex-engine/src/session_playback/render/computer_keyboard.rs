@@ -325,6 +325,13 @@ impl SessionPlayback {
                         frames.len(),
                     )?;
                     let parameter_block = parameter_context.block();
+                    let instrument_bypass = parameter_block.as_ref().map(|block| {
+                        crate::mutable_instrument::InstrumentBypassInput {
+                            block,
+                            offset: 0,
+                            static_bypassed: track.instrument_bypassed,
+                        }
+                    });
                     runtime
                         .process_source_segment(
                             self.clocks.performance_frame,
@@ -333,9 +340,19 @@ impl SessionPlayback {
                             &mut self.analytic_state.mutable_events,
                             crate::mutable_instrument::SegmentHostInputs {
                                 clock: Some(&source_clock),
-                                automation: parameter_block.as_ref().map(|values| {
-                                    values as &dyn hex_lattice::NativeParameterAutomation
-                                }),
+                                arrangement_clock: parameter_context.arrangement_clock(),
+                                automation: parameter_block
+                                    .as_ref()
+                                    .filter(|values| {
+                                        !hex_lattice::NativeParameterAutomation::parameter_ids(
+                                            *values,
+                                        )
+                                        .is_empty()
+                                    })
+                                    .map(|values| {
+                                        values as &dyn hex_lattice::NativeParameterAutomation
+                                    }),
+                                instrument_bypass,
                                 ..Default::default()
                             },
                             None,

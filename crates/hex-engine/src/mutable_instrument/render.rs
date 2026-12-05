@@ -35,11 +35,20 @@ pub(super) struct SegmentSpan {
 }
 
 #[derive(Clone, Copy)]
+pub(crate) struct InstrumentBypassInput<'a> {
+    pub(crate) block: &'a hex_lattice::ParameterAutomationBlock<'a>,
+    pub(crate) offset: usize,
+    pub(crate) static_bypassed: bool,
+}
+
+#[derive(Clone, Copy)]
 pub(crate) struct SegmentHostInputs<'a> {
     pub(crate) suppressions: &'a [MidiOccurrenceSuppression],
     pub(crate) clock: Option<&'a dyn hex_lattice::NativeInstrumentClock>,
+    pub(crate) arrangement_clock: Option<&'a dyn hex_lattice::NativeInstrumentClock>,
     pub(crate) resources: &'a dyn hex_lattice::DeviceResources,
     pub(crate) automation: Option<&'a dyn hex_lattice::NativeParameterAutomation>,
+    pub(crate) instrument_bypass: Option<InstrumentBypassInput<'a>>,
 }
 
 impl Default for SegmentHostInputs<'_> {
@@ -47,8 +56,10 @@ impl Default for SegmentHostInputs<'_> {
         Self {
             suppressions: &[],
             clock: None,
+            arrangement_clock: None,
             resources: &hex_lattice::EMPTY_DEVICE_RESOURCES,
             automation: None,
+            instrument_bypass: None,
         }
     }
 }
@@ -73,6 +84,7 @@ impl MutableInstrumentTrackRuntime {
             && self.modulation.is_none()
             && self.midi_processor.is_none()
             && self.output_trim.is_none()
+            && !self.bypass_state.is_active()
             && !self.has_volume_gain()
     }
 
@@ -106,6 +118,7 @@ impl MutableInstrumentTrackRuntime {
         if let Some(trim) = &mut self.output_trim {
             trim.scratch = trim.committed;
         }
+        self.bypass_state.begin_block();
         if let Some(modulation) = &mut self.modulation {
             modulation.begin();
         }
@@ -221,8 +234,10 @@ impl MutableInstrumentTrackRuntime {
         let SegmentHostInputs {
             suppressions,
             clock,
+            arrangement_clock,
             resources,
             automation,
+            instrument_bypass,
         } = host;
         automation::validate_width(automation, frames.len())?;
         let width =
@@ -334,116 +349,160 @@ impl MutableInstrumentTrackRuntime {
 
         stable_sort_native_events(events);
         if let Some(stage) = &mut self.midi_processor {
-            stage.process_block(events, frames.len(), clock)?;
+            stage.process_block(events, frames.len(), clock, arrangement_clock)?;
         }
         let resources = self
             .resources
             .as_ref()
             .map_or(resources, |lease| lease.resources());
-        let needs_gains = volume::needs_gains(
-            frames.len(),
-            volume.is_some(),
-            &self.scratch,
-            self.live
-                .as_ref()
-                .map_or(&[], |live| live.scratch.as_slice()),
-        );
-        if !needs_gains && self.modulation.is_none() && automation.is_none() {
-            self.pair
-                .process_block_with_clock(events, frames, clock, resources)
-                .map_err(map_runtime_error)?;
-        } else {
-            let gains = if needs_gains {
-                volume::gains_for_segment(
-                    &self.pair,
-                    &mut self.scratch,
+        let needs_bypass = instrument_bypass
+            .is_some_and(|input| input.block.host_bypass_at(input.offset).is_some())
+            || self.bypass_state.is_active();
+        let render_instrument =
+            |target: &mut [[f32; 2]]| -> Result<(), MutableInstrumentRuntimeError> {
+                let needs_gains = volume::needs_gains(
+                    target.len(),
+                    volume.is_some(),
+                    &self.scratch,
                     self.live
-                        .as_mut()
-                        .map(|live| &mut live.scratch[..])
-                        .unwrap_or(&mut []),
-                    events,
-                    volume::SegmentGainWindow {
-                        start: performance_start,
-                        source_age,
-                        frames: frames.len(),
-                    },
-                    volume,
-                )?
-            } else {
-                None
-            };
-            if let Some(modulation) = &mut self.modulation {
-                let mut processed = Ok(());
-                modulation
-                    .render_instrument_chunk(frames.len(), automation, clock, events, |values| {
-                        let mut render = |frames: &mut [hex_lattice::StereoFrame]| {
-                            self.pair.process_block_with_clock_and_automation(
-                                events,
-                                frames,
-                                clock,
-                                gains.as_ref().map_or(&[], |gains| gains.as_slice()),
-                                values,
-                                resources,
-                            )
-                        };
-                        if let Some(trim) = &mut self.output_trim {
-                            use crate::device_modulation::INSTRUMENT_MODULATION_CHUNK_FRAMES;
-                            use hex_lattice_contract::{DeviceContractError, HostGain};
-                            let mut output_gains =
-                                [HostGain::ZERO; INSTRUMENT_MODULATION_CHUNK_FRAMES];
-                            let output_gains = output_gains
-                                .get_mut(..frames.len())
-                                .ok_or(DeviceContractError::RuntimeBudgetExceeded)?;
-                            for (offset, gain) in output_gains.iter_mut().enumerate() {
-                                *gain = values.instrument_output_gain_at(offset)?;
+                        .as_ref()
+                        .map_or(&[], |live| live.scratch.as_slice()),
+                );
+                if !needs_gains && self.modulation.is_none() && automation.is_none() {
+                    self.pair
+                        .process_block_with_clock(events, target, clock, resources)
+                        .map_err(map_runtime_error)?;
+                } else {
+                    let gains = if needs_gains {
+                        volume::gains_for_segment(
+                            &self.pair,
+                            &mut self.scratch,
+                            self.live
+                                .as_mut()
+                                .map(|live| &mut live.scratch[..])
+                                .unwrap_or(&mut []),
+                            events,
+                            volume::SegmentGainWindow {
+                                start: performance_start,
+                                source_age,
+                                frames: target.len(),
+                            },
+                            volume,
+                        )?
+                    } else {
+                        None
+                    };
+                    if let Some(modulation) = &mut self.modulation {
+                        let mut processed = Ok(());
+                        modulation
+                        .render_instrument_chunk(target.len(), automation, clock, events, |values| {
+                            let mut render = |target: &mut [hex_lattice::StereoFrame]| {
+                                self.pair.process_block_with_clock_and_automation(
+                                    events,
+                                    target,
+                                    clock,
+                                    gains.as_ref().map_or(&[], |gains| gains.as_slice()),
+                                    values,
+                                    resources,
+                                )
+                            };
+                            if let Some(trim) = &mut self.output_trim {
+                                use crate::device_modulation::INSTRUMENT_MODULATION_CHUNK_FRAMES;
+                                use hex_lattice_contract::{DeviceContractError, HostGain};
+                                let mut output_gains =
+                                    [HostGain::ZERO; INSTRUMENT_MODULATION_CHUNK_FRAMES];
+                                let output_gains = output_gains
+                                    .get_mut(..target.len())
+                                    .ok_or(DeviceContractError::RuntimeBudgetExceeded)?;
+                                for (offset, gain) in output_gains.iter_mut().enumerate() {
+                                    *gain = values.instrument_output_gain_at(offset)?;
+                                }
+                                processed = output_trim::render_contribution(
+                                    target,
+                                    |offset| output_gains[offset].linear(),
+                                    NativeInstrumentRuntimeError::InvalidParameterAutomation,
+                                    render,
+                                );
+                                if processed.is_ok()
+                                    && let Some(&last) = output_gains.last()
+                                {
+                                    trim.scratch = last;
+                                }
+                            } else {
+                                processed = render(target);
                             }
-                            processed = output_trim::render_contribution(
-                                frames,
-                                |offset| output_gains[offset].linear(),
+                            Ok(())
+                        })
+                        .map_err(|_| {
+                            map_runtime_error(
                                 NativeInstrumentRuntimeError::InvalidParameterAutomation,
-                                render,
-                            );
-                            if processed.is_ok()
-                                && let Some(&last) = output_gains.last()
-                            {
-                                trim.scratch = last;
-                            }
-                        } else {
-                            processed = render(frames);
+                            )
+                        })?;
+                        if processed.is_err() {
+                            modulation.rollback();
                         }
-                        Ok(())
-                    })
-                    .map_err(|_| {
-                        map_runtime_error(NativeInstrumentRuntimeError::InvalidParameterAutomation)
-                    })?;
-                if processed.is_err() {
-                    modulation.rollback();
+                        processed
+                    } else if let Some(values) = automation {
+                        self.pair.process_block_with_clock_and_automation(
+                            events,
+                            target,
+                            clock,
+                            gains.as_ref().map_or(&[], |gains| gains.as_slice()),
+                            values,
+                            resources,
+                        )
+                    } else {
+                        match gains {
+                            Some(gains) => self.pair.process_block_with_clock_and_occurrence_gains(
+                                events,
+                                target,
+                                clock,
+                                gains.as_slice(),
+                                resources,
+                            ),
+                            None => self
+                                .pair
+                                .process_block_with_clock(events, target, clock, resources),
+                        }
+                    }
+                    .map_err(map_runtime_error)?;
                 }
-                processed
-            } else if let Some(values) = automation {
-                self.pair.process_block_with_clock_and_automation(
-                    events,
-                    frames,
-                    clock,
-                    gains.as_ref().map_or(&[], |gains| gains.as_slice()),
-                    values,
-                    resources,
-                )
+                Ok(())
+            };
+        if needs_bypass {
+            use crate::device_modulation::INSTRUMENT_MODULATION_CHUNK_FRAMES;
+            let sample_rate = self.sample_rate;
+            let bypass_at = |offset: usize| -> bool {
+                instrument_bypass
+                    .and_then(|input| input.block.host_bypass_at(input.offset + offset))
+                    .unwrap_or_else(|| instrument_bypass.is_some_and(|input| input.static_bypassed))
+            };
+            if frames.len() <= INSTRUMENT_MODULATION_CHUNK_FRAMES {
+                let mut scratch = [[0.0_f32; 2]; INSTRUMENT_MODULATION_CHUNK_FRAMES];
+                let contribution = &mut scratch[..frames.len()];
+                render_instrument(contribution)?;
+                for (offset, (destination, source)) in
+                    frames.iter_mut().zip(contribution.iter()).enumerate()
+                {
+                    let gain = self.bypass_state.gain_at(bypass_at(offset), sample_rate);
+                    destination[0] += source[0] * gain;
+                    destination[1] += source[1] * gain;
+                }
+            } else if frames
+                .iter()
+                .all(|frame| frame[0] == 0.0 && frame[1] == 0.0)
+            {
+                render_instrument(frames)?;
+                for (offset, frame) in frames.iter_mut().enumerate() {
+                    let gain = self.bypass_state.gain_at(bypass_at(offset), sample_rate);
+                    frame[0] *= gain;
+                    frame[1] *= gain;
+                }
             } else {
-                match gains {
-                    Some(gains) => self.pair.process_block_with_clock_and_occurrence_gains(
-                        events,
-                        frames,
-                        clock,
-                        gains.as_slice(),
-                        resources,
-                    ),
-                    None => self
-                        .pair
-                        .process_block_with_clock(events, frames, clock, resources),
-                }
+                return Err(MutableInstrumentRuntimeError::Budget);
             }
-            .map_err(map_runtime_error)?;
+        } else {
+            render_instrument(frames)?;
         }
         if let Some(live) = &mut self.live {
             live.scratch_age = live
@@ -462,6 +521,7 @@ impl MutableInstrumentTrackRuntime {
         if let Some(trim) = &mut self.output_trim {
             trim.committed = trim.scratch;
         }
+        self.bypass_state.commit_block();
         if let Some(modulation) = &mut self.modulation {
             let _ = modulation.commit();
         }
@@ -493,6 +553,7 @@ impl MutableInstrumentTrackRuntime {
         if let Some(modulation) = &mut self.modulation {
             modulation.rollback();
         }
+        self.bypass_state.rollback_block();
     }
 
     pub(crate) fn reset(&mut self) {
@@ -503,6 +564,7 @@ impl MutableInstrumentTrackRuntime {
         if let Some(trim) = &mut self.output_trim {
             *trim = output_trim::OutputTrim::new(trim.base);
         }
+        self.bypass_state.reset();
         if let Some(modulation) = &mut self.modulation {
             modulation.reset_all();
         }

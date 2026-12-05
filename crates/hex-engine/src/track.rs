@@ -50,6 +50,7 @@ pub struct Track {
     pub(crate) foreign_instrument: Option<hex_lattice::PreparedRuntimeInstance>,
     pub(crate) tuning_identity: shared_analytic::TuningIdentity,
     pub(crate) instrument_bypassed: bool,
+    pub(crate) instrument_bypass_lane: Option<Arc<crate::mixer_envelope::PreparedBypassLane>>,
     pub(crate) instrument_input_gain: f32,
     pub(crate) instrument_output_gain: f32,
     pub(crate) instrument_latency: Option<u32>,

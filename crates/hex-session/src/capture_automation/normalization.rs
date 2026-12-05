@@ -42,7 +42,8 @@ impl DeviceCaptureNormalizer {
 
 #[derive(Clone, Copy)]
 enum Law {
-    Host,
+    HostGain,
+    HostBypass,
     Parameter(usize),
 }
 
@@ -53,11 +54,17 @@ impl Law {
         value: ParameterValue,
     ) -> Option<(f32, bool)> {
         match self {
-            Self::Host => {
+            Self::HostGain => {
                 let ParameterValue::Float(db) = value else {
                     return None;
                 };
                 Some((HostGain::from_db(db).ok()?.normalized(), false))
+            }
+            Self::HostBypass => {
+                let ParameterValue::Bool(bypassed) = value else {
+                    return None;
+                };
+                Some((if bypassed { 1.0 } else { 0.0 }, true))
             }
             Self::Parameter(index) => {
                 let NativeDeviceParameterView {
@@ -100,8 +107,9 @@ fn resolve(
     match target {
         DeviceAutomationTarget::Vst3 { .. } => None,
         DeviceAutomationTarget::HostInputGain | DeviceAutomationTarget::HostOutputGain => {
-            Some(Law::Host)
+            Some(Law::HostGain)
         }
+        DeviceAutomationTarget::HostBypass => Some(Law::HostBypass),
         DeviceAutomationTarget::Parameter(parameter) => {
             if view.is_none() {
                 let location = project.device_location(device)?;

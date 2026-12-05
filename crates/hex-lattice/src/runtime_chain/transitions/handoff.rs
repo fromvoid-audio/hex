@@ -678,14 +678,27 @@ impl NativeRuntimeChain {
                             _ => false,
                         } =>
                 {
+                    let old_effective = old.committed_effective_bypassed;
+                    let target_bypassed = if entry.automation.has_host_bypass() {
+                        old_effective
+                    } else {
+                        entry.bypassed
+                    };
                     let ramp = bypass_ramp::BypassRamp::inherited(
                         old.committed_bypass_ramp,
-                        old.bypassed,
-                        entry.bypassed,
+                        old_effective,
+                        target_bypassed,
                         entry.sample_rate,
                     );
+                    if entry.automation.has_host_bypass() {
+                        entry.committed_effective_bypassed = old_effective;
+                        entry.scratch_effective_bypassed = old_effective;
+                        entry.committed_bypass_initialized = old.committed_bypass_initialized;
+                        entry.scratch_bypass_initialized = old.committed_bypass_initialized;
+                    }
                     if entry.supports_power_off
                         && !entry.bypassed
+                        && !entry.automation.has_host_bypass()
                         && old.powered_off(old.committed_bypass_ramp)
                     {
                         bypass_ramp::BypassRamp::fresh_power_on(

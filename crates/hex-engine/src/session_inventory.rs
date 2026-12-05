@@ -37,6 +37,7 @@ fn requires_shared_source_admission(
 struct PreparedTrackMidiProcessor {
     identity: std::num::NonZeroU64,
     bypassed: bool,
+    bypass_automation: Option<hex_lattice::PreparedParameterAutomation>,
     factory: Box<dyn hex_lattice::midi_processor::PreparedNativeMidiProcessor>,
 }
 

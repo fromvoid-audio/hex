@@ -402,7 +402,18 @@ pub(super) fn render_mutable_source_chunk<T: crate::prepared_tempo::MidiTempoBre
     let parameter_block = parameter_context.block_with_input(transient)?;
     let parameter_values = parameter_block
         .as_ref()
+        .filter(|values| !hex_lattice::NativeParameterAutomation::parameter_ids(*values).is_empty())
         .map(|values| values as &dyn hex_lattice::NativeParameterAutomation);
+    let receiver_static_bypassed = revision.arrangement().tracks()[receiver].instrument_bypassed;
+    let instrument_bypass =
+        parameter_block
+            .as_ref()
+            .map(|block| crate::mutable_instrument::InstrumentBypassInput {
+                block,
+                offset: 0,
+                static_bypassed: receiver_static_bypassed,
+            });
+    let arrangement_clock = parameter_context.arrangement_clock();
     let clock = InstrumentClock {
         timing,
         start: performance_frame,
@@ -417,8 +428,10 @@ pub(super) fn render_mutable_source_chunk<T: crate::prepared_tempo::MidiTempoBre
                 crate::mutable_instrument::SegmentHostInputs {
                     suppressions,
                     clock: Some(&clock),
+                    arrangement_clock,
                     resources,
                     automation: parameter_values,
+                    instrument_bypass,
                 },
                 None,
             )
@@ -567,8 +580,10 @@ pub(super) fn render_mutable_source_chunk<T: crate::prepared_tempo::MidiTempoBre
             crate::mutable_instrument::SegmentHostInputs {
                 suppressions,
                 clock: Some(&clock),
+                arrangement_clock,
                 resources,
                 automation: parameter_values,
+                instrument_bypass,
             },
             &mut lookup,
         )

@@ -52,6 +52,7 @@ pub(super) fn metadata(
                 DeviceAutomationTarget::Parameter(p) => (1, device.value(), p.value()),
                 DeviceAutomationTarget::HostInputGain => (2, device.value(), 0),
                 DeviceAutomationTarget::HostOutputGain => (3, device.value(), 0),
+                DeviceAutomationTarget::HostBypass => (5, device.value(), 0),
                 DeviceAutomationTarget::Vst3 { parameter } => {
                     target_class(source, device, target)?;
                     (4, device.value(), parameter)
@@ -91,7 +92,7 @@ pub(super) fn resolve_target(
         let device = source
             .tracks()
             .iter()
-            .flat_map(|t| t.devices())
+            .flat_map(|t| t.midi_processor().into_iter().chain(t.devices()))
             .chain(source.return_tracks().iter().flat_map(|t| t.devices()))
             .chain(source.main_devices())
             .chain(source.native_sources().iter().flat_map(|s| s.devices()))
@@ -103,6 +104,7 @@ pub(super) fn resolve_target(
             (2, 0) => Some(DeviceAutomationTarget::HostInputGain),
             (3, 0) => Some(DeviceAutomationTarget::HostOutputGain),
             (4, p) => Some(DeviceAutomationTarget::Vst3 { parameter: p }),
+            (5, 0) => Some(DeviceAutomationTarget::HostBypass),
             _ => None,
         };
         device.zip(target).map(|(d, target)| DraftTarget::Device {

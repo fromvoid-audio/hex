@@ -38,6 +38,7 @@ impl MutableInstrumentTrackRuntime {
             modulation,
             midi_processor,
             output_trim,
+            bypass_state: _,
             resources,
             expression_identity: _,
             expression,
@@ -154,6 +155,7 @@ impl MutableInstrumentTrackRuntime {
             modulation: None,
             midi_processor: None,
             output_trim: None,
+            bypass_state: super::InstrumentBypassState::new(),
             resources: None,
             expression_identity: None,
             expression: None,
@@ -223,10 +225,27 @@ impl MutableInstrumentTrackRuntime {
         prepared: &dyn hex_lattice::midi_processor::PreparedNativeMidiProcessor,
         bypassed: bool,
     ) -> Result<midi_processor::MidiProcessorStage, MutableInstrumentRuntimeError> {
+        self.prepare_midi_processor_with_bypass_and_automation(identity, prepared, bypassed, None)
+    }
+
+    /// Prepare the processor pair with host bypass state and optional `HostBypass`
+    /// automation on control before the graph admits its storage.
+    pub(crate) fn prepare_midi_processor_with_bypass_and_automation(
+        &self,
+        identity: std::num::NonZeroU64,
+        prepared: &dyn hex_lattice::midi_processor::PreparedNativeMidiProcessor,
+        bypassed: bool,
+        bypass_automation: Option<hex_lattice::PreparedParameterAutomation>,
+    ) -> Result<midi_processor::MidiProcessorStage, MutableInstrumentRuntimeError> {
         if !self.committed_is_quiescent() || !self.committed_state_available() {
             return Err(MutableInstrumentRuntimeError::Budget);
         }
-        midi_processor::MidiProcessorStage::new_with_bypass(identity, prepared, bypassed)
+        midi_processor::MidiProcessorStage::new_with_bypass_and_automation(
+            identity,
+            prepared,
+            bypassed,
+            bypass_automation,
+        )
     }
 
     pub(crate) fn install_prepared_midi_processor(
@@ -377,6 +396,7 @@ impl MutableInstrumentTrackRuntime {
             next.inherit_from(old)?;
         }
         self.inherit_modulation(previous);
+        self.bypass_state.inherit_from(&previous.bypass_state);
         self.primary.clear();
         self.primary.extend_from_slice(&previous.primary);
         self.scratch.clear();
@@ -545,6 +565,7 @@ impl MutableInstrumentTrackRuntime {
             next.inherit_from(old)?;
         }
         self.inherit_modulation(previous);
+        self.bypass_state.inherit_from(&previous.bypass_state);
         self.primary.clear();
         for &occurrence in &previous.primary {
             let reconciled = reconcile_occurrence_deadline(occurrence, previous_tail, target_tail)

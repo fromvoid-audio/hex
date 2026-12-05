@@ -36,6 +36,7 @@ pub(super) enum EntryMetadata {
         semantics: ParameterSemantics,
     },
     HostGain,
+    HostBypass,
     Vst3 {
         steps: u32,
     },
@@ -58,7 +59,7 @@ enum DisplayScale {
 impl DisplayScale {
     fn for_metadata(metadata: EntryMetadata) -> Self {
         match metadata {
-            EntryMetadata::Vst3 { .. } => Self::Identity,
+            EntryMetadata::Vst3 { .. } | EntryMetadata::HostBypass => Self::Identity,
             EntryMetadata::HostGain => Self::Float {
                 min: f64::from(HostGain::MIN_DB),
                 max: f64::from(HostGain::MAX_DB),
@@ -211,9 +212,28 @@ impl std::fmt::Display for TargetKey {
             DeviceAutomationTarget::Parameter(id) => write!(f, "{}", id.value()),
             DeviceAutomationTarget::HostInputGain => f.write_str("host-input"),
             DeviceAutomationTarget::HostOutputGain => f.write_str("host-output"),
+            DeviceAutomationTarget::HostBypass => f.write_str("host-bypass"),
             DeviceAutomationTarget::Vst3 { parameter, .. } => write!(f, "vst3-{parameter}"),
         }
     }
+}
+
+pub(super) fn device_display_name(class: NativeDeviceClass, device: &Device) -> String {
+    if let Ok(view) = hex_engine::native_device_view_for_class(class, device.state()) {
+        return view.name.to_string();
+    }
+    if device.state().type_id() == hex_lattice_contract::VST3_DEVICE_TYPE_ID {
+        return "vst3".to_string();
+    }
+    if device.state().type_id().as_str() == Ok("hex.clap") {
+        return "clap".to_string();
+    }
+    device
+        .state()
+        .type_id()
+        .as_str()
+        .map(|raw| raw.strip_prefix("hex.").unwrap_or(raw).to_ascii_lowercase())
+        .unwrap_or_else(|_| "device".to_string())
 }
 
 pub(super) fn devices(project: &Project, owner: Owner) -> Vec<(&Device, NativeDeviceClass)> {
@@ -229,6 +249,11 @@ pub(super) fn devices(project: &Project, owner: Owner) -> Vec<(&Device, NativeDe
                         track
                             .instrument()
                             .map(|device| (device, NativeDeviceClass::Instrument)),
+                    )
+                    .chain(
+                        track
+                            .midi_processor()
+                            .map(|device| (device, NativeDeviceClass::MidiProcessor)),
                     )
                     .collect()
             })
@@ -277,12 +302,17 @@ impl Target {
                     .find(|device| device.id() == self.device)
                 {
                     (device, NativeDeviceClass::Effect)
+                } else if let Some(device) = track
+                    .instrument()
+                    .filter(|device| device.id() == self.device)
+                {
+                    (device, NativeDeviceClass::Instrument)
                 } else {
                     (
                         track
-                            .instrument()
+                            .midi_processor()
                             .filter(|device| device.id() == self.device)?,
-                        NativeDeviceClass::Instrument,
+                        NativeDeviceClass::MidiProcessor,
                     )
                 }
             }
@@ -349,9 +379,29 @@ impl Entry {
         if !hex_engine::project_device_automation_target_supported(project, device, kind) {
             return None;
         }
+        if kind == DeviceAutomationTarget::HostBypass {
+            let name = device_display_name(*class, source);
+            return Some(Self {
+                target: Target {
+                    generation,
+                    owner,
+                    device,
+                    kind,
+                    class: *class,
+                    provider: None,
+                    vst3_class: None,
+                },
+                label: format!("{name} {} · bypass", index + 1).into(),
+                metadata: EntryMetadata::HostBypass,
+                base: if source.bypassed() { 1.0 } else { 0.0 },
+                end: source.automation_target(kind).and_then(automation_extent),
+            });
+        }
         let metadata = hex_engine::native_device_view_for_class(*class, source.state()).ok()?;
         let (entry_metadata, base, label) = match kind {
-            DeviceAutomationTarget::Vst3 { .. } => return None,
+            DeviceAutomationTarget::Vst3 { .. } | DeviceAutomationTarget::HostBypass => {
+                return None;
+            }
             DeviceAutomationTarget::Parameter(parameter) => {
                 let value = metadata
                     .parameters
@@ -424,7 +474,13 @@ impl Entry {
             (EntryMetadata::HostGain, ParameterValue::Float(db)) => {
                 HostGain::from_db(db).ok().map(HostGain::normalized)
             }
-            (EntryMetadata::HostGain | EntryMetadata::Vst3 { .. }, _) => None,
+            (EntryMetadata::HostBypass, ParameterValue::Bool(bypassed)) => {
+                Some(if bypassed { 1.0 } else { 0.0 })
+            }
+            (
+                EntryMetadata::HostGain | EntryMetadata::HostBypass | EntryMetadata::Vst3 { .. },
+                _,
+            ) => None,
             (
                 EntryMetadata::Provider {
                     descriptor,
@@ -441,13 +497,14 @@ impl Entry {
         }
         matches!(
             self.metadata,
-            EntryMetadata::Provider {
-                descriptor: ParameterDescriptor {
-                    kind: ParameterKind::Bool | ParameterKind::Choice { .. },
+            EntryMetadata::HostBypass
+                | EntryMetadata::Provider {
+                    descriptor: ParameterDescriptor {
+                        kind: ParameterKind::Bool | ParameterKind::Choice { .. },
+                        ..
+                    },
                     ..
-                },
-                ..
-            }
+                }
         )
     }
 
@@ -476,6 +533,8 @@ impl Entry {
             EntryMetadata::HostGain => HostGain::from_normalized(value)
                 .ok()
                 .map(HostGain::normalized),
+            EntryMetadata::HostBypass => (value.is_finite() && (0.0..=1.0).contains(&value))
+                .then_some(if value >= 0.5 { 1.0 } else { 0.0 }),
             EntryMetadata::Vst3 { steps: 0 } => Some(value.clamp(0.0, 1.0)),
             EntryMetadata::Vst3 { steps } => {
                 let steps = f64::from(steps);
@@ -510,6 +569,9 @@ impl Entry {
     pub(super) fn format(&self, value: f32) -> String {
         if matches!(self.metadata, EntryMetadata::Vst3 { .. }) {
             return format!("{:.1}%", value * 100.0);
+        }
+        if matches!(self.metadata, EntryMetadata::HostBypass) {
+            return if value >= 0.5 { "on" } else { "off" }.into();
         }
         let EntryMetadata::Provider {
             descriptor,

@@ -173,7 +173,7 @@ pub(super) fn compile_project_inner<'a>(
         let built_in_limits = source_config.and_then(|prepared| prepared.mutable_limits);
         let foreign_limits = foreign_instrument
             .as_ref()
-            .filter(|node| !node.bypassed)
+            .filter(|node| !node.bypassed || node.automation.has_host_bypass())
             .map(|_| crate::mutable_instrument::authored_gate::FOREIGN_GATE_LIMITS);
         let mutable_limits = built_in_limits.or(foreign_limits);
         if mutable_limits.is_some()
@@ -547,7 +547,7 @@ pub(super) fn compile_project_inner<'a>(
         } else {
             let prepared_instrument = track
                 .instrument()
-                .filter(|device| !device.bypassed())
+                .filter(|device| !device.bypassed() || device.has_reading_host_bypass_automation())
                 .and_then(|_| instrument_config.map(Arc::as_ref));
             Some(
                 crate::midi_compile::compile_instrument_track(
@@ -722,6 +722,23 @@ pub(super) fn compile_project_inner<'a>(
                 None
             } else {
                 track.instrument().filter(|_| track.receives_source_audio())
+            })
+            .with_instrument_bypass_lane(if is_frozen {
+                None
+            } else {
+                track
+                    .instrument()
+                    .filter(|_| track.receives_source_audio())
+                    .map(|device| {
+                        crate::mixer_envelope::PreparedBypassLane::prepare(
+                            device,
+                            snapshot.tempo_map(),
+                            snapshot.sample_rate(),
+                        )
+                    })
+                    .transpose()?
+                    .flatten()
+                    .map(Arc::new)
             })
             .with_tuning_identity(shared_contexts.tuning_identity())
             .with_instrument_latency(

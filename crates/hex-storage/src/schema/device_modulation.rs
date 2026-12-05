@@ -45,15 +45,20 @@ enum Target {
     Vst3 { parameter: u32 },
 }
 impl Target {
-    fn from_model(target: DeviceAutomationTarget) -> Self {
-        match target {
+    fn from_model(target: DeviceAutomationTarget) -> Result<Self, StorageError> {
+        Ok(match target {
             DeviceAutomationTarget::Parameter(parameter) => Self::Parameter {
                 parameter: parameter.value(),
             },
             DeviceAutomationTarget::HostInputGain => Self::InputGain,
             DeviceAutomationTarget::HostOutputGain => Self::OutputGain,
+            DeviceAutomationTarget::HostBypass => {
+                return Err(StorageError::Invalid(
+                    "device bypass cannot be a modulation destination",
+                ));
+            }
             DeviceAutomationTarget::Vst3 { parameter } => Self::Vst3 { parameter },
-        }
+        })
     }
     fn into_model(self) -> Result<DeviceAutomationTarget, StorageError> {
         let target = match self {
@@ -247,7 +252,7 @@ impl BankDto {
                                 StorageError::Invalid("invalid modulation destination provider")
                             })?
                             .into(),
-                        target: Target::from_model(target),
+                        target: Target::from_model(target)?,
                         vst3_class,
                     },
                     ModulationDestination::Modulator {

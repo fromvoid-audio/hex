@@ -26,6 +26,24 @@ impl ParameterAutomationBlock<'_> {
             .map(|(normalized, _)| normalized)
     }
 
+    /// Host-owned device bypass automation (`true` = bypassed, `false` = active).
+    /// Returns `None` when no `HostBypass` lane/input is active or content origin
+    /// is unavailable; callers fall back to static authored `bypassed`.
+    pub fn host_bypass_at(&self, offset: usize) -> Option<bool> {
+        if offset >= self.frames {
+            return None;
+        }
+        if let Some((input_target, input)) = self.input
+            && input_target == DeviceAutomationTarget::HostBypass
+        {
+            return input.host_bypass();
+        }
+        let index = self.program.host_bypass?;
+        self.external_value(index, DeviceAutomationTarget::HostBypass, offset)
+            .or_else(|| self.value_at_beat(index, self.clock?.arrangement_beat_at_offset(offset)?))?
+            .host_bypass()
+    }
+
     fn host_gain_frame(
         &self,
         target: DeviceAutomationTarget,
@@ -42,7 +60,9 @@ impl ParameterAutomationBlock<'_> {
         let index = match target {
             DeviceAutomationTarget::HostInputGain => self.program.host_input?,
             DeviceAutomationTarget::HostOutputGain => self.program.host_output?,
-            DeviceAutomationTarget::Parameter(_) | DeviceAutomationTarget::Vst3 { .. } => {
+            DeviceAutomationTarget::HostBypass
+            | DeviceAutomationTarget::Parameter(_)
+            | DeviceAutomationTarget::Vst3 { .. } => {
                 return None;
             }
         };

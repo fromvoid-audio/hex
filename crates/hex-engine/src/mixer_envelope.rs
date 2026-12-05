@@ -111,6 +111,88 @@ impl PreparedMixerLane {
     }
 }
 
+/// Frame-indexed discrete bypass envelope for analytic native instruments (such
+/// as Sine) with an analytical 5 ms de-click crossfade at every transition.
+/// Constructed on control; queries are pure O(log N) binary searches with zero
+/// callback allocation.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct PreparedBypassLane {
+    knots: Vec<(u64, bool)>,
+    fade_frames: u64,
+}
+
+impl PreparedBypassLane {
+    pub(crate) fn prepare(
+        device: &hex_project::Device,
+        tempo: &TempoMap,
+        sample_rate: u32,
+    ) -> Result<Option<Self>, Invalid> {
+        let Some(lane) = device
+            .automation_target(hex_lattice_contract::DeviceAutomationTarget::HostBypass)
+            .filter(|lane| lane.is_reading())
+        else {
+            return Ok(None);
+        };
+        let mut beats = Vec::new();
+        for point in &lane.points {
+            beats.push(point.beat);
+        }
+        for span in &lane.touch {
+            beats.push(span.start);
+            beats.push(span.end);
+            for step in &span.steps {
+                beats.push(step.beat);
+            }
+        }
+        beats.sort_unstable();
+        beats.dedup();
+        if beats.is_empty() {
+            return Ok(None);
+        }
+        let mut knots: Vec<(u64, bool)> = Vec::new();
+        knots
+            .try_reserve_exact(beats.len())
+            .map_err(|_| Invalid("could not reserve prepared bypass lane"))?;
+        for beat in beats {
+            let bypassed = lane
+                .value_at(beat)
+                .map_or(device.bypassed(), |v| v.get() >= 0.5);
+            let frame = tempo.beat_to_frame(beat).map_err(|e| Invalid(e.0))?;
+            if let Some(last) = knots.last_mut().filter(|k| k.0 == frame) {
+                last.1 = bypassed;
+            } else if knots.last().is_none_or(|k| k.1 != bypassed) {
+                knots.push((frame, bypassed));
+            }
+        }
+        let fade_frames = u64::from(sample_rate.div_ceil(200).max(1));
+        Ok(Some(Self { knots, fade_frames }))
+    }
+
+    #[inline]
+    pub(crate) fn gain_at(&self, frame: u64) -> f32 {
+        let Some(&(first_frame, first_bypassed)) = self.knots.first() else {
+            return 1.0;
+        };
+        let next = self.knots.partition_point(|&(f, _)| f <= frame);
+        if next == 0 {
+            let _ = first_frame;
+            return if first_bypassed { 0.0 } else { 1.0 };
+        }
+        let (t, bypassed) = self.knots[next - 1];
+        if next >= 2 {
+            let prev_bypassed = self.knots[next - 2].1;
+            if prev_bypassed != bypassed {
+                let elapsed = frame - t;
+                if elapsed < self.fade_frames {
+                    let frac = (elapsed + 1) as f32 / self.fade_frames as f32;
+                    return if bypassed { 1.0 - frac } else { frac };
+                }
+            }
+        }
+        if bypassed { 0.0 } else { 1.0 }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use crate::{Audio, Renderer, compile};

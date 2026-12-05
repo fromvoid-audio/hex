@@ -11,6 +11,7 @@ use std::{collections::VecDeque, sync::Arc};
 
 enum Movement {
     Parameter(DeviceId, ParameterId, ParameterValue),
+    DeviceBypass(DeviceId),
     Absolute(CaptureAutomationTarget, f32),
     Gains(Vec<(TrackId, f32)>),
     Balance(TrackId),
@@ -45,6 +46,13 @@ impl EditorView {
                 parameter,
                 value,
             } => Movement::Parameter(*device, *parameter, *value),
+            Request::Edit(Command::Device(cmd)) => match cmd.as_ref() {
+                hex_project::DeviceCommand::ToggleDeviceBypass { device }
+                | hex_project::DeviceCommand::SetDeviceBypass { device, .. } => {
+                    Movement::DeviceBypass(*device)
+                }
+                _ => return None,
+            },
             Request::Edit(Command::Track(cmd)) => match cmd.as_ref() {
                 TrackCommand::Gain { track, gain } => {
                     Movement::Absolute(CaptureAutomationTarget::TrackGain { track: *track }, *gain)
@@ -146,6 +154,19 @@ impl EditorView {
                         CaptureAutomationTarget::Device { device, target },
                         value,
                         discrete,
+                    );
+                }
+            }
+            Movement::DeviceBypass(device) => {
+                if let Some(entry) = project.device(device) {
+                    let value = if entry.bypassed() { 1.0 } else { 0.0 };
+                    push(
+                        CaptureAutomationTarget::Device {
+                            device,
+                            target: hex_lattice_contract::DeviceAutomationTarget::HostBypass,
+                        },
+                        value,
+                        true,
                     );
                 }
             }

@@ -18,6 +18,7 @@ enum AutomationTargetDto {
     Parameter { parameter: u32 },
     HostInputGain,
     HostOutputGain,
+    HostBypass,
     Vst3 { parameter: u32, class: [u8; 16] },
 }
 
@@ -359,6 +360,7 @@ impl DeviceAutomationDto {
             },
             DeviceAutomationTarget::HostInputGain => AutomationTargetDto::HostInputGain,
             DeviceAutomationTarget::HostOutputGain => AutomationTargetDto::HostOutputGain,
+            DeviceAutomationTarget::HostBypass => AutomationTargetDto::HostBypass,
             DeviceAutomationTarget::Vst3 { parameter } => AutomationTargetDto::Vst3 {
                 parameter,
                 class: lane
@@ -411,6 +413,7 @@ impl DeviceAutomationDto {
             ),
             AutomationTargetDto::HostInputGain => (DeviceAutomationTarget::HostInputGain, None),
             AutomationTargetDto::HostOutputGain => (DeviceAutomationTarget::HostOutputGain, None),
+            AutomationTargetDto::HostBypass => (DeviceAutomationTarget::HostBypass, None),
             AutomationTargetDto::Vst3 { parameter, class } => {
                 (DeviceAutomationTarget::Vst3 { parameter }, Some(class))
             }

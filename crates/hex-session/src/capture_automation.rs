@@ -660,6 +660,7 @@ fn target_eligible(project: &Project, target: CaptureAutomationTarget) -> bool {
             }),
             DeviceAutomationTarget::HostInputGain
             | DeviceAutomationTarget::HostOutputGain
+            | DeviceAutomationTarget::HostBypass
             | DeviceAutomationTarget::Parameter(_) => {
                 hex_engine::project_device_automation_target_supported(project, device, target)
             }

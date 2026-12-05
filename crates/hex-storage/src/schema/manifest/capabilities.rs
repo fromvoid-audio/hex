@@ -129,6 +129,17 @@ pub(crate) fn contains_clap_device_state(project: &Project) -> bool {
         .any(|device| device.state().type_id() == hex_lattice_contract::CLAP_DEVICE_TYPE_ID)
 }
 
+/// True when any device in `project` carries a `HostBypass` automation lane,
+/// requiring schema 140 (`device_bypass_automation`).
+pub(crate) fn contains_device_bypass_automation(project: &Project) -> bool {
+    project.automation_devices().any(|device| {
+        device
+            .automation()
+            .iter()
+            .any(|lane| lane.target == hex_lattice_contract::DeviceAutomationTarget::HostBypass)
+    })
+}
+
 /// Deterministic, strictly sorted capability manifest for `project`.
 pub(crate) fn capabilities_for(project: &Project) -> Vec<&'static str> {
     SCHEMA_FEATURES

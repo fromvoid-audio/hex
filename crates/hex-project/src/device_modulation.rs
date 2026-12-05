@@ -139,9 +139,14 @@ impl DeviceModulation {
                 return Err(Invalid("modulation route source is missing"));
             }
             match route.destination {
-                ModulationDestination::Device { target, .. } => target
-                    .validate()
-                    .map_err(|_| Invalid("invalid modulation destination"))?,
+                ModulationDestination::Device { target, .. } => {
+                    target
+                        .validate()
+                        .map_err(|_| Invalid("invalid modulation destination"))?;
+                    if target == DeviceAutomationTarget::HostBypass {
+                        return Err(Invalid("device bypass cannot be a modulation destination"));
+                    }
+                }
                 ModulationDestination::Modulator {
                     source,
                     module_type,
