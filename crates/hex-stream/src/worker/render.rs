@@ -10,17 +10,24 @@ use hex_media::VerifiedWavReader;
 use rtrb::{Producer, PushError};
 use std::sync::atomic::{AtomicBool, Ordering};
 
-#[allow(clippy::too_many_arguments)]
+pub(super) struct RenderScratch<'a> {
+    pub(super) source: &'a mut [[f32; 2]],
+    pub(super) pitch: &'a mut [[f32; 2]],
+}
+
 pub(super) fn render_page(
     source: &mut Source,
     reader: &mut VerifiedWavReader,
     key: PageKey,
     page: &mut PageBuffer,
-    source_scratch: &mut [[f32; 2]],
-    pitch_scratch: &mut [[f32; 2]],
+    scratch: RenderScratch<'_>,
     stop: &AtomicBool,
     #[cfg(test)] read_gate: Option<&TestReadGate>,
 ) -> Result<(), StreamFailureKind> {
+    let RenderScratch {
+        source: source_scratch,
+        pitch: pitch_scratch,
+    } = scratch;
     let output_start = key
         .page_index
         .checked_mul(hex_engine::STREAM_PAGE_FRAMES as u64)

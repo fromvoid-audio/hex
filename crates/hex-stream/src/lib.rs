@@ -36,6 +36,7 @@ mod types;
 mod worker;
 
 // --- Core runtime, configuration, and error surface ---
+pub use endpoint::EndpointStats;
 pub use hex_engine::{StreamPageExtent, StreamResourceExtent};
 pub use runtime::{
     AudioStreamStorageError, ConstructorPageLoan, ConstructorStreamDomain,
@@ -58,54 +59,44 @@ pub use granular_source::{
     GranularSourcePreparationLimits, VerifiedGranularSource,
 };
 
-// --- Integration-test and example verification surface ---
-pub use endpoint::EndpointStats;
+// --- Test-only verification surface ---
+#[cfg(any(test, feature = "test-support"))]
 pub use granular::{
     VerifiedGranularBuffers, VerifiedGranularStepError, advance_verified_granular_on_control,
     scan_verified_granular_region_on_control,
 };
+#[cfg(any(test, feature = "test-support"))]
 pub use granular_checkpoint_cache::{
     CheckpointCacheError, CheckpointRecord, VerifiedGranularCheckpointCache,
 };
+#[cfg(any(test, feature = "test-support"))]
 pub use granular_page::{GranularPageError, GranularPageProgress, VerifiedGranularPages};
+#[cfg(any(test, feature = "test-support"))]
 pub use granular_seek::{
     GranularSeekProgress, MAX_GRANULAR_PREROLL_FRAMES, VerifiedGranularCursor,
 };
+#[cfg(any(test, feature = "test-support"))]
 pub use granular_worker::{
     GranularWorkerError, GranularWorkerExitReason, GranularWorkerKey, GranularWorkerOutcome,
     GranularWorkerQueues, GranularWorkerRequest, GranularWorkerResult, GranularWorkerSeek,
     run_granular_worker,
 };
+#[cfg(any(test, feature = "test-support"))]
 pub use reference::{VerifiedReferenceChannel, scan_reference_channel_on_control};
+#[cfg(any(test, feature = "test-support"))]
 pub use runtime::{
     AudioStreamStorageLedger, AudioStreamStorageReservation, OpaqueStreamHandleGroup,
     StreamHandleLocation,
 };
 
-// --- Crate-internal re-exports (no longer exposed on the public root API) ---
-#[allow(unused_imports)]
+// --- Crate-internal re-exports ---
 pub(crate) use footprint::{
     AllocationData, EndpointData, StreamDataFootprint, TransportData, WorkerData,
 };
-#[allow(unused_imports)]
 pub(crate) use granular::advance_verified_warp_on_control;
-#[allow(unused_imports)]
-pub(crate) use granular_bank::{GranularBankData, GranularBankRefusal};
-#[allow(unused_imports)]
-pub(crate) use granular_control::{GranularWorkerData, GranularWorkerStopped};
-#[allow(unused_imports)]
+pub(crate) use granular_bank::GranularBankData;
+pub(crate) use granular_control::GranularWorkerData;
 pub(crate) use granular_page::CompletedGranularPage;
-#[allow(unused_imports)]
-pub(crate) use granular_seek::MAX_GRANULAR_SEEK_STEPS;
-#[allow(unused_imports)]
 pub(crate) use granular_worker::GranularWorkerExit;
-#[allow(unused_imports)]
-pub(crate) use runtime::{
-    AudioStreamStorageSummary, CatalogLease, OpaqueStreamCost, PreparedStreamDisposal, StreamBusy,
-    StreamDisposalError, StreamDisposalPhase, StreamDomainSealRefusal,
-    StreamOwningHandleObligation, StreamPairMismatch, StreamSourceDomainObligation,
-};
-#[allow(unused_imports)]
-pub(crate) use types::{CatalogFootprint, ScalarSharedData};
-#[allow(unused_imports)]
+pub(crate) use types::ScalarSharedData;
 pub(crate) use worker::granular::GranularRuntimeData;

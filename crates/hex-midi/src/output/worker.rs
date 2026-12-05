@@ -5,7 +5,7 @@ use super::protocol::{
 };
 use super::queue::{OutputProducer, QueuedOutputItem, SharedOutputHandoff};
 use crate::output_native;
-use crate::wake::WorkerWake;
+use crate::wake::{IdleBackoff, WorkerWake};
 use std::sync::{
     Arc,
     atomic::{AtomicBool, AtomicU64, Ordering},
@@ -17,8 +17,16 @@ use std::time::{Duration, Instant};
 const OUTPUT_COMMAND_CAPACITY: usize = 4;
 const OUTPUT_EVENT_CAPACITY: usize = 4;
 const OUTPUT_ACTIVE_POLL_INTERVAL: Duration = Duration::from_micros(500);
+const OUTPUT_ACTIVE_WINDOW: Duration = Duration::from_millis(50);
+const OUTPUT_IDLE_BACKOFF_SCHEDULE: &[Duration] = &[
+    Duration::from_millis(1),
+    Duration::from_millis(2),
+    Duration::from_millis(4),
+    Duration::from_millis(8),
+    Duration::from_millis(16),
+    Duration::from_millis(50),
+];
 const OUTPUT_RETRY_INTERVAL: Duration = Duration::from_millis(20);
-const OUTPUT_IDLE_INTERVAL: Duration = Duration::from_millis(500);
 const OUTPUT_PRESENCE_FALLBACK_INTERVAL: Duration = Duration::from_secs(1);
 const CHANNEL_COUNT: usize = 16;
 const PITCH_COUNT: usize = 128;
@@ -176,13 +184,59 @@ impl OutputOutbox {
         self.flush(events);
     }
 
-    fn wait(&self, has_active_connection: bool) -> Duration {
-        if has_active_connection {
-            OUTPUT_ACTIVE_POLL_INTERVAL
-        } else if self.ports.is_some() || self.connection.is_some() {
-            OUTPUT_RETRY_INTERVAL
+    fn has_pending(&self) -> bool {
+        self.ports.is_some() || self.connection.is_some()
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum OutputWait {
+    ParkIndefinitely,
+    Timeout(Duration),
+}
+
+pub(super) fn compute_output_wait(
+    has_active_connection: bool,
+    has_pending_outbox: bool,
+    idle_parked: bool,
+    backoff: &mut IdleBackoff,
+) -> OutputWait {
+    if !has_active_connection || idle_parked {
+        if has_pending_outbox {
+            OutputWait::Timeout(OUTPUT_RETRY_INTERVAL)
         } else {
-            OUTPUT_IDLE_INTERVAL
+            OutputWait::ParkIndefinitely
+        }
+    } else {
+        let poll = backoff.next_wait();
+        if has_pending_outbox {
+            OutputWait::Timeout(poll.min(OUTPUT_RETRY_INTERVAL))
+        } else {
+            OutputWait::Timeout(poll)
+        }
+    }
+}
+
+struct OutputSignal {
+    stopping: AtomicBool,
+    command_epoch: AtomicU64,
+    idle_park: AtomicBool,
+    wake_epoch: AtomicU64,
+    wake: Arc<WorkerWake>,
+    #[cfg(test)]
+    park_count: AtomicU64,
+}
+
+impl OutputSignal {
+    fn new() -> Self {
+        Self {
+            stopping: AtomicBool::new(false),
+            command_epoch: AtomicU64::new(0),
+            idle_park: AtomicBool::new(false),
+            wake_epoch: AtomicU64::new(0),
+            wake: Arc::new(WorkerWake::new()),
+            #[cfg(test)]
+            park_count: AtomicU64::new(0),
         }
     }
 }
@@ -197,20 +251,40 @@ enum OutputRequest {
 pub struct OutputHandle {
     commands: SyncSender<OutputRequest>,
     events: Arc<std::sync::Mutex<Receiver<OutputEvent>>>,
-    command_epoch: Arc<AtomicU64>,
-    wake: Arc<WorkerWake>,
+    signal: Arc<OutputSignal>,
 }
 
 impl OutputHandle {
     pub fn send(&self, command: OutputCommand) -> Result<(), &'static str> {
         match self.commands.try_send(OutputRequest::Command(command)) {
             Ok(()) => {
-                self.command_epoch.fetch_add(1, Ordering::SeqCst);
-                self.wake.unpark_if_parked();
+                self.signal.command_epoch.fetch_add(1, Ordering::SeqCst);
+                self.signal.wake.unpark_if_parked();
                 Ok(())
             }
             Err(_) => Err("midi output worker is busy or unavailable"),
         }
+    }
+
+    /// Enables or disables indefinite idle parking when an output port is open
+    /// and no outbound MIDI events are expected (for example while transport is
+    /// stopped). Passing `false` immediately wakes the worker into its active
+    /// sub-millisecond polling window.
+    pub fn set_idle_park(&self, idle: bool) {
+        let prev = self.signal.idle_park.swap(idle, Ordering::SeqCst);
+        if !idle {
+            self.signal.wake_epoch.fetch_add(1, Ordering::SeqCst);
+            self.signal.wake.unpark_if_parked();
+        } else if !prev {
+            self.signal.wake.unpark_if_parked();
+        }
+    }
+
+    /// Control-side wake hint that immediately wakes a parked or backed-off
+    /// output worker and resets it into its active sub-millisecond window.
+    pub fn wake(&self) {
+        self.signal.wake_epoch.fetch_add(1, Ordering::SeqCst);
+        self.signal.wake.unpark_if_parked();
     }
 
     pub fn try_event(&self) -> Result<OutputEvent, TryRecvError> {
@@ -289,15 +363,13 @@ fn run_output_worker<B: OutputBackend>(
     requests: Receiver<OutputRequest>,
     events: SyncSender<OutputEvent>,
     handoff: Arc<SharedOutputHandoff>,
-    stopping: Arc<AtomicBool>,
-    command_epoch: Arc<AtomicU64>,
-    wake: Arc<WorkerWake>,
+    signal: Arc<OutputSignal>,
 ) {
-    wake.register_current();
+    signal.wake.register_current();
     let setup_changed = Arc::new(AtomicBool::new(false));
     {
         let flag = Arc::clone(&setup_changed);
-        let notify_wake = Arc::clone(&wake);
+        let notify_wake = Arc::clone(&signal.wake);
         backend.install_setup_notifier(Arc::new(move || {
             flag.store(true, Ordering::SeqCst);
             notify_wake.unpark_if_parked();
@@ -308,15 +380,27 @@ fn run_output_worker<B: OutputBackend>(
     let mut active: Option<ActiveOutput<B::Endpoint>> = None;
     let mut highest_activation: u64 = 0;
     let mut handled_stop_epoch: u64 = handoff.stop_epoch.load(Ordering::Acquire);
+    let mut handled_wake_epoch: u64 = signal.wake_epoch.load(Ordering::SeqCst);
     let mut pending_request: Option<OutputRequest> = None;
     let mut last_presence_check = Instant::now();
+    let mut backoff = IdleBackoff::new(
+        OUTPUT_ACTIVE_WINDOW,
+        OUTPUT_ACTIVE_POLL_INTERVAL,
+        OUTPUT_IDLE_BACKOFF_SCHEDULE,
+    );
     let mut batch: Vec<(u64, EncodedMidiMessage)> = Vec::with_capacity(OUTPUT_MAX_EVENTS_PER_DRAIN);
 
-    while !stopping.load(Ordering::SeqCst) {
+    while !signal.stopping.load(Ordering::SeqCst) {
         outbox.flush(&events);
 
+        let current_wake_epoch = signal.wake_epoch.load(Ordering::SeqCst);
+        if current_wake_epoch != handled_wake_epoch {
+            handled_wake_epoch = current_wake_epoch;
+            backoff.record_activity();
+        }
+
         // 1. Drain bounded control commands without blocking.
-        let mut seen_command_epoch = command_epoch.load(Ordering::SeqCst);
+        let mut seen_command_epoch = signal.command_epoch.load(Ordering::SeqCst);
         let mut shutdown_requested = false;
         for _ in 0..=OUTPUT_COMMAND_CAPACITY {
             let next = match pending_request.take() {
@@ -354,6 +438,7 @@ fn run_output_worker<B: OutputBackend>(
                                 handled_stop_epoch = handoff.stop_epoch.load(Ordering::Acquire);
                                 last_presence_check = Instant::now();
                                 let _ = setup_changed.swap(false, Ordering::SeqCst);
+                                backoff.record_activity();
                                 active = Some(ActiveOutput {
                                     activation,
                                     endpoint: new_endpoint,
@@ -401,6 +486,7 @@ fn run_output_worker<B: OutputBackend>(
                         handoff.panic_cleanup_activation.store(0, Ordering::Release);
                         handled_stop_epoch = handoff.stop_epoch.load(Ordering::Acquire);
                         emit_cleanup(&mut backend, current, &mut batch);
+                        backoff.record_activity();
                     }
                 }
                 Err(TryRecvError::Empty) => break,
@@ -409,9 +495,9 @@ fn run_output_worker<B: OutputBackend>(
                     break;
                 }
             }
-            seen_command_epoch = command_epoch.load(Ordering::SeqCst);
+            seen_command_epoch = signal.command_epoch.load(Ordering::SeqCst);
         }
-        if shutdown_requested || stopping.load(Ordering::SeqCst) {
+        if shutdown_requested || signal.stopping.load(Ordering::SeqCst) {
             break;
         }
 
@@ -429,6 +515,7 @@ fn run_output_worker<B: OutputBackend>(
                 handoff.normal.discard_all();
                 handoff.priority.discard_all();
                 emit_cleanup(&mut backend, current, &mut batch);
+                backoff.record_activity();
             } else {
                 batch.clear();
                 let mut preempted_by_stop = false;
@@ -446,6 +533,7 @@ fn run_output_worker<B: OutputBackend>(
                         handoff.normal.discard_all();
                         handoff.priority.discard_all();
                         emit_cleanup(&mut backend, current, &mut batch);
+                        backoff.record_activity();
                         preempted_by_stop = true;
                         break;
                     }
@@ -459,6 +547,7 @@ fn run_output_worker<B: OutputBackend>(
                     batch.push((item.timestamp_ns, item.message));
                 }
                 if !preempted_by_stop && !batch.is_empty() {
+                    backoff.record_activity();
                     let mut offset = 0;
                     while offset < batch.len() {
                         match backend.send_batch(&mut current.endpoint, &batch[offset..]) {
@@ -529,17 +618,18 @@ fn run_output_worker<B: OutputBackend>(
 
         outbox.flush(&events);
 
-        // 4. Park only when no pending producer work, command, or setup change exists.
+        // 4. Park only when no pending producer work, command, wake, or setup change exists.
         // Use SeqCst around `wake.parked` and re-check both the event rings and the
         // `requests` command channel so Store-Load reordering on ARM64 cannot lose a wake.
         if handoff.has_pending_work(handled_stop_epoch)
             || setup_changed.load(Ordering::SeqCst)
-            || stopping.load(Ordering::SeqCst)
-            || command_epoch.load(Ordering::SeqCst) != seen_command_epoch
+            || signal.stopping.load(Ordering::SeqCst)
+            || signal.command_epoch.load(Ordering::SeqCst) != seen_command_epoch
+            || signal.wake_epoch.load(Ordering::SeqCst) != handled_wake_epoch
         {
             continue;
         }
-        wake.set_parked(true);
+        signal.wake.set_parked(true);
         let command_arrived = match requests.try_recv() {
             Ok(request) => {
                 pending_request = Some(request);
@@ -547,21 +637,33 @@ fn run_output_worker<B: OutputBackend>(
             }
             Err(TryRecvError::Empty) => false,
             Err(TryRecvError::Disconnected) => {
-                wake.set_parked(false);
+                signal.wake.set_parked(false);
                 break;
             }
         };
+        let idle_parked = signal.idle_park.load(Ordering::SeqCst);
         if command_arrived
             || handoff.has_pending_work(handled_stop_epoch)
             || setup_changed.load(Ordering::SeqCst)
-            || stopping.load(Ordering::SeqCst)
-            || command_epoch.load(Ordering::SeqCst) != seen_command_epoch
+            || signal.stopping.load(Ordering::SeqCst)
+            || signal.command_epoch.load(Ordering::SeqCst) != seen_command_epoch
+            || signal.wake_epoch.load(Ordering::SeqCst) != handled_wake_epoch
         {
-            wake.set_parked(false);
+            signal.wake.set_parked(false);
             continue;
         }
-        std::thread::park_timeout(outbox.wait(active.is_some()));
-        wake.set_parked(false);
+        #[cfg(test)]
+        signal.park_count.fetch_add(1, Ordering::Relaxed);
+        match compute_output_wait(
+            active.is_some(),
+            outbox.has_pending(),
+            idle_parked,
+            &mut backoff,
+        ) {
+            OutputWait::ParkIndefinitely => std::thread::park(),
+            OutputWait::Timeout(duration) => std::thread::park_timeout(duration),
+        }
+        signal.wake.set_parked(false);
     }
 
     // Control-side shutdown: close producer, perform deterministic terminal note
@@ -590,9 +692,7 @@ pub struct OutputWorker {
     /// returning `OutputProducer` while `OutputWorker` is alive never performs
     /// the final deallocation on the audio callback thread.
     handoff: Arc<SharedOutputHandoff>,
-    stopping: Arc<AtomicBool>,
-    command_epoch: Arc<AtomicU64>,
-    wake: Arc<WorkerWake>,
+    signal: Arc<OutputSignal>,
     thread: Option<JoinHandle<()>>,
 }
 
@@ -609,27 +709,15 @@ impl OutputWorker {
     pub fn start_with_backend<B: OutputBackend>(backend: B) -> Result<Self, String> {
         let (commands, requests) = mpsc::sync_channel(OUTPUT_COMMAND_CAPACITY);
         let (events, results) = mpsc::sync_channel(OUTPUT_EVENT_CAPACITY);
-        let stopping = Arc::new(AtomicBool::new(false));
-        let command_epoch = Arc::new(AtomicU64::new(0));
-        let wake = Arc::new(WorkerWake::new());
+        let signal = Arc::new(OutputSignal::new());
         let handoff = Arc::new(SharedOutputHandoff::new());
 
         let thread_handoff = Arc::clone(&handoff);
-        let thread_stop = Arc::clone(&stopping);
-        let thread_command_epoch = Arc::clone(&command_epoch);
-        let thread_wake = Arc::clone(&wake);
+        let thread_signal = Arc::clone(&signal);
         let thread = std::thread::Builder::new()
             .name("hex-midi-out".into())
             .spawn(move || {
-                run_output_worker(
-                    backend,
-                    requests,
-                    events,
-                    thread_handoff,
-                    thread_stop,
-                    thread_command_epoch,
-                    thread_wake,
-                )
+                run_output_worker(backend, requests, events, thread_handoff, thread_signal)
             })
             .map_err(|error| error.to_string())?;
 
@@ -637,14 +725,11 @@ impl OutputWorker {
             handle: OutputHandle {
                 commands,
                 events: Arc::new(std::sync::Mutex::new(results)),
-                command_epoch: Arc::clone(&command_epoch),
-                wake: Arc::clone(&wake),
+                signal: Arc::clone(&signal),
             },
             producer: Some(OutputProducer::new(Arc::clone(&handoff))),
             handoff,
-            stopping,
-            command_epoch,
-            wake,
+            signal,
             thread: Some(thread),
         })
     }
@@ -682,16 +767,21 @@ impl OutputWorker {
 
     #[cfg(test)]
     pub(super) fn wake_for_test(&self) -> Arc<WorkerWake> {
-        Arc::clone(&self.wake)
+        Arc::clone(&self.signal.wake)
+    }
+
+    #[cfg(test)]
+    pub(super) fn park_count_for_test(&self) -> u64 {
+        self.signal.park_count.load(Ordering::Relaxed)
     }
 }
 
 impl Drop for OutputWorker {
     fn drop(&mut self) {
-        self.stopping.store(true, Ordering::SeqCst);
+        self.signal.stopping.store(true, Ordering::SeqCst);
         let _ = self.handle.commands.try_send(OutputRequest::Shutdown);
-        self.command_epoch.fetch_add(1, Ordering::SeqCst);
-        self.wake.force_unpark();
+        self.signal.command_epoch.fetch_add(1, Ordering::SeqCst);
+        self.signal.wake.force_unpark();
         if let Some(thread) = self.thread.take() {
             let _ = thread.join();
         }

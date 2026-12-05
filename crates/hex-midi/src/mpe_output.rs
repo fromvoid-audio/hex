@@ -190,26 +190,40 @@ impl MpeOutputAllocator {
         let first_member = self.first_member_channel();
 
         // 1. MPE Configuration Message on master channel: RPN 00 06, Data Entry MSB = member count.
-        self.send_rpn_msb(activation, producer, ts, master, 0, 6, member_count)?;
+        self.send_rpn_msb(
+            activation,
+            producer,
+            ts,
+            RpnMsb {
+                channel: master,
+                rpn_msb: 0,
+                rpn_lsb: 6,
+                data_msb: member_count,
+            },
+        )?;
         // 2. Master channel Pitch Bend Sensitivity: RPN 00 00, MSB = master bend semitones.
         self.send_rpn_msb(
             activation,
             producer,
             ts,
-            master,
-            0,
-            0,
-            self.config.master_pitch_bend_range_semitones,
+            RpnMsb {
+                channel: master,
+                rpn_msb: 0,
+                rpn_lsb: 0,
+                data_msb: self.config.master_pitch_bend_range_semitones,
+            },
         )?;
         // 3. Member zone Pitch Bend Sensitivity on first member channel: RPN 00 00.
         self.send_rpn_msb(
             activation,
             producer,
             ts,
-            first_member,
-            0,
-            0,
-            self.config.pitch_bend_range_semitones,
+            RpnMsb {
+                channel: first_member,
+                rpn_msb: 0,
+                rpn_lsb: 0,
+                data_msb: self.config.pitch_bend_range_semitones,
+            },
         )?;
         self.bound_activation = activation;
         Ok(())
@@ -661,21 +675,17 @@ impl MpeOutputAllocator {
         }
     }
 
-    #[allow(clippy::too_many_arguments)]
     fn send_rpn_msb(
         &mut self,
         activation: u64,
         producer: &mut OutputProducer,
         timestamp_ns: u64,
-        channel: u8,
-        rpn_msb: u8,
-        rpn_lsb: u8,
-        data_msb: u8,
+        rpn: RpnMsb,
     ) -> Result<(), MpeOutputError> {
         for (cc, value) in [
-            (101, rpn_msb),
-            (100, rpn_lsb),
-            (6, data_msb),
+            (101, rpn.rpn_msb),
+            (100, rpn.rpn_lsb),
+            (6, rpn.data_msb),
             (38, 0),
             (101, 127),
             (100, 127),
@@ -684,11 +694,23 @@ impl MpeOutputAllocator {
                 activation,
                 producer,
                 timestamp_ns,
-                OutputMessage::ControlChange { channel, cc, value },
+                OutputMessage::ControlChange {
+                    channel: rpn.channel,
+                    cc,
+                    value,
+                },
             )?;
         }
         Ok(())
     }
+}
+
+#[derive(Clone, Copy)]
+struct RpnMsb {
+    channel: u8,
+    rpn_msb: u8,
+    rpn_lsb: u8,
+    data_msb: u8,
 }
 
 #[cfg(test)]

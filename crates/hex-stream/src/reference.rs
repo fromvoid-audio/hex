@@ -1,7 +1,10 @@
 //! Bounded, borrowed reference-channel sampling for future granular workers.
 use crate::{StreamFailureKind, worker::map_import_error};
-use hex_engine::{Frame, STREAM_PAGE_FRAMES, StreamedSourceMetadata};
+use hex_engine::StreamedSourceMetadata;
+#[cfg(any(test, feature = "test-support"))]
+use hex_engine::{Frame, STREAM_PAGE_FRAMES};
 use hex_media::{ResamplePlan, ResampleVersion, VerifiedWavReader};
+#[cfg(any(test, feature = "test-support"))]
 use hex_warp::ReferenceChannelScan;
 
 /// A completed decision carrying the caller's raw source and conversion facts.
@@ -68,6 +71,7 @@ impl VerifiedReferenceChannel {
 /// This performs blocking file I/O: do not call it from an audio callback or a
 /// sole page-service worker that must keep active playback supplied.
 /// Scratch may contain partial results on failure; no partial decision is returned.
+#[cfg(any(test, feature = "test-support"))]
 pub fn scan_reference_channel_on_control(
     metadata: &StreamedSourceMetadata,
     reader: &mut VerifiedWavReader,

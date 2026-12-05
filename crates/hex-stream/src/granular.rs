@@ -1,13 +1,14 @@
 //! Borrowed verified source access for one sequential granular grain.
 use crate::{
-    StreamFailureKind, VerifiedReferenceChannel, reference::validate_source,
+    StreamFailureKind,
+    reference::{VerifiedReferenceChannel, validate_source},
     worker::map_import_error,
 };
 use hex_engine::{Frame, STREAM_PAGE_FRAMES, StreamedSourceMetadata};
 use hex_media::{ResamplePlan, VerifiedWavReader};
-use hex_warp::{
-    Error, GranularSource, ReferenceChannelScan, SequentialGranular, SequentialWarp, SourceRegion,
-};
+#[cfg(any(test, feature = "test-support"))]
+use hex_warp::SequentialGranular;
+use hex_warp::{Error, GranularSource, ReferenceChannelScan, SequentialWarp, SourceRegion};
 use std::cell::RefCell;
 
 /// Caller-owned source conversion, bounded cache and grain scratch.
@@ -47,6 +48,7 @@ impl From<Error> for VerifiedGranularStepError {
 /// This blocks on I/O: use a separate control/analysis worker, never an audio
 /// callback or the sole worker serving active playback. Cancellation is checked
 /// during verified reads, conversion-window boundaries and sample iteration.
+#[cfg(any(test, feature = "test-support"))]
 pub fn advance_verified_granular_on_control(
     renderer: &mut SequentialGranular,
     reference: &VerifiedReferenceChannel,

@@ -97,14 +97,34 @@ impl OwnedAudioSource {
         })();
         match result {
             Err(reason) => Err(ResidentSourceRefusal { reason, frames }),
-            Ok((receipt, handle)) => Ok(Self {
-                kind: SourceKind::Resident(Audio::from_arc_with_receipt(
+            Ok((receipt, handle)) => {
+                let data = match crate::AudioData::from_retained_vec(frames) {
+                    Ok(data) => data,
+                    Err(_) => {
+                        return Err(ResidentSourceRefusal {
+                            reason: AudioStorageError::InvalidSamples,
+                            frames: Vec::new(),
+                        });
+                    }
+                };
+                let audio = match Audio::from_arc_with_receipt(
                     rate,
-                    std::sync::Arc::new(crate::AudioData::from_retained_vec(frames)),
+                    std::sync::Arc::new(data),
                     Some(receipt),
-                )),
-                handle,
-            }),
+                ) {
+                    Ok(audio) => audio,
+                    Err(_) => {
+                        return Err(ResidentSourceRefusal {
+                            reason: AudioStorageError::UnsupportedConstructor,
+                            frames: Vec::new(),
+                        });
+                    }
+                };
+                Ok(Self {
+                    kind: SourceKind::Resident(audio),
+                    handle,
+                })
+            }
         }
     }
     /// Metadata was numerically validated by its value constructor; copying a

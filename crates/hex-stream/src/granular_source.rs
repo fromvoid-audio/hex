@@ -1,8 +1,12 @@
 //! Control-side custody of one canonical, verified granular source.
 use crate::{
-    CompletedGranularPage, GranularPageError, GranularPageProgress, StreamFailureKind,
-    VerifiedGranularBuffers, VerifiedGranularPages, VerifiedGranularStepError,
-    reference::validate_source, scan_verified_granular_region_on_control,
+    CompletedGranularPage, StreamFailureKind,
+    granular::{
+        VerifiedGranularBuffers, VerifiedGranularStepError,
+        scan_verified_granular_region_on_control,
+    },
+    granular_page::{GranularPageError, GranularPageProgress, VerifiedGranularPages},
+    reference::{VerifiedReferenceChannel, validate_source},
 };
 use hex_engine::{Frame, StreamedSourceMetadata, audio_transform::StreamedGranularRoot};
 use hex_media::{
@@ -288,9 +292,8 @@ impl VerifiedGranularSource {
             Mode::Beats { .. } => {
                 let region_length = region.length();
                 let looping = region.looping();
-                let reference =
-                    crate::VerifiedReferenceChannel::for_warp_region(raw.clone(), region)
-                        .map_err(GranularSourceError::Source)?;
+                let reference = VerifiedReferenceChannel::for_warp_region(raw.clone(), region)
+                    .map_err(GranularSourceError::Source)?;
                 (
                     reference,
                     SequentialWarpConfig::Beats(SequentialBeatsConfig {
@@ -306,9 +309,8 @@ impl VerifiedGranularSource {
                 )
             }
             Mode::Complex | Mode::ComplexPro { .. } => {
-                let reference =
-                    crate::VerifiedReferenceChannel::for_warp_region(raw.clone(), region)
-                        .map_err(GranularSourceError::Source)?;
+                let reference = VerifiedReferenceChannel::for_warp_region(raw.clone(), region)
+                    .map_err(GranularSourceError::Source)?;
                 (
                     reference,
                     SequentialWarpConfig::Spectral(SequentialSpectralConfig {

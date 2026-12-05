@@ -383,8 +383,10 @@ fn repitch_pages_match_resident_with_converted_source_and_distinct_extent() {
                     page_index,
                 },
                 &mut page,
-                &mut source_scratch,
-                &mut pitch_scratch,
+                RenderScratch {
+                    source: &mut source_scratch,
+                    pitch: &mut pitch_scratch,
+                },
                 &AtomicBool::new(false),
                 None,
             )
@@ -513,10 +515,12 @@ fn cancelled_page_read_returns_a_typed_failure_without_marking_the_page_ready() 
             &mut reader,
             key,
             &mut page,
-            &mut scratch,
-            &mut [],
+            RenderScratch {
+                source: &mut scratch,
+                pitch: &mut [],
+            },
             &cancelled,
-            None
+            None,
         ),
         Err(StreamFailureKind::Cancelled),
     );
@@ -948,8 +952,10 @@ fn reader_pool_shares_derived_sources_and_caps_open_fds_below_macos_rlimit() {
             page_index: 0,
         },
         &mut page,
-        &mut scratch,
-        &mut pitch_scratch,
+        RenderScratch {
+            source: &mut scratch,
+            pitch: &mut pitch_scratch,
+        },
         &stop,
         None,
     )

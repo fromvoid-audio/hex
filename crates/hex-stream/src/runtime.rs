@@ -4,7 +4,7 @@ use crate::{
         CatalogFootprint, ScalarSourceDefinition, SourceDefinition, StreamConfig, StreamFailure,
         StreamFailureKind, StreamRuntimeError, VerifiedCatalog,
     },
-    worker::{WorkerQueues, WorkerSignal, run_worker, scalar_backing_count},
+    worker::{WorkerInit, WorkerQueues, WorkerSignal, run_worker, scalar_backing_count},
 };
 use hex_engine::{MediaPages, StreamSourceKey};
 mod storage;
@@ -20,10 +20,11 @@ use std::{
     thread::{self, JoinHandle, Thread},
     time::Duration,
 };
+pub use storage::AudioStreamStorageError;
+#[cfg(any(test, feature = "test-support"))]
 pub use storage::{
-    AudioStreamStorageError, AudioStreamStorageLedger, AudioStreamStorageReservation,
-    AudioStreamStorageSummary, OpaqueStreamCost, OpaqueStreamHandleGroup, StreamHandleLocation,
-    StreamOwningHandleObligation, StreamSourceDomainObligation,
+    AudioStreamStorageLedger, AudioStreamStorageReservation, OpaqueStreamHandleGroup,
+    StreamHandleLocation,
 };
 mod readiness;
 pub use readiness::{
@@ -32,9 +33,9 @@ pub use readiness::{
     RenderPageReservation, StreamReadinessReservation,
 };
 mod native_custody;
-pub use native_custody::{
-    ConstructorStreamDomain, StreamDomainConstructorSummary, StreamDomainSealRefusal,
-};
+#[cfg(test)]
+use native_custody::StreamDomainSealRefusal;
+pub use native_custody::{ConstructorStreamDomain, StreamDomainConstructorSummary};
 mod pending;
 pub use pending::{
     GranularStreamPreparationAllowance, PendingStreamDomain, StreamPreparationAllowance,
@@ -43,7 +44,7 @@ pub use pending::{
 mod disposal;
 #[cfg(test)]
 mod read_outcome_tests;
-pub use disposal::{PreparedStreamDisposal, StreamDisposalError, StreamDisposalPhase};
+pub use disposal::{PreparedStreamDisposal, StreamDisposalError};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct PagePoolReport {

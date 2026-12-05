@@ -38,3 +38,11 @@ required-features = ["allocation-probe"]
 [[test]]
 name = "read_fault_gate"
 required-features = ["test-support", "allocation-probe"]
+
+[[test]]
+name = "reference_channel"
+required-features = ["test-support"]
+
+[[test]]
+name = "warped_streaming"
+required-features = ["test-support"]

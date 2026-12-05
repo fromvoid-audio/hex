@@ -1,7 +1,7 @@
 //! Dedicated granular page loop. Thread and queue lifecycle remain with the caller.
 use crate::{
-    CompletedGranularPage, GranularPageError, GranularPageProgress, GranularWorkerBank,
-    VerifiedGranularSource,
+    CompletedGranularPage, GranularWorkerBank, VerifiedGranularSource,
+    granular_page::{GranularPageError, GranularPageProgress},
 };
 use hex_engine::{Frame, StreamSourceKey};
 use rtrb::{Consumer, Producer};
@@ -90,6 +90,7 @@ pub struct GranularWorkerExit {
 /// outcome epoch with its current demand before publication. Retire the worker
 /// before epoch wrap. This loop does not admit sources to playback or establish
 /// a catalog lease.
+#[cfg(any(test, feature = "test-support"))]
 pub fn run_granular_worker(
     bank: GranularWorkerBank,
     queues: GranularWorkerQueues,
