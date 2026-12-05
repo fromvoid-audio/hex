@@ -3,6 +3,7 @@ use super::*;
 
 mod preview;
 mod sidebar;
+mod sidebar_places;
 mod state;
 mod tags;
 mod widgets;
