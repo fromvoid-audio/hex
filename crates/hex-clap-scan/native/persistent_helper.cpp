@@ -7,6 +7,7 @@
 #include "platform_identity.hpp"
 #include "macos_runtime.hpp"
 #include <clap/ext/audio-ports.h>
+#include <clap/ext/gui.h>
 #include <clap/ext/note-ports.h>
 #include <clap/ext/render.h>
 #include <clap/ext/params.h>
@@ -46,6 +47,11 @@ constexpr uint32_t MAX_LATENCY_FRAMES = 4096;
 constexpr uint32_t MAX_TAIL_FRAMES = 4096;
 constexpr unsigned MAX_OP_CALLBACKS = 128;
 constexpr size_t MAX_LIFECYCLE_LOG = 256;
+constexpr size_t MAX_GUI_EVENTS = 128;
+constexpr uint32_t GUI_MIN_DIM = 64;
+constexpr uint32_t GUI_MAX_DIM = 8192;
+constexpr double GUI_MIN_SCALE = 0.5;
+constexpr double GUI_MAX_SCALE = 4.0;
 
 constexpr uint8_t OP_CREATE_INIT = 1;
 constexpr uint8_t OP_QUERY_PORTS = 2;
@@ -59,6 +65,15 @@ constexpr uint8_t OP_SAVE_STATE = 9;
 constexpr uint8_t OP_LOAD_STATE = 10;
 constexpr uint8_t OP_RESET = 11;
 constexpr uint8_t OP_DESTROY_UNLOAD = 12;
+constexpr uint8_t OP_GUI_QUERY = 13;
+constexpr uint8_t OP_GUI_CREATE = 14;
+constexpr uint8_t OP_GUI_SET_SCALE = 15;
+constexpr uint8_t OP_GUI_SET_SIZE = 16;
+constexpr uint8_t OP_GUI_SET_PARENT = 17;
+constexpr uint8_t OP_GUI_SHOW = 18;
+constexpr uint8_t OP_GUI_HIDE = 19;
+constexpr uint8_t OP_GUI_DESTROY = 20;
+constexpr uint8_t OP_GUI_DRAIN_EVENTS = 21;
 
 constexpr uint16_t ERR_PROTOCOL = 1;
 constexpr uint16_t ERR_GENERATION = 2;
@@ -71,6 +86,22 @@ constexpr uint16_t ERR_STATE_LOAD_REFUSED = 8;
 constexpr uint16_t ERR_STATE_SAVE_FAILED = 9;
 constexpr uint16_t ERR_PROCESS_FAULT = 10;
 constexpr uint16_t ERR_TEARDOWN_FAULT = 11;
+constexpr uint16_t ERR_GUI_UNSUPPORTED = 12;
+constexpr uint16_t ERR_GUI_FAILED = 13;
+
+constexpr uint8_t GUI_EV_REQUEST_RESIZE = 1;
+constexpr uint8_t GUI_EV_REQUEST_SHOW = 2;
+constexpr uint8_t GUI_EV_REQUEST_HIDE = 3;
+constexpr uint8_t GUI_EV_CLOSED = 4;
+constexpr uint8_t GUI_EV_RESIZE_HINTS_CHANGED = 5;
+
+struct GuiHostEvent {
+  uint8_t kind = 0;
+  uint64_t gui_gen = 0;
+  uint32_t width = 0;
+  uint32_t height = 0;
+  bool was_destroyed = false;
+};
 
 constexpr uint32_t STATUS_SLEEP_SKIPPED = 5;
 
@@ -140,6 +171,18 @@ struct PersistentHost {
   std::atomic<unsigned> tail_changes{0};
   unsigned serviced = 0;
 
+  // GUI host callback fencing & bounded event queue
+  mutable std::mutex gui_mu;
+  bool gui_live = false;
+  uint64_t active_gui_gen = 0;
+  bool gui_can_resize = false;
+  bool gui_parent_attached = false;
+  uint32_t gui_width = 0;
+  uint32_t gui_height = 0;
+  uint32_t refused_callbacks_this_destroy = 0;
+  std::atomic<uint32_t> refused_callbacks_total{0};
+  std::vector<GuiHostEvent> gui_events;
+
   clap_host_t host{
       CLAP_VERSION_INIT,
       this,
@@ -203,15 +246,144 @@ struct PersistentHost {
     ++x.callback;
   }
 
+  static void gui_resize_hints_changed(const clap_host_t* p) {
+    auto& x = self(p);
+    ++x.op_callbacks;
+    if (!is_main(p)) {
+      x.invalidated = true;
+      ++x.refused_callbacks_total;
+      return;
+    }
+    std::lock_guard<std::mutex> lk(x.gui_mu);
+    if (!x.gui_live || x.active_gui_gen == 0) {
+      ++x.refused_callbacks_this_destroy;
+      ++x.refused_callbacks_total;
+      return;
+    }
+    if (x.gui_events.size() >= MAX_GUI_EVENTS) {
+      x.invalidated = true;
+      return;
+    }
+    x.gui_events.push_back(
+        GuiHostEvent{GUI_EV_RESIZE_HINTS_CHANGED, x.active_gui_gen, 0, 0, false});
+  }
+
+  static bool gui_request_resize(const clap_host_t* p, uint32_t width,
+                                 uint32_t height) {
+    auto& x = self(p);
+    ++x.op_callbacks;
+    if (!is_main(p)) {
+      x.invalidated = true;
+      ++x.refused_callbacks_total;
+      return false;
+    }
+    std::lock_guard<std::mutex> lk(x.gui_mu);
+    if (!x.gui_live || x.active_gui_gen == 0) {
+      ++x.refused_callbacks_this_destroy;
+      ++x.refused_callbacks_total;
+      return false;
+    }
+    if (!x.gui_can_resize || width < GUI_MIN_DIM || width > GUI_MAX_DIM ||
+        height < GUI_MIN_DIM || height > GUI_MAX_DIM) {
+      return false;
+    }
+    if (x.gui_events.size() >= MAX_GUI_EVENTS) {
+      x.invalidated = true;
+      return false;
+    }
+    x.gui_width = width;
+    x.gui_height = height;
+    x.gui_events.push_back(
+        GuiHostEvent{GUI_EV_REQUEST_RESIZE, x.active_gui_gen, width, height, false});
+    return true;
+  }
+
+  static bool gui_request_show(const clap_host_t* p) {
+    auto& x = self(p);
+    ++x.op_callbacks;
+    if (!is_main(p)) {
+      x.invalidated = true;
+      ++x.refused_callbacks_total;
+      return false;
+    }
+    std::lock_guard<std::mutex> lk(x.gui_mu);
+    if (!x.gui_live || x.active_gui_gen == 0) {
+      ++x.refused_callbacks_this_destroy;
+      ++x.refused_callbacks_total;
+      return false;
+    }
+    if (!x.gui_parent_attached) return false;
+    if (x.gui_events.size() >= MAX_GUI_EVENTS) {
+      x.invalidated = true;
+      return false;
+    }
+    x.gui_events.push_back(
+        GuiHostEvent{GUI_EV_REQUEST_SHOW, x.active_gui_gen, 0, 0, false});
+    return true;
+  }
+
+  static bool gui_request_hide(const clap_host_t* p) {
+    auto& x = self(p);
+    ++x.op_callbacks;
+    if (!is_main(p)) {
+      x.invalidated = true;
+      ++x.refused_callbacks_total;
+      return false;
+    }
+    std::lock_guard<std::mutex> lk(x.gui_mu);
+    if (!x.gui_live || x.active_gui_gen == 0) {
+      ++x.refused_callbacks_this_destroy;
+      ++x.refused_callbacks_total;
+      return false;
+    }
+    if (x.gui_events.size() >= MAX_GUI_EVENTS) {
+      x.invalidated = true;
+      return false;
+    }
+    x.gui_events.push_back(
+        GuiHostEvent{GUI_EV_REQUEST_HIDE, x.active_gui_gen, 0, 0, false});
+    return true;
+  }
+
+  static void gui_closed(const clap_host_t* p, bool was_destroyed) {
+    auto& x = self(p);
+    ++x.op_callbacks;
+    if (!is_main(p)) {
+      x.invalidated = true;
+      ++x.refused_callbacks_total;
+      return;
+    }
+    std::lock_guard<std::mutex> lk(x.gui_mu);
+    if (!x.gui_live || x.active_gui_gen == 0) {
+      ++x.refused_callbacks_this_destroy;
+      ++x.refused_callbacks_total;
+      return;
+    }
+    if (x.gui_events.size() >= MAX_GUI_EVENTS) {
+      x.invalidated = true;
+      return;
+    }
+    x.gui_events.push_back(
+        GuiHostEvent{GUI_EV_CLOSED, x.active_gui_gen, 0, 0, was_destroyed});
+  }
+
   static const void* extension(const clap_host_t*, const char* id) {
     static const clap_host_thread_check_t tc{is_main, is_audio};
     static const clap_host_note_ports_t np{supported_dialects, rescan};
     static const clap_host_latency_t lat{latency_changed};
     static const clap_host_tail_t tl{tail_changed};
+    static const clap_host_gui_t gui_ext{
+        gui_resize_hints_changed,
+        gui_request_resize,
+        gui_request_show,
+        gui_request_hide,
+        gui_closed,
+    };
     if (!std::strcmp(id, CLAP_EXT_THREAD_CHECK)) return &tc;
     if (!std::strcmp(id, CLAP_EXT_NOTE_PORTS)) return &np;
     if (!std::strcmp(id, CLAP_EXT_LATENCY)) return &lat;
     if (!std::strcmp(id, CLAP_EXT_TAIL)) return &tl;
+    if (!std::strcmp(id, CLAP_EXT_GUI)) return &gui_ext;
     return nullptr;
   }
 
@@ -491,6 +663,7 @@ struct Session {
   const clap_plugin_state_t* state = nullptr;
   const clap_plugin_latency_t* latency = nullptr;
   const clap_plugin_tail_t* tail = nullptr;
+  const clap_plugin_gui_t* gui = nullptr;
 
   bool entry_ready = false;
   bool initialized = false;
@@ -499,6 +672,20 @@ struct Session {
   bool processing = false;
   bool sleeping = false;
   bool faulted = false;
+
+  // Embedded Cocoa GUI lifecycle state (main thread only; zero pointers escape IPC)
+  bool gui_created = false;
+  bool gui_visible = false;
+  bool gui_parent_attached = false;
+  bool gui_can_resize = false;
+  uint64_t last_gui_gen = 0;
+  uint64_t active_gui_gen = 0;
+  uint64_t gui_parent_token = 0;
+  uint64_t synthetic_cocoa_parent_sentinel = 0;
+  uint32_t gui_width = 0;
+  uint32_t gui_height = 0;
+  double gui_scale = 1.0;
+  std::string gui_api;
 
   std::string plugin_id;
   std::string plugin_name;
@@ -531,6 +718,47 @@ struct Session {
     if (lifecycle.size() < MAX_LIFECYCLE_LOG) lifecycle.push_back(step);
   }
 
+  uint32_t destroy_gui_if_open() {
+    if (!gui_created || !plugin || !gui) return 0;
+    if (gui_visible && gui->hide) {
+      (void)gui->hide(plugin);
+      gui_visible = false;
+      log_lifecycle("gui hide main");
+    }
+    {
+      std::lock_guard<std::mutex> lk(host.gui_mu);
+      host.gui_live = false;
+      host.active_gui_gen = 0;
+      host.gui_parent_attached = false;
+      host.gui_can_resize = false;
+      host.gui_events.clear();
+      host.refused_callbacks_this_destroy = 0;
+    }
+    if (gui->destroy) {
+      gui->destroy(plugin);
+    }
+    host.service_main(plugin);
+    uint32_t refused = 0;
+    {
+      std::lock_guard<std::mutex> lk(host.gui_mu);
+      refused = host.refused_callbacks_this_destroy;
+      host.gui_events.clear();
+    }
+    gui_created = false;
+    gui_visible = false;
+    gui_parent_attached = false;
+    gui_can_resize = false;
+    active_gui_gen = 0;
+    gui_parent_token = 0;
+    synthetic_cocoa_parent_sentinel = 0;
+    gui_width = 0;
+    gui_height = 0;
+    gui_scale = 1.0;
+    gui_api.clear();
+    log_lifecycle("gui destroy main");
+    return refused;
+  }
+
   void teardown_all(std::string& err) {
     if (processing && plugin) {
       AudioJob stop_job;
@@ -543,6 +771,9 @@ struct Session {
       log_lifecycle("stop audio");
     }
     worker.shutdown();
+    if (gui_created && plugin) {
+      (void)destroy_gui_if_open();
+    }
     if (active && plugin) {
       plugin->deactivate(plugin);
       active = false;
@@ -575,6 +806,7 @@ struct Session {
     state = nullptr;
     latency = nullptr;
     tail = nullptr;
+    gui = nullptr;
   }
 
   ~Session() {
@@ -946,6 +1178,8 @@ int main(int argc, char** argv) {
               p->get_extension(p, CLAP_EXT_LATENCY));
           session.tail = static_cast<const clap_plugin_tail_t*>(
               p->get_extension(p, CLAP_EXT_TAIL));
+          session.gui = static_cast<const clap_plugin_gui_t*>(
+              p->get_extension(p, CLAP_EXT_GUI));
 
           if (!session.render || !session.render->has_hard_realtime_requirement ||
               !session.render->set ||
@@ -1602,6 +1836,466 @@ int main(int argc, char** argv) {
           for (size_t i = 0; i < cc; ++i) body.text(cbs[i]);
           write_ok(expected_gen, op_gen, opcode, body);
           keep_running = false;
+          break;
+        }
+
+        case OP_GUI_QUERY: {
+          auto api_bytes = r.blob(32);
+          uint8_t is_floating = uint8_t(r.u(1));
+          check(r.at == payload.size(), "trailing request bytes");
+          if (!session.initialized || session.faulted) {
+            write_error(expected_gen, op_gen, opcode, ERR_PHASE, session.faulted,
+                        "gui_query requires initialized non-faulted instance");
+            break;
+          }
+          std::string api(api_bytes.begin(), api_bytes.end());
+          if (api.empty() || api.find('\0') != std::string::npos || is_floating > 1) {
+            write_error(expected_gen, op_gen, opcode, ERR_VALIDATION, false,
+                        "invalid gui_query API or floating flag");
+            break;
+          }
+          bool has_ext = (session.gui != nullptr);
+          bool api_supported = false;
+          bool has_preferred = false;
+          std::string preferred_api;
+          bool preferred_floating = false;
+          if (has_ext) {
+            if (session.gui->is_api_supported) {
+              api_supported = session.gui->is_api_supported(
+                  session.plugin, api.c_str(), is_floating != 0);
+            }
+            if (session.gui->get_preferred_api) {
+              const char* pref_ptr = nullptr;
+              bool pref_fl = false;
+              if (session.gui->get_preferred_api(session.plugin, &pref_ptr, &pref_fl) &&
+                  pref_ptr && std::strlen(pref_ptr) <= 32) {
+                has_preferred = true;
+                preferred_api = pref_ptr;
+                preferred_floating = pref_fl;
+              }
+            }
+          }
+          std::string bound_err;
+          if (!session.host.is_bounded(bound_err)) {
+            session.faulted = true;
+            write_error(expected_gen, op_gen, opcode, ERR_GUI_FAILED, true, bound_err);
+            break;
+          }
+          session.log_lifecycle("gui query main");
+          Writer body;
+          body.u(has_ext ? 1 : 0, 1);
+          body.u(api_supported ? 1 : 0, 1);
+          body.u(has_preferred ? 1 : 0, 1);
+          body.text(preferred_api);
+          body.u(preferred_floating ? 1 : 0, 1);
+          write_ok(expected_gen, op_gen, opcode, body);
+          break;
+        }
+
+        case OP_GUI_CREATE: {
+          uint64_t gui_gen = r.u(8);
+          auto api_bytes = r.blob(32);
+          uint8_t is_floating = uint8_t(r.u(1));
+          check(r.at == payload.size(), "trailing request bytes");
+          if (!session.initialized || session.faulted) {
+            write_error(expected_gen, op_gen, opcode, ERR_PHASE, session.faulted,
+                        "gui_create requires initialized non-faulted instance");
+            break;
+          }
+          if (session.gui_created) {
+            write_error(expected_gen, op_gen, opcode, ERR_PHASE, false,
+                        "gui instance already created");
+            break;
+          }
+          if (gui_gen == 0 || gui_gen <= session.last_gui_gen) {
+            write_error(expected_gen, op_gen, opcode, ERR_GENERATION, false,
+                        "non-monotonic or zero gui_gen");
+            break;
+          }
+          std::string api(api_bytes.begin(), api_bytes.end());
+          if (is_floating > 1 || api.empty() || api.find('\0') != std::string::npos) {
+            write_error(expected_gen, op_gen, opcode, ERR_VALIDATION, false,
+                        "invalid gui_create API or floating flag");
+            break;
+          }
+          if (api != CLAP_WINDOW_API_COCOA || is_floating != 0) {
+            write_error(expected_gen, op_gen, opcode, ERR_GUI_UNSUPPORTED, false,
+                        "only embedded cocoa CLAP GUI is supported");
+            break;
+          }
+          if (!session.gui || !session.gui->is_api_supported || !session.gui->create ||
+              !session.gui->destroy || !session.gui->get_size ||
+              !session.gui->set_parent || !session.gui->show || !session.gui->hide) {
+            write_error(expected_gen, op_gen, opcode, ERR_GUI_UNSUPPORTED, false,
+                        "plugin does not expose complete CLAP_EXT_GUI vtable");
+            break;
+          }
+          if (!session.gui->is_api_supported(session.plugin, CLAP_WINDOW_API_COCOA, false)) {
+            write_error(expected_gen, op_gen, opcode, ERR_GUI_UNSUPPORTED, false,
+                        "plugin refused embedded cocoa GUI API");
+            break;
+          }
+          if (!session.gui->create(session.plugin, CLAP_WINDOW_API_COCOA, false)) {
+            write_error(expected_gen, op_gen, opcode, ERR_GUI_FAILED, false,
+                        "plugin gui->create returned false");
+            break;
+          }
+          uint32_t w = 0;
+          uint32_t h = 0;
+          bool got_size = session.gui->get_size(session.plugin, &w, &h);
+          if (!got_size || w < GUI_MIN_DIM || w > GUI_MAX_DIM || h < GUI_MIN_DIM ||
+              h > GUI_MAX_DIM) {
+            session.gui->destroy(session.plugin);
+            session.log_lifecycle("gui create invalid size rollback main");
+            write_error(expected_gen, op_gen, opcode, ERR_VALIDATION, false,
+                        "plugin reported invalid GUI dimensions");
+            break;
+          }
+          bool can_resize =
+              session.gui->can_resize ? session.gui->can_resize(session.plugin) : false;
+          clap_gui_resize_hints_t hints{};
+          bool has_hints = false;
+          if (can_resize && session.gui->get_resize_hints) {
+            has_hints = session.gui->get_resize_hints(session.plugin, &hints);
+          }
+          if (!has_hints) {
+            hints.can_resize_horizontally = can_resize;
+            hints.can_resize_vertically = can_resize;
+            hints.preserve_aspect_ratio = false;
+            hints.aspect_ratio_width = 0;
+            hints.aspect_ratio_height = 0;
+          }
+
+          session.last_gui_gen = gui_gen;
+          session.active_gui_gen = gui_gen;
+          session.gui_created = true;
+          session.gui_visible = false;
+          session.gui_parent_attached = false;
+          session.gui_parent_token = 0;
+          session.synthetic_cocoa_parent_sentinel = 0;
+          session.gui_can_resize = can_resize;
+          session.gui_width = w;
+          session.gui_height = h;
+          session.gui_scale = 1.0;
+          session.gui_api = CLAP_WINDOW_API_COCOA;
+          {
+            std::lock_guard<std::mutex> lk(session.host.gui_mu);
+            session.host.gui_live = true;
+            session.host.active_gui_gen = gui_gen;
+            session.host.gui_can_resize = can_resize;
+            session.host.gui_parent_attached = false;
+            session.host.gui_width = w;
+            session.host.gui_height = h;
+            session.host.gui_events.clear();
+          }
+          session.log_lifecycle("gui create main");
+
+          Writer body;
+          body.u(gui_gen, 8);
+          body.text(session.gui_api);
+          body.u(w, 4);
+          body.u(h, 4);
+          body.u(can_resize ? 1 : 0, 1);
+          body.f64(session.gui_scale);
+          body.u(hints.can_resize_horizontally ? 1 : 0, 1);
+          body.u(hints.can_resize_vertically ? 1 : 0, 1);
+          body.u(hints.preserve_aspect_ratio ? 1 : 0, 1);
+          body.u(hints.aspect_ratio_width, 4);
+          body.u(hints.aspect_ratio_height, 4);
+          write_ok(expected_gen, op_gen, opcode, body);
+          break;
+        }
+
+        case OP_GUI_SET_SCALE: {
+          uint64_t gui_gen = r.u(8);
+          double scale = r.f64();
+          check(r.at == payload.size(), "trailing request bytes");
+          if (!session.initialized || session.faulted || !session.gui_created) {
+            write_error(expected_gen, op_gen, opcode, ERR_PHASE, session.faulted,
+                        "gui_set_scale requires live GUI");
+            break;
+          }
+          if (gui_gen != session.active_gui_gen) {
+            write_error(expected_gen, op_gen, opcode, ERR_GENERATION, false,
+                        "stale gui_gen in gui_set_scale");
+            break;
+          }
+          if (!std::isfinite(scale) || scale < GUI_MIN_SCALE || scale > GUI_MAX_SCALE) {
+            write_error(expected_gen, op_gen, opcode, ERR_VALIDATION, false,
+                        "GUI scale must be finite and within 0.5..=4.0");
+            break;
+          }
+          if (session.gui->set_scale &&
+              !session.gui->set_scale(session.plugin, scale)) {
+            write_error(expected_gen, op_gen, opcode, ERR_GUI_FAILED, false,
+                        "plugin gui->set_scale returned false");
+            break;
+          }
+          session.gui_scale = scale;
+          session.log_lifecycle("gui set_scale main");
+          Writer body;
+          body.u(gui_gen, 8);
+          body.f64(scale);
+          write_ok(expected_gen, op_gen, opcode, body);
+          break;
+        }
+
+        case OP_GUI_SET_SIZE: {
+          uint64_t gui_gen = r.u(8);
+          uint32_t width = uint32_t(r.u(4));
+          uint32_t height = uint32_t(r.u(4));
+          check(r.at == payload.size(), "trailing request bytes");
+          if (!session.initialized || session.faulted || !session.gui_created) {
+            write_error(expected_gen, op_gen, opcode, ERR_PHASE, session.faulted,
+                        "gui_set_size requires live GUI");
+            break;
+          }
+          if (gui_gen != session.active_gui_gen) {
+            write_error(expected_gen, op_gen, opcode, ERR_GENERATION, false,
+                        "stale gui_gen in gui_set_size");
+            break;
+          }
+          if (width < GUI_MIN_DIM || width > GUI_MAX_DIM || height < GUI_MIN_DIM ||
+              height > GUI_MAX_DIM) {
+            write_error(expected_gen, op_gen, opcode, ERR_VALIDATION, false,
+                        "GUI dimensions must be within 64..=8192");
+            break;
+          }
+          if (!session.gui_can_resize) {
+            write_error(expected_gen, op_gen, opcode, ERR_GUI_FAILED, false,
+                        "plugin GUI is not resizable");
+            break;
+          }
+          uint32_t adj_w = width;
+          uint32_t adj_h = height;
+          if (session.gui->adjust_size) {
+            if (!session.gui->adjust_size(session.plugin, &adj_w, &adj_h) ||
+                adj_w < GUI_MIN_DIM || adj_w > GUI_MAX_DIM || adj_h < GUI_MIN_DIM ||
+                adj_h > GUI_MAX_DIM) {
+              write_error(expected_gen, op_gen, opcode, ERR_VALIDATION, false,
+                          "plugin gui->adjust_size refused or returned invalid size");
+              break;
+            }
+          }
+          if (!session.gui->set_size ||
+              !session.gui->set_size(session.plugin, adj_w, adj_h)) {
+            write_error(expected_gen, op_gen, opcode, ERR_GUI_FAILED, false,
+                        "plugin gui->set_size returned false");
+            break;
+          }
+          uint32_t final_w = adj_w;
+          uint32_t final_h = adj_h;
+          if (!session.gui->get_size(session.plugin, &final_w, &final_h) ||
+              final_w < GUI_MIN_DIM || final_w > GUI_MAX_DIM ||
+              final_h < GUI_MIN_DIM || final_h > GUI_MAX_DIM) {
+            write_error(expected_gen, op_gen, opcode, ERR_VALIDATION, false,
+                        "plugin reported invalid size after gui->set_size");
+            break;
+          }
+          session.gui_width = final_w;
+          session.gui_height = final_h;
+          {
+            std::lock_guard<std::mutex> lk(session.host.gui_mu);
+            session.host.gui_width = final_w;
+            session.host.gui_height = final_h;
+          }
+          session.log_lifecycle("gui set_size main");
+          Writer body;
+          body.u(gui_gen, 8);
+          body.u(final_w, 4);
+          body.u(final_h, 4);
+          write_ok(expected_gen, op_gen, opcode, body);
+          break;
+        }
+
+        case OP_GUI_SET_PARENT: {
+          uint64_t gui_gen = r.u(8);
+          uint64_t parent_token = r.u(8);
+          check(r.at == payload.size(), "trailing request bytes");
+          if (!session.initialized || session.faulted || !session.gui_created) {
+            write_error(expected_gen, op_gen, opcode, ERR_PHASE, session.faulted,
+                        "gui_set_parent requires live GUI");
+            break;
+          }
+          if (gui_gen != session.active_gui_gen) {
+            write_error(expected_gen, op_gen, opcode, ERR_GENERATION, false,
+                        "stale gui_gen in gui_set_parent");
+            break;
+          }
+          if (session.gui_visible) {
+            write_error(expected_gen, op_gen, opcode, ERR_PHASE, false,
+                        "cannot rebind GUI parent while visible");
+            break;
+          }
+          if (parent_token == 0) {
+            write_error(expected_gen, op_gen, opcode, ERR_VALIDATION, false,
+                        "GUI parent token must be non-zero");
+            break;
+          }
+          // Isolated synthetic Cocoa parent handle confined strictly to helper memory.
+          session.synthetic_cocoa_parent_sentinel = parent_token;
+          clap_window_t win{};
+          win.api = CLAP_WINDOW_API_COCOA;
+          win.cocoa = &session.synthetic_cocoa_parent_sentinel;
+          if (!session.gui->set_parent(session.plugin, &win)) {
+            session.synthetic_cocoa_parent_sentinel = 0;
+            write_error(expected_gen, op_gen, opcode, ERR_GUI_FAILED, false,
+                        "plugin gui->set_parent returned false");
+            break;
+          }
+          session.gui_parent_attached = true;
+          session.gui_parent_token = parent_token;
+          {
+            std::lock_guard<std::mutex> lk(session.host.gui_mu);
+            session.host.gui_parent_attached = true;
+          }
+          session.log_lifecycle("gui set_parent main");
+          Writer body;
+          body.u(gui_gen, 8);
+          write_ok(expected_gen, op_gen, opcode, body);
+          break;
+        }
+
+        case OP_GUI_SHOW: {
+          uint64_t gui_gen = r.u(8);
+          check(r.at == payload.size(), "trailing request bytes");
+          if (!session.initialized || session.faulted || !session.gui_created) {
+            write_error(expected_gen, op_gen, opcode, ERR_PHASE, session.faulted,
+                        "gui_show requires live GUI");
+            break;
+          }
+          if (gui_gen != session.active_gui_gen) {
+            write_error(expected_gen, op_gen, opcode, ERR_GENERATION, false,
+                        "stale gui_gen in gui_show");
+            break;
+          }
+          if (!session.gui_parent_attached) {
+            write_error(expected_gen, op_gen, opcode, ERR_PHASE, false,
+                        "gui_show requires attached parent");
+            break;
+          }
+          if (session.gui_visible) {
+            write_error(expected_gen, op_gen, opcode, ERR_PHASE, false,
+                        "GUI already visible");
+            break;
+          }
+          if (!session.gui->show(session.plugin)) {
+            write_error(expected_gen, op_gen, opcode, ERR_GUI_FAILED, false,
+                        "plugin gui->show returned false");
+            break;
+          }
+          std::string bound_err;
+          if (!session.host.is_bounded(bound_err)) {
+            session.faulted = true;
+            write_error(expected_gen, op_gen, opcode, ERR_GUI_FAILED, true, bound_err);
+            break;
+          }
+          {
+            std::lock_guard<std::mutex> lk(session.host.gui_mu);
+            session.gui_width = session.host.gui_width;
+            session.gui_height = session.host.gui_height;
+          }
+          session.gui_visible = true;
+          session.log_lifecycle("gui show main");
+          Writer body;
+          body.u(gui_gen, 8);
+          write_ok(expected_gen, op_gen, opcode, body);
+          break;
+        }
+
+        case OP_GUI_HIDE: {
+          uint64_t gui_gen = r.u(8);
+          check(r.at == payload.size(), "trailing request bytes");
+          if (!session.initialized || session.faulted || !session.gui_created) {
+            write_error(expected_gen, op_gen, opcode, ERR_PHASE, session.faulted,
+                        "gui_hide requires live GUI");
+            break;
+          }
+          if (gui_gen != session.active_gui_gen) {
+            write_error(expected_gen, op_gen, opcode, ERR_GENERATION, false,
+                        "stale gui_gen in gui_hide");
+            break;
+          }
+          if (!session.gui_visible) {
+            write_error(expected_gen, op_gen, opcode, ERR_PHASE, false,
+                        "gui_hide requires visible GUI");
+            break;
+          }
+          if (!session.gui->hide(session.plugin)) {
+            write_error(expected_gen, op_gen, opcode, ERR_GUI_FAILED, false,
+                        "plugin gui->hide returned false");
+            break;
+          }
+          session.gui_visible = false;
+          session.log_lifecycle("gui hide main");
+          Writer body;
+          body.u(gui_gen, 8);
+          write_ok(expected_gen, op_gen, opcode, body);
+          break;
+        }
+
+        case OP_GUI_DESTROY: {
+          uint64_t gui_gen = r.u(8);
+          check(r.at == payload.size(), "trailing request bytes");
+          if (!session.initialized || !session.gui_created) {
+            write_error(expected_gen, op_gen, opcode, ERR_PHASE, session.faulted,
+                        "gui_destroy requires live GUI");
+            break;
+          }
+          if (gui_gen != session.active_gui_gen) {
+            write_error(expected_gen, op_gen, opcode, ERR_GENERATION, false,
+                        "stale gui_gen in gui_destroy");
+            break;
+          }
+          uint32_t refused = session.destroy_gui_if_open();
+          std::string bound_err;
+          if (!session.host.is_bounded(bound_err)) {
+            session.faulted = true;
+            write_error(expected_gen, op_gen, opcode, ERR_GUI_FAILED, true, bound_err);
+            break;
+          }
+          Writer body;
+          body.u(gui_gen, 8);
+          body.u(refused, 4);
+          write_ok(expected_gen, op_gen, opcode, body);
+          break;
+        }
+
+        case OP_GUI_DRAIN_EVENTS: {
+          uint64_t expected_gui_gen = r.u(8);
+          check(r.at == payload.size(), "trailing request bytes");
+          if (!session.initialized || session.faulted) {
+            write_error(expected_gen, op_gen, opcode, ERR_PHASE, session.faulted,
+                        "gui_drain_events requires initialized non-faulted instance");
+            break;
+          }
+          if (expected_gui_gen != 0 && expected_gui_gen != session.active_gui_gen) {
+            write_error(expected_gen, op_gen, opcode, ERR_GENERATION, false,
+                        "stale gui_gen in gui_drain_events");
+            break;
+          }
+          std::vector<GuiHostEvent> drained;
+          {
+            std::lock_guard<std::mutex> lk(session.host.gui_mu);
+            if (session.host.gui_live && session.host.active_gui_gen != 0) {
+              for (const auto& ev : session.host.gui_events) {
+                if (ev.gui_gen == session.host.active_gui_gen) {
+                  drained.push_back(ev);
+                }
+              }
+            }
+            session.host.gui_events.clear();
+          }
+          Writer body;
+          body.u(drained.size(), 4);
+          for (const auto& ev : drained) {
+            body.u(ev.kind, 1);
+            body.u(ev.gui_gen, 8);
+            body.u(ev.width, 4);
+            body.u(ev.height, 4);
+            body.u(ev.was_destroyed ? 1 : 0, 1);
+          }
+          write_ok(expected_gen, op_gen, opcode, body);
           break;
         }
 

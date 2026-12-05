@@ -19,6 +19,7 @@ PERSISTENT_SOURCE = [
     'processing_fixture.cpp',
     'midi_fixture.cpp',
     'delay_fixture.cpp',
+    'gui_fixture.cpp',
     'platform_identity.hpp',
     'macos_runtime.hpp',
 ]
@@ -64,6 +65,15 @@ DELAY_MODES = [
     ('delay-drain-hang', 8, 16),
     ('delay-drain-crash', 9, 16),
     ('delay-late-nonfinite', 11, 16),
+]
+
+GUI_MODES = [
+    ('gui-cocoa', 0),
+    ('gui-unsupported-api', 1),
+    ('gui-bad-size', 2),
+    ('gui-callback-after-destroy', 3),
+    ('gui-crash-on-show', 4),
+    ('gui-host-resize-and-close', 5),
 ]
 
 
@@ -246,6 +256,14 @@ def main() -> None:
                 f'-DFIXTURE_MODE={mode}',
                 f'-DFIXTURE_DELAY={delay}',
             ],
+        )
+        modules.append({'name': name, 'binary': name + '.clap', 'sha256': digest})
+
+    for name, mode in GUI_MODES:
+        digest = build(
+            'gui_fixture.cpp',
+            name + '.clap',
+            ['-dynamiclib', '-Wl,-undefined,error', '-pthread', f'-DFIXTURE_MODE={mode}'],
         )
         modules.append({'name': name, 'binary': name + '.clap', 'sha256': digest})
 

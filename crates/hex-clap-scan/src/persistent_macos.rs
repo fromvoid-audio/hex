@@ -1,7 +1,8 @@
 //! Seatbelt-contained persistent isolated CLAP session supervisor for arm64
-//! macOS (`#2526`–`#2531`), with zero unsafe Rust (`unsafe_code = "forbid"`),
-//! explicit instance/operation generation tracking, bounded per-command
-//! deadlines, and direct child reaping (`Child::wait()`).
+//! macOS (`#2526`–`#2531`, `#2534`), with zero unsafe Rust
+//! (`unsafe_code = "forbid"`), explicit instance/operation/GUI generation
+//! tracking, bounded per-command deadlines, and direct child reaping
+//! (`Child::wait()`).
 //!
 //! This module does not expose a realtime audio-callback plugin host or bypass
 //! macOS Seatbelt containment; each persistent helper runs inside
@@ -21,6 +22,7 @@ use std::{
     collections::{BTreeMap, BTreeSet},
     fmt,
     io::{Read, Write},
+    num::NonZeroU64,
     path::{Path, PathBuf},
     process::{Child, ChildStdin, ChildStdout, Command, Stdio},
     sync::atomic::{AtomicU64, Ordering},
@@ -51,6 +53,13 @@ pub const CLAP_NOTE_DIALECT_CLAP: u32 = 1 << 0;
 pub const CLAP_NOTE_DIALECT_MIDI: u32 = 1 << 1;
 pub const GAIN_PARAM_ID: u32 = 0x200001;
 
+pub const CLAP_GUI_API_COCOA: &str = "cocoa";
+pub const CLAP_GUI_MIN_SCALE: f64 = 0.5;
+pub const CLAP_GUI_MAX_SCALE: f64 = 4.0;
+pub const CLAP_GUI_MIN_DIMENSION: u32 = 64;
+pub const CLAP_GUI_MAX_DIMENSION: u32 = 8192;
+pub const MAX_GUI_HOST_EVENTS: usize = 128;
+
 const REQ_MAGIC: &[u8; 8] = b"HCLPPQ01";
 const RESP_MAGIC: &[u8; 8] = b"HCLPPR01";
 const PIPE_CHUNK_LIMIT: usize = 512;
@@ -67,6 +76,21 @@ const OP_SAVE_STATE: u8 = 9;
 const OP_LOAD_STATE: u8 = 10;
 const OP_RESET: u8 = 11;
 const OP_DESTROY_UNLOAD: u8 = 12;
+const OP_GUI_QUERY: u8 = 13;
+const OP_GUI_CREATE: u8 = 14;
+const OP_GUI_SET_SCALE: u8 = 15;
+const OP_GUI_SET_SIZE: u8 = 16;
+const OP_GUI_SET_PARENT: u8 = 17;
+const OP_GUI_SHOW: u8 = 18;
+const OP_GUI_HIDE: u8 = 19;
+const OP_GUI_DESTROY: u8 = 20;
+const OP_GUI_DRAIN_EVENTS: u8 = 21;
+
+const GUI_EV_REQUEST_RESIZE: u8 = 1;
+const GUI_EV_REQUEST_SHOW: u8 = 2;
+const GUI_EV_REQUEST_HIDE: u8 = 3;
+const GUI_EV_CLOSED: u8 = 4;
+const GUI_EV_RESIZE_HINTS_CHANGED: u8 = 5;
 
 static NEXT_INSTANCE_GEN: AtomicU64 = AtomicU64::new(1);
 
@@ -97,6 +121,10 @@ pub fn persistent_source_hash() -> String {
         (
             "delay_fixture.cpp",
             include_bytes!("../native/delay_fixture.cpp").as_slice(),
+        ),
+        (
+            "gui_fixture.cpp",
+            include_bytes!("../native/gui_fixture.cpp").as_slice(),
         ),
         (
             "platform_identity.hpp",
@@ -389,6 +417,8 @@ pub enum HelperErrorCode {
     StateSaveFailed,
     ProcessFault,
     TeardownFault,
+    GuiUnsupported,
+    GuiFailed,
     Unknown(u16),
 }
 
@@ -406,6 +436,8 @@ impl HelperErrorCode {
             9 => Self::StateSaveFailed,
             10 => Self::ProcessFault,
             11 => Self::TeardownFault,
+            12 => Self::GuiUnsupported,
+            13 => Self::GuiFailed,
             other => Self::Unknown(other),
         }
     }
@@ -638,6 +670,65 @@ pub struct TeardownReceipt {
     pub callbacks: Vec<String>,
     pub stderr: String,
     pub profile_sha256: String,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PersistentGuiPhase {
+    Closed,
+    Created,
+    Visible,
+    Hidden,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PersistentGuiCapabilities {
+    pub has_extension: bool,
+    pub api_supported: bool,
+    pub preferred_api: Option<String>,
+    pub preferred_is_floating: bool,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct PersistentGuiState {
+    pub gui_gen: NonZeroU64,
+    pub api: String,
+    pub width: u32,
+    pub height: u32,
+    pub can_resize: bool,
+    pub scale: f64,
+    pub can_resize_horizontally: bool,
+    pub can_resize_vertically: bool,
+    pub preserve_aspect_ratio: bool,
+    pub aspect_ratio_width: u32,
+    pub aspect_ratio_height: u32,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct PersistentGuiDestroyReport {
+    pub destroyed_gui_gen: NonZeroU64,
+    pub refused_callbacks_after_destroy: u32,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PersistentGuiHostEvent {
+    RequestResize {
+        gui_gen: NonZeroU64,
+        width: u32,
+        height: u32,
+    },
+    RequestShow {
+        gui_gen: NonZeroU64,
+    },
+    RequestHide {
+        gui_gen: NonZeroU64,
+    },
+    Closed {
+        gui_gen: NonZeroU64,
+        was_destroyed: bool,
+    },
+    ResizeHintsChanged {
+        gui_gen: NonZeroU64,
+    },
 }
 
 /// Wire writer for `HCLPPQ01` payloads.
@@ -939,10 +1030,123 @@ fn validate_process_request(req: &ProcessBlockRequest<'_>) -> Result<u32, Persis
     Ok(frames)
 }
 
+fn validate_gui_query_api(api: &str) -> Result<(), PersistentError> {
+    if api.is_empty() || api.len() > 32 || api.contains('\0') {
+        return Err(PersistentError::Validation(
+            "invalid CLAP GUI API identifier".into(),
+        ));
+    }
+    Ok(())
+}
+
+fn validate_gui_create_target(api: &str, is_floating: bool) -> Result<(), PersistentError> {
+    validate_gui_query_api(api)?;
+    if api != CLAP_GUI_API_COCOA {
+        return Err(PersistentError::Validation(format!(
+            "unsupported CLAP GUI API `{api}`; only `{CLAP_GUI_API_COCOA}` is supported"
+        )));
+    }
+    if is_floating {
+        return Err(PersistentError::Validation(
+            "floating CLAP GUI windows are unsupported".into(),
+        ));
+    }
+    Ok(())
+}
+
+fn validate_gui_scale(scale: f64) -> Result<(), PersistentError> {
+    if !scale.is_finite() || !(CLAP_GUI_MIN_SCALE..=CLAP_GUI_MAX_SCALE).contains(&scale) {
+        return Err(PersistentError::Validation(format!(
+            "CLAP GUI scale must be finite and within {CLAP_GUI_MIN_SCALE}..={CLAP_GUI_MAX_SCALE}"
+        )));
+    }
+    Ok(())
+}
+
+fn validate_gui_dimensions(width: u32, height: u32) -> Result<(), PersistentError> {
+    if !(CLAP_GUI_MIN_DIMENSION..=CLAP_GUI_MAX_DIMENSION).contains(&width)
+        || !(CLAP_GUI_MIN_DIMENSION..=CLAP_GUI_MAX_DIMENSION).contains(&height)
+    {
+        return Err(PersistentError::Validation(format!(
+            "CLAP GUI dimensions {width}x{height} outside {CLAP_GUI_MIN_DIMENSION}..={CLAP_GUI_MAX_DIMENSION}"
+        )));
+    }
+    Ok(())
+}
+
+fn decode_gui_host_events(
+    r: &mut WireReader<'_>,
+    expected_gui_gen: Option<NonZeroU64>,
+) -> Result<Vec<PersistentGuiHostEvent>, PersistentError> {
+    let count = r.u32()? as usize;
+    if count > MAX_GUI_HOST_EVENTS {
+        return Err(PersistentError::Protocol(
+            "GUI host event count exceeds ceiling".into(),
+        ));
+    }
+    if expected_gui_gen.is_none() && count > 0 {
+        return Err(PersistentError::StaleGeneration {
+            expected: 0,
+            actual: 1,
+        });
+    }
+    let mut events = Vec::with_capacity(count);
+    for _ in 0..count {
+        let kind = r.u8()?;
+        let raw_gen = r.u64()?;
+        let width = r.u32()?;
+        let height = r.u32()?;
+        let was_destroyed = r.u8()? != 0;
+        let expected = expected_gui_gen.map(NonZeroU64::get).unwrap_or(0);
+        let Some(gui_gen) = NonZeroU64::new(raw_gen) else {
+            return Err(PersistentError::StaleGeneration {
+                expected,
+                actual: 0,
+            });
+        };
+        if raw_gen != expected {
+            return Err(PersistentError::StaleGeneration {
+                expected,
+                actual: raw_gen,
+            });
+        }
+        let ev = match kind {
+            GUI_EV_REQUEST_RESIZE => {
+                validate_gui_dimensions(width, height).map_err(|_| {
+                    PersistentError::Protocol("helper emitted invalid GUI resize dimensions".into())
+                })?;
+                PersistentGuiHostEvent::RequestResize {
+                    gui_gen,
+                    width,
+                    height,
+                }
+            }
+            GUI_EV_REQUEST_SHOW => PersistentGuiHostEvent::RequestShow { gui_gen },
+            GUI_EV_REQUEST_HIDE => PersistentGuiHostEvent::RequestHide { gui_gen },
+            GUI_EV_CLOSED => PersistentGuiHostEvent::Closed {
+                gui_gen,
+                was_destroyed,
+            },
+            GUI_EV_RESIZE_HINTS_CHANGED => PersistentGuiHostEvent::ResizeHintsChanged { gui_gen },
+            _ => {
+                return Err(PersistentError::Protocol(
+                    "unknown GUI host event kind".into(),
+                ));
+            }
+        };
+        events.push(ev);
+    }
+    Ok(events)
+}
+
 /// Seatbelt-contained supervisor owning one persistent isolated CLAP helper process.
 pub struct PersistentClapSession {
     instance_gen: u64,
     op_gen: u64,
+    next_gui_gen: u64,
+    gui_gen: Option<NonZeroU64>,
+    gui_phase: PersistentGuiPhase,
+    gui_parent_attached: bool,
     phase: SessionPhase,
     command_timeout: Duration,
     profile_sha256: String,
@@ -1000,6 +1204,10 @@ impl PersistentClapSession {
         Ok(Self {
             instance_gen,
             op_gen: 0,
+            next_gui_gen: 1,
+            gui_gen: None,
+            gui_phase: PersistentGuiPhase::Closed,
+            gui_parent_attached: false,
             phase: SessionPhase::Spawned,
             command_timeout,
             profile_sha256,
@@ -1025,6 +1233,14 @@ impl PersistentClapSession {
 
     pub fn last_op_gen(&self) -> u64 {
         self.op_gen
+    }
+
+    pub fn active_gui_gen(&self) -> Option<NonZeroU64> {
+        self.gui_gen
+    }
+
+    pub fn gui_phase(&self) -> PersistentGuiPhase {
+        self.gui_phase
     }
 
     pub fn phase(&self) -> SessionPhase {
@@ -1753,6 +1969,7 @@ impl PersistentClapSession {
         self.stdout = None;
         let (reaped, exit_code) = self.wait_or_kill_and_reap(self.command_timeout);
         self.phase = SessionPhase::Closed;
+        self.clear_gui_state();
 
         match parsed {
             ParsedResponse::Err {
@@ -1780,6 +1997,491 @@ impl PersistentClapSession {
                     stderr: self.captured_stderr.clone(),
                     profile_sha256: self.profile_sha256.clone(),
                 })
+            }
+        }
+    }
+
+    fn clear_gui_state(&mut self) {
+        self.gui_gen = None;
+        self.gui_phase = PersistentGuiPhase::Closed;
+        self.gui_parent_attached = false;
+    }
+
+    fn verify_gui_ready_session(&self, operation: &'static str) -> Result<(), PersistentError> {
+        self.verify_alive()?;
+        if !matches!(
+            self.phase,
+            SessionPhase::Initialized | SessionPhase::Active | SessionPhase::Processing
+        ) {
+            return Err(PersistentError::InvalidPhase {
+                phase: self.phase,
+                operation,
+            });
+        }
+        Ok(())
+    }
+
+    fn require_live_gui(&self, operation: &'static str) -> Result<NonZeroU64, PersistentError> {
+        self.verify_gui_ready_session(operation)?;
+        self.gui_gen.ok_or(PersistentError::InvalidPhase {
+            phase: self.phase,
+            operation,
+        })
+    }
+
+    /// Probe the plugin's `CLAP_EXT_GUI` capabilities for `api` and `is_floating`.
+    pub fn gui_query(
+        &mut self,
+        api: &str,
+        is_floating: bool,
+    ) -> Result<PersistentGuiCapabilities, PersistentError> {
+        self.verify_gui_ready_session("gui_query")?;
+        validate_gui_query_api(api)?;
+        let op_gen = self.next_op_gen()?;
+        let mut w = WireWriter::new(self.instance_gen, op_gen, OP_GUI_QUERY);
+        w.push_blob(api.as_bytes())?;
+        w.push_u8(u8::from(is_floating));
+        let payload = self.round_trip(w.into_framed()?)?;
+        match parse_response_payload(&payload, self.instance_gen, op_gen, OP_GUI_QUERY)? {
+            ParsedResponse::Err {
+                code,
+                faulted,
+                message,
+                lifecycle,
+            } => {
+                if faulted {
+                    self.phase = SessionPhase::Faulted;
+                }
+                Err(PersistentError::HelperRefused {
+                    code,
+                    faulted,
+                    message,
+                    lifecycle,
+                })
+            }
+            ParsedResponse::Ok(mut r) => {
+                let has_extension = r.u8()? != 0;
+                let api_supported = r.u8()? != 0;
+                let has_preferred = r.u8()? != 0;
+                let preferred_raw = r.text(32)?;
+                let preferred_is_floating = r.u8()? != 0;
+                r.finish()?;
+                Ok(PersistentGuiCapabilities {
+                    has_extension,
+                    api_supported,
+                    preferred_api: if has_preferred {
+                        Some(preferred_raw)
+                    } else {
+                        None
+                    },
+                    preferred_is_floating,
+                })
+            }
+        }
+    }
+
+    /// Create an embedded Cocoa CLAP GUI instance with a fresh monotonic `gui_gen`.
+    pub fn gui_create(
+        &mut self,
+        api: &str,
+        is_floating: bool,
+    ) -> Result<PersistentGuiState, PersistentError> {
+        self.verify_gui_ready_session("gui_create")?;
+        if self.gui_gen.is_some() {
+            return Err(PersistentError::InvalidPhase {
+                phase: self.phase,
+                operation: "gui_create",
+            });
+        }
+        validate_gui_create_target(api, is_floating)?;
+        let gui_gen = NonZeroU64::new(self.next_gui_gen)
+            .ok_or_else(|| PersistentError::Protocol("gui_gen exhausted".into()))?;
+        let next_gen = self
+            .next_gui_gen
+            .checked_add(1)
+            .ok_or_else(|| PersistentError::Protocol("gui_gen overflow".into()))?;
+
+        let op_gen = self.next_op_gen()?;
+        let mut w = WireWriter::new(self.instance_gen, op_gen, OP_GUI_CREATE);
+        w.push_u64(gui_gen.get());
+        w.push_blob(api.as_bytes())?;
+        w.push_u8(u8::from(is_floating));
+        let payload = self.round_trip(w.into_framed()?)?;
+        match parse_response_payload(&payload, self.instance_gen, op_gen, OP_GUI_CREATE)? {
+            ParsedResponse::Err {
+                code,
+                faulted,
+                message,
+                lifecycle,
+            } => {
+                if faulted {
+                    self.phase = SessionPhase::Faulted;
+                }
+                Err(PersistentError::HelperRefused {
+                    code,
+                    faulted,
+                    message,
+                    lifecycle,
+                })
+            }
+            ParsedResponse::Ok(mut r) => {
+                let ack_gen = r.u64()?;
+                if ack_gen != gui_gen.get() {
+                    return Err(PersistentError::StaleGeneration {
+                        expected: gui_gen.get(),
+                        actual: ack_gen,
+                    });
+                }
+                let ack_api = r.text(32)?;
+                let width = r.u32()?;
+                let height = r.u32()?;
+                let can_resize = r.u8()? != 0;
+                let scale = r.f64()?;
+                let can_resize_horizontally = r.u8()? != 0;
+                let can_resize_vertically = r.u8()? != 0;
+                let preserve_aspect_ratio = r.u8()? != 0;
+                let aspect_ratio_width = r.u32()?;
+                let aspect_ratio_height = r.u32()?;
+                r.finish()?;
+                validate_gui_dimensions(width, height).map_err(|_| {
+                    PersistentError::Protocol("helper returned out-of-bounds GUI size".into())
+                })?;
+                validate_gui_scale(scale).map_err(|_| {
+                    PersistentError::Protocol("helper returned invalid GUI scale".into())
+                })?;
+                self.next_gui_gen = next_gen;
+                self.gui_gen = Some(gui_gen);
+                self.gui_phase = PersistentGuiPhase::Created;
+                self.gui_parent_attached = false;
+                Ok(PersistentGuiState {
+                    gui_gen,
+                    api: ack_api,
+                    width,
+                    height,
+                    can_resize,
+                    scale,
+                    can_resize_horizontally,
+                    can_resize_vertically,
+                    preserve_aspect_ratio,
+                    aspect_ratio_width,
+                    aspect_ratio_height,
+                })
+            }
+        }
+    }
+
+    /// Set a validated finite GUI display scale factor within `0.5..=4.0`.
+    pub fn gui_set_scale(&mut self, scale: f64) -> Result<(), PersistentError> {
+        let gui_gen = self.require_live_gui("gui_set_scale")?;
+        validate_gui_scale(scale)?;
+        let op_gen = self.next_op_gen()?;
+        let mut w = WireWriter::new(self.instance_gen, op_gen, OP_GUI_SET_SCALE);
+        w.push_u64(gui_gen.get());
+        w.push_f64(scale);
+        let payload = self.round_trip(w.into_framed()?)?;
+        match parse_response_payload(&payload, self.instance_gen, op_gen, OP_GUI_SET_SCALE)? {
+            ParsedResponse::Err {
+                code,
+                faulted,
+                message,
+                lifecycle,
+            } => {
+                if faulted {
+                    self.phase = SessionPhase::Faulted;
+                }
+                Err(PersistentError::HelperRefused {
+                    code,
+                    faulted,
+                    message,
+                    lifecycle,
+                })
+            }
+            ParsedResponse::Ok(mut r) => {
+                let ack_gen = r.u64()?;
+                let ack_scale = r.f64()?;
+                r.finish()?;
+                if ack_gen != gui_gen.get() {
+                    return Err(PersistentError::StaleGeneration {
+                        expected: gui_gen.get(),
+                        actual: ack_gen,
+                    });
+                }
+                validate_gui_scale(ack_scale).map_err(|_| {
+                    PersistentError::Protocol("helper acknowledged invalid GUI scale".into())
+                })?;
+                Ok(())
+            }
+        }
+    }
+
+    /// Resize the live GUI within `64..=8192` and return the committed `(width, height)`.
+    pub fn gui_set_size(&mut self, width: u32, height: u32) -> Result<(u32, u32), PersistentError> {
+        let gui_gen = self.require_live_gui("gui_set_size")?;
+        validate_gui_dimensions(width, height)?;
+        let op_gen = self.next_op_gen()?;
+        let mut w = WireWriter::new(self.instance_gen, op_gen, OP_GUI_SET_SIZE);
+        w.push_u64(gui_gen.get());
+        w.push_u32(width);
+        w.push_u32(height);
+        let payload = self.round_trip(w.into_framed()?)?;
+        match parse_response_payload(&payload, self.instance_gen, op_gen, OP_GUI_SET_SIZE)? {
+            ParsedResponse::Err {
+                code,
+                faulted,
+                message,
+                lifecycle,
+            } => {
+                if faulted {
+                    self.phase = SessionPhase::Faulted;
+                }
+                Err(PersistentError::HelperRefused {
+                    code,
+                    faulted,
+                    message,
+                    lifecycle,
+                })
+            }
+            ParsedResponse::Ok(mut r) => {
+                let ack_gen = r.u64()?;
+                let final_w = r.u32()?;
+                let final_h = r.u32()?;
+                r.finish()?;
+                if ack_gen != gui_gen.get() {
+                    return Err(PersistentError::StaleGeneration {
+                        expected: gui_gen.get(),
+                        actual: ack_gen,
+                    });
+                }
+                validate_gui_dimensions(final_w, final_h).map_err(|_| {
+                    PersistentError::Protocol("helper acknowledged out-of-bounds GUI size".into())
+                })?;
+                Ok((final_w, final_h))
+            }
+        }
+    }
+
+    /// Bind an opaque non-zero host parent handle token to the embedded Cocoa GUI.
+    pub fn gui_set_parent(&mut self, parent_token: NonZeroU64) -> Result<(), PersistentError> {
+        let gui_gen = self.require_live_gui("gui_set_parent")?;
+        if self.gui_phase == PersistentGuiPhase::Visible {
+            return Err(PersistentError::InvalidPhase {
+                phase: self.phase,
+                operation: "gui_set_parent",
+            });
+        }
+        let op_gen = self.next_op_gen()?;
+        let mut w = WireWriter::new(self.instance_gen, op_gen, OP_GUI_SET_PARENT);
+        w.push_u64(gui_gen.get());
+        w.push_u64(parent_token.get());
+        let payload = self.round_trip(w.into_framed()?)?;
+        match parse_response_payload(&payload, self.instance_gen, op_gen, OP_GUI_SET_PARENT)? {
+            ParsedResponse::Err {
+                code,
+                faulted,
+                message,
+                lifecycle,
+            } => {
+                if faulted {
+                    self.phase = SessionPhase::Faulted;
+                }
+                Err(PersistentError::HelperRefused {
+                    code,
+                    faulted,
+                    message,
+                    lifecycle,
+                })
+            }
+            ParsedResponse::Ok(mut r) => {
+                let ack_gen = r.u64()?;
+                r.finish()?;
+                if ack_gen != gui_gen.get() {
+                    return Err(PersistentError::StaleGeneration {
+                        expected: gui_gen.get(),
+                        actual: ack_gen,
+                    });
+                }
+                self.gui_parent_attached = true;
+                Ok(())
+            }
+        }
+    }
+
+    /// Show the embedded CLAP GUI after binding an opaque parent handle token.
+    pub fn gui_show(&mut self) -> Result<(), PersistentError> {
+        let gui_gen = self.require_live_gui("gui_show")?;
+        if !self.gui_parent_attached {
+            return Err(PersistentError::Validation(
+                "CLAP GUI parent handle must be bound before show".into(),
+            ));
+        }
+        if !matches!(
+            self.gui_phase,
+            PersistentGuiPhase::Created | PersistentGuiPhase::Hidden
+        ) {
+            return Err(PersistentError::InvalidPhase {
+                phase: self.phase,
+                operation: "gui_show",
+            });
+        }
+        let op_gen = self.next_op_gen()?;
+        let mut w = WireWriter::new(self.instance_gen, op_gen, OP_GUI_SHOW);
+        w.push_u64(gui_gen.get());
+        let payload = self.round_trip(w.into_framed()?)?;
+        match parse_response_payload(&payload, self.instance_gen, op_gen, OP_GUI_SHOW)? {
+            ParsedResponse::Err {
+                code,
+                faulted,
+                message,
+                lifecycle,
+            } => {
+                if faulted {
+                    self.phase = SessionPhase::Faulted;
+                }
+                Err(PersistentError::HelperRefused {
+                    code,
+                    faulted,
+                    message,
+                    lifecycle,
+                })
+            }
+            ParsedResponse::Ok(mut r) => {
+                let ack_gen = r.u64()?;
+                r.finish()?;
+                if ack_gen != gui_gen.get() {
+                    return Err(PersistentError::StaleGeneration {
+                        expected: gui_gen.get(),
+                        actual: ack_gen,
+                    });
+                }
+                self.gui_phase = PersistentGuiPhase::Visible;
+                Ok(())
+            }
+        }
+    }
+
+    /// Hide a currently visible CLAP GUI without destroying its resources.
+    pub fn gui_hide(&mut self) -> Result<(), PersistentError> {
+        let gui_gen = self.require_live_gui("gui_hide")?;
+        if self.gui_phase != PersistentGuiPhase::Visible {
+            return Err(PersistentError::InvalidPhase {
+                phase: self.phase,
+                operation: "gui_hide",
+            });
+        }
+        let op_gen = self.next_op_gen()?;
+        let mut w = WireWriter::new(self.instance_gen, op_gen, OP_GUI_HIDE);
+        w.push_u64(gui_gen.get());
+        let payload = self.round_trip(w.into_framed()?)?;
+        match parse_response_payload(&payload, self.instance_gen, op_gen, OP_GUI_HIDE)? {
+            ParsedResponse::Err {
+                code,
+                faulted,
+                message,
+                lifecycle,
+            } => {
+                if faulted {
+                    self.phase = SessionPhase::Faulted;
+                }
+                Err(PersistentError::HelperRefused {
+                    code,
+                    faulted,
+                    message,
+                    lifecycle,
+                })
+            }
+            ParsedResponse::Ok(mut r) => {
+                let ack_gen = r.u64()?;
+                r.finish()?;
+                if ack_gen != gui_gen.get() {
+                    return Err(PersistentError::StaleGeneration {
+                        expected: gui_gen.get(),
+                        actual: ack_gen,
+                    });
+                }
+                self.gui_phase = PersistentGuiPhase::Hidden;
+                Ok(())
+            }
+        }
+    }
+
+    /// Destroy the live CLAP GUI, fence post-destroy callbacks, and report refused counts.
+    pub fn gui_destroy(&mut self) -> Result<PersistentGuiDestroyReport, PersistentError> {
+        self.verify_alive()?;
+        let Some(gui_gen) = self.gui_gen else {
+            return Err(PersistentError::InvalidPhase {
+                phase: self.phase,
+                operation: "gui_destroy",
+            });
+        };
+        let op_gen = self.next_op_gen()?;
+        let mut w = WireWriter::new(self.instance_gen, op_gen, OP_GUI_DESTROY);
+        w.push_u64(gui_gen.get());
+        let payload = self.round_trip(w.into_framed()?)?;
+        match parse_response_payload(&payload, self.instance_gen, op_gen, OP_GUI_DESTROY)? {
+            ParsedResponse::Err {
+                code,
+                faulted,
+                message,
+                lifecycle,
+            } => {
+                if faulted {
+                    self.phase = SessionPhase::Faulted;
+                }
+                Err(PersistentError::HelperRefused {
+                    code,
+                    faulted,
+                    message,
+                    lifecycle,
+                })
+            }
+            ParsedResponse::Ok(mut r) => {
+                let ack_gen = r.u64()?;
+                let refused_callbacks_after_destroy = r.u32()?;
+                r.finish()?;
+                if ack_gen != gui_gen.get() {
+                    return Err(PersistentError::StaleGeneration {
+                        expected: gui_gen.get(),
+                        actual: ack_gen,
+                    });
+                }
+                self.clear_gui_state();
+                Ok(PersistentGuiDestroyReport {
+                    destroyed_gui_gen: gui_gen,
+                    refused_callbacks_after_destroy,
+                })
+            }
+        }
+    }
+
+    /// Drain generation-fenced `clap_host_gui_t` events queued by the live GUI.
+    pub fn gui_drain_events(&mut self) -> Result<Vec<PersistentGuiHostEvent>, PersistentError> {
+        self.verify_gui_ready_session("gui_drain_events")?;
+        let expected = self.gui_gen;
+        let op_gen = self.next_op_gen()?;
+        let mut w = WireWriter::new(self.instance_gen, op_gen, OP_GUI_DRAIN_EVENTS);
+        w.push_u64(expected.map(NonZeroU64::get).unwrap_or(0));
+        let payload = self.round_trip(w.into_framed()?)?;
+        match parse_response_payload(&payload, self.instance_gen, op_gen, OP_GUI_DRAIN_EVENTS)? {
+            ParsedResponse::Err {
+                code,
+                faulted,
+                message,
+                lifecycle,
+            } => {
+                if faulted {
+                    self.phase = SessionPhase::Faulted;
+                }
+                Err(PersistentError::HelperRefused {
+                    code,
+                    faulted,
+                    message,
+                    lifecycle,
+                })
+            }
+            ParsedResponse::Ok(mut r) => {
+                let events = decode_gui_host_events(&mut r, expected)?;
+                r.finish()?;
+                Ok(events)
             }
         }
     }
@@ -1990,6 +2692,7 @@ impl PersistentClapSession {
         }
         self.collect_stderr();
         self.phase = terminal;
+        self.clear_gui_state();
     }
 
     fn collect_stderr(&mut self) {
@@ -2361,5 +3064,95 @@ mod tests {
             "(allow process-exec (subpath \"{}\"))",
             canon_allowed.to_string_lossy()
         )));
+    }
+
+    #[test]
+    fn gui_validation_and_generation_fenced_event_decoding() {
+        assert!(validate_gui_create_target(CLAP_GUI_API_COCOA, false).is_ok());
+        assert!(validate_gui_create_target("win32", false).is_err());
+        assert!(validate_gui_create_target("x11", false).is_err());
+        assert!(validate_gui_create_target(CLAP_GUI_API_COCOA, true).is_err());
+        assert!(validate_gui_query_api("").is_err());
+        assert!(validate_gui_query_api("cocoa\0").is_err());
+
+        assert!(validate_gui_scale(CLAP_GUI_MIN_SCALE).is_ok());
+        assert!(validate_gui_scale(CLAP_GUI_MAX_SCALE).is_ok());
+        assert!(validate_gui_scale(0.0).is_err());
+        assert!(validate_gui_scale(0.49).is_err());
+        assert!(validate_gui_scale(4.01).is_err());
+        assert!(validate_gui_scale(f64::NAN).is_err());
+        assert!(validate_gui_scale(f64::INFINITY).is_err());
+
+        assert!(validate_gui_dimensions(CLAP_GUI_MIN_DIMENSION, CLAP_GUI_MIN_DIMENSION).is_ok());
+        assert!(validate_gui_dimensions(CLAP_GUI_MAX_DIMENSION, CLAP_GUI_MAX_DIMENSION).is_ok());
+        assert!(validate_gui_dimensions(0, 0).is_err());
+        assert!(validate_gui_dimensions(32, 32).is_err());
+        assert!(validate_gui_dimensions(99999, 480).is_err());
+
+        let g1 = NonZeroU64::new(1).unwrap();
+        let g2 = NonZeroU64::new(2).unwrap();
+
+        let mut buf = Vec::new();
+        buf.extend_from_slice(&2u32.to_le_bytes());
+        // Event 1: RequestResize(800x600) on gen 1
+        buf.push(GUI_EV_REQUEST_RESIZE);
+        buf.extend_from_slice(&g1.get().to_le_bytes());
+        buf.extend_from_slice(&800u32.to_le_bytes());
+        buf.extend_from_slice(&600u32.to_le_bytes());
+        buf.push(0);
+        // Event 2: Closed(was_destroyed=false) on gen 1
+        buf.push(GUI_EV_CLOSED);
+        buf.extend_from_slice(&g1.get().to_le_bytes());
+        buf.extend_from_slice(&0u32.to_le_bytes());
+        buf.extend_from_slice(&0u32.to_le_bytes());
+        buf.push(0);
+
+        let mut r = WireReader::new(&buf);
+        let decoded = decode_gui_host_events(&mut r, Some(g1)).unwrap();
+        r.finish().unwrap();
+        assert_eq!(
+            decoded,
+            vec![
+                PersistentGuiHostEvent::RequestResize {
+                    gui_gen: g1,
+                    width: 800,
+                    height: 600,
+                },
+                PersistentGuiHostEvent::Closed {
+                    gui_gen: g1,
+                    was_destroyed: false,
+                },
+            ]
+        );
+
+        // Stale generation (expecting gen 2 or None) must be refused.
+        let mut r_stale = WireReader::new(&buf);
+        assert!(matches!(
+            decode_gui_host_events(&mut r_stale, Some(g2)),
+            Err(PersistentError::StaleGeneration {
+                expected: 2,
+                actual: 1
+            })
+        ));
+        let mut r_closed = WireReader::new(&buf);
+        assert!(matches!(
+            decode_gui_host_events(&mut r_closed, None),
+            Err(PersistentError::StaleGeneration { .. })
+        ));
+
+        // Empty list when closed succeeds cleanly.
+        let empty = 0u32.to_le_bytes();
+        let mut r_empty = WireReader::new(&empty);
+        assert!(
+            decode_gui_host_events(&mut r_empty, None)
+                .unwrap()
+                .is_empty()
+        );
+
+        // Truncated buffers refused cleanly.
+        for n in 0..buf.len() {
+            let mut rt = WireReader::new(&buf[..n]);
+            assert!(decode_gui_host_events(&mut rt, Some(g1)).is_err());
+        }
     }
 }
