@@ -23,9 +23,16 @@ pub use device_ports::{
     SIDECHAIN_STEREO_EFFECT_PORTS, STEREO_AUDIO_EFFECT_PORTS, STEREO_INSTRUMENT_PORTS,
     validate_device_ports,
 };
+pub mod hardware_routing;
 mod host_gain;
 mod modulation_source_id;
 pub mod modulator;
+pub use hardware_routing::{
+    EXTERNAL_AUDIO_EFFECT_TYPE_ID, EXTERNAL_INSTRUMENT_TYPE_ID, HardwareAudioPortRef,
+    HardwareMidiPortRef, MAX_HARDWARE_CHANNEL_PAIR, MAX_HARDWARE_LATENCY_MS,
+    MAX_HARDWARE_PORT_ID_BYTES, hardware_latency_frames, hardware_ports_alias,
+    validate_hardware_port_id,
+};
 pub use host_gain::HostGain;
 pub use modulation_source_id::{ModulationOutputId, ModulationSourceId};
 mod foreign_binding;

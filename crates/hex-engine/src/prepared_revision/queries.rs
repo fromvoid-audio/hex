@@ -89,6 +89,14 @@ impl PreparedRevision {
             .any(crate::Track::has_mutable_instrument)
     }
 
+    /// Whether any active (non-bypassed) External Audio Effect or External
+    /// Instrument is present across tracks, return buses, source effects, or
+    /// the Main chain. Offline export entry points must reject revisions where
+    /// this returns `true` rather than writing silently empty audio.
+    pub fn has_active_external_hardware_devices(&self) -> bool {
+        self.arrangement.has_active_external_hardware_devices()
+    }
+
     /// Conservative, cursor-independent guard for live structural section edits
     /// and history. Existing mutable MIDI identities cannot be relocated or
     /// expose previously unplayed onsets without a separate history proof.

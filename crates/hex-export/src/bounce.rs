@@ -56,6 +56,7 @@ fn render_bounce_using(
     frames: u64,
     source_gain: f32,
 ) -> Result<ExportReport, ExportError> {
+    reject_active_external_hardware(&revision)?;
     if !source_gain.is_finite() || source_gain <= 0.0 {
         return Err(ExportError::Invalid("invalid bounce source gain"));
     }
@@ -378,6 +379,7 @@ fn render_arrangement_bounce_partitioned_with_threshold(
     block_frames: usize,
     in_memory_threshold: u64,
 ) -> Result<ExportReport, ExportError> {
+    reject_active_external_hardware(&spec.revision)?;
     let BounceSpec {
         path,
         revision,

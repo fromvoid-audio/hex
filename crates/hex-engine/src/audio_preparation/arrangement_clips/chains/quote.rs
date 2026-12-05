@@ -184,6 +184,25 @@ impl ChainCustody {
                         OwnedShared::<hex_devices::erosion::PreparedErosion>::declared_parts(),
                     )?),
                 )
+            } else if state.type_id()
+                == hex_devices::external_audio_effect::EXTERNAL_AUDIO_EFFECT_TYPE_ID
+            {
+                let migrated = hex_devices::external_audio_effect::EXTERNAL_AUDIO_EFFECT_DEFINITION
+                    .migrate_state(state)
+                    .map_err(|_| AudioStorageError::UnsupportedGraph)?;
+                hex_devices::external_audio_effect::ExternalAudioEffectDefinition::prepare_owned(
+                    &migrated,
+                    rate,
+                    &[],
+                )
+                .map_err(|_| AudioStorageError::UnsupportedGraph)?;
+                largest_copy = largest_copy.max(migrated.payload().len());
+                (
+                    migrated.payload().len(),
+                    Some(parts(OwnedShared::<
+                        hex_devices::external_audio_effect::PreparedExternalAudioEffect,
+                    >::declared_parts())?),
+                )
             } else if state.type_id() == hex_devices::multiband_dynamics::MULTIBAND_DYNAMICS_TYPE_ID
             {
                 let migrated = hex_devices::multiband_dynamics::MULTIBAND_DYNAMICS_DEFINITION
