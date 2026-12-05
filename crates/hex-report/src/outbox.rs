@@ -13,6 +13,8 @@ use std::{
 };
 
 pub const MAX_RETRY_ATTEMPTS: u32 = 10;
+pub const MAX_OUTBOX_ITEMS: usize = 64;
+pub const MAX_OUTBOX_TOTAL_BYTES: u64 = 64 * 1024 * 1024;
 const OUTBOX_SCHEMA: u32 = 1;
 const MAX_OUTBOX_FILE_BYTES: u64 = 6 * 1024 * 1024;
 
@@ -76,11 +78,21 @@ pub fn default_outbox_dir() -> Result<PathBuf, String> {
 #[derive(Clone, Debug)]
 pub struct ReportOutbox {
     root: PathBuf,
+    max_items: usize,
+    max_total_bytes: u64,
 }
 
 impl ReportOutbox {
     pub fn new(root: PathBuf) -> Self {
-        Self { root }
+        Self::with_limits(root, MAX_OUTBOX_ITEMS, MAX_OUTBOX_TOTAL_BYTES)
+    }
+
+    pub fn with_limits(root: PathBuf, max_items: usize, max_total_bytes: u64) -> Self {
+        Self {
+            root,
+            max_items,
+            max_total_bytes,
+        }
     }
 
     pub fn root(&self) -> &Path {
@@ -108,8 +120,43 @@ impl ReportOutbox {
                 .to_wire_json()
                 .map_err(|error| io::Error::new(io::ErrorKind::InvalidInput, error))?;
         }
+        self.check_outbox_capacity(&target, bytes.len() as u64)?;
         atomic_write(&target, &bytes)?;
         Ok(target)
+    }
+
+    fn check_outbox_capacity(&self, target: &Path, incoming_bytes: u64) -> io::Result<()> {
+        let mut other_items: usize = 0;
+        let mut other_bytes: u64 = 0;
+        for entry in fs::read_dir(&self.root)? {
+            let entry = entry?;
+            let path = entry.path();
+            if path == target || path.extension().and_then(|ext| ext.to_str()) != Some("json") {
+                continue;
+            }
+            if let Ok(meta) = fs::symlink_metadata(&path)
+                && meta.is_file()
+            {
+                other_items = other_items.saturating_add(1);
+                other_bytes = other_bytes.saturating_add(meta.len());
+            }
+        }
+        if other_items >= self.max_items {
+            return Err(io::Error::new(
+                io::ErrorKind::StorageFull,
+                format!("report outbox limit of {} items reached", self.max_items),
+            ));
+        }
+        if other_bytes.saturating_add(incoming_bytes) > self.max_total_bytes {
+            return Err(io::Error::new(
+                io::ErrorKind::StorageFull,
+                format!(
+                    "report outbox byte limit of {} bytes reached",
+                    self.max_total_bytes
+                ),
+            ));
+        }
+        Ok(())
     }
 
     /// Read all valid pending outbox items sorted oldest-first.
@@ -178,7 +225,14 @@ impl ReportOutbox {
                 Err(error) => {
                     let message = error.to_string();
                     let request_id = item.envelope.request_id.clone();
-                    let _ = self.write_failure(item, &message);
+                    self.write_failure(item, &message).map_err(|write_err| {
+                        io::Error::new(
+                            write_err.kind(),
+                            format!(
+                                "could not persist failure state for {request_id}: {write_err}"
+                            ),
+                        )
+                    })?;
                     report.failed.push((request_id, message));
                 }
             }
@@ -191,8 +245,42 @@ impl ReportOutbox {
     }
 }
 
+fn open_regular_no_follow(path: &Path) -> io::Result<fs::File> {
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    {
+        use rustix::{
+            fs::{Mode, OFlags, open},
+            io::Errno,
+        };
+        match open(
+            path,
+            OFlags::RDONLY | OFlags::CLOEXEC | OFlags::NOFOLLOW,
+            Mode::empty(),
+        ) {
+            Ok(fd) => Ok(fs::File::from(fd)),
+            Err(Errno::LOOP) => Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "outbox item must not be a symlink",
+            )),
+            Err(error) => Err(io::Error::from(error)),
+        }
+    }
+    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+    {
+        let meta = fs::symlink_metadata(path)?;
+        if meta.file_type().is_symlink() || !meta.is_file() {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "invalid outbox file",
+            ));
+        }
+        fs::File::open(path)
+    }
+}
+
 fn read_pending_item(path: &Path) -> io::Result<OutboxItem> {
-    let meta = fs::symlink_metadata(path)?;
+    let file = open_regular_no_follow(path)?;
+    let meta = file.metadata()?;
     if !meta.is_file() || meta.len() > MAX_OUTBOX_FILE_BYTES {
         return Err(io::Error::new(
             io::ErrorKind::InvalidData,
@@ -200,8 +288,7 @@ fn read_pending_item(path: &Path) -> io::Result<OutboxItem> {
         ));
     }
     let mut bytes = Vec::with_capacity(meta.len() as usize);
-    fs::File::open(path)?
-        .take(MAX_OUTBOX_FILE_BYTES + 1)
+    file.take(MAX_OUTBOX_FILE_BYTES + 1)
         .read_to_end(&mut bytes)?;
     if bytes.len() as u64 > MAX_OUTBOX_FILE_BYTES {
         return Err(io::Error::new(
@@ -503,5 +590,101 @@ mod tests {
             None,
         );
         assert!(outbox.enqueue(&bad).is_err());
+    }
+
+    #[test]
+    fn enqueue_enforces_item_count_and_total_byte_caps() {
+        let dir = TestTempDir::new("hex-report-outbox-caps");
+        let env1 = ReportEnvelope::with_request_id(
+            "11111111-1111-4111-8111-111111111111".into(),
+            2,
+            ReportKind::Bug,
+            "first".into(),
+            RuntimeSnapshot::default(),
+            None,
+        );
+        let env2 = ReportEnvelope::with_request_id(
+            "22222222-2222-4222-8222-222222222222".into(),
+            2,
+            ReportKind::Bug,
+            "second".into(),
+            RuntimeSnapshot::default(),
+            None,
+        );
+        let env3 = ReportEnvelope::with_request_id(
+            "33333333-3333-4333-8333-333333333333".into(),
+            2,
+            ReportKind::Bug,
+            "third".into(),
+            RuntimeSnapshot::default(),
+            None,
+        );
+
+        let item_capped = ReportOutbox::with_limits(dir.path().to_path_buf(), 2, 1024 * 1024);
+        item_capped.enqueue(&env1).unwrap();
+        item_capped.enqueue(&env2).unwrap();
+        // Updating an existing item remains allowed at the item cap.
+        item_capped.enqueue(&env1).unwrap();
+        let err = item_capped.enqueue(&env3).unwrap_err();
+        assert_eq!(err.kind(), io::ErrorKind::StorageFull);
+
+        let dir2 = TestTempDir::new("hex-report-outbox-bytes");
+        let first_len = fs::metadata(item_capped.item_path(&env1.request_id))
+            .unwrap()
+            .len();
+        let byte_capped = ReportOutbox::with_limits(dir2.path().to_path_buf(), 10, first_len + 16);
+        byte_capped.enqueue(&env1).unwrap();
+        let err = byte_capped.enqueue(&env2).unwrap_err();
+        assert_eq!(err.kind(), io::ErrorKind::StorageFull);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn read_pending_item_refuses_symlinks() {
+        use std::os::unix::fs::symlink;
+        let (dir, outbox) = temp_outbox();
+        let env = ReportEnvelope::with_request_id(
+            "11111111-1111-4111-8111-111111111111".into(),
+            2,
+            ReportKind::Bug,
+            "real".into(),
+            RuntimeSnapshot::default(),
+            None,
+        );
+        let real = outbox.enqueue(&env).unwrap();
+        let link = dir.path().join("22222222-2222-4222-8222-222222222222.json");
+        symlink(&real, &link).unwrap();
+        let err = read_pending_item(&link).unwrap_err();
+        assert_eq!(err.kind(), io::ErrorKind::InvalidData);
+    }
+
+    #[test]
+    fn flush_pending_surfaces_write_failure_io_errors() {
+        struct ObstructingTransport {
+            target: PathBuf,
+        }
+        impl ReportTransport for ObstructingTransport {
+            fn submit(&self, _envelope: &ReportEnvelope) -> Result<IntakeReceipt, TransportError> {
+                fs::remove_file(&self.target).unwrap();
+                fs::create_dir(&self.target).unwrap();
+                fs::write(self.target.join("block"), b"x").unwrap();
+                Err(TransportError::Network("offline".into()))
+            }
+        }
+
+        let (_dir, outbox) = temp_outbox();
+        let env = ReportEnvelope::with_request_id(
+            "11111111-1111-4111-8111-111111111111".into(),
+            2,
+            ReportKind::Bug,
+            "failing write".into(),
+            RuntimeSnapshot::default(),
+            None,
+        );
+        let target = outbox.enqueue(&env).unwrap();
+        let err = outbox
+            .flush_pending(&ObstructingTransport { target })
+            .unwrap_err();
+        assert!(err.to_string().contains("could not persist failure state"));
     }
 }

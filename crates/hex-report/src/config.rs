@@ -16,7 +16,7 @@ const MAX_CONFIG_BYTES: u64 = 16 * 1024;
 
 #[derive(Clone, PartialEq, Eq)]
 pub struct IntakeConfig {
-    pub url: String,
+    url: String,
     pub project_id: u64,
     token: String,
 }
@@ -110,14 +110,11 @@ impl IntakeConfig {
     }
 
     pub fn load_from_path(path: &Path) -> Result<Self, ConfigError> {
-        let meta = match fs::symlink_metadata(path) {
-            Ok(meta) => meta,
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-                return Err(ConfigError::Missing(path.to_owned()));
-            }
-            Err(error) => return Err(ConfigError::Io(error.to_string())),
-        };
-        if meta.file_type().is_symlink() || !meta.is_file() {
+        let mut file = open_regular_config_no_follow(path)?;
+        let meta = file
+            .metadata()
+            .map_err(|error| ConfigError::Io(error.to_string()))?;
+        if !meta.is_file() {
             return Err(ConfigError::SymlinkNotAllowed(path.to_owned()));
         }
         #[cfg(unix)]
@@ -131,7 +128,6 @@ impl IntakeConfig {
             return Err(ConfigError::Invalid("config file exceeds 16 KiB".into()));
         }
 
-        let mut file = fs::File::open(path).map_err(|error| ConfigError::Io(error.to_string()))?;
         let mut bytes = Vec::new();
         file.by_ref()
             .take(MAX_CONFIG_BYTES + 1)
@@ -148,12 +144,50 @@ impl IntakeConfig {
         Self::new(url, project_id, raw.token)
     }
 
+    pub fn url(&self) -> &str {
+        &self.url
+    }
+
     pub fn endpoint_url(&self) -> String {
         format!("{}/api/intake/reports", self.url)
     }
 
     pub(crate) fn token(&self) -> &str {
         &self.token
+    }
+}
+
+fn open_regular_config_no_follow(path: &Path) -> Result<fs::File, ConfigError> {
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    {
+        use rustix::{
+            fs::{Mode, OFlags, open},
+            io::Errno,
+        };
+        match open(
+            path,
+            OFlags::RDONLY | OFlags::CLOEXEC | OFlags::NOFOLLOW,
+            Mode::empty(),
+        ) {
+            Ok(fd) => Ok(fs::File::from(fd)),
+            Err(Errno::NOENT) => Err(ConfigError::Missing(path.to_owned())),
+            Err(Errno::LOOP) => Err(ConfigError::SymlinkNotAllowed(path.to_owned())),
+            Err(error) => Err(ConfigError::Io(std::io::Error::from(error).to_string())),
+        }
+    }
+    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+    {
+        let meta = match fs::symlink_metadata(path) {
+            Ok(meta) => meta,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                return Err(ConfigError::Missing(path.to_owned()));
+            }
+            Err(error) => return Err(ConfigError::Io(error.to_string())),
+        };
+        if meta.file_type().is_symlink() || !meta.is_file() {
+            return Err(ConfigError::SymlinkNotAllowed(path.to_owned()));
+        }
+        fs::File::open(path).map_err(|error| ConfigError::Io(error.to_string()))
     }
 }
 
@@ -219,7 +253,7 @@ mod tests {
             fs::set_permissions(&path, fs::Permissions::from_mode(0o600)).unwrap();
         }
         let cfg = IntakeConfig::load_from_path(&path).unwrap();
-        assert_eq!(cfg.url, "https://pulse.iocore.dev");
+        assert_eq!(cfg.url(), "https://pulse.iocore.dev");
         assert_eq!(
             cfg.endpoint_url(),
             "https://pulse.iocore.dev/api/intake/reports"
@@ -248,5 +282,19 @@ mod tests {
         assert!(IntakeConfig::new("http://127.0.0.1:9999", 2, "plsr_abc").is_ok());
         assert!(IntakeConfig::new("https://pulse.iocore.dev", 2, "bad\ntoken").is_err());
         assert!(IntakeConfig::new("https://pulse.iocore.dev", 0, "plsr_abc").is_err());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn rejects_symlink_config_file() {
+        use std::os::unix::fs::{PermissionsExt, symlink};
+        let dir = TestTempDir::new("hex-report-cfg-symlink");
+        let real = dir.join("real.json");
+        let link = dir.join("pulse-intake.json");
+        fs::write(&real, r#"{"token":"plsr_secret_abc"}"#).unwrap();
+        fs::set_permissions(&real, fs::Permissions::from_mode(0o600)).unwrap();
+        symlink(&real, &link).unwrap();
+        let err = IntakeConfig::load_from_path(&link).unwrap_err();
+        assert!(matches!(err, ConfigError::SymlinkNotAllowed(_)));
     }
 }
