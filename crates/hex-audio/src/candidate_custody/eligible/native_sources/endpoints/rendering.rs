@@ -66,16 +66,17 @@ impl NativeEndpointBank {
             .settled_main_pass_delay(frames)
     }
 
-    /// Read the health and exact accepted Return bypass timestamp. Engine owns
-    /// the matching route PCM, so no endpoint storage crosses the fence.
+    /// Read the health and exact accepted Return/Track bypass timestamp. Engine
+    /// owns the matching route PCM, so no endpoint storage crosses the fence.
     pub(crate) fn settled_return_pass(
         &self,
         identity: hex_lattice::ProcessorInstanceIdentity,
         binding: Binding,
+        frames: u32,
         frame: u64,
     ) -> Result<bool, DeviceContractError> {
         self.active_endpoint(binding)?
-            .settled_return_pass(identity, frame)
+            .settled_return_pass(identity, frames, frame)
     }
 
     fn active_endpoint(&self, binding: Binding) -> Result<&NativeEffectEntry, DeviceContractError> {

@@ -64,6 +64,7 @@ impl EffectTransport {
         }
     }
 
+    #[allow(clippy::result_large_err)] // Refusal retains the inline custody packet without late error-path allocation.
     pub(super) fn into_quiescent_on_control(
         self,
         worker: NativeWorker,

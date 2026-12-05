@@ -117,9 +117,22 @@ impl SessionPlayback {
             }
             if let Some(bus) = removal.faded_return() {
                 DeviceEditTailPolicy::FadedReturn(bus)
-            } else if let Some(off) =
-                main_pass_cut.filter(|cut| cut.foreign_return_pass().is_some())
-            {
+            } else if let Some(off) = main_pass_cut.filter(|cut| {
+                cut.foreign_return_pass().is_some()
+                    && self
+                        .revision
+                        .arrangement()
+                        .return_buses()
+                        .iter()
+                        .any(|bus| {
+                            hex_lattice::ProcessorChainOwner::Return(bus.id.value())
+                                == cut.identity().owner()
+                                && bus
+                                    .device_chain
+                                    .iter()
+                                    .any(|device| device.device_id == cut.identity().device_id())
+                        })
+            }) {
                 DeviceEditTailPolicy::PoweredOffReturn(off.identity())
             } else {
                 removal

@@ -458,7 +458,12 @@ impl NativeEffectCallback {
             node.sample_rate,
             node.output_gain,
         );
-        if node.bypassed && matches!(node.owner, ProcessorChainOwner::Return(_)) {
+        if node.bypassed
+            && matches!(
+                node.owner,
+                ProcessorChainOwner::Return(_) | ProcessorChainOwner::Track(_)
+            )
+        {
             self.return_bypass_frame = frames
                 .len()
                 .checked_sub(1)

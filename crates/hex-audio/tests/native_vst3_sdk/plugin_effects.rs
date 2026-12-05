@@ -795,10 +795,32 @@ fn equal_state_and_device_id_cannot_select_another_actual_native_epoch() {
 fn actual_pre_main_removal_restarts_at_kept_cursor_without_dispatching_the_old_source() {
     for location in 0..2 {
         let mut f = fixture(location, false);
+        if location == 1 {
+            // Confirming an active Return cut drains a 128-frame fade-out
+            // before handing off at frame 144; place a second 32-frame clip at
+            // 128..160 so frame 159 reproduces `samples[31]` on the dry Return.
+            let track = f.editor.project().tracks()[0].id();
+            let asset = *f.media.keys().next().unwrap();
+            f.editor
+                .execute(Command::from(hex_project::ClipCommand::PlaceClip {
+                    track,
+                    asset,
+                    start: 128,
+                    duration: 32,
+                    source_offset: 0,
+                    source_length: 32,
+                    looping: false,
+                }))
+                .unwrap();
+        }
         let mut before =
             hex_engine::playback::Playback::try_from_prepared_with_session(prepare(&f)).unwrap();
         before.apply(hex_engine::PlaybackCommand::Play);
-        f.editor.execute(Command::from(hex_project::DeviceCommand::RemoveDevice(f.device))).unwrap();
+        f.editor
+            .execute(Command::from(hex_project::DeviceCommand::RemoveDevice(
+                f.device,
+            )))
+            .unwrap();
         let mut after =
             hex_engine::playback::Playback::try_from_prepared_with_session(prepare(&f)).unwrap();
         // The production multi-endpoint adapter stages only visited sources.
@@ -807,7 +829,8 @@ fn actual_pre_main_removal_restarts_at_kept_cursor_without_dispatching_the_old_s
         let (mut workers, mut callbacks) =
             NativeEffectCallbacks::from_effects_on_control(vec![f.effect]).unwrap();
         let mut worker = workers.pop().unwrap();
-        for block in 0..2 {
+        let mut completed_blocks = 0u64;
+        for _ in 0..2 {
             let mut output = [[9.0; 2]; 8];
             callbacks.begin_host_callback(8).unwrap();
             before
@@ -815,16 +838,64 @@ fn actual_pre_main_removal_restarts_at_kept_cursor_without_dispatching_the_old_s
                 .unwrap();
             callbacks.finish_host_callback(true).unwrap();
             assert_eq!(output, [[0.0; 2]; 8]);
+            completed_blocks += 1;
             let deadline = Instant::now() + Duration::from_secs(3);
-            while worker.published_blocks_on_control() < block + 1 {
+            while worker.published_blocks_on_control() < completed_blocks {
                 assert!(Instant::now() < deadline);
                 std::thread::yield_now();
             }
         }
+        if location == 1 {
+            // An unconfirmed reset protects the active Return effect tail.
+            let mut unconfirmed = Ok(());
+            let refused = allocation_counter::measure(|| {
+                unconfirmed = after.try_inherit_runtime_from(&mut before);
+            });
+            assert_eq!(
+                (
+                    refused.count_total,
+                    refused.bytes_total,
+                    refused.count_current,
+                    refused.bytes_current
+                ),
+                (0, 0, 0, 0)
+            );
+            assert_eq!(
+                unconfirmed,
+                Err(hex_engine::PlaybackHandoffError::Session(
+                    hex_engine::SessionPlaybackError::LatencyLayoutChanged
+                ))
+            );
+            assert!(before.begin_device_insert_cut());
+            while !before.device_insert_held() {
+                let mut fade_out = [[9.0; 2]; 8];
+                callbacks.begin_host_callback(8).unwrap();
+                before
+                    .render_with_foreign_processors(
+                        &mut fade_out,
+                        None,
+                        None,
+                        None,
+                        &mut callbacks,
+                    )
+                    .unwrap();
+                callbacks.finish_host_callback(true).unwrap();
+                completed_blocks += 1;
+                let deadline = Instant::now() + Duration::from_secs(3);
+                while worker.published_blocks_on_control() < completed_blocks {
+                    assert!(Instant::now() < deadline);
+                    std::thread::yield_now();
+                }
+            }
+        }
+        let expected_start = before.position();
         let mut output = [[9.0; 2]; 16];
         let measured = allocation_counter::measure(|| {
             after.try_inherit_runtime_from(&mut before).unwrap();
-            assert_eq!(after.position(), 16);
+            if location == 1 {
+                after.release_device_insert_cut();
+            }
+            assert_eq!(after.position(), expected_start);
             for chunk in output.chunks_mut(8) {
                 callbacks.begin_host_callback(chunk.len()).unwrap();
                 after
@@ -847,20 +918,28 @@ fn actual_pre_main_removal_restarts_at_kept_cursor_without_dispatching_the_old_s
             &[[0.0; 2]; 15],
             "fresh-runtime restart resets the old effect tail"
         );
-        let gain = if location == 1 { 2.0 } else { 1.0 };
+        let gain = if location == 1 {
+            // Dry send (2.0) scaled by the confirmed-cut fade-in ramp at frame 15 (16/128).
+            2.0 * (16.0 / 128.0)
+        } else {
+            1.0
+        };
         assert_eq!(
             output[15],
             [f.samples[31][0] * gain, f.samples[31][1] * gain],
-            "the source cursor stays at frame 16 and the return keeps its dry send"
+            "the source cursor stays at the kept frame and the return keeps its dry send"
         );
-        assert_eq!(after.position(), 32);
-        assert_eq!(worker.published_blocks_on_control(), 2);
+        assert_eq!(after.position(), expected_start + 16);
+        assert_eq!(worker.published_blocks_on_control(), completed_blocks);
         let stopped = worker.quiesce_on_control().unwrap();
-        assert_eq!(stopped.completed_blocks(), 2);
+        assert_eq!(stopped.completed_blocks(), completed_blocks);
         drop(callbacks);
         drop(worker);
         let terminal = stopped.retire_on_control().unwrap().terminal.unwrap();
-        assert_eq!((terminal.blocks, terminal.frames), (2, 16));
+        assert_eq!(
+            (terminal.blocks, terminal.frames),
+            (completed_blocks, completed_blocks * 8)
+        );
     }
 }
 
@@ -2053,9 +2132,13 @@ fn actual_arrangement_renderer_clock_drives_the_signed_authored_effect() {
     }
     let mut expected = [[0.0; 2]; 64];
     if loop_live {
-        expected[27] = fixture.samples[0].map(|sample| sample * 0.625);
-        expected[35] = fixture.samples[8].map(|sample| sample * (1.5 * 0.75));
-        expected[58] = fixture.samples[31].map(|sample| sample * (3.0 * 1.125));
+        // The live edit wraps 309..320 mid-quantum (offset 3 of quantum 1), so
+        // sample-accurate loop-wrap delivery (#13222) splits quantum 1 into two
+        // SDK process() slices ([317..320] and [0..5]), advancing the fixture's
+        // per-call wet gain by one extra +0.125 step.
+        expected[27] = fixture.samples[0].map(|sample| sample * 0.75);
+        expected[35] = fixture.samples[8].map(|sample| sample * (1.5 * 0.875));
+        expected[58] = fixture.samples[31].map(|sample| sample * (3.0 * 1.25));
     } else if loop_seek {
         expected[32] = fixture.samples[0].map(|sample| sample * 0.75);
         expected[40] = fixture.samples[8].map(|sample| sample * (1.5 * 0.875));

@@ -292,15 +292,41 @@ impl Playback {
             .is_some_and(|next| next.stage_foreign_main_pass_delay(binding, delay))
     }
 
-    /// Identity and binding of the active Return whose input-aligned bypass
-    /// must settle before the original worker and graph can be returned.
+    /// Identity, binding, and latency of the active Return whose input-aligned
+    /// bypass must settle before the original worker and graph can be returned.
     pub fn pending_foreign_return_pass(
         &self,
     ) -> Option<(
         hex_lattice::ProcessorInstanceIdentity,
         hex_lattice_contract::ForeignProcessorBinding,
+        u32,
     )> {
         self.runtime.session()?.pending_foreign_return_pass()
+    }
+
+    /// Identity, binding, and latency of the active Track effect whose
+    /// input-aligned bypass must settle before the original worker and graph
+    /// can be returned.
+    pub fn pending_foreign_track_pass(
+        &self,
+    ) -> Option<(
+        hex_lattice::ProcessorInstanceIdentity,
+        hex_lattice_contract::ForeignProcessorBinding,
+        u32,
+    )> {
+        self.runtime.session()?.pending_foreign_track_pass()
+    }
+
+    /// Expected accepted bypass performance frame for a Return or Track foreign
+    /// stage, accounting for any upstream compensation arrival latency.
+    pub fn expected_foreign_pass_frame(
+        &self,
+        identity: hex_lattice::ProcessorInstanceIdentity,
+    ) -> u64 {
+        self.runtime.session().map_or_else(
+            || self.performance_frame(),
+            |session| session.expected_foreign_pass_frame(identity),
+        )
     }
 
     /// Latest performance frame for a running direct hosted effect cut.
@@ -322,6 +348,20 @@ impl Playback {
             .session_mut()
             .zip(previous.runtime.session())
             .is_some_and(|(next, old)| next.stage_foreign_return_pass_delay(old, identity, binding))
+    }
+
+    /// Stage Main pass delay for the matching live Track cut after its exact
+    /// foreign endpoint settles at dry.
+    pub fn stage_foreign_track_pass_delay(
+        &mut self,
+        previous: &Self,
+        identity: hex_lattice::ProcessorInstanceIdentity,
+        binding: hex_lattice_contract::ForeignProcessorBinding,
+    ) -> bool {
+        self.runtime
+            .session_mut()
+            .zip(previous.runtime.session())
+            .is_some_and(|(next, old)| next.stage_foreign_track_pass_delay(old, identity, binding))
     }
 
     /// Ordinary publication may rebind a fresh monitor to the same physical input client in

@@ -1030,9 +1030,9 @@ fn actual_native_main_tail_survives_successors_and_retires_before_backend_shutdo
         if matches!(block, 1 | 2 | 6) {
             if block == 1 {
                 editor
-                    .execute(Command::RemoveDevice(
+                    .execute(Command::from(hex_project::DeviceCommand::RemoveDevice(
                         editor.project().main_devices()[0].id(),
-                    ))
+                    )))
                     .unwrap();
             } else {
                 // One successor carries the audible original tail. Another
