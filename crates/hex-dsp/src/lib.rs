@@ -55,5 +55,5 @@ pub use window::{
     bessel_i0, blackman_window, blackman_window_centered, fast_ln_cosh_f64, fast_ln_cosh_f64_8,
     fast_ln_cosh_f64_shifted_slice, fast_ln_cosh_f64_shifted_slice_with_scratch,
     fast_ln_cosh_f64_slice, fast_ln_f64, fast_ln_f64_8, kaiser_window,
-    polyphase_blackman_sinc_table, polyphase_kaiser_sinc_table, sinc, warm_ln_cosh_table,
+    polyphase_blackman_sinc_table, polyphase_kaiser_sinc_table, sinc,
 };

@@ -31,7 +31,6 @@ impl PreparedOverdrive {
             binding.semantics.validate(binding.descriptor)?;
             admitted[index(id)?] = true;
         }
-        hex_dsp::warm_ln_cosh_table();
         let settings = decode(state)?;
         let prepared = Self {
             settings,

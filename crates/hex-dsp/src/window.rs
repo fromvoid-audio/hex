@@ -349,11 +349,6 @@ fn fast_ln_cosh_mid_f64(a: f64) -> f64 {
     a + ln1p_y - std::f64::consts::LN_2
 }
 
-/// Kept as a no-op hook for control-side preparation compatibility; [`fast_ln_cosh_f64`]
-/// is fully register-based with no static table or atomic initialization.
-#[inline]
-pub fn warm_ln_cosh_table() {}
-
 /// Fast `ln(cosh(x)) = |x| + ln(1 + exp(-2|x|)) - ln(2)` for `tanh` ADAA.
 ///
 /// Register-only (zero memory lookups, zero atomics, zero libm calls):
@@ -1087,7 +1082,6 @@ mod tests {
 
     #[test]
     fn fast_ln_cosh_matches_exact_formula_and_is_even() {
-        warm_ln_cosh_table();
         assert_eq!(fast_ln_cosh_f64(0.0), 0.0);
         for i in 0..=400 {
             let x = i as f64 * 0.05;
