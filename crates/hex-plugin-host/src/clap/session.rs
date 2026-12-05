@@ -87,7 +87,7 @@ impl ClapComponentSession {
                 actual: self.phase,
             });
         }
-        if !(8_000..=192_000).contains(&sample_rate) {
+        if !hex_lattice_contract::is_supported_device_sample_rate(sample_rate) {
             return Err(ClapSessionError::InvalidSampleRate);
         }
         if max_block_frames == 0 || max_block_frames > CLAP_MAX_BLOCK_FRAMES {
