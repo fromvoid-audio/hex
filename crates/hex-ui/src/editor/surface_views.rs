@@ -569,4 +569,30 @@ mod tests {
             assert!(view.surfaces.device_panel.read(cx).render_count() > device_renders_before);
         });
     }
+
+    #[gpui::test]
+    fn transport_surface_renders_in_arrangement_mode_without_reentrant_read_panic(
+        cx: &mut TestAppContext,
+    ) {
+        let (project, _, _, _) = audio_project();
+        let (window, editor) = editor_window(cx, project, Default::default());
+        let mut visual = VisualTestContext::from_window(window, cx);
+        editor.update(&mut visual, |view, cx| {
+            view.mode = super::EditorMode::Arrangement;
+            cx.notify();
+        });
+        visual.run_until_parked();
+        let (transport_entity, renders_before) = editor.update(&mut visual, |view, cx| {
+            assert!(view.arrangement_view_change_available(cx));
+            (
+                view.surfaces.transport.clone(),
+                view.surfaces.transport.read(cx).render_count(),
+            )
+        });
+        transport_entity.update(&mut visual, |_, cx| cx.notify());
+        visual.run_until_parked();
+        editor.read_with(&visual, |view, cx| {
+            assert!(view.surfaces.transport.read(cx).render_count() > renders_before);
+        });
+    }
 }
