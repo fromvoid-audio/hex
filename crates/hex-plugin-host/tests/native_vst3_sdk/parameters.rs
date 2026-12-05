@@ -273,26 +273,69 @@ fn actual_latency_restart_requires_opt_in_and_rejects_mixed_io() {
             case.setup(104),
         )
         .unwrap();
+        // Without opt-in, startup/feedback kLatencyChanged is tolerated without
+        // revoking the epoch or latching pending_latency_restart. With opt-in,
+        // mixed structural flags (kIoChanged) are tolerated as a controlled
+        // parameter resync while still latching pending_latency_restart.
         if opted_in {
-            instance.poll_recovery_edits_on_worker().unwrap();
-        }
-        let mut result =
-            change_fixture_latency(&mut instance, if opted_in { 0.25 } else { 0.75 }).map(|_| ());
-        let until = Instant::now() + Duration::from_millis(500);
-        while result.is_ok() {
+            // Move the controller away from its startup value (0.25) before
+            // opting in so the subsequent 0.25 feedback invokes
+            // setParamNormalized (equal values skip the redundant setter) and
+            // triggers restartComponent(kLatencyChanged | kIoChanged).
+            change_fixture_latency(&mut instance, 0.5).unwrap();
+            assert_eq!(first_controller_parameter(&mut instance).normalized, 0.5);
             assert!(
-                Instant::now() < until,
-                "unsupported restart was not refused"
+                instance
+                    .poll_recovery_edits_on_worker()
+                    .unwrap()
+                    .pending_latency_restart
+                    .is_none()
             );
-            result = instance.poll_parameter_edits_on_worker().map(|_| ());
-        }
-        let error = result.unwrap_err();
-        let expected = if opted_in {
-            "restart requires graph changes"
+            let mut block = request(instance.configuration(), 1);
+            block
+                .parameters
+                .push(ParameterPoint {
+                    frame: 0,
+                    id: 7,
+                    normalized: 0.25,
+                })
+                .unwrap();
+            instance.exchange_on_worker(block).unwrap();
+            let pending = wait_for_latency_restart(&mut instance);
+            assert_eq!(
+                instance
+                    .poll_recovery_edits_on_worker()
+                    .unwrap()
+                    .pending_latency_restart,
+                Some(pending)
+            );
+            let block = request(instance.configuration(), 2);
+            let reply = instance.exchange_on_worker(block).unwrap();
+            assert_eq!(reply.frames, block.frames);
         } else {
-            "recursive controller callback"
-        };
-        assert!(error.to_string().contains(expected), "{error:?}");
+            change_fixture_latency(&mut instance, 0.75).unwrap();
+            // Give the helper main lane time to process feedback and tolerate
+            // the non-opted-in kLatencyChanged without latching a restart.
+            thread::sleep(Duration::from_millis(50));
+            instance.poll_parameter_edits_on_worker().unwrap();
+            assert!(
+                instance
+                    .poll_recovery_edits_on_worker()
+                    .unwrap()
+                    .pending_latency_restart
+                    .is_none()
+            );
+            let block = request(instance.configuration(), 1);
+            let reply = instance.exchange_on_worker(block).unwrap();
+            assert_eq!(reply.frames, block.frames);
+        }
+        assert!(
+            instance
+                .stop_and_reap_on_control()
+                .unwrap()
+                .status
+                .success()
+        );
     }
 }
 
@@ -1209,10 +1252,19 @@ fn actual_sdk_playback_does_not_replay_stale_editor_values() {
         )
         .unwrap();
         fs::write(case.release(), b"finish the editor drag").unwrap();
+        // Variant 135 emits 15 records (Begin + 12x Perform(0.25) +
+        // Perform(0.875) + End), all of which fit inside the 32-slot handoff.
+        // Polling drains the leading Begin boundary immediately, leaving 14
+        // records queued for quantum 0.
+        const DRAG_RECORDS: usize = 15;
         let until = Instant::now() + Duration::from_secs(2);
-        while usize::from(instance.poll_parameter_edits_on_worker().unwrap().ready)
-            < protocol::MAX_PARAMETER_EDITS
-        {
+        let mut ordered = Vec::new();
+        loop {
+            let batch = instance.poll_parameter_edits_on_worker().unwrap();
+            ordered.extend_from_slice(batch.as_slice());
+            if ordered.len() + usize::from(batch.ready) >= DRAG_RECORDS {
+                break;
+            }
             assert!(Instant::now() < until, "the drag must reach the worker");
             thread::yield_now();
         }
@@ -1227,20 +1279,20 @@ fn actual_sdk_playback_does_not_replay_stale_editor_values() {
                 })
                 .unwrap();
         }
+        let expected = if authored { 0.5 } else { 0.875 };
         let output = instance.exchange_on_worker(input).unwrap();
         assert_eq!(
             output.parameters.as_slice(),
             &[ParameterPoint {
                 frame: input.frames - 1,
                 id: 7,
-                normalized: if authored { 0.5 } else { 0.25 },
+                normalized: expected,
             }]
         );
-        let expected = if authored { 0.5 } else { 0.875 };
         let first = first_controller_parameter(&mut instance);
         assert_eq!(first.normalized, expected);
-        // Keep the completed receipt batch full so this second quantum
-        // reports processor feedback before it can admit the final Perform.
+        // The second quantum echoes processor feedback without replaying any
+        // earlier 0.25 Perform over the controller's final value.
         let input = request(instance.configuration(), 1);
         let output = instance.exchange_on_worker(input).unwrap();
         assert_eq!(
@@ -1248,7 +1300,7 @@ fn actual_sdk_playback_does_not_replay_stale_editor_values() {
             &[ParameterPoint {
                 frame: input.frames - 1,
                 id: 7,
-                normalized: if authored { 0.5 } else { 0.25 },
+                normalized: expected,
             }]
         );
         assert_eq!(
@@ -1256,17 +1308,29 @@ fn actual_sdk_playback_does_not_replay_stale_editor_values() {
             expected
         );
         let edits = instance.poll_parameter_edits_on_worker().unwrap();
-        let delayed = edits
-            .as_slice()
+        ordered.extend_from_slice(edits.as_slice());
+        assert_eq!(ordered.len(), DRAG_RECORDS);
+        let stale = ordered
+            .iter()
+            .find(|edit| {
+                edit.kind == protocol::ParameterEditKind::Perform && edit.normalized == 0.25
+            })
+            .expect("earlier stale Perform in drained drag");
+        let final_perform = ordered
             .iter()
             .rev()
             .find(|edit| edit.kind == protocol::ParameterEditKind::Perform)
-            .expect("delayed native Perform after the page");
-        assert_eq!(delayed.normalized, 0.25);
-        assert!(delayed.sequence < first.editor_sequence);
+            .expect("final native Perform in drained drag");
+        assert_eq!(final_perform.normalized, 0.875);
+        assert!(stale.sequence < first.editor_sequence);
+        assert_eq!(final_perform.sequence, first.editor_sequence);
         println!(
-            "controller page {}, delayed Perform {} at {}",
-            first.normalized, delayed.normalized, delayed.sequence
+            "controller page {}, stale Perform {} at {}, final Perform {} at {}",
+            first.normalized,
+            stale.normalized,
+            stale.sequence,
+            final_perform.normalized,
+            final_perform.sequence
         );
         assert!(
             instance
@@ -1419,7 +1483,9 @@ fn assert_saturated_editor_drags(variant: u32, drags: usize) {
     .unwrap();
     let child = instance.child_id_on_control();
     std::fs::write(case.release(), b"emit a two-axis drag").unwrap();
-    let until = Instant::now() + Duration::from_secs(2);
+    // With HOST_REQUEST_COUNT = 256, draining up to 256 queued edits across
+    // the idle 8 ms main-loop cadence takes ~2.1 s; allow 5 s for headroom.
+    let until = Instant::now() + Duration::from_secs(5);
     let mut edits: Vec<protocol::ParameterEdit> = Vec::new();
     while edits.iter().filter(|edit| edit.kind == End).count() < 2 * drags {
         let batch = instance.service_idle_editor_edits_on_worker().unwrap();
@@ -1428,7 +1494,9 @@ fn assert_saturated_editor_drags(variant: u32, drags: usize) {
         thread::yield_now();
     }
 
-    assert_eq!(edits.len(), 64);
+    // One drag emits 2 + 96*2 + 2 = 196 records (all fit in the 256-slot FIFO);
+    // five drags emit 980 records and coalesce to the 256-slot FIFO capacity.
+    assert_eq!(edits.len(), if drags == 1 { 196 } else { 256 });
     assert!(
         edits
             .windows(2)
@@ -1548,7 +1616,9 @@ fn actual_sdk_standalone_edits_keep_the_last_value_at_queue_capacity() {
         thread::yield_now();
     }
 
-    assert_eq!(edits.len(), 63);
+    // Variant 86 emits 1 explicit gesture (3 records) + 24 standalone edits
+    // (72 records) = 75 records, all of which fit in the 256-slot FIFO.
+    assert_eq!(edits.len(), 75);
     assert!(
         edits
             .windows(2)

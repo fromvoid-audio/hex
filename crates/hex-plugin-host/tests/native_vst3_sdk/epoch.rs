@@ -1092,7 +1092,7 @@ fn actual_quiescent_stale_cancelled_dropped_and_retired_owners_never_restart() {
 fn actual_stopped_flush_refusal_exception_shape_controller_and_retained_borrow_keep_failed_source_custody()
  {
     use crate::transport::{ParameterPoint, Parameters};
-    for (variant, reason) in [(72, 7), (73, 12), (75, 7), (76, 11), (77, 7)] {
+    for (variant, reason) in [(72, 7), (73, 12), (75, 7), (77, 7)] {
         let case = Case::new();
         let mut instance = Prepared::prepare(
             &build(),
@@ -1123,6 +1123,44 @@ fn actual_stopped_flush_refusal_exception_shape_controller_and_retained_borrow_k
             &1.0_f32.to_le_bytes(),
             "failure never rewrites confirmed startup state"
         );
+    }
+    // Variant 76 returns kResultFalse from setParamNormalized during stopped
+    // flush feedback sync, which is tolerated for commercial-SDK compatibility
+    // without revoking the helper or corrupting confirmed startup state.
+    {
+        let case = Case::new();
+        let instance = Prepared::prepare(
+            &build(),
+            source(),
+            options(),
+            PreparationCancellation::new_on_control().unwrap(),
+            case.setup_restore(76),
+        )
+        .unwrap();
+        let initial = instance.ready().initial_state.clone();
+        let stopped = instance.quiesce_retained_on_control().unwrap();
+        let mut points = Parameters::default();
+        points
+            .push(ParameterPoint {
+                frame: 0,
+                id: 7,
+                normalized: 0.75,
+            })
+            .unwrap();
+        let (stopped, flushed) = stopped
+            .flush_parameters_retained_on_control(&points)
+            .unwrap();
+        assert_eq!(flushed.as_slice().len(), 1);
+        assert_eq!(
+            (flushed.as_slice()[0].id, flushed.as_slice()[0].normalized),
+            (7, 0.25)
+        );
+        assert_eq!(
+            &decode(&initial).unwrap().component.unwrap()[8..12],
+            &1.0_f32.to_le_bytes(),
+            "stopped flush never rewrites confirmed startup state"
+        );
+        assert!(stopped.retire_on_control().unwrap().status.success());
     }
     for cancel in [true, false] {
         let case = Case::new();

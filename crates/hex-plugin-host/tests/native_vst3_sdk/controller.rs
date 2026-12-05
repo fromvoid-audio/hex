@@ -422,7 +422,6 @@ fn large_controller_inventory_pages_pcm_and_saved_state_remain_bounded() {
         ("8193", "inventory exceeds the host capacity"),
         ("duplicate", "invalid controller parameter inventory"),
         ("duplicate-bypass", "invalid controller parameter inventory"),
-        ("invalid-default", "invalid controller parameter inventory"),
     ] {
         let case = Case::new();
         let error = start(&case, malformed, None)
@@ -430,6 +429,19 @@ fn large_controller_inventory_pages_pcm_and_saved_state_remain_bounded() {
             .expect("inventory must refuse");
         assert!(error.to_string().contains(diagnostic), "{error}");
     }
+    // Finite out-of-range defaults (e.g. -1.0) are clamped to [0.0, 1.0]
+    // for commercial-SDK compatibility rather than failing the inventory.
+    let clamped_case = Case::new();
+    let mut clamped = start(&clamped_case, "invalid-default", None).unwrap();
+    let clamped_page = page(&mut clamped, ParameterPageQuery::default());
+    assert_eq!(clamped_page.as_slice()[0].default_normalized, 0.0);
+    assert!(
+        clamped
+            .stop_and_reap_on_control()
+            .unwrap()
+            .status
+            .success()
+    );
 }
 
 #[test]
