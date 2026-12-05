@@ -1,0 +1,479 @@
+use crate::*;
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    sync::Arc,
+};
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Project {
+    pub(crate) aliases: Arc<clip_alias::ClipAliases>,
+    pub(crate) native_sources: CowContent<Vec<NativeSource>>,
+    pub(crate) arrangement_sections: CowContent<Vec<ArrangementSection>>,
+    pub(crate) auto_first_section: AutoFirstSection,
+    pub(crate) arrangement_locators: std::sync::Arc<Vec<ArrangementLocator>>,
+    pub(crate) mark_types: std::sync::Arc<Vec<MarkType>>,
+    pub(crate) tuning: hex_tuning::ProjectTuning,
+    pub(crate) routing: CowContent<Vec<ReturnFeed>>,
+    pub(crate) audio_feeds: CowContent<Vec<AudioFeed>>,
+    pub(crate) midi_routes: CowContent<Vec<MidiRoute>>,
+    pub(crate) sidechains: CowContent<Vec<SidechainRoute>>,
+    pub(crate) device_output_routes: CowContent<Vec<DeviceOutputRoute>>,
+    pub(crate) import_provenance: Option<ImportProvenance>,
+    pub(crate) sample_rate: u32,
+    pub(crate) sample_rate_mode: SampleRateMode,
+    pub(crate) next_id: u64,
+    pub(crate) assets: CowContent<BTreeMap<AssetId, Asset>>,
+    pub(crate) tracks: CowContent<Vec<Track>>,
+    pub(crate) returns: CowContent<Vec<ReturnTrack>>,
+    pub(crate) session: CowContent<SessionGrid>,
+    pub(crate) loop_region: Option<LoopRegion>,
+    pub(crate) master_gain: f32,
+    pub(crate) main_devices: CowContent<Vec<Device>>,
+    pub(crate) tempo_map: Arc<TempoMap>,
+    pub(crate) meter_map: MeterMap,
+    /// Assets whose media was missing when the project opened. This is runtime
+    /// availability, never saved: snapshots exclude it and reopening re-detects
+    /// missing files. History clones carry it, so an edit that relinks an asset
+    /// can undo back to offline. See [`Project::with_offline_assets`].
+    pub(crate) offline_assets: CowContent<BTreeSet<AssetId>>,
+}
+impl Project {
+    pub fn new(sample_rate: u32) -> Result<Self, Invalid> {
+        if !hex_lattice_contract::is_supported_device_sample_rate(sample_rate) {
+            return Err(Invalid("project sample rate must be 8000..192000 hz"));
+        }
+        Ok(Self {
+            aliases: Arc::default(),
+            native_sources: CowContent::default(),
+            arrangement_sections: Default::default(),
+            auto_first_section: AutoFirstSection::Manual,
+            arrangement_locators: Default::default(),
+            mark_types: Default::default(),
+            tuning: hex_tuning::ProjectTuning::default(),
+            routing: CowContent::default(),
+            audio_feeds: CowContent::default(),
+            midi_routes: CowContent::default(),
+            sidechains: CowContent::default(),
+            device_output_routes: CowContent::default(),
+            sample_rate,
+            sample_rate_mode: SampleRateMode::Fixed,
+            next_id: 1,
+            import_provenance: None,
+            assets: CowContent::default(),
+            tracks: CowContent::default(),
+            returns: CowContent::default(),
+            session: CowContent::default(),
+            loop_region: None,
+            master_gain: 1.0,
+            main_devices: CowContent::default(),
+            tempo_map: TempoMap::constant(sample_rate, Tempo::new(120_000_000)?)?.into(),
+            meter_map: MeterMap::common_time(),
+            offline_assets: Default::default(),
+        })
+    }
+    /// Project-saved tuning and audition settings; no local library identity.
+    pub fn tuning(&self) -> hex_tuning::ProjectTuning {
+        self.tuning
+    }
+
+    /// Compare every canonical field except project tuning without cloning metadata.
+    /// Used by prepared tuning publications; it does not authorize playback itself.
+    pub fn same_except_tuning(&self, other: &Self) -> bool {
+        let Self {
+            aliases,
+            native_sources,
+            arrangement_sections,
+            auto_first_section,
+            arrangement_locators,
+            mark_types,
+            tuning: _,
+            routing,
+            audio_feeds,
+            midi_routes,
+            sidechains,
+            device_output_routes,
+            import_provenance,
+            sample_rate,
+            sample_rate_mode,
+            next_id,
+            assets,
+            tracks,
+            returns,
+            session,
+            loop_region,
+            master_gain,
+            main_devices,
+            tempo_map,
+            meter_map,
+            offline_assets,
+        } = self;
+        aliases == &other.aliases
+            && native_sources == &other.native_sources
+            && arrangement_sections == &other.arrangement_sections
+            && auto_first_section == &other.auto_first_section
+            && arrangement_locators == &other.arrangement_locators
+            && mark_types == &other.mark_types
+            && routing == &other.routing
+            && audio_feeds == &other.audio_feeds
+            && midi_routes == &other.midi_routes
+            && sidechains == &other.sidechains
+            && device_output_routes == &other.device_output_routes
+            && import_provenance == &other.import_provenance
+            && sample_rate == &other.sample_rate
+            && sample_rate_mode == &other.sample_rate_mode
+            && next_id == &other.next_id
+            && assets == &other.assets
+            && tracks == &other.tracks
+            && returns == &other.returns
+            && session == &other.session
+            && loop_region == &other.loop_region
+            && main_devices == &other.main_devices
+            && master_gain == &other.master_gain
+            && tempo_map == &other.tempo_map
+            && meter_map == &other.meter_map
+            && offline_assets == &other.offline_assets
+    }
+
+    pub fn sample_rate(&self) -> u32 {
+        self.sample_rate
+    }
+
+    /// Install the explicit default instrument on tracks decoded from schema
+    /// versions that predate the canonical slot. New schema data must preserve
+    /// `None` as an intentional silent slot and must not call this migration.
+    pub fn install_legacy_default_instruments(&mut self) -> Result<(), Invalid> {
+        let missing = self
+            .tracks
+            .iter()
+            .filter(|track| track.instrument.is_none())
+            .count();
+        if missing == 0 {
+            return Ok(());
+        }
+        let total_devices = crate::returns::device_count(self)?;
+        if total_devices
+            .checked_add(missing)
+            .ok_or(Invalid("device count overflow"))?
+            > MAX_DEVICES
+        {
+            return Err(Invalid("project device limit reached"));
+        }
+        if self
+            .native_sources
+            .len()
+            .checked_add(missing)
+            .is_none_or(|n| n > MAX_NATIVE_SOURCES)
+            || missing
+                .checked_mul(2)
+                .and_then(|n| u64::try_from(n).ok())
+                .and_then(|n| self.next_id.checked_add(n))
+                .is_none()
+        {
+            return Err(Invalid(
+                "legacy instrument source identities exceed project limits",
+            ));
+        }
+        let state = default_instrument_state()?;
+        let targets: Vec<_> = self
+            .tracks
+            .iter()
+            .filter(|t| t.instrument.is_none())
+            .map(|t| t.id)
+            .collect();
+        for track in targets {
+            self.apply(Command::from(crate::DeviceCommand::InsertInstrument {
+                track,
+                state: state.clone(),
+            }))?;
+        }
+        Ok(())
+    }
+
+    pub fn tracks(&self) -> &[Track] {
+        &self.tracks
+    }
+    /// Return tracks are stored in pinned display order.
+    pub fn return_tracks(&self) -> &[ReturnTrack] {
+        &self.returns
+    }
+    pub fn session(&self) -> &SessionGrid {
+        &self.session
+    }
+    pub fn scenes(&self) -> &[Scene] {
+        &self.session.scenes
+    }
+    pub fn session_cells(&self) -> &[SessionCell] {
+        &self.session.cells
+    }
+    pub fn session_cell(&self, track: TrackId, scene: SceneId) -> Option<&SessionCellContent> {
+        self.session
+            .cells
+            .iter()
+            .find(|cell| cell.track == track && cell.scene == scene)
+            .map(|cell| &cell.content)
+    }
+    pub fn session_midi_clip(&self, id: ClipId) -> Option<&SessionMidiClip> {
+        self.session
+            .cells
+            .iter()
+            .find_map(|cell| match &cell.content {
+                SessionCellContent::Midi(clip) if clip.id == id => Some(clip),
+                _ => None,
+            })
+    }
+    pub fn session_audio_clip(&self, id: ClipId) -> Option<&SessionAudioClip> {
+        self.session
+            .cells
+            .iter()
+            .find_map(|cell| match &cell.content {
+                SessionCellContent::Audio(clip) if clip.id == id => Some(clip),
+                _ => None,
+            })
+    }
+    pub fn midi_source(&self, id: ClipId) -> Option<&MidiSource> {
+        self.midi_clip(id)
+            .map(MidiClip::source)
+            .or_else(|| self.session_midi_clip(id).map(SessionMidiClip::source))
+    }
+    pub fn loop_region(&self) -> Option<LoopRegion> {
+        self.loop_region
+    }
+    /// Effect-only singleton Main chain; never a regular track or clip destination.
+    pub fn main_devices(&self) -> &[Device] {
+        &self.main_devices
+    }
+
+    /// Linear master output gain in the inclusive range 0..=2.
+    pub fn master_gain(&self) -> f32 {
+        self.master_gain
+    }
+    /// Canonical piecewise-constant tempo map. Global tempo edits preserve
+    /// musical onsets; each audio clip retains its own source-processing clock.
+    pub fn tempo_map(&self) -> &TempoMap {
+        &self.tempo_map
+    }
+    /// Retain the current tempo map for control-side views across project edits.
+    pub fn shared_tempo_map(&self) -> Arc<TempoMap> {
+        Arc::clone(&self.tempo_map)
+    }
+    /// Canonical meter map used for bar/beat display and snapping.
+    pub fn meter_map(&self) -> &MeterMap {
+        &self.meter_map
+    }
+    pub fn assets(&self) -> impl Iterator<Item = &Asset> {
+        self.assets.values()
+    }
+    pub fn asset(&self, id: AssetId) -> Option<&Asset> {
+        self.assets.get(&id)
+    }
+
+    /// Relocate media in a document image. Only paths change, so asset
+    /// identities, source facts, and offline status remain valid.
+    pub fn with_asset_paths(
+        mut self,
+        paths: impl IntoIterator<Item = (AssetId, PathBuf)>,
+    ) -> Result<Self, Invalid> {
+        for (id, path) in paths {
+            if path.as_os_str().is_empty() {
+                return Err(Invalid("media needs a path"));
+            }
+            let asset = self
+                .assets
+                .get_mut(&id)
+                .ok_or(Invalid("media path refers to an unknown asset"))?;
+            asset.path = path;
+        }
+        Ok(self)
+    }
+
+    /// Whether the asset's media was missing at open; its clips play silence.
+    pub fn asset_offline(&self, id: AssetId) -> bool {
+        self.offline_assets.contains(&id)
+    }
+
+    pub fn offline_assets(&self) -> impl Iterator<Item = AssetId> + '_ {
+        self.offline_assets.iter().copied()
+    }
+
+    /// Mark assets whose media is missing as offline before the project is
+    /// published. Only ordinary file assets used by Arrangement clips (or unused)
+    /// may be offline: device-original sources and Session-grid audio cells
+    /// still need their media, so they are refused. Paths and clips are kept.
+    pub fn with_offline_assets(
+        mut self,
+        ids: impl IntoIterator<Item = AssetId>,
+    ) -> Result<Self, Invalid> {
+        let mut missing = BTreeSet::new();
+        for id in ids {
+            let asset = self
+                .assets
+                .get(&id)
+                .ok_or(Invalid("offline media refers to an unknown asset"))?;
+            if asset.original_source().is_some() {
+                return Err(Invalid("device media cannot be offline"));
+            }
+            missing.insert(id);
+        }
+        if !missing.is_empty() {
+            self.validate_offline_references(&missing)?;
+            self.offline_assets.append(&mut missing);
+        }
+        Ok(self)
+    }
+    pub fn track(&self, id: TrackId) -> Option<&Track> {
+        self.tracks.iter().find(|t| t.id == id)
+    }
+    /// Look up an audio clip. MIDI clips use `midi_clip` even though ClipIds share
+    /// the same global identifier space.
+    pub fn clip(&self, id: ClipId) -> Option<&Clip> {
+        self.tracks
+            .iter()
+            .flat_map(Track::clips)
+            .find(|c| c.id == id)
+    }
+    pub fn midi_clip(&self, id: ClipId) -> Option<&MidiClip> {
+        self.tracks
+            .iter()
+            .flat_map(Track::midi_clips)
+            .find(|c| c.id == id)
+    }
+    pub fn midi_note(&self, id: NoteId) -> Option<&MidiNote> {
+        self.tracks
+            .iter()
+            .flat_map(Track::midi_clips)
+            .flat_map(MidiClip::notes)
+            .find(|n| n.id == id)
+            .or_else(|| {
+                self.session
+                    .cells
+                    .iter()
+                    .find_map(|cell| match &cell.content {
+                        SessionCellContent::Midi(clip) => {
+                            clip.source.notes().iter().find(|note| note.id == id)
+                        }
+                        SessionCellContent::Audio(_) => None,
+                        SessionCellContent::Stop => None,
+                    })
+            })
+    }
+    /// Next never-used project identity; opaque device editors reserve IDs
+    /// with a compare-and-replace command, never by mutating this cursor.
+    pub fn next_identity(&self) -> u64 {
+        self.next_id
+    }
+
+    /// Inspect the next canonical `AssetId` that an immediate prepared import
+    /// will allocate without advancing project identity state.
+    pub fn peek_next_asset_id(&self) -> Result<AssetId, Invalid> {
+        if self.next_id == 0 || self.next_id.checked_add(1).is_none() {
+            return Err(Invalid("project id space exhausted"));
+        }
+        Ok(AssetId(self.next_id))
+    }
+
+    pub(crate) fn allocate_id(&mut self) -> Result<u64, Invalid> {
+        let id = self.next_id;
+        self.next_id = id
+            .checked_add(1)
+            .ok_or(Invalid("project id space exhausted"))?;
+        Ok(id)
+    }
+    pub(crate) fn allocate_id_range(&mut self, count: usize) -> Result<(u64, u64), Invalid> {
+        let count = u64::try_from(count).map_err(|_| Invalid("project id space exhausted"))?;
+        if count == 0 {
+            return Err(Invalid("project id range must not be empty"));
+        }
+        let first = self.next_id;
+        let next = first
+            .checked_add(count)
+            .ok_or(Invalid("project id space exhausted"))?;
+        let last = next - 1;
+        self.next_id = next;
+        Ok((first, last))
+    }
+    pub(crate) fn track_mut(&mut self, id: TrackId) -> Result<&mut Track, Invalid> {
+        self.tracks
+            .iter_mut()
+            .find(|t| t.id == id)
+            .ok_or(Invalid("track no longer exists"))
+    }
+    /// Mutate authored device state at its canonical owner; a retained source
+    /// update replaces every immutable binding only after the edit succeeds.
+    pub(crate) fn edit_device(
+        &mut self,
+        id: DeviceId,
+        edit: impl FnOnce(&mut Device) -> Result<(), Invalid>,
+    ) -> Result<(), Invalid> {
+        if let Some(source) = self
+            .native_sources
+            .iter()
+            .find(|s| s.devices().any(|d| d.id() == id))
+            .map(NativeSource::id)
+        {
+            return self.edit_source_device(source, id, edit);
+        }
+        if let Some(track_index) = self
+            .tracks
+            .iter()
+            .position(|track| track.owned_devices().any(|device| device.id == id))
+        {
+            let device = self.tracks[track_index]
+                .owned_devices_mut()
+                .find(|device| device.id == id)
+                .ok_or(Invalid("device no longer exists"))?;
+            return edit(device);
+        }
+        if let Some(return_index) = self
+            .returns
+            .iter()
+            .position(|bus| bus.devices.iter().any(|device| device.id == id))
+        {
+            let device = self.returns[return_index]
+                .devices
+                .iter_mut()
+                .find(|device| device.id == id)
+                .ok_or(Invalid("device no longer exists"))?;
+            return edit(device);
+        }
+        if let Some(main_index) = self.main_devices.iter().position(|device| device.id == id) {
+            return edit(&mut self.main_devices[main_index]);
+        }
+        Err(Invalid("device no longer exists"))
+    }
+    pub(crate) fn clip_mut(&mut self, id: ClipId) -> Result<&mut Clip, Invalid> {
+        self.tracks
+            .iter_mut()
+            .find_map(|track| track.audio_clip_mut(id))
+            .ok_or(Invalid("clip no longer exists"))
+    }
+    pub(crate) fn audio_clips_mut(&mut self, id: TrackId) -> Result<&mut Vec<Clip>, Invalid> {
+        Ok(&mut self.track_mut(id)?.content.audio_clips)
+    }
+    pub(crate) fn midi_clips_mut(&mut self, clip: ClipId) -> Result<&mut Vec<MidiClip>, Invalid> {
+        let index = self
+            .tracks
+            .iter()
+            .position(|track| track.midi_clips().iter().any(|item| item.id == clip))
+            .ok_or(Invalid("midi clip no longer exists"))?;
+        Ok(&mut self.tracks[index].content.midi_clips)
+    }
+    pub(crate) fn midi_source_mut(&mut self, id: ClipId) -> Result<&mut MidiSource, Invalid> {
+        if let Some(clip) = self
+            .tracks
+            .iter_mut()
+            .find_map(|track| track.midi_clip_mut(id))
+        {
+            return Ok(Arc::make_mut(&mut clip.source));
+        }
+        self.session
+            .cells
+            .iter_mut()
+            .find_map(|cell| match &mut cell.content {
+                SessionCellContent::Midi(clip) if clip.id == id => {
+                    Some(std::sync::Arc::make_mut(&mut clip.source))
+                }
+                _ => None,
+            })
+            .ok_or(Invalid("midi source no longer exists"))
+    }
+}
