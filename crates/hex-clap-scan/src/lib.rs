@@ -23,6 +23,7 @@ use std::{
 };
 pub mod containment_macos;
 pub mod macho_identity;
+pub mod persistent_macos;
 pub mod receipt_macos;
 pub mod user_folder;
 pub const SDK: &str = "195b42a004144fab0b3cf95e9c067187d15365b7";
