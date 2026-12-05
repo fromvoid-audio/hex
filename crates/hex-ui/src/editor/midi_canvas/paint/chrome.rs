@@ -197,9 +197,9 @@ impl EditorView {
             .children([self.midi_button(
                 grid.label(),
                 if cfg!(target_os = "macos") {
-                    "cycle midi grid: 1/4, 1/8, 1/16, 1/32, off · hold cmd to invert snapping · note ends drag free until hitting a grid line, then snap"
+                    "cycle midi grid: 1/4, 1/8, 1/16, 1/32, off · hold cmd to invert snapping · note edges drag free until hitting a grid line, then snap to grid"
                 } else {
-                    "cycle midi grid: 1/4, 1/8, 1/16, 1/32, off · hold control to invert snapping · note ends drag free until hitting a grid line, then snap"
+                    "cycle midi grid: 1/4, 1/8, 1/16, 1/32, off · hold control to invert snapping · note edges drag free until hitting a grid line, then snap to grid"
                 },
                 cx.listener(|v, _, _, cx| {
                     v.cycle_midi_grid();

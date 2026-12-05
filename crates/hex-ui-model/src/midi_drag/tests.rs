@@ -385,44 +385,56 @@ fn tiny_note_hit_halo_remains_a_move_target_without_fake_edge_resize() {
 }
 
 #[test]
-fn off_grid_and_short_notes_remain_exact_until_the_pointer_leaves_its_snap_cell() {
+fn off_grid_notes_move_smoothly_until_hitting_a_grid_line_then_align_directly_to_grid() {
+    let beat = BeatTime::ONE.raw();
     let original = NotePreview {
-        start: BeatTime::ONE.raw() / 4 + BeatTime::ONE.raw() / 100,
-        duration: BeatTime::ONE.raw() / 32,
+        start: beat / 4 + beat / 100, // 0.26 beats (off 1/16 grid)
+        duration: beat / 32,
         pitch: 60,
     };
+    let at = |x| super::beat_at_point(x, BOUNDS, 0, 4 * beat).unwrap();
+
+    // Off-grid move: smooth inside (0.25, 0.50), then snaps directly onto 0.50 (no +0.01 offset).
     let mut moving = gesture_for(original, HitKind::Move, [126.0, 335.0]);
-    assert!(!update(&mut moving, 127.0, 335.0));
-    assert_eq!(moving.preview, original);
-    assert!(is_noop(&moving));
+    assert!(update(&mut moving, 127.0, 335.0));
+    assert_eq!(
+        moving.preview.start,
+        original.start + (at(127.0) - at(126.0))
+    );
     assert!(update(&mut moving, 151.0, 335.0));
     assert_eq!(
         moving.preview.start,
-        original.start + BeatTime::ONE.raw() / 4
+        beat / 2,
+        "snapped move must align directly to the grid without keeping the off-grid offset"
     );
+    // Moving back inside (0.25, 0.50) stays snapped to 0.25 without Command.
     assert!(update(&mut moving, 126.0, 335.0));
+    assert_eq!(moving.preview.start, beat / 4);
+    assert!(update_with_modifier(&mut moving, 126.0, 335.0, true));
     assert_eq!(moving.preview, original);
     assert!(is_noop(&moving));
 
+    // Off-grid leading edge: smooth inside (0.25, 0.50), then snaps directly onto 0.25.
     let mut leading = gesture_for(original, HitKind::ResizeLeading, [126.0, 335.0]);
-    assert!(!update(&mut leading, 127.0, 335.0));
-    assert_eq!(leading.preview, original);
-    assert!(is_noop(&leading));
-    update(&mut leading, 151.0, 335.0);
-    update(&mut leading, 126.0, 335.0);
+    assert!(update(&mut leading, 125.5, 335.0));
+    assert!(leading.preview.start < original.start);
+    assert!(leading.preview.start > beat / 4);
+    assert!(update(&mut leading, 124.0, 335.0));
+    assert_eq!(
+        leading.preview.start,
+        beat / 4,
+        "snapped leading resize must align directly to the grid without keeping the off-grid offset"
+    );
+    assert!(update_with_modifier(&mut leading, 126.0, 335.0, true));
     assert_eq!(leading.preview, original);
     assert!(is_noop(&leading));
 
-    // An off-grid trailing edge moves freely until it hits a grid line,
-    // then latches snapped until Command is held.
+    // Off-grid trailing edge: smooth inside (0.25, 0.50), then snaps directly onto 0.50.
     let mut trailing = gesture_for(original, HitKind::ResizeTrailing, [126.0, 335.0]);
     assert!(update(&mut trailing, 127.0, 335.0));
     assert!(trailing.preview.duration > original.duration);
     assert!(update(&mut trailing, 151.0, 335.0));
-    assert_eq!(
-        trailing.preview.start + trailing.preview.duration,
-        BeatTime::ONE.raw() / 2
-    );
+    assert_eq!(trailing.preview.start + trailing.preview.duration, beat / 2);
     assert!(update_with_modifier(&mut trailing, 126.0, 335.0, true));
     assert_eq!(trailing.preview, original);
     assert!(is_noop(&trailing));
@@ -621,40 +633,43 @@ fn platform_modifier_inverts_fixed_and_free_grids_without_changing_selection() {
 }
 
 #[test]
-fn modifier_toggle_keeps_raw_pointer_down_anchor_and_recomputes_preview() {
+fn modifier_toggle_keeps_raw_pointer_down_anchor_and_aligns_snapped_move_to_grid() {
+    let beat = BeatTime::ONE.raw();
     let original = NotePreview {
-        start: BeatTime::ONE.raw() + BeatTime::ONE.raw() / 8,
-        duration: BeatTime::ONE.raw() / 2,
+        start: beat + beat / 8, // 1.125 beats (off 1/16 grid)
+        duration: beat / 2,
         pitch: 60,
     };
-    let pointer = [212.5, 335.0]; // clip-local beat 1.125, off-grid
+    let pointer = [212.5, 335.0]; // clip-local beat 1.125
     let mut fixed = gesture_for_grid(original, HitKind::Move, pointer, MidiGrid::Sixteenth);
     assert!(!update_with_modifier(
         &mut fixed, pointer[0], pointer[1], true
     ));
     assert_eq!(fixed.preview, original);
 
-    assert!(update_with_modifier(&mut fixed, 218.75, pointer[1], true));
-    assert_eq!(
-        fixed.preview.start,
-        original.start + BeatTime::ONE.raw() / 16
-    );
+    // Moving +0.0625 inside (1.0, 1.25) is smooth before hitting a grid line.
     assert!(update_with_modifier(&mut fixed, 218.75, pointer[1], false));
-    assert_eq!(fixed.preview, original);
-    assert!(update_with_modifier(&mut fixed, 237.5, pointer[1], true));
-    assert_eq!(
-        fixed.preview.start,
-        original.start + BeatTime::ONE.raw() / 4
-    );
+    assert_eq!(fixed.preview.start, beat + beat * 3 / 16);
+    // Crossing grid line 1.25 latches snapped directly onto 1.25 (not 1.375).
+    assert!(update_with_modifier(&mut fixed, 230.0, pointer[1], false));
+    assert_eq!(fixed.preview.start, beat + beat / 4);
+    // Returning to 1.1875 stays snapped (1.25), while Command unlocks free motion (1.1875).
+    assert!(!update_with_modifier(&mut fixed, 218.75, pointer[1], false));
+    assert_eq!(fixed.preview.start, beat + beat / 4);
+    assert!(update_with_modifier(&mut fixed, 218.75, pointer[1], true));
+    assert_eq!(fixed.preview.start, beat + beat * 3 / 16);
+    assert!(update_with_modifier(&mut fixed, 218.75, pointer[1], false));
+    assert_eq!(fixed.preview.start, beat + beat / 4);
 
+    // Grid Off: free by default; Command snaps directly onto the 1/16 grid (1.25, not 1.375).
     let mut free = gesture_for_grid(original, HitKind::Move, pointer, MidiGrid::Off);
     assert!(!update_with_modifier(
         &mut free, pointer[0], pointer[1], true
     ));
-    assert!(update_with_modifier(&mut free, 225.0, pointer[1], true));
-    assert_eq!(free.preview.start, original.start + BeatTime::ONE.raw() / 4);
-    assert!(update_with_modifier(&mut free, 225.0, pointer[1], false));
-    assert_eq!(free.preview.start, original.start + BeatTime::ONE.raw() / 8);
+    assert!(update_with_modifier(&mut free, 218.75, pointer[1], true));
+    assert_eq!(free.preview.start, beat + beat / 4);
+    assert!(update_with_modifier(&mut free, 218.75, pointer[1], false));
+    assert_eq!(free.preview.start, beat + beat * 3 / 16);
 }
 
 #[test]
@@ -754,7 +769,9 @@ fn trailing_resize_moves_free_between_grid_lines_latches_on_grid_hit_and_unsnaps
         end + (at(365.0) - at(pointer[0]))
     );
 
-    // On-grid trailing edge (1.5 on Sixteenth grid): snaps by default, unsnaps with Cmd.
+    // On-grid trailing edge (1.5 on Sixteenth grid): moves smoothly in the first
+    // cell (1.5, 1.75), latches snapped on hitting 1.75, stays snapped afterwards,
+    // and unlocks free movement while Cmd is held.
     let mut sixteenth = gesture_for_grid(
         original,
         HitKind::ResizeTrailing,
@@ -769,8 +786,30 @@ fn trailing_resize_moves_free_between_grid_lines_latches_on_grid_hit_and_unsnaps
     ));
     assert_eq!(
         sixteenth.preview.start + sixteenth.preview.duration,
+        end + free_delta
+    );
+    assert!(update_with_modifier(
+        &mut sixteenth,
+        275.0,
+        pointer[1],
+        false
+    ));
+    assert_eq!(
+        sixteenth.preview.start + sixteenth.preview.duration,
         beat * 7 / 4
     );
+    // Moving back into (1.5, 1.75) after latching stays snapped to 1.75.
+    assert!(!update_with_modifier(
+        &mut sixteenth,
+        265.0,
+        pointer[1],
+        false
+    ));
+    assert_eq!(
+        sixteenth.preview.start + sixteenth.preview.duration,
+        beat * 7 / 4
+    );
+    // Holding Cmd unlocks free movement again; releasing Cmd re-snaps.
     assert!(update_with_modifier(
         &mut sixteenth,
         265.0,
@@ -780,6 +819,16 @@ fn trailing_resize_moves_free_between_grid_lines_latches_on_grid_hit_and_unsnaps
     assert_eq!(
         sixteenth.preview.start + sixteenth.preview.duration,
         end + free_delta
+    );
+    assert!(update_with_modifier(
+        &mut sixteenth,
+        265.0,
+        pointer[1],
+        false
+    ));
+    assert_eq!(
+        sixteenth.preview.start + sixteenth.preview.duration,
+        beat * 7 / 4
     );
 
     // Grid Off: free by default, Cmd snaps to 1/16.
@@ -843,15 +892,83 @@ fn trailing_resize_moves_free_between_grid_lines_latches_on_grid_hit_and_unsnaps
     assert!(super::hit_grid_line(-3, 0, 4, 0));
     assert!(super::hit_grid_line(-3, -4, 4, 0));
 
-    // Leading resize keeps the grid by default.
-    let mut leading = gesture_for_grid(
+    // Leading resize (on-grid AND off-grid) also moves smoothly in the first
+    // section between grid lines, latches snapped on the first grid hit, aligns
+    // directly to the grid without keeping off-grid offset, and unsnaps with Cmd.
+    let mut leading_on_grid = gesture_for_grid(
         original,
         HitKind::ResizeLeading,
         [200.0, 335.0],
         MidiGrid::Quarter,
     );
-    assert!(!update_with_modifier(&mut leading, 215.0, 335.0, false));
-    assert_eq!(leading.preview, original);
+    let left_free = at(185.0); // 0.85 beats inside (0.0, 1.0)
+    assert!(update_with_modifier(
+        &mut leading_on_grid,
+        185.0,
+        335.0,
+        false
+    ));
+    assert_eq!(leading_on_grid.preview.start, left_free);
+    assert_eq!(
+        leading_on_grid.preview.start + leading_on_grid.preview.duration,
+        end
+    );
+    // Hitting grid line 0.0 latches snapped to 0.0.
+    assert!(update_with_modifier(
+        &mut leading_on_grid,
+        100.0,
+        335.0,
+        false
+    ));
+    assert_eq!(leading_on_grid.preview.start, 0);
+    // Moving back to 0.85 stays snapped to 1.0 until Cmd is held.
+    assert!(update_with_modifier(
+        &mut leading_on_grid,
+        185.0,
+        335.0,
+        false
+    ));
+    assert_eq!(leading_on_grid.preview.start, beat);
+    assert!(update_with_modifier(
+        &mut leading_on_grid,
+        185.0,
+        335.0,
+        true
+    ));
+    assert_eq!(leading_on_grid.preview.start, left_free);
+
+    let off_grid_start = NotePreview {
+        start: beat + beat / 4, // 1.25 (off Quarter grid)
+        duration: beat * 3 / 4, // ends at 2.0
+        pitch: 60,
+    };
+    let mut leading_off_grid = gesture_for_grid(
+        off_grid_start,
+        HitKind::ResizeLeading,
+        [225.0, 335.0],
+        MidiGrid::Quarter,
+    );
+    assert!(update_with_modifier(
+        &mut leading_off_grid,
+        215.0,
+        335.0,
+        false
+    ));
+    assert_eq!(leading_off_grid.preview.start, at(215.0));
+    assert!(update_with_modifier(
+        &mut leading_off_grid,
+        200.0,
+        335.0,
+        false
+    ));
+    assert_eq!(
+        leading_off_grid.preview.start, beat,
+        "snapping leading edge aligns directly to grid line 1.0 with no offset"
+    );
+    assert_eq!(
+        leading_off_grid.preview.duration, beat,
+        "opposite edge stays anchored at 2.0"
+    );
 }
 
 #[test]
