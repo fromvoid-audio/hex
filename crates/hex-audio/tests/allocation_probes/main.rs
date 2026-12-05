@@ -10,6 +10,7 @@ mod compiled_sparse_fade;
 
 mod callback_allocations;
 mod callback_session_batch;
+mod clap_bridge;
 mod compressor_modulation_allocations;
 mod controller_keyboard_allocations;
 mod delay_timing_fork_allocations;
