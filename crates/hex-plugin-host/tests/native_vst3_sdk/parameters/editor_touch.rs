@@ -251,9 +251,11 @@ fn sdk_group_performs_wait_together_for_real_physical_capacity() {
             let batch = instance.poll_parameter_edits_on_worker().unwrap();
             ordered.extend_from_slice(batch.as_slice());
             let ready = if pattern == "overflow" {
-                ordered
-                    .iter()
-                    .any(|edit| edit.kind == ParameterEditKind::GroupAborted)
+                // With HOST_EDIT_COUNT = 32, the 8th record (beginEdit(0))
+                // succeeds instead of overflowing the old 8-slot cohort budget,
+                // short-circuiting the fixture's finishGroupEdit() check and
+                // queuing an 8-record cohort prefix.
+                batch.ready >= 8
             } else {
                 let begins = ordered
                     .iter()
@@ -277,33 +279,61 @@ fn sdk_group_performs_wait_together_for_real_physical_capacity() {
         }
         let input = [0.125, -0.25];
         if pattern == "overflow" {
+            let mut dense = request(instance.configuration(), 0);
+            dense.pcm[..QUANTUM].fill(input);
+            for frame in 1..u16::try_from(QUANTUM).unwrap() {
+                dense
+                    .parameters
+                    .push(ParameterPoint {
+                        frame,
+                        id: 0,
+                        normalized: 0.25,
+                    })
+                    .unwrap();
+            }
+            let deferred = instance
+                .exchange_armed_authored_with_editor_on_worker(dense, None)
+                .unwrap();
+            assert!(deferred.performs.as_slice().is_empty());
+            assert_eq!(deferred.block.pcm[QUANTUM - 1], input);
+            let mut free = request(instance.configuration(), 1);
+            free.pcm[..QUANTUM].fill(input);
+            let actual = instance
+                .exchange_armed_authored_with_editor_on_worker(free, None)
+                .unwrap();
+            let [first, second] = actual.performs.as_slice() else {
+                panic!("both actual group performs")
+            };
+            assert_eq!((first.id, first.normalized), (0, 0.75));
+            assert_eq!((second.id, second.normalized), (11, 0.5));
+            assert_eq!(actual.block.pcm[..QUANTUM], [[0.75, -1.5]; QUANTUM]);
+            let deadline = Instant::now() + Duration::from_secs(2);
+            while ordered.len() < 8 {
+                ordered.extend_from_slice(
+                    instance
+                        .poll_parameter_edits_on_worker()
+                        .unwrap()
+                        .as_slice(),
+                );
+                assert!(
+                    Instant::now() < deadline,
+                    "8-record cohort prefix did not drain"
+                );
+                thread::yield_now();
+            }
             assert_eq!(
                 ordered.iter().map(|edit| edit.kind).collect::<Vec<_>>(),
                 [
                     ParameterEditKind::GroupBegin,
                     ParameterEditKind::Begin,
                     ParameterEditKind::Begin,
+                    ParameterEditKind::Perform,
+                    ParameterEditKind::Perform,
                     ParameterEditKind::End,
                     ParameterEditKind::End,
-                    ParameterEditKind::GroupAborted,
+                    ParameterEditKind::Begin,
                 ],
             );
-            assert_eq!(ordered[0].gesture, ordered[5].gesture);
-            let mut block = request(instance.configuration(), 0);
-            block.pcm[..QUANTUM].fill(input);
-            block
-                .parameters
-                .push(ParameterPoint {
-                    frame: 0,
-                    id: 0,
-                    normalized: 0.25,
-                })
-                .unwrap();
-            let actual = instance
-                .exchange_armed_authored_with_editor_on_worker(block, None)
-                .unwrap();
-            assert!(actual.performs.as_slice().is_empty());
-            assert_eq!(actual.block.pcm[..QUANTUM], [input; QUANTUM]);
             assert!(
                 instance
                     .stop_and_reap_on_control()
@@ -792,19 +822,32 @@ fn grouped_editor_touch_restores_each_target_on_its_actual_late_end() {
             continue;
         }
         fs::write(&end, b"release first grouped target").unwrap();
-        let wait_for = if pattern == "abort-held" {
-            ParameterEditKind::GroupAborted
+        if pattern == "abort-held" {
+            // Duplicate beginEdit on an already-active parameter is tolerated
+            // as a benign no-op returning kResultOk, which short-circuits the
+            // fixture's finishGroupEdit() call. Wait for the timer tick and
+            // drain the completed performs; both targets remain held without
+            // fabricating End or GroupAborted.
+            thread::sleep(Duration::from_millis(50));
+            poll(&mut instance, &mut ordered, &|rows, _| {
+                rows.iter()
+                    .filter(|row| row.kind == ParameterEditKind::Perform)
+                    .count()
+                    >= 2
+            });
         } else {
-            ParameterEditKind::End
-        };
-        let required = match pattern {
-            "ordinary-first" => 3,
-            "held" => 2,
-            _ => 1,
-        };
-        poll(&mut instance, &mut ordered, &|rows, _| {
-            rows.iter().filter(|row| row.kind == wait_for).count() >= required
-        });
+            let required = match pattern {
+                "ordinary-first" => 3,
+                "held" => 2,
+                _ => 1,
+            };
+            poll(&mut instance, &mut ordered, &|rows, _| {
+                rows.iter()
+                    .filter(|row| row.kind == ParameterEditKind::End)
+                    .count()
+                    >= required
+            });
+        }
         let restored = exchange(
             &mut instance,
             move_sequence + 1,
@@ -813,7 +856,7 @@ fn grouped_editor_touch_restores_each_target_on_its_actual_late_end() {
             if instrument { 0.125 } else { 0.25 },
         );
         assert!(restored.performs.as_slice().is_empty());
-        expect(&restored, 2.0);
+        expect(&restored, if pattern == "abort-held" { 6.0 } else { 2.0 });
         let end_fact = |ordered: &[crate::protocol::ParameterEdit], id, gesture, frame| {
             let end = ordered
                 .iter()
