@@ -69,13 +69,19 @@ fn main() {
                 "{}",
                 serde_json::json!({"scope":"original-controlled-offline-fixtures","error":"cleanup incomplete: owned lease retained","output":output})
             );
+            let _sigchld = hex_scan_supervisor::signal::SignalGuard::register_sigchld();
+            let timeout = rustix::event::Timespec {
+                tv_sec: 0,
+                tv_nsec: 20_000_000,
+            };
             loop {
                 match lease.poll() {
                     Ok(true) => break,
                     Ok(false) => {}
                     Err(e) => eprintln!("cleanup retained: {e}"),
                 }
-                std::thread::sleep(Duration::from_millis(20));
+                // Event-driven wait: SIGCHLD wakes `poll(2)` immediately with EINTR.
+                let _ = rustix::event::poll(&mut [], Some(&timeout));
             }
             return Err("cleanup completed after retained failure".into());
         }

@@ -5,169 +5,21 @@ mod compositions;
 mod eq;
 #[path = "eq_spectrum.rs"]
 mod eq_spectrum;
+#[path = "gallery/fixture.rs"]
+mod fixture;
+#[path = "gallery/registry.rs"]
+mod registry;
 #[cfg(all(test, feature = "ui-test-support"))]
 #[path = "tests.rs"]
 mod tests;
 
+use fixture::{Fixture, Number};
 use gpui::{
-    Context, Div, Entity, FocusHandle, Focusable, KeyDownEvent, Render, Window, div, prelude::*,
-    px, rgb,
+    Context, Div, FocusHandle, Focusable, KeyDownEvent, Render, Window, div, prelude::*, px, rgb,
 };
 use hex_ui_kit::{device_composition, theme};
-use hex_widgets::{
-    NumericControl, NumericControlConfig, NumericControlPresentation, NumericScale, NumericSpec,
-    ResponseGraph, ResponseGraphModel, Selector, SelectorAppearance, SelectorConfig, Toggle,
-    ToggleAppearance, ToggleConfig,
-};
+use registry::{CompositionKind, EQ_KEY, EntryCategory, GalleryEntry, VECTOR_KEY, gallery_entries};
 use std::collections::HashMap;
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-enum Entry {
-    Vector,
-    Sampler,
-    Utility,
-    Saturator,
-    Eq8,
-    Eq,
-    Compressor,
-    Gate,
-    Limiter,
-    AutoPan,
-    Filter,
-    Overdrive,
-    Delay,
-    Reverb,
-    Chorus,
-    Shifter,
-    Instrument,
-    Effect,
-    Unsupported,
-    Parts,
-}
-const ENTRIES: [Entry; 20] = [
-    Entry::Vector,
-    Entry::Sampler,
-    Entry::Utility,
-    Entry::Saturator,
-    Entry::Eq8,
-    Entry::Eq,
-    Entry::Compressor,
-    Entry::Gate,
-    Entry::Limiter,
-    Entry::AutoPan,
-    Entry::Filter,
-    Entry::Overdrive,
-    Entry::Delay,
-    Entry::Reverb,
-    Entry::Chorus,
-    Entry::Shifter,
-    Entry::Instrument,
-    Entry::Effect,
-    Entry::Unsupported,
-    Entry::Parts,
-];
-impl Entry {
-    fn label(self) -> &'static str {
-        match self {
-            Self::Vector => "vector / operator",
-            Self::Sampler => "sampler",
-            Self::Utility => "mix",
-            Self::Saturator => "saturator",
-            Self::Eq8 => "eq8",
-            Self::Eq => "eq",
-            Self::Compressor => "compressor",
-            Self::Gate => "gate",
-            Self::Limiter => "limiter",
-            Self::AutoPan => "pan",
-            Self::Filter => "filter",
-            Self::Overdrive => "overdrive",
-            Self::Delay => "delay",
-            Self::Reverb => "reverb",
-            Self::Chorus => "chorus",
-            Self::Shifter => "shifter",
-            Self::Instrument => "generic instrument",
-            Self::Effect => "generic effect",
-            Self::Unsupported => "unsupported state",
-            Self::Parts => "shared parts",
-        }
-    }
-    fn key(self) -> &'static str {
-        match self {
-            Self::Vector => "vector",
-            Self::Sampler => "sampler",
-            Self::Utility => "utility",
-            Self::Saturator => "saturator",
-            Self::Eq8 => "eq8",
-            Self::Eq => "eq",
-            Self::Compressor => "compressor",
-            Self::Gate => "gate",
-            Self::Limiter => "limiter",
-            Self::AutoPan => "auto-pan",
-            Self::Filter => "filter",
-            Self::Overdrive => "overdrive",
-            Self::Delay => "delay",
-            Self::Reverb => "reverb",
-            Self::Chorus => "chorus",
-            Self::Shifter => "shifter",
-            Self::Instrument => "instrument",
-            Self::Effect => "effect",
-            Self::Unsupported => "unsupported",
-            Self::Parts => "parts",
-        }
-    }
-    fn width(self) -> f32 {
-        match self {
-            Self::Vector => device_composition::VECTOR_WIDTH,
-            Self::Utility => device_composition::UTILITY_FRAME_WIDTH,
-            Self::AutoPan | Self::Limiter => device_composition::AUTO_PAN_FRAME_WIDTH,
-            Self::Saturator | Self::Filter | Self::Overdrive | Self::Reverb | Self::Shifter => {
-                device_composition::SATURATOR_FRAME_WIDTH
-            }
-            Self::Eq8 | Self::Eq | Self::Sampler => device_composition::EQ8_FRAME_WIDTH,
-            Self::Compressor => device_composition::COMPRESSOR_FRAME_WIDTH,
-            Self::Gate | Self::Delay | Self::Chorus => device_composition::GATE_FRAME_WIDTH,
-            _ => device_composition::GENERIC_FRAME_WIDTH,
-        }
-    }
-    fn is_effect(self) -> bool {
-        matches!(
-            self,
-            Self::Utility
-                | Self::Saturator
-                | Self::Eq8
-                | Self::Eq
-                | Self::Compressor
-                | Self::Gate
-                | Self::Limiter
-                | Self::AutoPan
-                | Self::Filter
-                | Self::Overdrive
-                | Self::Delay
-                | Self::Reverb
-                | Self::Chorus
-                | Self::Shifter
-                | Self::Effect
-                | Self::Unsupported
-        )
-    }
-    fn counts(self) -> (usize, usize, usize) {
-        match self {
-            Self::Vector => (26, 4, 1),
-            Self::Sampler => (6, 2, 1),
-            Self::Utility => (4, 6, 1),
-            Self::Saturator | Self::Filter | Self::Overdrive | Self::Reverb | Self::Shifter => {
-                (3, 0, 1)
-            }
-            Self::Eq8 => (4, 8, 9),
-            Self::Eq => (4, 9, 3),
-            Self::Compressor | Self::Gate | Self::Delay | Self::Chorus => (6, 0, 0),
-            Self::AutoPan | Self::Limiter => (3, 0, 0),
-            Self::Unsupported => (0, 0, 0),
-            Self::Parts => (3, 1, 1),
-            _ => (3, 1, 1),
-        }
-    }
-}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Owner {
@@ -183,270 +35,9 @@ impl Owner {
     }
 }
 
-struct Number {
-    entity: Entity<NumericControl>,
-    role: theme::DeviceStyleRole,
-    width: f32,
-    height: f32,
-}
-struct Fixture {
-    entry: Entry,
-    _subscriptions: Vec<gpui::Subscription>,
-    numbers: Vec<Number>,
-    toggles: Vec<Entity<Toggle>>,
-    selectors: Vec<Entity<Selector>>,
-    graph: Entity<ResponseGraph>,
-    eq_local: Option<eq::Local>,
-    discrete_height: f32,
-}
-impl Fixture {
-    fn new(entry: Entry, cx: &mut Context<Gallery>) -> Result<Self, String> {
-        if entry == Entry::Eq {
-            return eq::fixture(cx);
-        }
-        let (numbers, toggles, selectors) = entry.counts();
-        let generic = matches!(entry, Entry::Instrument | Entry::Effect);
-        let mut numeric = Vec::new();
-        for index in 0..numbers {
-            let oscillator_level = entry == Entry::Vector && index < 12 && index % 3 == 2;
-            let (appearance, width, height) = match entry {
-                Entry::Vector if index < 12 => {
-                    (NumericControlPresentation::FilledSlider, 60.0, 18.0)
-                }
-                Entry::Vector if index >= 24 => {
-                    (NumericControlPresentation::InlineValue, 46.0, 14.0)
-                }
-                Entry::Vector | Entry::Eq8 => (
-                    NumericControlPresentation::MicroDial,
-                    hex_widgets::MICRO_DIAL_WIDTH,
-                    hex_widgets::MICRO_DIAL_HEIGHT,
-                ),
-                Entry::Compressor if index >= 3 => {
-                    (NumericControlPresentation::InlineValue, 46.0, 14.0)
-                }
-                Entry::Utility if index == 3 => {
-                    (NumericControlPresentation::InlineValue, 46.0, 14.0)
-                }
-                Entry::Instrument | Entry::Effect => {
-                    (NumericControlPresentation::HorizontalSlider, 136.0, 26.0)
-                }
-                _ => (NumericControlPresentation::CompactDial, 64.0, 52.0),
-            };
-            let role = if appearance == NumericControlPresentation::InlineValue {
-                theme::DeviceStyleRole::Readout
-            } else {
-                theme::DeviceStyleRole::Control
-            };
-            let (spec, value) = if oscillator_level {
-                (
-                    NumericSpec::new(
-                        0.0,
-                        1.0,
-                        0.5,
-                        NumericScale::LinearAmplitudeDecibels,
-                        1,
-                        None::<&str>,
-                    ),
-                    0.5,
-                )
-            } else if entry == Entry::Vector && index < 12 {
-                if index % 3 == 0 {
-                    (
-                        NumericSpec::new(
-                            1.0 / 128.0,
-                            128.0,
-                            1.0,
-                            NumericScale::Logarithmic,
-                            2,
-                            None::<&str>,
-                        ),
-                        [1.0, 2.0, 8.0, 10.0][index / 3],
-                    )
-                } else {
-                    (
-                        NumericSpec::new(-1000.0, 1000.0, 0.0, NumericScale::Linear, 2, Some("hz")),
-                        if index == 4 { 0.75 } else { 0.0 },
-                    )
-                }
-            } else {
-                (
-                    NumericSpec::new(0.0, 100.0, 50.0, NumericScale::Linear, 2, Some("%")),
-                    50.0,
-                )
-            };
-            let spec = spec.map_err(|error| error.to_string())?;
-            let config = NumericControlConfig::new(
-                format!("fixture-{}-numeric-{index}", entry.key()),
-                theme::text(["amount", "fine", "level"][index % 3]),
-                appearance,
-                spec,
-                value,
-                theme::device_style(role),
-            )
-            .map_err(|error| error.to_string())?;
-            let entity = cx.new(|cx| {
-                let mut control = NumericControl::from_config(cx, config);
-                control.set_tab_navigation(true, cx);
-                control
-            });
-            numeric.push(Number {
-                entity,
-                role,
-                width,
-                height,
-            });
-        }
-        let mut switches = Vec::new();
-        for index in 0..toggles {
-            let config = ToggleConfig::new(
-                format!("fixture-{}-toggle-{index}", entry.key()),
-                theme::text("on"),
-                true,
-                theme::device_style(theme::DeviceStyleRole::Control),
-            )
-            .map_err(str::to_owned)?
-            .with_appearance(if generic {
-                ToggleAppearance::Standard
-            } else {
-                ToggleAppearance::CompactButton
-            });
-            switches.push(cx.new(|cx| {
-                let mut control = Toggle::from_config(cx, config);
-                control.set_tab_navigation(true, cx);
-                control
-            }));
-        }
-        let mut choices = Vec::new();
-        for index in 0..selectors {
-            // Exercise a compact menu beyond the taller clipped Saturator card.
-            let extra_choices = if entry == Entry::Saturator { 20 } else { 8 };
-            let config = SelectorConfig::new(
-                format!("fixture-{}-selector-{index}", entry.key()),
-                ["sine", "saw", "square", "triangle", "long fixture option"]
-                    .map(theme::text)
-                    .into_iter()
-                    .chain(
-                        (0..extra_choices)
-                            .map(|index| theme::text(format!("extra choice {index}"))),
-                    ),
-                0,
-                theme::device_style(theme::DeviceStyleRole::Control),
-            )
-            .map_err(str::to_owned)?
-            .with_appearance(if generic {
-                SelectorAppearance::Standard
-            } else {
-                SelectorAppearance::CompactSelector
-            });
-            choices.push(cx.new(|cx| {
-                let mut control = Selector::from_config(cx, config);
-                control.set_tab_navigation(true, cx);
-                control
-            }));
-        }
-        let graph = cx.new(|cx| {
-            ResponseGraph::new(
-                cx,
-                format!("fixture-{}-graph", entry.key()),
-                theme::device_style(theme::DeviceStyleRole::Display),
-            )
-        });
-        Ok(Self {
-            entry,
-            _subscriptions: Vec::new(),
-            numbers: numeric,
-            toggles: switches,
-            selectors: choices,
-            graph,
-            eq_local: None,
-            discrete_height: if generic { 22.0 } else { 14.0 },
-        })
-    }
-    fn sync(&self, disabled: bool, cx: &mut Context<Gallery>) {
-        let has_node = self.entry != Entry::Eq || eq::has_selected(self);
-        for (index, number) in self.numbers.iter().enumerate() {
-            number.entity.update(cx, |control, cx| {
-                let _ = control.set_external_style(theme::device_style(number.role), cx);
-                control.set_enabled(!disabled && (has_node || index == 0), cx);
-            });
-        }
-        for (index, entity) in self.toggles.iter().enumerate() {
-            entity.update(cx, |control, cx| {
-                let _ = control
-                    .set_external_style(theme::device_style(theme::DeviceStyleRole::Control), cx);
-                control.set_enabled(
-                    !disabled
-                        && (has_node || index != 0)
-                        && (self.entry != Entry::Eq || index != eq::AUDITION_TOGGLE),
-                    cx,
-                );
-            });
-        }
-        for (index, entity) in self.selectors.iter().enumerate() {
-            entity.update(cx, |control, cx| {
-                let _ = control
-                    .set_external_style(theme::device_style(theme::DeviceStyleRole::Control), cx);
-                control.set_enabled(!disabled && (has_node || index == 0), cx);
-            });
-        }
-        if self.entry == Entry::Eq {
-            eq::sync(self, disabled, cx);
-            return;
-        }
-        self.graph.update(cx, |graph, cx| {
-            let _ = graph.set_model(
-                ResponseGraphModel {
-                    primary: vec![
-                        [0.0, 0.1],
-                        [0.25, 0.4],
-                        [0.5, 0.75],
-                        [0.75, 0.9],
-                        [1.0, 0.95],
-                    ],
-                    secondary: vec![
-                        [0.0, 0.0],
-                        [0.25, 0.25],
-                        [0.5, 0.5],
-                        [0.75, 0.75],
-                        [1.0, 1.0],
-                    ],
-                    analyzer: None,
-                    input_analyzer: None,
-                    analyzer_peak: None,
-                    nodes: Vec::new(),
-                },
-                theme::device_style(theme::DeviceStyleRole::Display),
-                cx,
-            );
-        });
-    }
-    fn number(&self, index: usize) -> Div {
-        self.numbers.get(index).map_or_else(div, |number| {
-            div()
-                .w(px(number.width))
-                .h(px(number.height))
-                .flex_shrink_0()
-                .child(number.entity.clone())
-        })
-    }
-    fn toggle(&self, index: usize, width: f32) -> Div {
-        div()
-            .w(px(width))
-            .h(px(self.discrete_height))
-            .flex_shrink_0()
-            .children(self.toggles.get(index).cloned())
-    }
-    fn selector(&self, index: usize, width: f32) -> Div {
-        div()
-            .w(px(width))
-            .h(px(self.discrete_height))
-            .flex_shrink_0()
-            .children(self.selectors.get(index).cloned())
-    }
-}
-
 pub(super) struct Gallery {
-    entry: Entry,
+    entries: Vec<GalleryEntry>,
+    selected_index: usize,
     owner: Owner,
     selected: bool,
     disabled: bool,
@@ -457,13 +48,16 @@ pub(super) struct Gallery {
     section_focus_subscriptions: Vec<gpui::Subscription>,
     header_focus: FocusHandle,
     page_focus: [FocusHandle; 2],
-    fixtures: HashMap<Entry, Fixture>,
+    fixtures: HashMap<String, Fixture>,
     error: Option<String>,
 }
+
 impl Gallery {
     pub(super) fn new(cx: &mut Context<Self>) -> Self {
+        let entries = gallery_entries();
         let mut view = Self {
-            entry: Entry::Vector,
+            entries,
+            selected_index: 0,
             owner: Owner::Track,
             selected: false,
             disabled: false,
@@ -480,25 +74,47 @@ impl Gallery {
         view.ensure_fixture(cx);
         view
     }
+
+    fn current_entry(&self) -> &GalleryEntry {
+        &self.entries[self.selected_index]
+    }
+
+    fn is_eq_active(&self) -> bool {
+        self.current_entry().composition == CompositionKind::Eq
+    }
+
+    #[cfg(all(test, feature = "ui-test-support"))]
+    pub(super) fn select_key_for_test(&mut self, key: &str, cx: &mut Context<Self>) {
+        if let Some(index) = self.entries.iter().position(|entry| entry.key == key) {
+            self.selected_index = index;
+            self.ensure_fixture(cx);
+        }
+    }
+
     pub(super) fn focus_first(&self, window: &mut Window, _: &mut Context<Self>) {
         self.header_focus.focus(window);
     }
+
     fn ensure_fixture(&mut self, cx: &mut Context<Self>) {
-        if self.fixtures.contains_key(&self.entry) {
+        let entry = self.entries[self.selected_index].clone();
+        if self.fixtures.contains_key(&entry.key) {
             return;
         }
-        match Fixture::new(self.entry, cx) {
+        match Fixture::new(&entry, cx) {
             Ok(fixture) => {
-                self.fixtures.insert(self.entry, fixture);
+                self.fixtures.insert(entry.key, fixture);
             }
             Err(error) => self.error = Some(error),
         }
     }
+
     fn observe_vector_focus(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.entry != Entry::Vector || !self.section_focus_subscriptions.is_empty() {
+        if self.current_entry().composition != CompositionKind::Vector
+            || !self.section_focus_subscriptions.is_empty()
+        {
             return;
         }
-        let Some(fixture) = self.fixtures.get(&Entry::Vector) else {
+        let Some(fixture) = self.fixtures.get(VECTOR_KEY) else {
             return;
         };
         let mut handles = Vec::new();
@@ -519,7 +135,8 @@ impl Gallery {
                 &handle,
                 window,
                 move |view, window, cx| {
-                    if view.entry == Entry::Vector && !view.disabled {
+                    if view.current_entry().composition == CompositionKind::Vector && !view.disabled
+                    {
                         view.section = Some(section);
                         // Match production: focus events arrive after paint.
                         cx.defer_in(window, |_, _, cx| cx.notify());
@@ -530,7 +147,9 @@ impl Gallery {
     }
 
     fn finish_drafts(&mut self, cx: &mut Context<Self>) -> bool {
-        if let Some(fixture) = self.fixtures.get(&self.entry) {
+        let active_key = self.current_entry().key.clone();
+        let is_eq = self.is_eq_active();
+        if let Some(fixture) = self.fixtures.get(&active_key) {
             let mut prepared = Vec::new();
             for (index, number) in fixture.numbers.iter().enumerate() {
                 match number
@@ -546,9 +165,7 @@ impl Gallery {
                 }
             }
             for (index, entity, value) in prepared {
-                if self.entry == Entry::Eq
-                    && let Some(fixture) = self.fixtures.get_mut(&Entry::Eq)
-                {
+                if is_eq && let Some(fixture) = self.fixtures.get_mut(EQ_KEY) {
                     eq::apply_numeric(fixture, index, value.value);
                 }
                 entity.update(cx, |control, cx| {
@@ -559,18 +176,22 @@ impl Gallery {
         self.error = None;
         true
     }
-    fn choose_entry(&mut self, entry: Entry, window: &mut Window, cx: &mut Context<Self>) {
+
+    fn choose_index(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
+        if index >= self.entries.len() {
+            return;
+        }
         if !self.finish_drafts(cx) {
             cx.notify();
             return;
         }
-        if self.entry == Entry::Eq
-            && entry != Entry::Eq
-            && let Some(fixture) = self.fixtures.get(&Entry::Eq)
+        if self.is_eq_active()
+            && self.entries[index].composition != CompositionKind::Eq
+            && let Some(fixture) = self.fixtures.get(EQ_KEY)
         {
             fixture.graph.update(cx, |graph, cx| graph.cancel(cx));
         }
-        self.entry = entry;
+        self.selected_index = index;
         self.selected = false;
         self.disabled = false;
         self.bypassed = false;
@@ -580,6 +201,7 @@ impl Gallery {
         self.focus_first(window, cx);
         cx.notify();
     }
+
     pub(super) fn restyle(&mut self, cx: &mut Context<Self>) {
         self.alternate = theme::preferences_in(cx) != hex_preferences::ThemePreferences::default();
         for fixture in self.fixtures.values() {
@@ -587,10 +209,12 @@ impl Gallery {
         }
         cx.notify();
     }
+
     #[cfg(all(test, feature = "ui-test-support"))]
     pub(super) fn is_alternate(&self) -> bool {
         self.alternate
     }
+
     fn set_alternate(&mut self, alternate: bool, cx: &mut Context<Self>) {
         let palette = if alternate {
             alternate_palette()
@@ -604,6 +228,7 @@ impl Gallery {
             cx.notify();
         }
     }
+
     fn key_down(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         match event.keystroke.key.as_str() {
             "tab" => {
@@ -624,6 +249,7 @@ impl Gallery {
         cx.stop_propagation();
         cx.notify();
     }
+
     fn button(&self, id: &'static str, label: &str) -> gpui::Stateful<Div> {
         hex_widgets::device_action(theme::text(label), theme::device_segment_style(false))
             .id(id)
@@ -633,6 +259,7 @@ impl Gallery {
             .cursor_pointer()
     }
 }
+
 fn alternate_palette() -> hex_preferences::ThemePreferences {
     hex_preferences::ThemePreferences {
         background: hex_preferences::RgbColor::new(225, 229, 238),
@@ -641,36 +268,52 @@ fn alternate_palette() -> hex_preferences::ThemePreferences {
         secondary: hex_preferences::RgbColor::new(16, 70, 145),
     }
 }
+
 impl Render for Gallery {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.ensure_fixture(cx);
         self.observe_vector_focus(window, cx);
         let mut navigation = div()
             .id("gallery-navigation")
-            .w(px(154.0))
+            .w(px(172.0))
             .flex_shrink_0()
             .min_h_0()
             .overflow_y_scroll()
             .flex()
             .flex_col()
             .gap(px(3.0));
-        for entry in ENTRIES {
+        let mut previous_category: Option<EntryCategory> = None;
+        for (index, entry) in self.entries.iter().enumerate() {
+            if previous_category != Some(entry.category) {
+                previous_category = Some(entry.category);
+                navigation = navigation.child(
+                    div()
+                        .pt(px(if index == 0 { 0.0 } else { 4.0 }))
+                        .text_color(rgb(theme::color(theme::PaletteRole::Muted)))
+                        .child(theme::text(entry.category.section_heading())),
+                );
+            }
+            let key = entry.key.clone();
             navigation = navigation.child(
                 hex_widgets::device_segment(
-                    theme::text(entry.label()),
-                    theme::device_segment_style(entry == self.entry),
+                    theme::text(entry.label.as_str()),
+                    theme::device_segment_style(index == self.selected_index),
                 )
-                .id(entry.key())
-                .debug_selector(move || entry.key().into())
+                .id(gpui::ElementId::Name(key.clone().into()))
+                .debug_selector(move || key.clone())
                 .w_full()
-                .h(px(24.0))
+                .h(px(22.0))
+                .flex_shrink_0()
                 .cursor_pointer()
                 .on_click(
-                    cx.listener(move |view, _, window, cx| view.choose_entry(entry, window, cx)),
+                    cx.listener(move |view, _, window, cx| view.choose_index(index, window, cx)),
                 ),
             );
         }
         let sample = self.sample(window, cx);
+        let entry = self.current_entry();
+        let is_effect = entry.is_effect();
+        let is_eq = entry.composition == CompositionKind::Eq;
         let controls = div()
             .flex()
             .flex_wrap()
@@ -732,7 +375,7 @@ impl Render for Gallery {
                 )
                 .on_click(cx.listener(|view, _, _, cx| view.set_alternate(!view.alternate, cx))),
             )
-            .when(self.entry.is_effect(), |controls| {
+            .when(is_effect, |controls| {
                 controls.child(self.button("owner-sample", self.owner.label()).on_click(
                     cx.listener(|view, _, _, cx| {
                         view.owner = if view.owner == Owner::Track {
@@ -745,32 +388,98 @@ impl Render for Gallery {
                 ))
             });
         let status = self.error.clone().unwrap_or_else(|| {
-            format!(
-                "{} fixture · {} · {}",
-                self.entry.label(),
-                self.owner.label(),
-                if self.disabled {
-                    "disabled"
-                } else if self.bypassed {
-                    "bypassed"
-                } else {
-                    "enabled"
-                }
-            )
+            let state_label = if self.disabled {
+                "disabled"
+            } else if self.bypassed {
+                "bypassed"
+            } else {
+                "enabled"
+            };
+            if let Some(type_id) = entry.type_id.as_deref() {
+                format!(
+                    "{} · {} ({type_id}) · {} params · {} · {state_label}",
+                    entry.label,
+                    entry.category.label(),
+                    entry.parameter_count,
+                    self.owner.label(),
+                )
+            } else {
+                format!(
+                    "{} fixture · {} · {state_label}",
+                    entry.label,
+                    self.owner.label(),
+                )
+            }
         });
-        div().id("layout-review").size_full().flex().flex_col().p(px(8.0)).gap(px(8.0))
-            .bg(rgb(theme::color(theme::PaletteRole::Background))).font_family(theme::FONT_FAMILY)
-            .text_size(px(10.0)).text_color(rgb(theme::color(theme::PaletteRole::Text)))
+        let viewport_height = device_composition::FRAME_HEIGHT + 8.0;
+        div()
+            .id("layout-review")
+            .size_full()
+            .flex()
+            .flex_col()
+            .p(px(8.0))
+            .gap(px(8.0))
+            .bg(rgb(theme::color(theme::PaletteRole::Background)))
+            .font_family(theme::FONT_FAMILY)
+            .text_size(px(10.0))
+            .text_color(rgb(theme::color(theme::PaletteRole::Text)))
             .on_key_down(cx.listener(Self::key_down))
-            .child(div().pl(px(theme::TITLEBAR_LEADING_INSET)).h(px(22.0)).child(theme::text("hex · native layout review · fixture only")))
-            .child(div().flex().flex_1().min_h_0().gap(px(10.0)).child(navigation)
-                .child(div().flex_1().min_w_0().flex().flex_col().gap(px(8.0))
-                    .child(theme::text(status)).child(controls)
-                    .child(div().id("sample-viewport").debug_selector(|| "sample-viewport".into()).flex().items_start().w_full().min_w_0().h(px(208.0)).flex_shrink_0().overflow_x_scroll().child(sample))
-                    .when(self.entry == Entry::Eq, |view| view.child(theme::text("static spectrum fixture · audition unavailable")))
-                    .child(theme::text("local controls · tab / shift-tab focus · arrows edit · escape cancels"))
-                    .child(theme::text("selection paints only the header · click any card area to select"))
-                    .child(theme::text("type a long value to inspect readout clipping; selector choices open a real popup"))))
-            .child(theme::text("fixture only · functional view-local controls · static normalized graphs · no dsp, audio, project or settings i/o"))
+            .child(
+                div()
+                    .pl(px(theme::TITLEBAR_LEADING_INSET))
+                    .h(px(22.0))
+                    .child(theme::text(format!(
+                        "hex · native layout review · {} devices · fixture only",
+                        self.entries.iter().filter(|e| e.type_id.is_some()).count()
+                    ))),
+            )
+            .child(
+                div()
+                    .flex()
+                    .flex_1()
+                    .min_h_0()
+                    .gap(px(10.0))
+                    .child(navigation)
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .flex()
+                            .flex_col()
+                            .gap(px(8.0))
+                            .child(theme::text(status))
+                            .child(controls)
+                            .child(
+                                div()
+                                    .id("sample-viewport")
+                                    .debug_selector(|| "sample-viewport".into())
+                                    .flex()
+                                    .items_start()
+                                    .w_full()
+                                    .min_w_0()
+                                    .h(px(viewport_height))
+                                    .flex_shrink_0()
+                                    .overflow_x_scroll()
+                                    .child(sample),
+                            )
+                            .when(is_eq, |view| {
+                                view.child(theme::text(
+                                    "static spectrum fixture · audition unavailable",
+                                ))
+                            })
+                            .child(theme::text(
+                                "local controls · tab / shift-tab focus · arrows edit · escape cancels",
+                            ))
+                            .child(theme::text(
+                                "selection paints only the header · click any card area to select",
+                            ))
+                            .child(theme::text(
+                                "type a long value to inspect readout clipping; selector choices open a real popup",
+                            )),
+                    ),
+            )
+            .child(theme::text(
+                "fixture only · functional view-local controls · static normalized graphs · no dsp, audio, project or settings i/o",
+            ))
     }
 }

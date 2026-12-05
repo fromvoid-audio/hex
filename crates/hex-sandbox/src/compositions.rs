@@ -4,18 +4,18 @@ use hex_widgets::{DeviceLayout, device_layout};
 
 impl Gallery {
     pub(super) fn sample(&mut self, _: &Window, cx: &mut Context<Self>) -> gpui::Stateful<Div> {
-        let body = if let Some(fixture) = self.fixtures.get(&self.entry) {
+        let entry = self.current_entry().clone();
+        let body = if let Some(fixture) = self.fixtures.get(&entry.key) {
             fixture.sync(self.disabled, cx);
-            self.fixture_body(fixture, cx)
+            self.fixture_body(&entry, fixture, cx)
         } else {
             device_composition::unsupported_body(theme::text(
                 self.error.as_deref().unwrap_or("fixture unavailable"),
             ))
         };
+        let width = entry.width();
         let body = body
-            .w(px(
-                self.entry.width() - 2.0 * hex_widgets::DEVICE_FRAME_BORDER_WIDTH
-            ))
+            .w(px(width - 2.0 * hex_widgets::DEVICE_FRAME_BORDER_WIDTH))
             .flex_shrink_0()
             .debug_selector(|| "fixture-body".into());
         let (on_color, off_color) = theme::device_enable_colors();
@@ -76,7 +76,7 @@ impl Gallery {
             interactive: None,
         });
         hex_widgets::device_frame_with_panels(
-            hex_widgets::vertical_device_name(theme::text(self.entry.label())),
+            hex_widgets::vertical_device_name(theme::text(entry.label.as_str())),
             theme::device_frame_style(self.selected),
             actions,
             div(),
@@ -85,14 +85,12 @@ impl Gallery {
             Some(hex_widgets::host_slot_panel(modulator_panel).into_any_element()),
         )
         .id(gpui::ElementId::Name(
-            format!("catalog-card-{}", self.entry.key()).into(),
+            format!("catalog-card-{}", entry.key).into(),
         ))
         .debug_selector(|| "catalog-card".into())
         .track_focus(&self.header_focus)
         .w_auto()
-        .min_w(px(
-            self.entry.width() + hex_widgets::DEVICE_FRAME_HEADER_WIDTH
-        ))
+        .min_w(px(width + hex_widgets::DEVICE_FRAME_HEADER_WIDTH))
         .h(px(device_composition::FRAME_HEIGHT))
         .flex_shrink_0()
         .capture_any_mouse_down(cx.listener(
@@ -104,12 +102,13 @@ impl Gallery {
             },
         ))
     }
-    fn fixture_body(&self, fixture: &Fixture, cx: &mut Context<Self>) -> Div {
+
+    fn fixture_body(&self, entry: &GalleryEntry, fixture: &Fixture, cx: &mut Context<Self>) -> Div {
         // Track/Return are ownership labels around the exact same effect body.
         // No per-owner geometry, widget state or style branch is allowed here.
-        match self.entry {
-            Entry::Vector => self.vector_body(fixture, cx),
-            Entry::Utility => {
+        match entry.composition {
+            CompositionKind::Vector => self.vector_body(fixture, cx),
+            CompositionKind::Utility => {
                 let input = device_composition::rail_column()
                     .w(px(64.0))
                     .h_full()
@@ -147,11 +146,7 @@ impl Gallery {
                     );
                 device_composition::utility(input, output)
             }
-            Entry::Saturator
-            | Entry::Filter
-            | Entry::Overdrive
-            | Entry::Reverb
-            | Entry::Shifter => device_composition::stacked_plot(
+            CompositionKind::StackedPlot => device_composition::stacked_plot(
                 fixture.selector(0, 120.0),
                 graph(fixture),
                 caption("normalized fixture curve"),
@@ -163,7 +158,19 @@ impl Gallery {
                     .child(fixture.number(1))
                     .child(fixture.number(2)),
             ),
-            Entry::Sampler => {
+            CompositionKind::Rattle => device_composition::body()
+                .flex_col()
+                .gap(px(3.0))
+                .p(px(4.0))
+                .child(device_composition::plot(graph(fixture)))
+                .child(
+                    div()
+                        .flex()
+                        .justify_center()
+                        .flex_shrink_0()
+                        .child(fixture.number(0)),
+                ),
+            CompositionKind::Sampler => {
                 let rail = device_composition::dense_rail(
                     device_composition::rail_column()
                         .w(px(64.0))
@@ -192,8 +199,8 @@ impl Gallery {
                     device_composition::plot_column(toolbar, graph(fixture), controls),
                 )
             }
-            Entry::Eq => eq::body(fixture),
-            Entry::Eq8 => {
+            CompositionKind::Eq => eq::body(fixture),
+            CompositionKind::Eq8 => {
                 let mut bands = device_composition::rail_column()
                     .w(px(96.0))
                     .h_full()
@@ -233,7 +240,7 @@ impl Gallery {
                     device_composition::plot_column(toolbar, graph(fixture), controls),
                 )
             }
-            Entry::Compressor => {
+            CompositionKind::Compressor => {
                 let rail = device_composition::dense_rail(
                     device_composition::rail_column()
                         .w(px(64.0))
@@ -259,30 +266,32 @@ impl Gallery {
                     ),
                 )
             }
-            Entry::Gate | Entry::Delay | Entry::Chorus => device_composition::paired_rails(
+            CompositionKind::PairedRails => device_composition::paired_rails(
                 device_composition::rail_column().children((0..3).map(|i| fixture.number(i))),
                 device_composition::rail_column().children((3..6).map(|i| fixture.number(i))),
             ),
-            Entry::AutoPan | Entry::Limiter => {
+            CompositionKind::CenteredRails => {
                 device_composition::centered_rails(device_composition::dense_rail(
                     device_composition::rail_column().children((0..3).map(|i| fixture.number(i))),
                 ))
             }
-            Entry::Instrument | Entry::Effect => {
+            CompositionKind::GenericWrapped => {
                 div().w_full().h(px(device_composition::BODY_HEIGHT)).child(
                     device_composition::wrapped_body(
                         (0..3)
                             .map(|i| fixture.number(i))
                             .chain([fixture.toggle(0, 136.0), fixture.selector(0, 136.0)]),
                     )
-                    .id("fixture-generic-body")
+                    .id(gpui::ElementId::Name(
+                        format!("fixture-generic-body-{}", entry.key).into(),
+                    ))
                     .overflow_y_scroll(),
                 )
             }
-            Entry::Unsupported => device_composition::unsupported_body(theme::text(
+            CompositionKind::Unsupported => device_composition::unsupported_body(theme::text(
                 "unsupported fixture state · shared recoverable display",
             )),
-            Entry::Parts => {
+            CompositionKind::Parts => {
                 let rail = device_composition::dense_rail(
                     device_composition::rail_column()
                         .w(px(64.0))
@@ -301,6 +310,7 @@ impl Gallery {
             }
         }
     }
+
     fn vector_body(&self, fixture: &Fixture, cx: &mut Context<Self>) -> Div {
         let style = theme::device_style(theme::DeviceStyleRole::Layout);
         let mut shell = hex_widgets::device_rail(style)
@@ -392,6 +402,7 @@ impl Gallery {
             preview,
         )
     }
+
     fn tabs(&self, cx: &mut Context<Self>) -> Div {
         let mut tabs = device_layout(DeviceLayout::Row)
             .w_full()
@@ -436,12 +447,14 @@ impl Gallery {
         tabs
     }
 }
+
 fn caption(label: &str) -> Div {
     hex_widgets::device_caption(
         theme::text(label),
         theme::device_style(theme::DeviceStyleRole::Control),
     )
 }
+
 fn graph(fixture: &Fixture) -> Div {
     div()
         .w_full()

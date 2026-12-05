@@ -73,7 +73,7 @@ fn run() -> i32 {
                 loop {
                     match lease.poll() {
                         Ok(true) | Err(_) => break,
-                        Ok(false) => std::thread::sleep(Duration::from_millis(20)),
+                        Ok(false) => lease.wait_event(Duration::from_millis(20)),
                     }
                 }
                 report.cleanup = lease.cleanup_snapshot();
