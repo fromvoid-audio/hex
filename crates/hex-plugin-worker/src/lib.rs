@@ -19,6 +19,7 @@
 pub mod macos;
 
 pub use hex_scan_supervisor::common::{MAX_BINARY, digest_hex, file_bytes, hash, hex_digest};
+#[cfg(any(test, feature = "test-support"))]
 pub use hex_scan_supervisor::test_temp;
 
 /// Pinned VST3 SDK commit shared across macOS instance worker receipts.

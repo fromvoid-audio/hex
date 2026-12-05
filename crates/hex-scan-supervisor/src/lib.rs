@@ -32,6 +32,7 @@ pub mod macho;
 pub mod plist;
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 pub mod signal;
+#[cfg(any(test, feature = "test-support"))]
 pub mod test_temp;
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 pub mod unix;

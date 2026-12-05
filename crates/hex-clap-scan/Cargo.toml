@@ -8,6 +8,12 @@ publish.workspace = true
 [lints]
 workspace = true
 
+[features]
+test-support = ["hex-scan-supervisor/test-support"]
+
+[dev-dependencies]
+hex-scan-supervisor = { path = "../hex-scan-supervisor", features = ["test-support"] }
+
 [dependencies]
 hex-scan-supervisor = { path = "../hex-scan-supervisor" }
 serde = { version = "=1.0.229", features = ["derive"] }

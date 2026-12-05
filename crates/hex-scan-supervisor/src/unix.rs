@@ -212,19 +212,31 @@ pub(crate) struct RawOutput<C> {
 
 pub(crate) type SupervisedResult<C, P> = Result<(RawOutput<C>, Option<P>), String>;
 
+pub(crate) struct SupervisedRequest<'a> {
+    pub helper: &'a Path,
+    pub module: &'a Path,
+    pub request: u64,
+    pub deadline: Duration,
+    pub input: &'a [u8],
+    pub max_packet: usize,
+    pub options: SupervisionOptions,
+}
+
 /// Unified Unix helper supervision loop shared between Linux subreaper
 /// supervision and macOS direct-child supervision.
-#[allow(clippy::too_many_arguments)]
 pub(crate) fn run_supervised<S: SupervisionStrategy>(
     strategy: &S,
-    helper: &Path,
-    module: &Path,
-    request: u64,
-    deadline: Duration,
-    input: &[u8],
-    max_packet: usize,
-    options: SupervisionOptions,
+    req: SupervisedRequest<'_>,
 ) -> SupervisedResult<S::Cleanup, S::Pending> {
+    let SupervisedRequest {
+        helper,
+        module,
+        request,
+        deadline,
+        input,
+        max_packet,
+        options,
+    } = req;
     let frame_limit = max_packet
         .checked_add(FRAME_HEADER)
         .ok_or("packet bound overflow")?;
@@ -666,13 +678,15 @@ pub fn run_direct_child_with_options(
 ) -> Result<(DirectOutput, Option<DirectPending>), String> {
     let (raw, pending) = run_supervised(
         &DirectChildStrategy,
-        helper,
-        module,
-        request,
-        deadline,
-        input,
-        max_packet,
-        options,
+        SupervisedRequest {
+            helper,
+            module,
+            request,
+            deadline,
+            input,
+            max_packet,
+            options,
+        },
     )?;
     let output = DirectOutput {
         packet: raw.packet,

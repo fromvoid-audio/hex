@@ -21,6 +21,7 @@ pub use hex_scan_supervisor::common::{
 };
 pub use hex_scan_supervisor::folder;
 pub use hex_scan_supervisor::io::{DrainOutcome, drain_bounded};
+#[cfg(any(test, feature = "test-support"))]
 pub use hex_scan_supervisor::test_temp;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
