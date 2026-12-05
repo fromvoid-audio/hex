@@ -14,47 +14,77 @@ use std::{
     path::{Path, PathBuf},
 };
 
+pub(super) const PERSISTENT_SOURCE_ENTRIES: &[(&str, &[u8])] = &[
+    (
+        "persistent_helper.cpp",
+        include_bytes!("../../native/persistent_helper.cpp").as_slice(),
+    ),
+    (
+        "persistent/protocol.hpp",
+        include_bytes!("../../native/persistent/protocol.hpp").as_slice(),
+    ),
+    (
+        "persistent/host.hpp",
+        include_bytes!("../../native/persistent/host.hpp").as_slice(),
+    ),
+    (
+        "persistent/audio_worker.hpp",
+        include_bytes!("../../native/persistent/audio_worker.hpp").as_slice(),
+    ),
+    (
+        "persistent/session.hpp",
+        include_bytes!("../../native/persistent/session.hpp").as_slice(),
+    ),
+    (
+        "persistent/lifecycle_ops.hpp",
+        include_bytes!("../../native/persistent/lifecycle_ops.hpp").as_slice(),
+    ),
+    (
+        "persistent/dsp_ops.hpp",
+        include_bytes!("../../native/persistent/dsp_ops.hpp").as_slice(),
+    ),
+    (
+        "persistent/gui_ops.hpp",
+        include_bytes!("../../native/persistent/gui_ops.hpp").as_slice(),
+    ),
+    (
+        "offline_wire.hpp",
+        include_bytes!("../../native/offline_wire.hpp").as_slice(),
+    ),
+    (
+        "delay_wire.hpp",
+        include_bytes!("../../native/delay_wire.hpp").as_slice(),
+    ),
+    (
+        "processing_fixture.cpp",
+        include_bytes!("../../native/processing_fixture.cpp").as_slice(),
+    ),
+    (
+        "midi_fixture.cpp",
+        include_bytes!("../../native/midi_fixture.cpp").as_slice(),
+    ),
+    (
+        "delay_fixture.cpp",
+        include_bytes!("../../native/delay_fixture.cpp").as_slice(),
+    ),
+    (
+        "gui_fixture.cpp",
+        include_bytes!("../../native/gui_fixture.cpp").as_slice(),
+    ),
+    (
+        "platform_identity.hpp",
+        include_bytes!("../../native/platform_identity.hpp").as_slice(),
+    ),
+    (
+        "macos_runtime.hpp",
+        include_bytes!("../../native/macos_runtime.hpp").as_slice(),
+    ),
+];
+
 /// Exact source digest matching `native/build_persistent_macos.py::PERSISTENT_SOURCE`.
 pub fn persistent_source_hash() -> String {
     let mut h = Sha256::new();
-    for (name, bytes) in [
-        (
-            "persistent_helper.cpp",
-            include_bytes!("../../native/persistent_helper.cpp").as_slice(),
-        ),
-        (
-            "offline_wire.hpp",
-            include_bytes!("../../native/offline_wire.hpp").as_slice(),
-        ),
-        (
-            "delay_wire.hpp",
-            include_bytes!("../../native/delay_wire.hpp").as_slice(),
-        ),
-        (
-            "processing_fixture.cpp",
-            include_bytes!("../../native/processing_fixture.cpp").as_slice(),
-        ),
-        (
-            "midi_fixture.cpp",
-            include_bytes!("../../native/midi_fixture.cpp").as_slice(),
-        ),
-        (
-            "delay_fixture.cpp",
-            include_bytes!("../../native/delay_fixture.cpp").as_slice(),
-        ),
-        (
-            "gui_fixture.cpp",
-            include_bytes!("../../native/gui_fixture.cpp").as_slice(),
-        ),
-        (
-            "platform_identity.hpp",
-            include_bytes!("../../native/platform_identity.hpp").as_slice(),
-        ),
-        (
-            "macos_runtime.hpp",
-            include_bytes!("../../native/macos_runtime.hpp").as_slice(),
-        ),
-    ] {
+    for &(name, bytes) in PERSISTENT_SOURCE_ENTRIES {
         h.update(name);
         h.update([0]);
         h.update(bytes);
