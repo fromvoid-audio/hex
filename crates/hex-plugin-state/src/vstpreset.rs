@@ -1,8 +1,9 @@
 //! Steinberg VST3 `.vstpreset` container codec and canonical state conversion.
 //!
 //! Pure byte-level control-side codec with no filesystem or SDK ABI dependency.
-//! Refuses malformed, truncated, duplicate-chunk, oversize, or class-mismatched
-//! presets without mutating caller state or substituting defaults.
+//! Refuses malformed, truncated, trailing-byte, overlapping-chunk, duplicate-chunk,
+//! oversize, or class-mismatched presets without mutating caller state or
+//! substituting defaults.
 
 use crate::{ClassId, MAX_OPAQUE_BYTES, State, decode, encode};
 use hex_lattice_contract::NativeDeviceState;
@@ -176,6 +177,20 @@ pub fn encode_vstpreset(preset: VstPreset<'_>) -> Result<Vec<u8>, VstPresetError
 }
 
 /// Strictly decode a `.vstpreset` binary payload without allocating or copying chunks.
+///
+/// Container policy enforced on every input:
+/// - The chunk-list table must terminate cleanly at EOF (`list_end == bytes.len()`);
+///   unreferenced trailing bytes after the chunk-list table are rejected as
+///   [`VstPresetError::Malformed`].
+/// - Every chunk entry must lie within `HEADER_BYTES..=list_offset` so no chunk
+///   overlaps the header or chunk-list table.
+/// - Duplicate known chunk IDs (`Comp`, `Cont`, `Info`) are rejected as
+///   [`VstPresetError::DuplicateChunk`].
+/// - All non-empty chunks (including unknown auxiliary chunks) must be pairwise
+///   disjoint; any byte-range overlap is rejected as [`VstPresetError::Malformed`].
+/// - Unknown 4-byte chunk IDs (e.g. host/vendor metadata such as `Snap`) are
+///   ignored on decode only after passing the exact same chunk-count, bounds, and
+///   pairwise non-overlap checks.
 pub fn decode_vstpreset(bytes: &[u8]) -> Result<VstPreset<'_>, VstPresetError> {
     let header = bytes.get(..HEADER_BYTES).ok_or(VstPresetError::Malformed)?;
     if header.get(..4) != Some(MAGIC_VST3) {
@@ -231,13 +246,17 @@ pub fn decode_vstpreset(bytes: &[u8]) -> Result<VstPreset<'_>, VstPresetError> {
     let list_end = entries_start
         .checked_add(entries_bytes)
         .ok_or(VstPresetError::Malformed)?;
-    if list_end > bytes.len() {
+    // Reject both truncated chunk-list tables and unreferenced trailing bytes
+    // after the chunk-list table.
+    if list_end != bytes.len() {
         return Err(VstPresetError::Malformed);
     }
 
     let mut component: Option<&[u8]> = None;
     let mut controller: Option<&[u8]> = None;
     let mut info_xml: Option<&str> = None;
+    let mut seen_ranges = [(0usize, 0usize); MAX_PRESET_CHUNKS];
+    let mut seen_count = 0usize;
 
     for index in 0..count {
         let entry_start = entries_start + index * LIST_ENTRY_BYTES;
@@ -261,37 +280,51 @@ pub fn decode_vstpreset(bytes: &[u8]) -> Result<VstPreset<'_>, VstPresetError> {
         let offset = usize::try_from(offset_i64).map_err(|_| VstPresetError::Malformed)?;
         let size = usize::try_from(size_i64).map_err(|_| VstPresetError::Malformed)?;
         let end = offset.checked_add(size).ok_or(VstPresetError::TooLarge)?;
-        if end > bytes.len() {
+        // Every chunk must stay within the data region before the chunk-list
+        // table (never overlapping or extending past the chunk-list table).
+        if end > list_offset {
             return Err(VstPresetError::Malformed);
         }
-        // A chunk must not overlap the chunk list table itself.
-        if size > 0 && offset < list_end && end > list_offset {
-            return Err(VstPresetError::Malformed);
+        // Check duplicate known chunk IDs before pairwise overlap so duplicate
+        // entries sharing an offset still report `DuplicateChunk`.
+        match &chunk_id {
+            CHUNK_COMP if component.is_some() => return Err(VstPresetError::DuplicateChunk),
+            CHUNK_CONT if controller.is_some() => return Err(VstPresetError::DuplicateChunk),
+            CHUNK_INFO if info_xml.is_some() => return Err(VstPresetError::DuplicateChunk),
+            _ => {}
+        }
+        // Reject pairwise overlap between any two non-empty chunks (including
+        // Comp/Cont/Info and unknown auxiliary chunks).
+        if size > 0 {
+            for &(prev_start, prev_end) in &seen_ranges[..seen_count] {
+                if offset < prev_end && end > prev_start {
+                    return Err(VstPresetError::Malformed);
+                }
+            }
+            let slot = seen_ranges
+                .get_mut(seen_count)
+                .ok_or(VstPresetError::TooLarge)?;
+            *slot = (offset, end);
+            seen_count += 1;
         }
         let slice = &bytes[offset..end];
         match &chunk_id {
             CHUNK_COMP => {
-                if component.is_some() {
-                    return Err(VstPresetError::DuplicateChunk);
-                }
                 component = Some(slice);
             }
             CHUNK_CONT => {
-                if controller.is_some() {
-                    return Err(VstPresetError::DuplicateChunk);
-                }
                 controller = Some(slice);
             }
             CHUNK_INFO => {
-                if info_xml.is_some() {
-                    return Err(VstPresetError::DuplicateChunk);
-                }
                 if slice.len() > MAX_PRESET_INFO_BYTES {
                     return Err(VstPresetError::TooLarge);
                 }
                 info_xml =
                     Some(std::str::from_utf8(slice).map_err(|_| VstPresetError::InvalidInfoUtf8)?);
             }
+            // Unknown third-party/vendor auxiliary chunks (e.g. `Snap`) are
+            // explicitly ignored after passing the bounds and pairwise
+            // disjointness checks above.
             _ => {}
         }
     }
@@ -529,6 +562,145 @@ mod tests {
         assert_eq!(
             decode_vstpreset(&bad_utf8),
             Err(VstPresetError::InvalidInfoUtf8)
+        );
+    }
+
+    fn build_raw_vstpreset(payload: &[u8], entries: &[(&[u8; 4], i64, i64)]) -> Vec<u8> {
+        let list_offset = HEADER_BYTES + payload.len();
+        let mut raw = Vec::new();
+        raw.extend_from_slice(MAGIC_VST3);
+        raw.extend_from_slice(&VSTPRESET_VERSION.to_le_bytes());
+        raw.extend_from_slice(&encode_class_id_hex(sample_identity().class));
+        raw.extend_from_slice(&(list_offset as i64).to_le_bytes());
+        raw.extend_from_slice(payload);
+        raw.extend_from_slice(MAGIC_LIST);
+        raw.extend_from_slice(&(entries.len() as i32).to_le_bytes());
+        for &(id, offset, size) in entries {
+            raw.extend_from_slice(id);
+            raw.extend_from_slice(&offset.to_le_bytes());
+            raw.extend_from_slice(&size.to_le_bytes());
+        }
+        raw
+    }
+
+    #[test]
+    fn pairwise_overlapping_chunks_are_rejected_while_adjacent_and_empty_chunks_pass() {
+        let payload = b"0123456789abcdef";
+        let base = HEADER_BYTES as i64;
+
+        // Partial overlap: Comp [0..8) and Cont [4..12).
+        let comp_cont_overlap =
+            build_raw_vstpreset(payload, &[(CHUNK_COMP, base, 8), (CHUNK_CONT, base + 4, 8)]);
+        assert_eq!(
+            decode_vstpreset(&comp_cont_overlap),
+            Err(VstPresetError::Malformed)
+        );
+
+        // Full containment: Comp [0..12) contains Info [2..6).
+        let comp_info_overlap = build_raw_vstpreset(
+            payload,
+            &[(CHUNK_COMP, base, 12), (CHUNK_INFO, base + 2, 4)],
+        );
+        assert_eq!(
+            decode_vstpreset(&comp_info_overlap),
+            Err(VstPresetError::Malformed)
+        );
+
+        // Identical range: Cont [4..10) and Info [4..10).
+        let cont_info_overlap = build_raw_vstpreset(
+            payload,
+            &[
+                (CHUNK_COMP, base, 4),
+                (CHUNK_CONT, base + 4, 6),
+                (CHUNK_INFO, base + 4, 6),
+            ],
+        );
+        assert_eq!(
+            decode_vstpreset(&cont_info_overlap),
+            Err(VstPresetError::Malformed)
+        );
+
+        // Unknown auxiliary chunk overlapping Comp is also rejected.
+        let unknown_overlap =
+            build_raw_vstpreset(payload, &[(CHUNK_COMP, base, 8), (b"Snap", base + 7, 4)]);
+        assert_eq!(
+            decode_vstpreset(&unknown_overlap),
+            Err(VstPresetError::Malformed)
+        );
+
+        // Two unknown chunks overlapping each other are rejected.
+        let two_unknown_overlap = build_raw_vstpreset(
+            payload,
+            &[
+                (CHUNK_COMP, base, 4),
+                (b"Snap", base + 4, 6),
+                (b"Meta", base + 8, 4),
+            ],
+        );
+        assert_eq!(
+            decode_vstpreset(&two_unknown_overlap),
+            Err(VstPresetError::Malformed)
+        );
+
+        // Adjacent non-overlapping chunks (plus an empty chunk at the boundary) succeed.
+        let adjacent = build_raw_vstpreset(
+            payload,
+            &[
+                (CHUNK_COMP, base, 4),
+                (CHUNK_CONT, base + 4, 0),
+                (CHUNK_INFO, base + 4, 12),
+            ],
+        );
+        let decoded = decode_vstpreset(&adjacent).unwrap();
+        assert_eq!(decoded.component, Some(&payload[0..4]));
+        assert_eq!(decoded.controller, Some(&[][..]));
+        assert_eq!(decoded.info_xml, Some("456789abcdef"));
+
+        // Zero-length chunk pointing past `list_offset` into the chunk-list table fails.
+        let list_offset = (HEADER_BYTES + payload.len()) as i64;
+        let zero_in_list = build_raw_vstpreset(
+            payload,
+            &[(CHUNK_COMP, base, 4), (CHUNK_CONT, list_offset + 1, 0)],
+        );
+        assert_eq!(
+            decode_vstpreset(&zero_in_list),
+            Err(VstPresetError::Malformed)
+        );
+    }
+
+    #[test]
+    fn unknown_chunks_and_trailing_bytes_follow_documented_policy() {
+        let payload = b"comp-dataCONT<Info/>SNAP-DATA";
+        let base = HEADER_BYTES as i64;
+
+        // Disjoint unknown chunk (`Snap`) is validated for bounds/disjointness and ignored.
+        let with_unknown = build_raw_vstpreset(
+            payload,
+            &[
+                (CHUNK_COMP, base, 9),
+                (CHUNK_CONT, base + 9, 4),
+                (CHUNK_INFO, base + 13, 7),
+                (b"Snap", base + 20, 9),
+            ],
+        );
+        let decoded = decode_vstpreset(&with_unknown).unwrap();
+        assert_eq!(decoded.component, Some(&b"comp-data"[..]));
+        assert_eq!(decoded.controller, Some(&b"CONT"[..]));
+        assert_eq!(decoded.info_xml, Some("<Info/>"));
+
+        // Unreferenced trailing bytes after the chunk-list table are rejected.
+        let mut with_trailing_byte = with_unknown.clone();
+        with_trailing_byte.push(0x00);
+        assert_eq!(
+            decode_vstpreset(&with_trailing_byte),
+            Err(VstPresetError::Malformed)
+        );
+
+        let mut with_trailing_garbage = with_unknown;
+        with_trailing_garbage.extend_from_slice(b"trailing");
+        assert_eq!(
+            decode_vstpreset(&with_trailing_garbage),
+            Err(VstPresetError::Malformed)
         );
     }
 }

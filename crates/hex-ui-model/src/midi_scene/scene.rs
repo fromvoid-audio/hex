@@ -1,129 +1,11 @@
-//! Revision/viewport-keyed piano-roll geometry and deterministic overlap hits.
-//! Time zoom may reveal blank space beyond the source; that space never extends
-//! the authored source or clips notes. The exact pitch viewport is part of cache
-//! identity and shared by canonical, preview and hit geometry. Integer note-cell
-//! coverage is derived only for bounded row indexing.
-use hex_project::{ClipId, MidiNote, MidiNoteInsert, NoteId};
+//! Built piano-roll scene index, deterministic overlap hit-testing, and cache.
+
+use super::geometry::{
+    HitCycle, InsertGeometry, NoteGeometry, NoteHover, SceneKey, geometry, insert_geometry,
+};
+use super::viewport::{clamp_start, pixel_bounds};
+use hex_project::{MidiNote, MidiNoteInsert, NoteId};
 use std::{collections::HashMap, sync::Arc};
-
-/// Zoom span stays finite relative to the source. The viewport origin is independent.
-pub fn zoom_limit(length: u64) -> u64 {
-    length
-        .saturating_mul(4)
-        .max(hex_project::BeatTime::ONE.raw() * 16)
-}
-
-pub const MIN_HIT_WIDTH_PX: f32 = 4.0;
-pub fn fit_span(clip_length: u64, beat: u64) -> u64 {
-    if clip_length > 0 {
-        clip_length
-    } else {
-        (beat / 16).max(1)
-    }
-}
-
-pub fn zoom_span(current: u64, clip_length: u64, beat: u64, inward: bool) -> u64 {
-    let minimum = (beat / 16).max(1).min(clip_length.max(1));
-    let bound = zoom_limit(clip_length).max(minimum);
-    let current = current.max(minimum).min(bound);
-    if inward {
-        (current / 2).max(minimum)
-    } else {
-        current.saturating_mul(2).min(bound)
-    }
-}
-
-/// Bounded wheel step in clip-local beat ticks, anchored at the pointer's beat.
-/// Integer ratios retain precision at large source coordinates.
-pub fn wheel_zoom(start: i128, span: u64, length: u64, anchor: i128, inward: bool) -> (i128, u64) {
-    if length == 0 {
-        return (0, 0);
-    }
-    let minimum = (hex_project::BeatTime::ONE.raw() / 16).max(1).min(length);
-    let span = span.clamp(minimum, zoom_limit(length));
-    let start = clamp_start(start, span);
-    let anchor = anchor.clamp(start, start + i128::from(span));
-    let next_span = if inward {
-        ((u128::from(span) * 4 / 5) as u64).max(minimum)
-    } else {
-        (u128::from(span) * 5)
-            .div_ceil(4)
-            .min(u128::from(zoom_limit(length))) as u64
-    };
-    let offset = ((anchor - start) as u128 * u128::from(next_span) / u128::from(span)) as u64;
-    (
-        clamp_start(anchor - i128::from(offset), next_span),
-        next_span,
-    )
-}
-
-/// Blank navigation never grows authored data. Only the checked viewport end
-/// limits its positive origin; rendering still visits a bounded grid and note set.
-pub fn clamp_start(start: i128, span: u64) -> i128 {
-    start.clamp(
-        -i128::from(u64::MAX),
-        i128::from(u64::MAX) - i128::from(span),
-    )
-}
-
-pub fn pixel_bounds(note: NoteGeometry, width: f32) -> Option<(f32, f32)> {
-    if !width.is_finite() || width <= 0.0 {
-        return None;
-    }
-    let true_width = note.width * width;
-    let hit_width = true_width.max(MIN_HIT_WIDTH_PX).min(width);
-    let left = (note.x * width + (true_width - hit_width) / 2.0).max(0.0);
-    Some((left, (left + hit_width).min(width)))
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub struct SceneKey {
-    pub generation: u64,
-    pub revision: u64,
-    pub clip: ClipId,
-    pub beat_start: i128,
-    pub beat_span: u64,
-    pub pitch: crate::midi_pitch_viewport::PitchViewport,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct NoteGeometry {
-    pub active: bool,
-    pub id: NoteId,
-    pub start: u64,
-    pub duration: u64,
-    pub pitch: u8,
-    pub channel: u8,
-    pub velocity: u8,
-    pub x: f32,
-    pub y: f32,
-    pub width: f32,
-    pub leading_edge_visible: bool,
-    pub trailing_edge_visible: bool,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct InsertGeometry {
-    pub x: f32,
-    pub y: f32,
-    pub width: f32,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct HitCycle {
-    key: SceneKey,
-    row: u8,
-    x_cell: u32,
-    note: NoteId,
-}
-
-/// A passive target shares click/resize geometry without advancing click cycling.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct NoteHover {
-    key: SceneKey,
-    pub note: NoteId,
-    pub kind: crate::midi_drag::HitKind,
-}
 
 pub struct MidiScene {
     key: SceneKey,
@@ -363,61 +245,10 @@ impl MidiSceneCache {
     }
 }
 
-fn geometry(
-    key: SceneKey,
-    id: NoteId,
-    start: u64,
-    duration: u64,
-    pitch: u8,
-    channel: u8,
-    velocity: u8,
-) -> Option<NoteGeometry> {
-    let rect = insert_geometry(key, start, duration, pitch)?;
-    Some(NoteGeometry {
-        id,
-        active: true,
-        start,
-        duration,
-        pitch,
-        channel,
-        velocity,
-        x: rect.x,
-        y: rect.y,
-        width: rect.width,
-        leading_edge_visible: i128::from(start) >= key.beat_start,
-        trailing_edge_visible: i128::from(start).checked_add(i128::from(duration))?
-            <= key.beat_start.checked_add(i128::from(key.beat_span))?,
-    })
-}
-
-fn insert_geometry(key: SceneKey, start: u64, duration: u64, pitch: u8) -> Option<InsertGeometry> {
-    let view_end = key.beat_start.checked_add(i128::from(key.beat_span))?;
-    let start = i128::from(start);
-    let end = start.checked_add(i128::from(duration))?;
-    if key.beat_span == 0
-        || key.beat_start != clamp_start(key.beat_start, key.beat_span)
-        || duration == 0
-        || end <= key.beat_start
-        || start >= view_end
-    {
-        return None;
-    }
-    let y = key.pitch.note_top(pitch)?;
-    let visible_start = start.max(key.beat_start);
-    let visible_end = end.min(view_end);
-    Some(InsertGeometry {
-        x: ((visible_start - key.beat_start) as f64 / key.beat_span as f64) as f32,
-        y,
-        width: ((visible_end - visible_start) as f64 / key.beat_span as f64) as f32,
-    })
-}
-
 #[cfg(test)]
 mod tests {
-    use super::{
-        HitCycle, MIN_HIT_WIDTH_PX, MidiScene, MidiSceneCache, SceneKey, clamp_start, fit_span,
-        pixel_bounds, zoom_span,
-    };
+    use super::{HitCycle, MidiScene, MidiSceneCache, SceneKey, pixel_bounds};
+    use crate::midi_scene::viewport::MIN_HIT_WIDTH_PX;
     use hex_project::{
         BeatTime, Command, Created, Editor, MidiNoteSnapshot, Project, TrackContentSnapshot,
     };
@@ -611,17 +442,8 @@ mod tests {
     }
 
     #[test]
-    fn signed_navigation_preserves_anchor_and_refuses_unrepresentable_endpoints() {
+    fn signed_scene_origin_renders_blank_prefix_and_refuses_unrepresentable_start() {
         let beat = BeatTime::ONE.raw();
-        let start = -i128::from(beat * 3 / 2);
-        let (next, span) = super::wheel_zoom(start, 4 * beat, 4 * beat, 0, true);
-        // The source-zero anchor keeps its normalized pixel, to one Q32 tick.
-        assert!(
-            ((-next) * i128::from(4 * beat) - (-start) * i128::from(span)).abs()
-                <= i128::from(4 * beat)
-        );
-        assert_eq!(clamp_start(i128::MIN, beat), -i128::from(u64::MAX));
-        assert_eq!(clamp_start(i128::MAX, beat), i128::from(u64::MAX - beat));
         let (project, clip) = fixture(1, false);
         let mut k = key(clip);
         k.beat_start = -i128::from(beat);
@@ -638,41 +460,6 @@ mod tests {
                 .notes()
                 .is_empty()
         );
-        assert!(super::insert_geometry(k, 0, beat, 60).is_none());
-    }
-
-    #[test]
-    fn wheel_zoom_preserves_anchor_and_bounds_at_small_and_large_coordinates() {
-        let beat = BeatTime::ONE.raw();
-        let (start, span) = super::wheel_zoom(
-            i128::from(100 * beat),
-            400 * beat,
-            2000 * beat,
-            i128::from(400 * beat),
-            true,
-        );
-        assert_eq!((start, span), (i128::from(160 * beat), 320 * beat));
-        assert_eq!((i128::from(400 * beat) - start) * 4, i128::from(span * 3));
-        let mut view = (0, 4 * BeatTime::ONE.raw());
-        for _ in 0..256 {
-            view = super::wheel_zoom(view.0, view.1, 4 * BeatTime::ONE.raw(), 0, true);
-        }
-        assert_eq!(view, (0, BeatTime::ONE.raw() / 16));
-        for _ in 0..256 {
-            view = super::wheel_zoom(view.0, view.1, 4 * BeatTime::ONE.raw(), 0, false);
-        }
-        assert_eq!(view, (0, super::zoom_limit(4 * BeatTime::ONE.raw())));
-        assert_eq!(super::wheel_zoom(0, 1, 1, 1, true), (0, 1));
-        assert_eq!(super::wheel_zoom(0, 0, 0, 0, false), (0, 0));
-        let view = super::wheel_zoom(
-            i128::from(u64::MAX - 400),
-            400,
-            u64::MAX,
-            i128::from(u64::MAX - 100),
-            false,
-        );
-        assert!(view.1 > 0);
-        assert!(view.0.checked_add(i128::from(view.1)).is_some());
     }
 
     #[test]
@@ -716,8 +503,6 @@ mod tests {
             ),
             Some(0)
         );
-        // Invalid pitch pairs are now rejected by PitchViewport construction,
-        // before a SceneKey can carry them (covered by that owner).
     }
 
     #[test]
@@ -773,46 +558,6 @@ mod tests {
             ..key
         };
         assert!(!cache.get_or_build(next, notes).1);
-    }
-
-    #[test]
-    fn zoom_span_is_bounded_but_horizontal_origin_only_has_numeric_limit() {
-        let beat = BeatTime::ONE.raw();
-        let length = 96 * beat;
-        assert_eq!(fit_span(length, beat), 96 * beat);
-        assert_eq!(zoom_span(4 * beat, length, beat, true), 2 * beat);
-        assert_eq!(zoom_span(32 * beat, length, beat, false), 64 * beat);
-        assert_eq!(zoom_span(128 * beat, length, beat, false), 256 * beat);
-        assert_eq!(fit_span(256 * beat, beat), 256 * beat);
-        assert_eq!(zoom_span(beat, length, beat, true), beat / 2);
-        assert_eq!(zoom_span(beat / 8, length, beat, true), beat / 16);
-        assert_eq!(fit_span(beat / 512, beat), beat / 512);
-        assert_eq!(zoom_span(beat / 512, beat / 512, beat, true), beat / 512);
-        assert_eq!(
-            clamp_start(i128::from(100 * beat), 16 * beat),
-            i128::from(100 * beat)
-        );
-        assert_eq!(
-            clamp_start(i128::from(4 * beat), 4 * beat),
-            i128::from(4 * beat)
-        );
-        assert_eq!(
-            clamp_start(i128::from(1024 * beat), 4 * beat),
-            i128::from(1024 * beat)
-        );
-        assert_eq!(
-            clamp_start(i128::from(u64::MAX), 4 * beat),
-            i128::from(u64::MAX - 4 * beat)
-        );
-        let view = super::wheel_zoom(
-            i128::from(u64::MAX - 4 * beat),
-            4 * beat,
-            beat,
-            i128::from(u64::MAX),
-            false,
-        );
-        assert!(view.0.checked_add(i128::from(view.1)).is_some());
-        assert!(view.0 > i128::from(1024 * beat));
     }
 
     #[test]
