@@ -123,6 +123,50 @@ class DeviceLayoutGuardTests(unittest.TestCase):
             entry.write_text(entry.read_text().replace("device_composition,", "/* removed */"))
             self.assertTrue(any("hex-sandbox" in error and "hex_ui_kit::device_composition" in error for error in guard.analyze(root)))
 
+    def test_device_panel_subdirectories_flag_hardcoded_colors_and_style_structs(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            self.production_copy(root)
+            self.assertEqual(guard.analyze(root, gallery=False), [])
+
+            # Nested helper using semantic theme color + 64-bit PRNG hex constant + cfg(test) passes.
+            helper = root / guard.PANEL / "modulators/panel/source_controls.rs"
+            helper.parent.mkdir(parents=True, exist_ok=True)
+            helper.write_text("""
+fn prng(seed: u64) -> u64 {
+    seed.wrapping_mul(0x9e37_79b9_7f4a_7c15)
+}
+fn backdrop() {
+    div().bg(rgba(theme::modal_backdrop()));
+}
+#[cfg(test)]
+mod tests {
+    fn sample() { let _ = gpui::rgba(0x00000077); }
+}
+""")
+            self.assertEqual(guard.analyze(root, gallery=False), [])
+
+            # Hardcoded rgba(...) in device_panel/ top-level non-panel file fails.
+            source_manager = root / guard.PANEL / "source_manager.rs"
+            source_manager.write_text("fn overlay() { div().bg(rgba(0x00000077)); }")
+            errors = guard.analyze(root, gallery=False)
+            self.assertTrue(
+                any("source_manager.rs" in error and "rgba(...)" in error for error in errors),
+                errors,
+            )
+            source_manager.unlink()
+
+            # Hardcoded gpui::rgba(...) and hsla(...) in nested subdirectory fail.
+            helper.write_text("fn overlay() { div().bg(gpui::rgba(0x00000077)).border_color(hsla(0.0, 0.0, 0.0, 0.5)); }")
+            errors = guard.analyze(root, gallery=False)
+            self.assertTrue(any("source_controls.rs" in error and "rgba(...)" in error for error in errors), errors)
+            self.assertTrue(any("source_controls.rs" in error and "hsla(...)" in error for error in errors), errors)
+
+            # Style struct literal in nested subdirectory fails.
+            helper.write_text("fn skin() { let _ = ControlStyle { surface: color }; }")
+            errors = guard.analyze(root, gallery=False)
+            self.assertTrue(any("source_controls.rs" in error and "theme/device.rs" in error for error in errors), errors)
+
 
 if __name__ == "__main__":
     unittest.main()
