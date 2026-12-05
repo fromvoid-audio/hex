@@ -7,11 +7,11 @@ publish.workspace = true
 
 [features]
 # Constructor/adapter integration only; no physical device is opened by fixtures.
-allocation-probe = ["hex-audio/allocation-probe"]
+allocation-probe = ["hex-audio/allocation-probe", "hex-native-audio/allocation-probe"]
 # Rendered GPUI desktop window tests (sampler/resident-preview UI and opt-in VST3 tests).
 ui-test-support = ["allocation-probe", "hex-ui/ui-test-support"]
 # Explicit signed recording-failure fixtures only.
-recording-fault-test-support = ["hex-session/recording-fault-test-support"]
+recording-fault-test-support = ["hex-session/recording-fault-test-support", "hex-native-audio/recording-fault-test-support"]
 # Opt-in offline profiling harness (`--profile-time-selection`).
 profiling-tools = ["hex-ui/profiling-tools"]
 
@@ -20,32 +20,36 @@ name = "native_vst3_plugins"
 path = "src/native_vst3_plugins_test.rs"
 required-features = ["ui-test-support"]
 
+[[test]]
+name = "rendered_audio_ui"
+path = "tests/rendered_audio_ui/main.rs"
+required-features = ["ui-test-support"]
+
 [dependencies]
 fs2 = "=0.4.3"
 serde_json = "=1.0.151"
 sha2 = "=0.11.0"
+hex-native-audio = { path = "../hex-native-audio" }
 hex-mts = { path = "../hex-mts" }
 hex-midi = { path = "../hex-midi" }
-hex-live-input = { path = "../hex-live-input" }
 hex-diagnostics = { path = "../hex-diagnostics" }
 hex-report = { path = "../hex-report" }
 hex-ui = { path = "../hex-ui" }
 hex-audio = { path = "../hex-audio" }
-hex-engine = { path = "../hex-engine" }
-hex-export = { path = "../hex-export" }
-hex-session = { path = "../hex-session" }
-hex-stream = { path = "../hex-stream" }
-hex-media = { path = "../hex-media" }
-hex-plugin-catalog = { path = "../hex-plugin-catalog" }
-hex-preferences = { path = "../hex-preferences" }
 gpui = { version = "=0.2.2", default-features = false, features = ["font-kit", "macos-blade", "windows-manifest"] }
 
 [target.'cfg(unix)'.dependencies]
-nix = { version = "=0.31.3", features = ["signal", "process", "user"] }
+nix = { version = "=0.31.3", features = ["poll", "signal", "process", "user"] }
 
 [dev-dependencies]
 hex-devices = { path = "../hex-devices" }
 hex-engine = { path = "../hex-engine", features = ["instrument-test-support"] }
+hex-export = { path = "../hex-export" }
+hex-live-input = { path = "../hex-live-input" }
+hex-media = { path = "../hex-media" }
+hex-plugin-catalog = { path = "../hex-plugin-catalog" }
+hex-preferences = { path = "../hex-preferences" }
+hex-stream = { path = "../hex-stream" }
 hex-audio = { path = "../hex-audio", features = ["stream-test-support"] }
 hex-session = { path = "../hex-session", features = ["recovery-checkpoint-test-support"] }
 hex-plugin-state = { path = "../hex-plugin-state" }

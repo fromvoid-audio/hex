@@ -2,7 +2,7 @@
 //!
 //! Paths include `(pid, process_start_nanos, AtomicU64)` so parallel tests and
 //! back-to-back runs across PID reuse never collide, and `Drop` always removes
-//! temporary files/directories even when an assertion fails.
+//! temporary directories even when an assertion fails.
 
 use std::ops::Deref;
 use std::path::{Path, PathBuf};
@@ -31,18 +31,11 @@ fn next_name(prefix: &str, suffix: &str) -> String {
     )
 }
 
-#[allow(dead_code)]
-pub(crate) fn unique_path(prefix: &str, suffix: &str) -> PathBuf {
-    std::env::temp_dir().join(next_name(prefix, suffix))
-}
-
-#[allow(dead_code)]
 pub(crate) struct TestTempDir(PathBuf);
 
-#[allow(dead_code)]
 impl TestTempDir {
     pub(crate) fn new(prefix: &str) -> Self {
-        let path = unique_path(prefix, "");
+        let path = std::env::temp_dir().join(next_name(prefix, ""));
         std::fs::create_dir_all(&path).expect("create test temp directory");
         Self(path)
     }
@@ -72,35 +65,5 @@ impl AsRef<Path> for TestTempDir {
 impl Drop for TestTempDir {
     fn drop(&mut self) {
         let _ = std::fs::remove_dir_all(&self.0);
-    }
-}
-
-#[allow(dead_code)]
-pub(crate) struct TestTempFile(PathBuf);
-
-#[allow(dead_code)]
-impl TestTempFile {
-    pub(crate) fn new(prefix: &str, suffix: &str) -> Self {
-        Self(unique_path(prefix, suffix))
-    }
-}
-
-impl Deref for TestTempFile {
-    type Target = PathBuf;
-
-    fn deref(&self) -> &Self::Target {
-        &self.0
-    }
-}
-
-impl AsRef<Path> for TestTempFile {
-    fn as_ref(&self) -> &Path {
-        self.0.as_path()
-    }
-}
-
-impl Drop for TestTempFile {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_file(&self.0);
     }
 }

@@ -643,11 +643,17 @@ fn copy_bundle_bounded(
 
 #[cfg(unix)]
 fn run_checked(command: &mut Command, timeout: Duration, stop: &AtomicBool) -> io::Result<()> {
+    use nix::poll::{PollFd, PollFlags, PollTimeout, poll};
+    use std::os::fd::AsFd;
+
     let mut child = command
-        .stdout(Stdio::null())
+        .stdout(Stdio::piped())
         .stderr(Stdio::null())
         .spawn()?;
+    let mut stdout = child.stdout.take();
     let deadline = Instant::now() + timeout;
+    let mut eof_slice = Duration::from_millis(1);
+    let mut drain = [0u8; 256];
     loop {
         if stop.load(Ordering::Acquire) {
             let _ = child.kill();
@@ -664,7 +670,8 @@ fn run_checked(command: &mut Command, timeout: Duration, stop: &AtomicBool) -> i
                 Err(invalid("update helper signature refused"))
             };
         }
-        if Instant::now() >= deadline {
+        let remaining = deadline.saturating_duration_since(Instant::now());
+        if remaining.is_zero() {
             let _ = child.kill();
             let _ = child.wait();
             return Err(io::Error::new(
@@ -672,7 +679,39 @@ fn run_checked(command: &mut Command, timeout: Duration, stop: &AtomicBool) -> i
                 "update helper verification timed out",
             ));
         }
-        std::thread::sleep(Duration::from_millis(20));
+        if let Some(pipe) = stdout.as_mut() {
+            let slice_ms = remaining
+                .min(Duration::from_millis(20))
+                .as_millis()
+                .clamp(1, u16::MAX as u128) as u16;
+            let mut fds = [PollFd::new(pipe.as_fd(), PollFlags::POLLIN)];
+            match poll(&mut fds, PollTimeout::from(slice_ms)) {
+                Ok(0) | Err(nix::errno::Errno::EINTR) => {}
+                Ok(_) => {
+                    let revents = fds[0].revents().unwrap_or(PollFlags::empty());
+                    if revents.contains(PollFlags::POLLIN) {
+                        match pipe.read(&mut drain) {
+                            Ok(0) => stdout = None,
+                            Ok(_) => {}
+                            Err(err) if err.kind() == io::ErrorKind::Interrupted => {}
+                            Err(_) => stdout = None,
+                        }
+                    } else if revents.intersects(PollFlags::POLLHUP | PollFlags::POLLERR) {
+                        stdout = None;
+                    }
+                }
+                Err(_) => stdout = None,
+            }
+        } else {
+            // Child closed stdout before exiting (or brief exit/reap race):
+            // wait via poll timeout without sleeping or busy-spinning.
+            let slice_ms = remaining
+                .min(eof_slice)
+                .as_millis()
+                .clamp(1, u16::MAX as u128) as u16;
+            let _ = poll(&mut [], PollTimeout::from(slice_ms));
+            eof_slice = (eof_slice * 2).min(Duration::from_millis(20));
+        }
     }
 }
 
@@ -1280,5 +1319,50 @@ mod tests {
             }),
             StartupHandoffOutcome::NoPendingUpdate
         );
+    }
+
+    #[test]
+    fn run_checked_wakes_immediately_on_child_exit_and_honors_cancel_and_timeout() {
+        let stop = AtomicBool::new(false);
+
+        // Fast child exit wakes immediately via pipe POLLHUP without sleeping.
+        let started = Instant::now();
+        let mut ok_cmd = Command::new("/usr/bin/true");
+        run_checked(&mut ok_cmd, Duration::from_secs(5), &stop).unwrap();
+        assert!(
+            started.elapsed() < Duration::from_millis(50),
+            "fast child exit took {:?}",
+            started.elapsed()
+        );
+
+        // Non-zero exit maps to InvalidData refusal promptly.
+        let started = Instant::now();
+        let mut fail_cmd = Command::new("/usr/bin/false");
+        let err = run_checked(&mut fail_cmd, Duration::from_secs(5), &stop).unwrap_err();
+        assert_eq!(err.kind(), io::ErrorKind::InvalidData);
+        assert!(started.elapsed() < Duration::from_millis(50));
+
+        // Timeout kills and reaps a long-running child promptly.
+        let started = Instant::now();
+        let mut slow_cmd = Command::new("/bin/sleep");
+        slow_cmd.arg("30");
+        let err = run_checked(&mut slow_cmd, Duration::from_millis(25), &stop).unwrap_err();
+        assert_eq!(err.kind(), io::ErrorKind::TimedOut);
+        assert!(started.elapsed() < Duration::from_millis(200));
+
+        // Stop cancellation kills and reaps promptly even while waiting.
+        let stop_arc = Arc::new(AtomicBool::new(false));
+        let trigger = Arc::clone(&stop_arc);
+        let killer = std::thread::spawn(move || {
+            let _ = nix::poll::poll(&mut [], nix::poll::PollTimeout::from(10u16));
+            trigger.store(true, Ordering::Release);
+        });
+        let started = Instant::now();
+        let mut cancel_cmd = Command::new("/bin/sleep");
+        cancel_cmd.arg("30");
+        let err = run_checked(&mut cancel_cmd, Duration::from_secs(5), &stop_arc).unwrap_err();
+        killer.join().unwrap();
+        assert_eq!(err.kind(), io::ErrorKind::Interrupted);
+        assert!(started.elapsed() < Duration::from_millis(200));
     }
 }
