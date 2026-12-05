@@ -27,6 +27,7 @@ impl Session {
             ),
             audio_clip_waveforms: std::cell::RefCell::new(BTreeMap::new()),
             shutdown,
+            wake_signal: Arc::new(service::WakeSignal::default()),
             editor: Editor::new(
                 Project::new(sample_rate)?.with_auto_first_section()?,
                 history_capacity,
@@ -438,6 +439,7 @@ impl Session {
             ),
             audio_clip_waveforms: std::cell::RefCell::new(BTreeMap::new()),
             shutdown,
+            wake_signal: Arc::new(service::WakeSignal::default()),
             editor,
             sine_table,
             media,
@@ -469,6 +471,11 @@ impl Session {
         self.audio_transforms =
             hex_engine::audio_transform::AudioTransformPreparation::new(Arc::clone(&shutdown));
         self.shutdown = shutdown;
+        self
+    }
+
+    pub(crate) fn with_wake_signal(mut self, wake_signal: Arc<service::WakeSignal>) -> Self {
+        self.wake_signal = wake_signal;
         self
     }
 }

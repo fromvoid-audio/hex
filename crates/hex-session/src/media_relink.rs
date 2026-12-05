@@ -238,6 +238,7 @@ impl Session {
         let limits = self.native_reservation;
         let max_frames = self.max_resident_frames;
         let shutdown = &self.shutdown;
+        let wake = &self.wake_signal;
         let (_, revision) = self.editor.execute_prepared(
             Command::from(hex_project::ClipCommand::RelinkAssets(paths)),
             |candidate| {
@@ -253,6 +254,7 @@ impl Session {
                         limits,
                         max_frames,
                         shutdown,
+                        wake,
                         previous,
                     },
                     &mut admit,

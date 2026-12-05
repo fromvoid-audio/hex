@@ -555,6 +555,7 @@ impl Session {
         let limits = self.native_reservation;
         let max_frames = self.max_resident_frames;
         let shutdown = &self.shutdown;
+        let wake = &self.wake_signal;
         let (_, (created, prepared)) = self.editor.execute_grouped_audio_imports_prepared(
             commands,
             hex_project::AudioImportWarp::Off,
@@ -588,6 +589,7 @@ impl Session {
                         limits,
                         max_frames,
                         shutdown,
+                        wake,
                         previous,
                     },
                     &mut admit,

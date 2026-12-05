@@ -2571,11 +2571,14 @@ fn switch_rebase_reports_refusal_replacement_and_cancellation_without_a_new_prev
         ),
     ] {
         *observed.readiness.lock().unwrap() = Some(readiness);
-        let error =
-            crate::service::publication_wait::wait_for_switch_rebase(&mut audio, source, || {
-                cancelled
-            })
-            .unwrap_err();
+        let wake = crate::service::WakeSignal::default();
+        let error = crate::service::publication_wait::wait_for_switch_rebase(
+            &mut audio,
+            source,
+            &wake,
+            || cancelled,
+        )
+        .unwrap_err();
         assert!(error.to_string().contains(reason), "{error}");
     }
     assert!(observed.publications.lock().unwrap().is_empty());

@@ -391,6 +391,7 @@ pub(in crate::service) fn prepare_import_playback(
                 sink,
                 source,
                 input.shutdown,
+                input.wake,
                 None,
                 true,
                 None,

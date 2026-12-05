@@ -359,6 +359,7 @@ impl Service {
         } = config;
         let recovery_slot = recovery.clone();
         let shutdown = Arc::new(AtomicBool::new(false));
+        let worker_wake_signal = Arc::new(WakeSignal::default());
         let session = if audio.is_none() {
             Some(
                 Session::new_with_overview_budget(
@@ -372,7 +373,8 @@ impl Service {
                     None => Ok(session),
                 })
                 .map_err(ServiceError::Session)?
-                .with_shutdown(Arc::clone(&shutdown)),
+                .with_shutdown(Arc::clone(&shutdown))
+                .with_wake_signal(Arc::clone(&worker_wake_signal)),
             )
         } else {
             None
@@ -421,8 +423,8 @@ impl Service {
         let worker_export_drain = Arc::clone(&export_drain_signal);
         let outcome_drain_signal = Arc::new(WakeSignal::default());
         let worker_outcome_drain = Arc::clone(&outcome_drain_signal);
-        let worker_wake_signal = Arc::new(WakeSignal::default());
         let worker_wake = Arc::clone(&worker_wake_signal);
+        let worker_session_wake = Arc::clone(&worker_wake_signal);
         let worker_exited = Arc::new(WakeSignal::default());
         let worker_exit_notify = Arc::clone(&worker_exited);
         let export_recovery = crate::ExportRecoveryJournal::new(
@@ -544,7 +546,9 @@ impl Service {
                                 return;
                             }
                         };
-                        session.with_shutdown(worker_shutdown)
+                        session
+                            .with_shutdown(worker_shutdown)
+                            .with_wake_signal(worker_session_wake)
                     }
                 };
                 run_worker(WorkerInit {
@@ -567,10 +571,10 @@ impl Service {
         Ok(Self {
             #[cfg(test)]
             export_test_hook,
-            requests: Some(request_cancellation::Sender::new(
-                request_tx,
-                document_intent,
-            )),
+            requests: Some(
+                request_cancellation::Sender::new(request_tx, document_intent)
+                    .with_wake_signal(Arc::clone(&worker_wake_signal)),
+            ),
             clip_audition,
             diagnostics: Arc::clone(&diagnostics),
             events: diagnostics::EventReceiver::with_closed(

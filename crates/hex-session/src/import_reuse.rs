@@ -175,6 +175,7 @@ impl Session {
                     limits: self.native_reservation,
                     max_frames: self.max_resident_frames,
                     shutdown: &self.shutdown,
+                    wake: &self.wake_signal,
                     previous,
                 })
             },

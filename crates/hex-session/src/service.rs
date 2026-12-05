@@ -68,7 +68,7 @@ mod export_lane;
 mod resident_limit_tests;
 mod shutdown;
 mod wake_signal;
-use wake_signal::WakeSignal;
+pub(crate) use wake_signal::WakeSignal;
 #[cfg(test)]
 mod startup_failure_tests;
 pub use shutdown::{DROP_SHUTDOWN_BOUND, ShutdownError};

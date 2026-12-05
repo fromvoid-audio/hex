@@ -268,6 +268,7 @@ pub(super) fn acquire_position(
     sink: &mut dyn WorkerAudioSink,
     context: hex_engine::AudioSourceContext,
     shutdown: &AtomicBool,
+    wake: &WakeSignal,
     cancel: Option<&hex_export::ExportControl>,
     allow_playing: bool,
     prefence: Option<Prefence>,
@@ -290,25 +291,36 @@ pub(super) fn acquire_position(
             sink,
             context,
             shutdown,
+            wake,
             cancel,
             allow_playing,
-            FENCE_DEADLINE,
+            FenceTiming {
+                deadline: FENCE_DEADLINE,
+                poll_interval: FENCE_POLL,
+            },
         ),
     }
+}
+
+struct FenceTiming {
+    deadline: Duration,
+    poll_interval: Duration,
 }
 
 fn acquire_position_within(
     sink: &mut dyn WorkerAudioSink,
     context: hex_engine::AudioSourceContext,
     shutdown: &AtomicBool,
+    wake: &WakeSignal,
     cancel: Option<&hex_export::ExportControl>,
     allow_playing: bool,
-    deadline: Duration,
+    timing: FenceTiming,
 ) -> Result<ArrangementEditPosition, SessionError> {
     sink.begin_section_edit(context, allow_playing)
         .map_err(SessionError::NativeAudio)?;
-    let deadline = Instant::now() + deadline;
+    let deadline = Instant::now() + timing.deadline;
     loop {
+        let seq = wake.snapshot();
         if let Some(result) = sink.section_edit_ready() {
             return result.map_err(|reason| {
                 sink.cancel_section_edit();
@@ -319,13 +331,17 @@ fn acquire_position_within(
             sink.cancel_section_edit();
             return Err(SessionError::Invalid(CANCELLED));
         }
-        if Instant::now() >= deadline {
+        let Some(remaining) = deadline.checked_duration_since(Instant::now()) else {
+            sink.cancel_section_edit();
+            return Err(SessionError::Invalid(NOT_ACKNOWLEDGED));
+        };
+        if remaining.is_zero() {
             sink.cancel_section_edit();
             return Err(SessionError::Invalid(NOT_ACKNOWLEDGED));
         }
         // No project mutation can interleave on this sole worker. Device and UI
         // threads remain independent; there is no async runtime or callback wait.
-        thread::sleep(FENCE_POLL);
+        wake.wait_since(seq, remaining.min(timing.poll_interval));
     }
 }
 
@@ -370,11 +386,13 @@ mod tests {
     #[test]
     fn silent_callback_refuses_within_the_fence_deadline_and_releases_the_lease() {
         let mut sink = SilentCallback::default();
+        let wake = WakeSignal::default();
         let started = Instant::now();
         let error = acquire_position(
             &mut sink,
             CONTEXT,
             &AtomicBool::new(false),
+            &wake,
             None,
             true,
             None,
@@ -393,9 +411,18 @@ mod tests {
     #[test]
     fn shutdown_refuses_without_waiting_for_the_deadline() {
         let mut sink = SilentCallback::default();
+        let wake = WakeSignal::default();
         let started = Instant::now();
-        let error = acquire_position(&mut sink, CONTEXT, &AtomicBool::new(true), None, true, None)
-            .expect_err("shutdown");
+        let error = acquire_position(
+            &mut sink,
+            CONTEXT,
+            &AtomicBool::new(true),
+            &wake,
+            None,
+            true,
+            None,
+        )
+        .expect_err("shutdown");
         assert!(matches!(
             error,
             SessionError::Invalid("arrangement edit cancelled")
@@ -586,10 +613,12 @@ mod tests {
         assert!(matches!(parked.request, Request::Undo));
         assert!(started.elapsed() < FENCE_DEADLINE);
         assert!(sink.cancelled, "the lease is released");
+        let wake = WakeSignal::default();
         let error = acquire_position(
             &mut sink,
             CONTEXT,
             &AtomicBool::new(false),
+            &wake,
             None,
             true,
             fence.take(CONTEXT),
@@ -659,17 +688,141 @@ mod tests {
     #[test]
     fn immediate_answer_completes_without_polling() {
         let mut sink = Immediate::default();
+        let wake = WakeSignal::default();
         let started = Instant::now();
         let position = acquire_position_within(
             &mut sink,
             CONTEXT,
             &AtomicBool::new(false),
+            &wake,
             None,
             false,
-            Duration::ZERO,
+            FenceTiming {
+                deadline: Duration::ZERO,
+                poll_interval: FENCE_POLL,
+            },
         )
         .expect("immediate position");
         assert_eq!((position.frame, position.playing), (7, false));
         assert!(started.elapsed() < Duration::from_millis(10));
+    }
+
+    struct NotifiedCallback {
+        ready: Arc<AtomicBool>,
+        entered: Option<std::sync::mpsc::SyncSender<()>>,
+        cancelled: bool,
+    }
+    impl WorkerAudioSink for NotifiedCallback {
+        fn initialize(&mut self, _: &AtomicBool) -> Result<u32, String> {
+            Ok(48_000)
+        }
+        fn canonical_changed(&mut self, _: Arc<CanonicalAudioSourceSnapshot>) {}
+        fn poll(&mut self) {}
+        fn close(&mut self) {}
+        fn begin_section_edit(
+            &mut self,
+            _: hex_engine::AudioSourceContext,
+            _: bool,
+        ) -> Result<(), String> {
+            Ok(())
+        }
+        fn section_edit_ready(&mut self) -> Option<Result<ArrangementEditPosition, String>> {
+            if let Some(entered) = self.entered.take() {
+                let _ = entered.send(());
+            }
+            self.ready
+                .load(Ordering::Acquire)
+                .then(|| ArrangementEditPosition::from_frames(19, false, None))
+        }
+        fn cancel_section_edit(&mut self) {
+            self.cancelled = true;
+        }
+    }
+
+    #[test]
+    fn acquire_position_wakes_immediately_on_shutdown_and_readiness() {
+        let timing = FenceTiming {
+            deadline: Duration::from_secs(3),
+            poll_interval: Duration::from_secs(2),
+        };
+
+        // Shutdown + wake.notify() breaks out immediately instead of waiting out the 2s poll cap.
+        let shutdown = Arc::new(AtomicBool::new(false));
+        let wake = Arc::new(WakeSignal::default());
+        let (entered_tx, entered_rx) = std::sync::mpsc::sync_channel(1);
+        let mut sink = NotifiedCallback {
+            ready: Arc::new(AtomicBool::new(false)),
+            entered: Some(entered_tx),
+            cancelled: false,
+        };
+        let notifier = {
+            let shutdown = Arc::clone(&shutdown);
+            let wake = Arc::clone(&wake);
+            thread::spawn(move || {
+                entered_rx.recv().unwrap();
+                shutdown.store(true, Ordering::Release);
+                wake.notify();
+            })
+        };
+        let started = Instant::now();
+        let error = acquire_position_within(
+            &mut sink,
+            CONTEXT,
+            &shutdown,
+            &wake,
+            None,
+            true,
+            FenceTiming {
+                deadline: timing.deadline,
+                poll_interval: timing.poll_interval,
+            },
+        )
+        .expect_err("shutdown cancels wait");
+        let elapsed = started.elapsed();
+        notifier.join().unwrap();
+        assert!(matches!(error, SessionError::Invalid(CANCELLED)));
+        assert!(sink.cancelled);
+        assert!(
+            elapsed < Duration::from_millis(100),
+            "expected immediate wake on shutdown, took {elapsed:?}"
+        );
+
+        // Readiness + wake.notify() returns immediately without waiting out the 2s poll cap.
+        let ready = Arc::new(AtomicBool::new(false));
+        let wake = Arc::new(WakeSignal::default());
+        let (entered_tx, entered_rx) = std::sync::mpsc::sync_channel(1);
+        let mut sink = NotifiedCallback {
+            ready: Arc::clone(&ready),
+            entered: Some(entered_tx),
+            cancelled: false,
+        };
+        let notifier = {
+            let ready = Arc::clone(&ready);
+            let wake = Arc::clone(&wake);
+            thread::spawn(move || {
+                entered_rx.recv().unwrap();
+                ready.store(true, Ordering::Release);
+                wake.notify();
+            })
+        };
+        let started = Instant::now();
+        let position = acquire_position_within(
+            &mut sink,
+            CONTEXT,
+            &AtomicBool::new(false),
+            &wake,
+            None,
+            true,
+            timing,
+        )
+        .expect("ready position");
+        let elapsed = started.elapsed();
+        notifier.join().unwrap();
+        assert_eq!((position.frame, position.playing), (19, false));
+        assert!(!sink.cancelled);
+        assert!(
+            elapsed < Duration::from_millis(100),
+            "expected immediate wake on readiness, took {elapsed:?}"
+        );
     }
 }

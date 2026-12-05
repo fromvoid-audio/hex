@@ -32,7 +32,11 @@ pub(super) fn handle(ctx: &mut WorkerDispatch<'_>, request: Request) -> ControlF
             .and_then(|candidate| {
                 project_rate::new_following_interface(candidate, ctx.worker.doc.history_capacity)
             })
-            .map(|candidate| candidate.with_shutdown(Arc::clone(&ctx.worker.doc.session.shutdown)))
+            .map(|candidate| {
+                candidate
+                    .with_shutdown(Arc::clone(&ctx.worker.doc.session.shutdown))
+                    .with_wake_signal(Arc::clone(&ctx.worker.doc.session.wake_signal))
+            })
             .map_err(|reason| reason.to_string());
             let current = ctx.worker.media.compiled.as_ref().map(|(_, p)| {
                 hex_engine::native_device_resources::ControlSamplerSelection {

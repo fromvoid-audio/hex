@@ -119,6 +119,7 @@ pub(super) struct Sender {
     device_defaults_directory: Option<Arc<PathBuf>>,
     channel: SyncSender<QueuedRequest>,
     document_intent: Arc<AtomicU64>,
+    worker_wake_signal: Arc<WakeSignal>,
     single_producer: std::marker::PhantomData<std::cell::Cell<()>>,
 }
 impl Sender {
@@ -127,8 +128,13 @@ impl Sender {
             device_defaults_directory: None,
             channel,
             document_intent,
+            worker_wake_signal: Arc::new(WakeSignal::default()),
             single_producer: std::marker::PhantomData,
         }
+    }
+    pub(super) fn with_wake_signal(mut self, worker_wake_signal: Arc<WakeSignal>) -> Self {
+        self.worker_wake_signal = worker_wake_signal;
+        self
     }
     pub(super) fn set_device_defaults_directory(&mut self, root: PathBuf) {
         self.device_defaults_directory = Some(Arc::new(root));
@@ -207,6 +213,7 @@ impl Sender {
                     // already won its own admission; that remains accepted.
                     self.document_intent.store(next, Ordering::Release);
                 }
+                self.worker_wake_signal.notify();
                 Ok(())
             }
             Err(TrySendError::Full(queued)) => Err(SubmitError::full(queued.request)),
@@ -369,5 +376,19 @@ mod tests {
             matches!(sender.submit(Request::Open(PathBuf::from("closed.hex"))), Err(SubmitError::Closed(request)) if matches!(&*request, Request::Open(path) if path == Path::new("closed.hex")))
         );
         assert_eq!(intent.load(Ordering::Acquire), 0);
+    }
+
+    #[test]
+    fn accepted_document_intent_notifies_worker_wake_signal() {
+        let (channel, _receiver) = mpsc::sync_channel(2);
+        let intent = Arc::new(AtomicU64::new(0));
+        let wake = Arc::new(WakeSignal::default());
+        let sender = Sender::new(channel, Arc::clone(&intent)).with_wake_signal(Arc::clone(&wake));
+        let before = wake.snapshot();
+        sender
+            .submit(Request::Open(PathBuf::from("replacement.hex")))
+            .unwrap();
+        assert_eq!(intent.load(Ordering::Acquire), 1);
+        assert_ne!(wake.snapshot(), before);
     }
 }

@@ -397,6 +397,7 @@ pub(in crate::service) fn bounce_history(
             ..context
         },
         &session.shutdown,
+        &session.wake_signal,
         None,
         true,
         prefence,
