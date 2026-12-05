@@ -2,6 +2,7 @@
 
 mod actions;
 mod pointer;
+mod pointer_lifecycle;
 mod submission;
 
 #[cfg(test)]
