@@ -2909,3 +2909,103 @@ fn factory_library_offline_bootstrap_precedence_upgrade_restore_and_generic_load
         );
     }
 }
+
+#[test]
+fn realtime_callback_guard_protects_render_and_detects_rt_package_drop() {
+    use hex_audio::prepared;
+    use hex_devices::SineTable;
+    use hex_engine::playback::Playback;
+    use hex_engine::{PlaybackCommand, PreparedRevision};
+    use hex_project::Project;
+    use std::sync::Arc;
+
+    assert!(!hex_lattice_contract::is_in_realtime_callback());
+
+    let tmp = TempDir::new("rt-guard");
+    let token = "reviewed-test-fixture-token-v1";
+    let mut policy = AdmissionPolicy::host_default();
+    policy.allow_reviewed_test("hex.factory", sha256_hex(token.as_bytes()));
+    let lib_dir = tmp.path().join("library");
+    let catalog = DevicePackageCatalog::open_and_recover(&lib_dir).unwrap();
+    let archive = build_package(
+        &tmp,
+        "utility_v1.c",
+        "hex.pkg.utility",
+        "utility",
+        DEVICE_KIND_AUDIO_EFFECT,
+        CAP_AUDIO_EFFECT | CAP_PARAMETER_EVENTS | CAP_STATE_PERSISTENCE | CAP_ZERO_LATENCY,
+        token,
+    );
+    let rec = match catalog.install_file(&archive, &policy, None).unwrap() {
+        InstallOutcome::Installed(rec) => rec,
+        other => panic!("expected Installed, got {other:?}"),
+    };
+    let dylib = lib_dir
+        .join(&rec.generation_rel_dir)
+        .join(&rec.native_module_rel_path);
+    let util_def = InstalledPackageEffect::load_on_control(
+        &dylib,
+        rec.publisher_id.clone(),
+        hex_to_bytes32(&rec.package_sha256),
+    )
+    .unwrap();
+    let effects_slice: [&dyn NativeDeviceDefinition; 1] = [&util_def];
+    let effect_reg = NativeDeviceRegistry::new(&effects_slice).unwrap();
+    let state = effect_reg
+        .default_state(DeviceTypeId::new("hex.pkg.utility").unwrap())
+        .unwrap();
+    let tuning = TuningTable::default();
+    let ctx = DevicePreparationContext {
+        sample_rate: 48_000,
+        tuning: &tuning,
+        resources: &EMPTY_DEVICE_RESOURCES,
+    };
+    let Some(PreparedProcessorFactory::Owned(factory)) =
+        util_def.prepare_runtime_factory(&state, &ctx).unwrap()
+    else {
+        panic!("expected owned factory");
+    };
+
+    // 1. Normal prepared Callback::render + control-side retirement must record 0 violations.
+    let before = hex_lattice_contract::realtime_drop_violations();
+    let project = Project::new(48_000).unwrap();
+    let revision = Arc::new(
+        PreparedRevision::prepare(
+            &project,
+            &Default::default(),
+            Arc::new(SineTable::new()),
+            None,
+        )
+        .unwrap(),
+    );
+    let (mut control, mut callback) = prepared::channel(48_000).unwrap();
+    control
+        .publish(Playback::try_from_prepared_with_session(revision).unwrap())
+        .unwrap();
+    control.command(PlaybackCommand::Play).unwrap();
+    let mut out = [[0.0_f32; 2]; 64];
+    callback.render(&mut out).unwrap();
+    assert!(!hex_lattice_contract::is_in_realtime_callback());
+    drop(callback);
+    control.reclaim();
+    drop(control);
+
+    // Control-side runtime creation and drop must record 0 violations.
+    let mut control_rt = factory.create_runtime().unwrap();
+    control_rt.begin_block();
+    control_rt.process_block(&mut out, &EMPTY_DEVICE_RESOURCES);
+    control_rt.commit_block();
+    drop(control_rt);
+    assert_eq!(hex_lattice_contract::realtime_drop_violations(), before);
+
+    // 2. Dropping an installed C ABI runtime inside an active realtime callback guard
+    //    must be intercepted and counted without invoking blocking C destroy/dlclose.
+    let rt_runtime = factory.create_runtime().unwrap();
+    {
+        let _guard = hex_lattice_contract::enter_realtime_callback();
+        assert!(hex_lattice_contract::is_in_realtime_callback());
+        drop(rt_runtime);
+    }
+    assert!(!hex_lattice_contract::is_in_realtime_callback());
+    assert_eq!(hex_lattice_contract::realtime_drop_violations(), before + 1);
+}

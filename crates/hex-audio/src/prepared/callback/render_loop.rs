@@ -17,6 +17,7 @@ struct StreamedBlockTaps<'a, 'b, 'c> {
 
 impl Callback {
     pub fn render(&mut self, output: &mut [Frame]) -> Result<(), Invalid> {
+        let _rt_guard = hex_lattice_contract::enter_realtime_callback();
         let block = self.scheduled_transport();
         let result = self.render_inner(output, block);
         self.release_current_quantum_pins();

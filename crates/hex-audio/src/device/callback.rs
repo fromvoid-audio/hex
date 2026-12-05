@@ -195,6 +195,7 @@ where
     let callback_clock = crate::callback_clock::CallbackClock::prewarm_monotonic();
     let mut previous_callback_start = None;
     let data_callback = move |data: &mut [T], info: &cpal::OutputCallbackInfo| {
+        let _rt_guard = hex_lattice_contract::enter_realtime_callback();
         let Some(owner) = data_guard.owner_mut() else {
             data.fill(T::from_sample(0.0));
             return;
