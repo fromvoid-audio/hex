@@ -3508,7 +3508,7 @@ pub(crate) struct ResidentHarness {
     pub(crate) unavailable: Vec<String>,
     pub(crate) publication_refusals: Vec<String>,
     #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
-    pub(crate) retirement_issues: Vec<(u64, hex_ui::PluginEditorRetirementIssue)>,
+    pub(crate) retirement_issues: Vec<(u64, hex_editor_backend::PluginEditorRetirementIssue)>,
     #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
     pub(crate) degraded_devices: Vec<u64>,
     constructor_submitted: Option<(u64, AudioSourceContext)>,

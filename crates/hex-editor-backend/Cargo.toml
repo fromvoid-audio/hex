@@ -1,0 +1,15 @@
+[package]
+name = "hex-editor-backend"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+hex-audio = { path = "../hex-audio" }
+hex-engine = { path = "../hex-engine" }
+hex-lattice-contract = { path = "../hex-lattice-contract" }
+hex-session = { path = "../hex-session" }
+
+[lints]
+workspace = true

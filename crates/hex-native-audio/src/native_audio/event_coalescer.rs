@@ -2,8 +2,8 @@
 //!
 //! Each event class holds at most one pending slot so backpressure on the UI
 //! channel never drops release/open/observation ordering or accumulates queues.
+use hex_editor_backend::{EditorAudioEvent, EditorPublicationState};
 use hex_engine::AudioSourceContext;
-use hex_ui::{EditorAudioEvent, EditorPublicationState};
 use std::sync::mpsc::{SyncSender, TrySendError};
 
 pub(crate) struct EventCoalescer {
@@ -216,7 +216,7 @@ mod tests {
             "submitted",
             EditorPublicationState::ResidentSubmitted {
                 audio_revision: 42,
-                metadata,
+                metadata: Box::new(metadata),
                 observation,
             },
         );
@@ -305,7 +305,7 @@ mod tests {
         coalescer.pending_parameter = Some(EditorAudioEvent::PluginEditorRetirementIssue {
             project_generation: 1,
             device: 7,
-            issue: hex_ui::PluginEditorRetirementIssue::NeedsDisposition,
+            issue: hex_editor_backend::PluginEditorRetirementIssue::NeedsDisposition,
         });
         coalescer.clear_for_relinquish();
         assert!(coalescer.pending_route.is_none());

@@ -348,7 +348,7 @@ impl EditorView {
                 if let crate::EditorPublicationState::ResidentSubmitted { metadata, .. } =
                     &pending.state
                     && metadata.device_preview.is_some() != metadata.tuning_preview.is_some()
-                    && self.resident_publication_view(*metadata).is_none()
+                    && self.resident_publication_view(**metadata).is_none()
                 {
                     // Audio and canonical events use different bounded queues. Do not label a
                     // transient graph with the canonical view when its matching view is delayed.
@@ -544,9 +544,9 @@ impl EditorView {
             }
             crate::EditorPublicationState::Submitted { audio_revision }
             | crate::EditorPublicationState::ResidentSubmitted { audio_revision, .. } => {
-                let metadata = match state {
+                let metadata = match &state {
                     crate::EditorPublicationState::ResidentSubmitted { metadata, .. } => {
-                        Some(metadata)
+                        Some(**metadata)
                     }
                     _ => None,
                 };

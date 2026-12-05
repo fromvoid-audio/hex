@@ -2,10 +2,10 @@
 use super::*;
 use hex_audio::plugin_worker::{ParameterEdit, ParameterEditKind};
 use hex_audio::{RetiringEditLease, RetiringEditProgress, RetiringEditReceipt};
+use hex_editor_backend::{EditorAudioEvent, PluginEditorRetirementIssue};
 use hex_session::service::{
     RetiringEditorBatch, RetiringEditorCloseBlocker, RetiringEditorEvent, RetiringEditorEventKind,
 };
-use hex_ui::{EditorAudioEvent, PluginEditorRetirementIssue};
 
 const _: () = assert!(
     hex_audio::MAX_RETAINED_EDITOR_EDITS == hex_session::service::MAX_RETIRING_EDITOR_EVENTS

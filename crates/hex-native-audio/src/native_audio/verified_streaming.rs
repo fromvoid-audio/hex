@@ -14,8 +14,8 @@ use hex_audio::{
     AudioCandidateDomainToken, AudioCandidatePreparationToken, AudioCandidateTicket,
     WorkerPreparedOutput,
 };
+use hex_editor_backend::EditorPublicationState;
 use hex_session::{AudioSourceBinding, service::CanonicalAudioSourceSnapshot};
-use hex_ui::EditorPublicationState;
 use std::sync::{Arc, atomic::Ordering::Acquire};
 
 pub(super) struct Domain {

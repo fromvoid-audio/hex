@@ -5,12 +5,12 @@ use crate::{
     native_sources::DomainSources,
 };
 use hex_audio::{AudioCandidatePreparationToken, AudioCandidateTicket, WorkerPreparedOutput};
+use hex_editor_backend::{EditorAudio, EditorAudioEvent, EditorBackend, EditorPublicationState};
 use hex_engine::AudioSourceContext;
 use hex_session::{
     DocumentAudioMode,
     service::{CanonicalAudioSourceSnapshot, Service, WorkerAudioSink},
 };
-use hex_ui::{EditorAudio, EditorAudioEvent, EditorBackend, EditorPublicationState};
 use std::sync::{
     Arc,
     atomic::{AtomicBool, Ordering::Acquire},
