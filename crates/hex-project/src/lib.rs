@@ -649,6 +649,30 @@ impl<T: Clone> std::ops::DerefMut for CowContent<T> {
     }
 }
 
+impl<'a, T> IntoIterator for &'a CowContent<Vec<T>> {
+    type Item = &'a T;
+    type IntoIter = std::slice::Iter<'a, T>;
+
+    fn into_iter(self) -> Self::IntoIter {
+        self.0.iter()
+    }
+}
+
+impl<'a, T: Clone> IntoIterator for &'a mut CowContent<Vec<T>> {
+    type Item = &'a mut T;
+    type IntoIter = std::slice::IterMut<'a, T>;
+
+    fn into_iter(self) -> Self::IntoIter {
+        Arc::make_mut(&mut self.0).iter_mut()
+    }
+}
+
+impl<T> FromIterator<T> for CowContent<Vec<T>> {
+    fn from_iter<I: IntoIterator<Item = T>>(iter: I) -> Self {
+        Self(Arc::new(iter.into_iter().collect()))
+    }
+}
+
 /// Internal copy-on-write payload for [`Track`]. All fields are crate-private;
 /// external callers interact solely through [`Track`] methods.
 #[doc(hidden)]
@@ -913,23 +937,23 @@ impl<'a> Iterator for OrderedDeviceChain<'a> {
 #[derive(Debug, Clone, PartialEq)]
 pub struct Project {
     pub(crate) aliases: Arc<clip_alias::ClipAliases>,
-    pub(crate) native_sources: Vec<NativeSource>,
+    pub(crate) native_sources: CowContent<Vec<NativeSource>>,
     pub(crate) arrangement_sections: CowContent<Vec<ArrangementSection>>,
     pub(crate) auto_first_section: AutoFirstSection,
     pub(crate) arrangement_locators: std::sync::Arc<Vec<ArrangementLocator>>,
     pub(crate) mark_types: std::sync::Arc<Vec<MarkType>>,
     pub(crate) tuning: hex_tuning::ProjectTuning,
-    pub(crate) routing: Vec<ReturnFeed>,
-    pub(crate) audio_feeds: Vec<AudioFeed>,
-    pub(crate) midi_routes: Vec<MidiRoute>,
-    pub(crate) sidechains: Vec<SidechainRoute>,
-    pub(crate) device_output_routes: Vec<DeviceOutputRoute>,
+    pub(crate) routing: CowContent<Vec<ReturnFeed>>,
+    pub(crate) audio_feeds: CowContent<Vec<AudioFeed>>,
+    pub(crate) midi_routes: CowContent<Vec<MidiRoute>>,
+    pub(crate) sidechains: CowContent<Vec<SidechainRoute>>,
+    pub(crate) device_output_routes: CowContent<Vec<DeviceOutputRoute>>,
     pub(crate) import_provenance: Option<ImportProvenance>,
     pub(crate) sample_rate: u32,
     pub(crate) sample_rate_mode: SampleRateMode,
     pub(crate) next_id: u64,
     pub(crate) assets: CowContent<BTreeMap<AssetId, Asset>>,
-    pub(crate) tracks: Vec<Track>,
+    pub(crate) tracks: CowContent<Vec<Track>>,
     pub(crate) returns: CowContent<Vec<ReturnTrack>>,
     pub(crate) session: CowContent<SessionGrid>,
     pub(crate) loop_region: Option<LoopRegion>,
@@ -945,28 +969,28 @@ pub struct Project {
 }
 impl Project {
     pub fn new(sample_rate: u32) -> Result<Self, Invalid> {
-        if !(8_000..=192_000).contains(&sample_rate) {
+        if !hex_lattice_contract::is_supported_device_sample_rate(sample_rate) {
             return Err(Invalid("project sample rate must be 8000..192000 hz"));
         }
         Ok(Self {
             aliases: Arc::default(),
-            native_sources: Vec::new(),
+            native_sources: CowContent::default(),
             arrangement_sections: Default::default(),
             auto_first_section: AutoFirstSection::Manual,
             arrangement_locators: Default::default(),
             mark_types: Default::default(),
             tuning: hex_tuning::ProjectTuning::default(),
-            routing: Vec::new(),
-            audio_feeds: Vec::new(),
-            midi_routes: Vec::new(),
-            sidechains: Vec::new(),
-            device_output_routes: Vec::new(),
+            routing: CowContent::default(),
+            audio_feeds: CowContent::default(),
+            midi_routes: CowContent::default(),
+            sidechains: CowContent::default(),
+            device_output_routes: CowContent::default(),
             sample_rate,
             sample_rate_mode: SampleRateMode::Fixed,
             next_id: 1,
             import_provenance: None,
             assets: CowContent::default(),
-            tracks: Vec::new(),
+            tracks: CowContent::default(),
             returns: CowContent::default(),
             session: CowContent::default(),
             loop_region: None,

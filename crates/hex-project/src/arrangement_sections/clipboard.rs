@@ -1033,7 +1033,7 @@ pub(super) fn paste(
     )?;
 
     project.next_id = next_id;
-    project.tracks = tracks;
+    project.tracks = tracks.into();
     project.tempo_map = new_tempo.into();
     project.meter_map = new_meter;
     project.loop_region = loop_region;

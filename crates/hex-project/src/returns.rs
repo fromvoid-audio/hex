@@ -419,9 +419,24 @@ mod tests {
         let baseline = editor.project().clone();
         assert!(baseline.returns.ptr_eq(&editor.project().returns));
         assert!(baseline.main_devices.ptr_eq(&editor.project().main_devices));
+        assert!(baseline.tracks.ptr_eq(&editor.project().tracks));
+        assert!(
+            baseline
+                .native_sources
+                .ptr_eq(&editor.project().native_sources)
+        );
+        assert!(baseline.routing.ptr_eq(&editor.project().routing));
+        assert!(baseline.audio_feeds.ptr_eq(&editor.project().audio_feeds));
+        assert!(baseline.midi_routes.ptr_eq(&editor.project().midi_routes));
+        assert!(baseline.sidechains.ptr_eq(&editor.project().sidechains));
+        assert!(
+            baseline
+                .device_output_routes
+                .ptr_eq(&editor.project().device_output_routes)
+        );
 
         // Unrelated track gain and track-device edits must preserve Arc sharing on
-        // returns and main_devices without cloning their device chains.
+        // returns, routing collections, native_sources, and main_devices.
         editor
             .execute(Command::from(crate::TrackCommand::Gain {
                 track,
@@ -436,9 +451,24 @@ mod tests {
             .unwrap();
         assert!(baseline.returns.ptr_eq(&editor.project().returns));
         assert!(baseline.main_devices.ptr_eq(&editor.project().main_devices));
+        assert!(
+            baseline
+                .native_sources
+                .ptr_eq(&editor.project().native_sources)
+        );
+        assert!(baseline.routing.ptr_eq(&editor.project().routing));
+        assert!(baseline.audio_feeds.ptr_eq(&editor.project().audio_feeds));
+        assert!(baseline.midi_routes.ptr_eq(&editor.project().midi_routes));
+        assert!(baseline.sidechains.ptr_eq(&editor.project().sidechains));
+        assert!(
+            baseline
+                .device_output_routes
+                .ptr_eq(&editor.project().device_output_routes)
+        );
 
-        // Dragging a return fader detaches the returns vec, but keeps the return's
-        // device chain and project main_devices shared in O(1).
+        let before_return_gain = editor.project().clone();
+        // Dragging a return fader detaches the returns vec, but keeps tracks,
+        // routing collections, the return's device chain, and main_devices shared in O(1).
         editor
             .execute(Command::from(crate::TrackCommand::ReturnGain {
                 return_track: bus,
@@ -446,6 +476,7 @@ mod tests {
             }))
             .unwrap();
         assert!(!baseline.returns.ptr_eq(&editor.project().returns));
+        assert!(before_return_gain.tracks.ptr_eq(&editor.project().tracks));
         assert!(
             baseline.returns[0]
                 .devices

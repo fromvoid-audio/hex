@@ -28,8 +28,8 @@ pub fn converted_frame_count(
     if source_frames == 0 {
         return Err(Invalid("source must contain frames"));
     }
-    if !(8_000..=192_000).contains(&source_sample_rate)
-        || !(8_000..=192_000).contains(&project_sample_rate)
+    if !hex_lattice_contract::is_supported_device_sample_rate(source_sample_rate)
+        || !hex_lattice_contract::is_supported_device_sample_rate(project_sample_rate)
     {
         return Err(Invalid("sample rates must be 8000..192000 hz"));
     }

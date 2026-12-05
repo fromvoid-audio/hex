@@ -74,18 +74,7 @@ impl Project {
         &mut self,
         mut command: Command,
     ) -> Result<Created, Invalid> {
-        while matches!(
-            command.as_automation(),
-            Some(AutomationCommand::WithLockedAutomation(_))
-        ) {
-            let Command::Automation(inner_auto) = command else {
-                unreachable!()
-            };
-            let AutomationCommand::WithLockedAutomation(inner) = *inner_auto else {
-                unreachable!()
-            };
-            command = *inner;
-        }
+        command = command.into_unlocked();
         let locked = crate::time_range::AutomationPolicy::Locked;
         match command {
             Command::Clip(clip_cmd) => match *clip_cmd {

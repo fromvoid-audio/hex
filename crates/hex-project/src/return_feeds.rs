@@ -157,7 +157,7 @@ impl Project {
             });
         }
         base.validate_routing_proposal(&edges)?;
-        base.routing = feeds.clone();
+        base.routing = feeds.clone().into();
         base.adopt_playable_snapshot(snapshot)?;
         Ok(feeds)
     }
@@ -172,7 +172,7 @@ impl Project {
             .snapshot()
             .with_return_feed(source, destination, gain)?;
         let feeds = Self::validate_return_feed_snapshot(&candidate)?;
-        self.routing = feeds;
+        self.routing = feeds.into();
         self.next_id = candidate.next_id;
         Ok(Created::None)
     }

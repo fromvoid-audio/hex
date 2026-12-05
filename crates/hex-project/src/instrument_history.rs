@@ -465,7 +465,10 @@ mod tests {
                     }
                     7 => next.master_gain = 0.5,
                     8 => next.tracks[0].instrument_position = Some(1),
-                    9 => next.tracks.push(next.tracks[0].clone()),
+                    9 => {
+                        let duplicate = next.tracks[0].clone();
+                        next.tracks.push(duplicate);
+                    }
                     10 => next.tracks[0].retained_source_path = true,
                     _ => panic!("case"),
                 }

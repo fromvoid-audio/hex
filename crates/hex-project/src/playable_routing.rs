@@ -256,8 +256,8 @@ impl Project {
                 destination: TrackId(route.destination),
             });
         }
-        self.audio_feeds = audio;
-        self.midi_routes = midi;
+        self.audio_feeds = audio.into();
+        self.midi_routes = midi.into();
         self.validate_playable_routes()
     }
     pub fn has_custom_track_io(&self) -> bool {

@@ -141,133 +141,137 @@ fn propagate_midi(
 
 impl Plan {
     pub(crate) fn capture(project: &Project, command: &mut Command) -> Result<Self, Invalid> {
-        let command = command.unwrap_locked_mut();
-        let explicit = matches!(
-            command.as_clip(),
-            Some(
-                ClipCommand::DuplicateAliasClips(_)
-                    | ClipCommand::DuplicateAliasClipsAt { .. }
-                    | ClipCommand::DuplicateAliasClipToNewTrack { .. }
-                    | ClipCommand::MakeClipsUnique(_)
-                    | ClipCommand::ApplyClipSettingsToAliases(_)
-                    | ClipCommand::DuplicateSessionCell { alias: true, .. }
-            )
-        );
-        if !project.has_clip_aliases() {
-            return Ok(Self {
-                writes: Vec::new(),
-                explicit,
-            });
-        }
-        let inspect = match command.clip_scope() {
-            ClipCommandScope::Unrelated => {
-                matches!(
-                    command.as_track(),
-                    Some(
-                        TrackCommand::RemoveTrack(_)
-                            | TrackCommand::RemoveTracks(_)
-                            | TrackCommand::SetProjectTempo { .. }
-                            | TrackCommand::SetTempoPoint { .. }
-                    )
-                ) || matches!(
-                    command.as_clip(),
-                    Some(
-                        ClipCommand::ImportPreparedAudioClipWithOverwrite { .. }
-                            | ClipCommand::ImportPreparedSessionAudioClip { .. }
-                            | ClipCommand::CommitArrangementBounce { .. }
-                            | ClipCommand::RemoveScene(_)
-                            | ClipCommand::ClearSessionCell { .. }
-                            | ClipCommand::SetSessionStopCell { .. }
-                            | ClipCommand::MoveSessionCell { .. }
-                    )
-                ) || matches!(
-                    command.as_clip(),
-                    Some(ClipCommand::ImportExistingAudio { placement, .. })
-                        if placement.may_replace_clips()
+        command.with_unlocked_mut(|command| {
+            let explicit = matches!(
+                command.as_clip(),
+                Some(
+                    ClipCommand::DuplicateAliasClips(_)
+                        | ClipCommand::DuplicateAliasClipsAt { .. }
+                        | ClipCommand::DuplicateAliasClipToNewTrack { .. }
+                        | ClipCommand::MakeClipsUnique(_)
+                        | ClipCommand::ApplyClipSettingsToAliases(_)
+                        | ClipCommand::DuplicateSessionCell { alias: true, .. }
                 )
+            );
+            if !project.has_clip_aliases() {
+                return Ok(Self {
+                    writes: Vec::new(),
+                    explicit,
+                });
             }
-            ClipCommandScope::Property { edit, .. } => {
-                shared(&edit) || matches!(edit, ClipEdit::Delete)
-            }
-            _ => true,
-        } || explicit;
-        if !inspect {
-            return Ok(Self {
-                writes: Vec::new(),
-                explicit,
-            });
-        }
-        let mut writes = Vec::new();
-        if let Some(ClipCommand::EditClips { clips, edit }) = command.as_clip_mut()
-            && shared(edit)
-        {
-            // Validate distinct placement IDs before coalescing peer writes.
-            crate::clip_selection_edit::selection_ids(clips)?;
-            let audio_source = |clip| {
-                project.clip_alias(clip).filter(|id| {
-                    matches!(project.aliases.sources.get(id), Some(Content::Audio { .. }))
-                })
-            };
-            let mut sources = BTreeSet::new();
-            clips.retain(|clip| audio_source(*clip).is_none_or(|source| sources.insert(source)));
-            for clip in clips.iter().copied() {
-                if let Some(source) = audio_source(clip) {
-                    writes.push(Write {
-                        source,
-                        clip,
-                        command: edit.audio_command(project, clip)?,
-                        before_audio: project.clip(clip).cloned(),
-                        prefix: BeatTime::ZERO,
-                    });
-                }
-            }
-        } else {
-            let clip = match command.clip_scope() {
-                ClipCommandScope::Property { clip, edit } if shared(&edit) => Some(clip),
-                ClipCommandScope::FocusedSource { clip }
-                | ClipCommandScope::FocusedSnapshot { clip } => Some(clip),
-                ClipCommandScope::FocusedNote { note } => {
-                    crate::midi::find_note_source(project, note).map(|(clip, _)| clip)
-                }
-                ClipCommandScope::Geometry { clip }
-                    if matches!(
-                        command.as_midi(),
+            let inspect = match command.clip_scope() {
+                ClipCommandScope::Unrelated => {
+                    matches!(
+                        command.as_track(),
                         Some(
-                            MidiCommand::TrimMidiClipEdge { .. }
-                                | MidiCommand::StretchMidiClipEdge { .. }
-                                | MidiCommand::ResizeMidiClipView { .. }
+                            TrackCommand::RemoveTrack(_)
+                                | TrackCommand::RemoveTracks(_)
+                                | TrackCommand::SetProjectTempo { .. }
+                                | TrackCommand::SetTempoPoint { .. }
                         )
                     ) || matches!(
                         command.as_clip(),
-                        Some(ClipCommand::StretchAudioClipEdge { .. })
-                    ) =>
-                {
-                    Some(clip)
+                        Some(
+                            ClipCommand::ImportPreparedAudioClipWithOverwrite { .. }
+                                | ClipCommand::ImportPreparedSessionAudioClip { .. }
+                                | ClipCommand::CommitArrangementBounce { .. }
+                                | ClipCommand::RemoveScene(_)
+                                | ClipCommand::ClearSessionCell { .. }
+                                | ClipCommand::SetSessionStopCell { .. }
+                                | ClipCommand::MoveSessionCell { .. }
+                        )
+                    ) || matches!(
+                        command.as_clip(),
+                        Some(ClipCommand::ImportExistingAudio { placement, .. })
+                            if placement.may_replace_clips()
+                    )
                 }
-                _ => None,
-            };
-            if let Some(clip) = clip
-                && let Some(source) = project.clip_alias(clip)
-            {
-                let prefix = match command.as_midi() {
-                    Some(MidiCommand::TrimMidiClipEdge { edge, beat, .. }) => project
-                        .midi_clip(clip)
-                        .ok_or(Invalid("alias trim member missing"))?
-                        .preview_edge_trim(*edge, *beat)?
-                        .source_prefix(),
-                    Some(MidiCommand::UpdateMidiNotesWithSourcePrefix { prefix, .. }) => *prefix,
-                    _ => BeatTime::ZERO,
-                };
-                writes.push(Write {
-                    source,
-                    clip,
-                    command: command.clone(),
-                    before_audio: project.clip(clip).cloned(),
-                    prefix,
+                ClipCommandScope::Property { edit, .. } => {
+                    shared(&edit) || matches!(edit, ClipEdit::Delete)
+                }
+                _ => true,
+            } || explicit;
+            if !inspect {
+                return Ok(Self {
+                    writes: Vec::new(),
+                    explicit,
                 });
             }
-        }
-        Ok(Self { writes, explicit })
+            let mut writes = Vec::new();
+            if let Some(ClipCommand::EditClips { clips, edit }) = command.as_clip_mut()
+                && shared(edit)
+            {
+                // Validate distinct placement IDs before coalescing peer writes.
+                crate::clip_selection_edit::selection_ids(clips)?;
+                let audio_source = |clip| {
+                    project.clip_alias(clip).filter(|id| {
+                        matches!(project.aliases.sources.get(id), Some(Content::Audio { .. }))
+                    })
+                };
+                let mut sources = BTreeSet::new();
+                clips
+                    .retain(|clip| audio_source(*clip).is_none_or(|source| sources.insert(source)));
+                for clip in clips.iter().copied() {
+                    if let Some(source) = audio_source(clip) {
+                        writes.push(Write {
+                            source,
+                            clip,
+                            command: edit.audio_command(project, clip)?,
+                            before_audio: project.clip(clip).cloned(),
+                            prefix: BeatTime::ZERO,
+                        });
+                    }
+                }
+            } else {
+                let clip = match command.clip_scope() {
+                    ClipCommandScope::Property { clip, edit } if shared(&edit) => Some(clip),
+                    ClipCommandScope::FocusedSource { clip }
+                    | ClipCommandScope::FocusedSnapshot { clip } => Some(clip),
+                    ClipCommandScope::FocusedNote { note } => {
+                        crate::midi::find_note_source(project, note).map(|(clip, _)| clip)
+                    }
+                    ClipCommandScope::Geometry { clip }
+                        if matches!(
+                            command.as_midi(),
+                            Some(
+                                MidiCommand::TrimMidiClipEdge { .. }
+                                    | MidiCommand::StretchMidiClipEdge { .. }
+                                    | MidiCommand::ResizeMidiClipView { .. }
+                            )
+                        ) || matches!(
+                            command.as_clip(),
+                            Some(ClipCommand::StretchAudioClipEdge { .. })
+                        ) =>
+                    {
+                        Some(clip)
+                    }
+                    _ => None,
+                };
+                if let Some(clip) = clip
+                    && let Some(source) = project.clip_alias(clip)
+                {
+                    let prefix = match command.as_midi() {
+                        Some(MidiCommand::TrimMidiClipEdge { edge, beat, .. }) => project
+                            .midi_clip(clip)
+                            .ok_or(Invalid("alias trim member missing"))?
+                            .preview_edge_trim(*edge, *beat)?
+                            .source_prefix(),
+                        Some(MidiCommand::UpdateMidiNotesWithSourcePrefix { prefix, .. }) => {
+                            *prefix
+                        }
+                        _ => BeatTime::ZERO,
+                    };
+                    writes.push(Write {
+                        source,
+                        clip,
+                        command: command.clone(),
+                        before_audio: project.clip(clip).cloned(),
+                        prefix,
+                    });
+                }
+            }
+            Ok(Self { writes, explicit })
+        })
     }
     /// History supplies a validated base. Metadata edits often share every
     /// clip payload and the entire link registry with that base.

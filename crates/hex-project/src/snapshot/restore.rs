@@ -373,7 +373,7 @@ impl Project {
         }
         project.next_id = snapshot.next_id;
         project.assets = assets.into();
-        project.tracks = tracks;
+        project.tracks = tracks.into();
         project.returns = returns.into();
         project.main_devices = main_devices.into();
         project.session = session.into();
@@ -422,7 +422,7 @@ impl Project {
             candidate.return_feeds = return_feeds;
             candidate.audio_feeds = audio_feeds;
             candidate.midi_routes = midi_routes;
-            project.routing = Self::validate_return_feed_snapshot(&candidate)?;
+            project.routing = Self::validate_return_feed_snapshot(&candidate)?.into();
             project.adopt_playable_snapshot(&candidate)?;
         }
         if !sidechains.is_empty() {
