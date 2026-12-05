@@ -1,9 +1,6 @@
 //! Single-pass unified capability-manifest encode and decode.
 use super::audio::{AliasesSer, SessionSer};
-use super::capabilities::{
-    capabilities_for, contains_clap_device_state, contains_fade_endpoint_floors,
-    validate_declared_capabilities,
-};
+use super::capabilities::{capabilities_for, validate_declared_capabilities};
 use super::devices::{
     AssetDe, AssetSer, AudioFeedDto, DeviceDe, DeviceOutputRouteDto, DeviceSer, FrozenTrackDto,
     LocatorSer, LoopRegionDto, MeterPointDto, MidiRouteDto, NativeSourceDe, NativeSourceSer,
@@ -14,20 +11,17 @@ use super::dto::{
     AutoFirstSectionDto, DocumentDe, DocumentSer, FocalRangeDto, MarkTypeDto, ProjectSer,
     SceneFollowActionDto, TrackFocalRangesDto, TrackMidiProcessorSer,
 };
+use super::features::{validate_manifest_post_decode, validate_manifest_pre_decode};
 use super::{SliceSeq, invalid};
 use crate::{
-    AUTO_FIRST_SECTION_SCHEMA_VERSION, AUTOMATION_CURVES_AND_FREEZE_SCHEMA_VERSION,
-    CAPABILITY_MANIFEST_SCHEMA_VERSION, CLAP_DEVICE_STATE_SCHEMA_VERSION,
-    DEVICE_OUTPUT_ROUTES_SCHEMA_VERSION, FADE_ENDPOINT_FLOORS_SCHEMA_VERSION,
-    LINKED_SCENE_PLACEMENTS_SCHEMA_VERSION, MAX_PROJECT_DOCUMENT_BYTES,
-    MIDI_PROCESSOR_SCHEMA_VERSION, NOTE_SNAPSHOTS_MODULATOR_SCHEMA_VERSION, Project,
-    SESSION_FOLLOW_ACTION_SCHEMA_VERSION, StorageError, TRACK_FOCAL_RANGES_SCHEMA_VERSION,
-    TRACK_IO_ROUTING_SCHEMA_VERSION, TRACK_MARK_TYPES_SCHEMA_VERSION,
+    CAPABILITY_MANIFEST_SCHEMA_VERSION, MAX_PROJECT_DOCUMENT_BYTES, Project, StorageError,
+    TRACK_MARK_TYPES_SCHEMA_VERSION,
 };
 use hex_project::{MeterPoint, Snapshot, TempoPoint};
 use std::collections::{BTreeMap, BTreeSet};
 
-/// Encode `project` directly as a single-pass unified schema 126 document.
+/// Encode `project` directly as a single-pass unified capability-manifest document
+/// (`CAPABILITY_MANIFEST_SCHEMA_VERSION..=NEWEST_SCHEMA_VERSION`).
 pub(crate) fn encode(project: &Project) -> Result<Vec<u8>, StorageError> {
     let aliases_snapshot = project.clip_aliases_snapshot();
     let capabilities = capabilities_for(project);
@@ -210,154 +204,7 @@ pub(crate) fn decode_with_metadata(bytes: &[u8]) -> Result<crate::DecodedDocumen
         ));
     }
     validate_declared_capabilities(&document.capabilities)?;
-    if document.version == CAPABILITY_MANIFEST_SCHEMA_VERSION
-        && document
-            .capabilities
-            .iter()
-            .any(|cap| cap == "midi_expression")
-    {
-        return Err(StorageError::Invalid(
-            "schema 126 cannot declare midi_expression capability",
-        ));
-    }
-    if document.version < AUTOMATION_CURVES_AND_FREEZE_SCHEMA_VERSION
-        && document
-            .capabilities
-            .iter()
-            .any(|cap| cap == "automation_curves_and_freeze")
-    {
-        return Err(StorageError::Invalid(
-            "schemas before 128 cannot declare automation_curves_and_freeze capability",
-        ));
-    }
-    if document.version < TRACK_IO_ROUTING_SCHEMA_VERSION
-        && (document
-            .capabilities
-            .iter()
-            .any(|cap| cap == "track_io_routing")
-            || !document.project.track_io.is_empty())
-    {
-        return Err(StorageError::Invalid(
-            "schemas before 129 cannot carry track_io_routing",
-        ));
-    }
-    if document.version < SESSION_FOLLOW_ACTION_SCHEMA_VERSION
-        && (document
-            .capabilities
-            .iter()
-            .any(|cap| cap == "session_follow_action")
-            || !document.project.scene_follow_actions.is_empty())
-    {
-        return Err(StorageError::Invalid(
-            "schemas before 130 cannot carry session_follow_action",
-        ));
-    }
-    if document.version < LINKED_SCENE_PLACEMENTS_SCHEMA_VERSION
-        && (document
-            .capabilities
-            .iter()
-            .any(|cap| cap == "linked_scene_placements")
-            || document
-                .project
-                .arrangement_sections
-                .iter()
-                .any(|section| section.linked_scene_id.is_some()))
-    {
-        return Err(StorageError::Invalid(
-            "schemas before 131 cannot carry linked_scene_placements",
-        ));
-    }
-    if document.version < MIDI_PROCESSOR_SCHEMA_VERSION
-        && (document
-            .capabilities
-            .iter()
-            .any(|cap| cap == "midi_processor")
-            || !document.project.track_midi_processors.is_empty())
-    {
-        return Err(StorageError::Invalid(
-            "schemas before 132 cannot carry midi_processor",
-        ));
-    }
-    if document.version < DEVICE_OUTPUT_ROUTES_SCHEMA_VERSION
-        && (document
-            .capabilities
-            .iter()
-            .any(|cap| cap == "device_output_routes")
-            || !document.project.device_output_routes.is_empty())
-    {
-        return Err(StorageError::Invalid(
-            "schemas before 133 cannot carry device_output_routes",
-        ));
-    }
-    if document.version < AUTO_FIRST_SECTION_SCHEMA_VERSION
-        && (document
-            .capabilities
-            .iter()
-            .any(|cap| cap == "auto_first_section")
-            || document.project.auto_first_section.is_some())
-    {
-        return Err(StorageError::Invalid(
-            "schemas before 134 cannot carry auto_first_section",
-        ));
-    }
-    if document.version < TRACK_FOCAL_RANGES_SCHEMA_VERSION
-        && (document
-            .capabilities
-            .iter()
-            .any(|cap| cap == "track_focal_ranges")
-            || !document.project.track_focal_ranges.is_empty())
-    {
-        return Err(StorageError::Invalid(
-            "schemas before 135 cannot carry track_focal_ranges",
-        ));
-    }
-    if document.version < FADE_ENDPOINT_FLOORS_SCHEMA_VERSION
-        && document
-            .capabilities
-            .iter()
-            .any(|cap| cap == "fade_endpoint_floors")
-    {
-        return Err(StorageError::Invalid(
-            "schemas before 136 cannot carry fade_endpoint_floors",
-        ));
-    }
-    if document.version < TRACK_MARK_TYPES_SCHEMA_VERSION
-        && (document
-            .capabilities
-            .iter()
-            .any(|cap| cap == "track_mark_types")
-            || !document.project.mark_types.is_empty()
-            || document
-                .project
-                .track_focal_ranges
-                .iter()
-                .any(|entry| entry.ranges.iter().any(|range| range.mark_type.is_some())))
-    {
-        return Err(StorageError::Invalid(
-            "schemas before 137 cannot carry track_mark_types",
-        ));
-    }
-
-    if document.version < NOTE_SNAPSHOTS_MODULATOR_SCHEMA_VERSION
-        && document
-            .capabilities
-            .iter()
-            .any(|cap| cap == "note_snapshots_modulator")
-    {
-        return Err(StorageError::Invalid(
-            "schemas before 138 cannot carry note_snapshots_modulator",
-        ));
-    }
-    if document.version < CLAP_DEVICE_STATE_SCHEMA_VERSION
-        && document
-            .capabilities
-            .iter()
-            .any(|cap| cap == "clap_device_state")
-    {
-        return Err(StorageError::Invalid(
-            "schemas before 139 cannot carry clap_device_state",
-        ));
-    }
+    validate_manifest_pre_decode(document.version, &document.capabilities, &document.project)?;
 
     let body = document.project;
     let native_sources = body
@@ -569,25 +416,7 @@ pub(crate) fn decode_with_metadata(bytes: &[u8]) -> Result<crate::DecodedDocumen
     };
 
     let project = Project::from_snapshot(snapshot).map_err(invalid)?;
-    if document.version < FADE_ENDPOINT_FLOORS_SCHEMA_VERSION
-        && contains_fade_endpoint_floors(&project)
-    {
-        return Err(StorageError::Invalid(
-            "schemas before 136 cannot carry fade_endpoint_floors",
-        ));
-    }
-    if document.version < NOTE_SNAPSHOTS_MODULATOR_SCHEMA_VERSION
-        && crate::schema::device_modulation::contains_note_snapshots(&project)
-    {
-        return Err(StorageError::Invalid(
-            "schemas before 138 cannot carry note_snapshots_modulator",
-        ));
-    }
-    if document.version < CLAP_DEVICE_STATE_SCHEMA_VERSION && contains_clap_device_state(&project) {
-        return Err(StorageError::Invalid(
-            "schemas before 139 cannot carry clap_device_state",
-        ));
-    }
+    validate_manifest_post_decode(document.version, &project)?;
     let mut actual = capabilities_for(&project);
     if migrated_legacy_focal_ranges {
         actual.retain(|cap| *cap != "track_mark_types");

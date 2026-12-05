@@ -1,0 +1,246 @@
+//! Saved-project schema version identifiers and document admission size bounds.
+
+/// Current saved-project schema for projects without sinc v2 media; independent
+/// of the application version. Such projects keep the layout older readers open.
+/// Schema63 records automatic track names; earlier names migrate as user-set.
+/// Schema62 adds independent MIDI clip gain; schema61 migrates at unity.
+/// Schema59 is a reserved incompatible development layout and remains unsupported.
+pub const CURRENT_SCHEMA_VERSION: u32 = 63;
+
+/// Schema written only for projects containing `SINC_CONVERSION_V2` assets:
+/// schema63 plus each catalog row's actual conversion version. Readers before
+/// schema64 refuse it as newer, so saving one over an older file needs consent.
+pub const SINC_V2_SCHEMA_VERSION: u32 = 64;
+
+/// Schema written only for projects whose audio content names a warp resampler
+/// law other than the one its pitch/warp state implies (in practice, content
+/// rendered with the v2 law): schema64 (or schema63) plus an optional
+/// `warp_resampler` domain field. See `schema::warp_resampler` for migration.
+/// Readers before schema65 refuse it as newer, so such a save needs consent.
+pub const WARP_RESAMPLER_SCHEMA_VERSION: u32 = 65;
+
+/// Schema written only for projects with a directed audio content view whose
+/// read resampler law differs from the one its clip clock implies (in practice,
+/// a new musical-clock view read with v2): the schema65-or-older layout plus an
+/// optional `read_resampler` view field. See `schema::content_view_resampler`.
+/// Readers before schema66 refuse it as newer, so such a save needs consent.
+pub const CONTENT_VIEW_RESAMPLER_SCHEMA_VERSION: u32 = 66;
+
+/// Schema written only for projects containing a saved native device state
+/// newer than schema66 readers decode (in practice a Sampler v3 state with a
+/// loop crossfade): the schema66-or-older layout, unchanged. See
+/// `schema::sampler_crossfade`. Readers before schema67 refuse it as newer, so
+/// such a save needs consent.
+pub const DEVICE_STATE_SCHEMA_VERSION: u32 = 67;
+
+/// Schema68 stores receiver-owned retained source paths; earlier readers refuse
+/// these projects, so overwriting an older-format file requires consent.
+pub const RETAINED_RECEIVER_SCHEMA_VERSION: u32 = 68;
+/// Schema69 stores the Compressor's authored stereo sidechain source.
+pub const SIDECHAIN_SCHEMA_VERSION: u32 = 69;
+/// Newest schema this build opens; anything above it is refused as newer.
+pub const NEWEST_SCHEMA_VERSION: u32 = CLAP_DEVICE_STATE_SCHEMA_VERSION;
+
+/// Returns `true` when `version` uses the unified capability-manifest layout
+/// (`CAPABILITY_MANIFEST_SCHEMA_VERSION..=NEWEST_SCHEMA_VERSION`).
+///
+/// Single canonical registry guard shared across encoding, decoding, and file
+/// compatibility inspection so adding schema `N + 1` updates only
+/// [`NEWEST_SCHEMA_VERSION`] and `schema::manifest::features::SCHEMA_FEATURES`.
+pub const fn is_capability_manifest_schema(version: u32) -> bool {
+    version >= CAPABILITY_MANIFEST_SCHEMA_VERSION && version <= NEWEST_SCHEMA_VERSION
+}
+/// Schema139 persists bounded opaque CLAP device state envelopes (`hex.clap`,
+/// `clap_device_state` capability) on top of the unified capability manifest
+/// layout. Older schema138 readers refuse schema139 cleanly, and projects
+/// without CLAP device states keep their oldest compatible schema.
+pub const CLAP_DEVICE_STATE_SCHEMA_VERSION: u32 = 139;
+/// Schema138 persists note-triggered parameter snapshot modulators
+/// (`note_snapshots_modulator` capability) on top of the unified capability
+/// manifest layout. Older schema137 readers refuse schema138 cleanly, and
+/// projects without note-snapshot modulators keep their oldest compatible schema.
+pub const NOTE_SNAPSHOTS_MODULATOR_SCHEMA_VERSION: u32 = 138;
+/// Schema137 persists project-defined visual mark types (`track_mark_types`
+/// capability) and binds each track focal range to a `MarkTypeId` on top of
+/// the unified capability manifest layout. Older schema136 readers refuse
+/// schema137 cleanly; historical schemas `135..=136` with untyped
+/// `track_focal_ranges` migrate explicitly by synthesizing one `"focus"` mark
+/// type, and projects without mark types keep their oldest compatible schema.
+pub const TRACK_MARK_TYPES_SCHEMA_VERSION: u32 = 137;
+/// Schema136 persists non-zero vertical fade endpoint floor gains
+/// (`fade_endpoint_floors` capability) on top of the unified capability
+/// manifest layout. Older schema135 readers refuse schema136 cleanly, and
+/// historical schemas `<= 135` migrate with zero endpoint floors.
+pub const FADE_ENDPOINT_FLOORS_SCHEMA_VERSION: u32 = 136;
+/// Schema135 persists per-track visual Arrangement focal ranges
+/// (`track_focal_ranges` capability) on top of the unified capability
+/// manifest layout. Older schema134 readers refuse schema135 cleanly, and
+/// historical schemas `<= 134` migrate with empty focal ranges.
+pub const TRACK_FOCAL_RANGES_SCHEMA_VERSION: u32 = 135;
+/// Schema134 persists automatic first-section lifecycle state
+/// (`auto_first_section` capability) on top of the unified capability
+/// manifest layout. Older schema133 readers refuse schema134 cleanly, and
+/// historical schemas `<= 133` migrate as `AutoFirstSection::Manual`.
+pub const AUTO_FIRST_SECTION_SCHEMA_VERSION: u32 = 134;
+/// Schema133 adds canonical multi-output device bus routes
+/// (`device_output_routes` capability) on top of the unified capability
+/// manifest layout. Older schema132 readers refuse schema133 cleanly.
+pub const DEVICE_OUTPUT_ROUTES_SCHEMA_VERSION: u32 = 133;
+/// Schema132 adds optional per-track pre-instrument native MIDI processors
+/// (`midi_processor` capability) on top of the unified capability manifest
+/// layout. Older schema131 readers refuse schema132 cleanly.
+pub const MIDI_PROCESSOR_SCHEMA_VERSION: u32 = 132;
+/// Schema131 adds optional `linked_scene_id` references on Arrangement sections
+/// (`linked_scene_placements` capability) on top of the unified capability
+/// manifest layout. Older schema130 readers refuse schema131 cleanly.
+pub const LINKED_SCENE_PLACEMENTS_SCHEMA_VERSION: u32 = 131;
+/// Schema130 adds bounded deterministic next-scene Session follow actions
+/// (`session_follow_action` capability) on top of the unified capability
+/// manifest layout. Older schema129 readers refuse schema130 cleanly.
+pub const SESSION_FOLLOW_ACTION_SCHEMA_VERSION: u32 = 130;
+/// Schema129 adds canonical per-track exclusive output routing and In/Auto/Off
+/// input monitoring (`track_io_routing` capability) on top of the unified
+/// capability manifest layout. Older schema128 readers refuse schema129 cleanly.
+pub const TRACK_IO_ROUTING_SCHEMA_VERSION: u32 = 129;
+/// Schema128 adds automation curve tension, canonical track mixer automation
+/// lanes (balance/pan, mute, return sends), and persisted reversible track
+/// freeze (`automation_curves_and_freeze` capability) on top of the unified
+/// capability manifest layout. Older schema127 readers refuse schema128 cleanly.
+pub const AUTOMATION_CURVES_AND_FREEZE_SCHEMA_VERSION: u32 = 128;
+/// Schema127 adds bounded clip MIDI CC/pitch-bend lanes and per-note MPE
+/// expression (`midi_expression` capability) on top of the unified capability
+/// manifest layout. Older schema126 readers refuse schema127 cleanly.
+pub const MIDI_EXPRESSION_SCHEMA_VERSION: u32 = 127;
+/// Schema126 consolidates multi-feature projects into a single-pass canonical
+/// layout with an explicit sorted capability manifest header. Schema125 is
+/// already frozen as [`LARGE_VST3_STATE_SCHEMA_VERSION`].
+pub const CAPABILITY_MANIFEST_SCHEMA_VERSION: u32 = 126;
+/// Schema125 keeps large opaque VST3 envelopes outside the predecessor document.
+pub const LARGE_VST3_STATE_SCHEMA_VERSION: u32 = 125;
+/// Schema124 adds event-owned marker forks over an unchanged live source clock.
+pub const EVENT_WARP_SOURCE_SCHEMA_VERSION: u32 = 124;
+/// Schema123 admits an independent musical event source alongside a finite scope.
+pub const SCOPED_MUSICAL_EVENTS_SCHEMA_VERSION: u32 = 123;
+/// Schema122 preserves the instance fade's unwrapped destination clock.
+pub const OUTER_CLIP_FADE_SCHEMA_VERSION: u32 = 122;
+/// Schema121 stores long raw clips with retained inactive Warp settings.
+pub const LONG_INACTIVE_WARP_SCHEMA_VERSION: u32 = 121;
+/// Schema120 stores bounded long Tones/Texture roots over a valid prior document.
+/// Older readers refuse this extension; see `schema::long_granular`.
+pub const LONG_GRANULAR_SCHEMA_VERSION: u32 = 120;
+/// Full-source long pitch with its retained frame-clock fade.
+pub const LONG_PITCH_FADE_SCHEMA_VERSION: u32 = 119;
+/// Independent frame-clock audio repeat periods containing silence.
+pub const SILENT_REPEAT_SCHEMA_VERSION: u32 = 118;
+/// Exact plain pitch of full frame domains beyond the resident transform cap.
+pub const LONG_PITCH_SCHEMA_VERSION: u32 = 117;
+/// Exact plain reversals of frame domains beyond the resident transform cap.
+pub const LONG_REVERSE_SCHEMA_VERSION: u32 = 116;
+/// Adds ordered pairs of device automation points at the same beat.
+pub const COINCIDENT_AUTOMATION_SCHEMA_VERSION: u32 = 115;
+/// Schema114 persists frame-anchored arrangement locators.
+pub const ARRANGEMENT_LOCATOR_SCHEMA_VERSION: u32 = 114;
+/// Schema113 stores the explicit S-curve laws over a complete prior project.
+pub const S_CURVE_FADE_SCHEMA_VERSION: u32 = 113;
+
+/// Schema70 stores an independent original source span for signed musical event placement.
+pub const MUSICAL_EVENT_SOURCE_SCHEMA_VERSION: u32 = 70;
+/// Schema71 extends the accepted frame extent for sparse one-shot Arrangement
+/// event roots. Historical schemas keep the original dense extent contract.
+pub const EXTENDED_FRAME_EVENTS_SCHEMA_VERSION: u32 = 71;
+/// Schema72 adds canonical track tag assignments to the complete event layout.
+pub const TRACK_TAGS_SCHEMA_VERSION: u32 = 72;
+/// Schema73 stores a leading silent gate for a finite musical one-shot.
+pub const LEADING_AUDIO_ONCE_SCHEMA_VERSION: u32 = 73;
+/// Schema74 adds authored Arrangement group output mute ranges.
+pub const GROUP_OUTPUT_MUTE_SCHEMA_VERSION: u32 = 74;
+/// Schema75 preserves VST3 device envelopes beyond the historical 4 KiB bound.
+pub const VST3_STATE_SIZE_SCHEMA_VERSION: u32 = 75;
+/// Schema76 persists Follow Interface with its last applied effective rate.
+/// Fixed-rate projects keep the oldest compatible schema.
+pub const SAMPLE_RATE_MODE_SCHEMA_VERSION: u32 = 76;
+/// Class-bound raw VST3 automation targets use a separate required inventory.
+pub const VST3_AUTOMATION_SCHEMA_VERSION: u32 = 77;
+/// Native Arrangement touch overlays above the original authored envelope.
+pub const DEVICE_AUTOMATION_TOUCH_SCHEMA_VERSION: u32 = 78;
+/// Class-bound raw VST3 touch overlays; schema78 retains its native-only contract.
+pub const VST3_AUTOMATION_TOUCH_SCHEMA_VERSION: u32 = 79;
+/// Schema80 adds bounded canonical serial-device parent membership.
+pub const SERIAL_DEVICE_SCHEMA_VERSION: u32 = 80;
+/// Schema81 retains device-local module configuration and source/route identities
+/// over the complete prior envelope; older projects migrate with empty banks.
+pub const DEVICE_MODULATION_SCHEMA_VERSION: u32 = 81;
+/// Schema82 adds a required semantic color on every modulator slot.
+pub const MODULATION_SLOT_COLOR_SCHEMA_VERSION: u32 = 82;
+/// Schema83 opts in to bound source units with serial native effects.
+pub const BOUND_SOURCE_EFFECT_SCHEMA_VERSION: u32 = 83;
+/// Schema84 admits newer LFO payloads and retains full slot colors and bound units.
+pub const LFO_SHAPE_SCHEMA_VERSION: u32 = 84;
+/// Schema85 admits the typed free LFO rate destination in the existing source bank.
+pub const LFO_RATE_ROUTE_SCHEMA_VERSION: u32 = 85;
+/// Schema86 admits rate assignments to tempo-synced LFO slots.
+pub const TEMPO_LFO_RATE_ROUTE_SCHEMA_VERSION: u32 = 86;
+/// Schema87 admits the Audio Rate source alongside every prior bank configuration.
+pub const AUDIO_RATE_MODULATOR_SCHEMA_VERSION: u32 = 87;
+/// Native instrument touches retain their exact source role and base read mode.
+pub const NATIVE_INSTRUMENT_TOUCH_SCHEMA_VERSION: u32 = 88;
+/// A device touch lane may exceed the original combined point limit.
+pub const EXTENDED_AUTOMATION_TOUCH_SCHEMA_VERSION: u32 = 89;
+/// FM4 source banks retain their complete underlying automation envelope.
+pub const INSTRUMENT_MODULATION_SCHEMA_VERSION: u32 = 90;
+/// Occurrence-owned pressure slots require a reader with the native voice grant.
+pub const NOTE_PRESSURE_MODULATOR_SCHEMA_VERSION: u32 = 91;
+/// A modulation inventory containing a latched Button source.
+pub const BUTTON_MODULATOR_SCHEMA_VERSION: u32 = 92;
+/// Schema93 admits the four-output Macro-4 module.
+pub const MACRO_FOUR_MODULATOR_SCHEMA_VERSION: u32 = 93;
+/// Schema94 requires a reader that can play a loaded Sampler modulation bank.
+pub const SAMPLER_MODULATION_SCHEMA_VERSION: u32 = 94;
+/// Schema95 admits the two-input Math source.
+pub const MATH_MODULATOR_SCHEMA_VERSION: u32 = 95;
+/// Schema96 admits the two-output Buttons source.
+pub const BUTTONS_MODULATOR_SCHEMA_VERSION: u32 = 96;
+/// Schema97 admits the three-input Mix source.
+pub const MIX_MODULATOR_SCHEMA_VERSION: u32 = 97;
+/// Schema98 admits a note-event Note Counter source.
+pub const NOTE_COUNTER_MODULATOR_SCHEMA_VERSION: u32 = 98;
+/// Schema100 retains native post-instrument source effect touch rows over the
+/// complete prior codec, including modulation and other touch lanes.
+pub const NATIVE_SOURCE_EFFECT_TOUCH_SCHEMA_VERSION: u32 = 100;
+/// Schema101 admits the note-triggered Ramp source.
+pub const RAMP_MODULATOR_SCHEMA_VERSION: u32 = 101;
+/// Schema102 preserves source effect touches around a schema101 Ramp bank.
+pub const SOURCE_EFFECT_TOUCH_WITH_RAMP_SCHEMA_VERSION: u32 = 102;
+/// Schema103 admits the note-off AHD source.
+pub const AHD_RELEASE_MODULATOR_SCHEMA_VERSION: u32 = 103;
+/// Schema104 preserves recorded source effect touches with an AHD bank.
+pub const SOURCE_EFFECT_TOUCH_WITH_AHD_RELEASE_SCHEMA_VERSION: u32 = 104;
+/// Schema105 admits the receiving-instrument ADSR source.
+pub const ADSR_MODULATOR_SCHEMA_VERSION: u32 = 105;
+/// Schema106 preserves recorded source effect touches with an ADSR bank.
+pub const SOURCE_EFFECT_TOUCH_WITH_ADSR_SCHEMA_VERSION: u32 = 106;
+/// Schema107 admits the signed Steps provider.
+pub const STEPS_MODULATOR_SCHEMA_VERSION: u32 = 107;
+/// Schema108 preserves recorded source effect touches with a Steps bank.
+pub const SOURCE_EFFECT_TOUCH_WITH_STEPS_SCHEMA_VERSION: u32 = 108;
+/// Schema109 admits Arrangement-synced Steps alongside free-running patterns.
+pub const ARRANGEMENT_STEPS_SCHEMA_VERSION: u32 = 109;
+/// Schema110 preserves recorded source effect touches with Arrangement Steps.
+pub const SOURCE_EFFECT_TOUCH_WITH_ARRANGEMENT_STEPS_SCHEMA_VERSION: u32 = 110;
+/// Schema111 admits playable mutable Operator modulation banks.
+pub const OPERATOR_MODULATION_SCHEMA_VERSION: u32 = 111;
+/// Schema112 preserves recorded source effect touches with an Operator bank.
+pub const SOURCE_EFFECT_TOUCH_WITH_OPERATOR_MODULATION_SCHEMA_VERSION: u32 = 112;
+
+/// Older readers rejected documents above this size. This is compatibility
+/// metadata for overwrite consent, never an admission limit for this reader.
+pub const LEGACY_READER_DOCUMENT_BYTES: usize = 8 * 1024 * 1024;
+/// Largest project document this build writes or opens. Valid projects stay far
+/// below it: the largest contributors are names (tracks, scenes, clips, devices
+/// at up to 1 KiB each, at most six JSON bytes per escaped byte), asset paths
+/// and 65,536-entry note/point inventories. Asset paths have no separate model
+/// bound, so this is a declared admission limit rather than a computed maximum.
+/// Encoding refuses a larger document, so hex never saves a project it would
+/// then refuse to open; reading refuses a wrong or sparse multi-gigabyte file
+/// before allocating for it.
+pub const MAX_PROJECT_DOCUMENT_BYTES: usize = 512 * 1024 * 1024;

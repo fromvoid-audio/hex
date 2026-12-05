@@ -300,12 +300,48 @@ impl FileToken {
         }
     }
 
-    /// True when an inline captured document contains `needle`.
-    pub fn contains_bytes(&self, needle: &[u8]) -> bool {
-        !needle.is_empty()
-            && self
-                .inline_bytes()
-                .is_some_and(|bytes| bytes.windows(needle.len()).any(|window| window == needle))
+    /// True when the captured document contains the non-empty byte slice `needle`.
+    ///
+    /// Inline tokens (`<= INLINE_TOKEN_BYTES_LIMIT`) are searched directly in
+    /// memory. Larger tokens stream `path` in bounded chunks while verifying its
+    /// exact byte length and SHA-256 digest against the token, returning
+    /// [`StorageError::Conflict`] if the file at `path` no longer matches the
+    /// captured snapshot.
+    pub fn contains_bytes(
+        &self,
+        path: impl AsRef<Path>,
+        needle: &[u8],
+    ) -> Result<bool, StorageError> {
+        if needle.is_empty() || needle.len() > self.byte_len() {
+            return Ok(false);
+        }
+        if let Some(bytes) = self.inline_bytes() {
+            return Ok(slice_contains(bytes, needle));
+        }
+        let path = path.as_ref();
+        let (file, metadata) = open_document(path)?;
+        let limit = crate::MAX_PROJECT_DOCUMENT_BYTES + ENVELOPE_HEADROOM;
+        if metadata.len() > limit as u64 {
+            return Err(document_too_large(path, limit).into());
+        }
+        if metadata.len() != self.byte_len() as u64 {
+            return Err(StorageError::Conflict {
+                path: path.to_path_buf(),
+            });
+        }
+        let Some(found) = stream_contains_verified(&file, self.byte_len(), self.sha256(), needle)?
+        else {
+            return Err(StorageError::Conflict {
+                path: path.to_path_buf(),
+            });
+        };
+        if read_still_current(path, &file, &metadata)? {
+            Ok(found)
+        } else {
+            Err(StorageError::Conflict {
+                path: path.to_path_buf(),
+            })
+        }
     }
 }
 
@@ -389,6 +425,93 @@ fn document_too_large(path: &Path, limit: usize) -> std::io::Error {
     )
 }
 
+/// Chunk size for bounded streaming verification and byte scans.
+const STREAM_CHUNK_BYTES: usize = 64 * 1024;
+
+fn slice_contains(haystack: &[u8], needle: &[u8]) -> bool {
+    if needle.is_empty() || needle.len() > haystack.len() {
+        return false;
+    }
+    let first = needle[0];
+    let tail = &needle[1..];
+    let mut offset = 0;
+    let limit = haystack.len() - needle.len();
+    while offset <= limit {
+        let Some(rel) = haystack[offset..=limit].iter().position(|&b| b == first) else {
+            return false;
+        };
+        let start = offset + rel;
+        if &haystack[start + 1..start + needle.len()] == tail {
+            return true;
+        }
+        offset = start + 1;
+    }
+    false
+}
+
+/// Stream-scan `reader` in bounded chunks for `needle` while verifying its
+/// exact byte length and SHA-256 digest. Returns `Ok(Some(found))` when the
+/// stream matches `(expected_len, expected_sha256)` and `Ok(None)` when the
+/// stream content disagrees with the captured token.
+fn stream_contains_verified(
+    mut reader: impl Read,
+    expected_len: usize,
+    expected_sha256: [u8; 32],
+    needle: &[u8],
+) -> std::io::Result<Option<bool>> {
+    use sha2::{Digest, Sha256};
+
+    if needle.is_empty() || needle.len() > expected_len {
+        return Ok(matches_digest(reader, expected_len, expected_sha256)?.then_some(false));
+    }
+
+    let overlap = needle.len() - 1;
+    let buf_len = overlap.checked_add(STREAM_CHUNK_BYTES).ok_or_else(|| {
+        std::io::Error::new(std::io::ErrorKind::InvalidInput, "search window overflow")
+    })?;
+    let mut buffer = Vec::new();
+    buffer
+        .try_reserve_exact(buf_len)
+        .map_err(std::io::Error::other)?;
+    buffer.resize(buf_len, 0);
+
+    let mut hasher = Sha256::new();
+    let mut total = 0usize;
+    let mut carry = 0usize;
+    let mut found = false;
+
+    loop {
+        let count = match reader.read(&mut buffer[carry..carry + STREAM_CHUNK_BYTES]) {
+            Err(error) if error.kind() == std::io::ErrorKind::Interrupted => continue,
+            result => result?,
+        };
+        if count == 0 {
+            if total != expected_len {
+                return Ok(None);
+            }
+            let digest: [u8; 32] = hasher.finalize().into();
+            return Ok((digest == expected_sha256).then_some(found));
+        }
+        total = total.saturating_add(count);
+        if total > expected_len {
+            return Ok(None);
+        }
+        hasher.update(&buffer[carry..carry + count]);
+
+        if !found {
+            let valid = carry + count;
+            if slice_contains(&buffer[..valid], needle) {
+                found = true;
+                carry = 0;
+            } else if overlap > 0 {
+                let keep = valid.min(overlap);
+                buffer.copy_within(valid - keep..valid, 0);
+                carry = keep;
+            }
+        }
+    }
+}
+
 /// Stream-verify a reader's exact byte length and SHA-256 digest using a fixed
 /// 64 KiB scratch buffer (used for large files exceeding [`INLINE_TOKEN_BYTES_LIMIT`]).
 pub(super) fn matches_digest(
@@ -397,7 +520,7 @@ pub(super) fn matches_digest(
     expected_sha256: [u8; 32],
 ) -> std::io::Result<bool> {
     use sha2::{Digest, Sha256};
-    let mut buffer = [0; 64 * 1024];
+    let mut buffer = [0; STREAM_CHUNK_BYTES];
     let mut hasher = Sha256::new();
     let mut total = 0usize;
     loop {
@@ -1594,5 +1717,146 @@ mod tests {
         let recovery_bytes = fs::read(&outcome.recovery_path).unwrap();
         let (_, payload) = crate::replacement::parse_envelope(&recovery_bytes).unwrap();
         assert_eq!(payload, bytes.as_slice());
+    }
+
+    #[test]
+    fn contains_bytes_searches_inline_and_large_tokens_across_chunk_boundaries() {
+        let dir = TestDir::new();
+
+        // 1. Inline token (<= INLINE_TOKEN_BYTES_LIMIT) searches in memory.
+        let small_path = dir.0.join("small-project.hex");
+        let project = Project::new(48_000).unwrap();
+        let small_bytes = crate::schema::manifest::encode(&project).unwrap();
+        assert!(small_bytes.len() <= INLINE_TOKEN_BYTES_LIMIT);
+        fs::write(&small_path, &small_bytes).unwrap();
+        let (_, small_token) = load_with_token(&small_path).unwrap();
+        assert!(small_token.retained_inline_bytes() > 0);
+        assert!(
+            small_token
+                .contains_bytes(&small_path, b"\"hex-project\"")
+                .unwrap()
+        );
+        assert!(
+            !small_token
+                .contains_bytes(&small_path, b"\"nonexistent-needle\"")
+                .unwrap()
+        );
+        assert!(!small_token.contains_bytes(&small_path, b"").unwrap());
+        let oversized_needle = vec![b'x'; small_bytes.len() + 1];
+        assert!(
+            !small_token
+                .contains_bytes(&small_path, &oversized_needle)
+                .unwrap()
+        );
+
+        // 2. Disk-backed token (> INLINE_TOKEN_BYTES_LIMIT) streams with overlap
+        //    so needles straddling both 64 KiB chunk boundaries and the 256 KiB cap
+        //    are found accurately without retaining raw bytes in RAM.
+        let large_path = dir.0.join("large-boundary.hex");
+        assert_eq!(small_bytes[0], b'{');
+        let pad_len = INLINE_TOKEN_BYTES_LIMIT - 6;
+        let mut large_bytes = Vec::with_capacity(small_bytes.len() + pad_len);
+        large_bytes.push(b'{');
+        large_bytes.resize(1 + pad_len, b' ');
+        large_bytes.extend_from_slice(&small_bytes[1..]);
+        assert!(large_bytes.len() > INLINE_TOKEN_BYTES_LIMIT);
+        fs::write(&large_path, &large_bytes).unwrap();
+
+        let (loaded, large_token) = load_with_token(&large_path).unwrap();
+        assert_eq!(loaded, project);
+        assert_eq!(
+            large_token.retained_inline_bytes(),
+            0,
+            "large token must keep raw bytes out of RAM"
+        );
+
+        // Construct a needle that starts before the 256 KiB (4 * 64 KiB) chunk
+        // boundary and ends after it.
+        let boundary_needle =
+            &large_bytes[INLINE_TOKEN_BYTES_LIMIT - 8..INLINE_TOKEN_BYTES_LIMIT + 10];
+        assert!(
+            large_token
+                .contains_bytes(&large_path, boundary_needle)
+                .unwrap(),
+            "streaming scan must find needles crossing 64 KiB / 256 KiB boundaries"
+        );
+        assert!(
+            large_token
+                .contains_bytes(&large_path, b"\"hex-project\"")
+                .unwrap(),
+            "streaming scan must find needles located past 256 KiB"
+        );
+        assert!(
+            !large_token
+                .contains_bytes(&large_path, b"\"absent-sentinel\"")
+                .unwrap()
+        );
+        assert!(!large_token.contains_bytes(&large_path, b"").unwrap());
+
+        // Single-byte disk mutation must fail with Conflict even when the needle
+        // itself is still present in the mutated file.
+        let mut drifted = large_bytes.clone();
+        drifted[10] = b'\n';
+        fs::write(&large_path, &drifted).unwrap();
+        assert!(matches!(
+            large_token.contains_bytes(&large_path, boundary_needle),
+            Err(StorageError::Conflict { .. })
+        ));
+    }
+
+    #[test]
+    fn stream_contains_verified_handles_short_reads_and_large_needles() {
+        use sha2::{Digest, Sha256};
+
+        struct ChunkedReader<'a> {
+            data: &'a [u8],
+            step: usize,
+        }
+        impl Read for ChunkedReader<'_> {
+            fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+                let n = self.data.len().min(buf.len()).min(self.step);
+                buf[..n].copy_from_slice(&self.data[..n]);
+                self.data = &self.data[n..];
+                Ok(n)
+            }
+        }
+
+        let mut payload = vec![b'a'; STREAM_CHUNK_BYTES * 2 + 100];
+        let needle = b"CROSS_BOUNDARY_NEEDLE";
+        let start = STREAM_CHUNK_BYTES - 7;
+        payload[start..start + needle.len()].copy_from_slice(needle);
+        let digest: [u8; 32] = Sha256::digest(&payload).into();
+
+        // Short reads of 3 bytes at a time still find the needle and verify SHA-256.
+        assert_eq!(
+            stream_contains_verified(
+                ChunkedReader {
+                    data: &payload,
+                    step: 3,
+                },
+                payload.len(),
+                digest,
+                needle,
+            )
+            .unwrap(),
+            Some(true)
+        );
+
+        // Needle larger than STREAM_CHUNK_BYTES itself.
+        let big_needle = &payload[start - 10..start - 10 + STREAM_CHUNK_BYTES + 25];
+        assert_eq!(
+            stream_contains_verified(payload.as_slice(), payload.len(), digest, big_needle)
+                .unwrap(),
+            Some(true)
+        );
+
+        // Digest mismatch reports None even when the needle is present.
+        let mut wrong_digest = digest;
+        wrong_digest[0] ^= 0xff;
+        assert_eq!(
+            stream_contains_verified(payload.as_slice(), payload.len(), wrong_digest, needle)
+                .unwrap(),
+            None
+        );
     }
 }

@@ -15,6 +15,8 @@ use std::fs::{self, File, OpenOptions};
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Condvar, Mutex, PoisonError};
+use std::time::{Duration, Instant};
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -753,22 +755,19 @@ impl DevicePackageCatalog {
     }
 
     fn lock_exclusive(&self) -> Result<CatalogLockGuard, PackageInstallError> {
+        self.lock_exclusive_within(EXCLUSIVE_LOCK_TIMEOUT)
+    }
+
+    fn lock_exclusive_within(
+        &self,
+        timeout: Duration,
+    ) -> Result<CatalogLockGuard, PackageInstallError> {
         let file = self.open_lock_file()?;
-        // Bounded non-blocking acquisition: lets brief cooperating concurrent installs
-        // serialize cleanly while never hanging indefinitely on an abandoned/foreign lock.
-        let deadline = std::time::Instant::now() + std::time::Duration::from_millis(100);
-        loop {
-            match fs2::FileExt::try_lock_exclusive(&file) {
-                Ok(()) => return Ok(CatalogLockGuard { file }),
-                Err(err) if err.kind() == io::ErrorKind::WouldBlock => {
-                    if std::time::Instant::now() >= deadline {
-                        return Err(err.into());
-                    }
-                    std::thread::yield_now();
-                }
-                Err(err) => return Err(err.into()),
-            }
-        }
+        // Bounded non-blocking acquisition with exponential backoff: lets brief
+        // cooperating concurrent installs serialize cleanly without CPU-burning
+        // busy-spins, while never hanging indefinitely on an abandoned/foreign lock.
+        acquire_with_backoff(timeout, || fs2::FileExt::try_lock_exclusive(&file))?;
+        Ok(CatalogLockGuard { file })
     }
 
     fn clean_abandoned_stages(&self) -> Result<(), PackageInstallError> {
@@ -854,5 +853,141 @@ impl DevicePackageCatalog {
         }
         fs::rename(&tmp_path, self.catalog_path())?;
         Ok(())
+    }
+}
+
+const EXCLUSIVE_LOCK_TIMEOUT: Duration = Duration::from_millis(100);
+const LOCK_BACKOFF_INITIAL: Duration = Duration::from_micros(200);
+const LOCK_BACKOFF_MAX: Duration = Duration::from_millis(5);
+
+fn acquire_with_backoff(
+    timeout: Duration,
+    mut try_acquire: impl FnMut() -> io::Result<()>,
+) -> io::Result<()> {
+    let deadline = Instant::now() + timeout;
+    let mut backoff = LOCK_BACKOFF_INITIAL;
+    let wait_gate = (Mutex::new(()), Condvar::new());
+    loop {
+        match try_acquire() {
+            Ok(()) => return Ok(()),
+            Err(err) if err.kind() == io::ErrorKind::WouldBlock => {
+                let Some(remaining) = deadline.checked_duration_since(Instant::now()) else {
+                    return Err(err);
+                };
+                if remaining.is_zero() {
+                    return Err(err);
+                }
+                let wait = backoff.min(remaining);
+                let guard = wait_gate.0.lock().unwrap_or_else(PoisonError::into_inner);
+                let _ = wait_gate.1.wait_timeout(guard, wait);
+                backoff = backoff.saturating_mul(2).min(LOCK_BACKOFF_MAX);
+            }
+            Err(err) => return Err(err),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::mpsc;
+
+    #[test]
+    fn exclusive_lock_contention_returns_promptly_when_released() {
+        let dir = tempfile::tempdir().unwrap();
+        let catalog = DevicePackageCatalog::open_and_recover(dir.path()).unwrap();
+        let lock_path = dir.path().join(".installer.lock");
+
+        let (held_tx, held_rx) = mpsc::channel();
+        let holder = std::thread::spawn(move || {
+            let file = OpenOptions::new()
+                .read(true)
+                .write(true)
+                .open(&lock_path)
+                .unwrap();
+            fs2::FileExt::try_lock_exclusive(&file).unwrap();
+            held_tx.send(()).unwrap();
+            let gate = (Mutex::new(()), Condvar::new());
+            let guard = gate.0.lock().unwrap();
+            let _ = gate.1.wait_timeout(guard, Duration::from_millis(5));
+            fs2::FileExt::unlock(&file).unwrap();
+        });
+
+        held_rx.recv().unwrap();
+        let started = Instant::now();
+        let guard = catalog
+            .lock_exclusive_within(Duration::from_millis(200))
+            .expect("lock should be acquired once holder releases");
+        let elapsed = started.elapsed();
+        drop(guard);
+        holder.join().unwrap();
+
+        assert!(
+            elapsed < Duration::from_millis(150),
+            "lock acquisition took too long after release: {elapsed:?}"
+        );
+    }
+
+    #[test]
+    fn exclusive_lock_backoff_fails_cleanly_at_timeout_without_hot_spinning() {
+        // 1. Exponential backoff parks rather than hot-spinning during contention.
+        let mut attempts = 0usize;
+        let started = Instant::now();
+        let err = acquire_with_backoff(Duration::from_millis(20), || {
+            attempts += 1;
+            Err(io::Error::from(io::ErrorKind::WouldBlock))
+        })
+        .unwrap_err();
+        let elapsed = started.elapsed();
+        assert_eq!(err.kind(), io::ErrorKind::WouldBlock);
+        assert!(
+            elapsed >= Duration::from_millis(15),
+            "backoff returned before timeout: {elapsed:?}"
+        );
+        assert!(
+            (2..=24).contains(&attempts),
+            "expected bounded backoff attempts instead of busy-spin, got {attempts}"
+        );
+
+        // 2. Non-WouldBlock errors propagate immediately on the first attempt.
+        let mut non_retry_attempts = 0usize;
+        let err = acquire_with_backoff(Duration::from_millis(50), || {
+            non_retry_attempts += 1;
+            Err(io::Error::from(io::ErrorKind::PermissionDenied))
+        })
+        .unwrap_err();
+        assert_eq!(err.kind(), io::ErrorKind::PermissionDenied);
+        assert_eq!(non_retry_attempts, 1);
+
+        // 3. Zero timeout makes a single non-blocking attempt.
+        let mut zero_attempts = 0usize;
+        let err = acquire_with_backoff(Duration::ZERO, || {
+            zero_attempts += 1;
+            Err(io::Error::from(io::ErrorKind::WouldBlock))
+        })
+        .unwrap_err();
+        assert_eq!(err.kind(), io::ErrorKind::WouldBlock);
+        assert_eq!(zero_attempts, 1);
+
+        // 4. Real catalog lock times out cleanly with WouldBlock when held.
+        let dir = tempfile::tempdir().unwrap();
+        let catalog = DevicePackageCatalog::open_and_recover(dir.path()).unwrap();
+        let lock_path = dir.path().join(".installer.lock");
+        let holder = OpenOptions::new()
+            .read(true)
+            .write(true)
+            .open(&lock_path)
+            .unwrap();
+        fs2::FileExt::try_lock_exclusive(&holder).unwrap();
+
+        let err = catalog
+            .lock_exclusive_within(Duration::from_millis(15))
+            .err()
+            .unwrap();
+        assert!(
+            matches!(err, PackageInstallError::Io(ref io) if io.kind() == io::ErrorKind::WouldBlock),
+            "expected WouldBlock on held catalog lock timeout, got {err:?}"
+        );
+        fs2::FileExt::unlock(&holder).unwrap();
     }
 }
