@@ -1,22 +1,141 @@
-//! Private Copy-only logical boundaries. They do not become physical attacks.
+//! Private Copy-only logical boundaries and shared chosen-grid boundary stream.
+//! Logical boundaries schedule preserve segments and decay; they do not become physical attacks.
 use super::*;
-#[derive(Clone, Copy)]
-pub(super) struct Boundary {
-    pub(super) source: f64,
-    pub(super) output: usize,
+use synthesis::BoundaryView;
+#[cfg(test)]
+use synthesis::{Span, reflected_in_view};
+
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct ChosenStream {
+    pub(crate) next_cycle: i128,
+    pub(crate) next_item: usize,
+    pub(crate) emitted_first: bool,
+    pub(crate) emitted_last: bool,
+    pub(crate) last_output: u64,
+    pub(crate) last_source: f64,
 }
-#[derive(Clone, Copy)]
-pub(super) struct Span {
-    pub(super) start: usize,
-    pub(super) end: usize,
-    pub(super) source_start: f64,
-    pub(super) source_end: f64,
-    pub(super) locked_end: bool,
+
+pub(crate) struct ChosenStreamConfig<'a> {
+    pub(crate) map: &'a TimeMap,
+    pub(crate) attacks: &'a [u64],
+    pub(crate) division_frames: Option<u64>,
+    pub(crate) region_length: u64,
+    pub(crate) looping: bool,
+    pub(crate) first_source_q32: i128,
+    pub(crate) end_source_q32: i128,
+    pub(crate) last_cycle: i128,
+    pub(crate) total_output: u64,
+    pub(crate) max_boundaries: Option<usize>,
 }
+
+impl ChosenStream {
+    pub(crate) fn new(first_cycle: i128, first_source_q32: i128) -> Self {
+        Self {
+            next_cycle: first_cycle,
+            next_item: 0,
+            emitted_first: false,
+            emitted_last: false,
+            last_output: 0,
+            last_source: first_source_q32 as f64 / Q32 as f64,
+        }
+    }
+
+    /// Emit logical chosen boundaries into `out` until `out.len() > needed_index`
+    /// or the end boundary has been emitted.
+    pub(crate) fn ensure_through<B: BeatsBudget>(
+        &mut self,
+        cfg: &ChosenStreamConfig<'_>,
+        out: &mut Vec<Boundary>,
+        needed_index: usize,
+        budget: &mut B,
+        mut on_boundary: impl FnMut(Boundary) -> Result<(), Error>,
+    ) -> Result<(), Error> {
+        if !self.emitted_first {
+            let first = Boundary {
+                source: cfg.first_source_q32 as f64 / Q32 as f64,
+                output: 0,
+            };
+            out.try_reserve(1).map_err(|_| Error::Allocation)?;
+            out.push(first);
+            on_boundary(first)?;
+            self.emitted_first = true;
+            self.last_output = 0;
+            self.last_source = first.source;
+        }
+        let region = i128::from(cfg.region_length);
+        let step_division = if cfg.attacks.is_empty() {
+            Some(
+                cfg.division_frames
+                    .ok_or(Error::Invalid("preserve division missing"))?,
+            )
+        } else {
+            None
+        };
+        let count_per_cycle = if let Some(division) = step_division {
+            usize::try_from((cfg.region_length - 1) / division + 1)
+                .map_err(|_| Error::Invalid("beat divisions exceed bounded source plan"))?
+        } else {
+            cfg.attacks.len()
+        };
+        while out.len() <= needed_index && !self.emitted_last {
+            if self.next_cycle > cfg.last_cycle || (self.next_cycle > 0 && !cfg.looping) {
+                let end_b = Boundary {
+                    source: cfg.end_source_q32 as f64 / Q32 as f64,
+                    output: cfg.total_output,
+                };
+                out.try_reserve(1).map_err(|_| Error::Allocation)?;
+                out.push(end_b);
+                on_boundary(end_b)?;
+                self.emitted_last = true;
+                break;
+            }
+            let cycle = self.next_cycle;
+            let i = self.next_item;
+            if i == 0 {
+                budget.charge(count_per_cycle as u64 * 16)?;
+            }
+            if i >= count_per_cycle {
+                self.next_cycle += 1;
+                self.next_item = 0;
+                continue;
+            }
+            self.next_item += 1;
+            let at = if let Some(division) = step_division {
+                i as u64 * division
+            } else {
+                cfg.attacks[i]
+            };
+            let src = cycle * region + i128::from(at);
+            if let Some(output) = cfg.map.output_for_source(src * Q32)
+                && output < cfg.total_output
+                && output >= self.last_output
+                && (src as f64) > self.last_source
+            {
+                if cfg.max_boundaries.is_some_and(|cap| out.len() == cap) {
+                    return Err(Error::Invalid(
+                        "logical preserve schedule exceeds bounded plan",
+                    ));
+                }
+                let b = Boundary {
+                    source: src as f64,
+                    output,
+                };
+                out.try_reserve(1).map_err(|_| Error::Allocation)?;
+                out.push(b);
+                on_boundary(b)?;
+                self.last_output = output;
+                self.last_source = b.source;
+            }
+        }
+        Ok(())
+    }
+}
+
 pub(super) enum Schedule<'a> {
     Physical(&'a [Anchor]),
     Chosen(Vec<Boundary>),
 }
+
 pub(super) fn scratch(request: &Request<'_>) -> usize {
     if request.attacks.is_empty()
         && matches!(
@@ -32,6 +151,7 @@ pub(super) fn scratch(request: &Request<'_>) -> usize {
         (MAX_MAP_SEGMENTS + 2) * std::mem::size_of::<Boundary>()
     }
 }
+
 impl<'a> Schedule<'a> {
     pub(super) fn prepare(
         request: &Request<'_>,
@@ -55,10 +175,6 @@ impl<'a> Schedule<'a> {
             return Err(Error::Invalid("time map requires at least one segment"));
         };
         let last_segment = rest_segments.last().unwrap_or(first_segment);
-        points.push(Boundary {
-            source: first_segment.source_start_q32 as f64 / Q32 as f64,
-            output: 0,
-        });
         let region = i128::from(request.input.region_length);
         let first = first_segment
             .source_start_q32
@@ -76,59 +192,36 @@ impl<'a> Schedule<'a> {
                 "logical preserve cycle count exceeds bounded plan",
             ));
         }
-        // Empty attacks with no division returned Physical above.
-        let step_division = if request.attacks.is_empty() {
-            Some(division_frames.ok_or(Error::Invalid("preserve division missing"))?)
-        } else {
-            None
+        let mut stream = ChosenStream::new(first, first_segment.source_start_q32);
+        let cfg = ChosenStreamConfig {
+            map: request.map,
+            attacks: request.attacks,
+            division_frames,
+            region_length: request.input.region_length,
+            looping: request.input.looping,
+            first_source_q32: first_segment.source_start_q32,
+            end_source_q32: end,
+            last_cycle: last,
+            total_output: request.output_frames as u64,
+            max_boundaries: Some(MAX_MAP_SEGMENTS),
         };
-        let count = if let Some(division) = step_division {
-            ((request.input.region_length - 1) / division + 1) as usize
-        } else {
-            request.attacks.len()
-        };
-        for cycle in first..=last {
-            if cycle > 0 && !request.input.looping {
-                break;
-            }
-            work.check(count as u64 * 16)?;
-            for i in 0..count {
-                let at = if let Some(division) = step_division {
-                    i as u64 * division
-                } else {
-                    request.attacks[i]
-                };
-                let source = cycle * region + i128::from(at);
-                if let Some(output) = request.map.output_for_source(source * Q32)
-                    && output < request.output_frames as u64
-                    && let Some(previous) = points.last()
-                    && output >= previous.output as u64
-                    && source as f64 > previous.source
-                {
-                    if points.len() == MAX_MAP_SEGMENTS {
-                        return Err(Error::Invalid(
-                            "logical preserve schedule exceeds bounded plan",
-                        ));
-                    }
-                    points.push(Boundary {
-                        source: source as f64,
-                        output: output as usize,
-                    });
-                }
-            }
-        }
-        points.push(Boundary {
-            source: end as f64 / Q32 as f64,
-            output: request.output_frames,
-        });
+        stream.ensure_through(
+            &cfg,
+            &mut points,
+            usize::MAX - 1,
+            &mut WorkBudget(work),
+            |_| Ok(()),
+        )?;
         Ok(Self::Chosen(points))
     }
+
     pub(super) fn len(&self) -> usize {
         match self {
             Self::Physical(x) => x.len(),
             Self::Chosen(x) => x.len(),
         }
     }
+
     pub(super) fn point(&self, index: usize) -> Boundary {
         match self {
             Self::Physical(x) => Boundary {
@@ -138,48 +231,24 @@ impl<'a> Schedule<'a> {
             Self::Chosen(x) => x[index],
         }
     }
-    fn segment(&self, output: i128) -> (Boundary, Boundary) {
-        let output = output.max(0) as usize;
-        let mut lo = 0;
-        let mut hi = self.len() - 1;
-        while lo + 1 < hi {
-            let mid = (lo + hi) / 2;
-            if self.point(mid).output <= output {
-                lo = mid;
-            } else {
-                hi = mid;
-            }
+
+    pub(super) fn view(&self) -> BoundaryView<'_> {
+        match self {
+            Self::Physical(x) => BoundaryView::Anchors(x),
+            Self::Chosen(x) => BoundaryView::Boundaries(x),
         }
-        (self.point(lo), self.point(lo + 1))
     }
-    /// Reflected safe tail after one native traversal. The direction is shared
-    /// by stereo. Compression remains ordinary forward reconstruction.
-    pub(super) fn reflected(&self, span: Span, output: i128, pitch: f64) -> Option<(f64, f64)> {
-        let (a, b) = self.segment(output);
-        let start = a.output.max(span.start);
-        let end = b.output.min(span.end);
-        let lower = a.source.max(span.source_start);
-        let upper = b.source.min(span.source_end) - 1.0;
-        let width = upper - lower;
-        if width < 2.0 || (end.saturating_sub(start)) as f64 * pitch <= width + 1.0 {
-            return None;
-        }
-        let position = lower + (output - start as i128) as f64 * pitch;
-        if position <= upper {
-            return Some((position, 1.0));
-        }
-        let phase = (position - upper).rem_euclid(width * 2.0);
-        if phase < width {
-            Some((upper - phase, -1.0))
-        } else {
-            Some((lower + phase - width, 1.0))
-        }
+
+    #[cfg(test)]
+    fn reflected(&self, span: Span, output: i128, pitch: f64) -> Option<(f64, f64)> {
+        reflected_in_view(self.view(), span, output, pitch)
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
     #[test]
     fn reflected_schedule_finishes_native_pass_excludes_guard_and_has_no_compression_reverse() {
         let points = [

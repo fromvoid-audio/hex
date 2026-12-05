@@ -1,43 +1,9 @@
-//! Physical transient-anchor discovery and segment synthesis phase for [`SequentialBeats`].
+//! Physical transient-anchor discovery and segment scheduling for [`SequentialBeats`].
+//! All Beats DSP kernels (onset scanning, guard sizing, attack guards, WSOLA beds)
+//! are shared canonically from `crate::beats`.
 use super::*;
 
 impl SequentialBeats {
-    pub(super) fn push_physical_anchor(
-        anchors: &mut Vec<Anchor>,
-        source: f64,
-        output: u64,
-        attack: bool,
-        source_only: bool,
-    ) -> Result<(), Error> {
-        if let Some(last) = anchors.last_mut() {
-            if source_only && (last.source - source).abs() < 1e-9 {
-                last.attack |= attack;
-                return Ok(());
-            }
-            if !source_only && last.output == output {
-                if (last.source - source).abs() > 1e-9 && attack && last.attack {
-                    return Err(Error::Invalid(
-                        "distinct attacks project onto the same output sample",
-                    ));
-                }
-                if attack && !last.attack {
-                    last.source = source;
-                    last.attack = true;
-                }
-                return Ok(());
-            }
-        }
-        anchors.try_reserve(1).map_err(|_| Error::Allocation)?;
-        anchors.push(Anchor {
-            source,
-            output,
-            before: 0,
-            after: 0,
-            attack,
-        });
-        Ok(())
-    }
-
     /// Advance the physical onset scanner and emit physical anchors up to `target_source`
     /// (unwrapped source frames). Returns `Ok(true)` once all physical anchors up to
     /// `target_source` (or clip end) are present in `self.physical_anchors`.
@@ -49,12 +15,13 @@ impl SequentialBeats {
         cancel: &mut dyn FnMut() -> bool,
     ) -> Result<bool, S::Error> {
         if !self.physical_stream.emitted_first {
-            Self::push_physical_anchor(
+            push_physical_anchor(
                 &mut self.physical_anchors,
                 self.first_source_q32 as f64 / Q32 as f64,
                 0,
                 false,
                 self.source_only,
+                None,
             )
             .map_err(S::Error::from)?;
             if !self.source_only {
@@ -90,7 +57,7 @@ impl SequentialBeats {
             let Some(scanner) = self.scanner.as_mut() else {
                 return Err(Error::Invalid("beats onset scanner missing").into());
             };
-            if !scanner.step_toward(source, scratch, need_local, cancel)? {
+            if !scanner.step_toward(source, scratch, need_local, &mut CancelBudget(cancel))? {
                 return Ok(false);
             }
             let boundary_attack = scanner.boundary_attack();
@@ -111,12 +78,13 @@ impl SequentialBeats {
                     && output < self.total
                 {
                     let attack = at != 0 || (output != 0 && boundary_attack);
-                    Self::push_physical_anchor(
+                    push_physical_anchor(
                         &mut self.physical_anchors,
                         src as f64,
                         output,
                         attack,
                         self.source_only,
+                        None,
                     )
                     .map_err(S::Error::from)?;
                     if !self.source_only && self.decay < 100 {
@@ -159,12 +127,13 @@ impl SequentialBeats {
                 return Ok(true);
             }
         }
-        Self::push_physical_anchor(
+        push_physical_anchor(
             &mut self.physical_anchors,
             self.end_source_q32 as f64 / Q32 as f64,
             self.total,
             false,
             self.source_only,
+            None,
         )
         .map_err(S::Error::from)?;
         if !self.source_only {
@@ -223,12 +192,13 @@ impl SequentialBeats {
                     && out > self.physical_anchors[after_idx].output
                     && out < self.total
                 {
-                    Self::push_physical_anchor(
+                    push_physical_anchor(
                         &mut self.physical_anchors,
                         horizon_src as f64,
                         out,
                         false,
                         false,
+                        None,
                     )
                     .map_err(S::Error::from)?;
                     self.record_env_boundary(Boundary {
@@ -251,39 +221,6 @@ impl SequentialBeats {
                 return Ok(None);
             }
         }
-    }
-
-    pub(super) fn compute_anchor_guards(&mut self, prev: usize, curr: usize, next: usize) {
-        let rate = f64::from(self.config.sample_rate);
-        let pitch = self.pitch;
-        let before = if curr == 0 {
-            0
-        } else {
-            ((rate / 1000.0 / pitch).floor() as u64)
-                .min((self.physical_anchors[curr].output - self.physical_anchors[prev].output) / 3)
-                .min(
-                    ((self.physical_anchors[curr].source - self.physical_anchors[prev].source)
-                        / pitch
-                        / 3.0)
-                        .floor()
-                        .max(0.0) as u64,
-                )
-        };
-        let after = ((rate / 125.0 / pitch).floor() as u64)
-            .max(1)
-            .min(
-                (self.physical_anchors[next].output - self.physical_anchors[curr].output)
-                    .div_ceil(3),
-            )
-            .min(
-                ((self.physical_anchors[next].source - self.physical_anchors[curr].source)
-                    / pitch
-                    / 3.0)
-                    .ceil()
-                    .max(1.0) as u64,
-            );
-        self.physical_anchors[curr].before = before;
-        self.physical_anchors[curr].after = after;
     }
 
     pub(super) fn prune_physical_anchors(&mut self, keep_from: usize) -> usize {
@@ -331,7 +268,6 @@ impl SequentialBeats {
     ) -> Result<(), S::Error> {
         match phase {
             PhysicalPhase::NeedFirst => {
-                // Ensure first anchor (index 0) is present.
                 let first_src = self.first_source_q32.div_euclid(Q32);
                 if !self.ensure_physical_through(first_src, source, scratch, cancel)? {
                     return Ok(());
@@ -341,7 +277,14 @@ impl SequentialBeats {
                 else {
                     return Ok(());
                 };
-                self.compute_anchor_guards(0, 0, next_idx);
+                compute_anchor_guards(
+                    &mut self.physical_anchors,
+                    self.config.sample_rate,
+                    self.pitch,
+                    0,
+                    0,
+                    next_idx,
+                );
                 let anchor0 = self.physical_anchors[0];
                 let end = (anchor0.output + anchor0.after).min(self.total);
                 self.phase = EnginePhase::Physical(PhysicalPhase::AttackGuard {
@@ -364,24 +307,14 @@ impl SequentialBeats {
                 curr_idx -= dropped;
                 let curr = self.physical_anchors[curr_idx];
                 if curr.output >= self.total {
-                    // No more attack anchors; run final bed to `total`.
-                    let span = BedSpan {
+                    let span = Span {
                         start: output_cursor,
                         end: self.total,
                         source_start: source_cursor,
                         source_end: curr.source,
                         locked_end: false,
                     };
-                    if let Some(bed) = init_bed(
-                        span,
-                        None,
-                        self.config.sample_rate,
-                        self.pitch,
-                        &self.config.map,
-                        &self.history,
-                    )
-                    .map_err(S::Error::from)?
-                    {
+                    if let Some(bed) = self.init_bed_state(span, None).map_err(S::Error::from)? {
                         self.phase = EnginePhase::Physical(PhysicalPhase::FinalBed { bed });
                     } else {
                         self.ready_end = self.total;
@@ -390,8 +323,7 @@ impl SequentialBeats {
                     return Ok(());
                 }
                 if !curr.attack {
-                    // Virtual horizon split on a long non-looping silent stretch.
-                    let span = BedSpan {
+                    let span = Span {
                         start: output_cursor,
                         end: curr.output,
                         source_start: source_cursor,
@@ -409,16 +341,7 @@ impl SequentialBeats {
                         });
                         return Ok(());
                     };
-                    if let Some(bed) = init_bed(
-                        span,
-                        None,
-                        self.config.sample_rate,
-                        self.pitch,
-                        &self.config.map,
-                        &self.history,
-                    )
-                    .map_err(S::Error::from)?
-                    {
+                    if let Some(bed) = self.init_bed_state(span, None).map_err(S::Error::from)? {
                         self.phase = EnginePhase::Physical(PhysicalPhase::Bed {
                             prev_idx,
                             curr_idx,
@@ -446,27 +369,25 @@ impl SequentialBeats {
                     });
                     return Ok(());
                 };
-                self.compute_anchor_guards(prev_idx, curr_idx, next_idx);
+                compute_anchor_guards(
+                    &mut self.physical_anchors,
+                    self.config.sample_rate,
+                    self.pitch,
+                    prev_idx,
+                    curr_idx,
+                    next_idx,
+                );
                 let curr = self.physical_anchors[curr_idx];
                 let start = curr.output.saturating_sub(curr.before);
                 let end = (curr.output + curr.after).min(self.total);
-                let span = BedSpan {
+                let span = Span {
                     start: output_cursor,
                     end: start,
                     source_start: source_cursor,
                     source_end: curr.source - curr.before as f64 * self.pitch,
                     locked_end: curr.attack,
                 };
-                if let Some(bed) = init_bed(
-                    span,
-                    None,
-                    self.config.sample_rate,
-                    self.pitch,
-                    &self.config.map,
-                    &self.history,
-                )
-                .map_err(S::Error::from)?
-                {
+                if let Some(bed) = self.init_bed_state(span, None).map_err(S::Error::from)? {
                     self.phase = EnginePhase::Physical(PhysicalPhase::Bed {
                         prev_idx,
                         curr_idx,
@@ -492,24 +413,7 @@ impl SequentialBeats {
             } => {
                 self.fill_bed_boundaries(prev_idx..curr_idx + 1)
                     .map_err(S::Error::from)?;
-                let Some(bank) = self.bank.as_ref() else {
-                    return Err(Error::Invalid("beats filter bank missing").into());
-                };
-                let (ready, finished) = step_bed(
-                    &mut bed,
-                    self.config.sample_rate,
-                    self.config.mode,
-                    self.pitch,
-                    &self.config.map,
-                    bank,
-                    &self.bed_boundaries,
-                    &mut self.overlap,
-                    &self.history,
-                    source,
-                    scratch,
-                    cancel,
-                )?;
-                self.ready_end = ready;
+                let finished = self.step_bed_state(&mut bed, false, source, scratch, cancel)?;
                 if finished {
                     let curr = self.physical_anchors[curr_idx];
                     if curr.attack {
@@ -544,7 +448,7 @@ impl SequentialBeats {
                 prev_idx,
                 curr_idx,
                 next_idx,
-                mut frame,
+                frame,
                 end,
             } => {
                 let anchor = self.physical_anchors[curr_idx];
@@ -555,45 +459,43 @@ impl SequentialBeats {
                 };
                 let chunk_end = (frame + FIRST_PASS_CHUNK_FRAMES).min(end);
                 let window = if frame < chunk_end {
-                    let pos_start =
-                        anchor.source + (frame as f64 - anchor.output as f64) * self.pitch;
-                    let pos_end = anchor.source
-                        + ((chunk_end - 1) as f64 - anchor.output as f64) * self.pitch;
                     let min_clamp = prev_src.floor() as i128;
                     let max_clamp = (next_src.ceil() as i128 - 1)
                         .max(anchor.source.floor() as i128)
                         .max(min_clamp);
-                    let win_start = (pos_start.floor() as i128 - TAP_WINDOW_PAD).max(min_clamp);
-                    let win_end = (pos_end.ceil() as i128 + TAP_WINDOW_PAD).min(max_clamp) + 1;
-                    ScratchWindow::load(source, scratch, win_start, win_end)?
+                    ScratchWindow::load_tap_window(
+                        source,
+                        scratch,
+                        anchor.source + (frame as f64 - anchor.output as f64) * self.pitch,
+                        anchor.source
+                            + ((chunk_end - 1) as f64 - anchor.output as f64) * self.pitch,
+                        min_clamp,
+                        max_clamp,
+                    )?
                 } else {
                     None
                 };
-                while frame < chunk_end {
-                    if frame.is_multiple_of(256) && cancel() {
-                        return Err(Error::Cancelled.into());
-                    }
-                    let position =
-                        anchor.source + (frame as f64 - anchor.output as f64) * self.pitch;
-                    let (lower, upper) = if frame < anchor.output {
-                        (prev_src.floor() as i128, anchor.source.ceil() as i128 - 1)
-                    } else {
-                        (anchor.source.floor() as i128, next_src.ceil() as i128 - 1)
-                    };
-                    let sample =
-                        bank.try_sample_segment(position, lower, upper.max(lower), |at| {
-                            match &window {
-                                Some(win) => win.frame(at, source),
-                                None => source.frame(at),
-                            }
-                        })?;
-                    self.overlap
-                        .add(i128::from(frame), sample, 1.0)
-                        .map_err(S::Error::from)?;
-                    frame += 1;
-                }
-                self.ready_end = frame;
-                if frame >= end {
+                let mut windowed = WindowedSource { source, window };
+                let mut sink = SequentialOverlap {
+                    overlap: &mut self.overlap,
+                    history: &self.history,
+                };
+                step_attack_guard(
+                    &AttackGuardStep {
+                        anchor,
+                        prev_source: prev_src,
+                        next_source: next_src,
+                        pitch: self.pitch,
+                        start_frame: frame,
+                        end_frame: chunk_end,
+                    },
+                    bank,
+                    &mut windowed,
+                    &mut sink,
+                    &mut CancelBudget(cancel),
+                )?;
+                self.ready_end = chunk_end;
+                if chunk_end >= end {
                     let next_source = anchor.source + anchor.after as f64 * self.pitch;
                     self.phase = EnginePhase::Physical(PhysicalPhase::NeedNextAttack {
                         prev_idx: curr_idx,
@@ -606,7 +508,7 @@ impl SequentialBeats {
                         prev_idx,
                         curr_idx,
                         next_idx,
-                        frame,
+                        frame: chunk_end,
                         end,
                     });
                 }
@@ -615,24 +517,7 @@ impl SequentialBeats {
             PhysicalPhase::FinalBed { mut bed } => {
                 self.fill_bed_boundaries(0..self.physical_anchors.len())
                     .map_err(S::Error::from)?;
-                let Some(bank) = self.bank.as_ref() else {
-                    return Err(Error::Invalid("beats filter bank missing").into());
-                };
-                let (ready, finished) = step_bed(
-                    &mut bed,
-                    self.config.sample_rate,
-                    self.config.mode,
-                    self.pitch,
-                    &self.config.map,
-                    bank,
-                    &self.bed_boundaries,
-                    &mut self.overlap,
-                    &self.history,
-                    source,
-                    scratch,
-                    cancel,
-                )?;
-                self.ready_end = ready;
+                let finished = self.step_bed_state(&mut bed, false, source, scratch, cancel)?;
                 self.phase = if finished {
                     EnginePhase::Physical(PhysicalPhase::Done)
                 } else {

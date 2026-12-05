@@ -4,30 +4,42 @@
 //! `division_frames`, explicit `attacks`, unity copy/decay, and automatic streaming
 //! transient detection over arbitrary streamed `TimeMap` extents up to
 //! `MAX_STREAMED_OUTPUT_FRAMES` within `MAX_SCRATCH_BYTES = 32 MiB`.
-mod bed;
-mod checkpoint;
+//!
+//! All core Beats DSP (onset scanning, WSOLA bed synthesis, candidate search,
+//! `Tail::Off` stop synthesis, chosen-group synthesis, and reflection) lives in
+//! `crate::beats` and is shared directly with resident `beats::render`.
+pub(crate) mod checkpoint;
 mod chosen;
-mod onsets;
 mod physical;
 mod state;
 mod stop;
 mod unity;
 
 pub use self::checkpoint::BeatsCheckpoint;
-use self::{
-    bed::{BedContinuation, BedSpan, Boundary, DrainedHistory, init_bed, step_bed},
-    checkpoint::{copy_vec, prepare_vec_within},
-    onsets::{MAX_CACHED_LOOP_REGION, OnsetScanner},
-    state::{
-        Anchor, ChosenPhase, ChosenStreamState, EnginePhase, PhysicalPhase, PhysicalStreamState,
-        StopPhase,
-    },
+use self::state::{
+    ChosenPhase, ChosenStreamState, EnginePhase, PhysicalPhase, PhysicalStreamState, StopPhase,
 };
 use crate::{
     Error, Frame, GranularOverlap, GranularSource, MAX_POINTS, MAX_SCRATCH_BYTES,
     MAX_STREAMED_OUTPUT_FRAMES, MAX_WORK_UNITS, Mode, Q32, Resampler, Tail, TimeMap, V2_MAX_TAPS,
     Work,
-    beats::{Baseline, decay_scale, restart_baseline_with, smooth_cubic, smooth_quintic},
+    beats::{
+        Anchor, AttackGuardStep, BeatsSource, Boundary, CancelBudget, Correlation, OverlapSink,
+        compute_anchor_guards, decay_scale,
+        groups::{
+            GroupCursor, GroupHistory, GroupPassChunk, GroupPlanInput, next_group_history,
+            plan_group, step_group_first_pass,
+        },
+        is_unity_map,
+        onsets::{MAX_CACHED_LOOP_REGION, OnsetScanner},
+        plan::ChosenStreamConfig,
+        push_physical_anchor, step_attack_guard,
+        stop::{AttackBounds, StopChunk, StopSegmentConfig, plan_stop_segment, step_stop_chunk},
+        synthesis::{
+            BedContext, BedState, BoundaryView, Continuation, DrainedHistory, Span, init_bed,
+            step_bed,
+        },
+    },
     finite,
     granular_sequential::next_renderer_id,
     resample::Bandlimited,
@@ -70,6 +82,19 @@ impl<'a> ScratchWindow<'a> {
         Ok(Some(Self { start, data: slice }))
     }
 
+    pub(super) fn load_tap_window<S: GranularSource>(
+        source: &mut S,
+        scratch: &'a mut [[f64; 2]],
+        pos_start: f64,
+        pos_end: f64,
+        min_bound: i128,
+        max_bound: i128,
+    ) -> Result<Option<Self>, S::Error> {
+        let win_start = (pos_start.floor() as i128 - TAP_WINDOW_PAD).max(min_bound);
+        let win_end = (pos_end.ceil() as i128 + TAP_WINDOW_PAD).min(max_bound) + 1;
+        Self::load(source, scratch, win_start, win_end)
+    }
+
     #[inline]
     pub(super) fn frame<S: GranularSource>(
         &self,
@@ -86,17 +111,88 @@ impl<'a> ScratchWindow<'a> {
     }
 }
 
-fn restart_baseline<S: GranularSource>(
-    sample_rate: u32,
-    bank: &Bandlimited,
-    start: i128,
-    end: i128,
-    pitch: f64,
-    source: &mut S,
-) -> Result<Baseline, S::Error> {
-    restart_baseline_with(sample_rate, start, end, pitch, |pos| {
-        bank.try_sample_segment(pos, start, end - 1, |at| source.frame(at))
-    })
+/// Zero-overhead adapter exposing any [`GranularSource`] as a [`BeatsSource`].
+pub(super) struct StreamSource<'a, S>(pub(super) &'a mut S);
+
+impl<S: GranularSource> GranularSource for StreamSource<'_, S> {
+    type Error = S::Error;
+
+    #[inline]
+    fn frame(&mut self, position: i128) -> Result<[f64; 2], Self::Error> {
+        self.0.frame(position)
+    }
+
+    #[inline]
+    fn window(&mut self, start: i128, output: &mut [[f64; 2]]) -> Result<(), Self::Error> {
+        self.0.window(start, output)
+    }
+}
+
+impl<S: GranularSource> BeatsSource for StreamSource<'_, S> {}
+
+/// [`BeatsSource`] adapter backed by an optional preloaded [`ScratchWindow`].
+pub(super) struct WindowedSource<'a, S> {
+    pub(super) source: &'a mut S,
+    pub(super) window: Option<ScratchWindow<'a>>,
+}
+
+impl<S: GranularSource> GranularSource for WindowedSource<'_, S> {
+    type Error = S::Error;
+
+    #[inline]
+    fn frame(&mut self, position: i128) -> Result<[f64; 2], Self::Error> {
+        match &self.window {
+            Some(win) => win.frame(position, self.source),
+            None => self.source.frame(position),
+        }
+    }
+
+    fn window(&mut self, start: i128, output: &mut [[f64; 2]]) -> Result<(), Self::Error> {
+        self.source.window(start, output)
+    }
+}
+
+impl<S: GranularSource> BeatsSource for WindowedSource<'_, S> {}
+
+/// [`OverlapSink`] adapter pairing sequential [`GranularOverlap`] with [`DrainedHistory`].
+pub(super) struct SequentialOverlap<'a> {
+    pub(super) overlap: &'a mut GranularOverlap,
+    pub(super) history: &'a DrainedHistory,
+}
+
+impl OverlapSink for SequentialOverlap<'_> {
+    #[inline]
+    fn preview(&self, frame: i128) -> Option<[f64; 2]> {
+        self.overlap.preview(frame)
+    }
+
+    #[inline]
+    fn reference(&self, frame: i128) -> Option<[f64; 2]> {
+        self.history.reference(self.overlap, frame)
+    }
+
+    #[inline]
+    fn add(&mut self, frame: i128, sample: [f64; 2], weight: f64) -> Result<(), Error> {
+        self.overlap.add(frame, sample, weight)
+    }
+
+    #[inline]
+    fn add_correlated(
+        &mut self,
+        frame: i128,
+        sample: [f64; 2],
+        weight: f64,
+        corr: Correlation,
+    ) -> Result<(), Error> {
+        self.overlap.add_correlated(
+            frame,
+            sample,
+            weight,
+            corr.correlation,
+            corr.previous_mean,
+            corr.next_mean,
+        )
+    }
 }
 
 /// Parameters for a sequential Beats transient-anchored WSOLA render.
@@ -193,12 +289,7 @@ impl SequentialBeats {
             return Err(Error::Invalid("invalid sequential beats extent"));
         }
         let pitch = 2.0_f64.powf(f64::from(config.pitch_cents) / 1_200.0);
-        let unity = pitch == 1.0
-            && config.map.segments().iter().all(|s| {
-                s.source_end_q32 - s.source_start_q32
-                    == i128::from(s.output_end - s.output_start) * Q32
-            })
-            && first_seg.source_start_q32.rem_euclid(Q32) == 0;
+        let unity = is_unity_map(&config.map, pitch);
         let source_only = !config.attacks.is_empty() || division_frames.is_some();
         let owner = next_renderer_id()?;
         let max_grain = (config.sample_rate as usize / 20).max(4);
@@ -253,14 +344,8 @@ impl SequentialBeats {
         } else if source_only {
             EnginePhase::Chosen(ChosenPhase::NeedGroup {
                 group_index: 0,
-                previous_cut_attack: None,
-                previous_aligned: false,
-                previous_source_cut: None,
-                previous_gap: false,
-                bounds_prev: 0,
-                bounds_next: 1,
-                future_idx: 0,
-                last_attack: None,
+                history: GroupHistory::INITIAL,
+                cursor: GroupCursor::new(),
             })
         } else if tail == Tail::Off {
             EnginePhase::Stop(StopPhase::NeedSegment {
@@ -309,14 +394,7 @@ impl SequentialBeats {
                 emitted_last: false,
                 last_emitted_source: first_source_q32.div_euclid(Q32),
             },
-            chosen_stream: ChosenStreamState {
-                next_cycle: first_cycle,
-                next_item: 0,
-                emitted_first: false,
-                emitted_last: false,
-                last_output: 0,
-                last_source: first_source_q32 as f64 / Q32 as f64,
-            },
+            chosen_stream: ChosenStreamState::new(first_cycle, first_source_q32),
             phase,
             ready_end: 0,
             max_source_frames,
@@ -561,6 +639,61 @@ impl SequentialBeats {
             self.env_boundaries.drain(..drop_count);
         }
         Ok(())
+    }
+
+    pub(super) fn init_bed_state(
+        &self,
+        span: Span,
+        continuation: Option<Continuation>,
+    ) -> Result<Option<BedState>, Error> {
+        init_bed(
+            span,
+            continuation,
+            self.config.sample_rate,
+            self.pitch,
+            &self.config.map,
+            self.history.previous(),
+        )
+    }
+
+    pub(super) fn step_bed_state<S: GranularSource>(
+        &mut self,
+        bed: &mut BedState,
+        use_chosen_boundaries: bool,
+        source: &mut S,
+        scratch: &mut [[f64; 2]],
+        cancel: &mut dyn FnMut() -> bool,
+    ) -> Result<bool, S::Error> {
+        let Some(bank) = self.bank.as_ref() else {
+            return Err(Error::Invalid("beats filter bank missing").into());
+        };
+        let boundaries = if use_chosen_boundaries {
+            BoundaryView::Boundaries(&self.chosen_boundaries)
+        } else {
+            BoundaryView::Boundaries(&self.bed_boundaries)
+        };
+        let ctx = BedContext {
+            sample_rate: self.config.sample_rate,
+            mode: self.config.mode,
+            pitch: self.pitch,
+            map: &self.config.map,
+            bank,
+            boundaries,
+        };
+        let mut sink = SequentialOverlap {
+            overlap: &mut self.overlap,
+            history: &self.history,
+        };
+        let (ready, finished) = step_bed(
+            bed,
+            &ctx,
+            &mut sink,
+            &mut StreamSource(source),
+            scratch,
+            &mut CancelBudget(cancel),
+        )?;
+        self.ready_end = ready;
+        Ok(finished)
     }
 
     fn record_env_boundary(&mut self, boundary: Boundary) -> Result<(), Error> {

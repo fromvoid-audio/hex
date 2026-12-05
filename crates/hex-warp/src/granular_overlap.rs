@@ -1,5 +1,13 @@
-//! Bounded overlap-normalization state for sequential granular output.
+//! Bounded overlap-normalization state for granular, beats, and spectral output.
+use crate::granular::hann_weight;
 use crate::{Error, Frame, MAX_SCRATCH_BYTES, MAX_STREAMED_OUTPUT_FRAMES, buffer, finite};
+
+fn ring_backing_bytes(samples: &Vec<[f64; 2]>, weights: &Vec<f64>) -> Option<usize> {
+    samples
+        .capacity()
+        .checked_mul(std::mem::size_of::<[f64; 2]>())?
+        .checked_add(weights.capacity().checked_mul(std::mem::size_of::<f64>())?)
+}
 
 /// A fixed ring of granular contributions with sequential caller-owned output.
 ///
@@ -20,19 +28,14 @@ pub(super) struct OverlapCheckpoint {
     samples: Vec<[f64; 2]>,
     weights: Vec<f64>,
 }
+
 impl OverlapCheckpoint {
     pub(super) fn position(&self) -> u64 {
         self.cursor
     }
+
     pub(super) fn backing_bytes(&self) -> Option<usize> {
-        self.samples
-            .capacity()
-            .checked_mul(std::mem::size_of::<[f64; 2]>())?
-            .checked_add(
-                self.weights
-                    .capacity()
-                    .checked_mul(std::mem::size_of::<f64>())?,
-            )
+        ring_backing_bytes(&self.samples, &self.weights)
     }
 }
 
@@ -63,14 +66,7 @@ impl GranularOverlap {
 
     /// Actual retained ring allocations, excluding this inline value.
     pub fn backing_bytes(&self) -> Option<usize> {
-        self.samples
-            .capacity()
-            .checked_mul(std::mem::size_of::<[f64; 2]>())?
-            .checked_add(
-                self.weights
-                    .capacity()
-                    .checked_mul(std::mem::size_of::<f64>())?,
-            )
+        ring_backing_bytes(&self.samples, &self.weights)
     }
 
     pub(super) fn checkpoint(&self, budget: usize) -> Result<OverlapCheckpoint, Error> {
@@ -133,16 +129,25 @@ impl GranularOverlap {
         self.cursor
     }
 
+    #[inline(always)]
+    fn checked_slot(&self, frame: i128) -> Result<Option<usize>, Error> {
+        let Ok(at) = u64::try_from(frame) else {
+            return Ok(None);
+        };
+        if at >= self.total {
+            return Ok(None);
+        }
+        if at < self.cursor || at - self.cursor >= self.samples.len() as u64 {
+            return Err(Error::Invalid(
+                "audio overlap exceeds bounded normalization ring",
+            ));
+        }
+        Ok(Some((at % self.samples.len() as u64) as usize))
+    }
+
     /// Preview an already-accumulated, not-yet-drained frame from the ring.
     pub(crate) fn preview(&self, frame: i128) -> Option<[f64; 2]> {
-        let frame = u64::try_from(frame).ok()?;
-        if frame < self.cursor
-            || frame >= self.total
-            || frame - self.cursor >= self.samples.len() as u64
-        {
-            return None;
-        }
-        let index = (frame % self.samples.len() as u64) as usize;
+        let index = self.checked_slot(frame).ok().flatten()?;
         (self.weights[index] > 1e-12).then(|| self.samples[index].map(|x| x / self.weights[index]))
     }
 
@@ -156,18 +161,9 @@ impl GranularOverlap {
         previous_mean: [f64; 2],
         next_mean: [f64; 2],
     ) -> Result<(), Error> {
-        let Ok(at) = u64::try_from(frame) else {
+        let Some(i) = self.checked_slot(frame)? else {
             return Ok(());
         };
-        if at >= self.total {
-            return Ok(());
-        }
-        if at < self.cursor || at - self.cursor >= self.samples.len() as u64 {
-            return Err(Error::Invalid(
-                "audio overlap exceeds bounded normalization ring",
-            ));
-        }
-        let i = (at % self.samples.len() as u64) as usize;
         let a = self.weights[i];
         let b = weight;
         let gain = if a > 1e-12 && b > 1e-12 {
@@ -193,18 +189,9 @@ impl GranularOverlap {
     /// a frame already drained or beyond the ring window is rejected unchanged.
     #[inline]
     pub fn add(&mut self, frame: i128, sample: [f64; 2], weight: f64) -> Result<(), Error> {
-        let Ok(frame) = u64::try_from(frame) else {
+        let Some(index) = self.checked_slot(frame)? else {
             return Ok(());
         };
-        if frame >= self.total {
-            return Ok(());
-        }
-        if frame < self.cursor || frame - self.cursor >= self.samples.len() as u64 {
-            return Err(Error::Invalid(
-                "audio overlap exceeds bounded normalization ring",
-            ));
-        }
-        let index = (frame % self.samples.len() as u64) as usize;
         self.samples[index][0] += sample[0] * weight;
         self.samples[index][1] += sample[1] * weight;
         self.weights[index] += weight;
@@ -249,30 +236,49 @@ impl GranularOverlap {
         }
         let ring_idx = (start_frame % ring_len as u64) as usize;
         let first_chunk = count.min(ring_len - ring_idx);
-        for k in 0..first_chunk {
-            let i = skip + k;
-            let w = window[i];
-            let denom = w.max(1e-12);
-            let weight = w * w;
-            let dst = ring_idx + k;
-            self.samples[dst][0] += (left[i].re / denom) * weight;
-            self.samples[dst][1] += (right[i].re / denom) * weight;
-            self.weights[dst] += weight;
-        }
-        if first_chunk < count {
-            let rem = count - first_chunk;
-            let base = skip + first_chunk;
-            for k in 0..rem {
-                let i = base + k;
+        for (dst_start, src_start, len) in [
+            (ring_idx, skip, first_chunk),
+            (0, skip + first_chunk, count - first_chunk),
+        ] {
+            for k in 0..len {
+                let i = src_start + k;
                 let w = window[i];
                 let denom = w.max(1e-12);
                 let weight = w * w;
-                self.samples[k][0] += (left[i].re / denom) * weight;
-                self.samples[k][1] += (right[i].re / denom) * weight;
-                self.weights[k] += weight;
+                let dst = dst_start + k;
+                self.samples[dst][0] += (left[i].re / denom) * weight;
+                self.samples[dst][1] += (right[i].re / denom) * weight;
+                self.weights[dst] += weight;
             }
         }
         Ok(())
+    }
+
+    fn interior_ring_start(&self, first: i128, length: usize) -> Option<usize> {
+        let ring_len = self.samples.len();
+        if length > 0
+            && first >= 0
+            && let Ok(start) = u64::try_from(first)
+            && let Some(last) = start.checked_add(length as u64 - 1)
+            && last < self.total
+            && start >= self.cursor
+            && last - self.cursor < ring_len as u64
+        {
+            Some((start % ring_len as u64) as usize)
+        } else {
+            None
+        }
+    }
+
+    #[inline(always)]
+    fn push_ring_slot(&mut self, ring_idx: &mut usize, sample: [f64; 2], weight: f64) {
+        self.samples[*ring_idx][0] += sample[0] * weight;
+        self.samples[*ring_idx][1] += sample[1] * weight;
+        self.weights[*ring_idx] += weight;
+        *ring_idx += 1;
+        if *ring_idx == self.samples.len() {
+            *ring_idx = 0;
+        }
     }
 
     /// Accumulate a contiguous grain span using an incremental ring cursor when the
@@ -284,25 +290,10 @@ impl GranularOverlap {
         length: usize,
         mut next_sample: impl FnMut(usize) -> Result<([f64; 2], f64), Error>,
     ) -> Result<(), Error> {
-        let ring_len = self.samples.len();
-        if length > 0
-            && first >= 0
-            && let Ok(start) = u64::try_from(first)
-            && let Some(last) = start.checked_add(length as u64 - 1)
-            && last < self.total
-            && start >= self.cursor
-            && last - self.cursor < ring_len as u64
-        {
-            let mut ring_idx = (start % ring_len as u64) as usize;
+        if let Some(mut ring_idx) = self.interior_ring_start(first, length) {
             for offset in 0..length {
                 let (sample, weight) = next_sample(offset)?;
-                self.samples[ring_idx][0] += sample[0] * weight;
-                self.samples[ring_idx][1] += sample[1] * weight;
-                self.weights[ring_idx] += weight;
-                ring_idx += 1;
-                if ring_idx == ring_len {
-                    ring_idx = 0;
-                }
+                self.push_ring_slot(&mut ring_idx, sample, weight);
             }
             return Ok(());
         }
@@ -323,46 +314,27 @@ impl GranularOverlap {
         mut batch4: impl FnMut(usize) -> [[f64; 2]; 4],
         mut single: impl FnMut(usize) -> [f64; 2],
     ) -> Result<(), Error> {
+        if length == 0 {
+            return Ok(());
+        }
         let denom = (length - 1) as f64;
         let weight_at = |offset: usize| match window {
             Some(buf) => buf[offset],
-            None => 0.5 - 0.5 * (2.0 * std::f64::consts::PI * offset as f64 / denom).cos(),
+            None => hann_weight(offset, denom),
         };
-        let ring_len = self.samples.len();
-        if length > 0
-            && first >= 0
-            && let Ok(start) = u64::try_from(first)
-            && let Some(last) = start.checked_add(length as u64 - 1)
-            && last < self.total
-            && start >= self.cursor
-            && last - self.cursor < ring_len as u64
-        {
-            let mut ring_idx = (start % ring_len as u64) as usize;
+        if let Some(mut ring_idx) = self.interior_ring_start(first, length) {
             let mut offset = 0_usize;
             while offset + 4 <= length {
-                let samples = batch4(offset);
-                for (k, sample) in samples.into_iter().enumerate() {
+                for (k, sample) in batch4(offset).into_iter().enumerate() {
                     let weight = weight_at(offset + k);
-                    self.samples[ring_idx][0] += sample[0] * weight;
-                    self.samples[ring_idx][1] += sample[1] * weight;
-                    self.weights[ring_idx] += weight;
-                    ring_idx += 1;
-                    if ring_idx == ring_len {
-                        ring_idx = 0;
-                    }
+                    self.push_ring_slot(&mut ring_idx, sample, weight);
                 }
                 offset += 4;
             }
             while offset < length {
                 let sample = single(offset);
                 let weight = weight_at(offset);
-                self.samples[ring_idx][0] += sample[0] * weight;
-                self.samples[ring_idx][1] += sample[1] * weight;
-                self.weights[ring_idx] += weight;
-                ring_idx += 1;
-                if ring_idx == ring_len {
-                    ring_idx = 0;
-                }
+                self.push_ring_slot(&mut ring_idx, sample, weight);
                 offset += 1;
             }
             return Ok(());

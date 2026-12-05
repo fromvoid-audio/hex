@@ -1,4 +1,5 @@
-//! `Tail::Off` stop-at-segment-end execution phase for [`SequentialBeats`].
+//! `Tail::Off` stop-at-segment-end scheduling phase for [`SequentialBeats`].
+//! All segment planning and per-sample DSP lives canonically in `crate::beats::stop`.
 use super::*;
 
 impl SequentialBeats {
@@ -15,8 +16,6 @@ impl SequentialBeats {
                 previous_gap,
                 prev_seg_source,
             } => {
-                // Make sure physical_anchors has seg_index, seg_index + 1, and enough
-                // lookahead to know whether seg_index + 2 exists and the next attack after b.
                 if !self.physical_stream.emitted_first {
                     let first_src = self.first_source_q32.div_euclid(Q32);
                     if !self.ensure_physical_through(first_src, source, scratch, cancel)? {
@@ -57,85 +56,46 @@ impl SequentialBeats {
                     source: self.physical_anchors[seg_index + 1].source,
                     output: self.physical_anchors[seg_index + 1].output,
                 };
-                // Also ensure we have the next physical attack at or after `b` for bounds.
-                let Some(next_attack_after_b) =
-                    self.ensure_next_physical_attack(seg_index + 1, source, scratch, cancel)?
-                else {
+                if self
+                    .ensure_next_physical_attack(seg_index + 1, source, scratch, cancel)?
+                    .is_none()
+                {
                     self.phase = EnginePhase::Stop(StopPhase::NeedSegment {
                         seg_index,
                         previous_gap,
                         prev_seg_source,
                     });
                     return Ok(());
-                };
-                let _ = next_attack_after_b;
+                }
                 let has_more_segments = seg_index + 2 < self.physical_anchors.len()
                     || !self.physical_stream.emitted_last;
-                let duration = b.output - a.output;
-                let native_duration = (b.source - a.source) / self.pitch;
-                let sounding = duration.min(native_duration.ceil() as u64);
-                let changed = (duration as f64 - native_duration).abs() > 1e-6;
-                let gap = sounding < duration;
-                let onset = if previous_gap {
-                    u64::from(self.config.sample_rate / 500).min(sounding)
-                } else {
-                    0
-                };
                 let Some(bank) = self.bank.as_ref() else {
                     return Err(Error::Invalid("beats filter bank missing").into());
                 };
-                let baseline = if onset >= 2 {
-                    restart_baseline(
-                        self.config.sample_rate,
-                        bank,
-                        prev_seg_source.floor() as i128,
-                        a.source.ceil() as i128,
-                        self.pitch,
-                        source,
-                    )?
-                    .fitted
-                } else {
-                    [0.0; 2]
-                };
-                let join = if changed && self.decay == 100 && has_more_segments && !gap {
-                    u64::from(self.config.sample_rate / 500).min(duration / 4)
-                } else {
-                    0
-                };
-                let release = if changed && join == 0 && (gap || !has_more_segments) {
-                    u64::from(self.config.sample_rate / 1000).min(sounding / 4)
-                } else {
-                    0
-                };
-                // Initialize Bounds matching `stop::Bounds::new` advanced to `a.source`.
-                let mut native_prev = 0;
-                let last = self.physical_anchors.len() - 1;
-                let mut native_next = (1..self.physical_anchors.len())
-                    .find(|&i| self.physical_anchors[i].attack)
-                    .unwrap_or(last);
-                while native_next < last && a.source >= self.physical_anchors[native_next].source {
-                    native_prev = native_next;
-                    native_next = (native_next + 1..self.physical_anchors.len())
-                        .find(|&i| self.physical_anchors[i].attack)
-                        .unwrap_or(last);
-                }
-                let (join_prev, join_next) = (native_prev, native_next);
+                let plan = plan_stop_segment(
+                    &StopSegmentConfig {
+                        a,
+                        b,
+                        prev_seg_source,
+                        previous_gap,
+                        has_more_segments,
+                        sample_rate: self.config.sample_rate,
+                        decay: self.decay,
+                        pitch: self.pitch,
+                    },
+                    bank,
+                    &mut StreamSource(source),
+                    &mut CancelBudget(cancel),
+                )?;
+                let native_bounds = AttackBounds::new_at(&self.physical_anchors, a.source);
                 self.phase = EnginePhase::Stop(StopPhase::Sounding {
                     seg_index,
                     a,
                     b,
-                    duration,
-                    sounding,
-                    gap,
-                    onset,
-                    baseline,
-                    join,
-                    release,
+                    plan,
                     age: 0,
-                    native_prev,
-                    native_next,
-                    join_prev,
-                    join_next,
+                    native_bounds,
+                    join_bounds: native_bounds,
                 });
                 Ok(())
             }
@@ -143,25 +103,19 @@ impl SequentialBeats {
                 seg_index,
                 a,
                 b,
-                duration,
-                sounding,
-                gap,
-                onset,
-                baseline,
-                join,
-                release,
-                mut age,
-                mut native_prev,
-                mut native_next,
-                mut join_prev,
-                mut join_next,
+                plan,
+                age,
+                mut native_bounds,
+                mut join_bounds,
             } => {
                 let Some(bank) = self.bank.as_ref() else {
                     return Err(Error::Invalid("beats filter bank missing").into());
                 };
                 let last = self.physical_anchors.len() - 1;
-                let chunk_end = (age + FIRST_PASS_CHUNK_FRAMES).min(sounding);
-                let has_join = join > 0 && age < chunk_end && duration - (chunk_end - 1) <= join;
+                let chunk_end = (age + FIRST_PASS_CHUNK_FRAMES).min(plan.sounding);
+                let has_join = plan.join > 0
+                    && age < chunk_end
+                    && plan.duration - (chunk_end - 1) <= plan.join;
                 let (main_scratch, join_scratch) = if has_join {
                     scratch.split_at_mut(scratch.len() / 2)
                 } else {
@@ -170,14 +124,18 @@ impl SequentialBeats {
                 let main_window = if age < chunk_end {
                     let pos_start = a.source + age as f64 * self.pitch;
                     if pos_start < b.source {
-                        let pos_end =
-                            (a.source + (chunk_end - 1) as f64 * self.pitch).min(b.source);
-                        let min_bound = self.physical_anchors[native_prev].source.floor() as i128;
+                        let min_bound =
+                            self.physical_anchors[native_bounds.prev].source.floor() as i128;
                         let max_bound =
                             (self.physical_anchors[last].source.ceil() as i128 - 1).max(min_bound);
-                        let win_start = (pos_start.floor() as i128 - TAP_WINDOW_PAD).max(min_bound);
-                        let win_end = (pos_end.ceil() as i128 + TAP_WINDOW_PAD).min(max_bound) + 1;
-                        ScratchWindow::load(source, main_scratch, win_start, win_end)?
+                        ScratchWindow::load_tap_window(
+                            source,
+                            main_scratch,
+                            pos_start,
+                            (a.source + (chunk_end - 1) as f64 * self.pitch).min(b.source),
+                            min_bound,
+                            max_bound,
+                        )?
                     } else {
                         None
                     }
@@ -185,106 +143,62 @@ impl SequentialBeats {
                     None
                 };
                 let join_window = if has_join {
-                    let first_join_age = age.max(duration.saturating_sub(join));
-                    let jpos_start = b.source - (duration - first_join_age) as f64 * self.pitch;
-                    let jpos_end = b.source - (duration - (chunk_end - 1)) as f64 * self.pitch;
-                    let min_bound = self.physical_anchors[join_prev].source.floor() as i128;
+                    let first_join_age = age.max(plan.duration.saturating_sub(plan.join));
+                    let min_bound = self.physical_anchors[join_bounds.prev].source.floor() as i128;
                     let max_bound =
                         (self.physical_anchors[last].source.ceil() as i128 - 1).max(min_bound);
-                    let win_start = (jpos_start.floor() as i128 - TAP_WINDOW_PAD).max(min_bound);
-                    let win_end = (jpos_end.ceil() as i128 + TAP_WINDOW_PAD).min(max_bound) + 1;
-                    ScratchWindow::load(source, join_scratch, win_start, win_end)?
+                    ScratchWindow::load_tap_window(
+                        source,
+                        join_scratch,
+                        b.source - (plan.duration - first_join_age) as f64 * self.pitch,
+                        b.source - (plan.duration - (chunk_end - 1)) as f64 * self.pitch,
+                        min_bound,
+                        max_bound,
+                    )?
                 } else {
                     None
                 };
-                while age < chunk_end {
-                    if age.is_multiple_of(256) && cancel() {
-                        return Err(Error::Cancelled.into());
-                    }
-                    let position = a.source + age as f64 * self.pitch;
-                    if position < b.source {
-                        while native_next < last
-                            && position >= self.physical_anchors[native_next].source
-                        {
-                            native_prev = native_next;
-                            native_next = (native_next + 1..self.physical_anchors.len())
-                                .find(|&i| self.physical_anchors[i].attack)
-                                .unwrap_or(last);
-                        }
-                        let lower = self.physical_anchors[native_prev].source.floor() as i128;
-                        let upper = self.physical_anchors[native_next].source.ceil() as i128 - 1;
-                        let mut sample =
-                            bank.try_sample_segment(position, lower, upper.max(lower), |at| {
-                                match &main_window {
-                                    Some(win) => win.frame(at, source),
-                                    None => source.frame(at),
-                                }
-                            })?;
-                        let restart = if onset >= 2 && age < onset {
-                            1.0 - smooth_quintic(age as f64 / (onset - 1) as f64)
-                        } else {
-                            0.0
-                        };
-                        let remaining = sounding - age - 1;
-                        let safety = if release > 0 && remaining < release {
-                            let x = remaining as f64 / release as f64;
-                            smooth_cubic(x)
-                        } else {
-                            1.0
-                        };
-                        for c in 0..2 {
-                            sample[c] = (sample[c] - baseline[c] * restart) * safety;
-                        }
-                        let until_next = duration - age;
-                        if join > 0 && until_next <= join {
-                            let jpos = b.source - until_next as f64 * self.pitch;
-                            while join_next < last
-                                && jpos >= self.physical_anchors[join_next].source
-                            {
-                                join_prev = join_next;
-                                join_next = (join_next + 1..self.physical_anchors.len())
-                                    .find(|&i| self.physical_anchors[i].attack)
-                                    .unwrap_or(last);
-                            }
-                            let jlower = self.physical_anchors[join_prev].source.floor() as i128;
-                            let jupper = self.physical_anchors[join_next].source.ceil() as i128 - 1;
-                            let incoming =
-                                bank.try_sample_segment(jpos, jlower, jupper.max(jlower), |at| {
-                                    match &join_window {
-                                        Some(win) => win.frame(at, source),
-                                        None => source.frame(at),
-                                    }
-                                })?;
-                            let weight =
-                                smooth_quintic((join - until_next + 1) as f64 / join as f64);
-                            sample = std::array::from_fn(|c| {
-                                sample[c] * (1.0 - weight) + incoming[c] * weight
-                            });
-                        }
-                        self.overlap
-                            .add(i128::from(a.output + age), sample, 1.0)
-                            .map_err(S::Error::from)?;
-                    } else {
-                        self.overlap
-                            .add(i128::from(a.output + age), [0.0; 2], 1.0)
-                            .map_err(S::Error::from)?;
-                    }
-                    age += 1;
-                }
-                self.ready_end = a.output + age;
-                if age >= sounding {
-                    if sounding < duration {
+                let overlap = &mut self.overlap;
+                step_stop_chunk(
+                    &StopChunk {
+                        a,
+                        b,
+                        plan,
+                        pitch: self.pitch,
+                        age_start: age,
+                        age_end: chunk_end,
+                    },
+                    &self.physical_anchors,
+                    &mut native_bounds,
+                    &mut join_bounds,
+                    |is_join, pos, lower, upper| {
+                        let win = if is_join { &join_window } else { &main_window };
+                        bank.try_sample_segment(pos, lower, upper, |at| match win {
+                            Some(w) => w.frame(at, source),
+                            None => source.frame(at),
+                        })
+                    },
+                    |at, sample| {
+                        overlap
+                            .add(i128::from(at), sample.unwrap_or([0.0; 2]), 1.0)
+                            .map_err(S::Error::from)
+                    },
+                    &mut CancelBudget(cancel),
+                )?;
+                self.ready_end = a.output + chunk_end;
+                if chunk_end >= plan.sounding {
+                    if plan.sounding < plan.duration {
                         self.phase = EnginePhase::Stop(StopPhase::Silence {
                             seg_index,
                             a,
                             b,
-                            at: a.output + sounding,
-                            gap,
+                            at: a.output + plan.sounding,
+                            gap: plan.gap,
                         });
                     } else {
                         self.phase = EnginePhase::Stop(StopPhase::NeedSegment {
                             seg_index: seg_index + 1,
-                            previous_gap: gap,
+                            previous_gap: plan.gap,
                             prev_seg_source: a.source,
                         });
                     }
@@ -293,18 +207,10 @@ impl SequentialBeats {
                         seg_index,
                         a,
                         b,
-                        duration,
-                        sounding,
-                        gap,
-                        onset,
-                        baseline,
-                        join,
-                        release,
-                        age,
-                        native_prev,
-                        native_next,
-                        join_prev,
-                        join_next,
+                        plan,
+                        age: chunk_end,
+                        native_bounds,
+                        join_bounds,
                     });
                 }
                 Ok(())

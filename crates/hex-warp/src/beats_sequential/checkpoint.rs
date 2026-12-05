@@ -1,9 +1,11 @@
 //! Bounded checkpoint capture, in-place refresh, and restoration for [`SequentialBeats`].
 use super::SequentialBeats;
-use super::bed::{Boundary, DrainedHistory};
-use super::onsets::OnsetScannerCheckpoint;
-use super::state::{Anchor, ChosenStreamState, EnginePhase, PhysicalStreamState};
-use crate::{Error, MAX_SCRATCH_BYTES, granular_overlap::OverlapCheckpoint};
+use super::state::{ChosenStreamState, EnginePhase, PhysicalStreamState};
+use crate::{
+    Error, MAX_SCRATCH_BYTES,
+    beats::{Anchor, Boundary, onsets::OnsetScannerCheckpoint, synthesis::DrainedHistory},
+    granular_overlap::OverlapCheckpoint,
+};
 
 /// Instance-bound snapshot of Beats sequential WSOLA, onset scanner, and overlap state.
 pub struct BeatsCheckpoint {
@@ -280,7 +282,7 @@ impl SequentialBeats {
     }
 }
 
-pub(super) fn prepare_vec_within<T: Copy>(
+pub(crate) fn prepare_vec_within<T: Copy>(
     src: &[T],
     existing_capacity: usize,
     remaining_bytes: usize,
@@ -321,7 +323,7 @@ fn commit_vec_replacement<T: Copy>(src: &[T], dst: &mut Vec<T>, replacement: Opt
     }
 }
 
-pub(super) fn copy_vec<T: Copy>(src: &[T], dst: &mut Vec<T>) -> Result<(), Error> {
+pub(crate) fn copy_vec<T: Copy>(src: &[T], dst: &mut Vec<T>) -> Result<(), Error> {
     dst.clear();
     if dst.capacity() < src.len() {
         dst.try_reserve_exact(src.len())

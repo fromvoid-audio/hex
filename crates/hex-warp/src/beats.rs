@@ -1,23 +1,429 @@
 //! Transient-anchored, stereo-linked control-side WSOLA.
 //! Forward: physical guards and logical envelopes have separate schedules.
+//!
+//! Owns the canonical Beats DSP algorithms (`onsets`, `plan`, `synthesis`,
+//! `stop`, `groups`, `envelope`) parameterized over [`GranularSource`],
+//! [`BeatsBudget`], and [`OverlapSink`] so resident `beats::render` and
+//! streaming `beats_sequential::SequentialBeats` share one implementation.
 mod analysis;
 mod envelope;
-mod groups;
-mod onsets;
-mod plan;
-mod stop;
-mod synthesis;
+pub(crate) mod groups;
+pub(crate) mod onsets;
+pub(crate) mod plan;
+pub(crate) mod stop;
+pub(crate) mod synthesis;
+
 use super::*;
 pub(crate) use envelope::{decay_scale, smooth_cubic, smooth_quintic};
+use onsets::MAX_DETECTED_TRANSIENTS;
 use resample::{Bandlimited, bank_bytes};
-pub(crate) use stop::{Baseline, restart_baseline_with};
 
-// Detected source onsets are independent of authored warp and envelope points.
-// Admit one full projected schedule's worth without changing either map limit.
-const MAX_DETECTED_TRANSIENTS: usize = MAX_MAP_SEGMENTS;
 // The full-rate stereo spectral pass alone can exceed the shared work budget
 // on a long clip. Keep a separate ceiling for Beats analysis and synthesis.
 pub(super) const MAX_RENDER_WORK_UNITS: u64 = 4 * MAX_WORK_UNITS;
+
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Anchor {
+    pub(crate) source: f64,
+    pub(crate) output: u64,
+    pub(crate) before: u64,
+    pub(crate) after: u64,
+    pub(crate) attack: bool,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Boundary {
+    pub(crate) source: f64,
+    pub(crate) output: u64,
+}
+
+/// Cooperative cancellation and optional work-unit accounting for shared Beats kernels.
+pub(crate) trait BeatsBudget {
+    /// Check cancellation (and charge `units` when metering work).
+    fn check(&mut self, units: u64) -> Result<(), Error>;
+    /// Charge `units` inside inner loops without redundant per-sample cancel polls.
+    fn charge(&mut self, units: u64) -> Result<(), Error>;
+}
+
+pub(crate) struct WorkBudget<'a, 'b>(pub(crate) &'a mut Work<'b>);
+
+impl BeatsBudget for WorkBudget<'_, '_> {
+    #[inline]
+    fn check(&mut self, units: u64) -> Result<(), Error> {
+        self.0.check(units)
+    }
+
+    #[inline]
+    fn charge(&mut self, units: u64) -> Result<(), Error> {
+        self.0.check(units)
+    }
+}
+
+pub(crate) struct CancelBudget<'a>(pub(crate) &'a mut dyn FnMut() -> bool);
+
+impl BeatsBudget for CancelBudget<'_> {
+    #[inline]
+    fn check(&mut self, _units: u64) -> Result<(), Error> {
+        if (self.0)() {
+            Err(Error::Cancelled)
+        } else {
+            Ok(())
+        }
+    }
+
+    #[inline(always)]
+    fn charge(&mut self, _units: u64) -> Result<(), Error> {
+        Ok(())
+    }
+}
+
+/// Extension of [`GranularSource`] allowing resident `Input` fast paths while
+/// defaulting to generic `GranularSource` methods for streaming readers.
+pub(crate) trait BeatsSource: GranularSource {
+    fn needs_scratch_preload(&self) -> bool {
+        true
+    }
+
+    fn linear_clamped(
+        &mut self,
+        position: f64,
+        lower: i128,
+        upper: i128,
+    ) -> Result<[f64; 2], Self::Error> {
+        let upper = upper.max(lower);
+        let floor = position.floor();
+        let i = floor as i128;
+        let a = self.frame(i.clamp(lower, upper))?;
+        let b = self.frame((i + 1).clamp(lower, upper))?;
+        let f = position - floor;
+        let one_minus_f = 1.0 - f;
+        Ok([a[0] * one_minus_f + b[0] * f, a[1] * one_minus_f + b[1] * f])
+    }
+
+    fn sample_segment(
+        &mut self,
+        bank: &Bandlimited,
+        position: f64,
+        lower: i128,
+        upper: i128,
+    ) -> Result<[f64; 2], Self::Error> {
+        bank.try_sample_segment(position, lower, upper, |at| self.frame(at))
+    }
+
+    fn sample_batch4_segment(
+        &mut self,
+        bank: &Bandlimited,
+        positions: [f64; 4],
+        lower: i128,
+        upper: i128,
+    ) -> Result<[[f64; 2]; 4], Self::Error> {
+        Ok([
+            self.sample_segment(bank, positions[0], lower, upper)?,
+            self.sample_segment(bank, positions[1], lower, upper)?,
+            self.sample_segment(bank, positions[2], lower, upper)?,
+            self.sample_segment(bank, positions[3], lower, upper)?,
+        ])
+    }
+}
+
+/// Resident slice adapter implementing [`GranularSource`] and [`BeatsSource`].
+pub(crate) struct InputSource<'a>(pub(crate) Input<'a>);
+
+impl GranularSource for InputSource<'_> {
+    type Error = Error;
+
+    #[inline]
+    fn frame(&mut self, position: i128) -> Result<[f64; 2], Error> {
+        Ok(self.0.frame(position))
+    }
+
+    fn window(&mut self, start: i128, output: &mut [[f64; 2]]) -> Result<(), Error> {
+        if let Some(frames) = self.0.contiguous_frames(start, output.len()) {
+            for (dst, &src) in output.iter_mut().zip(frames) {
+                *dst = [f64::from(src[0]), f64::from(src[1])];
+            }
+        } else {
+            for (i, dst) in output.iter_mut().enumerate() {
+                *dst = self.0.frame(start + i as i128);
+            }
+        }
+        Ok(())
+    }
+}
+
+impl BeatsSource for InputSource<'_> {
+    #[inline(always)]
+    fn needs_scratch_preload(&self) -> bool {
+        false
+    }
+
+    #[inline]
+    fn linear_clamped(
+        &mut self,
+        position: f64,
+        lower: i128,
+        upper: i128,
+    ) -> Result<[f64; 2], Error> {
+        let floor = position.floor();
+        let i = floor as i128;
+        let ia = i.clamp(lower, upper);
+        let ib = (i + 1).clamp(lower, upper);
+        let (a, b) = if ib == ia + 1
+            && let Some(pair) = self.0.contiguous_frames(ia, 2)
+        {
+            (
+                [f64::from(pair[0][0]), f64::from(pair[0][1])],
+                [f64::from(pair[1][0]), f64::from(pair[1][1])],
+            )
+        } else {
+            (self.0.frame(ia), self.0.frame(ib))
+        };
+        let f = position - floor;
+        let one_minus_f = 1.0 - f;
+        Ok([a[0] * one_minus_f + b[0] * f, a[1] * one_minus_f + b[1] * f])
+    }
+
+    #[inline]
+    fn sample_segment(
+        &mut self,
+        bank: &Bandlimited,
+        position: f64,
+        lower: i128,
+        upper: i128,
+    ) -> Result<[f64; 2], Error> {
+        Ok(bank.sample_segment(self.0, position, lower, upper))
+    }
+
+    #[inline]
+    fn sample_batch4_segment(
+        &mut self,
+        bank: &Bandlimited,
+        positions: [f64; 4],
+        lower: i128,
+        upper: i128,
+    ) -> Result<[[f64; 2]; 4], Error> {
+        let positions_q32 = [
+            resample::f64_to_q32(positions[0]),
+            resample::f64_to_q32(positions[1]),
+            resample::f64_to_q32(positions[2]),
+            resample::f64_to_q32(positions[3]),
+        ];
+        Ok(bank.sample_batch4_interval(self.0, positions_q32, Some((lower, upper))))
+    }
+}
+
+#[derive(Clone, Copy)]
+pub(crate) struct Correlation {
+    pub(crate) correlation: f64,
+    pub(crate) previous_mean: [f64; 2],
+    pub(crate) next_mean: [f64; 2],
+}
+
+/// Unified overlap-add sink implemented by both resident [`Accumulator`] and
+/// sequential [`GranularOverlap`] + [`synthesis::DrainedHistory`].
+pub(crate) trait OverlapSink {
+    fn preview(&self, frame: i128) -> Option<[f64; 2]>;
+    fn reference(&self, frame: i128) -> Option<[f64; 2]>;
+    fn add(&mut self, frame: i128, sample: [f64; 2], weight: f64) -> Result<(), Error>;
+    fn add_correlated(
+        &mut self,
+        frame: i128,
+        sample: [f64; 2],
+        weight: f64,
+        corr: Correlation,
+    ) -> Result<(), Error>;
+    fn add_correlated_contiguous(
+        &mut self,
+        first: usize,
+        samples: &[[f64; 2]],
+        weights: &[f64],
+        corr: Correlation,
+    ) -> Result<(), Error> {
+        for (k, (&sample, &weight)) in samples.iter().zip(weights).enumerate() {
+            self.add_correlated((first + k) as i128, sample, weight, corr)?;
+        }
+        Ok(())
+    }
+    fn finish_until(&mut self, _end: u64) -> Result<(), Error> {
+        Ok(())
+    }
+}
+
+impl OverlapSink for Accumulator {
+    #[inline]
+    fn preview(&self, frame: i128) -> Option<[f64; 2]> {
+        Accumulator::preview(self, frame)
+    }
+    #[inline]
+    fn reference(&self, frame: i128) -> Option<[f64; 2]> {
+        Accumulator::reference(self, frame)
+    }
+    #[inline]
+    fn add(&mut self, frame: i128, sample: [f64; 2], weight: f64) -> Result<(), Error> {
+        Accumulator::add(self, frame, sample, weight)
+    }
+    #[inline]
+    fn add_correlated(
+        &mut self,
+        frame: i128,
+        sample: [f64; 2],
+        weight: f64,
+        corr: Correlation,
+    ) -> Result<(), Error> {
+        Accumulator::add_correlated(
+            self,
+            frame,
+            sample,
+            weight,
+            corr.correlation,
+            corr.previous_mean,
+            corr.next_mean,
+        )
+    }
+    #[inline]
+    fn add_correlated_contiguous(
+        &mut self,
+        first: usize,
+        samples: &[[f64; 2]],
+        weights: &[f64],
+        corr: Correlation,
+    ) -> Result<(), Error> {
+        Accumulator::add_correlated_contiguous(
+            self,
+            first,
+            samples,
+            weights,
+            corr.correlation,
+            corr.previous_mean,
+            corr.next_mean,
+        )
+    }
+    #[inline]
+    fn finish_until(&mut self, end: u64) -> Result<(), Error> {
+        Accumulator::finish_until(self, end as usize)
+    }
+}
+
+/// True when `map` advances at unity integer frame rate with no pitch shift.
+pub(crate) fn is_unity_map(map: &TimeMap, pitch: f64) -> bool {
+    pitch == 1.0
+        && map.segments().iter().all(|s| {
+            s.source_end_q32 - s.source_start_q32 == i128::from(s.output_end - s.output_start) * Q32
+        })
+        && map.segments()[0].source_start_q32.rem_euclid(Q32) == 0
+}
+
+pub(crate) fn push_physical_anchor(
+    anchors: &mut Vec<Anchor>,
+    source: f64,
+    output: u64,
+    attack: bool,
+    source_only: bool,
+    max_anchors: Option<usize>,
+) -> Result<(), Error> {
+    if let Some(last) = anchors.last_mut() {
+        if source_only && (last.source - source).abs() < 1e-9 {
+            last.attack |= attack;
+            return Ok(());
+        }
+        if !source_only && last.output == output {
+            if (last.source - source).abs() > 1e-9 && attack && last.attack {
+                return Err(Error::Invalid(
+                    "distinct attacks project onto the same output sample",
+                ));
+            }
+            if attack && !last.attack {
+                last.source = source;
+                last.attack = true;
+            }
+            return Ok(());
+        }
+    }
+    if max_anchors.is_some_and(|cap| anchors.len() > cap) {
+        return Err(Error::Invalid("transient schedule exceeds bounded plan"));
+    }
+    anchors.try_reserve(1).map_err(|_| Error::Allocation)?;
+    anchors.push(Anchor {
+        source,
+        output,
+        before: 0,
+        after: 0,
+        attack,
+    });
+    Ok(())
+}
+
+pub(crate) fn compute_anchor_guards(
+    anchors: &mut [Anchor],
+    sample_rate: u32,
+    pitch: f64,
+    prev: usize,
+    curr: usize,
+    next: usize,
+) {
+    let rate = f64::from(sample_rate);
+    let before = if curr == 0 {
+        0
+    } else {
+        ((rate / 1000.0 / pitch).floor() as u64)
+            .min((anchors[curr].output - anchors[prev].output) / 3)
+            .min(
+                ((anchors[curr].source - anchors[prev].source) / pitch / 3.0)
+                    .floor()
+                    .max(0.0) as u64,
+            )
+    };
+    let after = ((rate / 125.0 / pitch).floor() as u64)
+        .max(1)
+        .min((anchors[next].output - anchors[curr].output).div_ceil(3))
+        .min(
+            ((anchors[next].source - anchors[curr].source) / pitch / 3.0)
+                .ceil()
+                .max(1.0) as u64,
+        );
+    anchors[curr].before = before;
+    anchors[curr].after = after;
+}
+
+pub(crate) struct AttackGuardStep {
+    pub(crate) anchor: Anchor,
+    pub(crate) prev_source: f64,
+    pub(crate) next_source: f64,
+    pub(crate) pitch: f64,
+    pub(crate) start_frame: u64,
+    pub(crate) end_frame: u64,
+}
+
+/// Render one contiguous range of a protected attack neighborhood directly into `sink`.
+pub(crate) fn step_attack_guard<S: BeatsSource, O: OverlapSink, B: BeatsBudget>(
+    step: &AttackGuardStep,
+    bank: &Bandlimited,
+    source: &mut S,
+    sink: &mut O,
+    budget: &mut B,
+) -> Result<(), S::Error> {
+    for frame in step.start_frame..step.end_frame {
+        if frame.is_multiple_of(256) {
+            budget.check(256 * 64).map_err(S::Error::from)?;
+        }
+        let position = step.anchor.source + (frame as f64 - step.anchor.output as f64) * step.pitch;
+        let (lower, upper) = if frame < step.anchor.output {
+            (
+                step.prev_source.floor() as i128,
+                step.anchor.source.ceil() as i128 - 1,
+            )
+        } else {
+            (
+                step.anchor.source.floor() as i128,
+                step.next_source.ceil() as i128 - 1,
+            )
+        };
+        let sample = source.sample_segment(bank, position, lower, upper.max(lower))?;
+        sink.add(i128::from(frame), sample, 1.0)
+            .map_err(S::Error::from)?;
+    }
+    Ok(())
+}
 
 /// Analyze finite stereo PCM on a control or background thread. Results are
 /// sorted source-frame offsets in the supplied slice. Region boundaries are
@@ -61,21 +467,12 @@ pub fn detect_transients(
     work.scratch(
         onsets::scratch(sample_rate) + MAX_DETECTED_TRANSIENTS * std::mem::size_of::<u64>(),
     )?;
-    let mut starts = Vec::new();
-    starts
-        .try_reserve_exact(MAX_DETECTED_TRANSIENTS)
-        .map_err(|_| Error::Allocation)?;
-    onsets::detect(input, &mut starts, &mut work)?;
-    Ok(starts)
-}
-
-#[derive(Clone, Copy)]
-struct Anchor {
-    source: f64,
-    output: usize,
-    before: usize,
-    after: usize,
-    attack: bool,
+    let mut scanner =
+        onsets::OnsetScanner::new_resident(sample_rate, input.region_length, false, false)?;
+    let mut scratch_buf = buffer(onsets::fft_length(sample_rate), [0.0; 2])?;
+    let mut source = InputSource(input);
+    scanner.detect_spectral_all(&mut source, &mut scratch_buf, &mut WorkBudget(&mut work))?;
+    Ok(scanner.into_onsets())
 }
 
 fn plan_bytes(request: &Request<'_>) -> usize {
@@ -101,11 +498,7 @@ pub(super) fn render(
     let Mode::Beats { decay, .. } = request.mode else {
         return Err(Error::Invalid("beats mode mismatch"));
     };
-    let unity = pitch == 1.0
-        && request.map.segments().iter().all(|s| {
-            s.source_end_q32 - s.source_start_q32 == i128::from(s.output_end - s.output_start) * Q32
-        })
-        && request.map.segments()[0].source_start_q32.rem_euclid(Q32) == 0;
+    let unity = is_unity_map(request.map, pitch);
     // Untouched unity is waveform-exact, including arbitrary authored source
     // attacks, trim/phase/loop edges. No analysis may manufacture grid fades.
     if unity && decay == 100 {
@@ -158,24 +551,26 @@ pub(super) fn render(
     };
     let last_anchor = rest_anchors.last().unwrap_or(first_anchor);
     let last_index = anchors.len() - 1;
-    let mut output = 0;
+    let total_output = request.output_frames as u64;
+    let mut output = 0_u64;
     let mut source = first_anchor.source;
     let mut previous = 0;
+    let mut input_source = InputSource(request.input);
     for (i, anchor) in anchors.iter().enumerate().take(last_index) {
         if i > 0 && !anchor.attack {
             continue;
         }
         let next = (i + 1..anchors.len())
-            .find(|j| anchors[*j].attack)
+            .find(|&j| anchors[j].attack)
             .unwrap_or(last_index);
         let start = anchor.output.saturating_sub(anchor.before);
-        let end = (anchor.output + anchor.after).min(request.output_frames);
+        let end = (anchor.output + anchor.after).min(total_output);
         synthesis::bed(
             request,
             &bank,
             work,
             &mut acc,
-            plan::Span {
+            synthesis::Span {
                 start: output,
                 end: start,
                 source_start: source,
@@ -185,26 +580,21 @@ pub(super) fn render(
             pitch,
             &schedule,
         )?;
-        for frame in start..end {
-            if frame % 256 == 0 {
-                work.check(256 * 64)?;
-            }
-            let position = anchor.source + (frame as f64 - anchor.output as f64) * pitch;
-            let (lower, upper) = if frame < anchor.output {
-                (
-                    anchors[previous].source.floor() as i128,
-                    anchor.source.ceil() as i128 - 1,
-                )
-            } else {
-                (
-                    anchor.source.floor() as i128,
-                    anchors[next].source.ceil() as i128 - 1,
-                )
-            };
-            let sample = bank.sample_segment(request.input, position, lower, upper.max(lower));
-            acc.add(frame as i128, sample, 1.0)?;
-        }
-        acc.finish_until(end)?;
+        step_attack_guard(
+            &AttackGuardStep {
+                anchor: *anchor,
+                prev_source: anchors[previous].source,
+                next_source: anchors[next].source,
+                pitch,
+                start_frame: start,
+                end_frame: end,
+            },
+            &bank,
+            &mut input_source,
+            &mut acc,
+            &mut WorkBudget(work),
+        )?;
+        acc.finish_until(end as usize)?;
         output = end;
         source = anchor.source + anchor.after as f64 * pitch;
         previous = i;
@@ -214,9 +604,9 @@ pub(super) fn render(
         &bank,
         work,
         &mut acc,
-        plan::Span {
+        synthesis::Span {
             start: output,
-            end: request.output_frames,
+            end: total_output,
             source_start: source,
             source_end: last_anchor.source,
             locked_end: false,
@@ -228,6 +618,7 @@ pub(super) fn render(
     envelope::apply(&schedule, &mut pcm, decay, work)?;
     Ok(pcm)
 }
+
 fn copy(request: &Request<'_>, work: &mut Work<'_>) -> Result<Vec<Frame>, Error> {
     let mut out = buffer(request.output_frames, [0.0; 2])?;
     for (i, frame) in out.iter_mut().enumerate() {

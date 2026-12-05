@@ -1,15 +1,18 @@
 //! Sequential control-side scheduling for bounded Complex and ComplexPro spectral warp.
 //!
 //! Each `advance` step synthesizes one STFT hop over a caller-supplied source window
-//! using the shared [`crate::spectral::SpectralVocoder`] core for linked stereo phase
-//! propagation, identity peak locking, and spectral-envelope formant reimposition.
+//! using the shared [`crate::spectral::SpectralCore`] engine for framing, linked stereo
+//! phase propagation, identity peak locking, and spectral-envelope formant reimposition.
 //! Checkpoints capture only the bounded overlap ring and per-bin phase/magnitude/channel
 //! history, independent of total output duration.
 use crate::{
     Error, Frame, GranularOverlap, GranularSource, MAX_SCRATCH_BYTES, MAX_STREAMED_OUTPUT_FRAMES,
-    MAX_WORK_UNITS, Mode, Q32, Resampler, TimeMap, V2_MAX_TAPS, Work, buffer, fft::Complex,
-    granular_overlap::OverlapCheckpoint, granular_sequential::next_renderer_id,
-    resample::Bandlimited, spectral::SpectralVocoder,
+    MAX_WORK_UNITS, Mode, Resampler, TimeMap, Work,
+    granular_overlap::OverlapCheckpoint,
+    granular_sequential::next_renderer_id,
+    spectral::{
+        SpectralCore, SpectralCoreState, SpectralSink, SpectralSource, parse_spectral_mode,
+    },
 };
 
 /// Instance-bound snapshot of spectral phase-vocoder and overlap state.
@@ -19,13 +22,8 @@ use crate::{
 pub struct SpectralCheckpoint {
     owner: u64,
     overlap: OverlapCheckpoint,
-    center: i128,
-    previous_center: Option<f64>,
+    core: SpectralCoreState,
     ready_end: u64,
-    previous_phase: Vec<f64>,
-    propagated: Vec<f64>,
-    previous_magnitude: Vec<f64>,
-    previous_channel: Vec<u8>,
 }
 
 impl SpectralCheckpoint {
@@ -36,28 +34,9 @@ impl SpectralCheckpoint {
 
     /// Retained heap allocations, excluding this inline checkpoint value.
     pub fn backing_bytes(&self) -> Option<usize> {
-        let overlap = self.overlap.backing_bytes()?;
-        let phases = self
-            .previous_phase
-            .capacity()
-            .checked_mul(std::mem::size_of::<f64>())?;
-        let prop = self
-            .propagated
-            .capacity()
-            .checked_mul(std::mem::size_of::<f64>())?;
-        let mags = self
-            .previous_magnitude
-            .capacity()
-            .checked_mul(std::mem::size_of::<f64>())?;
-        let chans = self
-            .previous_channel
-            .capacity()
-            .checked_mul(std::mem::size_of::<u8>())?;
-        overlap
-            .checked_add(phases)?
-            .checked_add(prop)?
-            .checked_add(mags)?
-            .checked_add(chans)
+        self.overlap
+            .backing_bytes()?
+            .checked_add(self.core.backing_bytes()?)
     }
 }
 
@@ -78,14 +57,10 @@ pub struct SequentialSpectralConfig {
 pub struct SequentialSpectral {
     config: SequentialSpectralConfig,
     owner: u64,
-    bank: Bandlimited,
     overlap: GranularOverlap,
     total: u64,
-    vocoder: SpectralVocoder,
-    center: i128,
-    previous_center: Option<f64>,
+    core: SpectralCore,
     ready_end: u64,
-    max_source_frames: usize,
     poisoned: bool,
 }
 
@@ -95,7 +70,7 @@ impl SequentialSpectral {
         config: SequentialSpectralConfig,
         cancel: &mut dyn FnMut() -> bool,
     ) -> Result<Self, Error> {
-        let pro = crate::spectral::parse_spectral_mode(config.mode, config.sample_rate)?;
+        let pro = parse_spectral_mode(config.mode, config.sample_rate)?;
         config
             .map
             .validate_stretch(config.mode, config.pitch_cents)?;
@@ -119,45 +94,34 @@ impl SequentialSpectral {
             resampler: config.resampler,
         };
         work.check(0)?;
-        let bank = Bandlimited::new(1.0, &mut work)?;
-        let vocoder = SpectralVocoder::new(config.sample_rate, pitch, pro)?;
-        let ring = crate::spectral::spectral_ring_len(vocoder.n, vocoder.hop);
-        let max_source_frames = vocoder.n + V2_MAX_TAPS + 4;
-        let overlap = GranularOverlap::new(total, ring)?;
-        let center = -(vocoder.half as i128);
+        let core = SpectralCore::new(config.sample_rate, pitch, pro, &mut work)?;
+        let overlap = GranularOverlap::new(total, core.ring_len())?;
         let result = Self {
             config,
             owner,
-            bank,
             overlap,
             total,
-            vocoder,
-            center,
-            previous_center: None,
+            core,
             ready_end: 0,
-            max_source_frames,
             poisoned: false,
         };
-        let aggregate = result
-            .backing_bytes()
-            .and_then(|bytes| {
-                max_source_frames
-                    .checked_mul(std::mem::size_of::<[f64; 2]>())
-                    .and_then(|scratch| bytes.checked_add(scratch))
-            })
-            .ok_or(Error::ScratchLimit)?;
-        if aggregate > MAX_SCRATCH_BYTES {
+        if result
+            .aggregate_bytes(result.max_source_frames())
+            .is_none_or(|bytes| bytes > MAX_SCRATCH_BYTES)
+        {
             return Err(Error::ScratchLimit);
         }
         Ok(result)
     }
 
+    fn aggregate_bytes(&self, scratch_frames: usize) -> Option<usize> {
+        let scratch_bytes = scratch_frames.checked_mul(std::mem::size_of::<[f64; 2]>())?;
+        self.backing_bytes()?.checked_add(scratch_bytes)
+    }
+
     /// A fresh renderer has not analyzed any hop or committed output.
     pub fn is_pristine(&self) -> bool {
-        !self.poisoned
-            && self.previous_center.is_none()
-            && self.center == -(self.vocoder.half as i128)
-            && self.position() == 0
+        !self.poisoned && self.core.is_pristine() && self.position() == 0
     }
 
     /// Validated complete output extent in frames.
@@ -175,9 +139,8 @@ impl SequentialSpectral {
         self.config
             .map
             .backing_bytes()?
-            .checked_add(self.bank.backing_bytes()?)?
             .checked_add(self.overlap.backing_bytes()?)?
-            .checked_add(self.vocoder.backing_bytes()?)
+            .checked_add(self.core.backing_bytes()?)
     }
 
     /// Capture exact phase-vocoder and overlap state, including completed but undrained frames.
@@ -185,42 +148,25 @@ impl SequentialSpectral {
         if self.poisoned {
             return Err(Error::Invalid("spectral renderer is poisoned"));
         }
-        let available = MAX_SCRATCH_BYTES
-            .checked_sub(self.backing_bytes().ok_or(Error::ScratchLimit)?)
-            .and_then(|n| {
-                self.max_source_frames
-                    .checked_mul(std::mem::size_of::<[f64; 2]>())
-                    .and_then(|scratch| n.checked_sub(scratch))
-            })
+        let available = self
+            .aggregate_bytes(self.max_source_frames())
+            .and_then(|used| MAX_SCRATCH_BYTES.checked_sub(used))
             .ok_or(Error::ScratchLimit)?;
         let effective = budget.min(available);
         let state_bytes = self
-            .vocoder
-            .bins
-            .checked_mul(3 * std::mem::size_of::<f64>() + std::mem::size_of::<u8>())
+            .core
+            .checkpoint_state_bytes()
             .ok_or(Error::ScratchLimit)?;
         let overlap_budget = effective
             .checked_sub(state_bytes)
             .ok_or(Error::ScratchLimit)?;
         let overlap = self.overlap.checkpoint(overlap_budget)?;
-        let mut previous_phase = buffer(self.vocoder.bins, 0.0_f64)?;
-        let mut propagated = buffer(self.vocoder.bins, 0.0_f64)?;
-        let mut previous_magnitude = buffer(self.vocoder.bins, 0.0_f64)?;
-        let mut previous_channel = buffer(self.vocoder.bins, 0_u8)?;
-        previous_phase.copy_from_slice(&self.vocoder.previous_phase);
-        propagated.copy_from_slice(&self.vocoder.propagated);
-        previous_magnitude.copy_from_slice(&self.vocoder.previous_magnitude);
-        previous_channel.copy_from_slice(&self.vocoder.previous_channel);
+        let core = self.core.snapshot_state()?;
         let checkpoint = SpectralCheckpoint {
             owner: self.owner,
             overlap,
-            center: self.center,
-            previous_center: self.previous_center,
+            core,
             ready_end: self.ready_end,
-            previous_phase,
-            propagated,
-            previous_magnitude,
-            previous_channel,
         };
         if checkpoint
             .backing_bytes()
@@ -244,29 +190,10 @@ impl SequentialSpectral {
         if !self.owns_checkpoint(checkpoint) {
             return Err(Error::Invalid("foreign spectral checkpoint"));
         }
-        if checkpoint.previous_phase.len() != self.vocoder.bins
-            || checkpoint.propagated.len() != self.vocoder.bins
-            || checkpoint.previous_magnitude.len() != self.vocoder.bins
-            || checkpoint.previous_channel.len() != self.vocoder.bins
-        {
-            return Err(Error::Invalid("incompatible spectral checkpoint"));
-        }
+        self.core.validate_state(&checkpoint.core)?;
         self.overlap.refresh_checkpoint(&mut checkpoint.overlap)?;
-        checkpoint.center = self.center;
-        checkpoint.previous_center = self.previous_center;
+        self.core.refresh_state(&mut checkpoint.core)?;
         checkpoint.ready_end = self.ready_end;
-        checkpoint
-            .previous_phase
-            .copy_from_slice(&self.vocoder.previous_phase);
-        checkpoint
-            .propagated
-            .copy_from_slice(&self.vocoder.propagated);
-        checkpoint
-            .previous_magnitude
-            .copy_from_slice(&self.vocoder.previous_magnitude);
-        checkpoint
-            .previous_channel
-            .copy_from_slice(&self.vocoder.previous_channel);
         Ok(())
     }
 
@@ -275,36 +202,17 @@ impl SequentialSpectral {
         if checkpoint.owner != self.owner {
             return Err(Error::Invalid("foreign spectral checkpoint"));
         }
-        if checkpoint.previous_phase.len() != self.vocoder.bins
-            || checkpoint.propagated.len() != self.vocoder.bins
-            || checkpoint.previous_magnitude.len() != self.vocoder.bins
-            || checkpoint.previous_channel.len() != self.vocoder.bins
-        {
-            return Err(Error::Invalid("incompatible spectral checkpoint"));
-        }
+        self.core.validate_state(&checkpoint.core)?;
         self.overlap.restore(&checkpoint.overlap)?;
-        self.center = checkpoint.center;
-        self.previous_center = checkpoint.previous_center;
+        self.core.restore_state(&checkpoint.core)?;
         self.ready_end = checkpoint.ready_end;
-        self.vocoder
-            .previous_phase
-            .copy_from_slice(&checkpoint.previous_phase);
-        self.vocoder
-            .propagated
-            .copy_from_slice(&checkpoint.propagated);
-        self.vocoder
-            .previous_magnitude
-            .copy_from_slice(&checkpoint.previous_magnitude);
-        self.vocoder
-            .previous_channel
-            .copy_from_slice(&checkpoint.previous_channel);
         self.poisoned = false;
         Ok(())
     }
 
     /// Maximum caller-owned source scratch required for any one STFT hop.
     pub fn max_source_frames(&self) -> usize {
-        self.max_source_frames
+        self.core.max_source_frames()
     }
 
     /// Number of already complete frames that must be drained before advancing.
@@ -353,27 +261,16 @@ impl SequentialSpectral {
         let source_center = self
             .config
             .map
-            .position(self.center)
+            .position(self.core.center())
             .map_err(S::Error::from)?;
-        let half = self.vocoder.half;
-        let first_pos = source_center - half as f64;
-        let last_pos = source_center + (self.vocoder.n - 1) as f64 - half as f64;
-        let first_int = ((first_pos * Q32 as f64).round() as i128).div_euclid(Q32);
-        let last_int = ((last_pos * Q32 as f64).round() as i128).div_euclid(Q32);
-        let start = first_int - (V2_MAX_TAPS as i128 / 2) - 1;
-        let end = last_int + (V2_MAX_TAPS as i128 / 2) + 2;
-        let count =
-            usize::try_from(end - start).map_err(|_| S::Error::from(Error::ScratchLimit))?;
-        if count > self.max_source_frames
+        let (start, count) = self
+            .core
+            .source_window_span(source_center)
+            .map_err(S::Error::from)?;
+        if count > self.max_source_frames()
             || scratch.len() < count
             || self
-                .backing_bytes()
-                .and_then(|bytes| {
-                    scratch
-                        .len()
-                        .checked_mul(std::mem::size_of::<[f64; 2]>())
-                        .and_then(|n| bytes.checked_add(n))
-                })
+                .aggregate_bytes(scratch.len())
                 .is_none_or(|bytes| bytes > MAX_SCRATCH_BYTES)
         {
             return Err(Error::ScratchLimit.into());
@@ -385,67 +282,16 @@ impl SequentialSpectral {
             if cancel() {
                 return Err(Error::Cancelled);
             }
-            let half_f = half as f64;
-            let n = self.vocoder.n;
-            let [analysis_l, analysis_r] = &mut self.vocoder.analysis;
-            let mut index = 0_usize;
-            while index < n {
-                if index > 0 && index.is_multiple_of(1_024) && cancel() {
-                    return Err(Error::Cancelled);
-                }
-                let next_check = ((index / 1_024) + 1) * 1_024;
-                if index + 4 <= n.min(next_check) {
-                    let positions_q32 = [
-                        ((source_center + index as f64 - half_f) * Q32 as f64).round() as i128,
-                        ((source_center + (index + 1) as f64 - half_f) * Q32 as f64).round()
-                            as i128,
-                        ((source_center + (index + 2) as f64 - half_f) * Q32 as f64).round()
-                            as i128,
-                        ((source_center + (index + 3) as f64 - half_f) * Q32 as f64).round()
-                            as i128,
-                    ];
-                    let Some(samples) =
-                        self.bank
-                            .sample_batch4_slice_f64(positions_q32, start, window_slice)
-                    else {
-                        return Err(Error::Invalid("spectral source window missed a filter tap"));
-                    };
-                    for k in 0..4 {
-                        let weight = self.vocoder.window[index + k];
-                        analysis_l[index + k] = Complex::new(samples[k][0] * weight, 0.0);
-                        analysis_r[index + k] = Complex::new(samples[k][1] * weight, 0.0);
-                    }
-                    index += 4;
-                } else {
-                    let weight = self.vocoder.window[index];
-                    let position = source_center + index as f64 - half_f;
-                    let Some(sample) = self.bank.sample_slice_f64(
-                        (position * Q32 as f64).round() as i128,
-                        start,
-                        window_slice,
-                    ) else {
-                        return Err(Error::Invalid("spectral source window missed a filter tap"));
-                    };
-                    analysis_l[index] = Complex::new(sample[0] * weight, 0.0);
-                    analysis_r[index] = Complex::new(sample[1] * weight, 0.0);
-                    index += 1;
-                }
-            }
-            self.vocoder
-                .synthesize_hop(source_center, self.previous_center, Some(cancel))?;
-            let first = self.center - half as i128;
-            self.overlap.add_spectral_window(
-                first,
-                &self.vocoder.synthesis[0],
-                &self.vocoder.synthesis[1],
-                &self.vocoder.window,
+            let ready = self.core.step_hop(
+                source_center,
+                SpectralSource::Slice {
+                    start,
+                    frames: window_slice,
+                },
+                SpectralSink::Sequential(&mut self.overlap),
+                Some(cancel),
             )?;
-            self.vocoder.commit_hop();
-            self.previous_center = Some(source_center);
-            self.center += self.vocoder.hop as i128;
-            self.ready_end = (self.center - half as i128)
-                .max(0)
-                .min(i128::from(self.total)) as u64;
+            self.ready_end = ready.min(i128::from(self.total)) as u64;
             Ok(())
         })();
 
