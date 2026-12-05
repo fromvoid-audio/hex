@@ -81,20 +81,22 @@ fn retiring_unsealed_source_keeps_built_verified_candidate_for_retry() {
         let binding = host
             .begin_on_control(
                 control,
-                hex_audio::plugin_effects::EffectSelection {
-                    module: &selected.module,
-                    executable: &selected.executable,
-                    cid: selected.cid,
-                    executable_sha256: &selected.executable_sha256,
-                    info_sha256: &selected.info_sha256,
+                hex_audio::plugin_effects::BeginEffectRequest {
+                    selection: hex_audio::plugin_effects::EffectSelection {
+                        module: &selected.module,
+                        executable: &selected.executable,
+                        cid: selected.cid,
+                        executable_sha256: &selected.executable_sha256,
+                        info_sha256: &selected.info_sha256,
+                    },
+                    owner: PluginEffectDestination::Main.owner(),
+                    device_id: 1,
+                    graph: 1,
+                    sample_rate: 48_000,
+                    profile: hex_audio::plugin_effects::PluginProfile::Effect,
+                    restore: None,
+                    timings: None,
                 },
-                PluginEffectDestination::Main.owner(),
-                1,
-                1,
-                48_000,
-                hex_audio::plugin_effects::PluginProfile::Effect,
-                None,
-                None,
             )
             .unwrap();
         wait_for_native_facts(control, binding);

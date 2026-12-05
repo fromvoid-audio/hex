@@ -1088,14 +1088,16 @@ mod tests {
             view.device_panel.sample_recorder.rolling = Some(RollingCollector {
                 output: 99,
                 worker: RollingWorker::from_test_parts(
-                    view.project_generation,
-                    RollingSource::Main,
-                    48_000,
-                    Arc::clone(&shared_history),
-                    128,
-                    0,
-                    Arc::new(AtomicBool::new(true)),
-                    Arc::new((Mutex::new(true), Condvar::new())),
+                    hex_audio::rolling_recorder::RollingWorkerTestParts {
+                        generation: view.project_generation,
+                        source: RollingSource::Main,
+                        sample_rate: 48_000,
+                        history: Arc::clone(&shared_history),
+                        buffered_frames: 128,
+                        epoch: 0,
+                        stop: Arc::new(AtomicBool::new(true)),
+                        wake: Arc::new((Mutex::new(true), Condvar::new())),
+                    },
                 ),
             });
             cx.notify();
@@ -1186,14 +1188,16 @@ mod tests {
             view.device_panel.sample_recorder.rolling = Some(RollingCollector {
                 output: 101,
                 worker: RollingWorker::from_test_parts(
-                    view.project_generation,
-                    RollingSource::Main,
-                    48_000,
-                    Arc::clone(&shared_history),
-                    4800,
-                    0,
-                    stop,
-                    wake,
+                    hex_audio::rolling_recorder::RollingWorkerTestParts {
+                        generation: view.project_generation,
+                        source: RollingSource::Main,
+                        sample_rate: 48_000,
+                        history: Arc::clone(&shared_history),
+                        buffered_frames: 4800,
+                        epoch: 0,
+                        stop,
+                        wake,
+                    },
                 ),
             });
         });

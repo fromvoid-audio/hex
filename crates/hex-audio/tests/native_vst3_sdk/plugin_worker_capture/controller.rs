@@ -893,7 +893,7 @@ fn sealed_worker_delivers_admitted_read_before_fresh_batches() {
     ));
     let first = loop {
         match owner.poll_stopped_edits_on_control(true) {
-            Ok(StoppedEditProgress::Completed(batch)) => break batch,
+            Ok(StoppedEditProgress::Completed(batch)) => break *batch,
             Ok(StoppedEditProgress::Pending) | Err(NativeControlError::EditObservationBusy) => {}
             Err(reason) => panic!("prior read: {reason}"),
         }

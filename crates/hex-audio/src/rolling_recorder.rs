@@ -16,6 +16,8 @@
 mod history;
 pub use history::{RollingHistory, RollingSnapshot};
 mod worker;
+#[cfg(any(test, feature = "worker-test-support"))]
+pub use worker::RollingWorkerTestParts;
 pub use worker::{RollingKeepJob, RollingWorker, RollingWriteError};
 #[cfg(test)]
 mod tests;

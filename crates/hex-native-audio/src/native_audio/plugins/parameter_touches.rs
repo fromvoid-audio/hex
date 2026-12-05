@@ -65,7 +65,7 @@ fn continue_stopped_read(
         {
             match stopped(pending.recovery)? {
                 StoppedEditProgress::Pending => Ok(None),
-                StoppedEditProgress::Completed(batch) => Ok(Some(batch)),
+                StoppedEditProgress::Completed(batch) => Ok(Some(*batch)),
             }
         }
         (result, _) => result,
@@ -779,10 +779,10 @@ mod tests {
             Some(read),
             |mode| {
                 assert!(mode);
-                Ok(StoppedEditProgress::Completed(RecoveryEdits {
+                Ok(StoppedEditProgress::Completed(Box::new(RecoveryEdits {
                     edits: Default::default(),
                     pending_latency_restart: Some(latency),
-                }))
+                })))
             },
         )
         .unwrap()

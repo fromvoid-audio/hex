@@ -375,14 +375,16 @@ impl Plugins {
                 .ok_or("qualified vst3 helper unavailable")?
                 .begin_on_control(
                     control,
-                    EffectSelection { ..selection },
-                    owner,
-                    device,
-                    context.editor_revision.max(1),
-                    output.sample_rate,
-                    hosting_profile(destination),
-                    Some(state.clone()),
-                    None,
+                    hex_audio::plugin_effects::BeginEffectRequest {
+                        selection: EffectSelection { ..selection },
+                        owner,
+                        device_id: device,
+                        graph: context.editor_revision.max(1),
+                        sample_rate: output.sample_rate,
+                        profile: hosting_profile(destination),
+                        restore: Some(state.clone()),
+                        timings: None,
+                    },
                 );
             match result {
                 Ok(binding) => break binding,

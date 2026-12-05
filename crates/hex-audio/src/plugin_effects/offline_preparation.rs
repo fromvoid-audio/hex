@@ -529,8 +529,8 @@ mod tests {
                 panic!("device")
             };
             stages.push(
-                host.prepare_offline_effect_on_control(
-                    EffectSelection {
+                host.prepare_offline_effect_on_control(OfflineEffectRequest {
+                    selection: EffectSelection {
                         module: &module,
                         executable: "Contents/MacOS/fixture",
                         cid,
@@ -538,13 +538,13 @@ mod tests {
                         info_sha256: &info,
                     },
                     owner,
-                    id.value(),
-                    48000,
-                    PluginProfile::Effect,
-                    &state,
-                    None,
-                    false,
-                )
+                    device_id: id.value(),
+                    sample_rate: 48000,
+                    profile: PluginProfile::Effect,
+                    state: &state,
+                    authored: None,
+                    bypassed: false,
+                })
                 .unwrap(),
             );
         }

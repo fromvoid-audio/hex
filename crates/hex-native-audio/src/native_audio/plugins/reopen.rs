@@ -329,14 +329,16 @@ impl Plugins {
                 })?
                 .begin_on_control(
                     control,
-                    catalog_selection(&selected),
-                    owner,
-                    device,
-                    restore.context.editor_revision.max(1),
-                    output.sample_rate,
-                    hosting_profile(destination),
-                    Some(state.clone()),
-                    None,
+                    hex_audio::plugin_effects::BeginEffectRequest {
+                        selection: catalog_selection(&selected),
+                        owner,
+                        device_id: device,
+                        graph: restore.context.editor_revision.max(1),
+                        sample_rate: output.sample_rate,
+                        profile: hosting_profile(destination),
+                        restore: Some(state.clone()),
+                        timings: None,
+                    },
                 )
                 .map(|binding| (binding, authored))
         });

@@ -66,22 +66,24 @@ impl Plugins {
             )?;
             let authored = super::edits::requested_selection(&input, device)?;
             let effect = host.prepare_offline_effect_on_control(
-                EffectSelection {
-                    module: &source.module,
-                    executable: &source.executable_relative_path,
-                    cid: source.cid,
-                    executable_sha256: &source.executable_sha256,
-                    info_sha256: &source.info_sha256,
+                hex_audio::plugin_effects::OfflineEffectRequest {
+                    selection: EffectSelection {
+                        module: &source.module,
+                        executable: &source.executable_relative_path,
+                        cid: source.cid,
+                        executable_sha256: &source.executable_sha256,
+                        info_sha256: &source.info_sha256,
+                    },
+                    owner: destination.owner(),
+                    device_id: device,
+                    sample_rate: input.sample_rate(),
+                    profile,
+                    state,
+                    authored: authored.as_ref(),
+                    bypassed: input
+                        .plugin_device_bypassed(device)
+                        .ok_or("offline vst3 device is missing")?,
                 },
-                destination.owner(),
-                device,
-                input.sample_rate(),
-                profile,
-                state,
-                authored.as_ref(),
-                input
-                    .plugin_device_bypassed(device)
-                    .ok_or("offline vst3 device is missing")?,
             )?;
             bytes = bytes
                 .checked_add(effect.retained_data_bytes())

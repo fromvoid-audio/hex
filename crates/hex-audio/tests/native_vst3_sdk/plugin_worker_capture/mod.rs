@@ -159,7 +159,7 @@ fn stopped_worker_returns_its_admitted_editor_batch_once() {
     ));
     let batch = loop {
         match owner.poll_stopped_edits_on_control(true) {
-            Ok(crate::plugin_worker::StoppedEditProgress::Completed(batch)) => break batch,
+            Ok(crate::plugin_worker::StoppedEditProgress::Completed(batch)) => break *batch,
             Ok(crate::plugin_worker::StoppedEditProgress::Pending)
             | Err(
                 crate::prepared::NativeControlError::PreparationBusy

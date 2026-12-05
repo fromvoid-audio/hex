@@ -8,10 +8,10 @@ use hex_plugin_host::{
 use std::sync::TryLockError;
 
 /// Result of recovering an already-admitted read on the joined original worker.
-#[allow(clippy::large_enum_variant)] // One bounded control-side receipt; avoid allocating to transfer it.
+/// Strictly control-side; never constructed or dropped on the audio callback.
 pub enum StoppedEditProgress {
     Pending,
-    Completed(RecoveryEdits),
+    Completed(Box<RecoveryEdits>),
 }
 
 #[derive(Default)]
@@ -292,7 +292,7 @@ impl NativeWorker {
             ));
         }
         if let Some(result) = slot.edits_result.take() {
-            return Ok(StoppedEditProgress::Completed(result));
+            return Ok(StoppedEditProgress::Completed(Box::new(result)));
         }
         if let Some(state) = self.reaper.worker.as_mut()
             && state.edits.result.is_some()
@@ -305,7 +305,7 @@ impl NativeWorker {
             if let Some(result) = state.edits.result.take() {
                 slot.edits_pending = false;
                 self.reaper.completed.edits_requested.store(false, Release);
-                return Ok(StoppedEditProgress::Completed(result));
+                return Ok(StoppedEditProgress::Completed(Box::new(result)));
             }
         }
         if !slot.edits_pending {
@@ -366,7 +366,7 @@ impl NativeWorker {
             }
         };
         Ok(match slot.edits_result.take() {
-            Some(result) => StoppedEditProgress::Completed(result),
+            Some(result) => StoppedEditProgress::Completed(Box::new(result)),
             None => StoppedEditProgress::Pending,
         })
     }

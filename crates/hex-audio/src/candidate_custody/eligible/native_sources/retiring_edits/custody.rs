@@ -308,7 +308,7 @@ impl Custody {
                 StoppedEditProgress::Pending => return Ok(Progress::Pending),
                 StoppedEditProgress::Completed(batch) => {
                     drain.stage = Stage::Seal(None);
-                    Some(batch)
+                    Some(*batch)
                 }
             },
             Stage::Close(query) => {
