@@ -73,7 +73,8 @@ pub(super) fn render_chain(
         .flex_1()
         .min_h_0()
         .flex()
-        .p(px(DEVICE_CHAIN_PADDING))
+        .py(px(DEVICE_CHAIN_PADDING))
+        .pr(px(DEVICE_CHAIN_PADDING))
         .overflow_x_scroll()
         .overflow_y_hidden()
         .on_drag_move::<NativeDeviceDrag>(move |event, _, cx| {
@@ -87,6 +88,12 @@ pub(super) fn render_chain(
                 entity.update(cx, |_, cx| cx.notify());
             }
         });
+    chain = chain.child(device_add::leading_chain_section(
+        view,
+        window,
+        cx,
+        visible_devices.is_empty() && proposed.is_none(),
+    ));
     for (index, device) in visible_devices.iter().copied().enumerate() {
         if proposed == Some(index) {
             chain = chain.children([view.proposed_plugin_slot_card(cx)]);
@@ -141,14 +148,11 @@ pub(super) fn render_chain(
     if proposed == Some(geometry.len()) {
         chain = chain.children([view.proposed_plugin_slot_card(cx)]);
     }
-    let mut tail = div()
+    let tail = div()
         .min_w(px(40.0))
         .h(px(DEVICE_FRAME_HEIGHT))
         .flex_1()
         .id("return-chain-tail");
-    if visible_devices.is_empty() && proposed.is_none() {
-        tail = tail.child(device_add::empty_chain_section(view, cx));
-    }
     chain.child(render_return_drop_target(
         view,
         cx,

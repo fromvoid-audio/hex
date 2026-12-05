@@ -320,7 +320,8 @@ pub(in crate::editor) fn render_track(
         .flex_1()
         .min_h_0()
         .flex()
-        .p(px(DEVICE_CHAIN_PADDING))
+        .py(px(DEVICE_CHAIN_PADDING))
+        .pr(px(DEVICE_CHAIN_PADDING))
         .overflow_x_scroll()
         .overflow_y_hidden();
     chain = navigation::rail(view, chain);
@@ -418,6 +419,12 @@ pub(in crate::editor) fn render_track(
         .collect();
     eq_panel::sync_visible_spectra(view, &spectrum_identities);
     let first_device = device_ids.first().copied();
+    chain = chain.child(device_add::leading_chain_section(
+        view,
+        window,
+        cx,
+        geometry.is_empty() && proposed.is_none(),
+    ));
     let sample_drop = view.browser.active_audio_drag.as_ref().is_some_and(|drag| {
         view.browser_sampler_drop_track(drag, Some(track_id), cx)
             .is_ok()
@@ -608,9 +615,6 @@ pub(in crate::editor) fn render_track(
         first_device,
         visible_chain_bounds,
     );
-    if geometry.is_empty() && proposed.is_none() {
-        panel = panel.child(device_add::empty_chain_section(view, cx));
-    }
     if sample_drop && track.instrument().is_none() {
         let line = sample_insertion_marker();
         panel = panel.child(line);

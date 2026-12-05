@@ -297,3 +297,345 @@ fn empty_chain_section_inserts_first_device_and_hides_once_populated_in_all_owne
         );
     }
 }
+
+fn step_leading_slide(
+    editor: &Entity<EditorView>,
+    visual: &mut VisualTestContext,
+    elapsed: std::time::Duration,
+) {
+    visual.executor().advance_clock(elapsed);
+    editor.update(&mut *visual, |view, cx| {
+        view.surfaces.device_panel.update(cx, |_, cx| cx.notify());
+    });
+    visual.run_until_parked();
+}
+
+fn first_drop_card_selector(owner: DevicePanelOwner, device: DeviceId) -> String {
+    match owner {
+        DevicePanelOwner::Track(_) => format!("device-drop-card-{}", device.value()),
+        DevicePanelOwner::Main => format!("main-device-drop-card-{}", device.value()),
+        DevicePanelOwner::Return(_) => format!("return-device-drop-card-{}", device.value()),
+        DevicePanelOwner::Source(_) => panic!("source view has no device chain"),
+    }
+}
+
+#[gpui::test]
+fn populated_chain_leading_edge_hover_slides_open_and_inserts_before_first_in_all_owners(
+    cx: &mut TestAppContext,
+) {
+    let (service, _, track, _, _, _) = actor_utility_fixture();
+    service
+        .submit(Request::Edit(Command::from(
+            hex_project::TrackCommand::AddReturnTrack {
+                name: "return".into(),
+            },
+        )))
+        .unwrap();
+    let state = receive_service_event(&service).state;
+    let return_id = state.project.return_tracks()[0].id();
+    let (handle, editor) = actor_editor_window(cx, service, state, track);
+    let mut visual = VisualTestContext::from_window(handle, cx);
+    visual.simulate_resize(size(px(1800.0), px(800.0)));
+
+    for owner in [
+        DevicePanelOwner::Track(track),
+        DevicePanelOwner::Main,
+        DevicePanelOwner::Return(return_id),
+    ] {
+        focus_owner(&editor, &mut visual, owner);
+        if owner != DevicePanelOwner::Track(track) {
+            editor.update(&mut visual, |view, _| {
+                assert!(view.enqueue_device_barrier(utility_request(view, owner)))
+            });
+            pump(&editor, &mut visual);
+        }
+
+        let (original, ids) = editor.read_with(&visual, |view, _| {
+            let state = view.state.as_ref().unwrap();
+            (state.project.snapshot(), chain_ids(&state.project, owner))
+        });
+        let first_id = ids[0];
+        let first_card_selector =
+            Box::leak(first_drop_card_selector(owner, first_id).into_boxed_str());
+
+        // Move mouse clear of the device panel first so each owner starts unhovered.
+        visual.simulate_mouse_move(point(px(900.0), px(100.0)), None, Modifiers::default());
+        step_leading_slide(&editor, &mut visual, device_add::LEADING_ADD_SLIDE_DURATION);
+
+        let rail = visual
+            .debug_bounds("device-chain-scroll")
+            .expect("device chain rail");
+        let trigger = visual
+            .debug_bounds("device-chain-leading-add-trigger")
+            .expect("populated chain keeps a leading hover trigger");
+        assert_eq!(
+            trigger.size.width,
+            px(device_add::LEADING_ADD_TRIGGER_WIDTH)
+        );
+        assert!(
+            visual
+                .debug_bounds("device-chain-leading-add-slide")
+                .is_none()
+        );
+        assert!(visual.debug_bounds("device-chain-empty-section").is_none());
+        let first_card_closed = visual
+            .debug_bounds(first_card_selector)
+            .expect("first device card");
+        assert!(
+            (first_card_closed.left() - (rail.left() + px(DEVICE_CHAIN_PADDING))).abs() < px(0.5)
+        );
+
+        // Hovering the first device's header controls (outside the edge trigger) must not slide open.
+        visual.simulate_mouse_move(
+            point(rail.left() + px(15.0), rail.center().y),
+            None,
+            Modifiers::default(),
+        );
+        step_leading_slide(&editor, &mut visual, device_add::LEADING_ADD_SLIDE_DURATION);
+        assert!(
+            visual
+                .debug_bounds("device-chain-leading-add-slide")
+                .is_none()
+        );
+        assert!(visual.debug_bounds("device-chain-empty-section").is_none());
+
+        // Hover the very beginning of the device panel -> slides smoothly open.
+        let leading_edge = point(rail.left() + px(2.0), rail.center().y);
+        visual.simulate_mouse_move(leading_edge, None, Modifiers::default());
+        visual.run_until_parked();
+
+        step_leading_slide(
+            &editor,
+            &mut visual,
+            device_add::LEADING_ADD_SLIDE_DURATION / 2,
+        );
+        let mid_slide = visual
+            .debug_bounds("device-chain-leading-add-slide")
+            .expect("leading add slide should appear mid-animation");
+        assert!(
+            mid_slide.size.width > px(0.0)
+                && mid_slide.size.width < px(device_add::LEADING_ADD_WIDTH),
+            "mid-slide width should be strictly between 0 and full width, got {:?}",
+            mid_slide.size.width
+        );
+
+        step_leading_slide(&editor, &mut visual, device_add::LEADING_ADD_SLIDE_DURATION);
+        let full_slide = visual
+            .debug_bounds("device-chain-leading-add-slide")
+            .expect("leading add slide should settle open");
+        assert!((full_slide.size.width - px(device_add::LEADING_ADD_WIDTH)).abs() < px(0.5));
+        let section = visual
+            .debug_bounds("device-chain-empty-section")
+            .expect("leading add section must be visible once slid open");
+        let button = visual
+            .debug_bounds("device-chain-empty-add")
+            .expect("leading add section must expose the + button");
+        assert_eq!(section.size.height, px(DEVICE_FRAME_HEIGHT));
+        assert!(button.left() >= section.left() && button.right() <= section.right());
+
+        let first_card_open = visual
+            .debug_bounds(first_card_selector)
+            .expect("first card shifts right while leading add is open");
+        let expected_shift = px(device_add::LEADING_ADD_WIDTH + DEVICE_CHAIN_PADDING);
+        assert!(
+            ((first_card_open.left() - first_card_closed.left()) - expected_shift).abs() < px(0.5),
+            "first card must shift right by {expected_shift:?}, shifted by {:?}",
+            first_card_open.left() - first_card_closed.left()
+        );
+
+        // Moving onto the revealed `+` button keeps it open.
+        visual.simulate_mouse_move(button.center(), None, Modifiers::default());
+        step_leading_slide(&editor, &mut visual, device_add::LEADING_ADD_SLIDE_DURATION);
+        let kept_open = visual
+            .debug_bounds("device-chain-leading-add-slide")
+            .expect("moving onto revealed + button keeps it open");
+        assert!((kept_open.size.width - px(device_add::LEADING_ADD_WIDTH)).abs() < px(0.5));
+
+        // Moving away onto the first device card smoothly closes it back to 0.
+        visual.simulate_mouse_move(
+            point(first_card_open.center().x, rail.center().y),
+            None,
+            Modifiers::default(),
+        );
+        visual.run_until_parked();
+        step_leading_slide(
+            &editor,
+            &mut visual,
+            device_add::LEADING_ADD_SLIDE_DURATION / 2,
+        );
+        let closing = visual
+            .debug_bounds("device-chain-leading-add-slide")
+            .expect("leading add slide should shrink smoothly while closing");
+        assert!(
+            closing.size.width > px(0.0) && closing.size.width < px(device_add::LEADING_ADD_WIDTH),
+            "closing width should be intermediate, got {:?}",
+            closing.size.width
+        );
+        step_leading_slide(&editor, &mut visual, device_add::LEADING_ADD_SLIDE_DURATION);
+        assert!(
+            visual
+                .debug_bounds("device-chain-leading-add-slide")
+                .is_none()
+        );
+        assert!(visual.debug_bounds("device-chain-empty-section").is_none());
+        let first_card_returned = visual
+            .debug_bounds(first_card_selector)
+            .expect("first card returns after collapse");
+        assert!((first_card_returned.left() - first_card_closed.left()).abs() < px(0.5));
+
+        // Re-hover the leading edge, slide open, click `+`, and insert BEFORE the first device.
+        visual.simulate_mouse_move(leading_edge, None, Modifiers::default());
+        step_leading_slide(&editor, &mut visual, device_add::LEADING_ADD_SLIDE_DURATION);
+        click(&mut visual, "device-chain-empty-add".into());
+        editor.read_with(&visual, |view, _| {
+            assert!(view.device_panel.add_menu_open);
+            assert_eq!(device_add::before(view, owner), Some(Some(first_id)));
+        });
+        assert!(
+            visual.debug_bounds("device-chain-empty-section").is_none(),
+            "opening the picker resets the hover-revealed leading add section"
+        );
+
+        click(&mut visual, catalog_entry(owner));
+        pump(&editor, &mut visual);
+        editor.read_with(&visual, |view, _| {
+            assert!(
+                view.error.is_none(),
+                "insert before first failed: {:?}",
+                view.error
+            );
+            let added = chain_ids(&view.state.as_ref().unwrap().project, owner);
+            assert_eq!(added.len(), ids.len() + 1);
+            assert_eq!(&added[1..], &ids[..]);
+            assert!(!ids.contains(&added[0]));
+        });
+        assert!(
+            visual.debug_bounds("device-chain-empty-section").is_none(),
+            "leading add section stays hidden after inserting before first"
+        );
+
+        editor.update(&mut visual, |view, _| assert!(view.enqueue(Request::Undo)));
+        pump(&editor, &mut visual);
+        editor.read_with(&visual, |view, _| {
+            let mut restored = view.state.as_ref().unwrap().project.snapshot();
+            assert!(restored.next_id >= original.next_id);
+            restored.next_id = original.next_id;
+            assert_eq!(restored, original);
+        });
+    }
+}
+
+#[gpui::test]
+fn leading_hover_add_skips_midi_processor_anchor_and_resets_on_owner_switch(
+    cx: &mut TestAppContext,
+) {
+    let (service, _, _, _, _, _) = actor_utility_fixture();
+    service
+        .submit(Request::Edit(Command::from(
+            hex_project::TrackCommand::AddTrack {
+                name: "midi-first".into(),
+            },
+        )))
+        .unwrap();
+    let track = match receive_service_event(&service).created {
+        Some(Created::Track(id)) => id,
+        other => panic!("expected track, got {other:?}"),
+    };
+    let midi_type = hex_engine::native_device_catalog_for_class(NativeDeviceClass::MidiProcessor)
+        .unwrap()
+        .remove(0)
+        .type_id;
+    service
+        .submit(Request::Edit(Command::from(
+            hex_project::DeviceCommand::InsertMidiProcessor {
+                track,
+                state: hex_engine::default_native_device_state_for_class(
+                    NativeDeviceClass::MidiProcessor,
+                    midi_type,
+                )
+                .unwrap(),
+            },
+        )))
+        .unwrap();
+    let midi_id = match receive_service_event(&service).created {
+        Some(Created::Device(id)) => id,
+        other => panic!("expected midi processor, got {other:?}"),
+    };
+    service
+        .submit(Request::Edit(Command::from(
+            hex_project::DeviceCommand::InsertDevice {
+                track,
+                before: None,
+                state: hex_engine::default_native_device_state(
+                    hex_lattice_contract::DeviceTypeId::from_static("hex.utility"),
+                )
+                .unwrap(),
+            },
+        )))
+        .unwrap();
+    let event = receive_service_event(&service);
+    let effect_id = match event.created {
+        Some(Created::Device(id)) => id,
+        other => panic!("expected effect, got {other:?}"),
+    };
+    let (handle, editor) = actor_editor_window(cx, service, event.state, track);
+    let mut visual = VisualTestContext::from_window(handle, cx);
+    visual.simulate_resize(size(px(1800.0), px(800.0)));
+    focus_owner(&editor, &mut visual, DevicePanelOwner::Track(track));
+
+    // Populate Main too so we can check owner-switch reset on a populated bus.
+    focus_owner(&editor, &mut visual, DevicePanelOwner::Main);
+    editor.update(&mut visual, |view, _| {
+        assert!(view.enqueue_device_barrier(utility_request(view, DevicePanelOwner::Main)))
+    });
+    pump(&editor, &mut visual);
+    focus_owner(&editor, &mut visual, DevicePanelOwner::Track(track));
+
+    let rail = visual
+        .debug_bounds("device-chain-scroll")
+        .expect("device chain rail");
+    let leading_edge = point(rail.left() + px(2.0), rail.center().y);
+    visual.simulate_mouse_move(leading_edge, None, Modifiers::default());
+    step_leading_slide(&editor, &mut visual, device_add::LEADING_ADD_SLIDE_DURATION);
+    assert!(visual.debug_bounds("device-chain-empty-add").is_some());
+
+    // Switching owner clears the hover-slide state rather than leaking it onto Main.
+    visual.simulate_mouse_move(point(px(900.0), px(100.0)), None, Modifiers::default());
+    focus_owner(&editor, &mut visual, DevicePanelOwner::Main);
+    assert!(
+        visual
+            .debug_bounds("device-chain-leading-add-slide")
+            .is_none()
+    );
+
+    // Return to the MIDI-processor-first track and insert a new effect from the leading `+`.
+    focus_owner(&editor, &mut visual, DevicePanelOwner::Track(track));
+    visual.simulate_mouse_move(leading_edge, None, Modifiers::default());
+    step_leading_slide(&editor, &mut visual, device_add::LEADING_ADD_SLIDE_DURATION);
+    click(&mut visual, "device-chain-empty-add".into());
+    editor.read_with(&visual, |view, _| {
+        assert_eq!(
+            device_add::before(view, DevicePanelOwner::Track(track)),
+            Some(Some(effect_id)),
+            "leading Target::First must skip the MIDI processor slot and anchor before the first effect"
+        );
+    });
+    click(&mut visual, catalog_entry(DevicePanelOwner::Track(track)));
+    pump(&editor, &mut visual);
+    editor.read_with(&visual, |view, _| {
+        assert!(
+            view.error.is_none(),
+            "inserting effect with leading MIDI processor must succeed: {:?}",
+            view.error
+        );
+        let ids = chain_ids(
+            &view.state.as_ref().unwrap().project,
+            DevicePanelOwner::Track(track),
+        );
+        assert_eq!(ids.len(), 3);
+        assert_eq!(ids[0], midi_id);
+        assert_eq!(ids[2], effect_id);
+        assert_ne!(ids[1], midi_id);
+        assert_ne!(ids[1], effect_id);
+    });
+}
