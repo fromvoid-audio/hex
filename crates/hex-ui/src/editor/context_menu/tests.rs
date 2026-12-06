@@ -2041,3 +2041,484 @@ fn stale_apply_group_color_action_is_refused_after_revision_change(cx: &mut Test
         assert_eq!(view.worker_requests_pending, 0);
     });
 }
+
+#[gpui::test]
+fn move_tracks_to_group_menu_lists_all_groups_and_moves_multi_selection_with_single_undo(
+    cx: &mut TestAppContext,
+) {
+    use super::super::drag::group_drag_ui_test::pump;
+    use super::super::track_reorder_ui_test::live_tracks;
+    use hex_project::{TrackCommand, TrackSelectionIds};
+
+    let (mut visual, editor, ids) = live_tracks(cx, 5, false);
+    pump(&editor, &mut visual);
+    let [t1, t2, t3, t4, t5] = [ids[0], ids[1], ids[2], ids[3], ids[4]];
+    let apply = |visual: &mut VisualTestContext, command: TrackCommand| {
+        editor.update(visual, |view, _| {
+            assert!(view.enqueue(Request::Edit(Command::from(command))));
+        });
+        pump(&editor, visual);
+    };
+
+    // Without group tracks, "move to group…" is omitted from the track header menu.
+    visual.update(|window, cx| {
+        editor.update(cx, |view, cx| {
+            view.open_track_color_context_menu(point(px(100.0), px(100.0)), t4, window, cx);
+            let menu = view.interaction.context_menu.as_ref().unwrap();
+            assert!(!menu.items.iter().any(|item| item.label == "move to group…"));
+            view.dismiss_context_menu(window, cx);
+        });
+    });
+
+    for (track, color) in [
+        (t1, ElementColor::Red),
+        (t2, ElementColor::Amber),
+        (t3, ElementColor::Cyan),
+        (t4, ElementColor::Green),
+        (t5, ElementColor::Violet),
+    ] {
+        apply(&mut visual, TrackCommand::SetTrackColor { track, color });
+    }
+    apply(
+        &mut visual,
+        TrackCommand::GroupTracks {
+            tracks: TrackSelectionIds::new(&[t2]).unwrap(),
+            name: "Perc".into(),
+        },
+    );
+    let perc = editor.read_with(&visual, |view, _| {
+        view.state
+            .as_ref()
+            .unwrap()
+            .project
+            .tracks()
+            .iter()
+            .find(|track| track.is_group() && track.name() == "Perc")
+            .unwrap()
+            .id()
+    });
+    apply(
+        &mut visual,
+        TrackCommand::GroupTracks {
+            tracks: TrackSelectionIds::new(&[t1, perc]).unwrap(),
+            name: "Drums".into(),
+        },
+    );
+    let drums = editor.read_with(&visual, |view, _| {
+        view.state
+            .as_ref()
+            .unwrap()
+            .project
+            .tracks()
+            .iter()
+            .find(|track| track.is_group() && track.name() == "Drums")
+            .unwrap()
+            .id()
+    });
+    apply(
+        &mut visual,
+        TrackCommand::GroupTracks {
+            tracks: TrackSelectionIds::new(&[t3]).unwrap(),
+            name: "Synths".into(),
+        },
+    );
+    let synths = editor.read_with(&visual, |view, _| {
+        view.state
+            .as_ref()
+            .unwrap()
+            .project
+            .tracks()
+            .iter()
+            .find(|track| track.is_group() && track.name() == "Synths")
+            .unwrap()
+            .id()
+    });
+
+    // Multi-select t4 and t5, right-click t4's track header, and open "move to group…".
+    editor.update(&mut visual, |view, cx| {
+        view.tracks.selection.replace(&[t4, t5]);
+        view.selected_track = Some(t4);
+        cx.notify();
+    });
+    visual.run_until_parked();
+    let header_selector =
+        Box::leak(format!("arrangement-track-header-{}", t4.value()).into_boxed_str());
+    let header = visual
+        .debug_bounds(header_selector)
+        .expect("t4 track header");
+    let right_click = point(header.origin.x + px(10.0), header.origin.y + px(4.0));
+    visual.simulate_mouse_down(right_click, MouseButton::Right, Modifiers::default());
+    visual.simulate_mouse_up(right_click, MouseButton::Right, Modifiers::default());
+    visual.run_until_parked();
+
+    let open_action = editor.read_with(&visual, |view, _| {
+        let menu = view.interaction.context_menu.as_ref().expect("track menu");
+        menu.items
+            .iter()
+            .find(|item| item.label == "move to group…")
+            .expect("move to group item")
+            .action
+            .clone()
+    });
+    let before_move = editor.read_with(&visual, |view, _| {
+        view.state.as_ref().unwrap().project.snapshot()
+    });
+
+    visual.update(|window, cx| {
+        editor.update(cx, |view, cx| {
+            view.select_context_item(open_action, window, cx)
+        })
+    });
+    visual.run_until_parked();
+
+    // Group picker lists all groups in preorder with indentation, preserved casing, and swatches.
+    let move_to_perc = editor.read_with(&visual, |view, cx| {
+        let active_theme = crate::theme::ActiveTheme::get(cx);
+        let menu = view
+            .interaction
+            .context_menu
+            .as_ref()
+            .expect("group picker");
+        let rendered: Vec<String> = menu
+            .items
+            .iter()
+            .map(|item| crate::theme::text(context_item_label(item).as_ref()).to_string())
+            .collect();
+        assert_eq!(rendered, vec!["Drums", "  Perc", "Synths"]);
+        assert_eq!(menu.selected, 0);
+        assert!(menu.items.iter().all(dispatch::context_item_enabled));
+        assert!(menu.items.iter().all(|item| !item.checked));
+        assert_eq!(
+            menu.items
+                .iter()
+                .map(|item| item.swatch)
+                .collect::<Vec<_>>(),
+            vec![
+                Some(crate::theme::element_colors(active_theme, ElementColor::Red).accent),
+                Some(crate::theme::element_colors(active_theme, ElementColor::Amber).accent),
+                Some(crate::theme::element_colors(active_theme, ElementColor::Cyan).accent),
+            ]
+        );
+        menu.items[1].action.clone()
+    });
+
+    // Moving [t4, t5] into Perc reparents both tracks in canonical order in one undo step.
+    visual.update(|window, cx| {
+        editor.update(cx, |view, cx| {
+            view.select_context_item(move_to_perc, window, cx)
+        })
+    });
+    pump(&editor, &mut visual);
+    let after_move = editor.read_with(&visual, |view, _| {
+        let project = &view.state.as_ref().unwrap().project;
+        assert_eq!(project.track(t4).unwrap().parent_group(), Some(perc));
+        assert_eq!(project.track(t5).unwrap().parent_group(), Some(perc));
+        assert_eq!(
+            project.tracks().iter().map(|t| t.id()).collect::<Vec<_>>(),
+            vec![drums, t1, perc, t2, t4, t5, synths, t3]
+        );
+        project.snapshot()
+    });
+    editor.update(&mut visual, |view, _| assert!(view.enqueue(Request::Undo)));
+    pump(&editor, &mut visual);
+    editor.read_with(&visual, |view, _| {
+        assert_eq!(view.state.as_ref().unwrap().project.snapshot(), before_move);
+    });
+    editor.update(&mut visual, |view, _| assert!(view.enqueue(Request::Redo)));
+    pump(&editor, &mut visual);
+    editor.read_with(&visual, |view, _| {
+        assert_eq!(view.state.as_ref().unwrap().project.snapshot(), after_move);
+    });
+
+    // Right-clicking an unselected track targets only that track rather than the selection.
+    editor.update(&mut visual, |view, cx| {
+        view.tracks.selection.replace(&[t4]);
+        view.selected_track = Some(t4);
+        cx.notify();
+    });
+    let open_unselected = visual.update(|window, cx| {
+        editor.update(cx, |view, cx| {
+            view.open_track_color_context_menu(point(px(100.0), px(100.0)), t3, window, cx);
+            view.interaction
+                .context_menu
+                .as_ref()
+                .unwrap()
+                .items
+                .iter()
+                .find(|item| item.label == "move to group…")
+                .expect("unselected t3 move to group")
+                .action
+                .clone()
+        })
+    });
+    visual.update(|window, cx| {
+        editor.update(cx, |view, cx| {
+            view.select_context_item(open_unselected, window, cx)
+        })
+    });
+    visual.run_until_parked();
+    let move_t3_to_drums = editor.read_with(&visual, |view, _| {
+        let menu = view.interaction.context_menu.as_ref().expect("t3 picker");
+        assert!(dispatch::context_item_enabled(&menu.items[0]));
+        assert!(dispatch::context_item_enabled(&menu.items[1]));
+        assert!(!dispatch::context_item_enabled(&menu.items[2]));
+        assert!(menu.items[2].checked);
+        menu.items[0].action.clone()
+    });
+    visual.update(|window, cx| {
+        editor.update(cx, |view, cx| {
+            view.select_context_item(move_t3_to_drums, window, cx)
+        })
+    });
+    pump(&editor, &mut visual);
+    editor.read_with(&visual, |view, _| {
+        let project = &view.state.as_ref().unwrap().project;
+        assert_eq!(project.track(t3).unwrap().parent_group(), Some(drums));
+        assert_eq!(project.track(t4).unwrap().parent_group(), Some(perc));
+    });
+
+    // In Session mode with auto-color enabled, Perc shows as checked+disabled and moving to Synths adopts Cyan.
+    editor.update(&mut visual, |view, cx| {
+        view.mode = super::super::EditorMode::Session;
+        view.service.set_auto_color_group_tracks(true);
+        view.tracks.selection.replace(&[t4, t5]);
+        view.selected_track = Some(t4);
+        cx.notify();
+    });
+    visual.run_until_parked();
+    let open_session = visual.update(|window, cx| {
+        editor.update(cx, |view, cx| {
+            view.open_track_color_context_menu(point(px(100.0), px(100.0)), t5, window, cx);
+            view.interaction
+                .context_menu
+                .as_ref()
+                .unwrap()
+                .items
+                .iter()
+                .find(|item| item.label == "move to group…")
+                .expect("session track menu offers move to group")
+                .action
+                .clone()
+        })
+    });
+    visual.update(|window, cx| {
+        editor.update(cx, |view, cx| {
+            view.select_context_item(open_session, window, cx)
+        })
+    });
+    visual.run_until_parked();
+    let move_to_synths = editor.read_with(&visual, |view, _| {
+        let menu = view
+            .interaction
+            .context_menu
+            .as_ref()
+            .expect("group picker");
+        assert!(dispatch::context_item_enabled(&menu.items[0]));
+        assert!(!dispatch::context_item_enabled(&menu.items[1]));
+        assert!(menu.items[1].checked);
+        assert!(dispatch::context_item_enabled(&menu.items[2]));
+        assert_eq!(menu.selected, 0);
+        menu.items[2].action.clone()
+    });
+    visual.update(|window, cx| {
+        editor.update(cx, |view, cx| {
+            view.select_context_item(move_to_synths, window, cx)
+        })
+    });
+    pump(&editor, &mut visual);
+    editor.read_with(&visual, |view, _| {
+        let project = &view.state.as_ref().unwrap().project;
+        assert_eq!(project.track(t4).unwrap().parent_group(), Some(synths));
+        assert_eq!(project.track(t5).unwrap().parent_group(), Some(synths));
+        assert_eq!(project.track(t4).unwrap().color(), ElementColor::Cyan);
+        assert_eq!(project.track(t5).unwrap().color(), ElementColor::Cyan);
+    });
+}
+
+#[gpui::test]
+fn move_group_to_group_disables_self_and_descendants_and_refuses_stale_or_active_edits(
+    cx: &mut TestAppContext,
+) {
+    use super::super::drag::group_drag_ui_test::pump;
+    use super::super::track_reorder_ui_test::live_tracks;
+    use hex_project::{TrackCommand, TrackSelectionIds};
+
+    let (mut visual, editor, ids) = live_tracks(cx, 3, false);
+    pump(&editor, &mut visual);
+    let [t1, t2, t3] = [ids[0], ids[1], ids[2]];
+    let apply = |visual: &mut VisualTestContext, command: TrackCommand| {
+        editor.update(visual, |view, _| {
+            assert!(view.enqueue(Request::Edit(Command::from(command))));
+        });
+        pump(&editor, visual);
+    };
+    apply(
+        &mut visual,
+        TrackCommand::GroupTracks {
+            tracks: TrackSelectionIds::new(&[t2]).unwrap(),
+            name: "Perc".into(),
+        },
+    );
+    let perc = editor.read_with(&visual, |view, _| {
+        view.state
+            .as_ref()
+            .unwrap()
+            .project
+            .tracks()
+            .iter()
+            .find(|track| track.is_group() && track.name() == "Perc")
+            .unwrap()
+            .id()
+    });
+    apply(
+        &mut visual,
+        TrackCommand::GroupTracks {
+            tracks: TrackSelectionIds::new(&[t1, perc]).unwrap(),
+            name: "Drums".into(),
+        },
+    );
+    let drums = editor.read_with(&visual, |view, _| {
+        view.state
+            .as_ref()
+            .unwrap()
+            .project
+            .tracks()
+            .iter()
+            .find(|track| track.is_group() && track.name() == "Drums")
+            .unwrap()
+            .id()
+    });
+    apply(
+        &mut visual,
+        TrackCommand::GroupTracks {
+            tracks: TrackSelectionIds::new(&[t3]).unwrap(),
+            name: "Synths".into(),
+        },
+    );
+    let synths = editor.read_with(&visual, |view, _| {
+        view.state
+            .as_ref()
+            .unwrap()
+            .project
+            .tracks()
+            .iter()
+            .find(|track| track.is_group() && track.name() == "Synths")
+            .unwrap()
+            .id()
+    });
+
+    // Opening "move to group…" on Drums disables Drums and Perc, and starts selection on Synths.
+    let open_for_drums = visual.update(|window, cx| {
+        editor.update(cx, |view, cx| {
+            view.open_track_context_menu(point(px(100.0), px(100.0)), Some(drums), window, cx);
+            view.interaction
+                .context_menu
+                .as_ref()
+                .unwrap()
+                .items
+                .iter()
+                .find(|item| item.label == "move to group…")
+                .expect("drums move to group")
+                .action
+                .clone()
+        })
+    });
+    visual.update(|window, cx| {
+        editor.update(cx, |view, cx| {
+            view.select_context_item(open_for_drums.clone(), window, cx)
+        })
+    });
+    visual.run_until_parked();
+    let move_drums_to_synths = editor.read_with(&visual, |view, _| {
+        let menu = view
+            .interaction
+            .context_menu
+            .as_ref()
+            .expect("group picker");
+        assert!(!dispatch::context_item_enabled(&menu.items[0]));
+        assert!(!dispatch::context_item_enabled(&menu.items[1]));
+        assert!(dispatch::context_item_enabled(&menu.items[2]));
+        assert_eq!(menu.selected, 2);
+        menu.items[2].action.clone()
+    });
+
+    // Pressing Enter commits the first enabled target (Synths), moving the entire Drums subtree.
+    visual.simulate_keystrokes("enter");
+    pump(&editor, &mut visual);
+    editor.read_with(&visual, |view, _| {
+        let project = &view.state.as_ref().unwrap().project;
+        assert_eq!(project.track(drums).unwrap().parent_group(), Some(synths));
+        assert_eq!(project.track(perc).unwrap().parent_group(), Some(drums));
+        assert_eq!(project.track(t1).unwrap().parent_group(), Some(drums));
+        assert_eq!(project.track(t2).unwrap().parent_group(), Some(perc));
+    });
+
+    // Stale Open and Move actions from the previous revision are ignored without queueing work.
+    let after_move = editor.read_with(&visual, |view, _| {
+        view.state.as_ref().unwrap().project.snapshot()
+    });
+    for stale in [open_for_drums, move_drums_to_synths] {
+        visual.update(|window, cx| {
+            editor.update(cx, |view, cx| view.select_context_item(stale, window, cx))
+        });
+        visual.run_until_parked();
+        editor.read_with(&visual, |view, _| {
+            assert!(view.interaction.context_menu.is_none());
+            assert_eq!(view.state.as_ref().unwrap().project.snapshot(), after_move);
+            assert_eq!(view.worker_requests_pending, 0);
+        });
+    }
+
+    // Active track-name edit blocks opening/executing move-to-group without mutating state.
+    let (fresh_open, fresh_move) = visual.update(|window, cx| {
+        editor.update(cx, |view, cx| {
+            view.open_track_context_menu(point(px(100.0), px(100.0)), Some(t3), window, cx);
+            let open = view
+                .interaction
+                .context_menu
+                .as_ref()
+                .unwrap()
+                .items
+                .iter()
+                .find(|item| item.label == "move to group…")
+                .expect("t3 move to group")
+                .action
+                .clone();
+            view.select_context_item(open.clone(), window, cx);
+            let mv = view
+                .interaction
+                .context_menu
+                .as_ref()
+                .unwrap()
+                .items
+                .iter()
+                .find(|item| dispatch::context_item_enabled(item))
+                .expect("enabled move target for t3")
+                .action
+                .clone();
+            view.dismiss_context_menu(window, cx);
+            let revision = view.state.as_ref().unwrap().revision;
+            view.begin_captured_name(
+                super::super::track_name::Target::Track(t3),
+                view.project_generation,
+                revision,
+                window,
+                cx,
+            );
+            (open, mv)
+        })
+    });
+    visual.run_until_parked();
+    assert!(editor.read_with(&visual, |view, _| view.tracks.name.is_editing()));
+    for blocked in [fresh_open, fresh_move] {
+        visual.update(|window, cx| {
+            editor.update(cx, |view, cx| view.select_context_item(blocked, window, cx))
+        });
+        editor.read_with(&visual, |view, _| {
+            assert!(view.tracks.name.is_editing());
+            assert!(view.interaction.context_menu.is_none());
+            assert_eq!(view.state.as_ref().unwrap().project.snapshot(), after_move);
+            assert_eq!(view.worker_requests_pending, 0);
+        });
+    }
+}

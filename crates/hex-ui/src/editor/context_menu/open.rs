@@ -107,6 +107,8 @@ impl EditorView {
         if let Some(tracks) = after_track.and_then(|id| self.track_membership(Some(id))) {
             use hex_session::service::TrackClipboardAction as Action;
             let group_tracks = self.track_group_membership(after_track);
+            let move_to_group_available =
+                has_available_move_to_group_target(&state.project, &tracks);
             if let Some(menu) = &mut self.interaction.context_menu {
                 menu.items.extend(group_tracks.map(|tracks| MenuItem {
                     label: "group tracks",
@@ -121,6 +123,21 @@ impl EditorView {
                         })),
                     },
                 }));
+                if move_to_group_available {
+                    menu.items.push(MenuItem {
+                        label: "move to group…",
+                        swatch: None,
+                        checked: false,
+                        action: EditorContextAction::MoveTracksToGroup(
+                            MoveTracksToGroupAction::Open {
+                                generation,
+                                revision,
+                                tracks: tracks.clone(),
+                                position,
+                            },
+                        ),
+                    });
+                }
                 if let Some(group_track) = after_track
                     .and_then(|id| state.project.track(id))
                     .filter(|track| track.is_group())

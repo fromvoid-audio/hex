@@ -1,6 +1,7 @@
 #[path = "adaptive_grid_menu.rs"]
 mod adaptive_grid_menu;
 mod dispatch;
+mod move_to_group;
 mod open;
 #[cfg(all(test, feature = "ui-test-support"))]
 mod tests;
@@ -8,6 +9,8 @@ mod tests;
 #[cfg(all(test, feature = "ui-test-support"))]
 pub(super) use dispatch::context_item_label;
 use dispatch::{clip_belongs_to_track, insertion_anchor};
+pub(super) use move_to_group::MoveTracksToGroupAction;
+use move_to_group::has_available_move_to_group_target;
 
 use super::{EditorView, ViewState, device_panel};
 use crate::context_menu::{MenuItem, PopupMenu};
@@ -86,6 +89,7 @@ pub(super) enum EditorContextAction {
         revision: u64,
         command: Box<Command>,
     },
+    MoveTracksToGroup(MoveTracksToGroupAction),
     LoadFirstSampler(super::sampler_load::Target),
     CancelSamplerLoad {
         request_id: u64,
