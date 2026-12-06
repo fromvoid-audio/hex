@@ -336,6 +336,13 @@ inline bool handle_lifecycle_op(Session& session, Reader& r, const std::vector<u
             session.worker.submit(job);
             session.processing = false;
             session.log_lifecycle("stop audio");
+            if (!job.ok) {
+              session.sleeping = false;
+              session.faulted = true;
+              write_error(expected_gen, op_gen, opcode, ERR_PROCESS_FAULT, true,
+                          job.error.empty() ? "stop_processing faulted" : job.error);
+              break;
+            }
           }
           session.sleeping = false;
           if (!session.faulted) {

@@ -355,12 +355,6 @@ inline bool handle_gui_op(Session& session, Reader& r, const std::vector<uint8_t
                         "plugin gui->show returned false");
             break;
           }
-          std::string bound_err;
-          if (!session.host.is_bounded(bound_err)) {
-            session.faulted = true;
-            write_error(expected_gen, op_gen, opcode, ERR_GUI_FAILED, true, bound_err);
-            break;
-          }
           {
             std::lock_guard<std::mutex> lk(session.host.gui_mu);
             session.gui_width = session.host.gui_width;
@@ -368,6 +362,12 @@ inline bool handle_gui_op(Session& session, Reader& r, const std::vector<uint8_t
           }
           session.gui_visible = true;
           session.log_lifecycle("gui show main");
+          std::string bound_err;
+          if (!session.host.is_bounded(bound_err)) {
+            session.faulted = true;
+            write_error(expected_gen, op_gen, opcode, ERR_GUI_FAILED, true, bound_err);
+            break;
+          }
           Writer body;
           body.u(gui_gen, 8);
           write_ok(expected_gen, op_gen, opcode, body);
