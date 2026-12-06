@@ -1,13 +1,7 @@
 //! Speculative and clean stereo no-hold SVF/Notch+LP/Vowel settled kernels.
 use super::*;
 
-#[derive(Clone, Copy)]
-pub(super) struct StereoSvfState {
-    pub(super) s0_ic1: [f64; 2],
-    pub(super) s0_ic2: [f64; 2],
-    pub(super) s1_ic1: [f64; 2],
-    pub(super) s1_ic2: [f64; 2],
-}
+pub(super) use hex_dsp::StereoSvfState;
 
 #[derive(Clone, Copy)]
 pub(super) struct SvfCleanCoeffs {
@@ -71,32 +65,18 @@ fn run_svf_stereo_no_hold_clean_exact(
     let svf_a = coeffs.svf_a;
     let mix_norm = coeffs.mix.mix_norm;
     let dry_mix = coeffs.mix.dry_mix;
-    let mut s0_ic1 = state.s0_ic1;
-    let mut s0_ic2 = state.s0_ic2;
-    let mut s1_ic1 = state.s1_ic1;
-    let mut s1_ic2 = state.s1_ic2;
+    let mut svf = *state;
     let mut env = *env_level;
     for frame in frames.iter_mut() {
         let dry = [f64::from(frame[0]), f64::from(frame[1])];
         step_envelope_no_hold_stereo(dry, &mut env, atk, rel);
-        let w = SvfFilter::step_stereo_precomputed(
-            dry,
-            &mut s0_ic1,
-            &mut s0_ic2,
-            &mut s1_ic1,
-            &mut s1_ic2,
-            full_wet,
-            svf_a,
-        );
+        let w = SvfFilter::step_stereo_precomputed(dry, &mut svf, full_wet, svf_a);
         *frame = [
             clamp_f32(dry[0] * dry_mix + w[0] * mix_norm),
             clamp_f32(dry[1] * dry_mix + w[1] * mix_norm),
         ];
     }
-    state.s0_ic1 = s0_ic1;
-    state.s0_ic2 = s0_ic2;
-    state.s1_ic1 = s1_ic1;
-    state.s1_ic2 = s1_ic2;
+    *state = svf;
     *env_level = env;
 }
 
@@ -524,25 +504,14 @@ pub(super) fn run_notch_lp_stereo_no_hold_clean(
     let lp_norm = coeffs.lp_norm;
     let mix_norm = coeffs.svf.mix.mix_norm;
     let dry_mix = coeffs.svf.mix.dry_mix;
-    let mut s0_ic1 = state.svf.s0_ic1;
-    let mut s0_ic2 = state.svf.s0_ic2;
-    let mut s1_ic1 = state.svf.s1_ic1;
-    let mut s1_ic2 = state.svf.s1_ic2;
+    let mut svf = state.svf;
     let mut lp_s1 = state.lp_s1;
     let mut lp_s2 = state.lp_s2;
     let mut env = *env_level;
     for frame in frames.iter_mut() {
         let dry = [f64::from(frame[0]), f64::from(frame[1])];
         step_envelope_no_hold_stereo(dry, &mut env, atk, rel);
-        let notched = SvfFilter::step_stereo_precomputed(
-            dry,
-            &mut s0_ic1,
-            &mut s0_ic2,
-            &mut s1_ic1,
-            &mut s1_ic2,
-            full_wet,
-            svf_a,
-        );
+        let notched = SvfFilter::step_stereo_precomputed(dry, &mut svf, full_wet, svf_a);
         let (lp, _, _) = SvfSection::step_stereo_outputs_precomputed(
             notched, &mut lp_s1, &mut lp_s2, lp_g, lp_k, lp_norm,
         );
@@ -551,10 +520,7 @@ pub(super) fn run_notch_lp_stereo_no_hold_clean(
             clamp_f32(dry[1] * dry_mix + lp[1] * mix_norm),
         ];
     }
-    state.svf.s0_ic1 = s0_ic1;
-    state.svf.s0_ic2 = s0_ic2;
-    state.svf.s1_ic1 = s1_ic1;
-    state.svf.s1_ic2 = s1_ic2;
+    state.svf = svf;
     state.lp_s1 = lp_s1;
     state.lp_s2 = lp_s2;
     *env_level = env;

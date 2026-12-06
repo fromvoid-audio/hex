@@ -100,15 +100,17 @@ impl FilterRuntime {
                     apply_circuit_drive(dry[1], circuit, drive_lin),
                 ]
             };
-            let w = SvfFilter::step_stereo_precomputed(
-                driven,
-                &mut s0_ic1,
-                &mut s0_ic2,
-                &mut s1_ic1,
-                &mut s1_ic2,
-                full_wet,
-                svf_a,
-            );
+            let mut svf_state = StereoSvfState {
+                s0_ic1,
+                s0_ic2,
+                s1_ic1,
+                s1_ic2,
+            };
+            let w = SvfFilter::step_stereo_precomputed(driven, &mut svf_state, full_wet, svf_a);
+            s0_ic1 = svf_state.s0_ic1;
+            s0_ic2 = svf_state.s0_ic2;
+            s1_ic1 = svf_state.s1_ic1;
+            s1_ic2 = svf_state.s1_ic2;
             if !BYPASSED {
                 *frame = [
                     clamp_f32(dry[0] * dry_mix + w[0] * mix_norm),
@@ -223,15 +225,18 @@ impl FilterRuntime {
                     apply_circuit_drive(dry[1], circuit, drive_lin),
                 ]
             };
-            let notched = SvfFilter::step_stereo_precomputed(
-                driven,
-                &mut s0_ic1,
-                &mut s0_ic2,
-                &mut s1_ic1,
-                &mut s1_ic2,
-                full_wet,
-                svf_a,
-            );
+            let mut svf_state = StereoSvfState {
+                s0_ic1,
+                s0_ic2,
+                s1_ic1,
+                s1_ic2,
+            };
+            let notched =
+                SvfFilter::step_stereo_precomputed(driven, &mut svf_state, full_wet, svf_a);
+            s0_ic1 = svf_state.s0_ic1;
+            s0_ic2 = svf_state.s0_ic2;
+            s1_ic1 = svf_state.s1_ic1;
+            s1_ic2 = svf_state.s1_ic2;
             let (lp, _, _) = SvfSection::step_stereo_outputs_precomputed(
                 notched, &mut lp_s1, &mut lp_s2, lp_g, lp_k, lp_norm,
             );

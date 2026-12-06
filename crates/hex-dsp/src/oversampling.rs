@@ -167,9 +167,22 @@ impl Default for KaiserOversample8xKernel {
 }
 
 impl KaiserOversample8xKernel {
-    /// Warm and borrow the process-global kernel (computed once on control).
-    pub fn shared() -> &'static Self {
+    /// Explicitly initialize (on first call) and borrow the process-global kernel
+    /// on the control thread. Never invoke from an audio callback on a cold process.
+    pub fn warm() -> &'static Self {
         SHARED_KERNEL.get_or_init(Self::new)
+    }
+
+    /// Lock-free, allocation-free borrow of the pre-warmed process-global kernel.
+    /// Returns `None` if [`Self::warm`] has not been called on control yet.
+    #[inline]
+    pub fn try_shared() -> Option<&'static Self> {
+        SHARED_KERNEL.get()
+    }
+
+    /// Warm and borrow the process-global kernel (control-side convenience alias for [`Self::warm`]).
+    pub fn shared() -> &'static Self {
+        Self::warm()
     }
 
     /// Control-side construction using the unified [`bessel_i0`] and [`sinc`].

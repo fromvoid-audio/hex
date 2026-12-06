@@ -345,17 +345,14 @@ impl BlackmanSincBank<32, 32> {
     /// vectorizer cleanly on `[L, R]` pairs (`f64x2`) without cross-phase
     /// `zip`/`ld1`/`ld2` shuffles. Bit-exact with `dot3_f64` per lane.
     #[inline(never)]
-    #[allow(clippy::too_many_arguments)]
     pub(super) fn dot3_stereo_chunk_f64(
         history: &[[f64; 2]],
-        h0: &[f64; 32],
-        h1: &[f64; 32],
-        h2: &[f64; 32],
-        y0_out: &mut [[f64; 2]; 64],
-        y1_out: &mut [[f64; 2]; 64],
-        y2_out: &mut [[f64; 2]; 64],
+        taps: [&[f64; 32]; 3],
+        out: [&mut [[f64; 2]; 64]; 3],
         n: usize,
     ) {
+        let [h0, h1, h2] = taps;
+        let [y0_out, y1_out, y2_out] = out;
         let n = n.min(64);
         if history.len() < n + 32 {
             return;

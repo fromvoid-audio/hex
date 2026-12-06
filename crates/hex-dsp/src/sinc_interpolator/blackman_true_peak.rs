@@ -257,12 +257,8 @@ impl BlackmanSincBank<32, 32> {
             let n = (total - base).min(64);
             Self::dot3_stereo_chunk_f64(
                 &history[base..base + n + 32],
-                h8,
-                h16,
-                h24,
-                &mut y8_buf,
-                &mut y16_buf,
-                &mut y24_buf,
+                [h8, h16, h24],
+                [&mut y8_buf, &mut y16_buf, &mut y24_buf],
                 n,
             );
             for k in 0..n {
