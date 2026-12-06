@@ -46,7 +46,7 @@ impl ChannelState {
 
     fn push_and_read_delayed(&mut self, input: f32, delay_frames: f64) -> f32 {
         self.ring[self.write_pos] = input;
-        let out = if delay_frames <= 1.0e-6 {
+        let out = if !delay_frames.is_finite() || delay_frames <= 1.0e-6 {
             input
         } else {
             let clamped = delay_frames.clamp(0.0, (DELAY_RING_LEN - 4) as f64);
@@ -54,18 +54,24 @@ impl ChannelState {
             let frac = clamped - int_delay as f64;
             let idx0 = self.write_pos.wrapping_sub(int_delay) & DELAY_RING_MASK;
             let idx1 = idx0.wrapping_sub(1) & DELAY_RING_MASK;
-            let idx_m1 = idx0.wrapping_add(1) & DELAY_RING_MASK;
-            let idx2 = idx1.wrapping_sub(1) & DELAY_RING_MASK;
-            let ym1 = f64::from(self.ring[idx_m1]);
             let y0 = f64::from(self.ring[idx0]);
             let y1 = f64::from(self.ring[idx1]);
-            let y2 = f64::from(self.ring[idx2]);
-            // 4-point Catmull-Rom / cubic Hermite interpolation.
-            let c0 = y0;
-            let c1 = 0.5 * (y1 - ym1);
-            let c2 = ym1 - 2.5 * y0 + 2.0 * y1 - 0.5 * y2;
-            let c3 = 0.5 * (y2 - ym1) + 1.5 * (y0 - y1);
-            flush_quiet(((c3 * frac + c2) * frac + c1) * frac + c0) as f32
+            if int_delay == 0 {
+                // `idx_m1 = (write_pos + 1) & mask` would read the oldest stale sample
+                // `x[n - (DELAY_RING_LEN - 1)]`; linearly interpolate valid `x[n]` and `x[n-1]`.
+                flush_quiet(y0 + (y1 - y0) * frac) as f32
+            } else {
+                let idx_m1 = idx0.wrapping_add(1) & DELAY_RING_MASK;
+                let idx2 = idx1.wrapping_sub(1) & DELAY_RING_MASK;
+                let ym1 = f64::from(self.ring[idx_m1]);
+                let y2 = f64::from(self.ring[idx2]);
+                // 4-point Catmull-Rom / cubic Hermite interpolation.
+                let c0 = y0;
+                let c1 = 0.5 * (y1 - ym1);
+                let c2 = ym1 - 2.5 * y0 + 2.0 * y1 - 0.5 * y2;
+                let c3 = 0.5 * (y2 - ym1) + 1.5 * (y0 - y1);
+                flush_quiet(((c3 * frac + c2) * frac + c1) * frac + c0) as f32
+            }
         };
         self.write_pos = (self.write_pos + 1) & DELAY_RING_MASK;
         out
@@ -416,5 +422,35 @@ impl NativeProcessorRuntime for ErosionRuntime {
     }
     fn as_any(&self) -> &dyn Any {
         self
+    }
+}
+
+#[cfg(test)]
+mod interpolation_tests {
+    use super::*;
+
+    #[test]
+    fn short_fractional_delay_does_not_read_stale_ring_slot() {
+        let mut ch = ChannelState::new(NOISE_SEEDS[0]);
+        // Write a loud sentinel at slot 0, then fill the rest of the ring with zeros
+        // so that at `write_pos == DELAY_RING_LEN - 1`, `(write_pos + 1) & mask == 0`
+        // still holds the 1023-sample-old sentinel `1.0`.
+        let _ = ch.push_and_read_delayed(1.0, 0.0);
+        for _ in 1..(DELAY_RING_LEN - 1) {
+            let _ = ch.push_and_read_delayed(0.0, 0.0);
+        }
+        let out = ch.push_and_read_delayed(0.0, 0.5);
+        assert_eq!(
+            out, 0.0,
+            "delay_frames in (0, 1) must not pull stale ring[(write_pos + 1) & mask]"
+        );
+
+        // And non-zero adjacent samples linearly interpolate accurately.
+        let mut ch2 = ChannelState::new(NOISE_SEEDS[0]);
+        let _ = ch2.push_and_read_delayed(1.0, 0.0);
+        let _ = ch2.push_and_read_delayed(0.0, 0.0);
+        let interp = ch2.push_and_read_delayed(0.2, 0.25);
+        // x[n] = 0.2, x[n-1] = 0.0 => 0.2 + (0.0 - 0.2) * 0.25 = 0.15
+        assert!((interp - 0.15).abs() < 1e-6, "got {interp}");
     }
 }

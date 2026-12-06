@@ -5,6 +5,8 @@ pub(super) struct Held {
     pub id: u64,
     pub pitch: u8,
     pub velocity: u8,
+    pub pitch_offset_cents: i16,
+    pub timbre: u8,
     pub sequence: u64,
 }
 #[derive(Clone, Copy)]
@@ -38,6 +40,8 @@ impl Ledger {
             id,
             pitch,
             velocity,
+            pitch_offset_cents: 0,
+            timbre: 0,
             sequence,
         };
         self.sequence = sequence;
@@ -51,6 +55,16 @@ impl Ledger {
             .ok_or(Error::InvalidEventBatch)?;
         *slot = Held::default();
         Ok(())
+    }
+    pub fn set_pitch_offset_cents(&mut self, id: u64, cents: i16) {
+        if let Some(slot) = self.held.iter_mut().find(|h| h.id == id && id != 0) {
+            slot.pitch_offset_cents = cents;
+        }
+    }
+    pub fn set_timbre(&mut self, id: u64, timbre: u8) {
+        if let Some(slot) = self.held.iter_mut().find(|h| h.id == id && id != 0) {
+            slot.timbre = timbre;
+        }
     }
     pub fn latest(&self) -> Option<Held> {
         self.held
@@ -262,6 +276,8 @@ impl Runtime {
                 if !(-9_600..=9_600).contains(&cents) {
                     return Err(Error::InvalidEventBatch);
                 }
+                self.ledger
+                    .set_pitch_offset_cents(occurrence_id.get(), cents);
                 if let Some(voice) = self.voices.iter_mut().find(|v| v.id == occurrence_id.get()) {
                     voice.pitch_offset_cents = cents;
                 }
@@ -275,6 +291,7 @@ impl Runtime {
                 if value > 127 {
                     return Err(Error::InvalidEventBatch);
                 }
+                self.ledger.set_timbre(occurrence_id.get(), value);
                 if let Some(voice) = self.voices.iter_mut().find(|v| v.id == occurrence_id.get()) {
                     voice.timbre = value;
                 }
@@ -354,6 +371,8 @@ impl Runtime {
                 let voice = &mut self.voices[index];
                 voice.id = held.id;
                 voice.sequence = held.sequence;
+                voice.pitch_offset_cents = held.pitch_offset_cents;
+                voice.timbre = held.timbre;
                 voice.glide_target_pitch = target_pitch;
                 voice.glide_semitones = if self.factory.settings.pitch_perf.glide_enabled {
                     prev_sounding_pitch.map_or(0.0, |prev| prev - target_pitch)
@@ -396,6 +415,8 @@ impl Runtime {
                         }
                         voice.id = held.id;
                         voice.sequence = held.sequence;
+                        voice.pitch_offset_cents = held.pitch_offset_cents;
+                        voice.timbre = held.timbre;
                         voice.glide_target_pitch = target_pitch;
                         voice.glide_semitones = if self.factory.settings.pitch_perf.glide_enabled {
                             prev_sounding_pitch - target_pitch

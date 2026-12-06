@@ -1348,3 +1348,66 @@ fn cc121_resets_global_expression_and_recomputes_active_voices() {
     assert_eq!(r.cc_timbre, 0);
     assert_eq!(r.channel_pitch_bend, 0);
 }
+
+#[test]
+fn mono_legato_resets_and_restores_per_note_mpe_pitch_and_timbre() {
+    let mut s = settings();
+    s.global.voices = 0; // mono (capacity == 1)
+    s.global.retrigger = false;
+    assert_eq!(s.global.capacity(), 1);
+    let mut r = runtime(s);
+
+    // Note 1 (pitch 60) with MPE bend +200 cents and timbre 90.
+    let _ = process(
+        &mut r,
+        &[
+            on(1, 60),
+            NativeInstrumentEvent::NotePitchBend {
+                frame_offset: 0,
+                occurrence_id: std::num::NonZeroU64::new(1).unwrap(),
+                cents: 200,
+            },
+            NativeInstrumentEvent::NoteTimbre {
+                frame_offset: 0,
+                occurrence_id: std::num::NonZeroU64::new(1).unwrap(),
+                value: 90,
+            },
+        ],
+        16,
+    );
+    assert_eq!(r.voices[0].id, 1);
+    assert_eq!(r.voices[0].pitch_offset_cents, 200);
+    assert_eq!(r.voices[0].timbre, 90);
+
+    // Legato takeover by Note 2 (pitch 64) must start with fresh (0, 0) MPE state.
+    let _ = process(&mut r, &[on(2, 64)], 16);
+    assert_eq!(r.voices[0].id, 2);
+    assert_eq!(r.voices[0].pitch_offset_cents, 0);
+    assert_eq!(r.voices[0].timbre, 0);
+
+    // Apply distinct MPE bend/timbre to Note 2, then release Note 2 while Note 1 is still held.
+    let _ = process(
+        &mut r,
+        &[
+            NativeInstrumentEvent::NotePitchBend {
+                frame_offset: 0,
+                occurrence_id: std::num::NonZeroU64::new(2).unwrap(),
+                cents: -350,
+            },
+            NativeInstrumentEvent::NoteTimbre {
+                frame_offset: 0,
+                occurrence_id: std::num::NonZeroU64::new(2).unwrap(),
+                value: 42,
+            },
+        ],
+        16,
+    );
+    assert_eq!(r.voices[0].pitch_offset_cents, -350);
+    assert_eq!(r.voices[0].timbre, 42);
+
+    // Releasing Note 2 returns to held Note 1 and restores Note 1's own MPE state (+200, 90).
+    let _ = process(&mut r, &[off(2)], 16);
+    assert_eq!(r.voices[0].id, 1);
+    assert_eq!(r.voices[0].pitch_offset_cents, 200);
+    assert_eq!(r.voices[0].timbre, 90);
+}

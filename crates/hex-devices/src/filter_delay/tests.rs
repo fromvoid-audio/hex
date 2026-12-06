@@ -246,3 +246,71 @@ fn silent_block_advances_unsettled_tap_smoothers_while_quiescent() {
         "quiescent silent block must advance unsettled tap smoothers before audio resumes"
     );
 }
+
+#[test]
+fn high_feedback_honors_declared_finite_tail_and_clears_state_on_quiescence() {
+    let mut state = FILTER_DELAY_DEFINITION.default_state().unwrap();
+    for (param, val) in [
+        (parameter::DRY_DB, ParameterValue::Float(MIN_DB)),
+        (parameter::L_ON, ParameterValue::Bool(true)),
+        (parameter::L_TIME_MS, ParameterValue::Float(1_000.0)),
+        (parameter::L_FEEDBACK, ParameterValue::Float(0.95)),
+        (parameter::L_VOLUME_DB, ParameterValue::Float(0.0)),
+        (parameter::C_ON, ParameterValue::Bool(false)),
+        (parameter::R_ON, ParameterValue::Bool(false)),
+    ] {
+        state = FILTER_DELAY_DEFINITION
+            .patch_parameter(&state, param, val)
+            .unwrap();
+    }
+    let prepared = FilterDelayDefinition::prepare_owned(&state, 44_100, &[]).unwrap();
+    let max_tail = match prepared.output_tail() {
+        hex_lattice::OutputTail::Finite { max_tail_frames } => max_tail_frames as usize,
+        other => panic!("expected finite tail, got {other:?}"),
+    };
+    let mut rt = prepared.create_runtime().unwrap();
+
+    // Inject an impulse on frame 0.
+    let mut impulse = [[1.0_f32, 0.0]];
+    rt.begin_block();
+    rt.process_block(&mut impulse, &EMPTY_DEVICE_RESOURCES);
+    rt.commit_block();
+    assert!(!rt.committed_is_quiescent());
+
+    // Process exactly `max_tail` silent frames in chunks.
+    let mut remaining = max_tail;
+    let mut last_frame = [1.0_f32; 2];
+    let mut buf = vec![[0.0_f32; 2]; 8_192];
+    while remaining > 0 {
+        let n = remaining.min(buf.len());
+        buf[..n].fill([0.0; 2]);
+        rt.begin_block();
+        rt.process_block(&mut buf[..n], &EMPTY_DEVICE_RESOURCES);
+        rt.commit_block();
+        last_frame = buf[n - 1];
+        remaining -= n;
+    }
+
+    assert_eq!(last_frame, [0.0, 0.0], "final tail frame must fade to zero");
+    assert!(
+        rt.committed_is_quiescent(),
+        "high-feedback Filter Delay must become quiescent at declared OutputTail::Finite ceiling"
+    );
+
+    // Subsequent silence stays identically zero and a fresh impulse has no stale echo before 1000 ms.
+    let mut after = vec![[0.0_f32; 2]; 256];
+    rt.begin_block();
+    rt.process_block(&mut after, &EMPTY_DEVICE_RESOURCES);
+    rt.commit_block();
+    assert!(after.iter().all(|&f| f == [0.0, 0.0]));
+
+    let mut fresh = vec![[0.0_f32; 2]; 256];
+    fresh[0] = [0.5, 0.0];
+    rt.begin_block();
+    rt.process_block(&mut fresh, &EMPTY_DEVICE_RESOURCES);
+    rt.commit_block();
+    assert!(
+        fresh.iter().all(|&f| f == [0.0, 0.0]),
+        "cleared ring/filter state must not leak pre-quiescence echoes when audio resumes"
+    );
+}

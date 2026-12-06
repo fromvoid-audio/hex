@@ -442,3 +442,20 @@ fn copy_history_preserves_steady_automated_mode_notches_and_lfo_shape() {
         .unwrap();
     assert_eq!(out_orig, out_copy);
 }
+
+#[test]
+fn delay_mode_sub_two_frame_delay_does_not_read_unwritten_ring_slot() {
+    let mut ch = super::channel::ChannelState::new(0x1234_5678);
+    // Write a loud sentinel into ring[0], then advance write_pos all the way around to 0
+    // using zeros so ring[write_pos] still holds the 4096-sample-old sentinel `1.0`.
+    let _ = ch.process_delay_mode(1.0, 10.0, 0.0);
+    for _ in 1..super::DELAY_RING_LEN {
+        let _ = ch.process_delay_mode(0.0, 10.0, 0.0);
+    }
+    // Now write_pos == 0 and ring[0] == 1.0 (unwritten for current sample), while x[n-1] = x[n-2] = 0.
+    let out = ch.process_delay_mode(0.0, 1.5, 0.0);
+    assert_eq!(
+        out, 0.0,
+        "delay_frames in [1.0, 2.0) must not read unwritten ring[write_pos]"
+    );
+}
