@@ -81,7 +81,7 @@ fn prepared_import_compiles_exact_audio_and_waveform_summary() {
     let (track, asset, clip) = ids;
     assert_eq!(
         session.project().track(track).expect("track").name(),
-        "imported audio"
+        "track 1"
     );
     assert_eq!(session.project().clip(clip).expect("clip").asset(), asset);
     assert_eq!(session.resident_frames(), 3);

@@ -839,6 +839,7 @@ fn sequence_in_gap_creates_one_track_with_converted_contiguous_members() {
     .unwrap();
     let tracks = s.project().tracks();
     assert_eq!(tracks.len(), 2);
+    assert_eq!(tracks[0].name(), "track 2");
     assert_eq!(tracks[1].id(), before);
     assert_eq!(tracks[0].gain(), 0.25);
     let clips = tracks[0].clips();
@@ -847,4 +848,47 @@ fn sequence_in_gap_creates_one_track_with_converted_contiguous_members() {
     assert!(s.editor.undo());
     assert_eq!(s.project().tracks(), original.tracks());
     assert!(s.project().assets().next().is_none());
+}
+
+#[test]
+fn new_track_batch_and_existing_sample_placement_use_sequential_track_n_names() {
+    let mut s = session();
+    let existing = track(&mut s);
+    let created = import(
+        &mut s,
+        vec![media(48_000, 16, 4096), media(48_000, 16, -4096)],
+        empty_destination(),
+    );
+    let Created::Imported {
+        track: first,
+        asset,
+        ..
+    } = created[0]
+    else {
+        panic!("expected first import");
+    };
+    let Created::Imported { track: second, .. } = created[1] else {
+        panic!("expected second import");
+    };
+    assert_eq!(s.project().track(existing).unwrap().name(), "target");
+    assert_eq!(s.project().track(first).unwrap().name(), "track 2");
+    assert_eq!(s.project().track(second).unwrap().name(), "track 3");
+
+    let (placed, _) = s
+        .place_existing_asset_revision_using(
+            ProjectSampleImport {
+                asset,
+                destination: empty_destination(),
+                new_track_gain: None,
+                warp: hex_project::AudioImportWarp::Off,
+            },
+            None,
+            || Ok(()),
+            prepare_asset_free,
+        )
+        .unwrap();
+    let Created::Imported { track: third, .. } = placed else {
+        panic!("expected existing-asset placement");
+    };
+    assert_eq!(s.project().track(third).unwrap().name(), "track 4");
 }

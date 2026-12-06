@@ -419,7 +419,7 @@ impl Session {
             }
             _ => None,
         };
-        let command = verified_import_command(&source, destination);
+        let command = verified_import_command(&source, destination, self.project(), 0);
         let commands = vec![command];
         let mut bank = self.media_bank();
         bank.epoch = fresh_source_epoch()?;
@@ -518,11 +518,10 @@ impl Session {
                 ));
             }
         }
-        let track_name = sources
-            .first()
-            .and_then(|source| source.path().file_stem())
-            .map(|name| name.to_string_lossy())
-            .unwrap_or_else(|| "imported audio".into());
+        let track_name = crate::console_import_track_name(
+            self.project(),
+            sources.first().map(|source| source.path()),
+        );
         let (mut commands, console_cell) = crate::import_batch::console::prefix(
             self.project(),
             destination,
@@ -540,30 +539,47 @@ impl Session {
         };
         let following =
             options.following_destination(self.project(), destination, sources.len())?;
+        let mut created_tracks = 0usize;
         for (index, source) in sources.iter().enumerate() {
             let destination = if index == 0 { destination } else { following };
-            let target = match destination {
+            let (target, pending_tracks) = match destination {
                 AudioBatchDestination::Console(_) => {
                     let cell = console_cell
                         .ok_or(SessionError::Invalid("console import target missing"))?;
-                    VerifiedImportDestination::Session {
-                        track: cell.track,
-                        scene: cell.scene,
-                    }
+                    (
+                        VerifiedImportDestination::Session {
+                            track: cell.track,
+                            scene: cell.scene,
+                        },
+                        0,
+                    )
                 }
-                AudioBatchDestination::Track { track, .. } => VerifiedImportDestination::Track {
-                    track,
-                    start: cursor,
-                    overwrite: options.overwrite,
-                },
-                AudioBatchDestination::NewTracks { before_track, .. } => {
-                    VerifiedImportDestination::NewTrack {
-                        before: before_track,
+                AudioBatchDestination::Track { track, .. } => (
+                    VerifiedImportDestination::Track {
+                        track,
                         start: cursor,
-                    }
+                        overwrite: options.overwrite,
+                    },
+                    0,
+                ),
+                AudioBatchDestination::NewTracks { before_track, .. } => {
+                    let pending = created_tracks;
+                    created_tracks += 1;
+                    (
+                        VerifiedImportDestination::NewTrack {
+                            before: before_track,
+                            start: cursor,
+                        },
+                        pending,
+                    )
                 }
             };
-            commands.push(verified_import_command(source, target));
+            commands.push(verified_import_command(
+                source,
+                target,
+                self.project(),
+                pending_tracks,
+            ));
             if matches!(following, AudioBatchDestination::Track { .. }) {
                 cursor = cursor
                     .checked_add(source.playback_frames())
@@ -654,6 +670,8 @@ pub(crate) fn exceeds_resident_decode(
 fn verified_import_command(
     source: &VerifiedAudioFile,
     destination: VerifiedImportDestination,
+    project: &Project,
+    pending_tracks: usize,
 ) -> Command {
     let path = source.path().to_path_buf();
     let rate = source.source_rate();
@@ -663,7 +681,7 @@ fn verified_import_command(
     match destination {
         VerifiedImportDestination::NewTrack { before, start } => {
             Command::from(hex_project::ClipCommand::ImportPreparedAudioTrackAt {
-                name: "imported audio".into(),
+                name: project.next_default_track_name(pending_tracks),
                 before_track: before,
                 start,
                 path,
@@ -705,10 +723,7 @@ fn verified_import_command(
             Command::from(hex_project::ClipCommand::ImportPreparedSessionAudioClip {
                 track,
                 scene,
-                name: path
-                    .file_stem()
-                    .map(|s| s.to_string_lossy().into_owned())
-                    .unwrap_or_else(|| "imported audio".into()),
+                name: crate::imported_clip_name(&path),
                 path,
                 source_sample_rate: rate,
                 source_frames: frames,
@@ -728,3 +743,6 @@ pub(crate) fn project_uses_ordinary_verified_playback(project: &Project) -> bool
             .iter()
             .any(|track| track.instrument().is_some() || !track.midi_clips().is_empty())
 }
+
+#[cfg(test)]
+mod tests;

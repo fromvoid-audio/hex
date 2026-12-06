@@ -67,7 +67,7 @@ impl Session {
             return self.import_existing_revision_using(
                 asset,
                 hex_project::ExistingAudioPlacement::NewTrack {
-                    name: "imported audio".into(),
+                    name: self.project().next_default_track_name(0),
                     before_track,
                     start,
                 },
@@ -119,9 +119,10 @@ impl Session {
         let staged_audio = prepared.audio.clone();
         let staged_asset = prepared.audio.clone();
         let sine_table = self.sine_table();
+        let track_name = self.project().next_default_track_name(0);
         let (result, (asset_id, revision)) = self.editor.execute_prepared(
             Command::from(hex_project::ClipCommand::ImportPreparedAudioTrackAt {
-                name: "imported audio".into(),
+                name: track_name,
                 before_track,
                 start,
                 path: prepared.path,
@@ -502,5 +503,41 @@ impl Session {
             },
         );
         Ok((result, revision))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn prepared(path: &std::path::Path) -> PreparedImport {
+        let decoded =
+            hex_media::decode_wav_file(path, hex_media::Limits::new(1 << 20, 1024)).unwrap();
+        PreparedImport::new(decoded).unwrap()
+    }
+
+    #[test]
+    fn new_and_reused_audio_track_imports_use_default_track_n_names() {
+        let dir = crate::test_temp::TempDir::new("session-import-name");
+        let path = dir.path().join("take.wav");
+        crate::write_mono_pcm16_wav(&path, 48_000, 8);
+        let mut session = Session::new(48_000, 8, 1024).unwrap();
+
+        let (Created::Imported { track: first, .. }, _) = session
+            .import_prepared_audio_track_at_revision(prepared(&path), None, 0, None)
+            .unwrap()
+        else {
+            panic!("expected first track import");
+        };
+        assert_eq!(session.project().track(first).unwrap().name(), "track 1");
+
+        let (Created::Imported { track: second, .. }, _) = session
+            .import_prepared_audio_track_at_revision(prepared(&path), None, 0, None)
+            .unwrap()
+        else {
+            panic!("expected reused track import");
+        };
+        assert_eq!(session.project().track(second).unwrap().name(), "track 2");
+        assert_eq!(session.project().assets().count(), 1);
     }
 }

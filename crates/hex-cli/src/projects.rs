@@ -36,8 +36,9 @@ pub fn import_project(input: &Path, output: &Path) -> Result<(), Box<dyn Error>>
     let sample_rate = reader.sample_rate();
     let frames = reader.source_frames();
     let mut editor = Editor::new(Project::new(sample_rate)?, 1)?;
+    let name = editor.project().next_default_track_name(0);
     match editor.execute(Command::from(hex_project::ClipCommand::ImportAudioTrack {
-        name: "imported audio".into(),
+        name,
         path: source_path,
         sample_rate,
         frames,

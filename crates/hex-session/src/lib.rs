@@ -278,11 +278,28 @@ impl PreparedImport {
     }
 }
 
-/// Session clip name for an imported file: its stem, else a generic label.
+/// Validated filename stem for audio clip/Console track labels, or `None` when absent/empty.
+fn sanitized_file_stem(path: &std::path::Path) -> Option<String> {
+    let raw = path.file_stem()?.to_string_lossy();
+    let cleaned: String = raw.chars().filter(|ch| !ch.is_control()).collect();
+    let trimmed = cleaned.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    let end = trimmed.floor_char_boundary(hex_project::MAX_NAME_BYTES);
+    let bounded = trimmed[..end].trim();
+    (!bounded.is_empty()).then(|| bounded.to_owned())
+}
+
+/// Session clip name for an audio file: its sanitized stem, else `"clip"`.
 fn imported_clip_name(path: &std::path::Path) -> String {
-    path.file_stem()
-        .map(|name| name.to_string_lossy().into_owned())
-        .unwrap_or_else(|| "imported audio".into())
+    sanitized_file_stem(path).unwrap_or_else(|| "clip".into())
+}
+
+/// New Console track name for an audio drop: the sanitized stem, else `track N`.
+fn console_import_track_name(project: &Project, path: Option<&std::path::Path>) -> String {
+    path.and_then(sanitized_file_stem)
+        .unwrap_or_else(|| project.next_default_track_name(0))
 }
 
 struct ResidentAsset {
@@ -552,3 +569,62 @@ mod audio_edit_tests;
 pub(crate) mod test_temp;
 #[cfg(test)]
 pub(crate) mod test_wait;
+
+#[cfg(test)]
+pub(crate) fn write_mono_pcm16_wav(path: &std::path::Path, sample_rate: u32, frames: u32) {
+    let bytes = frames * 2;
+    let mut wav = Vec::with_capacity(44 + bytes as usize);
+    wav.extend_from_slice(b"RIFF");
+    wav.extend_from_slice(&(36 + bytes).to_le_bytes());
+    wav.extend_from_slice(b"WAVEfmt ");
+    wav.extend_from_slice(&16_u32.to_le_bytes());
+    wav.extend_from_slice(&1_u16.to_le_bytes());
+    wav.extend_from_slice(&1_u16.to_le_bytes());
+    wav.extend_from_slice(&sample_rate.to_le_bytes());
+    wav.extend_from_slice(&(sample_rate * 2).to_le_bytes());
+    wav.extend_from_slice(&2_u16.to_le_bytes());
+    wav.extend_from_slice(&16_u16.to_le_bytes());
+    wav.extend_from_slice(b"data");
+    wav.extend_from_slice(&bytes.to_le_bytes());
+    for _ in 0..frames {
+        wav.extend_from_slice(&4096_i16.to_le_bytes());
+    }
+    std::fs::write(path, wav).unwrap();
+}
+
+#[cfg(test)]
+mod import_naming_tests {
+    use super::*;
+    use std::path::Path;
+
+    #[test]
+    fn clip_and_console_track_names_sanitize_stems_without_imported_audio_label() {
+        let project = Project::new(48_000).unwrap();
+        assert_eq!(
+            imported_clip_name(Path::new("/tmp/Kick Drum.WAV")),
+            "Kick Drum"
+        );
+        assert_eq!(
+            imported_clip_name(Path::new("/tmp/bad\n\tname.wav")),
+            "badname"
+        );
+        assert_eq!(imported_clip_name(Path::new("/tmp/   .wav")), "clip");
+        assert_eq!(imported_clip_name(Path::new("/")), "clip");
+
+        assert_eq!(
+            console_import_track_name(&project, Some(Path::new("/tmp/Column.WAV"))),
+            "Column"
+        );
+        assert_eq!(
+            console_import_track_name(&project, Some(Path::new("/tmp/   .wav"))),
+            "track 1"
+        );
+        assert_eq!(console_import_track_name(&project, None), "track 1");
+
+        let long_stem = "é".repeat(hex_project::MAX_NAME_BYTES);
+        let long_path = std::path::PathBuf::from(format!("/tmp/{long_stem}.wav"));
+        let bounded = imported_clip_name(&long_path);
+        assert!(bounded.len() <= hex_project::MAX_NAME_BYTES);
+        assert!(!bounded.is_empty());
+    }
+}

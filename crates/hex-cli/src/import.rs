@@ -28,8 +28,9 @@ pub fn render(input: &Path, output: &Path) -> Result<(), Box<dyn Error>> {
         std::env::current_dir()?.join(input)
     };
     let mut editor = Editor::new(Project::new(sample_rate)?, 32)?;
+    let name = editor.project().next_default_track_name(0);
     let asset = match editor.execute(Command::from(hex_project::ClipCommand::ImportAudioTrack {
-        name: "imported audio".into(),
+        name,
         path: source_path,
         sample_rate,
         frames: total_frames,

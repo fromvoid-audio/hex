@@ -62,7 +62,7 @@ impl AudioImportOptions {
             let mut projected = hex_project::Editor::new(project.clone(), 1)?;
             let Created::Track(track) =
                 projected.execute(Command::from(hex_project::TrackCommand::InsertTrack {
-                    name: "imported audio".into(),
+                    name: project.next_default_track_name(0),
                     before_track,
                 }))?
             else {
@@ -183,9 +183,15 @@ impl Session {
             .asset(asset)
             .ok_or(SessionError::Invalid("project sample no longer exists"))?
             .path();
-        let name = crate::imported_clip_name(path);
-        let (mut commands, cell) =
-            console::prefix(self.project(), destination, 1, &name, new_track_gain)?;
+        let clip_name = crate::imported_clip_name(path);
+        let console_track_name = crate::console_import_track_name(self.project(), Some(path));
+        let (mut commands, cell) = console::prefix(
+            self.project(),
+            destination,
+            1,
+            &console_track_name,
+            new_track_gain,
+        )?;
         let placement = match destination {
             AudioBatchDestination::Track { track, start } => ExistingAudioPlacement::Clip {
                 track,
@@ -196,7 +202,7 @@ impl Session {
                 before_track,
                 start,
             } => ExistingAudioPlacement::NewTrack {
-                name: "imported audio".into(),
+                name: self.project().next_default_track_name(0),
                 before_track,
                 start,
             },
@@ -205,7 +211,7 @@ impl Session {
                 ExistingAudioPlacement::Session {
                     track: cell.track,
                     scene: cell.scene,
-                    name,
+                    name: clip_name,
                     source_start: 0,
                     source_end: frames,
                 }
@@ -356,11 +362,10 @@ impl Session {
                 }
             }
         }
-        let track_name = prepared
-            .first()
-            .and_then(|member| member.path.file_stem())
-            .map(|name| name.to_string_lossy())
-            .unwrap_or_else(|| "imported audio".into());
+        let track_name = crate::console_import_track_name(
+            self.project(),
+            prepared.first().map(|member| member.path.as_path()),
+        );
         let (mut commands, console_cell) = console::prefix(
             self.project(),
             destination,
@@ -387,6 +392,7 @@ impl Session {
             | AudioBatchDestination::NewTracks { start, .. } => start,
         };
         let following = options.following_destination(self.project(), destination, count)?;
+        let mut created_tracks = 0usize;
         for (index, member) in prepared.into_iter().enumerate() {
             let destination = if index == 0 { destination } else { following };
             if member.audio.sample_rate() != self.project().sample_rate() {
@@ -416,8 +422,10 @@ impl Session {
                         overwrite: options.overwrite,
                     },
                     AudioBatchDestination::NewTracks { before_track, .. } => {
+                        let name = self.project().next_default_track_name(created_tracks);
+                        created_tracks += 1;
                         ExistingAudioPlacement::NewTrack {
-                            name: "imported audio".into(),
+                            name,
                             before_track,
                             start: cursor,
                         }
@@ -511,8 +519,10 @@ impl Session {
                     },
                 ),
                 AudioBatchDestination::NewTracks { before_track, .. } => {
+                    let name = self.project().next_default_track_name(created_tracks);
+                    created_tracks += 1;
                     Command::from(hex_project::ClipCommand::ImportPreparedAudioTrackAt {
-                        name: "imported audio".into(),
+                        name,
                         before_track,
                         start: cursor,
                         path: member.path,
