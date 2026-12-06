@@ -249,7 +249,7 @@ pub(super) fn listen_for_stdin_cancel(mut reader: impl io::BufRead, control: &Ex
 }
 
 #[cfg(unix)]
-pub(super) struct ExportSignalGuard {
+pub(crate) struct ExportSignalGuard {
     ids: Vec<signal_hook::SigId>,
     sigint: Arc<AtomicBool>,
     sigterm: Arc<AtomicBool>,
@@ -258,7 +258,7 @@ pub(super) struct ExportSignalGuard {
 
 #[cfg(unix)]
 impl ExportSignalGuard {
-    pub(super) fn install() -> Self {
+    pub(crate) fn install() -> Self {
         let sigint = Arc::new(AtomicBool::new(false));
         let sigterm = Arc::new(AtomicBool::new(false));
         let cancel = Arc::new(AtomicBool::new(false));
@@ -281,11 +281,11 @@ impl ExportSignalGuard {
         }
     }
 
-    pub(super) fn cancel_flag(&self) -> &AtomicBool {
+    pub(crate) fn cancel_flag(&self) -> &AtomicBool {
         &self.cancel
     }
 
-    pub(super) fn received_signal(&self) -> Option<i32> {
+    pub(crate) fn received_signal(&self) -> Option<i32> {
         if self.sigint.load(Ordering::Acquire) {
             Some(signal_hook::consts::SIGINT)
         } else if self.sigterm.load(Ordering::Acquire) {
@@ -306,23 +306,23 @@ impl Drop for ExportSignalGuard {
 }
 
 #[cfg(not(unix))]
-pub(super) struct ExportSignalGuard {
+pub(crate) struct ExportSignalGuard {
     cancel: AtomicBool,
 }
 
 #[cfg(not(unix))]
 impl ExportSignalGuard {
-    pub(super) fn install() -> Self {
+    pub(crate) fn install() -> Self {
         Self {
             cancel: AtomicBool::new(false),
         }
     }
 
-    pub(super) fn cancel_flag(&self) -> &AtomicBool {
+    pub(crate) fn cancel_flag(&self) -> &AtomicBool {
         &self.cancel
     }
 
-    pub(super) fn received_signal(&self) -> Option<i32> {
+    pub(crate) fn received_signal(&self) -> Option<i32> {
         None
     }
 }

@@ -14,17 +14,17 @@ mod prepare;
 #[cfg(test)]
 mod tests;
 
+pub(crate) use self::export::ExportSignalGuard;
 pub use self::export::export_project;
 pub(crate) use self::paths::{refuse_protected_destination, stream_reader_limits};
 
-use self::export::ExportSignalGuard;
 use self::prepare::load_and_prepare_project;
 use hex_export::{ExportControl, ExportError, ExportFormat, ExportOptions};
 use hex_media::VerifiedWavReader;
 use hex_project::{Command, Created, Editor, Project};
 use std::{error::Error, io, path::Path, sync::mpsc, time::Duration};
 
-const EXPORT_STACK_BYTES: usize = 8 * 1024 * 1024;
+pub(crate) const EXPORT_STACK_BYTES: usize = 8 * 1024 * 1024;
 
 pub fn import_project(input: &Path, output: &Path) -> Result<(), Box<dyn Error>> {
     let reader = VerifiedWavReader::open(input, stream_reader_limits())?;

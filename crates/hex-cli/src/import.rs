@@ -1,6 +1,6 @@
 //! Headless import -> canonical edit model -> compiled playback -> export.
 use crate::projects::{refuse_protected_destination, stream_reader_limits};
-use hex_engine::{Audio, Frame, compile};
+use hex_engine::{Audio, Frame};
 use hex_media::VerifiedWavReader;
 use hex_project::{Command, Created, Editor, Project};
 use std::{collections::BTreeMap, error::Error, io, path::Path};
@@ -49,8 +49,7 @@ pub fn render(input: &Path, output: &Path) -> Result<(), Box<dyn Error>> {
     }
     let audio = Audio::new(sample_rate, pcm)?;
     let bank = BTreeMap::from([(asset, audio)]);
-    let project = compile::project(editor.project(), &bank)?;
-    super::wav::render(output, &project, total_frames)?;
+    super::wav::render(output, editor.project(), &bank, total_frames)?;
     println!("rendered {total_frames} imported frames at {sample_rate} hz");
     Ok(())
 }

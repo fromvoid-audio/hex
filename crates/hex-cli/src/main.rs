@@ -8,7 +8,7 @@
 //! # Does not own
 //! Does not own a second project model, desktop UI, native device lifecycle or a separate export
 //! codec.
-use hex_engine::{Audio, Frame, Tempo, compile};
+use hex_engine::{Audio, Frame, Tempo};
 mod import;
 mod projects;
 mod recovery;
@@ -206,8 +206,7 @@ fn run() -> Result<(), Box<dyn Error>> {
         }
     }
     let media = BTreeMap::from([(asset, audio)]);
-    let project = compile::project(editor.project(), &media)?;
-    wav::render(Path::new(&args[1]), &project, beat * 8)?;
+    wav::render(Path::new(&args[1]), editor.project(), &media, beat * 8)?;
     println!("rendered {} stereo frames at {} hz", beat * 8, rate);
     Ok(())
 }
