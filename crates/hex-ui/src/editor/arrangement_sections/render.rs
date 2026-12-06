@@ -202,16 +202,18 @@ impl EditorView {
             let has_border = hex_widgets::rectangle_border_width(pixel_width) > 0.0;
             let mut element = crate::section_surface::surface(
                 active_theme,
-                (
-                    (start - viewport.start) as f32 / viewport.length as f32,
-                    (end - start) as f32 / viewport.length as f32,
-                ),
-                pixel_width,
-                chamfer,
-                m.color,
-                selected,
-                owned_hover,
-                coverage.cloned(),
+                crate::section_surface::SectionSurfaceSpec {
+                    bounds: (
+                        (start - viewport.start) as f32 / viewport.length as f32,
+                        (end - start) as f32 / viewport.length as f32,
+                    ),
+                    pixel_width,
+                    chamfer,
+                    color: m.color,
+                    selected,
+                    hovered: owned_hover,
+                    coverage: coverage.cloned(),
+                },
             )
                 .id(("arrangement-section", index))
                 .debug_selector(move || format!("arrangement-section-{index}"))

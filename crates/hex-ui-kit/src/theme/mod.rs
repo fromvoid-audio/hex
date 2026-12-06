@@ -161,7 +161,6 @@ pub fn color_in(theme: impl ThemeSource, role: PaletteRole) -> u32 {
 /// Test-only injection of the clip-outline role on `cx`. Returns the previous
 /// [`ActiveTheme`] so tests can restore it via `cx.set_global(previous)` when needed.
 #[cfg(any(test, feature = "ui-test-support"))]
-#[allow(dead_code)]
 pub fn inject_test_clip_outline_in(cx: &mut App, outline: u32) -> ActiveTheme {
     let previous = ActiveTheme::get(cx);
     let mut updated = previous;

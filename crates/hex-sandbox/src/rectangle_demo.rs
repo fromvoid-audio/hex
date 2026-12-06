@@ -474,13 +474,15 @@ impl Render for RectangleDemo {
                 let identity = section.color();
                 section_surface::surface(
                     active_theme,
-                    (start, end - start),
-                    pixel_width,
-                    section_surface::CHAMFER,
-                    identity,
-                    selected,
-                    false,
-                    None,
+                    section_surface::SectionSurfaceSpec {
+                        bounds: (start, end - start),
+                        pixel_width,
+                        chamfer: section_surface::CHAMFER,
+                        color: identity,
+                        selected,
+                        hovered: false,
+                        coverage: None,
+                    },
                 )
                 .cursor(RectanglePart::Body.cursor())
                 .children((self.section_focus && selected).then(|| {
