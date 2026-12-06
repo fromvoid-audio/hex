@@ -136,6 +136,9 @@ impl Callback {
             {
                 self.fence_device_fault();
             }
+            if !output.is_empty() {
+                self.prepare_live_parameter_preview_quantum();
+            }
             output.fill([0.0; 2]);
             return Ok(RenderOutcome {
                 audible_recorded: false,
@@ -186,6 +189,7 @@ impl Callback {
             if !output.is_empty() {
                 self.prepare_gain_recording_quantum();
                 self.prepare_native_parameter_quantum();
+                self.prepare_live_parameter_preview_quantum();
             }
             output.fill([0.0; 2]);
             return Ok(RenderOutcome {

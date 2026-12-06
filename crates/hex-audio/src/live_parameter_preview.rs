@@ -21,6 +21,7 @@
 use crate::prepared::{AppliedAudioSource, Status};
 use hex_lattice::NativeTransientBatch;
 use rtrb::{Consumer, Producer, RingBuffer};
+use std::collections::VecDeque;
 use std::sync::{Arc, atomic::Ordering::Acquire};
 
 pub const COMMAND_CAPACITY: usize = 32;
@@ -93,7 +94,11 @@ pub struct Control {
     status: Option<Arc<Status>>,
     active: Option<Target>,
     sequence: u64,
-    pending: Option<Command>,
+    /// FIFO queue of terminal clears that could not yet fit in `commands`.
+    /// Never overwritten by later `Set` or `Clear` calls for other targets.
+    pending_clears: VecDeque<Target>,
+    /// Single coalesced latest `Set` command when the ring is temporarily full.
+    pending_set: Option<Command>,
 }
 
 /// Callback-side bounded receiver owned inside `NativePluginBank`.
@@ -113,7 +118,8 @@ pub(crate) fn channel() -> (Control, Box<Callback>) {
             status: None,
             active: None,
             sequence: 0,
-            pending: None,
+            pending_clears: VecDeque::new(),
+            pending_set: None,
         },
         Box::new(Callback {
             commands: incoming,
@@ -160,9 +166,16 @@ impl Control {
     }
 
     fn flush_pending(&mut self) -> bool {
-        if let Some(command) = self.pending {
+        while let Some(&target) = self.pending_clears.front() {
+            if self.commands.push(Command::Clear { target }).is_ok() {
+                self.pending_clears.pop_front();
+            } else {
+                return false;
+            }
+        }
+        if let Some(command) = self.pending_set {
             if self.commands.push(command).is_ok() {
-                self.pending = None;
+                self.pending_set = None;
                 true
             } else {
                 false
@@ -176,7 +189,7 @@ impl Control {
     ///
     /// Returns the assigned monotonic sequence number on acceptance. Never
     /// blocks: if the bounded ring is momentarily full, retains the latest
-    /// command in `pending` for retry on `retry_pending()` or the next call.
+    /// `Set` in `pending_set` without disturbing queued terminal `Clear`s.
     pub fn set(
         &mut self,
         target: Target,
@@ -198,17 +211,17 @@ impl Control {
             batch,
         };
         if !self.flush_pending() || self.commands.push(command).is_err() {
-            // Coalesce onto the single pending slot so rapid pointer moves
-            // never block control and always deliver the newest batch.
-            self.pending = Some(command);
+            // Coalesce onto the single pending_set slot so rapid pointer moves
+            // never block control, while preserving any earlier pending_clears.
+            self.pending_set = Some(command);
         }
         Ok(sequence)
     }
 
     /// Explicitly clear the live-preview override for `target`.
     ///
-    /// Supersedes any unsent `pending` `Set` command so terminal `Clear` is
-    /// never lost behind queued pointer moves.
+    /// Supersedes any unsent `pending_set` for the same target and retains
+    /// earlier pending clears for other targets in FIFO order.
     pub fn clear(&mut self, target: Target) -> Result<(), RejectReason> {
         if target.gesture_serial == 0 {
             return Err(RejectReason::InvalidTarget);
@@ -216,19 +229,22 @@ impl Control {
         let status = self.status.as_ref().ok_or(RejectReason::OutputClosed)?;
         if status.closing.load(Acquire) {
             self.active = None;
-            self.pending = None;
+            self.pending_clears.clear();
+            self.pending_set = None;
             return Err(RejectReason::OutputClosed);
         }
         if self.active == Some(target) {
             self.active = None;
         }
-        let command = Command::Clear { target };
         // Clear supersedes any unsent Set for the same target.
-        if matches!(self.pending, Some(Command::Set { target: p, .. }) if p == target) {
-            self.pending = None;
+        if matches!(self.pending_set, Some(Command::Set { target: p, .. }) if p == target) {
+            self.pending_set = None;
         }
-        if !self.flush_pending() || self.commands.push(command).is_err() {
-            self.pending = Some(command);
+        let command = Command::Clear { target };
+        if (!self.flush_pending() || self.commands.push(command).is_err())
+            && !self.pending_clears.contains(&target)
+        {
+            self.pending_clears.push_back(target);
         }
         Ok(())
     }
@@ -332,6 +348,23 @@ impl Callback {
                 target: active,
                 reason,
             });
+        }
+        // Drain any racing queued commands so control receives terminal receipts
+        // instead of hanging when render_fault or device_fault is latched.
+        let mut drained = 0usize;
+        while drained < MAX_COMMANDS_PER_BLOCK {
+            let Ok(command) = self.commands.pop() else {
+                break;
+            };
+            drained += 1;
+            match command {
+                Command::Set { target, .. } => {
+                    self.emit(Receipt::Rejected { target, reason });
+                }
+                Command::Clear { target } => {
+                    self.emit(Receipt::Cleared { target });
+                }
+            }
         }
     }
 }
@@ -605,5 +638,178 @@ mod tests {
             ),
             Err(RejectReason::OutputClosed)
         );
+    }
+
+    #[test]
+    fn full_ring_preserves_pending_clear_across_subsequent_clear_and_set() {
+        let (_editor, _audio, revision, identity, node_id) = eq_fixture();
+        let freq_id = node_id.parameter(NodeParameter::Frequency).unwrap();
+        let make_batch = |hz: f32| {
+            NativeTransientBatch::single(
+                identity,
+                NativeTransientOperation::Set(NativeTransientValue::Parameter {
+                    id: freq_id,
+                    value: ParameterValue::Float(hz),
+                }),
+            )
+        };
+        let (mut control, mut callback) = prepared::channel(48_000).unwrap();
+        control
+            .configure_device_resource_publication_on_control(
+                hex_engine::AudioStorageLedgerReservation {
+                    data_rows: 512,
+                    handle_rows: 256,
+                    root_rows: 128,
+                    max_retained_bytes: 32_000_000,
+                    max_construction_peak_bytes: 32_000_000,
+                },
+            )
+            .unwrap();
+        let playback = Playback::try_from_prepared_with_session(Arc::clone(&revision)).unwrap();
+        control
+            .publish_with_admission_and_source_on_control(
+                playback,
+                PublicationPolicy::InheritRuntime,
+                AudioSourceContext {
+                    project_generation: 1,
+                    editor_revision: 1,
+                },
+                |_| Ok::<(), ()>(()),
+            )
+            .unwrap();
+        let mut block = [[0.0f32; 2]; 128];
+        callback.begin_block();
+        callback.render(&mut block).unwrap();
+
+        let source = control.status.recording_source().unwrap();
+        let t1 = Target {
+            source,
+            gesture_serial: 1,
+        };
+        let t2 = Target {
+            source,
+            gesture_serial: 2,
+        };
+        let t3 = Target {
+            source,
+            gesture_serial: 3,
+        };
+
+        // Saturate the 32-slot command ring with t1 Set commands.
+        for i in 0..COMMAND_CAPACITY {
+            control
+                .live_parameter_preview
+                .set(t1, make_batch(1_000.0 + i as f32))
+                .unwrap();
+        }
+        // Queue Clear(t1) onto overflow, followed by Clear(t2) and Set(t3) before callback drains.
+        control.live_parameter_preview.clear(t1).unwrap();
+        control.live_parameter_preview.clear(t2).unwrap();
+        let seq3 = control
+            .live_parameter_preview
+            .set(t3, make_batch(3_000.0))
+            .unwrap();
+
+        // Drain first 32 commands (all Set(t1)), then flush pending_clears + pending_set.
+        let mut receipts = Vec::new();
+        for _ in 0..4 {
+            callback.begin_block();
+            callback.render(&mut block).unwrap();
+            control.live_parameter_preview.retry_pending();
+            control
+                .live_parameter_preview
+                .drain_receipts(|r| receipts.push(r));
+        }
+
+        assert!(
+            receipts.contains(&Receipt::Cleared { target: t1 }),
+            "Clear(t1) must never be dropped when ring overflows: {receipts:?}"
+        );
+        assert!(
+            receipts.contains(&Receipt::Cleared { target: t2 }),
+            "Clear(t2) must be emitted: {receipts:?}"
+        );
+        assert!(
+            receipts.contains(&Receipt::Applied {
+                target: t3,
+                sequence: seq3,
+            }),
+            "Set(t3) must apply after pending clears: {receipts:?}"
+        );
+        assert_eq!(control.live_parameter_preview.active_target(), Some(t3));
+    }
+
+    #[test]
+    fn racing_preview_commands_receive_output_fault_during_render_and_device_fault() {
+        use std::sync::atomic::Ordering::Release;
+        let (_editor, _audio, revision, identity, node_id) = eq_fixture();
+        let batch = NativeTransientBatch::single(
+            identity,
+            NativeTransientOperation::Set(NativeTransientValue::Parameter {
+                id: node_id.parameter(NodeParameter::Frequency).unwrap(),
+                value: ParameterValue::Float(2_500.0),
+            }),
+        );
+
+        for is_device_fault in [false, true] {
+            let (mut control, mut callback) = prepared::channel(48_000).unwrap();
+            control
+                .configure_device_resource_publication_on_control(
+                    hex_engine::AudioStorageLedgerReservation {
+                        data_rows: 512,
+                        handle_rows: 256,
+                        root_rows: 128,
+                        max_retained_bytes: 32_000_000,
+                        max_construction_peak_bytes: 32_000_000,
+                    },
+                )
+                .unwrap();
+            let playback = Playback::try_from_prepared_with_session(Arc::clone(&revision)).unwrap();
+            control
+                .publish_with_admission_and_source_on_control(
+                    playback,
+                    PublicationPolicy::InheritRuntime,
+                    AudioSourceContext {
+                        project_generation: 1,
+                        editor_revision: 1,
+                    },
+                    |_| Ok::<(), ()>(()),
+                )
+                .unwrap();
+            let mut block = [[0.0f32; 2]; 128];
+            callback.begin_block();
+            callback.render(&mut block).unwrap();
+
+            let source = control.status.recording_source().unwrap();
+            let target = Target {
+                source,
+                gesture_serial: 1,
+            };
+            // Enqueue preview before fault is latched on callback.
+            control.live_parameter_preview.set(target, batch).unwrap();
+            assert_eq!(control.live_parameter_preview.active_target(), Some(target));
+
+            if is_device_fault {
+                control.status.device_fault.store(true, Release);
+            } else {
+                control.status.render_fault.store(true, Release);
+            }
+
+            callback.begin_block();
+            callback.render(&mut block).unwrap();
+
+            let mut receipts = Vec::new();
+            control
+                .live_parameter_preview
+                .drain_receipts(|r| receipts.push(r));
+            assert!(
+                receipts.contains(&Receipt::Rejected {
+                    target,
+                    reason: RejectReason::OutputFault,
+                }),
+                "is_device_fault={is_device_fault}: expected OutputFault rejection, got {receipts:?}"
+            );
+            assert_eq!(control.live_parameter_preview.active_target(), None);
+        }
     }
 }
