@@ -324,7 +324,7 @@ impl MpeDecoder {
         self.master_bend_cents = 0;
     }
 
-    /// True when any member channel currently owns an active or sustained note.
+    /// True when any zone channel (master or member) currently owns an active or sustained note.
     pub fn has_active_notes(&self) -> bool {
         self.active.iter().any(Option::is_some)
     }
@@ -406,23 +406,26 @@ impl MpeDecoder {
 
         match (kind, data) {
             (0x90, &[pitch, velocity]) if velocity != 0 => {
-                if is_member {
-                    if let Some(prior) = self.active[usize::from(channel)].take() {
-                        push(MpeExpressionEvent::NoteOff {
-                            channel,
-                            pitch: prior.pitch,
-                            velocity: 0,
-                        });
-                    }
-                    self.next_token = self.next_token.wrapping_add(1);
-                    self.active[usize::from(channel)] = Some(MpeActiveNote {
-                        pitch,
-                        sustained: false,
-                        pitch_bend_range_semitones: self.config.pitch_bend_range_semitones,
-                        member_bend_cents: 0,
-                        occurrence_token: self.next_token,
+                if let Some(prior) = self.active[usize::from(channel)].take() {
+                    push(MpeExpressionEvent::NoteOff {
+                        channel,
+                        pitch: prior.pitch,
+                        velocity: 0,
                     });
                 }
+                self.next_token = self.next_token.wrapping_add(1);
+                let pitch_bend_range_semitones = if is_member {
+                    self.config.pitch_bend_range_semitones
+                } else {
+                    self.config.master_pitch_bend_range_semitones
+                };
+                self.active[usize::from(channel)] = Some(MpeActiveNote {
+                    pitch,
+                    sustained: false,
+                    pitch_bend_range_semitones,
+                    member_bend_cents: 0,
+                    occurrence_token: self.next_token,
+                });
                 push(MpeExpressionEvent::NoteOn {
                     channel,
                     pitch,
@@ -437,21 +440,19 @@ impl MpeDecoder {
                 }
             }
             (0x80 | 0x90, &[pitch, velocity]) => {
-                if is_member {
-                    let sustained = self.channel_sustained(channel);
-                    let Some(active) = self.active[usize::from(channel)].as_mut() else {
-                        // Refusing stray NoteOff for an idle channel avoids bogus transitions.
-                        return 0;
-                    };
-                    if active.pitch != pitch {
-                        return 0;
-                    }
-                    if sustained {
-                        active.sustained = true;
-                        return 0;
-                    }
-                    self.active[usize::from(channel)] = None;
+                let sustained = is_member && self.channel_sustained(channel);
+                let Some(active) = self.active[usize::from(channel)].as_mut() else {
+                    // Refusing stray NoteOff for an idle channel avoids bogus transitions.
+                    return 0;
+                };
+                if active.pitch != pitch {
+                    return 0;
                 }
+                if sustained {
+                    active.sustained = true;
+                    return 0;
+                }
+                self.active[usize::from(channel)] = None;
                 push(MpeExpressionEvent::NoteOff {
                     channel,
                     pitch,
@@ -1332,5 +1333,56 @@ mod tests {
                 },
             ]
         );
+    }
+
+    #[test]
+    fn master_channel_notes_are_tracked_for_active_queries_retrigger_and_reconfigure() {
+        let config = MpeConfig::new(MpeZone::Lower { member_channels: 7 }, 48).unwrap();
+        let mut mpe = MpeDecoder::new(config);
+        let mut out = [MpeExpressionEvent::AllNotesOff; 16];
+
+        // Master channel 0 NoteOn is tracked in active state.
+        let count = mpe.decode_message_into(&[0x90, 60, 100], &mut out);
+        assert_eq!(
+            &out[..count],
+            &[MpeExpressionEvent::NoteOn {
+                channel: 0,
+                pitch: 60,
+                velocity: 100,
+            }]
+        );
+        assert!(mpe.has_active_notes());
+        assert_eq!(mpe.active_pitch(0), Some(60));
+        assert_eq!(mpe.active_note(0).unwrap().pitch, 60);
+
+        // Retrigger on master channel emits NoteOff for prior pitch before NoteOn.
+        let count = mpe.decode_message_into(&[0x90, 64, 96], &mut out);
+        assert_eq!(
+            &out[..count],
+            &[
+                MpeExpressionEvent::NoteOff {
+                    channel: 0,
+                    pitch: 60,
+                    velocity: 0,
+                },
+                MpeExpressionEvent::NoteOn {
+                    channel: 0,
+                    pitch: 64,
+                    velocity: 96,
+                },
+            ]
+        );
+        assert_eq!(mpe.active_pitch(0), Some(64));
+
+        // Stray NoteOff for old pitch is ignored; reconfigure_into releases held master note.
+        assert_eq!(mpe.decode_message_into(&[0x80, 60, 0], &mut out), 0);
+        assert_eq!(mpe.active_pitch(0), Some(64));
+
+        let reconf_count = mpe
+            .reconfigure_into(MpeConfig::new(MpeZone::full_lower(), 24).unwrap(), &mut out)
+            .unwrap();
+        assert_eq!(&out[..reconf_count], &[MpeExpressionEvent::AllNotesOff]);
+        assert!(!mpe.has_active_notes());
+        assert_eq!(mpe.active_note(0), None);
     }
 }
