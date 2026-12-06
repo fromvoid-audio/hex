@@ -202,6 +202,7 @@ pub mod gain_recording;
 pub mod hardware_routing;
 mod lifecycle;
 mod live_delivery;
+pub mod live_parameter_preview;
 pub mod midi_recording;
 mod native_callback_owner;
 pub mod native_parameter_input;

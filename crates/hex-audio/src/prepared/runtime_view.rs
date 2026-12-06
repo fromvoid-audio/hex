@@ -302,6 +302,21 @@ impl RuntimeMut<'_> {
             Self::Eligible(p) => p.finish_native_parameter_input(),
         }
     }
+    pub(super) fn set_live_parameter_preview(
+        &mut self,
+        batch: hex_lattice::NativeTransientBatch,
+    ) -> Result<(), Invalid> {
+        match self {
+            Self::Ordinary(p) => p.set_live_parameter_preview(batch),
+            Self::Eligible(p) => p.set_live_parameter_preview(batch),
+        }
+    }
+    pub(super) fn clear_live_parameter_preview(&mut self) {
+        match self {
+            Self::Ordinary(p) => p.clear_live_parameter_preview(),
+            Self::Eligible(p) => p.clear_live_parameter_preview(),
+        }
+    }
     pub(super) fn take_native_parameter_application(
         &mut self,
     ) -> Option<hex_engine::NativeParameterApplication> {

@@ -44,6 +44,11 @@ impl SessionPlayback {
                     self.revision.arrangement().main_latency_frames(),
                 )
             });
+        self.native_input.live_native_input.live_preview_processing = self
+            .native_input
+            .live_native_input
+            .live_preview
+            .map(crate::native_parameter_input::Processing::new_live_preview);
         self.begin_midi_capture_render(output.len());
         if self.revision.resource_scope.is_some()
             && self.revision.resource_scope != sources.map(|s| s.id())

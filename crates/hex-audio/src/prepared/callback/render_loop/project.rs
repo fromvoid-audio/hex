@@ -20,6 +20,7 @@ impl Callback {
         if !output.is_empty() {
             self.prepare_gain_recording_quantum();
             self.prepare_native_parameter_quantum();
+            self.prepare_live_parameter_preview_quantum();
         }
         self.reconcile_processor_audition();
         self.begin_project_spectrum(output.len());

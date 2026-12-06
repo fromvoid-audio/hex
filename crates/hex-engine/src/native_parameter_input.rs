@@ -111,6 +111,7 @@ pub(crate) fn process_range_with_key(
             frames,
             timing,
             None,
+            None,
             StageIo {
                 input: None,
                 external,
@@ -129,6 +130,7 @@ fn dispatch_stage(
     frames: &mut [Frame],
     timing: StageTiming<'_>,
     transient: Option<&mut NativeTransientProcessing>,
+    transient_batch: Option<&hex_lattice::NativeTransientBatch>,
     io: StageIo<'_, '_, '_>,
 ) -> Result<(), hex_lattice_contract::DeviceContractError> {
     let StageTiming {
@@ -167,6 +169,7 @@ fn dispatch_stage(
             hex_lattice::StageProcessContext::new(offset, clock, output_clock)
                 .with_foreign(foreign)
                 .with_transient(transient)
+                .with_transient_batch(transient_batch)
                 .with_external(external),
             &mut observe,
         )
@@ -177,6 +180,7 @@ fn dispatch_stage(
             hex_lattice::StageProcessContext::new(offset, clock, output_clock)
                 .with_foreign(foreign)
                 .with_transient(transient)
+                .with_transient_batch(transient_batch)
                 .with_external(external),
             &mut observe,
         )
@@ -279,11 +283,17 @@ impl NativeParameterCapture {
     }
 }
 
+#[derive(Clone, Copy)]
+enum ProcessingPayload {
+    Recording(NativeTransientInput),
+    LivePreview(hex_lattice::NativeTransientBatch),
+}
+
 /// One inline request, borrowed by the current chains only. Frozen tails never
 /// receive this context. Discard the observation on any later render refusal.
 #[derive(Clone, Copy)]
 pub(crate) struct Processing {
-    input: NativeTransientInput,
+    payload: ProcessingPayload,
     performance_start: u64,
     final_arrival: u32,
     pub(crate) applied: Option<NativeParameterApplication>,
@@ -295,16 +305,28 @@ impl Processing {
         final_arrival: u32,
     ) -> Self {
         Self {
-            input,
+            payload: ProcessingPayload::Recording(input),
             performance_start,
             final_arrival,
             applied: None,
         }
     }
 
+    pub(crate) fn new_live_preview(batch: hex_lattice::NativeTransientBatch) -> Self {
+        Self {
+            payload: ProcessingPayload::LivePreview(batch),
+            performance_start: 0,
+            final_arrival: 0,
+            applied: None,
+        }
+    }
+
     #[inline]
     pub(crate) fn target_owner(&self) -> hex_lattice::ProcessorChainOwner {
-        self.input.identity.owner()
+        match self.payload {
+            ProcessingPayload::Recording(input) => input.identity.owner(),
+            ProcessingPayload::LivePreview(batch) => batch.identity.owner(),
+        }
     }
 
     /// Input only for the current receiving instrument, never its MIDI
@@ -314,12 +336,15 @@ impl Processing {
         source: Option<hex_project::SourceId>,
         device: Option<hex_project::DeviceId>,
     ) -> Option<NativeTransientInput> {
-        let hex_lattice::ProcessorChainOwner::Source(owner) = self.input.identity.owner() else {
+        let ProcessingPayload::Recording(input) = self.payload else {
+            return None;
+        };
+        let hex_lattice::ProcessorChainOwner::Source(owner) = input.identity.owner() else {
             return None;
         };
         (source.is_some_and(|source| source.value() == owner)
-            && device.is_some_and(|device| device.value() == self.input.identity.device_id()))
-        .then_some(self.input)
+            && device.is_some_and(|device| device.value() == input.identity.device_id()))
+        .then_some(input)
     }
 
     /// A successful source processor application precedes the full downstream
@@ -330,12 +355,15 @@ impl Processing {
         loop_pass: u64,
         performance_frame: u64,
     ) -> Result<(), Invalid> {
+        let ProcessingPayload::Recording(input) = self.payload else {
+            return Ok(());
+        };
         if performance_frame < self.performance_start {
             return Err(Invalid("native instrument input processing clock differs"));
         }
         self.applied.get_or_insert(NativeParameterApplication {
-            identity: self.input.identity,
-            operation: self.input.operation,
+            identity: input.identity,
+            operation: input.operation,
             arrangement_frame,
             loop_pass,
             performance_frame,
@@ -345,7 +373,8 @@ impl Processing {
     }
 
     /// Different device arrivals require separate calls. Missing origins defer
-    /// both Set and Clear; they cannot produce fabricated recording timestamps.
+    /// both Set and Clear for recording; live preview batches apply in both
+    /// playing and paused/monitoring states without fabricating receipts.
     pub(crate) fn process_with_external(
         &mut self,
         chain: &mut NativeRuntimeChain,
@@ -354,8 +383,15 @@ impl Processing {
         timing: StageTiming<'_>,
         io: StageIo<'_, '_, '_>,
     ) -> Result<(), Invalid> {
+        let input = match self.payload {
+            ProcessingPayload::Recording(input) => input,
+            ProcessingPayload::LivePreview(batch) => {
+                return dispatch_stage(chain, range, frames, timing, None, Some(&batch), io)
+                    .map_err(|_| Invalid("live parameter preview processing failed"));
+            }
+        };
         let (origin, arrival) =
-            if self.input.operation.target() == DeviceAutomationTarget::HostOutputGain {
+            if input.operation.target() == DeviceAutomationTarget::HostOutputGain {
                 (timing.output_clock, timing.output_arrival)
             } else {
                 (timing.clock, timing.input_arrival)
@@ -366,7 +402,7 @@ impl Processing {
                 origin.loop_pass_at_offset(0)?,
             ))
         });
-        let mut transient = stamp.map(|_| NativeTransientProcessing::new(self.input));
+        let mut transient = stamp.map(|_| NativeTransientProcessing::new(input));
         let performance_frame = self
             .performance_start
             .checked_add(
@@ -378,7 +414,7 @@ impl Processing {
             .final_arrival
             .checked_sub(arrival)
             .ok_or(Invalid("native input stage exceeds final arrival"))?;
-        let result = dispatch_stage(chain, range, frames, timing, transient.as_mut(), io);
+        let result = dispatch_stage(chain, range, frames, timing, transient.as_mut(), None, io);
         if result.is_err() {
             self.applied = None;
             return Err(Invalid("native parameter input processing failed"));

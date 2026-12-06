@@ -523,6 +523,29 @@ impl ClaimedAudioCandidateRuntime {
             playback.finish_native_parameter_input();
         }
     }
+    pub fn supports_live_parameter_preview(
+        &self,
+        batch: hex_lattice::NativeTransientBatch,
+    ) -> bool {
+        self.current_playback()
+            .is_some_and(|playback| playback.supports_live_parameter_preview(batch))
+    }
+    pub fn set_live_parameter_preview(
+        &mut self,
+        batch: hex_lattice::NativeTransientBatch,
+    ) -> Result<(), crate::Invalid> {
+        self.current_playback_mut()
+            .ok_or(crate::Invalid("candidate runtime is not current"))?
+            .set_live_parameter_preview(batch)
+    }
+    pub fn clear_live_parameter_preview(&mut self) {
+        if let Some(playback) = self.current_playback_mut() {
+            playback.clear_live_parameter_preview();
+        }
+    }
+    pub fn live_parameter_preview(&self) -> Option<hex_lattice::NativeTransientBatch> {
+        self.current_playback()?.live_parameter_preview()
+    }
     pub fn take_native_parameter_application(
         &mut self,
     ) -> Option<crate::NativeParameterApplication> {

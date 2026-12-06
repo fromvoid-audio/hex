@@ -366,6 +366,78 @@ impl Callback {
             }
         }
     }
+    pub(in crate::prepared) fn invalidate_live_parameter_preview(
+        &mut self,
+        reason: crate::live_parameter_preview::RejectReason,
+    ) {
+        self.plugins.live_parameter_preview_mut().invalidate(reason);
+        if let Some(mut active) = self
+            .custody
+            .active_mut()
+            .and_then(ActivePublication::current_mut)
+        {
+            active.playback.clear_live_parameter_preview();
+        }
+    }
+    pub(in crate::prepared) fn prepare_live_parameter_preview_quantum(&mut self) {
+        use crate::live_parameter_preview::{Action, RejectReason};
+        let source = self.transport.status().recording_source();
+        let unsupported_output = self.plugins.output_transport().is_some();
+        let status = self.transport.status();
+        let mut active = self
+            .custody
+            .active_mut()
+            .and_then(ActivePublication::current_mut);
+        let action = self.plugins.live_parameter_preview_mut().prepare(|target| {
+            if status.closing.load(Acquire) {
+                return Err(RejectReason::OutputClosed);
+            }
+            if status.device_fault.load(Acquire) || status.render_fault.load(Acquire) {
+                return Err(RejectReason::OutputFault);
+            }
+            if unsupported_output {
+                return Err(RejectReason::UnsupportedOutput);
+            }
+            let active = active.as_ref().ok_or(RejectReason::SourceChanged)?;
+            if source != Some(target.source)
+                || active.revision != target.source.audio_revision
+                || active.control_context_generation != target.source.context.project_generation
+            {
+                return Err(RejectReason::SourceChanged);
+            }
+            Ok(())
+        });
+        match action {
+            Action::Set {
+                target,
+                sequence,
+                batch,
+            } => {
+                if let Some(active) = active.as_mut() {
+                    if active.playback.set_live_parameter_preview(batch).is_ok() {
+                        self.plugins
+                            .live_parameter_preview_mut()
+                            .record_applied(target, sequence);
+                    } else {
+                        active.playback.clear_live_parameter_preview();
+                        self.plugins
+                            .live_parameter_preview_mut()
+                            .reject_active(target, RejectReason::TargetUnavailable);
+                    }
+                } else {
+                    self.plugins
+                        .live_parameter_preview_mut()
+                        .reject_active(target, RejectReason::SourceChanged);
+                }
+            }
+            Action::Clear => {
+                if let Some(active) = active.as_mut() {
+                    active.playback.clear_live_parameter_preview();
+                }
+            }
+            Action::None => {}
+        }
+    }
     /// Final checked host write, not physical loudspeaker delivery. Both Set
     /// and Clear wait for the actual processed sample plus remaining Main delay.
     pub fn finish_native_parameter_quantum(&mut self, valid: bool) {
