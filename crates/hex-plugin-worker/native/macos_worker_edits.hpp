@@ -339,14 +339,19 @@ struct WorkerEditStage {
     void flush_pending_feedback_to_main() {
         state.instance.publish_parameter_feedback(state.parameter_feedback);
         state.parameter_feedback_pending.store(state.parameter_feedback.count != 0, std::memory_order_release);
-        if (state.page_stage.load(std::memory_order_acquire) == PageFeedbackPending && !state.parameter_feedback.count) {
-            state.page_stage.store(PageRequested, std::memory_order_release);
-            state.wake_main();
+        if (!state.parameter_feedback.count) {
+            auto expected_page = PageFeedbackPending;
+            if (state.page_stage.compare_exchange_strong(
+                    expected_page, PageRequested, std::memory_order_acq_rel, std::memory_order_acquire)) {
+                state.wake_main();
+            }
         }
-        if (state.live_stage.load(std::memory_order_acquire) == LiveFeedbackPending &&
-            !state.parameter_feedback.count && !state.instance.pending_parameter_edits()) {
-            state.live_stage.store(LiveRequested, std::memory_order_release);
-            state.wake_main();
+        if (!state.parameter_feedback.count && !state.instance.pending_parameter_edits()) {
+            auto expected_live = LiveFeedbackPending;
+            if (state.live_stage.compare_exchange_strong(
+                    expected_live, LiveRequested, std::memory_order_acq_rel, std::memory_order_acquire)) {
+                state.wake_main();
+            }
         }
     }
 };

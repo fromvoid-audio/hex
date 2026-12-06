@@ -203,7 +203,31 @@ int main(int argc, char** argv) {
             if (!modal_editor_request) { failure = HostControl; throw Refusal{}; }
             state.modal_editor_request = &modal_editor_request;
 
-            std::thread worker([&, processing_expression = *expression]() mutable {
+            struct WorkerThreadGuard {
+                WorkerState& state;
+                int control_channel;
+                std::thread worker;
+                std::thread control_thread;
+                ~WorkerThreadGuard() {
+                    if (worker.joinable() || control_thread.joinable()) {
+                        state.done.store(true, std::memory_order_release);
+                        if (!state.worker_failure.load(std::memory_order_acquire)) {
+                            state.worker_failure.store(Unexpected, std::memory_order_release);
+                        }
+                        {
+                            std::lock_guard<std::mutex> lock(state.startup_mutex);
+                            state.go = true;
+                            state.startup_changed.notify_all();
+                        }
+                        state.wake_pipe.signal();
+                        if (control_channel >= 0) ::shutdown(control_channel, SHUT_RDWR);
+                    }
+                    if (worker.joinable()) worker.join();
+                    if (control_thread.joinable()) control_thread.join();
+                }
+            };
+            WorkerThreadGuard threads{state, control_channel, {}, {}};
+            threads.worker = std::thread([&, processing_expression = *expression]() mutable {
                 run_audio_lane(state, processing_expression);
             });
             // Ready means the actual worker's fallible setProcessing succeeded,
@@ -217,14 +241,13 @@ int main(int argc, char** argv) {
                 wire::send(channel, "HXVIRD06", hello);
             if (!accepted && !state.worker_failure.load()) state.worker_failure.store(Cancelled);
             { std::lock_guard<std::mutex> lock(state.startup_mutex); state.go = true; state.startup_changed.notify_all(); }
-            std::thread control_thread;
             if (accepted && control_channel >= 0) {
-                control_thread = std::thread([&] { state.run_control_lane(); });
+                threads.control_thread = std::thread([&] { state.run_control_lane(); });
             }
             run_main_lane(state);
-            worker.join();
+            threads.worker.join();
             if (control_channel >= 0) ::shutdown(control_channel, SHUT_RDWR);
-            if (control_thread.joinable()) control_thread.join();
+            if (threads.control_thread.joinable()) threads.control_thread.join();
             failure = state.worker_failure.load() & 0xFF;
 #if defined(HEX_ORIGINAL_SLICE_CLOCK_OBSERVATION)
             if (normal_stop && !failure) slice_clock.publish_after_join();

@@ -465,6 +465,32 @@ int main(int argc,char** argv) { @autoreleasepool {
             assert(overflow==nullptr);
             assert(host.refusal_flags()==0);
             for(auto* slot : held) slot->release();
+            // Extra release on an already-released HostMessage must saturate at 0
+            // without underflowing refcount or breaking subsequent slot reuse.
+            assert(held[0]->release()==0);
+            // Large binary attribute round-trip & compaction works on the preallocated
+            // pool with zero heap allocation, including from the processing thread.
+            bool large_ok=false;
+            std::thread large_worker([&] {
+                host.bind_processing_thread();
+                IMessage* m=nullptr;
+                if(host.createInstance(msg_id,msg_id,reinterpret_cast<void**>(&m))==kResultOk && m) {
+                    auto* attrs=m->getAttributes();
+                    std::array<unsigned char,4096> payload{};
+                    payload.fill(0x5A);
+                    const void* read_ptr=nullptr;
+                    uint32 read_len=0;
+                    large_ok=(attrs &&
+                        attrs->setBinary("blob",payload.data(),static_cast<uint32>(payload.size()))==kResultOk &&
+                        attrs->getBinary("blob",read_ptr,read_len)==kResultOk &&
+                        read_len==payload.size() && read_ptr &&
+                        std::memcmp(read_ptr,payload.data(),payload.size())==0);
+                    m->release();
+                    assert(m->release()==0);
+                }
+            });
+            large_worker.join();
+            assert(large_ok);
         }
         // 4. setParamNormalized returning kResultFalse / kNotImplemented & kIsHidden without kIsReadOnly.
         {

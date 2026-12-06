@@ -195,9 +195,16 @@ public:
     }
     uint32 PLUGIN_API addRef() override { return ++references; }
     uint32 PLUGIN_API release() override {
-        const auto remaining=--references;
-        if (!remaining) delete this;
-        return remaining;
+        uint32 current=references.load(std::memory_order_acquire);
+        while (current>0) {
+            if (references.compare_exchange_weak(
+                    current,current-1,std::memory_order_acq_rel,std::memory_order_acquire)) {
+                const uint32 remaining=current-1;
+                if (!remaining) delete this;
+                return remaining;
+            }
+        }
+        return 0;
     }
     tresult PLUGIN_API queryInterface(const TUID iid,void** out) override {
         if (!out) return kInvalidArgument;
@@ -648,10 +655,9 @@ public:
         active_tokens.fill(0);pending_edits.store(0,std::memory_order_release);
     }
 };
-// Include the bounded message pool, retained large attributes plus one
-// replacement allocation in each concurrently leased message, and both inventories.
+// Include the preallocated bounded message pool (including each slot's inline
+// large binary storage) and both parameter inventories.
 static_assert(sizeof(Host)+HOST_MESSAGE_COUNT*sizeof(HostMessage)+
-    2*HOST_MESSAGE_COUNT*HOST_BINARY_BYTES+
     2*HOST_PARAMETER_COUNT*sizeof(ParameterSnapshot::Parameter)<24*1024*1024,
     "native host, message pool, binary attributes and both inventories stay below twenty-four MiB");
 } // namespace hex_instance
