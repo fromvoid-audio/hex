@@ -144,11 +144,12 @@ impl PreparedBypassLane {
                 beats.push(step.beat);
             }
         }
-        beats.sort_unstable();
-        beats.dedup();
         if beats.is_empty() {
             return Ok(None);
         }
+        beats.push(hex_project::BeatTime::ZERO);
+        beats.sort_unstable();
+        beats.dedup();
         let mut knots: Vec<(u64, bool)> = Vec::new();
         knots
             .try_reserve_exact(beats.len())
@@ -486,5 +487,72 @@ mod tests {
         r_live.render(&mut out_live).unwrap();
         assert!((out_live[100][0] - 0.1).abs() < 1e-5);
         assert!((out_live[100][1] - 0.1).abs() < 1e-5);
+    }
+
+    #[test]
+    fn prepared_bypass_lane_anchors_beat_zero_for_touch_only_host_bypass() {
+        let sr = 48_000;
+        let tempo =
+            hex_project::TempoMap::constant(sr, hex_project::Tempo::new(120_000_000).unwrap())
+                .unwrap();
+        let beat4 = hex_project::BeatTime::from_quarters(4).unwrap();
+        let beat8 = hex_project::BeatTime::from_quarters(8).unwrap();
+        let frame4 = tempo.beat_to_frame(beat4).unwrap();
+        let frame6 = tempo
+            .beat_to_frame(hex_project::BeatTime::from_quarters(6).unwrap())
+            .unwrap();
+        let frame9 = tempo
+            .beat_to_frame(hex_project::BeatTime::from_quarters(9).unwrap())
+            .unwrap();
+
+        let mut editor = Editor::new(Project::new(sr).unwrap(), 8).unwrap();
+        let Created::Imported { track, .. } = editor
+            .execute(Command::from(hex_project::ClipCommand::ImportAudioTrack {
+                name: "synth".into(),
+                path: "synth.wav".into(),
+                sample_rate: sr,
+                frames: 4_096,
+            }))
+            .unwrap()
+        else {
+            panic!("expected track");
+        };
+        let state = UTILITY_DEFINITION.default_state().unwrap();
+        let Created::Device(dev_id) = editor
+            .execute(Command::from(hex_project::DeviceCommand::InsertDevice {
+                track,
+                before: None,
+                state,
+            }))
+            .unwrap()
+        else {
+            panic!("expected device");
+        };
+        editor
+            .execute(Command::from(
+                hex_project::AutomationCommand::SpliceDeviceAutomationTouch {
+                    device: dev_id,
+                    target: hex_lattice_contract::DeviceAutomationTarget::HostBypass,
+                    vst3_class: None,
+                    spans: vec![hex_project::DeviceAutomationTouchSpan {
+                        start: beat4,
+                        end: beat8,
+                        steps: vec![hex_project::DeviceAutomationTouchStep {
+                            beat: beat4,
+                            value: hex_project::AutomationValue::new(1.0).unwrap(),
+                        }],
+                    }],
+                },
+            ))
+            .unwrap();
+        let device = editor.project().device(dev_id).unwrap();
+        let lane = super::PreparedBypassLane::prepare(device, &tempo, sr)
+            .unwrap()
+            .unwrap();
+        assert_eq!(lane.gain_at(0), 1.0);
+        assert_eq!(lane.gain_at(frame4 - 1), 1.0);
+        assert!(lane.gain_at(frame4) < 1.0 && lane.gain_at(frame4) > 0.0);
+        assert_eq!(lane.gain_at(frame6), 0.0);
+        assert_eq!(lane.gain_at(frame9), 1.0);
     }
 }

@@ -50,6 +50,7 @@ pub(super) struct TransactionScratch {
     pub(super) live_gain: gain_recording::LiveGain,
     pub(super) mixer_recording: gain_recording::LiveMixerState,
     pub(super) routes: Vec<TrackRoute>,
+    pub(super) pending_scene_follow: Option<PendingSceneFollow>,
     pub(super) track_faders: [track_fader::TrackFader; MAX_TRACKS],
     pub(super) returns: Vec<[Frame; 256]>,
     // Constructor-owned, transaction-local resident source windows.

@@ -87,6 +87,7 @@ impl SessionPlayback {
             .releases
             .extend_from_slice(&self.route_state.releases);
         self.scratch.release_order = self.route_state.release_order;
+        self.scratch.pending_scene_follow = self.route_state.pending_scene_follow;
         self.scratch
             .releases
             .retain(|entry| entry.end_frame() > self.clocks.performance_frame);
@@ -113,11 +114,7 @@ impl SessionPlayback {
         // graphs do not rescan every track several times for every sample.
         let mut next_route = next_pending_frame(&self.scratch.routes)
             .into_iter()
-            .chain(
-                self.route_state
-                    .pending_scene_follow
-                    .map(|f| f.trigger_frame),
-            )
+            .chain(self.scratch.pending_scene_follow.map(|f| f.trigger_frame))
             .min();
         let mut resident_source_index = 0;
         let mut resident_source_end = 0;
@@ -184,11 +181,7 @@ impl SessionPlayback {
                 )?;
                 next_route = next_pending_frame(&self.scratch.routes)
                     .into_iter()
-                    .chain(
-                        self.route_state
-                            .pending_scene_follow
-                            .map(|f| f.trigger_frame),
-                    )
+                    .chain(self.scratch.pending_scene_follow.map(|f| f.trigger_frame))
                     .min();
                 result
             } else {

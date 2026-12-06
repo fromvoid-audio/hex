@@ -69,6 +69,7 @@ impl SessionPlayback {
                     live_gain: _,
                     mixer_recording: _,
                     routes: route_scratch,
+                    pending_scene_follow: _,
                     track_faders: _,
                     returns: return_scratch,
                     resident_sources: resident_source_scratch,
