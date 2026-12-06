@@ -46,16 +46,38 @@ impl UpdateLease {
     }
 }
 
+const SHARED_DOWNGRADE_RETRY_BUDGET: std::time::Duration = std::time::Duration::from_millis(50);
+const SHARED_DOWNGRADE_RETRY_STEP: std::time::Duration = std::time::Duration::from_millis(1);
+
 /// Acquire a shared lock on `file`, returning `true` if no other process held
 /// any lock on it (verified by taking a transient non-blocking exclusive lock
 /// and downgrading to shared on the same open file description).
+///
+/// Retries brief `WouldBlock` errors on `try_lock_shared` so a concurrently
+/// launching instance hitting another instance's brief `LOCK_EX -> LOCK_SH`
+/// downgrade window acquires the shared lease instead of failing startup, while
+/// a genuinely held installer exclusive lock still fails closed.
 fn acquire_shared_detecting_sole(file: &File) -> io::Result<bool> {
     if fs2::FileExt::try_lock_exclusive(file).is_ok() {
         fs2::FileExt::try_lock_shared(file)?;
-        Ok(true)
-    } else {
-        fs2::FileExt::try_lock_shared(file)?;
-        Ok(false)
+        return Ok(true);
+    }
+    let deadline = std::time::Instant::now() + SHARED_DOWNGRADE_RETRY_BUDGET;
+    loop {
+        match fs2::FileExt::try_lock_shared(file) {
+            Ok(()) => return Ok(false),
+            Err(error) if error.kind() == ErrorKind::WouldBlock => {
+                let Some(remaining) = deadline.checked_duration_since(std::time::Instant::now())
+                else {
+                    return Err(error);
+                };
+                if remaining.is_zero() {
+                    return Err(error);
+                }
+                std::thread::sleep(SHARED_DOWNGRADE_RETRY_STEP.min(remaining));
+            }
+            Err(error) => return Err(error),
+        }
     }
 }
 
@@ -514,5 +536,44 @@ mod tests {
         fs::rename(&receipt_path, &moved).unwrap();
         symlink(&moved, &receipt_path).unwrap();
         assert!(acquire_for_executable(&executable, &Fixture::build()).is_err());
+    }
+
+    #[test]
+    fn shared_lease_retries_brief_downgrade_window_and_still_refuses_held_exclusive_lock() {
+        let fixture = Fixture::new();
+        let lock_path = fixture.0.join(".hex-test-build.lock");
+        fs::write(&lock_path, b"").unwrap();
+
+        // 1. A peer holds LOCK_EX briefly and downgrades to LOCK_SH within the retry budget:
+        //    the concurrently launching second instance succeeds with sole_instance == false.
+        let holder = OpenOptions::new()
+            .read(true)
+            .write(true)
+            .open(&lock_path)
+            .unwrap();
+        fs2::FileExt::try_lock_exclusive(&holder).unwrap();
+
+        let (tx, rx) = std::sync::mpsc::channel();
+        let downgrade_thread = std::thread::spawn(move || {
+            let _ = rx.recv();
+            std::thread::sleep(std::time::Duration::from_millis(5));
+            fs2::FileExt::try_lock_shared(&holder).unwrap();
+            holder
+        });
+
+        let _ = tx.send(());
+        let lease = UpdateLease::acquire_lock_file_for_test(&lock_path).unwrap();
+        assert!(!lease.is_sole_instance());
+        drop(lease);
+        let holder = downgrade_thread.join().unwrap();
+        fs2::FileExt::unlock(&holder).unwrap();
+
+        // 2. A genuinely held exclusive update lock (not downgraded) still refuses with WouldBlock.
+        fs2::FileExt::try_lock_exclusive(&holder).unwrap();
+        let err = UpdateLease::acquire_lock_file_for_test(&lock_path)
+            .err()
+            .expect("held exclusive lock must refuse shared lease acquisition");
+        assert_eq!(err.kind(), ErrorKind::WouldBlock);
+        fs2::FileExt::unlock(&holder).unwrap();
     }
 }
