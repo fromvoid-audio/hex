@@ -9,15 +9,22 @@
    checks and contract tests to enforce isolation. Internal devices use existing
    host APIs; missing capabilities are explicit bounded host-contract changes,
    checked with affected consumers. Keep API/lifetime/failure docs beside the code.
-4. Run owning regressions, affected contract/consumer checks and relevant feature
-   configurations, plus proportionate formatting/lint/build checks. Preserve
-   lifecycle, malformed-input, realtime/allocation, current-format persistence and
-   Undo/Redo coverage where relevant. Inspect the final diff.
-5. Record the exact candidate/base, check commands/results and reasons for scope
+4. Verify the working implementation: run owning regressions, affected
+   contract/consumer checks and relevant feature configurations, plus proportionate
+   formatting/lint/build checks until green. Preserve lifecycle, malformed-input,
+   realtime/allocation, current-format persistence and Undo/Redo coverage where
+   relevant.
+5. Perform a scoped post-implementation cleanup pass over the diff and directly
+   relevant touched areas so the commit preserves or improves code quality
+   (eliminating duplication, dead or temporary code, accidental complexity, unclear
+   naming, and small rough edges) without drifting into unrelated refactors (record
+   larger separate cleanups in Pulse). Inspect the final diff and re-run the
+   affected automated checks on the exact final candidate until green.
+6. Record the exact candidate/base, check commands/results and reasons for scope
    and omissions in the canonical PR. Broaden for concrete impact or unresolved
    risk; explain unknown selection and resolve or conservatively check that area.
    A small diff or passing mock alone is insufficient evidence of isolation.
-6. Review and merge the verified candidate under AGENTS.md's standing authorization;
+7. Review and merge the verified candidate under AGENTS.md's standing authorization;
    confirm the actual merge and update Pulse. Recheck affected inputs after conflict
    resolution or material repairs. Keep native acceptance separate.
 

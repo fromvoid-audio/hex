@@ -286,6 +286,21 @@ Do not mark an unchecked milestone complete because its starter code builds.
 
 ## 5. Before you finish a task
 
+### Post-implementation cleanup pass
+
+Getting an issue working and passing automated tests is only the first step, not
+the end of implementation. Once the change works and its automated tests go green,
+run a dedicated cleanup pass over the diff and directly touched code before final
+verification and merge: remove duplication, dead or temporary code, accidental
+complexity, unclear naming, and small style-guide or contract rough edges so the
+commit preserves or improves code quality rather than degrading it. Stay strictly
+within areas directly relevant to what changed; preserve behavior, Hex's contracts,
+and unrelated work, and record larger out-of-scope improvements separately in
+Pulse. After cleanup, re-run the required automated checks on the exact final
+candidate until green before merging.
+
+### Merge verification
+
 Choose merge verification from changed behavior and enforceable ownership
 boundaries: owning regressions, affected public contracts and consumers, relevant
 feature/platform configurations, and proportionate formatting, lint and build
@@ -408,10 +423,11 @@ never bypass this workflow without an explicit user instruction.
   with a clear purpose and finite acceptance criteria. Keep related tests and
   documentation with that change; split unrelated features, fixes and refactors
   into separate PRs. Do not bundle accumulated work into a broad catch-all PR.
-- Inspect the diff and run checks appropriate to the change before requesting
-  review. The PR description explains the resulting behavior, validation and
-  remaining limitations. Record native UI/listening acceptance separately from
-  automated checks.
+- Complete the post-implementation cleanup pass, inspect the final diff, and
+  re-run checks appropriate to the change on the exact final candidate before
+  requesting review or merging. The PR description explains the resulting behavior,
+  validation and remaining limitations. Record native UI/listening acceptance
+  separately from automated checks.
 - Review the final PR diff and resolve meaningful findings before merging.
   Standing authorization applies to focused, completed PRs when the change-based
   verification above passes on the exact final candidate. Use the current
