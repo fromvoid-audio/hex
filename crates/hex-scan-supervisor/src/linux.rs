@@ -1,7 +1,7 @@
 //! Linux-only standalone executable ownership; never imported by a scan library.
 use crate::unix::{
     GroupCleanupState, SupervisedRequest, SupervisionOptions, SupervisionStrategy, run_supervised,
-    wait_for_exit_or_grace,
+    terminate_process_group_before_reap,
 };
 use rustix::process::{self, Pid, Signal, WaitId, WaitIdOptions, WaitOptions};
 use serde::Serialize;
@@ -187,38 +187,14 @@ impl SupervisionStrategy for LinuxSubreaperStrategy {
         &self,
         mut child: Child,
         pid: Pid,
-        _exited: bool,
+        exited: bool,
         cause: &mut Option<String>,
     ) -> Pending {
         // The direct child has not been reaped: its PID keeps group identity reserved.
-        // No group signal is ever issued after direct reaping, preventing PID reuse.
-        let mut group_scoped = false;
-        if process::getpgid(Some(pid)) == Ok(pid) {
-            group_scoped = true;
-            let term = process::kill_process_group(pid, Signal::TERM);
-            if !wait_for_exit_or_grace(pid, Duration::from_millis(5)) {
-                if process::getpgid(Some(pid)) == Ok(pid) {
-                    let kill = process::kill_process_group(pid, Signal::KILL);
-                    if kill.is_err() && kill != Err(rustix::io::Errno::SRCH) {
-                        *cause = Some("scoped kill failed".into());
-                    }
-                } else {
-                    group_scoped = false;
-                    if let Err(error) = child.kill()
-                        && error.raw_os_error() != Some(rustix::io::Errno::SRCH.raw_os_error())
-                    {
-                        *cause = Some("direct child kill failed".into());
-                    }
-                }
-            }
-            if term.is_err() && term != Err(rustix::io::Errno::SRCH) {
-                *cause = Some("scoped termination failed".into());
-            }
-        } else if let Err(error) = child.kill()
-            && error.raw_os_error() != Some(rustix::io::Errno::SRCH.raw_os_error())
-        {
-            *cause = Some("direct child kill failed".into());
-        }
+        // Always escalate to process-group SIGKILL before direct reaping (even if the
+        // direct child already exited or died on SIGTERM) so SIGTERM-ignoring descendants
+        // cannot survive as subreaped orphans.
+        let group_scoped = terminate_process_group_before_reap(&mut child, pid, !exited, cause);
         Pending {
             child,
             pid: Some(pid),

@@ -591,6 +591,65 @@ fn kill_unreaped_child(child: &mut Child) -> Result<(), String> {
 
 struct DirectChildStrategy;
 
+fn pgid_still_scoped_to_unreaped_child(pid: Pid) -> bool {
+    match process::getpgid(Some(pid)) {
+        Ok(pgid) => pgid == pid,
+        // On some Unix kernels (e.g. macOS/BSD), `getpgid` returns `ESRCH` once
+        // the direct child becomes a zombie even before reaping. Because the
+        // direct child has NOT been reaped yet, its PID/PGID cannot be reused,
+        // so signaling process group `pid` remains strictly scoped to its
+        // surviving descendants.
+        Err(rustix::io::Errno::SRCH) => true,
+        Err(_) => false,
+    }
+}
+
+/// Terminate an unreaped direct child and its process group before reaping.
+///
+/// Always sends `SIGKILL` to the process group (while the unreaped direct child
+/// guarantees PID/PGID identity is still reserved and has not moved to another
+/// process group) even if the direct child already exited or died during
+/// `SIGTERM` grace, so `SIGTERM`-ignoring descendants in the process group
+/// cannot survive as orphans. Returns `true` when group signals remained scoped
+/// to `pid`.
+pub(crate) fn terminate_process_group_before_reap(
+    child: &mut Child,
+    pid: Pid,
+    wait_grace: bool,
+    cause: &mut Option<String>,
+) -> bool {
+    if !pgid_still_scoped_to_unreaped_child(pid) {
+        if let Err(error) = kill_unreaped_child(child) {
+            *cause = Some(error);
+        }
+        return false;
+    }
+    let term = process::kill_process_group(pid, Signal::TERM);
+    if wait_grace {
+        let _ = wait_for_exit_or_grace(pid, Duration::from_millis(5));
+    }
+    // Identity remains reserved by the unreaped direct child. Revalidate the
+    // group before SIGKILL; if the child left its process group (e.g. via
+    // `setsid()`/`setpgid()`), escalate directly to `child.kill()` on the
+    // unreaped `Child` handle (zero PID-reuse risk).
+    let group_scoped = if pgid_still_scoped_to_unreaped_child(pid) {
+        let kill = process::kill_process_group(pid, Signal::KILL);
+        if kill.is_err() && kill != Err(rustix::io::Errno::SRCH) {
+            *cause = Some("scoped kill failed".into());
+        }
+        true
+    } else {
+        if let Err(error) = kill_unreaped_child(child) {
+            *cause = Some(error);
+        }
+        false
+    };
+    if term.is_err() && term != Err(rustix::io::Errno::SRCH) {
+        *cause = Some("scoped termination failed".into());
+    }
+    group_scoped
+}
+
 impl SupervisionStrategy for DirectChildStrategy {
     type Cleanup = DirectCleanup;
     type Pending = DirectPending;
@@ -619,37 +678,13 @@ impl SupervisionStrategy for DirectChildStrategy {
     ) -> DirectPending {
         // The direct child has not been reaped: its PID keeps group identity reserved.
         // No group signal is ever issued after direct reaping, preventing PID reuse.
-        let mut group_scoped = false;
-        if exited {
+        let group_scoped = if exited {
             // This audited profile has no descendants. Wait follows the observed
             // direct exit; no signals or group-empty inference are needed.
-            group_scoped = true;
-        } else if process::getpgid(Some(pid)) == Ok(pid) {
-            group_scoped = true;
-            let term = process::kill_process_group(pid, Signal::TERM);
-            if !wait_for_exit_or_grace(pid, Duration::from_millis(5)) {
-                // Identity remains reserved by the unreaped direct child. Revalidate the
-                // group before the last signal; if the child left its process group
-                // (e.g. via `setsid()`/`setpgid()`), escalate directly to `child.kill()`
-                // on the unreaped `Child` handle (zero PID-reuse risk).
-                if process::getpgid(Some(pid)) == Ok(pid) {
-                    let kill = process::kill_process_group(pid, Signal::KILL);
-                    if kill.is_err() && kill != Err(rustix::io::Errno::SRCH) {
-                        *cause = Some("scoped kill failed".into());
-                    }
-                } else {
-                    group_scoped = false;
-                    if let Err(error) = kill_unreaped_child(&mut child) {
-                        *cause = Some(error);
-                    }
-                }
-            }
-            if term.is_err() && term != Err(rustix::io::Errno::SRCH) {
-                *cause = Some("scoped termination failed".into());
-            }
-        } else if let Err(error) = kill_unreaped_child(&mut child) {
-            *cause = Some(error);
-        }
+            true
+        } else {
+            terminate_process_group_before_reap(&mut child, pid, true, cause)
+        };
         DirectPending {
             child,
             pid: Some(pid),
@@ -997,5 +1032,64 @@ mod tests {
         assert_eq!(pending.poll().unwrap_err(), "direct child custody lost");
         // Drop must return cleanly without signaling a lost/recycled PID.
         drop(pending);
+    }
+
+    #[test]
+    fn process_group_sigkill_terminates_sigterm_ignoring_descendant_after_direct_child_exits() {
+        // Spawn a direct child in its own process group that spawns a grandchild
+        // ignoring SIGTERM, reports the grandchild PID, and exits immediately.
+        let mut child = Command::new("/usr/bin/python3")
+            .arg("-c")
+            .arg(
+                "import os, subprocess, sys\n\
+                 p = subprocess.Popen(\
+                 ['/usr/bin/python3', '-c', \
+                 'import signal, time; signal.signal(signal.SIGTERM, signal.SIG_IGN); time.sleep(30)'], \
+                 stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)\n\
+                 sys.stdout.write(f'{p.pid}\\n'); sys.stdout.flush()\n\
+                 os._exit(0)\n",
+            )
+            .process_group(0)
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .spawn()
+            .expect("spawn direct child");
+        let pid = Pid::from_raw(i32::try_from(child.id()).unwrap()).unwrap();
+        let mut raw_pid = String::new();
+        child
+            .stdout
+            .take()
+            .unwrap()
+            .read_to_string(&mut raw_pid)
+            .unwrap();
+        let grandchild_raw: i32 = raw_pid.trim().parse().expect("grandchild pid");
+        let grandchild = Pid::from_raw(grandchild_raw).unwrap();
+
+        // Wait until direct child has definitely exited (still unreaped!).
+        assert!(wait_for_exit_or_grace(pid, Duration::from_millis(500)));
+
+        // terminate_process_group_before_reap must STILL send SIGKILL to the process group
+        // even though the direct child already exited, killing the SIGTERM-ignoring grandchild.
+        let mut cause = None;
+        let scoped = terminate_process_group_before_reap(&mut child, pid, false, &mut cause);
+        assert!(scoped);
+        assert_eq!(cause, None);
+
+        // Grandchild must terminate promptly (no orphan surviving SIGTERM).
+        let deadline = Instant::now() + Duration::from_millis(500);
+        let mut gone = false;
+        while Instant::now() < deadline {
+            if process::test_kill_process(grandchild) == Err(rustix::io::Errno::SRCH) {
+                gone = true;
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        let _ = child.wait();
+        assert!(
+            gone,
+            "SIGTERM-ignoring descendant must be killed by group SIGKILL"
+        );
     }
 }
