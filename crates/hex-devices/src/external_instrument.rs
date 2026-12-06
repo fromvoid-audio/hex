@@ -620,17 +620,27 @@ mod tests {
         assert_eq!(factory.algorithmic_latency_frames(), Some(240));
 
         let mut rt = factory.create_external_runtime();
+        // Additive contract: unassigned/None hardware return preserves prior frames untouched.
         let mut out = [[1.0_f32, 1.0_f32]; 2];
         rt.process_with_hardware_return(&[], &mut out, None);
-        assert_eq!(out, [[0.0, 0.0], [0.0, 0.0]]);
+        assert_eq!(out, [[1.0, 1.0], [1.0, 1.0]]);
 
         let ret = [[0.25_f32, -0.5_f32], [f32::NAN, 0.1_f32]];
+        out.fill([0.0, 0.0]);
         rt.process_with_hardware_return(&[], &mut out, Some(&ret));
         let expected_gain = db_to_linear(6.0) as f32;
         assert!((out[0][0] - 0.25 * expected_gain).abs() < 1e-5);
         assert!((out[0][1] + 0.5 * expected_gain).abs() < 1e-5);
         assert_eq!(out[1][0], 0.0);
         assert!((out[1][1] - 0.1 * expected_gain).abs() < 1e-5);
+
+        // Active hardware return mixes additively into pre-existing buffer contents.
+        let mut mixed = [[0.5_f32, -0.25_f32]; 2];
+        rt.process_with_hardware_return(&[], &mut mixed, Some(&ret));
+        assert!((mixed[0][0] - (0.5 + 0.25 * expected_gain)).abs() < 1e-5);
+        assert!((mixed[0][1] - (-0.25 - 0.5 * expected_gain)).abs() < 1e-5);
+        assert!((mixed[1][0] - 0.5).abs() < 1e-5);
+        assert!((mixed[1][1] - (-0.25 + 0.1 * expected_gain)).abs() < 1e-5);
 
         let no_comp = ExternalInstrumentState {
             latency_compensation_enabled: false,

@@ -735,3 +735,42 @@ fn polyphonic_sustain_and_release_spans_match_scalar_oracle_bit_for_bit() {
         assert!(fast_rel.iter().flatten().any(|&s| s.abs() > 1e-3));
     }
 }
+
+#[test]
+fn subtractive_mixes_additively_into_nonzero_buffer_across_quiescent_and_active_blocks() {
+    let state = SUBTRACTIVE_DEFINITION.default_state().unwrap();
+    let tuning = TuningTable::default();
+    let ctx = hex_lattice::DevicePreparationContext {
+        sample_rate: 48_000,
+        tuning: &tuning,
+        resources: &EMPTY_DEVICE_RESOURCES,
+    };
+    let prepared = SUBTRACTIVE_DEFINITION
+        .prepare_instrument(&state, &ctx)
+        .unwrap()
+        .prepare_mutable_runtime()
+        .unwrap()
+        .unwrap();
+    let mut rt = prepared.create_runtime();
+    let seed = [0.35_f32, -0.25_f32];
+    let mut quiescent_buf = [seed; 16];
+    rt.process_block(&[], &mut quiescent_buf, &EMPTY_DEVICE_RESOURCES);
+    assert_eq!(quiescent_buf, [seed; 16]);
+
+    let note_on = [NativeInstrumentEvent::NoteOn {
+        frame_offset: 0,
+        occurrence_id: 1,
+        pitch: 60,
+        velocity: 100,
+    }];
+    let mut solo = [[0.0_f32; 2]; 32];
+    let mut solo_rt = prepared.create_runtime();
+    solo_rt.process_block(&note_on, &mut solo, &EMPTY_DEVICE_RESOURCES);
+
+    let mut mixed = [seed; 32];
+    rt.process_block(&note_on, &mut mixed, &EMPTY_DEVICE_RESOURCES);
+    for i in 0..32 {
+        assert!((mixed[i][0] - (seed[0] + solo[i][0])).abs() < 1e-6);
+        assert!((mixed[i][1] - (seed[1] + solo[i][1])).abs() < 1e-6);
+    }
+}

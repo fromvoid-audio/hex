@@ -765,3 +765,71 @@ fn precomputed_cubic_polyphonic_matches_single_voice_oracle_bit_for_bit() {
         assert!(poly_out.iter().flatten().any(|&s| s.abs() > 1e-2));
     }
 }
+
+#[test]
+fn wavetable_mixes_additively_into_nonzero_buffer_across_quiescent_and_active_blocks() {
+    let frame_size = 64_usize;
+    let mut pcm = Vec::with_capacity(frame_size);
+    for i in 0..frame_size {
+        let ph = std::f64::consts::TAU * (i as f64) / (frame_size as f64);
+        pcm.push([ph.sin() as f32, ph.cos() as f32]);
+    }
+    let s1 = DeviceAssetSlot::new(1).unwrap();
+    let views = [DeviceResourceView {
+        slot: s1,
+        identity: identity(11, 1),
+        sample_rate: 48_000,
+        pcm: DeviceResourcePcm::Stereo(&pcm),
+    }];
+    let resources = BorrowedDeviceResources(&views);
+    let tuning = TuningTable::default();
+    let state = WavetableState {
+        slot: Some(s1),
+        frame_size: frame_size as u16,
+        table_position: 0.0,
+        gain: 0.8,
+        attack_seconds: 0.0,
+        release_seconds: 0.005,
+        interpolation: WavetableInterpolation::Linear,
+        voice_limit: 2,
+    }
+    .to_native_with_asset(ref_for(1, 11))
+    .unwrap();
+    let ctx = hex_lattice::DevicePreparationContext {
+        sample_rate: 48_000,
+        tuning: &tuning,
+        resources: &resources,
+    };
+    let factory = WAVETABLE_DEFINITION
+        .prepare_instrument(&state, &ctx)
+        .unwrap()
+        .prepare_mutable_runtime()
+        .unwrap()
+        .unwrap();
+
+    let mut rt_seeded = factory.create_runtime();
+    let seed = [0.4_f32, -0.3_f32];
+    let mut quiescent_buf = [seed; 16];
+    rt_seeded.process_block(&[], &mut quiescent_buf, &resources);
+    assert_eq!(quiescent_buf, [seed; 16]);
+
+    let events = [NativeInstrumentEvent::NoteOn {
+        frame_offset: 0,
+        occurrence_id: 1,
+        pitch: 60,
+        velocity: 110,
+    }];
+    let mut rt_clean = factory.create_runtime();
+    let mut clean_buf = [[0.0_f32; 2]; 32];
+    rt_clean.preflight_events(&events, 32, &resources).unwrap();
+    rt_clean.process_block(&events, &mut clean_buf, &resources);
+
+    let mut active_buf = [seed; 32];
+    rt_seeded.preflight_events(&events, 32, &resources).unwrap();
+    rt_seeded.process_block(&events, &mut active_buf, &resources);
+    assert!(clean_buf.iter().any(|f| f[0].abs() > 1e-3));
+    for (got, pure) in active_buf.iter().zip(clean_buf.iter()) {
+        assert!((got[0] - (seed[0] + pure[0])).abs() < 1e-6);
+        assert!((got[1] - (seed[1] + pure[1])).abs() < 1e-6);
+    }
+}

@@ -150,11 +150,9 @@ impl WavetableInstrumentRuntime {
         resources: &dyn DeviceResources,
     ) {
         if events.is_empty() && self.is_quiescent() {
-            frames.fill([0.0; 2]);
             return;
         }
         let Some(view) = self.prepared.find_resource(resources) else {
-            frames.fill([0.0; 2]);
             return;
         };
         let layout = self.prepared.source.layout();
@@ -217,7 +215,6 @@ impl WavetableInstrumentRuntime {
                 }
             }
             if active_len == 0 && fading_len == 0 {
-                frames[span_start..span_end].fill([0.0; 2]);
                 span_start = span_end;
                 continue;
             }
@@ -282,10 +279,8 @@ impl WavetableInstrumentRuntime {
                             .iter_mut()
                             .zip(chunk_acc.iter())
                         {
-                            *out_slot = [
-                                if l.is_finite() { l as f32 } else { 0.0 },
-                                if r.is_finite() { r as f32 } else { 0.0 },
-                            ];
+                            out_slot[0] += if l.is_finite() { l as f32 } else { 0.0 };
+                            out_slot[1] += if r.is_finite() { r as f32 } else { 0.0 };
                         }
                         chunk_start += chunk_len;
                     }

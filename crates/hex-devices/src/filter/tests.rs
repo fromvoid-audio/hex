@@ -1148,3 +1148,60 @@ fn wrap_free_lfo_advance_and_reused_scratch_match_scalar_oracle_bit_for_bit() {
         }
     }
 }
+
+#[test]
+fn vowel_resample_and_notch_lp_preserve_active_tails_when_mix_is_zero_on_silence() {
+    use hex_lattice::{DevicePreparationContext, EMPTY_DEVICE_RESOURCES, NativeDeviceRegistry};
+    let defs: [&dyn hex_lattice::NativeDeviceDefinition; 1] = [&DEFINITION];
+    let registry = NativeDeviceRegistry::new(&defs).unwrap();
+    let tuning = hex_lattice::TuningTable::default();
+    let ctx = DevicePreparationContext {
+        sample_rate: 48_000,
+        tuning: &tuning,
+        resources: &EMPTY_DEVICE_RESOURCES,
+    };
+    let base = DEFINITION.default_state().unwrap();
+
+    for (mode_idx, label) in [(6_u32, "notch+lp"), (8_u32, "resample"), (9_u32, "vowel")] {
+        let excited_state = patch(
+            &patch(
+                &patch(&base, TYPE, ParameterValue::Choice(mode_idx)),
+                RESONANCE,
+                ParameterValue::Float(85.0),
+            ),
+            MIX,
+            ParameterValue::Float(1.0),
+        );
+        let dry_state = patch(&excited_state, MIX, ParameterValue::Float(0.0));
+        let prep_wet = registry
+            .prepare_processor(&excited_state, &ctx)
+            .unwrap()
+            .unwrap();
+        let prep_dry = registry
+            .prepare_processor(&dry_state, &ctx)
+            .unwrap()
+            .unwrap();
+
+        let mut rt = prep_wet.create_runtime();
+        let mut excite = [[1.0_f32, 1.0_f32]; 64];
+        rt.process_block(&mut excite, &EMPTY_DEVICE_RESOURCES);
+
+        // Retarget to mix=0 and feed a short silent block: previously clear_history()
+        // wiped vowel_banks / resample_hold / secondary_lp on the very first silent frame.
+        let mut dry_rt = prep_dry.create_runtime();
+        dry_rt.copy_history_from(rt.as_ref());
+        let mut silent = [[0.0_f32; 2]; 4];
+        dry_rt.process_block(&mut silent, &EMPTY_DEVICE_RESOURCES);
+
+        // Return to mix=1 and confirm the active resonant/held tail survived!
+        let mut wet_after = prep_wet.create_runtime();
+        wet_after.copy_history_from(dry_rt.as_ref());
+        let mut tail = [[0.0_f32; 2]; 32];
+        wet_after.process_block(&mut tail, &EMPTY_DEVICE_RESOURCES);
+        let energy: f32 = tail.iter().map(|f| f[0].abs() + f[1].abs()).sum();
+        assert!(
+            energy > 1e-4,
+            "{label} filter tail must not be prematurely cleared during silent mix=0 frames (energy={energy})"
+        );
+    }
+}
