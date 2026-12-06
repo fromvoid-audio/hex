@@ -329,7 +329,6 @@ impl EditorView {
                     .border_color(gpui::transparent_black());
             }
             if !narrow
-                && narrow_clips::shows_body_detail(lane_width, end - start, viewport.length)
                 && self.track_body_height(track_id)
                     > crate::editor::track_layout::HEADER_ONLY_HEIGHT
             {

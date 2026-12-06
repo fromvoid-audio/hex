@@ -266,17 +266,11 @@ impl TrackLaneCanvas {
                         active,
                     )
                 };
-                let height_allows_detail = if is_midi {
+                let shows_detail = if is_midi {
                     track_body_height > super::super::track_layout::HEADER_ONLY_HEIGHT
                 } else {
                     track_height > super::super::track_layout::HEADER_ONLY_HEIGHT
                 };
-                let shows_detail = height_allows_detail
-                    && narrow_clips::shows_body_detail(
-                        lane_width,
-                        entry.end - entry.start,
-                        self.viewport.length,
-                    );
                 wide_clips.push(WideClipPlan {
                     id: entry.id,
                     is_midi,

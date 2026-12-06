@@ -168,7 +168,6 @@ impl EditorView {
         let looping = loop_handles::audio_repeats(clip);
         if !narrow
             && !active_trim_preview
-            && narrow_clips::shows_body_detail(lane_width, display_clip.duration(), viewport.length)
             && self.track_height(track) > crate::editor::track_layout::HEADER_ONLY_HEIGHT
         {
             content = content.children(

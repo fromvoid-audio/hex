@@ -1,5 +1,5 @@
 //! Cached source peaks and their accepted clock for live musical event bends.
-use super::waveform_frame::{coarse_peaks_and_rms_from, merge};
+use super::waveform_frame::{coarse_peaks_from, merge};
 use hex_engine::PreparedAudioRepeat;
 use hex_engine::audio_transform::{
     DirectedMusicalDestinationFade, MusicalEventFadePreview, PreparedMusicalEventSourceClock,
@@ -255,21 +255,19 @@ pub(super) enum Query<'a> {
     },
 }
 
-pub(super) fn peaks_and_rms(
+pub(super) fn peaks(
     query: &mut Query<'_>,
     waveform: &CachedWaveform,
     range: Range<u64>,
     remaining: &mut usize,
-) -> Option<([CachedPeak; 2], Option<[f32; 2]>)> {
-    let total_frames = range.end.saturating_sub(range.start);
+) -> Option<[CachedPeak; 2]> {
     match query {
         Query::Shared {
             projection,
             clock,
             preview,
-        } => coarse_peaks_and_rms_from(
+        } => coarse_peaks_from(
             |source| projection.waveform(waveform, &projection.source_clock, source),
-            total_frames,
             |visit| match clock {
                 Clock::Arrangement => preview.visit_arrangement(range, remaining, visit),
                 Clock::Event(event) => preview.visit_event(event.id, range, remaining, visit),
@@ -282,12 +280,10 @@ pub(super) fn peaks_and_rms(
             directed_fade,
         } => {
             let Some(maps) = table.directed() else {
-                return placement_peaks_and_rms(projection, table, current, range, remaining);
+                return placement_peaks(projection, table, current, range, remaining);
             };
             let fade = directed_fade.as_mut()?;
             let mut combined = None;
-            let mut sum_sq = [0.0_f64; 2];
-            let mut has_rms = false;
             let mut cursor = range.start;
             for mapped in maps.source_ranges(range.clone()) {
                 *remaining = remaining.checked_sub(1)?;
@@ -297,59 +293,39 @@ pub(super) fn peaks_and_rms(
                 }
                 let midpoint = destination.start + (destination.end - destination.start - 1) / 2;
                 let gain = fade.gain_at(midpoint).ok()?;
-                let (peaks, part_rms) = if base.is_empty() || gain == 0.0 {
-                    (SILENCE, None)
+                let peaks = if base.is_empty() || gain == 0.0 {
+                    SILENCE
                 } else {
-                    let (p, r) =
-                        placement_peaks_and_rms(projection, table, current, base, remaining)?;
-                    let scaled_p = p.map(|peak| CachedPeak {
-                        min: peak.min * gain,
-                        max: peak.max * gain,
-                    });
-                    let scaled_r = r.map(|rms| [rms[0] * gain.abs(), rms[1] * gain.abs()]);
-                    (scaled_p, scaled_r)
+                    placement_peaks(projection, table, current, base, remaining)?.map(|peak| {
+                        CachedPeak {
+                            min: peak.min * gain,
+                            max: peak.max * gain,
+                        }
+                    })
                 };
-                if let Some(rms) = part_rms {
-                    let w = (destination.end - destination.start) as f64;
-                    sum_sq[0] += f64::from(rms[0]).powi(2) * w;
-                    sum_sq[1] += f64::from(rms[1]).powi(2) * w;
-                    has_rms = true;
-                }
                 merge(&mut combined, peaks);
                 cursor = destination.end;
             }
             if cursor < range.end {
                 merge(&mut combined, SILENCE);
             }
-            let rms = if has_rms && total_frames > 0 {
-                let denom = total_frames as f64;
-                Some([
-                    (sum_sq[0] / denom).sqrt() as f32,
-                    (sum_sq[1] / denom).sqrt() as f32,
-                ])
-            } else {
-                None
-            };
-            combined.map(|peaks| (peaks, rms))
+            combined
         }
     }
 }
 
 const SILENCE: [CachedPeak; 2] = [CachedPeak { min: 0.0, max: 0.0 }; 2];
 
-fn placement_peaks_and_rms<'a>(
+fn placement_peaks<'a>(
     projection: &'a Projection,
     table: &'a AudioEventOccurrenceWaveforms,
     current: &mut Option<(usize, MusicalEventFadePreview<'a>)>,
     range: Range<u64>,
     remaining: &mut usize,
-) -> Option<([CachedPeak; 2], Option<[f32; 2]>)> {
-    let total_frames = range.end.saturating_sub(range.start);
+) -> Option<[CachedPeak; 2]> {
     let reads = table.reads();
     let first = reads.partition_point(|read| read.placement.destination_end <= range.start);
     let mut combined = None;
-    let mut sum_sq = [0.0_f64; 2];
-    let mut has_rms = false;
     let mut cursor = range.start;
     for (offset, read) in reads[first..]
         .iter()
@@ -380,31 +356,15 @@ fn placement_peaks_and_rms<'a>(
         }
         let original = table.waveform(index)?;
         let clock = read.source.musical_clock()?;
-        let (peaks, part_rms) = coarse_peaks_and_rms_from(
+        let peaks = coarse_peaks_from(
             |source| projection.waveform(original, clock, source),
-            end.saturating_sub(start),
             |visit| preview.visit_arrangement(start..end, remaining, visit),
         )?;
-        if let Some(rms) = part_rms {
-            let w = (end - start) as f64;
-            sum_sq[0] += f64::from(rms[0]).powi(2) * w;
-            sum_sq[1] += f64::from(rms[1]).powi(2) * w;
-            has_rms = true;
-        }
         merge(&mut combined, peaks);
         cursor = end;
     }
     if cursor < range.end {
         merge(&mut combined, SILENCE);
     }
-    let rms = if has_rms && total_frames > 0 {
-        let denom = total_frames as f64;
-        Some([
-            (sum_sq[0] / denom).sqrt() as f32,
-            (sum_sq[1] / denom).sqrt() as f32,
-        ])
-    } else {
-        None
-    };
-    combined.map(|peaks| (peaks, rms))
+    combined
 }

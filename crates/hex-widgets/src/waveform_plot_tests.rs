@@ -453,3 +453,42 @@ fn zero_guide_quad_snaps_to_one_device_pixel_at_1x_and_2x_scales() {
     assert!(zero_guide_device_quad(span, Point::default(), 0.0).is_none());
     assert!(zero_guide_device_quad([span[1], span[0]], Point::default(), 2.0).is_none());
 }
+
+#[gpui::test]
+fn filled_waveform_paints_uniformly_in_the_waveform_color(cx: &mut TestAppContext) {
+    struct UniformInkFixture {
+        geometry: Rc<WaveformGeometry>,
+    }
+    impl Render for UniformInkFixture {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            let geometry = Rc::clone(&self.geometry);
+            div().relative().w(px(80.0)).h(px(40.0)).child(
+                waveform_plot(
+                    move |_| Some(geometry),
+                    WaveformColors {
+                        waveform: 0x000000,
+                        inactive: 0x000000,
+                        centerline: 0x555555,
+                        overrange: 0xff0000,
+                    },
+                    WaveformEmphasis::Uniform,
+                )
+                .debug_selector(|| "uniform-waveform".into()),
+            )
+        }
+    }
+    let upper = [point(px(0.0), px(0.0)), point(px(80.0), px(0.0))];
+    let lower = [point(px(0.0), px(40.0)), point(px(80.0), px(40.0))];
+    let geometry = Rc::new(WaveformGeometry::mono(channel(&upper, &lower).unwrap()));
+    let handle = cx.add_window(|_, _| UniformInkFixture { geometry });
+    let mut visual = VisualTestContext::from_window(*handle, cx);
+    visual.run_until_parked();
+    let triangles = visual.rendered_path_triangles("uniform-waveform");
+    assert_eq!(triangles.len(), 2);
+    assert!(
+        triangles
+            .iter()
+            .all(|triangle| triangle.color == gpui::rgb(0x000000).into()),
+        "filled waveform must paint uniformly in the waveform color without a secondary inner band"
+    );
+}
