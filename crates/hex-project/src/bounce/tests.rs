@@ -2772,3 +2772,78 @@ fn group_bounce_routing_checks_scope_to_group_subtree() {
         assert!(editor.undo());
     }
 }
+
+#[test]
+fn new_track_bounce_enforces_project_wide_gain_point_limit() {
+    let mut editor = crate::Editor::new(Project::new(48_000).unwrap(), 8).unwrap();
+    let Created::Imported { track, clip, .. } = editor
+        .execute(Command::from(crate::ClipCommand::ImportAudioTrack {
+            name: "source".into(),
+            path: "original.wav".into(),
+            sample_rate: 48_000,
+            frames: 48_000,
+        }))
+        .unwrap()
+    else {
+        panic!("import")
+    };
+    let tracks_needed = crate::MAX_GAIN_POINTS / crate::MAX_GAIN_POINTS_PER_TRACK;
+    for idx in 1..tracks_needed {
+        editor
+            .execute(Command::from(crate::TrackCommand::AddTrack {
+                name: format!("filler {idx}"),
+            }))
+            .unwrap();
+    }
+    let full_lane: Vec<crate::GainPoint> = (0..crate::MAX_GAIN_POINTS_PER_TRACK)
+        .map(|i| crate::GainPoint {
+            incoming_gain: None,
+            beat: crate::BeatTime::from_quarters(i as u64).unwrap(),
+            gain: 1.0,
+            outgoing: crate::GainInterpolation::Linear,
+        })
+        .collect();
+    let mut snapshot = editor.project().snapshot();
+    // Fill 64 tracks with MAX_GAIN_POINTS_PER_TRACK (1,024) each => exactly MAX_GAIN_POINTS (65,536).
+    for track_snap in &mut snapshot.tracks {
+        track_snap.gain_envelope = full_lane.clone();
+    }
+    let project = Project::from_snapshot(snapshot).unwrap();
+    let mut editor = crate::Editor::new(project, 8).unwrap();
+    let before = editor.project().clone();
+
+    let err = editor
+        .execute(Command::from(crate::ClipCommand::CommitArrangementBounce {
+            target: BounceTarget::Clips(vec![clip]),
+            in_place: false,
+            adoption: BounceAdoption::NewTracks,
+            files: vec![BounceFile {
+                source: BounceSource::Arrangement,
+                track,
+                start: 0,
+                frames: 48_000,
+                path: "bounce.wav".into(),
+            }],
+        }))
+        .unwrap_err();
+    assert_eq!(err.to_string(), "project gain lane limit reached");
+    assert_eq!(editor.project(), &before);
+    assert!(Project::from_snapshot(editor.project().snapshot()).is_ok());
+
+    // In-place bounce does not duplicate gain lanes and still succeeds with a reopenable snapshot.
+    editor
+        .execute(Command::from(crate::ClipCommand::CommitArrangementBounce {
+            target: BounceTarget::Track(track),
+            in_place: true,
+            adoption: BounceAdoption::NewTracks,
+            files: vec![BounceFile {
+                source: BounceSource::Arrangement,
+                track,
+                start: 0,
+                frames: 48_000,
+                path: "bounce-in-place.wav".into(),
+            }],
+        }))
+        .unwrap();
+    assert!(Project::from_snapshot(editor.project().snapshot()).is_ok());
+}
