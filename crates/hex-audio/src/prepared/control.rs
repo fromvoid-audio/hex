@@ -340,7 +340,6 @@ pub struct Control {
     pub processor_audition: processor_audition::ProcessorAuditionTargetControl,
     pub gain_recording: crate::gain_recording::Control,
     pub native_parameter_input: crate::native_parameter_input::Control,
-    pub live_parameter_preview: crate::live_parameter_preview::Control,
     pub midi_recording: crate::midi_recording::Control,
     pub(super) route_transitions: route_transitions::RouteTransitionControl,
     pub(super) command_ticket: u64,
@@ -351,6 +350,7 @@ pub struct Control {
 pub struct PublicationControl {
     #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
     pub(super) paused_notes: input_monitor::Control,
+    pub live_parameter_preview: crate::live_parameter_preview::Control,
     #[cfg_attr(
         not(all(target_os = "macos", target_arch = "aarch64")),
         allow(dead_code)
@@ -386,6 +386,13 @@ pub struct PublicationControl {
 }
 
 impl PublicationControl {
+    /// True when this output's callback supports zero-swap in-place live
+    /// parameter preview (i.e. ordinary resident callback without an external
+    /// plugin output transport).
+    pub fn supports_live_parameter_preview(&self) -> bool {
+        self.output_transport_reaper.is_none()
+    }
+
     /// Capture the current control-side progress sequence before polling.
     pub fn control_wake_snapshot(&self) -> u64 {
         self.candidate_root.control_wake_snapshot()

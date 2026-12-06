@@ -40,7 +40,7 @@ impl GestureMachine {
         if sequence == 0 || sequence <= active.sequence {
             return Err(SessionError::Invalid("device gesture update is stale"));
         }
-        let (project, prepared) = prepare(
+        let prepared = prepare(
             session,
             GesturePreparation::Preview(GestureSnapshot {
                 manual_edit: true,
@@ -48,17 +48,16 @@ impl GestureMachine {
                 value,
                 ..active
             }),
-        )?
-        .ok_or(SessionError::Invalid(
-            "gesture preview produced no revision",
-        ))?;
+        )?;
         if let Some(current) = self.active.as_mut() {
             current.snapshot.manual_edit = true;
             current.snapshot.sequence = sequence;
             current.snapshot.value = value;
         }
-        outcome.preview_project = Some(project);
-        outcome.playback = Some(prepared);
+        if let Some((project, prepared)) = prepared {
+            outcome.preview_project = Some(project);
+            outcome.playback = Some(prepared);
+        }
         Ok(())
     }
 
@@ -122,9 +121,13 @@ impl GestureMachine {
                 }
             }
             None => {
-                return Err(SessionError::Invalid(
-                    "gesture preview produced no revision",
-                ));
+                if let Some(current) = self.active.as_mut() {
+                    current.snapshot.manual_edit = true;
+                    current.snapshot.sequence = sequence;
+                    current.snapshot.value = value.first;
+                    current.snapshot.secondary_value = Some(value.second);
+                    current.accepted_pair_preview = None;
+                }
             }
         }
         Ok(())
@@ -227,7 +230,7 @@ impl GestureMachine {
         {
             GesturePreparation::Plugin(PluginGesturePreparation::Restore { snapshot, initial })
         } else {
-            GesturePreparation::Restore
+            GesturePreparation::Restore(Some(key))
         };
         let prepared = prepare(session, operation)?;
         self.active = None;

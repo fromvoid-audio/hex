@@ -293,6 +293,27 @@ impl ObservedSink {
     }
 }
 impl WorkerAudioSink for ObservedSink {
+    fn set_live_parameter_preview(
+        &mut self,
+        context: AudioSourceContext,
+        key: hex_session::device_gesture::GestureKey,
+        batch: hex_engine::NativeTransientBatch,
+    ) -> bool {
+        self.inner.set_live_parameter_preview(context, key, batch)
+    }
+
+    fn clear_live_parameter_preview(
+        &mut self,
+        context: AudioSourceContext,
+        key: hex_session::device_gesture::GestureKey,
+    ) -> bool {
+        self.inner.clear_live_parameter_preview(context, key)
+    }
+
+    fn has_live_parameter_preview(&self, key: hex_session::device_gesture::GestureKey) -> bool {
+        self.inner.has_live_parameter_preview(key)
+    }
+
     fn begin_request(&mut self, cancellation: hex_session::service::RequestCancellation) {
         self.inner.begin_request(cancellation);
     }

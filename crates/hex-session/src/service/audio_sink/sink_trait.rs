@@ -156,6 +156,32 @@ pub trait WorkerAudioSink: Send {
     fn take_plugin_parameter_observation(&mut self) -> Option<PluginParameterObservation> {
         None
     }
+    /// Apply a bounded multi-parameter live-preview batch directly on the active
+    /// audio runtime without compiling or publishing a replacement graph.
+    /// Returns `true` when accepted on the zero-swap live-preview path, or
+    /// `false` when the caller should fall back to ordinary prepared preview.
+    fn set_live_parameter_preview(
+        &mut self,
+        _context: AudioSourceContext,
+        _key: GestureKey,
+        _batch: hex_engine::NativeTransientBatch,
+    ) -> bool {
+        false
+    }
+    /// Clear an active zero-swap live-preview override for `key`, smoothly
+    /// restoring canonical parameters without publishing a replacement graph.
+    /// Returns `true` when `key` owned the active live preview and was cleared.
+    fn clear_live_parameter_preview(
+        &mut self,
+        _context: AudioSourceContext,
+        _key: GestureKey,
+    ) -> bool {
+        false
+    }
+    /// True when `key` currently owns an active zero-swap live-preview override.
+    fn has_live_parameter_preview(&self, _key: GestureKey) -> bool {
+        false
+    }
     /// Use the existing actual source for one keyed plugin operation. Begin
     /// revalidates observed metadata/context. Preview/Restore must apply the
     /// real point before returning Applied; they never edit canonical state.

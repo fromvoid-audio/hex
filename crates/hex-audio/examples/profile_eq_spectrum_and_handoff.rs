@@ -264,6 +264,110 @@ fn measure_eq_drag_handoffs(
     Ok((summarize_ns(handoff_ns), summarize_ns(total_ns)))
 }
 
+fn measure_eq_drag_live_preview(
+    fixture: &Fixture,
+    workers: usize,
+) -> Result<(TimingSummary, TimingSummary, u64), Box<dyn Error>> {
+    use hex_audio::live_parameter_preview::Target;
+    use hex_audio::prepared::{self, PublicationPolicy};
+    use hex_devices::eq::NodeParameter;
+    use hex_engine::{AudioSourceContext, PlaybackCommand, ProcessorChainOwner};
+    use hex_lattice::{
+        NativeTransientBatch, NativeTransientOperation, NativeTransientValue,
+        ProcessorInstanceIdentity,
+    };
+    use hex_lattice_contract::ParameterValue;
+    use std::sync::atomic::Ordering::Acquire;
+
+    let base_rev = Arc::new(PreparedRevision::prepare(
+        fixture.editor.project(),
+        &fixture.media,
+        Arc::clone(&fixture.sine),
+        None,
+    )?);
+    let (mut control, mut callback) = prepared::channel_with_worker_pool(SAMPLE_RATE, workers)?;
+    control.configure_device_resource_publication_on_control(
+        hex_engine::AudioStorageLedgerReservation {
+            data_rows: 1024,
+            handle_rows: 512,
+            root_rows: 256,
+            max_retained_bytes: 64_000_000,
+            max_construction_peak_bytes: 64_000_000,
+        },
+    )?;
+    let context = AudioSourceContext {
+        project_generation: 1,
+        editor_revision: 1,
+    };
+    control
+        .publish_with_admission_and_source_on_control(
+            Playback::try_from_prepared_with_session(base_rev)?,
+            PublicationPolicy::InheritRuntime,
+            context,
+            |_| Ok::<(), ()>(()),
+        )
+        .map_err(|e| format!("publish failed: {e:?}"))?;
+    control
+        .command(PlaybackCommand::Play)
+        .map_err(|e| format!("play command failed: {e:?}"))?;
+
+    let mut block = [[0.0_f32; 2]; BLOCK_FRAMES];
+    for _ in 0..WARMUP_BLOCKS {
+        callback.begin_block();
+        callback.render(&mut block)?;
+    }
+    let source = control
+        .status
+        .recording_source()
+        .ok_or("active recording_source missing")?;
+    let rev_before = control.status.applied_revision.load(Acquire);
+    let target = Target {
+        source,
+        gesture_serial: 1,
+    };
+    let identity = ProcessorInstanceIdentity::new(
+        ProcessorChainOwner::Track(fixture.track0.value()),
+        fixture.eq0.value(),
+    )?;
+    let freq_id = fixture.node0.parameter(NodeParameter::Frequency)?;
+    let gain_id = fixture.node0.parameter(NodeParameter::Gain)?;
+
+    let mut update_ns = Vec::with_capacity(HANDOFF_STEPS);
+    let mut total_ns = Vec::with_capacity(HANDOFF_STEPS);
+    for step in 0..HANDOFF_STEPS {
+        let frac = step as f32 / (HANDOFF_STEPS - 1) as f32;
+        let freq = 200.0 * (20.0_f32).powf(frac);
+        let gain = -6.0 + 12.0 * frac;
+        let batch = NativeTransientBatch::try_from_slice(
+            identity,
+            &[
+                NativeTransientOperation::Set(NativeTransientValue::Parameter {
+                    id: freq_id,
+                    value: ParameterValue::Float(freq),
+                }),
+                NativeTransientOperation::Set(NativeTransientValue::Parameter {
+                    id: gain_id,
+                    value: ParameterValue::Float(gain),
+                }),
+            ],
+        )?;
+        let start = Instant::now();
+        control
+            .live_parameter_preview
+            .set(target, batch)
+            .map_err(|r| format!("live preview set rejected: {r:?}"))?;
+        let after_update = start.elapsed().as_nanos().min(u128::from(u64::MAX)) as u64;
+        callback.begin_block();
+        callback.render(&mut block)?;
+        let total = start.elapsed().as_nanos().min(u128::from(u64::MAX)) as u64;
+        update_ns.push(after_update);
+        total_ns.push(total);
+    }
+    let rev_delta = control.status.applied_revision.load(Acquire) - rev_before;
+    black_box(&block);
+    Ok((summarize_ns(update_ns), summarize_ns(total_ns), rev_delta))
+}
+
 fn main() -> Result<(), Box<dyn Error>> {
     let allow_debug = std::env::args().any(|arg| arg == "--allow-debug");
     if cfg!(debug_assertions) && !allow_debug {
@@ -324,6 +428,7 @@ fn main() -> Result<(), Box<dyn Error>> {
             "tracks={tracks}: observer=ON output must be bit-exact with observer=OFF"
         );
         let (ho, tot) = measure_eq_drag_handoffs(&fixture, workers)?;
+        let (lp_upd, lp_tot, lp_rev_delta) = measure_eq_drag_live_preview(&fixture, workers)?;
         println!(
             "steady_state={{\"tracks\":{tracks},\"observer_off_ns\":{{\"median\":{},\"p99\":{},\"max\":{},\"budget_pct\":{:.2}}},\"observer_on_ns\":{{\"median\":{},\"p99\":{},\"max\":{},\"budget_pct\":{:.2}}},\"observer_slowdown_x\":{:.2}}}",
             off.median,
@@ -345,6 +450,17 @@ fn main() -> Result<(), Box<dyn Error>> {
             tot.p99,
             tot.max,
             tot.median as f64 * 100.0 / BUDGET_NS,
+        );
+        println!(
+            "eq_drag_live_preview={{\"tracks\":{tracks},\"control_push_ns\":{{\"median\":{},\"p99\":{},\"max\":{}}},\"push_plus_render_ns\":{{\"median\":{},\"p99\":{},\"max\":{},\"budget_pct\":{:.2}}},\"applied_revision_delta\":{lp_rev_delta},\"speedup_x\":{:.2}}}",
+            lp_upd.median,
+            lp_upd.p99,
+            lp_upd.max,
+            lp_tot.median,
+            lp_tot.p99,
+            lp_tot.max,
+            lp_tot.median as f64 * 100.0 / BUDGET_NS,
+            tot.median as f64 / lp_tot.median.max(1) as f64,
         );
     }
     Ok(())

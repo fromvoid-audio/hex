@@ -206,6 +206,131 @@ pub fn native_parameter_input_target(
         source_effect_receiver: None,
     })
 }
+
+/// Build a bounded, validated `NativeTransientBatch` for zero-swap live preview
+/// of an existing native effect device (Track, Return, or Main chain).
+///
+/// Returns `Ok(None)` when the edit must use the existing prepared-preview path
+/// (e.g. non-effect / instrument / source effect, VST3/CLAP, bypassed device,
+/// parameter count exceeding `MAX_TRANSIENT_BATCH`, structural EQ fields like
+/// `MODE`/`Kind`/`Bank`, legacy-shelf `Gain`/`Q`, or an unlaned non-EQ
+/// parameter without live transient override support).
+pub fn build_live_parameter_preview_batch(
+    project: &hex_project::Project,
+    prepared: Option<&crate::PreparedRevision>,
+    device: hex_project::DeviceId,
+    parameters: &[(
+        hex_lattice_contract::ParameterId,
+        hex_lattice_contract::ParameterValue,
+    )],
+) -> Result<Option<hex_lattice::NativeTransientBatch>, Invalid> {
+    use hex_lattice::{NativeTransientBatch, NativeTransientOperation, NativeTransientValue};
+
+    if parameters.is_empty() || parameters.len() > hex_lattice::MAX_TRANSIENT_BATCH {
+        return Ok(None);
+    }
+    let mut matching =
+        effect_device_owners(project).filter(|(candidate, _)| candidate.id() == device);
+    let Some((current, owner)) = matching.next() else {
+        return Ok(None);
+    };
+    if matching.next().is_some() || current.bypassed() {
+        return Ok(None);
+    }
+    let type_id = current.state().type_id();
+    if matches!(
+        type_id,
+        hex_lattice_contract::VST3_DEVICE_TYPE_ID | hex_lattice_contract::CLAP_DEVICE_TYPE_ID
+    ) {
+        return Ok(None);
+    }
+    let identity = ProcessorInstanceIdentity::new(owner, device.value())
+        .map_err(|_| Invalid("live preview processor identity is invalid"))?;
+    let eq_state = if type_id == hex_devices::eq::EQ_TYPE_ID {
+        match hex_devices::eq::EqState::decode(current.state()) {
+            Ok(state) => Some(state),
+            Err(_) => return Ok(None),
+        }
+    } else {
+        None
+    };
+
+    let mut operations = [NativeTransientOperation::Clear(DeviceAutomationTarget::HostInputGain);
+        hex_lattice::MAX_TRANSIENT_BATCH];
+    let mut count = 0usize;
+
+    for &(param_id, value) in parameters {
+        let operation = if param_id == crate::DEVICE_INPUT_GAIN.id {
+            let hex_lattice_contract::ParameterValue::Float(gain) = value else {
+                return Ok(None);
+            };
+            let Ok(gain) = hex_lattice_contract::HostGain::from_db(gain) else {
+                return Ok(None);
+            };
+            NativeTransientOperation::Set(NativeTransientValue::HostInputGain(gain))
+        } else if param_id == crate::DEVICE_OUTPUT_GAIN.id {
+            let hex_lattice_contract::ParameterValue::Float(gain) = value else {
+                return Ok(None);
+            };
+            let Ok(gain) = hex_lattice_contract::HostGain::from_db(gain) else {
+                return Ok(None);
+            };
+            NativeTransientOperation::Set(NativeTransientValue::HostOutputGain(gain))
+        } else if let Some(eq) = eq_state.as_ref() {
+            if eq
+                .validate_live_transient_parameter(param_id, value)
+                .is_err()
+            {
+                return Ok(None);
+            }
+            NativeTransientOperation::Set(NativeTransientValue::Parameter {
+                id: param_id,
+                value,
+            })
+        } else {
+            let Some(prepared) = prepared else {
+                return Ok(None);
+            };
+            let target_kind = DeviceAutomationTarget::Parameter(param_id);
+            let Ok(target) = native_parameter_input_target(project, device, target_kind) else {
+                return Ok(None);
+            };
+            if !prepared.supports_native_parameter_input(target) {
+                return Ok(None);
+            }
+            let registry = hex_devices::native_registry()
+                .map_err(|_| Invalid("native effect registry is invalid"))?;
+            let Some(def) = registry.definition(type_id) else {
+                return Ok(None);
+            };
+            let Ok(descriptors) =
+                hex_lattice_contract::validated_state_descriptors(def, current.state())
+            else {
+                return Ok(None);
+            };
+            let Some(descriptor) = descriptors.iter().find(|d| d.id == param_id) else {
+                return Ok(None);
+            };
+            if descriptor.validate(value).is_err() {
+                return Ok(None);
+            }
+            NativeTransientOperation::Set(NativeTransientValue::Parameter {
+                id: param_id,
+                value,
+            })
+        };
+        operations[count] = operation;
+        count += 1;
+    }
+
+    let Ok(batch) = NativeTransientBatch::try_from_slice(identity, &operations[..count]) else {
+        return Ok(None);
+    };
+    if batch.validate_structure().is_err() {
+        return Ok(None);
+    }
+    Ok(Some(batch))
+}
 /// Collect all automatable native device parameter targets owned by `tracks`
 /// (track effects, receiving native instruments, and post-instrument source
 /// effects) so armed tracks can capture callback-timed live automation without

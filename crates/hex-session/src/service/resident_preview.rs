@@ -120,6 +120,103 @@ pub(in crate::service) struct PreviewTarget<'a, 'b> {
     pub(in crate::service) admission: sampler_export::Admission<'b>,
 }
 
+fn try_live_parameter_preview(
+    session: &Session,
+    draft: crate::device_gesture::GestureSnapshot,
+    context: hex_engine::AudioSourceContext,
+    target: &mut PreviewTarget<'_, '_>,
+) -> bool {
+    use crate::device_gesture::GestureTarget;
+    use hex_lattice_contract::{ParameterId, ParameterValue};
+
+    if target.preview.is_some() {
+        return false;
+    }
+    let Some(canonical) = target
+        .current
+        .as_ref()
+        .filter(|snapshot| snapshot.prepared_context == context)
+    else {
+        return false;
+    };
+    if draft.creation.is_some() || draft.track_gains.is_some() {
+        return false;
+    }
+    let mut params = [(ParameterId::from_static(1), ParameterValue::Bool(false));
+        hex_engine::MAX_TRANSIENT_BATCH];
+    let (device, count) = match draft.target {
+        GestureTarget::DeviceParameter { device, parameter } => {
+            params[0] = (parameter, draft.value);
+            (device, 1)
+        }
+        GestureTarget::DeviceParameterPair {
+            device,
+            first,
+            second,
+        } => {
+            let Some(second_value) = draft.secondary_value else {
+                return false;
+            };
+            params[0] = (first, draft.value);
+            params[1] = (second, second_value);
+            (device, 2)
+        }
+        GestureTarget::DeviceParameterSnapshot { device } => {
+            let Some(snapshot) = draft.parameters else {
+                return false;
+            };
+            let entries = snapshot.entries();
+            if entries.is_empty() || entries.len() > hex_engine::MAX_TRANSIENT_BATCH {
+                return false;
+            }
+            for (index, &(parameter, value)) in entries.iter().enumerate() {
+                params[index] = (parameter, value);
+            }
+            (device, entries.len())
+        }
+        _ => return false,
+    };
+    let Ok(Some(batch)) = hex_engine::build_live_parameter_preview_batch(
+        session.project(),
+        Some(canonical.prepared.as_ref()),
+        device,
+        &params[..count],
+    ) else {
+        return false;
+    };
+    target
+        .sink
+        .set_live_parameter_preview(context, draft.key, batch)
+}
+
+fn preview_device_draft(
+    session: &Session,
+    draft: crate::device_gesture::GestureSnapshot,
+    context: hex_engine::AudioSourceContext,
+    mut target: PreviewTarget<'_, '_>,
+) -> crate::device_gesture::PreparedGesture {
+    if try_live_parameter_preview(session, draft, context, &mut target) {
+        return Ok(None);
+    }
+    if target.sink.has_live_parameter_preview(draft.key) {
+        target.sink.clear_live_parameter_preview(context, draft.key);
+    }
+    let identity = Identity::Device(DevicePreviewIdentity {
+        project_generation: context.project_generation,
+        canonical_revision: context.editor_revision,
+        key: draft.key,
+        sequence: draft.sequence,
+    });
+    prepare_preview(
+        session,
+        command_for_snapshot(session, draft)?,
+        identity,
+        context,
+        target,
+        None,
+    )
+}
+
 pub(super) fn device_operation(
     session: &mut Session,
     operation: GesturePreparation,
@@ -140,44 +237,28 @@ pub(super) fn device_operation(
             ) {
                 return Ok(None);
             }
-            let identity = Identity::Device(DevicePreviewIdentity {
-                project_generation: context.project_generation,
-                canonical_revision: context.editor_revision,
-                key: draft.key,
-                sequence: draft.sequence,
-            });
-            prepare_preview(
-                session,
-                command_for_snapshot(session, draft)?,
-                identity,
-                context,
-                target,
-                None,
-            )
+            preview_device_draft(session, draft, context, target)
         }
-        GesturePreparation::Preview(draft) => {
-            let identity = Identity::Device(DevicePreviewIdentity {
-                project_generation: context.project_generation,
-                canonical_revision: context.editor_revision,
-                key: draft.key,
-                sequence: draft.sequence,
-            });
-            prepare_preview(
-                session,
-                command_for_snapshot(session, draft)?,
-                identity,
-                context,
-                target,
-                None,
-            )
-        }
+        GesturePreparation::Preview(draft) => preview_device_draft(session, draft, context, target),
         GesturePreparation::Commit(draft) => commit_preview(
             session,
             command_for_snapshot(session, draft)?,
             context,
             target,
         ),
-        GesturePreparation::Restore => restore(session, context, target),
+        GesturePreparation::Restore(key) => {
+            if target.preview.is_none()
+                && key.is_some_and(|key| target.sink.clear_live_parameter_preview(context, key))
+            {
+                return Ok(None);
+            }
+            if let Some(key) = key
+                && target.sink.has_live_parameter_preview(key)
+            {
+                target.sink.clear_live_parameter_preview(context, key);
+            }
+            restore(session, context, target)
+        }
     }
 }
 
@@ -209,7 +290,7 @@ pub(super) fn tuning_operation(
             target,
         ),
         TuningPreparation::Restore => {
-            device_operation(session, GesturePreparation::Restore, context, target)
+            device_operation(session, GesturePreparation::Restore(None), context, target)
         }
     }
 }

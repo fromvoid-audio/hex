@@ -140,7 +140,14 @@ pub(super) fn handle(ctx: &mut WorkerDispatch<'_>, request: Request) -> ControlF
                             )
                         },
                     );
+                    let live_preview_retained = ctx
+                        .worker
+                        .io
+                        .events
+                        .resident_audio()
+                        .is_some_and(|sink| sink.has_live_parameter_preview(outcome.ack.key));
                     if !deferred
+                        && !live_preview_retained
                         && ctx
                             .worker
                             .media

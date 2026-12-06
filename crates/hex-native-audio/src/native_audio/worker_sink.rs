@@ -156,6 +156,27 @@ impl WorkerAudioSink for NativeAudioSink {
         self.plugins.take_parameter_observation()
     }
 
+    fn set_live_parameter_preview(
+        &mut self,
+        context: AudioSourceContext,
+        key: hex_session::device_gesture::GestureKey,
+        batch: hex_engine::NativeTransientBatch,
+    ) -> bool {
+        self.sink_set_live_parameter_preview(context, key, batch)
+    }
+
+    fn clear_live_parameter_preview(
+        &mut self,
+        context: AudioSourceContext,
+        key: hex_session::device_gesture::GestureKey,
+    ) -> bool {
+        self.sink_clear_live_parameter_preview(context, key)
+    }
+
+    fn has_live_parameter_preview(&self, key: hex_session::device_gesture::GestureKey) -> bool {
+        self.sink_has_live_parameter_preview(key)
+    }
+
     #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
     fn prepare_plugin_parameter_gesture(
         &mut self,

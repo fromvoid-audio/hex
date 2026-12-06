@@ -2013,3 +2013,302 @@ fn eq_command_click_deletes_only_the_clicked_node_and_preserves_drag_escape_and_
         assert!(state.node(second_id).is_ok());
     });
 }
+
+#[gpui::test]
+fn eq_zero_swap_live_preview_drag_retires_held_visual_preview_on_delayed_commit_ack_without_flicker(
+    cx: &mut TestAppContext,
+) {
+    use hex_engine::native_device_resources::DeviceResourceAdmission;
+    use hex_session::device_gesture::GestureKey;
+    use hex_session::service::{
+        CanonicalAudioSourceSnapshot, ResidentPublicationAcceptance, ResidentPublicationRefusal,
+        ResidentPublicationRequest, WorkerAudioSink,
+    };
+    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+    use std::sync::{Condvar, Mutex};
+
+    struct GatedZeroSwapSink {
+        publications: Arc<AtomicUsize>,
+        live_sets: Arc<AtomicUsize>,
+        active_live: Option<GestureKey>,
+        next_revision: u64,
+        gate_next_commit: Arc<AtomicBool>,
+        commit_gate: Arc<(Mutex<bool>, Condvar)>,
+        commit_entered: Arc<(Mutex<bool>, Condvar)>,
+    }
+
+    impl WorkerAudioSink for GatedZeroSwapSink {
+        fn resident_publication_enabled(&self) -> bool {
+            true
+        }
+        fn initialize(&mut self, _: &AtomicBool) -> Result<u32, String> {
+            Ok(48_000)
+        }
+        fn canonical_changed(&mut self, _: Arc<CanonicalAudioSourceSnapshot>) {}
+        fn poll(&mut self) {}
+        fn close(&mut self) {}
+        fn set_live_parameter_preview(
+            &mut self,
+            _context: hex_engine::AudioSourceContext,
+            key: GestureKey,
+            _batch: hex_engine::NativeTransientBatch,
+        ) -> bool {
+            self.active_live = Some(key);
+            self.live_sets.fetch_add(1, Ordering::AcqRel);
+            true
+        }
+        fn clear_live_parameter_preview(
+            &mut self,
+            _context: hex_engine::AudioSourceContext,
+            key: GestureKey,
+        ) -> bool {
+            if self.active_live == Some(key) {
+                self.active_live = None;
+                true
+            } else {
+                false
+            }
+        }
+        fn has_live_parameter_preview(&self, key: GestureKey) -> bool {
+            self.active_live == Some(key)
+        }
+        fn publish_resident(
+            &mut self,
+            _request: ResidentPublicationRequest<'_>,
+            _admit: &mut dyn FnMut(&[DeviceResourceAdmission<'_>]) -> Result<(), String>,
+        ) -> Result<ResidentPublicationAcceptance, Box<ResidentPublicationRefusal>> {
+            if self.gate_next_commit.swap(false, Ordering::AcqRel) {
+                {
+                    let (lock, cv) = &*self.commit_entered;
+                    *lock.lock().unwrap() = true;
+                    cv.notify_all();
+                }
+                let (lock, cv) = &*self.commit_gate;
+                let mut open = lock.lock().unwrap();
+                while !*open {
+                    open = cv.wait(open).unwrap();
+                }
+            }
+            self.publications.fetch_add(1, Ordering::AcqRel);
+            self.next_revision += 1;
+            self.active_live = None;
+            Ok(ResidentPublicationAcceptance::Submitted {
+                output_identity: 1,
+                audio_revision: self.next_revision,
+            })
+        }
+    }
+
+    cx.update(crate::editor::bind_editor_keys);
+    let environment = Environment::new().unwrap();
+    std::fs::create_dir_all(environment.root().join("samples")).unwrap();
+    let publications = Arc::new(AtomicUsize::new(0));
+    let live_sets = Arc::new(AtomicUsize::new(0));
+    let gate_next_commit = Arc::new(AtomicBool::new(false));
+    let commit_gate = Arc::new((Mutex::new(false), Condvar::new()));
+    let commit_entered = Arc::new((Mutex::new(false), Condvar::new()));
+    let sink = Box::new(GatedZeroSwapSink {
+        publications: Arc::clone(&publications),
+        live_sets: Arc::clone(&live_sets),
+        active_live: None,
+        next_revision: 0,
+        gate_next_commit: Arc::clone(&gate_next_commit),
+        commit_gate: Arc::clone(&commit_gate),
+        commit_entered: Arc::clone(&commit_entered),
+    });
+    let capacity = 3 * hex_engine::MAX_ARRANGEMENT_PREROLL_STORAGE_BYTES;
+    let service = Service::with_audio_sink_and_native_reservation(
+        32,
+        1024,
+        None,
+        sink,
+        hex_session::ResidentNativeReservation {
+            storage: hex_engine::AudioStorageLedgerReservation {
+                data_rows: 512,
+                handle_rows: 64,
+                root_rows: 64,
+                max_retained_bytes: capacity,
+                max_construction_peak_bytes: capacity,
+            },
+            max_scan_frames: 1024,
+        },
+    )
+    .unwrap();
+    let handle = *cx.add_window(|_, _| gpui::Empty);
+    let editor = cx
+        .update_window(handle, |_, window, cx| {
+            window.replace_root(cx, |window, cx| {
+                EditorView::new_for_test_with_environment(
+                    window,
+                    cx,
+                    service,
+                    Arc::clone(&environment),
+                )
+            })
+        })
+        .unwrap();
+    pump_until(&editor, cx, |view| view.state.is_some() && settled(view));
+    editor.update(cx, |view, _| {
+        assert!(view.enqueue(Request::Edit(Command::from(
+            hex_project::TrackCommand::AddTrack {
+                name: "zero swap eq".into(),
+            }
+        ))))
+    });
+    pump_until(&editor, cx, |view| {
+        settled(view) && view.state.as_ref().unwrap().project.tracks().len() == 1
+    });
+    let track = editor.read_with(cx, |view, _| {
+        view.state.as_ref().unwrap().project.tracks()[0].id()
+    });
+    editor.update(cx, |view, _| {
+        assert!(view.enqueue(Request::AddNativeDevice {
+            track,
+            class: NativeDeviceClass::Effect,
+            type_id: Box::new(EQ_TYPE_ID),
+            before: None,
+        }))
+    });
+    pump_until(&editor, cx, |view| {
+        settled(view)
+            && !view
+                .state
+                .as_ref()
+                .unwrap()
+                .project
+                .track(track)
+                .unwrap()
+                .devices()
+                .is_empty()
+    });
+    let device = editor.read_with(cx, |view, _| {
+        view.state
+            .as_ref()
+            .unwrap()
+            .project
+            .track(track)
+            .unwrap()
+            .devices()[0]
+            .id()
+    });
+    editor.update(cx, |view, cx| {
+        view.selected_track = Some(track);
+        view.device_panel.active = true;
+        view.audio_detail.clip_view_open = false;
+        view.mode = crate::editor::EditorMode::Arrangement;
+        cx.notify();
+    });
+    let mut visual = VisualTestContext::from_window(handle, cx);
+    visual.update(|window, _| window.activate_window());
+    visual.simulate_resize(size(px(1500.0), px(800.0)));
+    visual.run_until_parked();
+    let toggle = visual
+        .debug_bounds("device-panel-bottom-toggle")
+        .expect("detail-pane toggle");
+    visual.simulate_click(toggle.center(), Modifiers::default());
+    let start = plot(&mut visual, device, 0.5, 0.5);
+    eq_double_click(&mut visual, start);
+    pump_until(&editor, cx, |view| {
+        settled(view) && read(view, device).nodes.len() == 1
+    });
+    visual.run_until_parked();
+
+    let before = editor.read_with(cx, |view, _| read(view, device));
+    let node_id = before.nodes[0].id.value();
+    let graph = editor.read_with(cx, |view, _| eq_panel::graph_for_test(view, device));
+    let initial_pos = graph
+        .read_with(&visual, |g, _| g.node_position(node_id))
+        .expect("initial node pos");
+
+    // Reset publication counter right before drag begins.
+    let pubs_before_drag = publications.load(Ordering::Acquire);
+    let mid = plot(&mut visual, device, 0.62, 0.68);
+    let end = plot(&mut visual, device, 0.72, 0.78);
+
+    visual.simulate_mouse_down(start, MouseButton::Left, Modifiers::default());
+    visual.simulate_mouse_move(mid, Some(MouseButton::Left), Modifiers::default());
+    pump_until(&editor, cx, |view| {
+        live_sets.load(Ordering::Acquire) >= 1 && view.worker_requests_pending == 0
+    });
+    visual.simulate_mouse_move(end, Some(MouseButton::Left), Modifiers::default());
+    pump_until(&editor, cx, |view| {
+        live_sets.load(Ordering::Acquire) >= 2 && view.worker_requests_pending == 0
+    });
+    visual.run_until_parked();
+
+    // Zero graph swaps during continuous pointer moves!
+    assert_eq!(
+        publications.load(Ordering::Acquire),
+        pubs_before_drag,
+        "continuous EQ node drag must publish 0 replacement graphs"
+    );
+    let dragged_pos = graph
+        .read_with(&visual, |g, _| g.node_position(node_id))
+        .expect("dragged node pos");
+    assert!(
+        (dragged_pos[0] - initial_pos[0]).abs() > 0.1
+            && (dragged_pos[1] - initial_pos[1]).abs() > 0.1,
+        "visual EQ node must track dragged position during zero-swap live preview"
+    );
+
+    // Arm the delayed-ACK gate on Commit, then release pointer!
+    gate_next_commit.store(true, Ordering::Release);
+    visual.simulate_mouse_up(end, MouseButton::Left, Modifiers::default());
+    {
+        let (lock, cv) = &*commit_entered;
+        let mut entered = lock.lock().unwrap();
+        while !*entered {
+            entered = cv.wait(entered).unwrap();
+        }
+    }
+
+    // Complete 3 full repaints while Commit ACK is deliberately delayed:
+    // the node MUST stay frozen at the released position with ZERO flicker back to initial_pos!
+    for _ in 0..3 {
+        editor.update(cx, |_, cx| cx.notify());
+        visual.run_until_parked();
+        let held_pos = graph
+            .read_with(&visual, |g, _| g.node_position(node_id))
+            .expect("held node pos during delayed Commit ACK");
+        assert!(
+            (held_pos[0] - dragged_pos[0]).abs() < 1e-3
+                && (held_pos[1] - dragged_pos[1]).abs() < 1e-3,
+            "delayed Commit ACK must not flicker back to old canonical position (initial={initial_pos:?}, dragged={dragged_pos:?}, held={held_pos:?})"
+        );
+    }
+
+    // Release Commit gate so canonical commit + GestureAck install in one receive.
+    {
+        let (lock, cv) = &*commit_gate;
+        *lock.lock().unwrap() = true;
+        cv.notify_all();
+    }
+    pump_until(&editor, cx, |view| {
+        settled(view) && read(view, device) != before
+    });
+    visual.run_until_parked();
+
+    // Exactly 1 graph published for the entire drag + release!
+    assert_eq!(
+        publications.load(Ordering::Acquire),
+        pubs_before_drag + 1,
+        "drag + release must publish exactly 1 replacement graph"
+    );
+    let committed_pos = graph
+        .read_with(&visual, |g, _| g.node_position(node_id))
+        .expect("committed node pos");
+    assert!(
+        (committed_pos[0] - dragged_pos[0]).abs() < 1e-2
+            && (committed_pos[1] - dragged_pos[1]).abs() < 1e-2,
+        "committed visual position must match released preview smoothly"
+    );
+    editor.read_with(cx, |view, _| {
+        assert!(view.device_panel.pending_values.is_empty());
+    });
+
+    // Single Undo restores original canonical state.
+    editor.update(cx, |view, _| assert!(view.enqueue(Request::Undo)));
+    pump_until(&editor, cx, |view| {
+        settled(view) && read(view, device) == before
+    });
+}
