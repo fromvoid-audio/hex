@@ -176,7 +176,7 @@ impl MutableMidiProcessorRuntime for MidiRackRuntime {
                 let Some(runtime) = self.branch_runtimes[b].as_deref() else {
                     continue;
                 };
-                if runtime.is_quiescent() {
+                if runtime.is_quiescent() && !runtime.has_pending_empty_input_work() {
                     continue;
                 }
                 let remaining_cap = effective_cap.saturating_sub(total_predicted);
@@ -266,7 +266,7 @@ impl MutableMidiProcessorRuntime for MidiRackRuntime {
             )?;
             let remaining_cap = effective_cap.saturating_sub(total_predicted);
             let predicted = if let Some(runtime) = self.branch_runtimes[b].as_deref() {
-                if b_len > 0 || !runtime.is_quiescent() {
+                if b_len > 0 || !runtime.is_quiescent() || runtime.has_pending_empty_input_work() {
                     let count = runtime.preflight_block(
                         &branch_in[..b_len],
                         frame_count,
@@ -389,7 +389,7 @@ impl MutableMidiProcessorRuntime for MidiRackRuntime {
 
             let remaining = out_cap.saturating_sub(merged_len);
             let b_out_len = if let Some(runtime) = self.branch_runtimes[b].as_deref_mut() {
-                if b_len > 0 || !runtime.is_quiescent() {
+                if b_len > 0 || !runtime.is_quiescent() || runtime.has_pending_empty_input_work() {
                     let mut sink = MidiProcessorOutput::new(
                         &mut self.branch_out_scratch[..remaining],
                         remaining,
@@ -591,6 +591,13 @@ impl MutableMidiProcessorRuntime for MidiRackRuntime {
                 .iter()
                 .flatten()
                 .all(|runtime| runtime.is_quiescent())
+    }
+
+    fn has_pending_empty_input_work(&self) -> bool {
+        self.branch_runtimes
+            .iter()
+            .flatten()
+            .any(|runtime| runtime.has_pending_empty_input_work())
     }
 
     fn reset(&mut self) {

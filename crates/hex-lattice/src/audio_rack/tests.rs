@@ -2030,3 +2030,116 @@ fn macro_variation_atomic_save_recall_pcm_undo_redo_migration_and_refusals() {
     assert_eq!(history.current(), &before_refused_recall);
     assert_eq!(history.current().macros[0].value, 0.75);
 }
+
+#[test]
+fn nested_depth2_audio_rack_validates_and_resolves_its_own_macros_and_variations() {
+    static EXT_DEFS: [&dyn NativeDeviceDefinition; 4] =
+        [&LATENCY_DEF, &UNKNOWN_LATENCY_DEF, &GAIN_DEF, &CLIP_DEF];
+    let registry = NativeDeviceRegistry::new(&EXT_DEFS).unwrap();
+    let limits = AudioRackLimits::default();
+
+    // Inner depth-2 rack has its own macro scaling leaf Gain (device 21, range -4..4)
+    // from authored 1.0 to 2.0 (normalized 0.75). Outer rack has NO macros of its own.
+    let inner = AudioRackSpec {
+        rack_id: id(300),
+        sample_rate: 48_000,
+        bypassed: false,
+        branches: [
+            AudioRackBranchSpec {
+                branch_id: id(301),
+                gain: 1.0,
+                muted: false,
+                devices: vec![AudioRackDeviceSpec {
+                    device_id: id(31),
+                    state: float_state(GAIN_TYPE, 1.0),
+                    bypassed: false,
+                }],
+            },
+            AudioRackBranchSpec {
+                branch_id: id(302),
+                gain: 0.0,
+                muted: true,
+                devices: Vec::new(),
+            },
+        ],
+        macros: vec![AudioRackMacroSpec {
+            macro_id: id(901),
+            value: 1.0,
+            bypassed: false,
+            mappings: vec![AudioRackMacroMapping {
+                target: AudioRackMacroTarget {
+                    rack_id: id(300),
+                    device_id: id(31),
+                    parameter_id: PARAM_VALUE,
+                },
+                min_normalized: 0.5,
+                max_normalized: 0.75,
+                polarity: AudioRackMacroPolarity::Normal,
+                precedence: AudioRackMacroPrecedence::MacroOverridesAuthored,
+                bypassed: false,
+            }],
+        }],
+        variations: vec![AudioRackMacroVariation {
+            variation_id: id(1100),
+            rack_id: id(300),
+            name: "boost".into(),
+            entries: vec![AudioRackMacroVariationEntry {
+                macro_id: id(901),
+                value: 1.0,
+            }],
+        }],
+    };
+    let outer = AudioRackSpec {
+        rack_id: id(400),
+        sample_rate: 48_000,
+        bypassed: false,
+        branches: [
+            AudioRackBranchSpec {
+                branch_id: id(401),
+                gain: 1.0,
+                muted: false,
+                devices: vec![AudioRackDeviceSpec {
+                    device_id: id(41),
+                    state: inner.encode_state().unwrap(),
+                    bypassed: false,
+                }],
+            },
+            AudioRackBranchSpec {
+                branch_id: id(402),
+                gain: 0.0,
+                muted: true,
+                devices: Vec::new(),
+            },
+        ],
+        macros: Vec::new(),
+        variations: Vec::new(),
+    };
+
+    // Nested macro must resolve during outer preparation and scale input 0.4 -> 0.8!
+    let mut rt = AudioRackRuntime::prepare_on_control(
+        ProcessorChainOwner::Track(1),
+        &outer,
+        &registry,
+        limits,
+    )
+    .unwrap();
+    let out = render_all(&mut rt, &[[0.4, -0.4]; 4], &[4]);
+    assert!(
+        (out[0][0] - 0.8).abs() < 1e-5,
+        "expected nested depth-2 macro gain 2.0 (0.8), got {}",
+        out[0][0]
+    );
+
+    // Invalid macro inside a depth-2 nested rack MUST be rejected by outer validate()!
+    let mut bad_inner = inner;
+    bad_inner.macros[0].value = f32::NAN;
+    let bad_inner_state = bad_inner
+        .encode_state_version(AUDIO_RACK_STATE_VERSION)
+        .unwrap();
+    let mut bad_outer = outer;
+    bad_outer.branches[0].devices[0].state = bad_inner_state;
+    assert_eq!(
+        bad_outer.validate(&limits),
+        Err(AudioRackError::InvalidMacroValue)
+    );
+}

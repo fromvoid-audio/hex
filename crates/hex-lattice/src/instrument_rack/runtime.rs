@@ -39,7 +39,7 @@ pub(super) struct InstrumentRackRuntime {
     pub(super) supports_active_occurrence_ids: bool,
     pub(super) branches: [Option<BranchRuntime>; INSTRUMENT_RACK_BRANCH_COUNT],
     pub(super) branch_scratch: [StereoFrame; INSTRUMENT_RACK_CHUNK_FRAMES],
-    pub(super) scratch_dirty: bool,
+    pub(super) scratch_dirty_len: usize,
 }
 
 impl InstrumentRackRuntime {
@@ -262,7 +262,7 @@ impl InstrumentRackRuntime {
         let chunk_len = out_slice.len();
         let BranchScratch {
             buffer: branch_scratch,
-            dirty: scratch_dirty,
+            dirty_len: scratch_dirty_len,
         } = scratch_buf;
         let zero_event_quiescent = branch_events.is_empty() && branch.runtime.is_quiescent();
         let delay_quiet = branch
@@ -270,9 +270,9 @@ impl InstrumentRackRuntime {
             .as_ref()
             .is_none_or(RackCompensationDelay::is_quiet);
         if zero_event_quiescent && delay_quiet {
-            if *scratch_dirty {
-                branch_scratch[..chunk_len].fill([0.0; 2]);
-                *scratch_dirty = false;
+            if *scratch_dirty_len > 0 {
+                branch_scratch[..*scratch_dirty_len].fill([0.0; 2]);
+                *scratch_dirty_len = 0;
             }
             branch
                 .runtime
@@ -287,11 +287,12 @@ impl InstrumentRackRuntime {
             return;
         }
 
-        let scratch = &mut branch_scratch[..chunk_len];
-        if *scratch_dirty {
-            scratch.fill([0.0; 2]);
+        let clear_len = (*scratch_dirty_len).min(chunk_len);
+        if clear_len > 0 {
+            branch_scratch[..clear_len].fill([0.0; 2]);
         }
-        *scratch_dirty = true;
+        *scratch_dirty_len = (*scratch_dirty_len).max(chunk_len);
+        let scratch = &mut branch_scratch[..chunk_len];
 
         if supports_occurrence_gain && (!ctx.active_gains.is_empty() || branch.attenuated_count > 0)
         {
@@ -393,7 +394,7 @@ impl InstrumentRackRuntime {
                 ctx,
                 BranchScratch {
                     buffer: &mut self.branch_scratch,
-                    dirty: &mut self.scratch_dirty,
+                    dirty_len: &mut self.scratch_dirty_len,
                 },
                 out_slice,
             );
@@ -467,7 +468,7 @@ struct ChunkRenderContext<'a> {
 
 struct BranchScratch<'a> {
     buffer: &'a mut [StereoFrame; INSTRUMENT_RACK_CHUNK_FRAMES],
-    dirty: &'a mut bool,
+    dirty_len: &'a mut usize,
 }
 
 pub(super) fn shift_event_offset(

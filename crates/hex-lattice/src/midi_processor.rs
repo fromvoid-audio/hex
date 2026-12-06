@@ -393,6 +393,14 @@ pub trait MutableMidiProcessorRuntime: Any + Send {
         self.active_occurrence_count() == 0
     }
 
+    /// Whether this runtime still needs `preflight_block` and `process_block`
+    /// to run even when `input` is empty and `is_quiescent()` is `true`
+    /// (for example, pending initial control-change emissions or slewed CC
+    /// updates that do not hold active note occurrences).
+    fn has_pending_empty_input_work(&self) -> bool {
+        false
+    }
+
     fn reset(&mut self);
 
     /// Whether all committed history in `previous` can be copied with exact

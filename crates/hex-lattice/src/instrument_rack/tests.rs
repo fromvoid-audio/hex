@@ -1170,3 +1170,100 @@ fn nested_two_level_instrument_rack_pdc_sum_zones_live_retarget_and_budget_oracl
     next_rt.process_block(&rel, &mut tail, &EMPTY_DEVICE_RESOURCES);
     assert!(next_rt.is_quiescent());
 }
+
+#[test]
+fn instrument_rack_scratch_dirty_len_prevents_stale_tail_leak_across_chunk_size_changes() {
+    static VOICE_DEF: TestVoiceDef = TestVoiceDef;
+    static CHILDREN: [&dyn NativeInstrumentDefinition; 1] = [&VOICE_DEF];
+    let child_reg = NativeInstrumentRegistry::new(&CHILDREN).unwrap();
+    let rack_def = InstrumentRackDefinition::new(child_reg).unwrap();
+    let defs: [&dyn NativeInstrumentDefinition; 1] = [&rack_def];
+    let rack_reg = NativeInstrumentRegistry::new(&defs).unwrap();
+    let tuning = crate::TuningTable::default();
+    let ctx = DevicePreparationContext {
+        sample_rate: 48_000,
+        tuning: &tuning,
+        resources: &EMPTY_DEVICE_RESOURCES,
+    };
+    let voice_state = |level: f32| {
+        encode_voice(VoiceConfig {
+            level,
+            latency_frames: 0,
+            release_frames: 0,
+        })
+    };
+    let spec = InstrumentRackSpec {
+        rack_id: id(120),
+        overlap_policy: InstrumentRackOverlapPolicy::Layer,
+        branches: [
+            InstrumentRackBranchSpec {
+                branch_id: id(1),
+                device_id: id(1201),
+                gain: 1.0,
+                bypassed: false,
+                zone: InstrumentRackZone::hard(0, 63, 1, 127),
+                state: Some(voice_state(0.5)),
+            },
+            InstrumentRackBranchSpec {
+                branch_id: id(2),
+                device_id: id(1202),
+                gain: 1.0,
+                bypassed: false,
+                zone: InstrumentRackZone::hard(64, 127, 1, 127),
+                state: Some(voice_state(0.25)),
+            },
+        ],
+    };
+    let mut rt = rack_reg
+        .prepare_instrument(&spec.encode_state().unwrap(), &ctx)
+        .unwrap()
+        .prepare_mutable_runtime()
+        .unwrap()
+        .unwrap()
+        .create_runtime();
+
+    let mut active_buf = [[0.0_f32; 2]; 64];
+    let b0_events = [
+        NativeInstrumentEvent::NoteOn {
+            frame_offset: 0,
+            occurrence_id: 1,
+            pitch: 60,
+            velocity: 100,
+        },
+        NativeInstrumentEvent::NoteOff {
+            frame_offset: 60,
+            occurrence_id: 1,
+        },
+    ];
+    rt.preflight_events(&b0_events, 64, &EMPTY_DEVICE_RESOURCES)
+        .unwrap();
+    rt.process_block(&b0_events, &mut active_buf, &EMPTY_DEVICE_RESOURCES);
+    assert!(active_buf[20][0].abs() > 0.1);
+    assert!(rt.is_quiescent());
+
+    // Shorter quiescent block must clear the entire dirty scratch high-water range.
+    let mut short_quiet = [[0.0_f32; 2]; 16];
+    rt.process_block(&[], &mut short_quiet, &EMPTY_DEVICE_RESOURCES);
+
+    let b1_events = [NativeInstrumentEvent::NoteOn {
+        frame_offset: 32,
+        occurrence_id: 2,
+        pitch: 72,
+        velocity: 127,
+    }];
+    let mut after = [[0.0_f32; 2]; 64];
+    rt.preflight_events(&b1_events, 64, &EMPTY_DEVICE_RESOURCES)
+        .unwrap();
+    rt.process_block(&b1_events, &mut after, &EMPTY_DEVICE_RESOURCES);
+    for (frame_idx, frame) in after.iter().enumerate().take(32) {
+        assert_eq!(
+            *frame,
+            [0.0, 0.0],
+            "stale scratch leaked into frame {frame_idx}: {frame:?}"
+        );
+    }
+    assert!(
+        after[32..].iter().any(|f| f[0].abs() > 0.05),
+        "branch 1 must sound from frame 32 onward"
+    );
+}

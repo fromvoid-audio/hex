@@ -865,4 +865,103 @@ mod tests {
         tiny_pair.rollback_block();
         assert_eq!(tiny_pair.committed_active_occurrences(), 0);
     }
+
+    #[test]
+    fn cc_control_inside_midi_rack_emits_initial_and_slewed_cc_on_empty_input() {
+        use hex_lattice::midi_processor::{
+            NativeMidiProcessorDefinition, NativeMidiProcessorRegistry,
+        };
+        use hex_lattice::midi_rack::{MidiRackBranchSpec, MidiRackDefinition, MidiRackSpec};
+        use std::num::NonZeroU64;
+
+        let child_defs: [&dyn NativeMidiProcessorDefinition; 1] = [&CC_CONTROL_DEFINITION];
+        let child_reg = NativeMidiProcessorRegistry::new(&child_defs).unwrap();
+        let rack_def = MidiRackDefinition::new(child_reg).unwrap();
+
+        let mut settings = CcControlSettings {
+            slew: 40,
+            conflict: CcConflictPolicy::Override,
+            lanes: [
+                CcLaneSettings {
+                    enabled: true,
+                    cc: 74,
+                    value: 10,
+                    min: 0,
+                    max: 127,
+                },
+                CcControlSettings::default().lanes[1],
+            ],
+            ..CcControlSettings::default()
+        };
+        let rack_spec = MidiRackSpec {
+            rack_id: NonZeroU64::new(50).unwrap(),
+            branches: [
+                MidiRackBranchSpec {
+                    branch_id: NonZeroU64::new(51).unwrap(),
+                    device_id: NonZeroU64::new(501).unwrap(),
+                    bypassed: false,
+                    state: Some(settings.encode().unwrap()),
+                },
+                MidiRackBranchSpec {
+                    branch_id: NonZeroU64::new(52).unwrap(),
+                    device_id: NonZeroU64::new(502).unwrap(),
+                    bypassed: true,
+                    state: None,
+                },
+            ],
+        };
+        let rack_limits = NativeMidiProcessorLimits {
+            max_pair_bytes: 2 * 1024 * 1024,
+            max_input_events_per_block: 1024,
+            max_output_events_per_block: 1024,
+            max_active_occurrences: 1024,
+            max_work_units_per_block: 4096,
+        };
+        let prep_rack_0 = rack_def
+            .prepare_midi_processor(&rack_spec.encode_state().unwrap(), 48_000)
+            .unwrap();
+        let mut pair_0 =
+            NativeMidiProcessorRuntimePair::new(prep_rack_0.as_ref(), rack_limits).unwrap();
+        let mut out_buf = [NativeInstrumentEvent::NoteOff {
+            frame_offset: 0,
+            occurrence_id: 1,
+        }; 16];
+
+        // Empty input block on a fresh rack with zero active notes MUST emit initial CC74=10.
+        pair_0.begin_block();
+        let n0 = pair_0.process_block(&[], 64, &mut out_buf, None).unwrap();
+        pair_0.commit_block();
+        assert_eq!(
+            &out_buf[..n0],
+            &[NativeInstrumentEvent::ControlChange {
+                frame_offset: 0,
+                cc: 74,
+                value: 10,
+            }]
+        );
+
+        // Retarget to value=90 with slew=40 -> empty input blocks emit 50 then 90!
+        settings.lanes[0].value = 90;
+        let mut rack_spec_2 = rack_spec;
+        rack_spec_2.branches[0].state = Some(settings.encode().unwrap());
+        let prep_rack_2 = rack_def
+            .prepare_midi_processor(&rack_spec_2.encode_state().unwrap(), 48_000)
+            .unwrap();
+        let mut pair_2 =
+            NativeMidiProcessorRuntimePair::new(prep_rack_2.as_ref(), rack_limits).unwrap();
+        pair_2.inherit_from(&pair_0).unwrap();
+
+        let mut emitted = Vec::new();
+        for _ in 0..3 {
+            pair_2.begin_block();
+            let n = pair_2.process_block(&[], 64, &mut out_buf, None).unwrap();
+            pair_2.commit_block();
+            for &ev in &out_buf[..n] {
+                if let NativeInstrumentEvent::ControlChange { cc: 74, value, .. } = ev {
+                    emitted.push(value);
+                }
+            }
+        }
+        assert_eq!(emitted, vec![50, 90]);
+    }
 }

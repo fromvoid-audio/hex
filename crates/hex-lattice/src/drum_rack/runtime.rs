@@ -56,7 +56,7 @@ pub struct DrumRackRuntime {
     pub(super) routed_len: usize,
     pub(super) chunk_events: Vec<NativeInstrumentEvent>,
     pub(super) pad_scratch: [StereoFrame; DRUM_RACK_CHUNK_FRAMES],
-    pub(super) scratch_dirty: bool,
+    pub(super) scratch_dirty_len: usize,
 }
 
 impl DrumRackRuntime {

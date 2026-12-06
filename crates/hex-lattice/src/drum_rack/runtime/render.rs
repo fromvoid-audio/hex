@@ -73,7 +73,12 @@ impl MutableInstrumentRuntime for DrumRackRuntime {
             }
             return Ok(());
         }
-        if events.len() + self.routed_len <= 16 {
+        if events
+            .len()
+            .saturating_mul(2)
+            .saturating_add(self.routed_len)
+            <= 16
+        {
             let mut pad_events = [NativeInstrumentEvent::NoteOff {
                 frame_offset: 0,
                 occurrence_id: 1,
@@ -269,9 +274,9 @@ impl MutableInstrumentRuntime for DrumRackRuntime {
                     .is_none_or(DrumCompensationDelay::is_quiet);
 
                 if zero_event_quiescent && delay_quiet {
-                    if self.scratch_dirty {
-                        self.pad_scratch[..chunk_len].fill([0.0; 2]);
-                        self.scratch_dirty = false;
+                    if self.scratch_dirty_len > 0 {
+                        self.pad_scratch[..self.scratch_dirty_len].fill([0.0; 2]);
+                        self.scratch_dirty_len = 0;
                     }
                     let scratch = &mut self.pad_scratch[..chunk_len];
                     let pad = &mut self.pads[pad_idx];
@@ -306,11 +311,12 @@ impl MutableInstrumentRuntime for DrumRackRuntime {
                     } else {
                         &[]
                     };
-                let scratch = &mut self.pad_scratch[..chunk_len];
-                if self.scratch_dirty {
-                    scratch.fill([0.0; 2]);
+                let clear_len = self.scratch_dirty_len.min(chunk_len);
+                if clear_len > 0 {
+                    self.pad_scratch[..clear_len].fill([0.0; 2]);
                 }
-                self.scratch_dirty = true;
+                self.scratch_dirty_len = self.scratch_dirty_len.max(chunk_len);
+                let scratch = &mut self.pad_scratch[..chunk_len];
                 let pad = &mut self.pads[pad_idx];
                 let pad_resources = PadDeviceResources {
                     parent: resources,
@@ -350,7 +356,10 @@ impl MutableInstrumentRuntime for DrumRackRuntime {
             }
         }
         self.routed_len = 0;
-        self.scratch_dirty = true;
+        if self.scratch_dirty_len > 0 {
+            self.pad_scratch[..self.scratch_dirty_len].fill([0.0; 2]);
+            self.scratch_dirty_len = 0;
+        }
     }
 
     fn is_quiescent(&self) -> bool {
