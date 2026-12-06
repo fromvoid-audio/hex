@@ -95,6 +95,24 @@ pub trait OwnedProcessorRuntime: Any + Send {
     fn supports_parameter_automation(&self, _parameter: hex_lattice_contract::ParameterId) -> bool {
         false
     }
+    /// Whether this live runtime can accept an ungranted live transient override
+    /// for `parameter` without requiring a compile-time automation lane grant.
+    fn supports_live_transient_parameter(
+        &self,
+        parameter: hex_lattice_contract::ParameterId,
+    ) -> bool {
+        self.supports_parameter_automation(parameter)
+    }
+    /// Validate a live transient `value` for `parameter` against the runtime's
+    /// active configuration and canonical descriptor bounds without allocating
+    /// or mutating state.
+    fn validate_live_transient_parameter(
+        &self,
+        _parameter: hex_lattice_contract::ParameterId,
+        _value: hex_lattice_contract::ParameterValue,
+    ) -> Result<(), DeviceContractError> {
+        Err(DeviceContractError::UnsupportedProcessingClass)
+    }
     fn process_block_with_automation(
         &mut self,
         _frames: &mut [StereoFrame],
