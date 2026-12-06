@@ -338,6 +338,21 @@ impl EditorView {
         {
             return false;
         }
+        // Fresh sessions and project replacements already start with empty
+        // automation_record_tracks on the worker; avoid a spurious no-op sync.
+        if tracks.is_empty()
+            && self
+                .recording
+                .mode
+                .synced_automation_tracks
+                .as_ref()
+                .is_none_or(|(generation, synced)| {
+                    *generation != self.project_generation || synced.is_empty()
+                })
+        {
+            self.recording.mode.synced_automation_tracks = Some((self.project_generation, tracks));
+            return false;
+        }
         let Some(state) = self.state.as_ref() else {
             return false;
         };

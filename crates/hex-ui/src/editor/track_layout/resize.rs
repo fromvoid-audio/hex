@@ -85,6 +85,7 @@ impl EditorView {
             self.tracks.layout.proposal_anchors.clear();
             self.tracks.scroll.list.reset(0);
             self.tracks.layout.revision = None;
+            self.tracks.layout.pending_reveal_track = None;
         }
         let revision = self.state.as_ref().map(|state| state.revision);
         let focus_ranges = self.arrangement_focus_ranges();
@@ -92,6 +93,7 @@ impl EditorView {
         if self.tracks.layout.revision == revision
             && self.tracks.layout.focus_ranges == focus_ranges
             && self.tracks.layout.proposal_anchors == proposal_anchors
+            && self.tracks.layout.pending_reveal_track.is_none()
         {
             return;
         }
@@ -191,6 +193,49 @@ impl EditorView {
                 item_ix: self.arrangement_list_row(item_ix),
                 offset_in_item: offset,
             });
+        }
+        if let Some(id) = self.tracks.layout.pending_reveal_track.take()
+            && let Some(ordinal) = self.tracks.layout.tracks.iter().position(|t| *t == id)
+        {
+            self.scroll_arrangement_row_into_view(self.arrangement_list_row(ordinal));
+        }
+    }
+
+    pub(in crate::editor) fn reveal_group_head_into_view(&mut self, track: TrackId) {
+        match self.mode {
+            super::super::EditorMode::Arrangement => {
+                self.tracks.layout.pending_reveal_track = Some(track);
+            }
+            super::super::EditorMode::Session => {
+                self.tracks.layout.pending_reveal_track = None;
+                self.reveal_session_track_into_view(track);
+            }
+        }
+    }
+
+    fn scroll_arrangement_row_into_view(&self, target_row: usize) {
+        let count = self.tracks.scroll.list.item_count();
+        if target_row >= count {
+            return;
+        }
+        let heights: Vec<f32> = (0..count)
+            .map(|row| self.arrangement_list_row_height(row).unwrap_or(0.0))
+            .collect();
+        let list_height = f32::from(self.tracks.scroll.list.viewport_bounds().size.height);
+        let viewport_height = if list_height.is_finite() && list_height > 0.0 {
+            list_height
+        } else {
+            self.timeline_caches
+                .arrangement_bounds
+                .map_or(0.0, |bounds| bounds.height)
+        };
+        if let Some(offset) = super::scroll_offset_to_reveal_row(
+            &heights,
+            self.tracks.scroll.list.logical_scroll_top(),
+            viewport_height,
+            target_row,
+        ) {
+            self.tracks.scroll.list.scroll_to(offset);
         }
     }
     pub(super) fn invalidate_track_size(&self, track: Option<TrackId>) {

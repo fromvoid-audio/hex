@@ -427,6 +427,40 @@ impl EditorView {
         }
     }
 
+    pub(in crate::editor) fn reveal_session_track_into_view(&mut self, track: TrackId) {
+        if self.track_reorder_active() {
+            return;
+        }
+        let Some(state) = &self.state else {
+            return;
+        };
+        let visible = &self
+            .timeline_nav
+            .arrangement_focus
+            .projection
+            .console_indices;
+        let Some(index) = visible.iter().position(|&canonical| {
+            state
+                .project
+                .tracks()
+                .get(canonical)
+                .is_some_and(|item| item.id() == track)
+        }) else {
+            return;
+        };
+        let columns = self.session_grid.visible_columns.max(1);
+        let range = crate::editor::console_track_page::visible_track_range(
+            visible.len(),
+            self.session_grid.track_start,
+            columns,
+        );
+        if index < range.start {
+            self.session_grid.track_start = index;
+        } else if index >= range.end {
+            self.session_grid.track_start = index.saturating_sub(columns - 1);
+        }
+    }
+
     pub(in crate::editor) fn set_mode(&mut self, mode: EditorMode) {
         if self.mode != mode {
             if self.mode == EditorMode::Arrangement {
@@ -456,6 +490,7 @@ impl EditorView {
             // The worker retains its in-flight import. Later Enter taps still
             // belong to the Arrangement being left and must not replay on return.
             self.browser.pending_insertions.clear();
+            self.tracks.layout.pending_reveal_track = None;
         }
         self.mode = mode;
     }

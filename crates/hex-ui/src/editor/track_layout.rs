@@ -65,6 +65,7 @@ pub(super) struct TrackLayout {
     proposal_anchors: Vec<Anchor>,
     revision: Option<u64>,
     focus_ranges: std::rc::Rc<[(u64, u64)]>,
+    pub(super) pending_reveal_track: Option<TrackId>,
 }
 /// View-only custody of row heights and a stable scroll anchor for Zoom Back.
 /// The layout owner alone captures/restores these private maps; no musical or
@@ -177,6 +178,76 @@ fn single_row_move(old: &[TrackId], new: &[TrackId]) -> Option<(usize, usize)> {
     } else {
         None
     }
+}
+
+/// Compute the minimal `ListOffset` adjustment needed to bring `target_row`
+/// completely inside `[scroll_y, scroll_y + viewport_height]`.
+/// Returns `None` when `target_row` is out of bounds or already fully visible.
+pub(super) fn scroll_offset_to_reveal_row(
+    row_heights: &[f32],
+    current: gpui::ListOffset,
+    viewport_height: f32,
+    target_row: usize,
+) -> Option<gpui::ListOffset> {
+    if target_row >= row_heights.len() {
+        return None;
+    }
+    let clean = |height: f32| {
+        if height.is_finite() && height > 0.0 {
+            height
+        } else {
+            0.0
+        }
+    };
+    if !viewport_height.is_finite() || viewport_height <= 0.0 {
+        return (current.item_ix != target_row || current.offset_in_item != px(0.0)).then_some(
+            gpui::ListOffset {
+                item_ix: target_row,
+                offset_in_item: px(0.0),
+            },
+        );
+    }
+    let current_ix = current.item_ix.min(row_heights.len());
+    let current_offset = clean(f32::from(current.offset_in_item));
+    let scroll_y: f32 = row_heights[..current_ix]
+        .iter()
+        .map(|&h| clean(h))
+        .sum::<f32>()
+        + current_offset;
+    let target_top: f32 = row_heights[..target_row].iter().map(|&h| clean(h)).sum();
+    let target_height = clean(row_heights[target_row]);
+    let target_bottom = target_top + target_height;
+    if target_top < scroll_y {
+        return Some(gpui::ListOffset {
+            item_ix: target_row,
+            offset_in_item: px(0.0),
+        });
+    }
+    if target_bottom > scroll_y + viewport_height {
+        if target_height >= viewport_height {
+            return Some(gpui::ListOffset {
+                item_ix: target_row,
+                offset_in_item: px(0.0),
+            });
+        }
+        let goal_y = (target_bottom - viewport_height).max(0.0);
+        let mut y = 0.0;
+        for (index, &raw_height) in row_heights[..target_row].iter().enumerate() {
+            let height = clean(raw_height);
+            if y + height > goal_y {
+                return Some(gpui::ListOffset {
+                    item_ix: index,
+                    offset_in_item: px((goal_y - y).max(0.0)),
+                });
+            }
+            y += height;
+        }
+        return Some(gpui::ListOffset {
+            item_ix: target_row,
+            offset_in_item: px(0.0),
+        });
+    }
+    None
 }
 
 /// A contiguous insertion or removal preserves measurements on either side.
@@ -722,6 +793,167 @@ impl EditorView {
                 available
             },
         )
+    }
+}
+
+#[cfg(test)]
+mod scroll_reveal_tests {
+    use super::scroll_offset_to_reveal_row;
+    use gpui::{ListOffset, px};
+
+    fn offset(item_ix: usize, offset_in_item: f32) -> ListOffset {
+        ListOffset {
+            item_ix,
+            offset_in_item: px(offset_in_item),
+        }
+    }
+
+    fn as_tuple(value: Option<ListOffset>) -> Option<(usize, f32)> {
+        value.map(|offset| (offset.item_ix, f32::from(offset.offset_in_item)))
+    }
+
+    #[test]
+    fn already_visible_row_does_not_scroll() {
+        let heights = [64.0; 10];
+        assert_eq!(
+            as_tuple(scroll_offset_to_reveal_row(
+                &heights,
+                offset(2, 0.0),
+                256.0,
+                2
+            )),
+            None
+        );
+        assert_eq!(
+            as_tuple(scroll_offset_to_reveal_row(
+                &heights,
+                offset(2, 0.0),
+                256.0,
+                5
+            )),
+            None
+        );
+    }
+
+    #[test]
+    fn row_above_or_partially_clipped_at_top_aligns_to_top() {
+        let heights = [64.0; 10];
+        assert_eq!(
+            as_tuple(scroll_offset_to_reveal_row(
+                &heights,
+                offset(6, 0.0),
+                256.0,
+                5
+            )),
+            Some((5, 0.0))
+        );
+        assert_eq!(
+            as_tuple(scroll_offset_to_reveal_row(
+                &heights,
+                offset(5, 12.0),
+                256.0,
+                5
+            )),
+            Some((5, 0.0))
+        );
+        assert_eq!(
+            as_tuple(scroll_offset_to_reveal_row(
+                &heights,
+                offset(6, 20.0),
+                256.0,
+                2
+            )),
+            Some((2, 0.0))
+        );
+    }
+
+    #[test]
+    fn row_below_or_partially_clipped_at_bottom_scrolls_minimally() {
+        let heights = [64.0; 12];
+        // Viewport [0, 250]: row 3 spans [192, 256], clipped by 6px at bottom.
+        assert_eq!(
+            as_tuple(scroll_offset_to_reveal_row(
+                &heights,
+                offset(0, 0.0),
+                250.0,
+                3
+            )),
+            Some((0, 6.0))
+        );
+        // Viewport [0, 256]: row 9 spans [576, 640] -> goal_y = 384 -> item 6, offset 0.
+        assert_eq!(
+            as_tuple(scroll_offset_to_reveal_row(
+                &heights,
+                offset(0, 0.0),
+                256.0,
+                9
+            )),
+            Some((6, 0.0))
+        );
+        // Variable heights: [30, 90, 50, 80, 70], viewport 120, target 4 ([250, 320]) -> goal_y = 200 -> item 3, offset 30.
+        let variable = [30.0, 90.0, 50.0, 80.0, 70.0];
+        assert_eq!(
+            as_tuple(scroll_offset_to_reveal_row(
+                &variable,
+                offset(0, 0.0),
+                120.0,
+                4
+            )),
+            Some((3, 30.0))
+        );
+    }
+
+    #[test]
+    fn tall_target_unknown_viewport_and_invalid_inputs_stay_bounded() {
+        let heights = [64.0, 400.0, 64.0];
+        // Target taller than viewport aligns its top to the viewport top.
+        assert_eq!(
+            as_tuple(scroll_offset_to_reveal_row(
+                &heights,
+                offset(0, 0.0),
+                200.0,
+                1
+            )),
+            Some((1, 0.0))
+        );
+        // Unknown/zero/NaN viewport falls back to top-aligning target.
+        assert_eq!(
+            as_tuple(scroll_offset_to_reveal_row(
+                &heights,
+                offset(0, 0.0),
+                0.0,
+                2
+            )),
+            Some((2, 0.0))
+        );
+        assert_eq!(
+            as_tuple(scroll_offset_to_reveal_row(
+                &heights,
+                offset(0, 0.0),
+                f32::NAN,
+                2
+            )),
+            Some((2, 0.0))
+        );
+        assert_eq!(
+            as_tuple(scroll_offset_to_reveal_row(
+                &heights,
+                offset(2, 0.0),
+                0.0,
+                2
+            )),
+            None
+        );
+        // Out-of-bounds target is a no-op.
+        assert_eq!(
+            as_tuple(scroll_offset_to_reveal_row(
+                &heights,
+                offset(0, 0.0),
+                200.0,
+                3
+            )),
+            None
+        );
     }
 }
 
