@@ -5,6 +5,7 @@ use super::*;
 use std::collections::BTreeSet;
 use std::fs::OpenOptions;
 use std::io::{Read, Write};
+use std::sync::atomic::AtomicU64;
 use std::sync::{Condvar, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
@@ -469,10 +470,7 @@ impl DevicePackageCatalog {
         reject_symlink_or_non_file(&catalog_path, "package catalog path")?;
         let bytes = serde_json::to_vec_pretty(catalog)
             .map_err(|_| PackageInstallError::MalformedArchive("catalog serialization failed"))?;
-        let tmp_path = self
-            .root
-            .join(format!(".catalog-{}.tmp", std::process::id()));
-        let mut file = open_catalog_temp_file(&tmp_path)?;
+        let (tmp_path, mut file) = create_catalog_temp_file(&self.root)?;
         if let Err(error) = file.write_all(&bytes).and_then(|()| file.sync_all()) {
             drop(file);
             let _ = fs::remove_file(&tmp_path);
@@ -510,13 +508,39 @@ fn reject_symlink_or_non_file(path: &Path, label: &str) -> Result<(), PackageIns
     }
 }
 
-fn open_catalog_temp_file(tmp_path: &Path) -> Result<File, PackageInstallError> {
+fn create_catalog_temp_file(root: &Path) -> Result<(PathBuf, File), PackageInstallError> {
+    static COUNTER: AtomicU64 = AtomicU64::new(0);
+    let pid = std::process::id();
+    for _ in 0..64 {
+        let seq = COUNTER.fetch_add(1, Ordering::Relaxed);
+        let tmp_path = root.join(format!(".catalog-{pid}-{seq}.tmp"));
+        match open_catalog_temp_file(&tmp_path) {
+            Ok(file) => return Ok((tmp_path, file)),
+            Err(PackageInstallError::Io(err)) if err.kind() == io::ErrorKind::AlreadyExists => {
+                continue;
+            }
+            Err(error) => return Err(error),
+        }
+    }
+    Err(io::Error::new(
+        io::ErrorKind::AlreadyExists,
+        "could not allocate unique package catalog temp file",
+    )
+    .into())
+}
+
+pub(super) fn open_catalog_temp_file(tmp_path: &Path) -> Result<File, PackageInstallError> {
     #[cfg(unix)]
     let file = {
         use rustix::fs::{Mode, OFlags, open};
         let fd = open(
             tmp_path,
-            OFlags::WRONLY | OFlags::CREATE | OFlags::TRUNC | OFlags::NOFOLLOW,
+            OFlags::WRONLY
+                | OFlags::CREATE
+                | OFlags::EXCL
+                | OFlags::NOFOLLOW
+                | OFlags::NONBLOCK
+                | OFlags::CLOEXEC,
             Mode::from_raw_mode(0o600),
         )
         .map_err(|errno| {
@@ -536,8 +560,7 @@ fn open_catalog_temp_file(tmp_path: &Path) -> Result<File, PackageInstallError> 
         reject_symlink_or_non_file(tmp_path, "package catalog temp path")?;
         OpenOptions::new()
             .write(true)
-            .create(true)
-            .truncate(true)
+            .create_new(true)
             .open(tmp_path)?
     };
     if !file.metadata()?.is_file() {
