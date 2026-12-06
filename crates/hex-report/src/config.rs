@@ -4,7 +4,7 @@
 
 use serde::Deserialize;
 use std::{
-    env, fmt, fs,
+    fmt, fs,
     io::Read,
     path::{Path, PathBuf},
 };
@@ -73,13 +73,8 @@ struct RawIntakeConfig {
 
 /// Default config path: `~/.config/hex/pulse-intake.json`.
 pub fn default_config_path() -> Result<PathBuf, ConfigError> {
-    let home = env::var_os("HOME")
-        .filter(|value| !value.is_empty())
-        .ok_or(ConfigError::HomeUnavailable)?;
-    Ok(PathBuf::from(home)
-        .join(".config")
-        .join("hex")
-        .join("pulse-intake.json"))
+    let home = hex_diagnostics::paths::home_dir().ok_or(ConfigError::HomeUnavailable)?;
+    Ok(home.join(".config").join("hex").join("pulse-intake.json"))
 }
 
 impl IntakeConfig {
