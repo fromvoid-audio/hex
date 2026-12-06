@@ -189,6 +189,7 @@ impl EditorView {
                             timeline_origin: clip.start(),
                             gain: gain.map(hex_project::ClipGain::linear),
                             fade: Some(fade.unwrap_or(clip.retained_fade())),
+                            fade_bounds: None,
                         },
                     )
                 })

@@ -494,6 +494,7 @@ pub(in crate::editor) fn waveform_geometry_key(
             timeline_origin,
             gain,
             fade,
+            fade_bounds,
         } => WaveformMappingKey::Clip {
             id: Some(clip.id().value()),
             transformed: clip.audio_edit().is_some(),
@@ -506,6 +507,7 @@ pub(in crate::editor) fn waveform_geometry_key(
             looping: clip.looping(),
             timeline_origin: *timeline_origin,
             fade: *fade,
+            fade_bounds: *fade_bounds,
         },
         WaveformMapping::ClipDetail {
             clip,

@@ -161,7 +161,11 @@ fn prefix_waveform_view(
         (
             source,
             WaveformMapping::Clip {
-                fade: Some(rewound.retained_fade()),
+                fade: Some(preview.retained_fade()),
+                fade_bounds: Some((
+                    preview.start(),
+                    preview.start().saturating_add(preview.duration()),
+                )),
                 clip: rewound,
                 timeline_origin: origin,
                 gain: None,
@@ -349,6 +353,7 @@ fn preview_waveform_view_cached_inner(
                 timeline_origin: preview.start(),
                 gain: None,
                 fade: Some(preview.retained_fade()),
+                fade_bounds: None,
             },
             visible_start,
             visible_end,
@@ -443,6 +448,7 @@ pub(super) fn waveform_view_cached(
                 timeline_origin: clip.start(),
                 gain,
                 fade: None,
+                fade_bounds: None,
             },
             visible.start,
             visible.end,

@@ -455,6 +455,7 @@ pub(in crate::editor) fn geometry_entry_hash(
             timeline_origin,
             gain,
             fade,
+            fade_bounds,
         } => {
             mix_u64(&mut hash, 10);
             mix_u64(&mut hash, id.unwrap_or(u64::MAX));
@@ -468,6 +469,13 @@ pub(in crate::editor) fn geometry_entry_hash(
             mix_u64(&mut hash, *timeline_origin);
             mix_u64(&mut hash, u64::from(*gain));
             mix_u64(&mut hash, u64::from(fade.is_some()));
+            if let Some((fade_start, fade_end)) = fade_bounds {
+                mix_u64(&mut hash, 1);
+                mix_u64(&mut hash, *fade_start);
+                mix_u64(&mut hash, *fade_end);
+            } else {
+                mix_u64(&mut hash, 0);
+            }
         }
         WaveformMappingKey::ClipDetail {
             id,

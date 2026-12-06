@@ -558,6 +558,7 @@ fn waveform_scale_is_applied_to_canonical_and_preview_paints(cx: &mut TestAppCon
         timeline_origin: 0,
         gain: None,
         fade: None,
+        fade_bounds: None,
     };
     let preview = || WaveformMapping::Prepared {
         timeline_origin: 0,
