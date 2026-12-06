@@ -36,7 +36,11 @@ requested value.
 macOS output streams (`build_output_stream_with_limit`) omit upstream 0.18.2's
 hardware `set_physical_format`/`set_sample_rate` mutation so AUHAL continues to
 convert the client stream format to the device's current nominal rate without
-mutating the user's system audio rate or failing on fixed-rate devices. Input
+mutating the user's system audio rate or failing on fixed-rate devices. Output
+callbacks pack the device's hardware latency frames and nominal hardware sample
+rate into a single `AtomicU64` (refreshed atomically by `DefaultOutputMonitor`
+on default-device reroutes) so `playback` timestamp conversion divides hardware
+frames by the hardware rate on both bounded and unbounded streams. Input
 streams retain upstream `set_physical_format`/`set_sample_rate`.
 
 ### Default-output `kAudioDevicePropertyDeviceIsAlive` disconnect forwarding
