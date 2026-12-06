@@ -215,8 +215,20 @@ fn clear_gain_base(
     } else {
         // Only suffix points exist at or after `end`.
         let (right_val, right_out) = gain_base_value(base, fallback, end, false);
+        let left_val = gain_base_value(base, fallback, start, true).0;
+        let incoming = if start > BeatTime::ZERO && left_val.to_bits() != right_val.to_bits() {
+            points.push(GainPoint {
+                incoming_gain: None,
+                beat: BeatTime::ZERO,
+                gain: left_val,
+                outgoing: GainInterpolation::Step,
+            });
+            simplify_gain_seam(left_val, right_val)
+        } else {
+            None
+        };
         points.push(GainPoint {
-            incoming_gain: None,
+            incoming_gain: incoming,
             beat: end,
             gain: right_val,
             outgoing: right_out,
@@ -309,8 +321,16 @@ pub(super) fn overwrite_gain_lane(
             } else {
                 let prefix_end = existing.partition_point(|point| point.beat < dst_start);
                 result.extend_from_slice(&existing[..prefix_end]);
-                let incoming = if dst_start > BeatTime::ZERO && prefix_end > 0 {
+                let incoming = if dst_start > BeatTime::ZERO {
                     let left_val = gain_base_value(existing, fallback, dst_start, true).0;
+                    if prefix_end == 0 && left_val.to_bits() != cp.start_gain.to_bits() {
+                        result.push(GainPoint {
+                            incoming_gain: None,
+                            beat: BeatTime::ZERO,
+                            gain: left_val,
+                            outgoing: GainInterpolation::Step,
+                        });
+                    }
                     simplify_gain_seam(left_val, cp.start_gain)
                 } else {
                     None
