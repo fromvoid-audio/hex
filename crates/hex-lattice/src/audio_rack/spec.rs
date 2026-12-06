@@ -62,8 +62,7 @@ impl AudioRackSpec {
             seen_devices: Vec::new(),
             total_devices: 0,
         };
-        self.validate_at_depth(limits, 1, &mut state)?;
-        macros::validate_macros(self)
+        self.validate_at_depth(limits, 1, &mut state)
     }
 
     fn validate_at_depth(
@@ -128,6 +127,7 @@ impl AudioRackSpec {
                 }
             }
         }
+        macros::validate_macros(self)?;
         Ok(())
     }
 

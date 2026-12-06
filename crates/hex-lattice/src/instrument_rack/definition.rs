@@ -508,7 +508,7 @@ impl PreparedMutableInstrumentRuntime for PreparedInstrumentRackRuntime {
             supports_active_occurrence_ids: self.supports_active_occurrence_ids,
             branches: branch_runtimes,
             branch_scratch: [[0.0; 2]; INSTRUMENT_RACK_CHUNK_FRAMES],
-            scratch_dirty: false,
+            scratch_dirty_len: 0,
         })
     }
 

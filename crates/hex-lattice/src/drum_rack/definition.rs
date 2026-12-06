@@ -517,7 +517,7 @@ impl PreparedDrumRack {
             routed_len: 0,
             chunk_events,
             pad_scratch: [[0.0; 2]; DRUM_RACK_CHUNK_FRAMES],
-            scratch_dirty: false,
+            scratch_dirty_len: 0,
         }
     }
 }

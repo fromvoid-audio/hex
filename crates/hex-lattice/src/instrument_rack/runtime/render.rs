@@ -298,7 +298,7 @@ impl MutableInstrumentRuntime for InstrumentRackRuntime {
                         ctx,
                         BranchScratch {
                             buffer: &mut self.branch_scratch,
-                            dirty: &mut self.scratch_dirty,
+                            dirty_len: &mut self.scratch_dirty_len,
                         },
                         out_slice,
                     );
@@ -318,7 +318,10 @@ impl MutableInstrumentRuntime for InstrumentRackRuntime {
                 delay.reset();
             }
         }
-        self.scratch_dirty = true;
+        if self.scratch_dirty_len > 0 {
+            self.branch_scratch[..self.scratch_dirty_len].fill([0.0; 2]);
+            self.scratch_dirty_len = 0;
+        }
     }
 
     fn is_quiescent(&self) -> bool {

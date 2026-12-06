@@ -1639,3 +1639,117 @@ fn multi_output_route_removal_failed_stale_publication_history_and_v1_to_v2_migr
             .unwrap();
     assert_eq!(undone_router.source_id(), source);
 }
+
+#[test]
+fn drum_rack_scratch_dirty_len_prevents_stale_tail_leak_and_choke_preflight_overflow() {
+    let children = child_registry();
+    let rack_def = DrumRackDefinition::new(&children).unwrap();
+    let spec = DrumRackSpec {
+        rack_id: id(77),
+        gain: 1.0,
+        pads: vec![
+            DrumRackPadSpec {
+                pad_id: id(1),
+                device_id: id(771),
+                name: "kick".into(),
+                receive_note: 36,
+                play_note: 60,
+                choke_group: choke(1),
+                gain: 1.0,
+                muted: false,
+                output_port: NativeOutputPortId::MAIN_STEREO,
+                state: Some(synth_state(0.5, 0)),
+            },
+            DrumRackPadSpec {
+                pad_id: id(2),
+                device_id: id(772),
+                name: "hat".into(),
+                receive_note: 42,
+                play_note: 60,
+                choke_group: choke(1),
+                gain: 1.0,
+                muted: false,
+                output_port: NativeOutputPortId::MAIN_STEREO,
+                state: Some(synth_state(0.25, 0)),
+            },
+        ],
+    };
+    let encoded = spec.encode_state().unwrap();
+    let factory = rack_def
+        .prepare_instrument(&encoded, &context(&EMPTY_DEVICE_RESOURCES))
+        .unwrap()
+        .prepare_mutable_runtime()
+        .unwrap()
+        .unwrap();
+
+    // H9 regression: active 64-frame block -> shorter 16-frame quiescent block ->
+    // 64-frame block with note-on at frame 32 must NOT expose stale scratch on frames 16..32.
+    let mut rt = factory.create_runtime();
+    let mut buf64 = [[0.0_f32; 2]; 64];
+    let on_off_pad0 = [
+        NativeInstrumentEvent::NoteOn {
+            frame_offset: 0,
+            occurrence_id: 1,
+            pitch: 36,
+            velocity: 100,
+        },
+        NativeInstrumentEvent::NoteOff {
+            frame_offset: 60,
+            occurrence_id: 1,
+        },
+    ];
+    rt.preflight_events(&on_off_pad0, 64, &EMPTY_DEVICE_RESOURCES)
+        .unwrap();
+    rt.process_block(&on_off_pad0, &mut buf64, &EMPTY_DEVICE_RESOURCES);
+    assert!(buf64[20][0].abs() > 0.1);
+    assert!(rt.is_quiescent());
+
+    let mut short_quiet = [[0.0_f32; 2]; 16];
+    rt.process_block(&[], &mut short_quiet, &EMPTY_DEVICE_RESOURCES);
+
+    let late_on_pad1 = [NativeInstrumentEvent::NoteOn {
+        frame_offset: 32,
+        occurrence_id: 2,
+        pitch: 42,
+        velocity: 127,
+    }];
+    let mut after = [[0.0_f32; 2]; 64];
+    rt.preflight_events(&late_on_pad1, 64, &EMPTY_DEVICE_RESOURCES)
+        .unwrap();
+    rt.process_block(&late_on_pad1, &mut after, &EMPTY_DEVICE_RESOURCES);
+    for (frame_idx, frame) in after.iter().enumerate().take(32) {
+        assert_eq!(
+            *frame,
+            [0.0, 0.0],
+            "stale scratch leaked into frame {frame_idx}: {frame:?}"
+        );
+    }
+    assert!(
+        after[32..].iter().any(|f| f[0].abs() > 0.05),
+        "pad 1 must sound from frame 32 onward"
+    );
+
+    // M10 regression: 11 NoteOns on pad 0 + 1 choking NoteOn on pad 1 (12 total events <= 16,
+    // routed_len == 0) generates 22 pad-0 events (11 NoteOns + 11 choke NoteOffs), which
+    // previously overflowed the 16-slot stack fast path in preflight_events.
+    let rt_choke = factory.create_runtime();
+    let mut choke_batch = Vec::new();
+    for i in 0..11_usize {
+        choke_batch.push(NativeInstrumentEvent::NoteOn {
+            frame_offset: i,
+            occurrence_id: (i + 1) as u64,
+            pitch: 36,
+            velocity: 100,
+        });
+    }
+    choke_batch.push(NativeInstrumentEvent::NoteOn {
+        frame_offset: 11,
+        occurrence_id: 100,
+        pitch: 42,
+        velocity: 100,
+    });
+    assert_eq!(choke_batch.len(), 12);
+    rt_choke
+        .preflight_events(&choke_batch, 64, &EMPTY_DEVICE_RESOURCES)
+        .unwrap();
+}

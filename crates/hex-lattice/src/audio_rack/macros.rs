@@ -297,12 +297,50 @@ pub fn resolve_rack_macros_on_control(
     registry: &NativeDeviceRegistry<'_>,
     automated_targets: &[(NonZeroU64, ParameterId)],
 ) -> Result<(AudioRackSpec, Vec<ResolvedMacroAssignment>), AudioRackError> {
+    resolve_rack_macros_at_depth(spec, registry, automated_targets, 1)
+}
+
+fn resolve_rack_macros_at_depth(
+    spec: &AudioRackSpec,
+    registry: &NativeDeviceRegistry<'_>,
+    automated_targets: &[(NonZeroU64, ParameterId)],
+    depth: usize,
+) -> Result<(AudioRackSpec, Vec<ResolvedMacroAssignment>), AudioRackError> {
+    if depth == 0 || depth > super::AUDIO_RACK_MAX_DEPTH {
+        return Err(AudioRackError::RecursionProhibited);
+    }
     validate_macros(spec)?;
-    if spec.macros.is_empty() {
+    let has_nested = spec.branches.iter().any(|branch| {
+        branch
+            .devices
+            .iter()
+            .any(|d| d.state.type_id() == AUDIO_RACK_TYPE_ID)
+    });
+    if spec.macros.is_empty() && !has_nested {
         return Ok((spec.clone(), Vec::new()));
     }
     let mut effective = spec.clone();
     let mut ledger = Vec::new();
+    if has_nested {
+        for branch in &mut effective.branches {
+            for device in &mut branch.devices {
+                if device.state.type_id() == AUDIO_RACK_TYPE_ID {
+                    let nested = AudioRackSpec::decode_state_raw(&device.state, true)?;
+                    let (effective_nested, nested_ledger) = resolve_rack_macros_at_depth(
+                        &nested,
+                        registry,
+                        automated_targets,
+                        depth + 1,
+                    )?;
+                    if !nested_ledger.is_empty() {
+                        device.state = effective_nested
+                            .encode_state_version(super::AUDIO_RACK_STATE_VERSION)?;
+                        ledger.extend(nested_ledger);
+                    }
+                }
+            }
+        }
+    }
     for m in &spec.macros {
         for mapping in &m.mappings {
             let current_state = find_leaf_device_state(

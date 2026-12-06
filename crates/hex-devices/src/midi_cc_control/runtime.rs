@@ -263,6 +263,10 @@ impl MutableMidiProcessorRuntime for CcControlMidiRuntime {
         self.active_len
     }
 
+    fn has_pending_empty_input_work(&self) -> bool {
+        (0..CC_SLOT_COUNT).any(|lane_index| self.next_lane_emission(lane_index).is_some())
+    }
+
     fn reset(&mut self) {
         self.active_len = 0;
         self.last_emitted = [None; CC_SLOT_COUNT];
