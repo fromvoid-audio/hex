@@ -173,7 +173,7 @@ impl SampleCatalog {
         if !self.contains_normalized_tag(&old_norm) {
             return Err("tag does not exist");
         }
-        if self.tag_taxonomy.contains_key(&new_norm) {
+        if self.contains_normalized_tag(&new_norm) {
             return Err("destination tag already exists");
         }
         if let Some(parent) = self.tag_taxonomy.remove(&old_norm) {
@@ -303,5 +303,42 @@ impl SampleCatalog {
             }
         }
         self.rebuild_taxonomy_children();
+    }
+}
+
+#[cfg(test)]
+mod rename_tag_tests {
+    use super::*;
+    use std::path::Path;
+
+    #[test]
+    fn rename_tag_rejects_collision_with_sample_assigned_tag() {
+        let mut catalog = SampleCatalog::default();
+        // Assign two sample tags directly (neither is registered in `tag_taxonomy`).
+        catalog.add_tag(Path::new("/tmp/a.wav"), "drums").unwrap();
+        catalog.add_tag(Path::new("/tmp/b.wav"), "perc").unwrap();
+        assert_eq!(
+            catalog.rename_tag("drums", "perc"),
+            Err("destination tag already exists")
+        );
+        // Existing sample tags remain untouched and unmerged.
+        assert!(
+            catalog
+                .tags_for(Path::new("/tmp/a.wav"))
+                .unwrap()
+                .contains("drums")
+        );
+        assert!(
+            catalog
+                .tags_for(Path::new("/tmp/b.wav"))
+                .unwrap()
+                .contains("perc")
+        );
+        assert!(
+            !catalog
+                .tags_for(Path::new("/tmp/a.wav"))
+                .unwrap()
+                .contains("perc")
+        );
     }
 }
