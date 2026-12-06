@@ -371,13 +371,6 @@ impl EditorView {
             if let Some(entity) = keyboard_entity.upgrade() {
                 entity.update(cx, |view, _| view.wake_poll());
             }
-            // A key during the potentially slow helper handshake cancels the
-            // pending quit before the key can alter a project or local draft.
-            if let Some(entity) = keyboard_entity.upgrade()
-                && entity.read(cx).update_preparing()
-            {
-                entity.update(cx, |view, cx| view.cancel_requested_update(cx));
-            }
             // A completed drag can leave this window with no mounted editor
             // focus. Restore it and deliver the first Space press here;
             // subsequent keys, including repeats, take the normal raw-key path.
@@ -391,6 +384,7 @@ impl EditorView {
                     context.contains("hex_text_editing")
                         || context.contains("hex_text_input")
                         || context.contains("hex_browser_search")
+                        || context.contains("hex_update_preparing")
                         || context.contains("hex_device_confirmation")
                         || context.contains("hex_missing_media")
                         || context.contains("hex_issue_report")

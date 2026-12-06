@@ -99,7 +99,21 @@ impl Render for EditorView {
         super::device_automation::reconcile_visible_windows(self);
         let workspace = self.render_workspace(window, cx);
         let device_confirmation_active = self.reconcile_device_insert_confirmation(window, cx);
-        let key_context = if device_confirmation_active {
+        let update_preparing_focus = self.update_preparing().then(|| {
+            let focus = self
+                .persistence
+                .update_flow
+                .focus
+                .get_or_insert_with(|| cx.focus_handle())
+                .clone();
+            if !focus.is_focused(window) {
+                focus.focus(window);
+            }
+            focus
+        });
+        let key_context = if self.update_preparing() {
+            "hex_update_preparing"
+        } else if device_confirmation_active {
             "hex_device_confirmation"
         } else if super::device_panel::source_naming(self) {
             "hex_source_name hex_text_editing"
@@ -150,11 +164,13 @@ impl Render for EditorView {
             self.browser_key_context(window, cx)
         };
         let mut key_context = gpui::KeyContext::parse(key_context).unwrap_or_default();
-        if self.has_arrangement_sections() {
-            key_context.add("hex_arrangement_sections");
-        }
-        if self.interaction.focal_delete.is_picker_open() {
-            key_context.add("hex_mark_menu");
+        if !self.update_preparing() {
+            if self.has_arrangement_sections() {
+                key_context.add("hex_arrangement_sections");
+            }
+            if self.interaction.focal_delete.is_picker_open() {
+                key_context.add("hex_mark_menu");
+            }
         }
         let active_theme = theme::ActiveTheme::get(cx);
         let root = div()
@@ -232,11 +248,14 @@ impl Render for EditorView {
             .children(super::device_panel::picker_overlay(self, window, cx))
             .children(super::device_panel::source_name_overlay(self, cx))
             .children(self.device_insert_confirmation_overlay(window, cx))
-            .when(self.update_preparing(), |root| {
+            .when_some(update_preparing_focus, |root, update_focus| {
                 root.child(
                     div()
                         .modal_mouse()
                         .id("update-preparing-overlay")
+                        .track_focus(&update_focus)
+                        .key_context("hex_update_preparing")
+                        .on_key_down(|_, _, cx| cx.stop_propagation())
                         .absolute()
                         .inset_0()
                         .flex()
@@ -261,8 +280,9 @@ impl Render for EditorView {
                                         .id("cancel-update-preparation")
                                         .cursor_pointer()
                                         .child(theme::text("cancel"))
-                                        .on_click(cx.listener(|view, _, _, cx| {
-                                            view.cancel_requested_update(cx)
+                                        .on_click(cx.listener(|view, _, window, cx| {
+                                            view.cancel_requested_update(cx);
+                                            view.focus.focus(window);
                                         })),
                                 ),
                         ),
@@ -293,6 +313,70 @@ mod tests {
             assert!(view.tracks.gain_lane.draft.is_none());
             assert!(!view.gain_numeric_editing(cx));
             assert_eq!(view.worker_requests_pending, 0);
+        });
+    }
+
+    #[gpui::test]
+    fn update_preparing_and_non_strict_modal_isolation(cx: &mut TestAppContext) {
+        let (handle, entity, _keep_alive) = crate::editor::gain_lane::tests::native::window(cx);
+        let mut visual = VisualTestContext::from_window(handle, cx);
+        visual.run_until_parked();
+
+        // H13: update-preparing-overlay isolates editor and global shortcuts.
+        entity.update(&mut visual, |view, cx| {
+            view.browser.open = false;
+            view.set_test_update_preparing();
+            cx.notify();
+        });
+        visual.run_until_parked();
+        visual.simulate_keystrokes("t");
+        visual.simulate_keystrokes("cmd-,");
+        visual.simulate_keystrokes("cmd-f");
+        visual.run_until_parked();
+        entity.update(&mut visual, |view, cx| {
+            assert!(view.update_preparing());
+            assert_eq!(view.worker_requests_pending, 0);
+            assert!(!view.settings.theme.open);
+            assert!(!view.browser.open);
+            view.cancel_requested_update(cx);
+        });
+        visual.run_until_parked();
+
+        // M16: cmd-f closes cpu_profiler, and cmd-, closes changelog when opening settings.
+        entity.update_in(&mut visual, |view, window, cx| {
+            view.open_cpu_profiler(window, cx);
+            assert!(view.diagnostics.cpu_profiler.is_open());
+        });
+        visual.run_until_parked();
+        visual.simulate_keystrokes("cmd-f");
+        visual.run_until_parked();
+        entity.update_in(&mut visual, |view, window, cx| {
+            assert!(!view.diagnostics.cpu_profiler.is_open());
+            view.open_changelog(window, cx);
+            assert!(view.settings.changelog.is_open());
+        });
+        visual.run_until_parked();
+        visual.simulate_keystrokes("cmd-,");
+        visual.run_until_parked();
+        entity.update(&mut visual, |view, _| {
+            assert!(!view.settings.changelog.is_open());
+            assert!(view.settings.theme.open);
+        });
+
+        // M17: focal_mark_menu_overlay triggers has_foreground_overlay().
+        entity.update_in(&mut visual, |view, window, cx| {
+            view.cancel_theme_settings(window, cx);
+            assert!(!view.has_foreground_overlay());
+            view.interaction.focal_delete.key_hold =
+                Some(crate::editor::focal_points::FocalKeyHold {
+                    anchor: gpui::point(gpui::px(0.0), gpui::px(0.0)),
+                    picker_open: true,
+                    highlighted: 0,
+                    committed: false,
+                    generation: 1,
+                    _hold_task: None,
+                });
+            assert!(view.has_foreground_overlay());
         });
     }
 }

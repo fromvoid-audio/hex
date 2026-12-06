@@ -267,6 +267,7 @@ pub fn popup_with_item_state<T: 'static, A: Clone + 'static>(
     let selected = menu.selected;
     let count = menu.items.len();
     div()
+        .modal_mouse()
         .absolute()
         .inset_0()
         .occlude()
@@ -326,6 +327,9 @@ pub fn popup_with_item_state<T: 'static, A: Clone + 'static>(
                 dismiss(owner, window, cx);
             }),
         )
+        .on_mouse_up(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+        .on_mouse_up(MouseButton::Right, |_, _, cx| cx.stop_propagation())
+        .on_mouse_up(MouseButton::Middle, |_, _, cx| cx.stop_propagation())
         .on_scroll_wheel(|_, _, cx| cx.stop_propagation())
         .children([panel])
 }

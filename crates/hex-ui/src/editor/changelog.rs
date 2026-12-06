@@ -217,6 +217,11 @@ impl EditorView {
         if self.has_strict_blocking_modal() {
             return;
         }
+        if self.settings.changelog.open {
+            self.settings.changelog.focus.focus(window);
+            return;
+        }
+        self.close_non_strict_overlays(window, cx);
         self.settings.changelog.open = true;
         self.settings.changelog.focus.focus(window);
         cx.notify();

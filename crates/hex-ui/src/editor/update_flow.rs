@@ -14,6 +14,7 @@ pub(super) struct State {
     save_under_close_hold: Option<SaveCorrelation>,
     available: bool,
     reported_result: bool,
+    pub(super) focus: Option<gpui::FocusHandle>,
 }
 
 #[derive(Clone, Copy, Default)]
@@ -131,6 +132,18 @@ impl EditorView {
 
     pub(super) fn update_preparing(&self) -> bool {
         matches!(self.persistence.update_flow.phase, Phase::Preparing { .. })
+    }
+
+    #[cfg(all(test, feature = "ui-test-support"))]
+    pub(super) fn set_test_update_preparing(&mut self) {
+        let revision = self.state.as_ref().map_or(0, |s| s.revision);
+        self.persistence.update_flow.phase = Phase::Preparing {
+            id: 99,
+            saved: None,
+            discard: false,
+            generation: self.project_generation,
+            revision,
+        };
     }
 
     pub(super) fn prepare_update_quit(&mut self, discard: bool, cx: &mut Context<Self>) -> bool {

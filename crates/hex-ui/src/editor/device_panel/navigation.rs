@@ -282,7 +282,7 @@ pub(in crate::editor) fn bottom_bar(
                         if !phase.capture() || !open || !bounds.contains(&event.position) {
                             return;
                         }
-                        if super::picker_is_open(entity.read(cx)) {
+                        if entity.read(cx).has_blocking_overlay() {
                             return;
                         }
                         let delta = event.delta.pixel_delta(px(24.0));

@@ -106,21 +106,12 @@ impl EditorView {
                             return;
                         }
                         let view = zoom_entity.read(cx);
-                        if view.settings.theme.open
-                            || view.settings.tuning.open
-                            || view.is_focal_mark_editor_open()
-                            || crate::editor::device_panel::picker_is_open(view)
-                        {
+                        if view.has_blocking_overlay() {
                             return;
                         }
                         cx.stop_propagation();
                         zoom_entity.update(cx, |view, cx| {
-                            if view.interaction.context_menu.is_some()
-                                || view.settings.theme.open
-                                || view.settings.tuning.open
-                                || view.is_focal_mark_editor_open()
-                                || crate::editor::device_panel::picker_is_open(view)
-                            {
+                            if view.has_blocking_overlay() {
                                 return;
                             }
                             if view.zoom_timeline_wheel_at(

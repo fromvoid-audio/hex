@@ -83,9 +83,7 @@ impl EditorView {
             self.settings.theme.focus.focus(window);
             return;
         }
-        if self.controller_input_is_open() {
-            self.close_controller_input_menu(window, cx);
-        }
+        self.close_non_strict_overlays(window, cx);
         self.prepare_controller_settings(cx);
         self.prepare_audio_device_settings(cx);
         #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
