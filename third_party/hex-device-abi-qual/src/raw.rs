@@ -119,8 +119,9 @@ impl RawModule {
         // SAFETY: The symbol name `hex_device_abi_v1_entry` is contractually an
         // `EntryFn` matching `include/hex_device_abi_v1.h`.
         let entry: EntryFn = unsafe { std::mem::transmute(sym) };
+        let expected_vtable_size = std::mem::size_of::<AbiVtableV1>() as u32;
         let mut vtable = AbiVtableV1 {
-            struct_size: std::mem::size_of::<AbiVtableV1>() as u32,
+            struct_size: expected_vtable_size,
             abi_version: 0,
             describe: None,
             parameter_descriptor: None,
@@ -132,9 +133,28 @@ impl RawModule {
         };
         // SAFETY: `vtable` is initialized with its exact `struct_size`.
         let status = AbiStatus::from_i32(unsafe { entry(PACKAGE_ABI_VERSION_V1, &mut vtable) });
-        if status != AbiStatus::Ok
-            || vtable.abi_version != PACKAGE_ABI_VERSION_V1
-            || vtable.describe.is_none()
+        if status != AbiStatus::Ok {
+            // SAFETY: Close handle on failed negotiation.
+            unsafe {
+                libc::dlclose(raw);
+            }
+            return Err(status);
+        }
+        if vtable.struct_size != expected_vtable_size {
+            // SAFETY: Close handle on size mismatch.
+            unsafe {
+                libc::dlclose(raw);
+            }
+            return Err(AbiStatus::SizeMismatch);
+        }
+        let Some(describe_fn) = vtable.describe else {
+            // SAFETY: Close handle on incomplete vtable.
+            unsafe {
+                libc::dlclose(raw);
+            }
+            return Err(AbiStatus::UnsupportedAbi);
+        };
+        if vtable.abi_version != PACKAGE_ABI_VERSION_V1
             || vtable.parameter_descriptor.is_none()
             || vtable.create.is_none()
             || vtable.destroy.is_none()
@@ -146,11 +166,7 @@ impl RawModule {
             unsafe {
                 libc::dlclose(raw);
             }
-            return Err(if status == AbiStatus::Ok {
-                AbiStatus::UnsupportedAbi
-            } else {
-                status
-            });
+            return Err(AbiStatus::UnsupportedAbi);
         }
 
         let mut descriptor = AbiDescriptor {
@@ -173,10 +189,8 @@ impl RawModule {
             reserved1: 0,
             type_id: [0u8; 128],
         };
-        // SAFETY: `vtable.describe` was verified non-null above.
-        let desc_status = AbiStatus::from_i32(unsafe {
-            (vtable.describe.expect("checked non-null"))(&mut descriptor)
-        });
+        // SAFETY: `describe_fn` was verified non-null above.
+        let desc_status = AbiStatus::from_i32(unsafe { describe_fn(&mut descriptor) });
         if desc_status != AbiStatus::Ok {
             // SAFETY: Close handle on describe failure.
             unsafe {
@@ -238,7 +252,7 @@ impl RawModule {
     }
 
     pub(crate) fn create_instance(&self, sample_rate: u32) -> Result<RawInstance, AbiStatus> {
-        if !(8_000..=384_000).contains(&sample_rate) {
+        if !hex_lattice_contract::is_supported_package_abi_sample_rate(sample_rate) {
             return Err(AbiStatus::InvalidRate);
         }
         let create = self.handle.vtable.create.ok_or(AbiStatus::UnsupportedAbi)?;
@@ -268,6 +282,9 @@ impl RawInstance {
             .set_state
             .ok_or(AbiStatus::UnsupportedAbi)?;
         let len = u32::try_from(bytes.len()).map_err(|_| AbiStatus::InvalidState)?;
+        if len > self.handle.descriptor.max_state_bytes {
+            return Err(AbiStatus::InvalidState);
+        }
         // SAFETY: `self.ptr` is live and `bytes` stays borrowed for the call.
         let status = AbiStatus::from_i32(unsafe { f(self.ptr, bytes.as_ptr(), len) });
         if status == AbiStatus::Ok {
@@ -283,19 +300,21 @@ impl RawInstance {
             .vtable
             .get_state
             .ok_or(AbiStatus::UnsupportedAbi)?;
-        let cap = u32::try_from(out.len()).map_err(|_| AbiStatus::InvalidArg)?;
+        let bounded_cap = out
+            .len()
+            .min(self.handle.descriptor.max_state_bytes as usize);
+        let cap = u32::try_from(bounded_cap).map_err(|_| AbiStatus::InvalidArg)?;
         let mut written = 0u32;
-        // SAFETY: `self.ptr` is live and `out` stays mutably borrowed for the call.
+        // SAFETY: `self.ptr` is live and `out[..bounded_cap]` stays mutably borrowed for the call.
         let status =
             AbiStatus::from_i32(unsafe { f(self.ptr, out.as_mut_ptr(), cap, &mut written) });
         if status != AbiStatus::Ok {
             return Err(status);
         }
-        let len = written as usize;
-        if len > out.len() {
+        if written > self.handle.descriptor.max_state_bytes || (written as usize) > out.len() {
             return Err(AbiStatus::InvalidState);
         }
-        Ok(len)
+        Ok(written as usize)
     }
 
     pub(crate) fn process(
@@ -315,6 +334,31 @@ impl RawInstance {
             u32::try_from(note_events.len()).map_err(|_| AbiStatus::InvalidArg)?,
         );
         ctx.validate()?;
+        for &[l, r] in input {
+            if !l.is_finite() || !r.is_finite() {
+                return Err(AbiStatus::InvalidArg);
+            }
+        }
+        let mut prev_param_offset = 0u32;
+        for (idx, event) in param_events.iter().enumerate() {
+            if event.sample_offset >= ctx.frames
+                || (idx > 0 && event.sample_offset < prev_param_offset)
+                || event.parameter_id == 0
+                || !event.value.is_finite()
+                || event.reserved != 0
+            {
+                return Err(AbiStatus::InvalidArg);
+            }
+            prev_param_offset = event.sample_offset;
+        }
+        let mut prev_note_offset = 0u32;
+        for (idx, event) in note_events.iter().enumerate() {
+            event.validate(ctx.frames)?;
+            if idx > 0 && event.sample_offset < prev_note_offset {
+                return Err(AbiStatus::InvalidArg);
+            }
+            prev_note_offset = event.sample_offset;
+        }
         let f = self
             .handle
             .vtable

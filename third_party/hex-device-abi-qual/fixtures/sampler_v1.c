@@ -213,6 +213,13 @@ static int32_t sampler_set_state(void* instance, const uint8_t* bytes, uint32_t 
         !isfinite(tmp.release) || tmp.release < 0.0f || tmp.release > 1.0f) {
         return HEX_ABI_INVALID_STATE;
     }
+    for (uint32_t v = 0u; v < MAX_VOICES; ++v) {
+        if (!isfinite(tmp.voices[v].src_pos) || tmp.voices[v].src_pos < 0.0 ||
+            !isfinite(tmp.voices[v].velocity) || tmp.voices[v].velocity < 0.0f ||
+            !isfinite(tmp.voices[v].env_level) || tmp.voices[v].env_level < 0.0f) {
+            return HEX_ABI_INVALID_STATE;
+        }
+    }
     SamplerPkgState* st = (SamplerPkgState*)instance;
     uint32_t sr = st->sample_rate;
     memcpy(st, &tmp, sizeof(SamplerPkgState));
@@ -240,7 +247,7 @@ static void read_sample_linear(
 ) {
     *out_l = 0.0f;
     *out_r = 0.0f;
-    if (!res || !res->samples || res->meta.frame_count == 0u || pos < 0.0) {
+    if (!res || !res->samples || res->meta.frame_count == 0u || !isfinite(pos) || pos < 0.0) {
         return;
     }
     uint64_t idx0 = (uint64_t)pos;

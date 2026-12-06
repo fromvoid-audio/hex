@@ -185,6 +185,17 @@ impl InstalledInstrumentRuntime {
         if events.len() > PACKAGE_ABI_MAX_NOTE_EVENTS as usize {
             return Err(NativeInstrumentRuntimeError::EventCapacityExceeded);
         }
+        if self.faulted {
+            let mut last_offset = 0usize;
+            for &ev in events {
+                let offset = ev.frame_offset();
+                if offset >= frame_count || offset < last_offset {
+                    return Err(NativeInstrumentRuntimeError::InvalidEventBatch);
+                }
+                last_offset = offset;
+            }
+            return Ok(());
+        }
         let mut active = self.active_occurrences;
         let mut last_offset = 0usize;
         for &ev in events {

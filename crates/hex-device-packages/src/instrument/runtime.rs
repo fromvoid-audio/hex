@@ -96,6 +96,12 @@ impl InstalledInstrumentRuntime {
             .position(|desc| desc.id == id)
     }
 
+    fn enter_faulted(&mut self) {
+        self.faulted = true;
+        self.active_occurrences.fill(None);
+        self.tail_frames_remaining = 0;
+    }
+
     fn process_with_optional_automation(
         &mut self,
         events: &[NativeInstrumentEvent],
@@ -153,7 +159,7 @@ impl InstalledInstrumentRuntime {
                 )
                 .is_err()
                 {
-                    self.faulted = true;
+                    self.enter_faulted();
                     return;
                 }
                 for i in 0..chunk_len {
@@ -221,7 +227,7 @@ impl InstalledInstrumentRuntime {
             )
             .is_err()
             {
-                self.faulted = true;
+                self.enter_faulted();
                 return;
             }
             for i in 0..chunk_len {
@@ -396,18 +402,23 @@ impl MutableInstrumentRuntime for InstalledInstrumentRuntime {
         }
         if let Some(inst) = self.instance.as_mut()
             && (param_count > 0 || note_count > 0)
+            && inst
+                .process(
+                    &self.silence_in[..1],
+                    &mut self.audio_scratch[..1],
+                    &self.param_scratch[..param_count],
+                    &self.note_scratch[..note_count],
+                )
+                .is_err()
         {
-            let _ = inst.process(
-                &self.silence_in[..1],
-                &mut self.audio_scratch[..1],
-                &self.param_scratch[..param_count],
-                &self.note_scratch[..note_count],
-            );
+            self.enter_faulted();
         }
     }
 
     fn is_quiescent(&self) -> bool {
-        self.active_occurrences.iter().all(Option::is_none) && self.tail_frames_remaining == 0
+        self.faulted
+            || (self.active_occurrences.iter().all(Option::is_none)
+                && self.tail_frames_remaining == 0)
     }
 
     fn can_copy_history_from(&self, _previous: &dyn MutableInstrumentRuntime) -> bool {

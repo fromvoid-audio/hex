@@ -117,6 +117,12 @@ static int32_t res_set_state(void* instance, const uint8_t* bytes, uint32_t len)
         tmp.release_frames > (float)MAX_TAIL_FRAMES) {
         return HEX_ABI_INVALID_STATE;
     }
+    for (uint32_t v = 0u; v < MAX_VOICES; ++v) {
+        if (!isfinite(tmp.voices[v].src_pos) || tmp.voices[v].src_pos < 0.0 ||
+            !isfinite(tmp.voices[v].velocity) || tmp.voices[v].velocity < 0.0f) {
+            return HEX_ABI_INVALID_STATE;
+        }
+    }
     ResPlayerState* st = (ResPlayerState*)instance;
     uint32_t sr = st->sample_rate;
     memcpy(st, &tmp, sizeof(ResPlayerState));
@@ -144,7 +150,7 @@ static void sample_borrowed_resource(
 ) {
     *out_l = 0.0f;
     *out_r = 0.0f;
-    if (!res || !res->samples || res->meta.frame_count == 0u || src_pos < 0.0) {
+    if (!res || !res->samples || res->meta.frame_count == 0u || !isfinite(src_pos) || src_pos < 0.0) {
         return;
     }
     uint64_t idx0 = (uint64_t)src_pos;
