@@ -304,6 +304,11 @@ inline bool handle_lifecycle_op(Session& session, Reader& r, const std::vector<u
           job.plugin = session.plugin;
           job.host = &session.host;
           session.worker.submit(job);
+          if (job.ok) {
+            session.processing = true;
+            session.sleeping = false;
+            session.log_lifecycle("start audio");
+          }
           std::string bound_err;
           if (!job.ok || !session.host.is_bounded(bound_err)) {
             session.faulted = true;
@@ -311,9 +316,6 @@ inline bool handle_lifecycle_op(Session& session, Reader& r, const std::vector<u
                         !job.ok ? job.error : bound_err);
             break;
           }
-          session.processing = true;
-          session.sleeping = false;
-          session.log_lifecycle("start audio");
           Writer body;
           write_ok(expected_gen, op_gen, opcode, body);
           break;
