@@ -116,28 +116,36 @@ struct Owner  {
   IConnectionPoint* controller_cp=nullptr;
   IProcessContextRequirements* context_requirements=nullptr;
   bool ci=false,ei=false,handler=false,cconnect=false,econnect=false,in=false,out=false,active=false,processing=false;
-  bool failed=false;
+  bool failed=false,trace_overflow=false;
   std::vector<std::string> trace;
   Stream component_in,controller_in,sync,component_out,controller_out;
   void record(const char* s) {
     check(trace.size()<128,"lifecycle capacity");
     trace.emplace_back(s);
   }
+  void record_cleanup(const char* s) noexcept {
+    try {
+      if(trace.size()<128) trace.emplace_back(s);
+      else trace_overflow=true;
+    }catch(...) {
+      failed=true;
+    }
+  }
   void step(tresult result,const char* s) {
     ok(result,s);
     record(s);
   }
-  template<class T> void release(T*& p,const char* s) {
+  template<class T> void release(T*& p,const char* s) noexcept {
     if(p) {
       p->release();
       p=nullptr;
-      record(s);
+      record_cleanup(s);
     }
   }
   void cleanup() {
-    auto stop=[&](tresult v,const char* s) {
+    auto stop=[&](tresult v,const char* s) noexcept {
       if(v!=kResultOk)failed=true;
-      record(s);
+      record_cleanup(s);
     };
     if(processing) {
       stop(processor->setProcessing(false),"stop-processing");
@@ -185,13 +193,14 @@ struct Owner  {
     if(entered) {
       if(!exit())failed=true;
       entered=false;
-      record("module-exit");
+      record_cleanup("module-exit");
     }
     if(library) {
       if(dlclose(library)!=0)failed=true;
       library=nullptr;
-      record("module-unload");
+      record_cleanup("module-unload");
     }
+    check(!trace_overflow,"lifecycle capacity");
     check(host.refs==1&&host.messages==0&&host.balanced()&&!host.fault,"host ownership/callback refusal");
     for(auto stream: {
       &component_in,&controller_in,&sync,&component_out,&controller_out
