@@ -59,12 +59,16 @@ class HostMessage final : public IMessage, public IAttributeList {
         double floating=0;
         TChar text[HOST_TEXT_UNITS+1]{};
         std::array<unsigned char,HOST_INLINE_BINARY_BYTES> binary{};
-        std::unique_ptr<unsigned char[]> large_binary;
+        bool uses_large=false;
+        uint32 large_offset=0;
         uint32 large_capacity=0;
         uint32 length=0;
     };
     std::array<Attribute,HOST_ATTRIBUTE_COUNT> values{};
-    size_t large_binary_bytes=0;
+    // Preallocated fixed pool owned for the lifetime of Host so setBinary/acquire
+    // never call new[] or delete[] on any thread, including the audio lane.
+    std::array<unsigned char,HOST_BINARY_BYTES> large_pool{};
+    uint32 large_pool_used=0;
     std::atomic<uint32> references{0};
     FUnknown* owner=nullptr;
     HostMessageDiagnostics* diagnostics=nullptr;
@@ -73,9 +77,41 @@ class HostMessage final : public IMessage, public IAttributeList {
     char message_id[HOST_IDENTIFIER_BYTES+1]{};
     bool on_payload_thread() const { return pthread_equal(payload_thread,pthread_self()); }
     void clear_large_binary(Attribute& value) {
-        large_binary_bytes-=value.large_capacity;
+        if (value.uses_large && value.large_offset + value.large_capacity == large_pool_used) {
+            large_pool_used=value.large_offset;
+        }
+        value.uses_large=false;
+        value.large_offset=0;
         value.large_capacity=0;
-        value.large_binary.reset();
+    }
+    void compact_large_pool(const Attribute* skip) {
+        std::array<Attribute*,HOST_ATTRIBUTE_COUNT> active{};
+        size_t active_count=0;
+        for (auto& entry:values) {
+            if (&entry!=skip && entry.kind==Kind::Binary && entry.uses_large && entry.large_capacity>0) {
+                active[active_count++]=&entry;
+            }
+        }
+        for (size_t i=1;i<active_count;++i) {
+            Attribute* cur=active[i];
+            size_t j=i;
+            while (j>0 && active[j-1]->large_offset>cur->large_offset) {
+                active[j]=active[j-1];
+                --j;
+            }
+            active[j]=cur;
+        }
+        uint32 cursor=0;
+        for (size_t i=0;i<active_count;++i) {
+            Attribute* entry=active[i];
+            if (entry->large_offset!=cursor) {
+                std::memmove(large_pool.data()+cursor,large_pool.data()+entry->large_offset,entry->length);
+                entry->large_offset=cursor;
+            }
+            entry->large_capacity=entry->length;
+            cursor+=entry->length;
+        }
+        large_pool_used=cursor;
     }
     bool can_read_payload() const {
         if(on_payload_thread()) return true;
@@ -101,18 +137,29 @@ public:
         owner->addRef();
         payload_thread=pthread_self();
         for (auto& value:values) {
-            clear_large_binary(value);
+            value.uses_large=false;
+            value.large_offset=0;
+            value.large_capacity=0;
+            value.length=0;
             value.kind=Kind::Empty;
         }
+        large_pool_used=0;
         attributes_only=attributes; named=false; message_id[0]=0;
         if(diagnostics && !attributes) diagnostics->messages.fetch_add(1,std::memory_order_relaxed);
         return true;
     }
     uint32 PLUGIN_API addRef() override { return ++references; }
     uint32 PLUGIN_API release() override {
-        const auto remaining=--references;
-        if (!remaining) owner->release();
-        return remaining;
+        uint32 current=references.load(std::memory_order_acquire);
+        while (current>0) {
+            if (references.compare_exchange_weak(
+                    current,current-1,std::memory_order_acq_rel,std::memory_order_acquire)) {
+                const uint32 remaining=current-1;
+                if (!remaining && owner) owner->release();
+                return remaining;
+            }
+        }
+        return 0;
     }
     tresult PLUGIN_API queryInterface(const TUID iid,void** out) override {
         if (!out) return kInvalidArgument;
@@ -179,20 +226,30 @@ public:
         if(size<=value->binary.size()) {
             if(size) std::memmove(value->binary.data(),bytes,size);
             clear_large_binary(*value);
-        } else if(size<=value->large_capacity) {
-            std::memmove(value->large_binary.get(),bytes,size);
-        } else {
-            // Only the creating thread can mutate a message, and Host
-            // refuses creation on the SDK PCM lane. Keep the old allocation
-            // valid until after copying, since the caller can pass a borrow.
-            const auto retained=large_binary_bytes-value->large_capacity;
-            if(size>HOST_BINARY_BYTES-retained) return kOutOfMemory;
-            std::unique_ptr<unsigned char[]> replacement(new(std::nothrow) unsigned char[size]);
-            if(!replacement) return kOutOfMemory;
-            std::memcpy(replacement.get(),bytes,size);
-            value->large_binary=std::move(replacement);
+        } else if(value->uses_large && size<=value->large_capacity) {
+            std::memmove(large_pool.data()+value->large_offset,bytes,size);
+        } else if(value->uses_large &&
+                  value->large_offset+value->large_capacity==large_pool_used &&
+                  size<=HOST_BINARY_BYTES-value->large_offset) {
+            std::memmove(large_pool.data()+value->large_offset,bytes,size);
             value->large_capacity=size;
-            large_binary_bytes=retained+size;
+            large_pool_used=value->large_offset+size;
+        } else {
+            const auto* raw_bytes=static_cast<const unsigned char*>(bytes);
+            const bool aliases_pool=raw_bytes &&
+                raw_bytes>=large_pool.data() &&
+                raw_bytes<large_pool.data()+HOST_BINARY_BYTES;
+            if(size>HOST_BINARY_BYTES-large_pool_used) {
+                if(aliases_pool) return kOutOfMemory;
+                compact_large_pool(value);
+                if(size>HOST_BINARY_BYTES-large_pool_used) return kOutOfMemory;
+            }
+            const uint32 dst_offset=large_pool_used;
+            std::memmove(large_pool.data()+dst_offset,bytes,size);
+            value->uses_large=true;
+            value->large_offset=dst_offset;
+            value->large_capacity=size;
+            large_pool_used=dst_offset+size;
         }
         value->length=size; value->kind=Kind::Binary;
         if(diagnostics) diagnostics->binary_writes.fetch_add(1,std::memory_order_relaxed);
@@ -205,7 +262,8 @@ public:
             if(diagnostics) diagnostics->binary_misses.fetch_add(1,std::memory_order_relaxed);
             return kResultFalse;
         }
-        bytes=value->large_binary?value->large_binary.get():value->binary.data(); size=value->length;
+        bytes=value->uses_large?(large_pool.data()+value->large_offset):value->binary.data();
+        size=value->length;
         if(diagnostics) diagnostics->binary_reads.fetch_add(1,std::memory_order_relaxed);
         return kResultOk;
     }
