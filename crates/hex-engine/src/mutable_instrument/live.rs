@@ -441,6 +441,7 @@ impl MutableInstrumentTrackRuntime {
                             .ok_or(MutableInstrumentRuntimeError::Arithmetic)?;
                         voice.release_origin = Some(origin);
                         voice.quiet_age = Some(quiet);
+                        voice.release_requested = false;
                         live.push(NativeInstrumentEvent::NoteOff {
                             frame_offset,
                             occurrence_id: id,
@@ -540,6 +541,7 @@ impl MutableInstrumentTrackRuntime {
                 let id = voice.id;
                 voice.release_origin = Some(origin);
                 voice.quiet_age = Some(quiet);
+                voice.release_requested = false;
                 live.push(NativeInstrumentEvent::NoteOff {
                     frame_offset: 0,
                     occurrence_id: id,
@@ -713,5 +715,155 @@ mod tests {
         assert_eq!(ledger.primary[0].unwrap().input.generation, 9);
         assert_eq!(ledger.primary[0].unwrap().token, 1);
         assert_eq!(ledger.primary[0].unwrap().id, 7);
+    }
+
+    #[test]
+    fn explicit_note_off_and_release_live_input_clear_pending_release_requested() {
+        let mut editor =
+            hex_project::Editor::new(hex_project::Project::new(48_000).unwrap(), 4).unwrap();
+        let hex_project::Created::Track(track) = editor
+            .execute(hex_project::Command::from(
+                hex_project::MidiCommand::AddMidiTrack {
+                    name: "live".into(),
+                },
+            ))
+            .unwrap()
+        else {
+            panic!("track");
+        };
+        let pcm = [0.25_f32; 256];
+        let view = hex_lattice::DeviceResourceView {
+            slot: hex_lattice_contract::DeviceAssetSlot::new(1).unwrap(),
+            identity: hex_lattice::DeviceResourceIdentity {
+                asset: hex_lattice_contract::DeviceAssetKey::new(1).unwrap(),
+                content: [2; 32],
+                derivation_version: 1,
+                derivation: [3; 32],
+            },
+            sample_rate: 8_000,
+            pcm: hex_lattice::DeviceResourcePcm::Mono(&pcm),
+        };
+        let settings = hex_devices::sampler::Settings::new(hex_devices::sampler::Region {
+            start: 0,
+            end: pcm.len(),
+        });
+        let factory = hex_devices::sampler::PreparedSamplerPlan::new(
+            hex_devices::sampler::SampleShape::new(
+                pcm.len(),
+                8_000,
+                hex_devices::sampler::SampleChannels::Mono,
+            )
+            .unwrap(),
+            8_000,
+            settings,
+        )
+        .unwrap()
+        .bind_source_on_control(view)
+        .unwrap()
+        .prepare_runtime_on_control(4, 259, &hex_lattice::TuningTable::default())
+        .unwrap();
+        let mut runtime = MutableInstrumentTrackRuntime::new(&factory, 8_000).unwrap();
+        runtime.enable_source_live();
+        let input = LiveInputId {
+            track,
+            generation: 1,
+        };
+
+        // 1. stage_live_events(NoteOff) clears release_requested = false.
+        runtime.begin_block();
+        runtime
+            .stage_live_events(
+                input,
+                &[NativeInstrumentEvent::NoteOn {
+                    frame_offset: 0,
+                    occurrence_id: 1,
+                    pitch: 60,
+                    velocity: 100,
+                }],
+                None,
+            )
+            .unwrap();
+        {
+            let live = runtime.live.as_mut().unwrap();
+            live.primary = live.scratch;
+        }
+        runtime.release_live_contributor(track);
+        assert!(!runtime.committed_live_gates_released());
+
+        runtime.begin_block();
+        runtime
+            .stage_live_events(
+                input,
+                &[NativeInstrumentEvent::NoteOff {
+                    frame_offset: 8,
+                    occurrence_id: 1,
+                }],
+                None,
+            )
+            .unwrap();
+        {
+            let tail = runtime.max_release_tail_frames();
+            let live = runtime.live.as_mut().unwrap();
+            live.emit_requested(tail).unwrap();
+            live.primary = live.scratch;
+        }
+        assert!(
+            runtime.committed_live_gates_released(),
+            "stage_live_events(NoteOff) must clear release_requested when setting quiet_age"
+        );
+        assert!(
+            runtime
+                .live
+                .as_ref()
+                .unwrap()
+                .primary
+                .iter()
+                .flatten()
+                .all(|voice| !voice.release_requested && voice.quiet_age.is_some())
+        );
+
+        // 2. release_live_input clears release_requested = false.
+        runtime.begin_block();
+        runtime
+            .stage_live_events(
+                input,
+                &[NativeInstrumentEvent::NoteOn {
+                    frame_offset: 0,
+                    occurrence_id: 2,
+                    pitch: 64,
+                    velocity: 100,
+                }],
+                None,
+            )
+            .unwrap();
+        {
+            let live = runtime.live.as_mut().unwrap();
+            live.primary = live.scratch;
+        }
+        runtime.release_live_contributor(track);
+        assert!(!runtime.committed_live_gates_released());
+
+        runtime.begin_block();
+        runtime.release_live_input(input).unwrap();
+        {
+            let tail = runtime.max_release_tail_frames();
+            let live = runtime.live.as_mut().unwrap();
+            live.emit_requested(tail).unwrap();
+            live.primary = live.scratch;
+        }
+        assert!(
+            runtime.committed_live_gates_released(),
+            "release_live_input must clear release_requested when setting quiet_age"
+        );
+        assert!(
+            runtime
+                .live
+                .as_ref()
+                .unwrap()
+                .primary
+                .iter()
+                .flatten()
+                .all(|voice| !voice.release_requested && voice.quiet_age.is_some())
+        );
     }
 }

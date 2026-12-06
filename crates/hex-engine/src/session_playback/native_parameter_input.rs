@@ -438,6 +438,18 @@ impl crate::SessionPlayback {
         {
             return Err(Invalid("live parameter preview target is not current"));
         }
+        if let Some(previous) = self.native_input.live_native_input.live_preview
+            && previous
+                .operation_for(hex_lattice_contract::DeviceAutomationTarget::HostOutputGain)
+                .is_some()
+            && (previous.identity != batch.identity
+                || batch
+                    .operation_for(hex_lattice_contract::DeviceAutomationTarget::HostOutputGain)
+                    .is_none())
+            && let Some(chain) = self.effect_chain_for_owner_mut(previous.identity.owner())
+        {
+            chain.invalidate_transient_output_gain(previous.identity);
+        }
         self.native_input.live_native_input.live_preview = Some(batch);
         Ok(())
     }
@@ -1210,7 +1222,7 @@ pub(super) mod tests {
 
         // 1. Playing mode: zero-swap paired EQ live preview + smooth Clear restoration.
         let mut playing = SessionPlayback::new(Arc::clone(&playing_revision)).unwrap();
-        let mut baseline = SessionPlayback::new(playing_revision).unwrap();
+        let mut baseline = SessionPlayback::new(Arc::clone(&playing_revision)).unwrap();
         playing.apply(SessionPlaybackCommand::Play).unwrap();
         baseline.apply(SessionPlaybackCommand::Play).unwrap();
         assert!(playing.supports_live_parameter_preview(batch));
@@ -1304,5 +1316,52 @@ pub(super) mod tests {
         );
         assert!(paused.set_live_parameter_preview(bad_batch).is_err());
         assert_eq!(paused.live_parameter_preview(), Some(batch));
+
+        // H5: replacing a live_preview containing HostOutputGain with a batch that
+        // omits HostOutputGain invalidates the displaced latched output-gain ramp.
+        let mut gain_preview = SessionPlayback::new(playing_revision).unwrap();
+        gain_preview.apply(SessionPlaybackCommand::Play).unwrap();
+        let gain_batch = NativeTransientBatch::single(
+            identity,
+            NativeTransientOperation::Set(NativeTransientValue::HostOutputGain(
+                hex_lattice_contract::HostGain::from_db(-20.0).unwrap(),
+            )),
+        );
+        gain_preview.set_live_parameter_preview(gain_batch).unwrap();
+        let mut gained_block = [[0.0_f32; 2]; 256];
+        for _ in 0..4 {
+            gain_preview.render(&mut gained_block).unwrap();
+        }
+        let peak_gained = gained_block
+            .iter()
+            .map(|f| f[0].abs())
+            .fold(0.0_f32, f32::max);
+        assert!(
+            peak_gained < 0.05,
+            "preview gain should attenuate 0.2 sine to ~0.02 (peak={peak_gained})"
+        );
+
+        // Switch directly to a frequency-only preview without calling clear_live_parameter_preview.
+        let freq_only_batch = NativeTransientBatch::single(
+            identity,
+            NativeTransientOperation::Set(NativeTransientValue::Parameter {
+                id: node_id.parameter(NodeParameter::Frequency).unwrap(),
+                value: ParameterValue::Float(1_000.0),
+            }),
+        );
+        gain_preview
+            .set_live_parameter_preview(freq_only_batch)
+            .unwrap();
+        for _ in 0..8 {
+            gain_preview.render(&mut gained_block).unwrap();
+        }
+        let peak_restored = gained_block
+            .iter()
+            .map(|f| f[0].abs())
+            .fold(0.0_f32, f32::max);
+        assert!(
+            peak_restored > 0.18,
+            "displaced HostOutputGain ramp must invalidate when replaced by a non-gain batch (peak={peak_restored})"
+        );
     }
 }
