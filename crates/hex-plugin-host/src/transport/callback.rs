@@ -718,6 +718,78 @@ impl Callback {
     }
 }
 
+fn is_release_midi_event(event: &MidiEvent) -> bool {
+    let status = event.bytes[0] & 0xf0;
+    status == 0x80
+        || (status == 0x90 && event.bytes[2] == 0)
+        || (status == 0xb0
+            && (matches!(event.bytes[1], 120 | 123)
+                || (event.bytes[1] == 64 && event.bytes[2] < 64)))
+}
+
+fn merge_stale_releases(
+    stale_releases: &Events,
+    mut cleanup_channels: u16,
+    current: &mut InputEvents,
+) {
+    if stale_releases.as_slice().is_empty() && cleanup_channels == 0 {
+        return;
+    }
+    let mut merged = InputEvents::default();
+    let mut current_releases = 0usize;
+    for event in current.as_slice() {
+        if is_release_midi_event(event) {
+            current_releases += 1;
+        }
+    }
+    // Emit latched channel All-Notes-Off cleanups first at frame 0.
+    for channel in 0u8..16 {
+        let bit = 1u16 << channel;
+        if (cleanup_channels & bit) == 0 {
+            continue;
+        }
+        let all_notes_off = MidiEvent {
+            frame: 0,
+            bytes: [0xb0 | channel, 123, 0],
+            len: 3,
+            note_id: None,
+            is_live: false,
+        };
+        if merged.as_slice().len() < MAX_EVENTS && merged.push(all_notes_off).is_ok() {
+            cleanup_channels &= !bit;
+        }
+    }
+    // Emit frame-0 deferred releases from discarded stale replies next.
+    for &event in stale_releases.as_slice() {
+        if merged.as_slice().len() >= MAX_EVENTS || merged.push(event).is_err() {
+            let channel = event.bytes[0] & 0x0f;
+            if merged.as_slice().len() < MAX_EVENTS {
+                let _ = merged.push(MidiEvent {
+                    frame: 0,
+                    bytes: [0xb0 | channel, 123, 0],
+                    len: 3,
+                    note_id: None,
+                    is_live: false,
+                });
+            }
+        }
+    }
+    // Append current reply events in monotonic order, reserving capacity for current releases.
+    let free = MAX_EVENTS.saturating_sub(merged.as_slice().len());
+    let mut non_release_budget = free.saturating_sub(current_releases);
+    for &event in current.as_slice() {
+        if merged.as_slice().len() >= MAX_EVENTS {
+            break;
+        }
+        if is_release_midi_event(&event) {
+            let _ = merged.push(event);
+        } else if non_release_budget > 0 && merged.push(event).is_ok() {
+            non_release_budget -= 1;
+        }
+    }
+    *current = merged;
+}
+
 pub(super) fn stage_reply(
     replies: &mut Consumer<OutputReply>,
     revoked: &Revocation,
@@ -727,24 +799,25 @@ pub(super) fn stage_reply(
     state: &mut State,
     expected: u64,
 ) -> Result<(), Fault> {
-    let validate = |reply: &OutputReply, sequence| {
-        if conceal_output_gap && !reply.block.events.as_slice().is_empty() {
-            return Err(Fault::InvalidEvents);
-        }
-        reply.valid(binding, quantum, sequence)
-    };
     if state.next_output_reply > expected {
         return Err(Fault::Protocol);
     }
+    let mut stale_releases = Events::default();
+    let mut stale_cleanup_channels = 0u16;
     // At most MAX_CONCEALED_OUTPUT_GAPS stale replies and the current reply can
     // be consumed in one callback. Validate every sequence before discarding its PCM and facts.
     for _ in 0..=MAX_CONCEALED_OUTPUT_GAPS {
         match replies.pop() {
-            Ok(reply) => {
-                validate(&reply, state.next_output_reply)?;
+            Ok(mut reply) => {
+                reply.valid(binding, quantum, state.next_output_reply)?;
                 let sequence = state.next_output_reply;
                 state.next_output_reply = sequence.checked_add(1).ok_or(Fault::Exhausted)?;
                 if sequence == expected {
+                    merge_stale_releases(
+                        &stale_releases,
+                        stale_cleanup_channels,
+                        &mut reply.block.events,
+                    );
                     state.output = reply;
                     state.output_event_cursor = 0;
                     state.output_parameter_cursor = 0;
@@ -752,13 +825,24 @@ pub(super) fn stage_reply(
                     state.consecutive_output_gaps = 0;
                     return Ok(());
                 }
+                for &event in reply.block.events.as_slice() {
+                    if is_release_midi_event(&event) {
+                        let mut deferred = event;
+                        deferred.frame = 0;
+                        if stale_releases.push(deferred).is_err() {
+                            stale_cleanup_channels |= 1u16 << (deferred.bytes[0] & 0x0f);
+                        }
+                    }
+                }
             }
             Err(_)
                 if conceal_output_gap
                     && state.consecutive_output_gaps < MAX_CONCEALED_OUTPUT_GAPS =>
             {
+                let mut empty = Block::empty(binding, quantum);
+                merge_stale_releases(&stale_releases, stale_cleanup_channels, &mut empty.events);
                 state.output = OutputReply {
-                    block: Block::empty(binding, quantum),
+                    block: empty,
                     manual: None,
                     editor: None,
                 };

@@ -2470,3 +2470,140 @@ fn revoke_for_stop_marks_live_endpoint_without_fault_and_never_masks_prior_fault
     assert!(!worker_control.was_revoked_for_stop());
     assert_eq!(worker_control.take_callback_fault(), None);
 }
+
+#[test]
+fn native_conceal_gap_channels_deliver_output_midi_and_preserve_stale_releases() {
+    // 1. Live dense effect channel (conceal_output_gap = true) accepts valid output MIDI.
+    let (control, mut callback, mut worker) =
+        dense_effect_channel_from_completed_prefix(BINDING, 8, 0).expect("open dense channel");
+    let mut output = [[0.0; 2]; 8];
+    let mut out_events = Events::default();
+    let stage_one = |cb: &mut DenseEffectCallback, out: &mut [[f32; 2]; 8], ev: &mut Events| {
+        cb.begin_physical_callback(8).unwrap();
+        let concealed = cb
+            .stage_effect_pcm_and_events_segment(
+                EffectSegment {
+                    frame_offset: 0,
+                    input: &[[0.25; 2]; 8],
+                    sidechain: None,
+                    events: &[],
+                    parameters: &[],
+                    output: out,
+                    timing: SegmentTiming {
+                        playing: None,
+                        at: |_| None,
+                    },
+                    origins: EffectSegmentOrigins::default(),
+                },
+                None,
+                ev,
+            )
+            .unwrap();
+        cb.finish(true).unwrap();
+        concealed
+    };
+
+    // Prime 2Q pipeline (sequences 0 and 1).
+    assert_eq!(stage_one(&mut callback, &mut output, &mut out_events), None);
+    let mut reply0 = worker.receive().unwrap().unwrap();
+    let note_on = MidiEvent {
+        frame: 2,
+        bytes: [0x90, 60, 100],
+        len: 3,
+        note_id: None,
+        is_live: false,
+    };
+    reply0.events.push(note_on).unwrap();
+    worker.complete(reply0).unwrap();
+
+    assert_eq!(stage_one(&mut callback, &mut output, &mut out_events), None);
+    let mut reply1 = worker.receive().unwrap().unwrap();
+    let stale_note_off = MidiEvent {
+        frame: 5,
+        bytes: [0x80, 60, 0],
+        len: 3,
+        note_id: None,
+        is_live: false,
+    };
+    reply1.events.push(stale_note_off).unwrap();
+
+    // Callback 2 expects reply 0 -> delivers note_on at frame 2 without faulting.
+    assert_eq!(stage_one(&mut callback, &mut output, &mut out_events), None);
+    assert!(!control.is_revoked());
+    assert_eq!(out_events.as_slice(), &[note_on]);
+
+    // Callback 3 expects reply 1, which hasn't been completed yet -> concealed gap.
+    assert_eq!(
+        stage_one(&mut callback, &mut output, &mut out_events),
+        Some((0, 8))
+    );
+    assert!(out_events.as_slice().is_empty());
+
+    // Worker completes stale reply 1 (with NoteOff at frame 5) and current reply 2 (NoteOn at frame 3).
+    worker.complete(reply1).unwrap();
+    let mut reply2 = worker.receive().unwrap().unwrap();
+    let next_on = MidiEvent {
+        frame: 3,
+        bytes: [0x90, 64, 90],
+        len: 3,
+        note_id: None,
+        is_live: false,
+    };
+    reply2.events.push(next_on).unwrap();
+    worker.complete(reply2).unwrap();
+
+    // Callback 4 expects reply 2 -> preserves stale NoteOff rebased to frame 0 ahead of reply 2's NoteOn.
+    assert_eq!(stage_one(&mut callback, &mut output, &mut out_events), None);
+    assert!(!control.is_revoked());
+    assert_eq!(
+        out_events.as_slice(),
+        &[
+            MidiEvent {
+                frame: 0,
+                ..stale_note_off
+            },
+            next_on
+        ]
+    );
+
+    // 2. Malformed output MIDI event on a live channel still faults with Fault::InvalidEvents.
+    let mut reply3 = worker.receive().unwrap().unwrap();
+    reply3.events.values[0] = MidiEvent {
+        frame: 8, // out of quantum bounds
+        bytes: [0x90, 60, 100],
+        len: 3,
+        note_id: None,
+        is_live: false,
+    };
+    reply3.events.len = 1;
+    worker
+        .replies
+        .push(OutputReply {
+            block: reply3,
+            manual: None,
+            editor: None,
+        })
+        .unwrap();
+    callback.begin_physical_callback(8).unwrap();
+    let err = callback
+        .stage_effect_pcm_and_events_segment(
+            EffectSegment {
+                frame_offset: 0,
+                input: &[[0.0; 2]; 8],
+                sidechain: None,
+                events: &[],
+                parameters: &[],
+                output: &mut output,
+                timing: SegmentTiming {
+                    playing: None,
+                    at: |_| None,
+                },
+                origins: EffectSegmentOrigins::default(),
+            },
+            None,
+            &mut out_events,
+        )
+        .unwrap_err();
+    assert_eq!(err, Fault::InvalidEvents);
+    assert!(control.is_revoked());
+}
