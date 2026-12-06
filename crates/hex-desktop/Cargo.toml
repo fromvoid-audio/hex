@@ -39,7 +39,7 @@ hex-audio = { path = "../hex-audio" }
 gpui = { version = "=0.2.2", default-features = false, features = ["font-kit", "macos-blade", "windows-manifest"] }
 
 [target.'cfg(unix)'.dependencies]
-nix = { version = "=0.31.3", features = ["poll", "signal", "process", "user"] }
+nix = { version = "=0.31.3", features = ["poll", "signal", "process", "resource", "user"] }
 
 [dev-dependencies]
 hex-devices = { path = "../hex-devices" }

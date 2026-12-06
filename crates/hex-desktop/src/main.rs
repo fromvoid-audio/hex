@@ -7,8 +7,9 @@
 //! with independently verified control-worker stream pages for offline output.
 //! Reads hex-plugin-catalog's copied source metadata at hex-preferences' existing
 //! application-support location; neither grants native source admission.
-//! Uses fs2, sha2 and nix on control workers for local update custody, receipt identity
-//! and bounded owned-helper cancellation; none is used by an audio callback.
+//! Uses fs2, sha2 and nix on control workers for local update custody, receipt identity,
+//! startup open-file limit configuration and bounded owned-helper cancellation; none is used by
+//! an audio callback.
 //!
 //! # Does not own
 //! Does not implement project edits, codecs or musical DSP. Native source/publication adapters
@@ -23,6 +24,7 @@ use std::process::ExitCode;
 use std::rc::Rc;
 use std::sync::{Arc, Mutex};
 
+mod nofile_limit;
 mod report_worker;
 #[cfg(test)]
 pub(crate) mod test_temp;
@@ -44,6 +46,7 @@ pub(crate) fn desktop_diagnostic_build_identity() -> &'static str {
 
 /// Exits 1 after any fatal startup failure, once its alert is dismissed.
 fn main() -> ExitCode {
+    let nofile_limit = nofile_limit::raise_process_nofile_limit();
     hex_ui::install_build_identity(DESKTOP_BUILD_IDENTITY);
     // Keep shared publication custody until every desktop worker has shut
     // down. Do not pass this file descriptor to any update helper.
@@ -114,7 +117,10 @@ fn main() -> ExitCode {
     install_panic_hook(Arc::clone(&exit.log));
     let log_handle = exit.log_handle();
     if let Ok(handle) = &log_handle {
-        record_startup_identity(handle);
+        record_startup_identity(handle, &nofile_limit.summary());
+    }
+    if let Some(warning) = nofile_limit.warning() {
+        record_startup_warning(log_handle.as_ref().ok(), &warning);
     }
     let midi_worker = match hex_midi::Worker::start() {
         Ok(worker) => Some(worker),
@@ -230,14 +236,14 @@ fn main() -> ExitCode {
     ExitCode::from(exit.code())
 }
 
-fn record_startup_identity(handle: &hex_diagnostics::DiagnosticsHandle) {
+fn record_startup_identity(handle: &hex_diagnostics::DiagnosticsHandle, nofile_summary: &str) {
     let _ = handle.record_typed(
         hex_diagnostics::Level::Info,
         hex_diagnostics::Category::Startup,
         &format!(
-            "hex version={}; executable={:?}",
+            "hex version={}; executable={:?}; {nofile_summary}",
             env!("HEX_DISPLAY_VERSION"),
-            std::env::current_exe()
+            std::env::current_exe(),
         ),
     );
 }
@@ -524,15 +530,14 @@ mod startup_exit_tests {
     fn startup_identity_is_classified_in_the_session_log() {
         let dir = TestTempDir::new("hex-startup-classification");
         let mut log = hex_diagnostics::SessionLog::start(dir.to_path_buf()).unwrap();
-        record_startup_identity(&log.handle());
+        record_startup_identity(&log.handle(), "nofile=10240/unlimited (raised from 256)");
         log.shutdown().unwrap();
         let contents = fs::read_to_string(log.path()).unwrap();
-        assert!(
-            contents
-                .lines()
-                .any(|line| line.contains("level=info category=startup")
-                    && line.contains("hex version="))
-        );
+        assert!(contents.lines().any(|line| {
+            line.contains("level=info category=startup")
+                && line.contains("hex version=")
+                && line.contains("nofile=10240/unlimited (raised from 256)")
+        }));
     }
 
     #[test]
