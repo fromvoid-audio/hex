@@ -727,12 +727,45 @@ fn is_release_midi_event(event: &MidiEvent) -> bool {
                 || (event.bytes[1] == 64 && event.bytes[2] < 64)))
 }
 
+fn is_sustain_off_midi_event(event: &MidiEvent) -> bool {
+    event.len >= 3 && (event.bytes[0] & 0xf0) == 0xb0 && event.bytes[1] == 64 && event.bytes[2] < 64
+}
+
+fn push_channel_cleanup(
+    merged: &mut InputEvents,
+    cleanup_channels: u16,
+    sustain_off_channels: u16,
+) {
+    for channel in 0u8..16 {
+        let bit = 1u16 << channel;
+        if (sustain_off_channels & bit) != 0 {
+            let _ = merged.push(MidiEvent {
+                frame: 0,
+                bytes: [0xb0 | channel, 64, 0],
+                len: 3,
+                note_id: None,
+                is_live: false,
+            });
+        }
+        if (cleanup_channels & bit) != 0 {
+            let _ = merged.push(MidiEvent {
+                frame: 0,
+                bytes: [0xb0 | channel, 123, 0],
+                len: 3,
+                note_id: None,
+                is_live: false,
+            });
+        }
+    }
+}
+
 fn merge_stale_releases(
     stale_releases: &Events,
     mut cleanup_channels: u16,
+    mut sustain_off_channels: u16,
     current: &mut InputEvents,
 ) {
-    if stale_releases.as_slice().is_empty() && cleanup_channels == 0 {
+    if stale_releases.as_slice().is_empty() && cleanup_channels == 0 && sustain_off_channels == 0 {
         return;
     }
     let mut merged = InputEvents::default();
@@ -742,49 +775,76 @@ fn merge_stale_releases(
             current_releases += 1;
         }
     }
-    // Emit latched channel All-Notes-Off cleanups first at frame 0.
-    for channel in 0u8..16 {
-        let bit = 1u16 << channel;
-        if (cleanup_channels & bit) == 0 {
-            continue;
+    let stale_slice = stale_releases.as_slice();
+    if cleanup_channels == 0
+        && sustain_off_channels == 0
+        && stale_slice.len().saturating_add(current_releases) <= MAX_EVENTS
+    {
+        // All stale and current releases fit verbatim within MAX_EVENTS.
+        for &event in stale_slice {
+            let _ = merged.push(event);
         }
-        let all_notes_off = MidiEvent {
-            frame: 0,
-            bytes: [0xb0 | channel, 123, 0],
-            len: 3,
-            note_id: None,
-            is_live: false,
-        };
-        if merged.as_slice().len() < MAX_EVENTS && merged.push(all_notes_off).is_ok() {
-            cleanup_channels &= !bit;
-        }
-    }
-    // Emit frame-0 deferred releases from discarded stale replies next.
-    for &event in stale_releases.as_slice() {
-        if merged.as_slice().len() >= MAX_EVENTS || merged.push(event).is_err() {
-            let channel = event.bytes[0] & 0x0f;
-            if merged.as_slice().len() < MAX_EVENTS {
-                let _ = merged.push(MidiEvent {
-                    frame: 0,
-                    bytes: [0xb0 | channel, 123, 0],
-                    len: 3,
-                    note_id: None,
-                    is_live: false,
-                });
+        let free = MAX_EVENTS.saturating_sub(merged.as_slice().len());
+        let mut non_release_budget = free.saturating_sub(current_releases);
+        for &event in current.as_slice() {
+            if merged.as_slice().len() >= MAX_EVENTS {
+                break;
+            }
+            if is_release_midi_event(&event) {
+                let _ = merged.push(event);
+            } else if non_release_budget > 0 && merged.push(event).is_ok() {
+                non_release_budget -= 1;
             }
         }
+        *current = merged;
+        return;
     }
-    // Append current reply events in monotonic order, reserving capacity for current releases.
-    let free = MAX_EVENTS.saturating_sub(merged.as_slice().len());
-    let mut non_release_budget = free.saturating_sub(current_releases);
-    for &event in current.as_slice() {
-        if merged.as_slice().len() >= MAX_EVENTS {
-            break;
+
+    // Overflow: collapse stale releases into per-channel CC 123 (+ CC 64=0 for
+    // sustain-off) so every affected channel is cleanly silenced within MAX_EVENTS.
+    for event in stale_slice {
+        let bit = 1u16 << (event.bytes[0] & 0x0f);
+        cleanup_channels |= bit;
+        if is_sustain_off_midi_event(event) {
+            sustain_off_channels |= bit;
         }
-        if is_release_midi_event(&event) {
-            let _ = merged.push(event);
-        } else if non_release_budget > 0 && merged.push(event).is_ok() {
-            non_release_budget -= 1;
+    }
+    let collapsed_count =
+        (cleanup_channels.count_ones() + sustain_off_channels.count_ones()) as usize;
+    if collapsed_count.saturating_add(current_releases) <= MAX_EVENTS {
+        push_channel_cleanup(&mut merged, cleanup_channels, sustain_off_channels);
+        let free = MAX_EVENTS.saturating_sub(merged.as_slice().len());
+        let mut non_release_budget = free.saturating_sub(current_releases);
+        for &event in current.as_slice() {
+            if merged.as_slice().len() >= MAX_EVENTS {
+                break;
+            }
+            if is_release_midi_event(&event) {
+                let _ = merged.push(event);
+            } else if non_release_budget > 0 && merged.push(event).is_ok() {
+                non_release_budget -= 1;
+            }
+        }
+    } else {
+        // Extreme burst: also fold current releases into per-channel CC 123 / CC 64=0
+        // (at most 32 events total, always fitting inside MAX_EVENTS = 64).
+        for event in current.as_slice() {
+            if is_release_midi_event(event) {
+                let bit = 1u16 << (event.bytes[0] & 0x0f);
+                cleanup_channels |= bit;
+                if is_sustain_off_midi_event(event) {
+                    sustain_off_channels |= bit;
+                }
+            }
+        }
+        push_channel_cleanup(&mut merged, cleanup_channels, sustain_off_channels);
+        for &event in current.as_slice() {
+            if merged.as_slice().len() >= MAX_EVENTS {
+                break;
+            }
+            if !is_release_midi_event(&event) {
+                let _ = merged.push(event);
+            }
         }
     }
     *current = merged;
@@ -804,6 +864,7 @@ pub(super) fn stage_reply(
     }
     let mut stale_releases = Events::default();
     let mut stale_cleanup_channels = 0u16;
+    let mut stale_sustain_off_channels = 0u16;
     // At most MAX_CONCEALED_OUTPUT_GAPS stale replies and the current reply can
     // be consumed in one callback. Validate every sequence before discarding its PCM and facts.
     for _ in 0..=MAX_CONCEALED_OUTPUT_GAPS {
@@ -816,6 +877,7 @@ pub(super) fn stage_reply(
                     merge_stale_releases(
                         &stale_releases,
                         stale_cleanup_channels,
+                        stale_sustain_off_channels,
                         &mut reply.block.events,
                     );
                     state.output = reply;
@@ -830,7 +892,11 @@ pub(super) fn stage_reply(
                         let mut deferred = event;
                         deferred.frame = 0;
                         if stale_releases.push(deferred).is_err() {
-                            stale_cleanup_channels |= 1u16 << (deferred.bytes[0] & 0x0f);
+                            let bit = 1u16 << (deferred.bytes[0] & 0x0f);
+                            stale_cleanup_channels |= bit;
+                            if is_sustain_off_midi_event(&deferred) {
+                                stale_sustain_off_channels |= bit;
+                            }
                         }
                     }
                 }
@@ -840,7 +906,12 @@ pub(super) fn stage_reply(
                     && state.consecutive_output_gaps < MAX_CONCEALED_OUTPUT_GAPS =>
             {
                 let mut empty = Block::empty(binding, quantum);
-                merge_stale_releases(&stale_releases, stale_cleanup_channels, &mut empty.events);
+                merge_stale_releases(
+                    &stale_releases,
+                    stale_cleanup_channels,
+                    stale_sustain_off_channels,
+                    &mut empty.events,
+                );
                 state.output = OutputReply {
                     block: empty,
                     manual: None,
@@ -859,4 +930,108 @@ pub(super) fn stage_reply(
         }
     }
     Err(Fault::Protocol)
+}
+
+#[cfg(test)]
+mod merge_stale_releases_tests {
+    use super::*;
+
+    fn note_off(frame: u16, channel: u8, pitch: u8) -> MidiEvent {
+        MidiEvent {
+            frame,
+            bytes: [0x80 | (channel & 0x0f), pitch, 0],
+            len: 3,
+            note_id: None,
+            is_live: false,
+        }
+    }
+
+    fn sustain_off(frame: u16, channel: u8) -> MidiEvent {
+        MidiEvent {
+            frame,
+            bytes: [0xb0 | (channel & 0x0f), 64, 0],
+            len: 3,
+            note_id: None,
+            is_live: false,
+        }
+    }
+
+    #[test]
+    fn overflowed_stale_releases_collapse_to_cc123_and_sustain_off_preserving_current_releases() {
+        let mut stale = Events::default();
+        for i in 0..MAX_EVENTS {
+            let channel = (i % 4) as u8;
+            let event = if i == 5 {
+                sustain_off(0, 2)
+            } else {
+                note_off(0, channel, 48 + (i % 24) as u8)
+            };
+            stale.push(event).unwrap();
+        }
+        // Channel 5 overflowed stale_releases and latched cleanup_channels.
+        let cleanup_channels = 1u16 << 5;
+        let mut current = InputEvents::default();
+        for i in 0..10 {
+            current
+                .push(note_off(4 + i as u16, 7, 60 + i as u8))
+                .unwrap();
+        }
+
+        merge_stale_releases(&stale, cleanup_channels, 0, &mut current);
+        let events = current.as_slice();
+        assert!(events.len() <= MAX_EVENTS);
+        // Channels 0,1,2,3,5 all receive frame-0 CC 123, channel 2 receives frame-0 CC 64=0.
+        for ch in [0u8, 1, 2, 3, 5] {
+            assert!(
+                events
+                    .iter()
+                    .any(|e| e.frame == 0 && e.bytes == [0xb0 | ch, 123, 0]),
+                "missing CC 123 on channel {ch}"
+            );
+        }
+        assert!(
+            events
+                .iter()
+                .any(|e| e.frame == 0 && e.bytes == [0xb0 | 2, 64, 0])
+        );
+        // All 10 current NoteOffs on channel 7 are preserved verbatim.
+        let ch7_offs = events.iter().filter(|e| e.bytes[0] == (0x80 | 7)).count();
+        assert_eq!(ch7_offs, 10);
+    }
+
+    #[test]
+    fn combined_stale_and_current_release_burst_never_drops_channel_cleanup() {
+        let mut stale = Events::default();
+        for i in 0..40 {
+            stale
+                .push(note_off(0, (i % 16) as u8, 40 + (i % 32) as u8))
+                .unwrap();
+        }
+        let mut current = InputEvents::default();
+        for i in 0..50 {
+            let ev = if i == 0 {
+                sustain_off(2, 15)
+            } else {
+                note_off(2 + i as u16, (i % 16) as u8, 60 + (i % 20) as u8)
+            };
+            current.push(ev).unwrap();
+        }
+        merge_stale_releases(&stale, 0, 0, &mut current);
+        let events = current.as_slice();
+        assert!(events.len() <= MAX_EVENTS);
+        // Every channel 0..16 gets CC 123 at frame 0, and channel 15 gets CC 64=0.
+        for ch in 0u8..16 {
+            assert!(
+                events
+                    .iter()
+                    .any(|e| e.frame == 0 && e.bytes == [0xb0 | ch, 123, 0]),
+                "missing CC 123 on channel {ch}"
+            );
+        }
+        assert!(
+            events
+                .iter()
+                .any(|e| e.frame == 0 && e.bytes == [0xb0 | 15, 64, 0])
+        );
+    }
 }
