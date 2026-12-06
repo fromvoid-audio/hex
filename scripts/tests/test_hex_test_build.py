@@ -47,7 +47,7 @@ class DeliveryTests(unittest.TestCase):
     def test_delivery_switches_validation_when_fresh_owner_is_admitted(self):
         (self.root / "scripts/hex-test-build.json").write_text(json.dumps({"app_path": "hex.app", "signing": SIGNING}))
         included = self.root / "included.json"
-        included.write_text(json.dumps([{"pr": "https://github.com/PORTALSURFER/hex/pull/1", "head": "a" * 40}]))
+        included.write_text(json.dumps([{"pr": "https://github.com/fromvoid-audio/hex/pull/1", "head": "a" * 40}]))
         checklist = self.root / "checklist"
         checklist.write_text("review")
         args = SimpleNamespace(candidate="a" * 40, ci_report=self.root / "report", included=included,
@@ -1199,7 +1199,7 @@ if os.environ.get("HEX_FIXTURE_CHANGE_DELIVERY") == "1":
         if not build_only:
             report.write_text('{"status":"passed"}')
         included = self.root / "included.json"
-        included.write_text(json.dumps([{"pr":"https://github.com/PORTALSURFER/hex/pull/168",
+        included.write_text(json.dumps([{"pr":"https://github.com/fromvoid-audio/hex/pull/168",
                                          "head":candidate}]))
         checklist = self.root / "USER-TEST.md"
         checklist.write_text("1. launch stable app\n2. inspect source identity\n")

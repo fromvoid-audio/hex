@@ -602,7 +602,7 @@ def _build(args, *, reservation=None) -> dict:
             raise DeliveryError("include PR head revisions")
         for item in included:
             if (not isinstance(item, dict) or not isinstance(item.get("pr"), str)
-                    or not item["pr"].startswith("https://github.com/PORTALSURFER/hex/pull/")
+                    or not item["pr"].startswith("https://github.com/fromvoid-audio/hex/pull/")
                     or not isinstance(item.get("head"), str) or len(item["head"]) != 40
                     or any(char not in "0123456789abcdef" for char in item["head"])):
                 raise DeliveryError("invalid included PR revision")

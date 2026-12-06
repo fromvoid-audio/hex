@@ -280,7 +280,7 @@ def collect_included_prs(
     pr_number = match.group(1) if match else "0"
     return [
         {
-            "pr": f"https://github.com/PORTALSURFER/hex/pull/{pr_number}",
+            "pr": f"https://github.com/fromvoid-audio/hex/pull/{pr_number}",
             "head": target_sha,
         }
     ]
