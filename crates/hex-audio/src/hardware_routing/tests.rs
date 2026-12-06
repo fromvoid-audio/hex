@@ -551,6 +551,9 @@ fn external_instrument_full_queue_stop_emits_all_note_offs_and_fences_stale_retu
 
     // Pumping retired blocks recycles the fenced stale block back to callback.
     assert_eq!(control.pump_retired_to_callback(), 1);
+    while let Some(block) = device_io.try_recv_send_block() {
+        device_io.recycle_send_block(block);
+    }
 
     // Reconnect and verify Disconnect also deterministically latches note-offs.
     let endpoints = sample_endpoints_48k();
@@ -567,6 +570,7 @@ fn external_instrument_full_queue_stop_emits_all_note_offs_and_fences_stale_retu
     let active_blk =
         callback.process_instrument_block(&re_note, &mut out_l, &mut out_r, &mut cleanup);
     assert_eq!(active_blk.status, HardwareRouteStatus::Active);
+    assert!(active_blk.sent_to_hardware);
     assert!(callback.has_active_note(7, 55));
 
     control.notify_disconnected();
@@ -777,4 +781,139 @@ fn all_status_and_error_display_strings_are_lowercase() {
     for err in &errors {
         assert_lowercase(&err.to_string());
     }
+}
+
+#[test]
+fn dropped_note_offs_latch_pending_cleanup_and_dropped_note_ons_do_not_mark_active() {
+    let midi_out = HardwareMidiPortRef::new("coremidi:prophet-6", 3).unwrap();
+    let audio_ret = HardwareAudioPortRef::new("coreaudio:interface-a", 1).unwrap();
+    let (control, mut callback, device_io) =
+        HardwareLoopbackPair::new(instrument_config(midi_out, audio_ret))
+            .unwrap()
+            .split();
+
+    let mut out_l = [0.0f32; 64];
+    let mut out_r = [0.0f32; 64];
+    let mut cleanup = [SENTINEL_MIDI_MESSAGE; 16];
+
+    // Send NoteOn(1, 60) in slot 1, then saturate slots 2..=4 so send ring is full.
+    let note_on_60 = [HardwareMidiMessage::NoteOn {
+        channel: 1,
+        pitch: 60,
+        velocity: 100,
+        sample_offset: 0,
+    }];
+    let first =
+        callback.process_instrument_block(&note_on_60, &mut out_l, &mut out_r, &mut cleanup);
+    assert!(first.sent_to_hardware);
+    assert!(callback.has_active_note(1, 60));
+    for _ in 0..3 {
+        let blk = callback.process_instrument_block(&[], &mut out_l, &mut out_r, &mut cleanup);
+        assert!(blk.sent_to_hardware);
+    }
+
+    // Now the send ring is full (maybe_send_block == None). Sending NoteOff(1, 60)
+    // and NoteOn(1, 64) must emit NoteOff(1, 60) via pending_note_offs cleanup
+    // and MUST NOT mark dropped NoteOn(1, 64) as active.
+    let overrun_msgs = [
+        HardwareMidiMessage::NoteOff {
+            channel: 1,
+            pitch: 60,
+            velocity: 0,
+            sample_offset: 0,
+        },
+        HardwareMidiMessage::NoteOn {
+            channel: 1,
+            pitch: 64,
+            velocity: 100,
+            sample_offset: 0,
+        },
+    ];
+    let overrun =
+        callback.process_instrument_block(&overrun_msgs, &mut out_l, &mut out_r, &mut cleanup);
+    assert!(!overrun.sent_to_hardware);
+    assert!(!callback.has_active_note(1, 60));
+    assert!(
+        !callback.has_active_note(1, 64),
+        "dropped NoteOn under send overrun must not mark active_notes"
+    );
+    assert_eq!(overrun.note_offs_emitted, 1);
+    assert_eq!(
+        cleanup[0],
+        HardwareMidiMessage::NoteOff {
+            channel: 1,
+            pitch: 60,
+            velocity: 0,
+            sample_offset: 0,
+        }
+    );
+
+    let _ = control.reclaim(
+        callback.retire_for_control(),
+        device_io.retire_for_control(),
+    );
+}
+
+#[test]
+fn reconnect_before_callback_does_not_erase_unconsumed_priority_stop() {
+    let midi_out = HardwareMidiPortRef::new("coremidi:prophet-6", 3).unwrap();
+    let audio_ret = HardwareAudioPortRef::new("coreaudio:interface-a", 1).unwrap();
+    let (mut control, mut callback, device_io) =
+        HardwareLoopbackPair::new(instrument_config(midi_out, audio_ret))
+            .unwrap()
+            .split();
+
+    let mut out_l = [0.0f32; 64];
+    let mut out_r = [0.0f32; 64];
+    let mut cleanup = [SENTINEL_MIDI_MESSAGE; 16];
+
+    let note_on = [HardwareMidiMessage::NoteOn {
+        channel: 2,
+        pitch: 67,
+        velocity: 90,
+        sample_offset: 0,
+    }];
+    let first = callback.process_instrument_block(&note_on, &mut out_l, &mut out_r, &mut cleanup);
+    assert!(first.sent_to_hardware);
+    assert!(callback.has_active_note(2, 67));
+
+    // Issue request_stop() and immediately reconnect() BEFORE the next audio callback runs.
+    control.request_stop();
+    let discovered_audio = [HardwareEndpointDescriptor {
+        port_id: "coreaudio:interface-a".into(),
+        stereo_pair_count: 4,
+        sample_rate: 48_000,
+    }];
+    let discovered_midi = ["coremidi:prophet-6"];
+    control
+        .reconnect(48_000, &discovered_audio, Some(&discovered_midi))
+        .unwrap();
+
+    // First callback must still execute the latched priority Stop and emit NoteOff(2, 67).
+    let stopped = callback.process_instrument_block(&[], &mut out_l, &mut out_r, &mut cleanup);
+    assert!(
+        stopped.priority_stop_handled,
+        "reconnect() must not erase an unconsumed priority Stop"
+    );
+    assert_eq!(stopped.status, HardwareRouteStatus::Stopped);
+    assert_eq!(stopped.note_offs_emitted, 1);
+    assert_eq!(
+        cleanup[0],
+        HardwareMidiMessage::NoteOff {
+            channel: 2,
+            pitch: 67,
+            velocity: 0,
+            sample_offset: 0,
+        }
+    );
+
+    // Next callback resumes cleanly into Active status from reconnect().
+    let resumed = callback.process_instrument_block(&[], &mut out_l, &mut out_r, &mut cleanup);
+    assert!(!resumed.priority_stop_handled);
+    assert_eq!(resumed.status, HardwareRouteStatus::Active);
+
+    let _ = control.reclaim(
+        callback.retire_for_control(),
+        device_io.retire_for_control(),
+    );
 }

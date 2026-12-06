@@ -511,3 +511,35 @@ fn failed_build_still_holds_custody_if_callback_guard_not_dropped_and_exposed_lo
     }));
     assert_eq!(status.failure(), Some(AudioLifecycleFailure::Retirement));
 }
+
+#[test]
+fn persistent_stream_pause_failures_escalate_to_retirement_failure_instead_of_looping_forever() {
+    use super::retirement::MAX_STREAM_PAUSE_RETRIES;
+
+    let status = LifecycleStatus::new();
+    let mut progress = RetirementProgress::default();
+    let mut stream = Some(());
+    let (mut pending, mut disposed) = (false, false);
+
+    for attempt in 1..=MAX_STREAM_PAUSE_RETRIES {
+        let complete = progress.advance(&status, || {
+            dispose_stream_on_control(&mut stream, true, &mut pending, &mut disposed, |_| Err(()))
+        });
+        assert!(!complete);
+        assert!(!disposed);
+        progress.record_stream_pause_failure(&status, MAX_STREAM_PAUSE_RETRIES);
+        if attempt < MAX_STREAM_PAUSE_RETRIES {
+            assert!(
+                !progress.failed,
+                "transient pause failure {attempt} must remain retryable"
+            );
+            assert_eq!(status.failure(), None);
+        } else {
+            assert!(
+                progress.failed,
+                "persistent pause failure at limit must escalate to quarantine"
+            );
+            assert_eq!(status.failure(), Some(AudioLifecycleFailure::Retirement));
+        }
+    }
+}

@@ -138,6 +138,7 @@ impl HardwareLoopbackPair {
             status: effective_initial,
             generation: 1,
             last_seen_control_gen: 1,
+            last_seen_stop_epoch: 0,
             next_sequence: 1,
             wet_signal_engaged: false,
             last_wet_frame: [0.0, 0.0],

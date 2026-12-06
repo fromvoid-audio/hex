@@ -145,7 +145,39 @@ impl HardwareLoopbackCallback {
         }
     }
 
-    fn apply_midi_message_tracking(&mut self, msg: HardwareMidiMessage) -> bool {
+    fn validate_midi_message(&self, msg: HardwareMidiMessage) -> bool {
+        let valid = match msg {
+            HardwareMidiMessage::NoteOn {
+                channel,
+                pitch,
+                velocity,
+                ..
+            }
+            | HardwareMidiMessage::NoteOff {
+                channel,
+                pitch,
+                velocity,
+                ..
+            } => (1..=16).contains(&channel) && pitch <= 127 && velocity <= 127,
+            HardwareMidiMessage::ControlChange {
+                channel,
+                controller,
+                value,
+                ..
+            } => (1..=16).contains(&channel) && controller <= 127 && value <= 127,
+            HardwareMidiMessage::ProgramChange {
+                channel, program, ..
+            } => (1..=16).contains(&channel) && program <= 127,
+        };
+        if !valid {
+            self.shared
+                .malformed_midi_ignored
+                .fetch_add(1, Ordering::Relaxed);
+        }
+        valid
+    }
+
+    fn apply_delivered_midi_tracking(&mut self, msg: HardwareMidiMessage) {
         match msg {
             HardwareMidiMessage::NoteOn {
                 channel,
@@ -153,12 +185,6 @@ impl HardwareLoopbackCallback {
                 velocity,
                 ..
             } => {
-                if !(1..=16).contains(&channel) || pitch > 127 || velocity > 127 {
-                    self.shared
-                        .malformed_midi_ignored
-                        .fetch_add(1, Ordering::Relaxed);
-                    return false;
-                }
                 let ch = (channel - 1) as usize;
                 let bit = 1u128 << pitch;
                 if velocity == 0 {
@@ -167,48 +193,33 @@ impl HardwareLoopbackCallback {
                     self.active_notes[ch] |= bit;
                     self.pending_note_offs[ch] &= !bit;
                 }
-                true
             }
-            HardwareMidiMessage::NoteOff {
-                channel,
-                pitch,
-                velocity,
-                ..
-            } => {
-                if !(1..=16).contains(&channel) || pitch > 127 || velocity > 127 {
-                    self.shared
-                        .malformed_midi_ignored
-                        .fetch_add(1, Ordering::Relaxed);
-                    return false;
-                }
+            HardwareMidiMessage::NoteOff { channel, pitch, .. } => {
                 let ch = (channel - 1) as usize;
                 self.active_notes[ch] &= !(1u128 << pitch);
-                true
             }
-            HardwareMidiMessage::ControlChange {
+            HardwareMidiMessage::ControlChange { .. }
+            | HardwareMidiMessage::ProgramChange { .. } => {}
+        }
+    }
+
+    fn apply_dropped_midi_tracking(&mut self, msg: HardwareMidiMessage) {
+        let off = match msg {
+            HardwareMidiMessage::NoteOff { channel, pitch, .. } => Some((channel, pitch)),
+            HardwareMidiMessage::NoteOn {
                 channel,
-                controller,
-                value,
+                pitch,
+                velocity: 0,
                 ..
-            } => {
-                if !(1..=16).contains(&channel) || controller > 127 || value > 127 {
-                    self.shared
-                        .malformed_midi_ignored
-                        .fetch_add(1, Ordering::Relaxed);
-                    return false;
-                }
-                true
-            }
-            HardwareMidiMessage::ProgramChange {
-                channel, program, ..
-            } => {
-                if !(1..=16).contains(&channel) || program > 127 {
-                    self.shared
-                        .malformed_midi_ignored
-                        .fetch_add(1, Ordering::Relaxed);
-                    return false;
-                }
-                true
+            } => Some((channel, pitch)),
+            _ => None,
+        };
+        if let Some((channel, pitch)) = off {
+            let ch = (channel - 1) as usize;
+            let bit = 1u128 << pitch;
+            if (self.active_notes[ch] & bit) != 0 {
+                self.active_notes[ch] &= !bit;
+                self.pending_note_offs[ch] |= bit;
             }
         }
     }
@@ -250,11 +261,19 @@ impl HardwareLoopbackCallback {
                 send_block.right[..frames].fill(0.0);
             }
 
+            let prev_active_notes = self.active_notes;
+            let prev_pending_note_offs = self.pending_note_offs;
             for &msg in in_midi {
-                if self.apply_midi_message_tracking(msg)
-                    && let Some(send_block) = maybe_send_block.as_mut()
-                {
-                    let _ = send_block.midi.push(msg);
+                if !self.validate_midi_message(msg) {
+                    continue;
+                }
+                let pushed = maybe_send_block
+                    .as_mut()
+                    .is_some_and(|send_block| send_block.midi.push(msg));
+                if pushed {
+                    self.apply_delivered_midi_tracking(msg);
+                } else {
+                    self.apply_dropped_midi_tracking(msg);
                 }
             }
 
@@ -265,6 +284,24 @@ impl HardwareLoopbackCallback {
                         self.shared.blocks_sent.fetch_add(1, Ordering::Relaxed);
                     }
                     Err(PushError::Full(block)) => {
+                        // Roll back tracking for messages in this undelivered block
+                        // and latch NoteOffs for previously sounding notes into
+                        // pending_note_offs so hardware never gets stuck notes.
+                        self.active_notes = prev_active_notes;
+                        self.pending_note_offs = prev_pending_note_offs;
+                        for &msg in in_midi {
+                            if matches!(
+                                msg,
+                                HardwareMidiMessage::NoteOff { channel, pitch, velocity, .. }
+                                    if (1..=16).contains(&channel) && pitch <= 127 && velocity <= 127
+                            ) || matches!(
+                                msg,
+                                HardwareMidiMessage::NoteOn { channel, pitch, velocity: 0, .. }
+                                    if (1..=16).contains(&channel) && pitch <= 127
+                            ) {
+                                self.apply_dropped_midi_tracking(msg);
+                            }
+                        }
                         let _ = self.retire_to_control.push(block);
                         self.shared.send_overruns.fetch_add(1, Ordering::Relaxed);
                     }
