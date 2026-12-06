@@ -98,6 +98,9 @@ pub(super) fn encode_param_wrapped_state(
     params: &[(u32, f32)],
     raw_state: &[u8],
 ) -> Result<Vec<u8>, DeviceContractError> {
+    if raw_state.len() > PACKAGE_ABI_MAX_STATE_BYTES as usize {
+        return Err(DeviceContractError::MalformedState);
+    }
     let param_count =
         u16::try_from(params.len()).map_err(|_| DeviceContractError::MalformedState)?;
     let raw_len =
@@ -126,6 +129,9 @@ pub(super) fn decode_param_wrapped_state(
     }
     let count = usize::from(u16::from_le_bytes([inner[4], inner[5]]));
     let raw_len = usize::from(u16::from_le_bytes([inner[6], inner[7]]));
+    if raw_len > PACKAGE_ABI_MAX_STATE_BYTES as usize {
+        return Err(DeviceContractError::MalformedState);
+    }
     let table_end = 8usize
         .checked_add(
             count

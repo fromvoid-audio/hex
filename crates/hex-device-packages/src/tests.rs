@@ -721,8 +721,8 @@ static void inst_destroy(void* instance) { free(instance); }
 
 static int32_t inst_set_state(void* instance, const uint8_t* bytes, uint32_t len) {
     (void)instance; (void)bytes; (void)len;
-    // Allow at most the 2 control-side twin creations inside NativeInstrumentRuntimePair::new.
-    if (++g_set_state_calls > 2u) {
+    // Allow at most 1 control-side prepare_instrument validation + 2 twin creations.
+    if (++g_set_state_calls > 3u) {
         abort();
     }
     return HEX_ABI_OK;
@@ -849,4 +849,189 @@ int32_t hex_device_abi_v1_entry(uint32_t requested_abi_version, HexAbiVtableV1* 
 
     pair.reset();
     assert!(pair.committed_is_quiescent());
+}
+
+#[test]
+fn oversized_raw_state_rejected_set_state_errors_propagate_and_non_persistent_instrument_receives_base_values()
+ {
+    let identity = PackageIdentityEnvelope {
+        publisher_id: "hex.factory".to_owned(),
+        type_id: "hex.pkg.statecheck".to_owned(),
+        package_major: 1,
+        package_minor: 0,
+        package_patch: 0,
+        state_version: 1,
+        abi_version: 1,
+        ui_version: 1,
+        package_sha256: [0x22; 32],
+    };
+    let max_raw = hex_lattice_contract::package_abi::PACKAGE_ABI_MAX_STATE_BYTES as usize;
+    // M3: raw_state > PACKAGE_ABI_MAX_STATE_BYTES must be rejected on both encode and decode.
+    let too_large = vec![0xAA; max_raw + 1];
+    assert_eq!(
+        shared::encode_param_wrapped_state(&identity, &[], &too_large),
+        Err(DeviceContractError::MalformedState)
+    );
+    let mut forged_inner = Vec::with_capacity(8);
+    forged_inner.extend_from_slice(b"HXP1");
+    forged_inner.extend_from_slice(&0u16.to_le_bytes());
+    forged_inner.extend_from_slice(&((max_raw + 1) as u16).to_le_bytes());
+    let forged_payload = identity.encode_with_raw_state(&forged_inner).unwrap();
+    assert_eq!(
+        shared::decode_param_wrapped_state(&forged_payload),
+        Err(DeviceContractError::MalformedState)
+    );
+
+    let tmp = TempDir::new("m3_m4_instrument");
+    // M3 + M4 fixture:
+    // 1. Instrument WITH CAP_STATE_PERSISTENCE whose set_state rejects invalid byte 0xFF.
+    let c_strict_state = r#"
+#include "hex_device_abi_v1.h"
+#include <stdlib.h>
+#include <string.h>
+static void write_str(uint8_t* dst, size_t cap, const char* src, uint32_t* out_len) {
+    size_t len = strlen(src); if (len > cap) len = cap;
+    memset(dst, 0, cap); memcpy(dst, src, len); *out_len = (uint32_t)len;
+}
+static int32_t d(HexAbiDescriptor* o) {
+    memset(o, 0, sizeof(*o));
+    o->struct_size = (uint32_t)sizeof(*o); o->magic = HEX_PACKAGE_ABI_MAGIC;
+    o->abi_version = HEX_PACKAGE_ABI_VERSION_V1; o->device_kind = HEX_DEVICE_KIND_INSTRUMENT;
+    o->state_version = 1u; o->ui_version = 1u; o->package_major = 1u;
+    o->capabilities = HEX_CAP_INSTRUMENT | HEX_CAP_NOTE_EVENTS | HEX_CAP_STATE_PERSISTENCE | HEX_CAP_ZERO_LATENCY;
+    o->max_state_bytes = 4u;
+    write_str(o->type_id, HEX_PACKAGE_ABI_MAX_TYPE_ID_BYTES, "hex.pkg.strictinst", &o->type_id_len);
+    return HEX_ABI_OK;
+}
+static int32_t pd_none(uint32_t idx, HexAbiParameterDescriptor* o) { (void)idx; (void)o; return HEX_ABI_INVALID_ARG; }
+static int32_t c(uint32_t sr, void** out) { (void)sr; *out = calloc(1, 4); return *out ? HEX_ABI_OK : HEX_ABI_ALLOCATION_FAILED; }
+static void x(void* i) { free(i); }
+static int32_t ss(void* i, const uint8_t* b, uint32_t n) { (void)i; return (n == 4u && b && b[0] == 0x01u) ? HEX_ABI_OK : HEX_ABI_INVALID_STATE; }
+static int32_t gs(const void* i, uint8_t* o, uint32_t cap, uint32_t* n) { (void)i; if (cap < 4u) return HEX_ABI_INVALID_STATE; o[0]=1;o[1]=0;o[2]=0;o[3]=0; *n=4; return HEX_ABI_OK; }
+static int32_t p(void* i, const HexAbiProcessContext* ctx, const float* in_s, float* out_s, const HexAbiParamEvent* pe, const HexAbiNoteEvent* ne) {
+    (void)i; (void)in_s; (void)pe; (void)ne; memset(out_s, 0, sizeof(float)*2u*ctx->frames); return HEX_ABI_OK;
+}
+int32_t hex_device_abi_v1_entry(uint32_t v, HexAbiVtableV1* vt) {
+    if (v != HEX_PACKAGE_ABI_VERSION_V1 || vt->struct_size != sizeof(*vt)) return HEX_ABI_UNSUPPORTED_ABI;
+    vt->abi_version = v; vt->describe = d; vt->parameter_descriptor = pd_none; vt->create = c; vt->destroy = x; vt->set_state = ss; vt->get_state = gs; vt->process = p; return HEX_ABI_OK;
+}
+"#;
+    let strict_dylib = compile_inline_fixture(&tmp, "strictinst", c_strict_state);
+    let strict_def =
+        InstalledPackageInstrument::load_on_control(&strict_dylib, "hex.factory", [0x66; 32])
+            .unwrap();
+    let bad_payload =
+        shared::encode_param_wrapped_state(strict_def.package_identity(), &[], &[0xFF, 0, 0, 0])
+            .unwrap();
+    let bad_state = NativeDeviceState::new(
+        DeviceTypeId::new("hex.pkg.strictinst").unwrap(),
+        1,
+        bad_payload,
+    )
+    .unwrap();
+    let tuning = TuningTable::default();
+    let ctx = DevicePreparationContext {
+        sample_rate: 48_000,
+        tuning: &tuning,
+        resources: &EMPTY_DEVICE_RESOURCES,
+    };
+    assert!(
+        matches!(
+            strict_def.prepare_instrument(&bad_state, &ctx),
+            Err(DeviceContractError::MalformedState)
+        ),
+        "prepare_instrument must propagate set_state rejection instead of silently ignoring it"
+    );
+
+    // M4: Instrument WITHOUT CAP_STATE_PERSISTENCE must still receive its authored
+    // non-default base_values via AbiParamEvent on the very first rendered block!
+    let c_no_persist = r#"
+#include "hex_device_abi_v1.h"
+#include <stdlib.h>
+#include <string.h>
+typedef struct NoPersist { float level; uint32_t active; } NoPersist;
+static void write_str(uint8_t* dst, size_t cap, const char* src, uint32_t* out_len) {
+    size_t len = strlen(src); if (len > cap) len = cap;
+    memset(dst, 0, cap); memcpy(dst, src, len); *out_len = (uint32_t)len;
+}
+static int32_t d(HexAbiDescriptor* o) {
+    memset(o, 0, sizeof(*o));
+    o->struct_size = (uint32_t)sizeof(*o); o->magic = HEX_PACKAGE_ABI_MAGIC;
+    o->abi_version = HEX_PACKAGE_ABI_VERSION_V1; o->device_kind = HEX_DEVICE_KIND_INSTRUMENT;
+    o->state_version = 1u; o->ui_version = 1u; o->package_major = 1u;
+    o->capabilities = HEX_CAP_INSTRUMENT | HEX_CAP_NOTE_EVENTS | HEX_CAP_PARAMETER_EVENTS | HEX_CAP_ZERO_LATENCY;
+    o->parameter_count = 1u;
+    write_str(o->type_id, HEX_PACKAGE_ABI_MAX_TYPE_ID_BYTES, "hex.pkg.nopersist", &o->type_id_len);
+    return HEX_ABI_OK;
+}
+static int32_t pd(uint32_t idx, HexAbiParameterDescriptor* o) {
+    if (idx != 0u) return HEX_ABI_INVALID_ARG;
+    memset(o, 0, sizeof(*o));
+    o->struct_size = (uint32_t)sizeof(*o); o->id = 1u; o->min = 0.0f; o->max = 2.0f; o->default_value = 0.25f;
+    write_str(o->name, HEX_PACKAGE_ABI_MAX_PARAM_NAME_BYTES, "level", &o->name_len);
+    return HEX_ABI_OK;
+}
+static int32_t c(uint32_t sr, void** out) {
+    (void)sr; NoPersist* st = (NoPersist*)calloc(1, sizeof(NoPersist));
+    if (!st) return HEX_ABI_ALLOCATION_FAILED;
+    st->level = 0.25f; *out = st; return HEX_ABI_OK;
+}
+static void x(void* i) { free(i); }
+static int32_t ss_noop(void* i, const uint8_t* b, uint32_t n) { (void)i; (void)b; (void)n; return HEX_ABI_OK; }
+static int32_t gs_noop(const void* i, uint8_t* o, uint32_t cap, uint32_t* n) { (void)i; (void)o; (void)cap; *n = 0u; return HEX_ABI_OK; }
+static int32_t p(void* i, const HexAbiProcessContext* ctx, const float* in_s, float* out_s, const HexAbiParamEvent* pe, const HexAbiNoteEvent* ne) {
+    (void)in_s; NoPersist* st = (NoPersist*)i; uint32_t pi = 0u, ni = 0u;
+    for (uint32_t f = 0u; f < ctx->frames; ++f) {
+        while (pe && pi < ctx->param_event_count && pe[pi].sample_offset <= f) {
+            if (pe[pi].parameter_id == 1u) st->level = pe[pi].value;
+            ++pi;
+        }
+        while (ne && ni < ctx->note_event_count && ne[ni].sample_offset <= f) {
+            if (ne[ni].kind == HEX_NOTE_EVENT_ON) st->active = 1u;
+            else if (ne[ni].kind == HEX_NOTE_EVENT_OFF) st->active = 0u;
+            ++ni;
+        }
+        float v = st->active ? st->level : 0.0f;
+        out_s[2u*f] = v; out_s[2u*f + 1u] = v;
+    }
+    return HEX_ABI_OK;
+}
+int32_t hex_device_abi_v1_entry(uint32_t v, HexAbiVtableV1* vt) {
+    if (v != HEX_PACKAGE_ABI_VERSION_V1 || vt->struct_size != sizeof(*vt)) return HEX_ABI_UNSUPPORTED_ABI;
+    vt->abi_version = v; vt->describe = d; vt->parameter_descriptor = pd; vt->create = c; vt->destroy = x; vt->set_state = ss_noop; vt->get_state = gs_noop; vt->process = p; return HEX_ABI_OK;
+}
+"#;
+    let np_dylib = compile_inline_fixture(&tmp, "nopersist", c_no_persist);
+    let np_def =
+        InstalledPackageInstrument::load_on_control(&np_dylib, "hex.factory", [0x77; 32]).unwrap();
+    let np_id = DeviceTypeId::new("hex.pkg.nopersist").unwrap();
+    let defs: [&dyn NativeInstrumentDefinition; 1] = [&np_def];
+    let reg = NativeInstrumentRegistry::new(&defs).unwrap();
+    let default_state = reg.default_state(np_id).unwrap();
+    let authored_state = reg
+        .patch_parameter(
+            &default_state,
+            ParameterId::from_static(1),
+            ParameterValue::Float(1.75),
+        )
+        .unwrap();
+    let prepared = reg.prepare_instrument(&authored_state, &ctx).unwrap();
+    let factory = prepared.prepare_mutable_runtime().unwrap().unwrap();
+    let mut rt = factory.create_runtime();
+    let mut buf = [[0.0f32; 2]; 8];
+    rt.process_block(
+        &[NativeInstrumentEvent::NoteOn {
+            frame_offset: 0,
+            occurrence_id: 1,
+            pitch: 60,
+            velocity: 100,
+        }],
+        &mut buf,
+        &EMPTY_DEVICE_RESOURCES,
+    );
+    assert!(
+        (buf[0][0] - 1.75).abs() < 1e-6,
+        "non-persistent instrument must receive initial authored base_values (1.75), got {}",
+        buf[0][0]
+    );
 }

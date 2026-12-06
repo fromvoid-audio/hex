@@ -176,6 +176,9 @@ impl InstalledInstrumentRuntime {
         frame_count: usize,
         resources: &dyn DeviceResources,
     ) -> Result<(), NativeInstrumentRuntimeError> {
+        if self.instance.is_none() {
+            return Err(NativeInstrumentRuntimeError::RuntimeBudgetExceeded);
+        }
         if self.required_resource_count > 0 && resources.len() < self.required_resource_count {
             return Err(NativeInstrumentRuntimeError::InvalidEventBatch);
         }
