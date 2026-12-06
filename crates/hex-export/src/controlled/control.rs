@@ -127,6 +127,12 @@ impl ExportControl {
         self.state.load(Ordering::Acquire) == 1
     }
 
+    /// True once this job has either been cancelled or sealed for publication
+    /// (no longer cancellable).
+    pub fn is_finished(&self) -> bool {
+        self.state.load(Ordering::Acquire) != 0
+    }
+
     pub fn progress(&self) -> ExportProgress {
         ExportProgress {
             processed_frames: self.processed.load(Ordering::Acquire),
