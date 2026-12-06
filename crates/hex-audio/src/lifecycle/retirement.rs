@@ -23,12 +23,18 @@ pub(crate) fn request_candidate_cleanup(root: &crate::candidate_custody::Candida
     root.schedule(|root| sender.try_send(LifecycleMessage::Cleanup(root)).is_ok());
 }
 
+/// Maximum consecutive `stream.pause()` failures before quarantining the stream
+/// so an unplugged or invalidated OS audio handle cannot deadlock the process-wide
+/// `hex-audio-lifecycle` worker thread forever (`#15283`).
+pub(super) const MAX_STREAM_PAUSE_RETRIES: u32 = 8;
+
 /// Persistent execution state retains the first unwind payload, and never
 /// invokes a destructor again after a terminal failure.
 #[derive(Default)]
 pub(super) struct RetirementProgress {
     pub(super) failed: bool,
     pub(super) first_panic: Option<Box<dyn std::any::Any + Send>>,
+    pub(super) stream_pause_failures: u32,
 }
 impl RetirementProgress {
     pub(super) fn advance(
@@ -48,6 +54,21 @@ impl RetirementProgress {
         status.fail(AudioLifecycleFailure::Retirement);
         false
     }
+
+    pub(super) fn record_stream_pause_failure(
+        &mut self,
+        status: &LifecycleStatus,
+        max_retries: u32,
+    ) {
+        if self.failed {
+            return;
+        }
+        self.stream_pause_failures = self.stream_pause_failures.saturating_add(1);
+        if self.stream_pause_failures >= max_retries {
+            self.failed = true;
+            status.fail(AudioLifecycleFailure::Retirement);
+        }
+    }
 }
 pub(super) fn retire_prepared_output(mut retirement: Retirement) {
     // The existing execution slot retains all owners and the first panic. No
@@ -58,6 +79,9 @@ pub(super) fn retire_prepared_output(mut retirement: Retirement) {
         let seen = RETIREMENT_PROGRESS.snapshot();
         if progress.advance(&LIFECYCLE_STATUS, || retirement_tick(&mut retirement)) {
             return;
+        }
+        if !progress.failed && !retirement.stream_disposed {
+            progress.record_stream_pause_failure(&LIFECYCLE_STATUS, MAX_STREAM_PAUSE_RETRIES);
         }
         if progress.failed {
             if let Some(native) = retirement.native.as_ref() {

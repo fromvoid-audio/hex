@@ -6,7 +6,7 @@ use super::types::{
 };
 use std::sync::{
     Arc,
-    atomic::{AtomicBool, AtomicU8, AtomicU64, AtomicUsize, Ordering},
+    atomic::{AtomicU8, AtomicU64, AtomicUsize, Ordering},
 };
 
 pub(super) const SENTINEL_MIDI_MESSAGE: HardwareMidiMessage = HardwareMidiMessage::NoteOff {
@@ -168,7 +168,7 @@ pub(super) struct HardwareLoopbackShared {
     pub(super) control_generation: AtomicU64,
     pub(super) active_generation: AtomicU64,
     pub(super) expected_sample_rate: AtomicU64,
-    pub(super) priority_stop: AtomicBool,
+    pub(super) priority_stop_epoch: AtomicU64,
     pub(super) blocks_sent: AtomicU64,
     pub(super) blocks_received: AtomicU64,
     pub(super) send_overruns: AtomicU64,
@@ -188,7 +188,7 @@ impl HardwareLoopbackShared {
             control_generation: AtomicU64::new(1),
             active_generation: AtomicU64::new(1),
             expected_sample_rate: AtomicU64::new(u64::from(sample_rate)),
-            priority_stop: AtomicBool::new(false),
+            priority_stop_epoch: AtomicU64::new(0),
             blocks_sent: AtomicU64::new(0),
             blocks_received: AtomicU64::new(0),
             send_overruns: AtomicU64::new(0),

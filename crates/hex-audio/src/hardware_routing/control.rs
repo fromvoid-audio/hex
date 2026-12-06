@@ -85,7 +85,6 @@ impl HardwareLoopbackControl {
                 self.shared
                     .expected_sample_rate
                     .store(u64::from(session_sample_rate), Ordering::Release);
-                self.shared.priority_stop.store(false, Ordering::Release);
                 self.shared
                     .desired_status
                     .store(HardwareRouteStatus::Active as u8, Ordering::Release);
@@ -149,7 +148,9 @@ impl HardwareLoopbackControl {
         self.shared
             .desired_status
             .store(HardwareRouteStatus::Stopped as u8, Ordering::Release);
-        self.shared.priority_stop.store(true, Ordering::Release);
+        self.shared
+            .priority_stop_epoch
+            .fetch_add(1, Ordering::AcqRel);
     }
 
     /// Re-admit and resume playback cleanly after `Stop` or disconnect.

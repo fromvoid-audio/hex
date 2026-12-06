@@ -37,6 +37,7 @@ pub struct HardwareLoopbackCallback {
     pub(in crate::hardware_routing) status: HardwareRouteStatus,
     pub(in crate::hardware_routing) generation: u64,
     pub(in crate::hardware_routing) last_seen_control_gen: u64,
+    pub(in crate::hardware_routing) last_seen_stop_epoch: u64,
     pub(in crate::hardware_routing) next_sequence: u64,
     pub(in crate::hardware_routing) wet_signal_engaged: bool,
     pub(in crate::hardware_routing) last_wet_frame: [f32; 2],
@@ -234,7 +235,7 @@ impl HardwareLoopbackCallback {
     }
 
     fn sync_control_state(&mut self) -> bool {
-        let priority_stop = self.shared.priority_stop.swap(false, Ordering::AcqRel);
+        let stop_epoch = self.shared.priority_stop_epoch.load(Ordering::Acquire);
         let ctrl_gen = self.shared.control_generation.load(Ordering::Acquire);
         let desired =
             HardwareRouteStatus::from_u8(self.shared.desired_status.load(Ordering::Acquire));
@@ -243,8 +244,11 @@ impl HardwareLoopbackCallback {
             self.sample_rate = expected_rate;
         }
 
-        if priority_stop {
-            self.last_seen_control_gen = ctrl_gen;
+        if stop_epoch != self.last_seen_stop_epoch {
+            self.last_seen_stop_epoch = stop_epoch;
+            if desired == HardwareRouteStatus::Stopped {
+                self.last_seen_control_gen = ctrl_gen;
+            }
             self.engage_stop();
             return true;
         }
