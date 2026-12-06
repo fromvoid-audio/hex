@@ -220,6 +220,7 @@ impl SessionPlayback {
                                     runtime,
                                     route.id,
                                     pm.delivered.as_slice(),
+                                    &pm.delivered_tokens[..pm.delivered.len()],
                                     frame_offset,
                                     1,
                                 )?;

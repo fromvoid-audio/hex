@@ -34,6 +34,7 @@ pub(super) struct ProcessorMidiState {
     pub(super) owner_order: Vec<Owner>,
     pub(super) owner_waves: Vec<crate::signal_graph::OwnerWave>,
     pub(super) delivered: ForeignOutputEvents,
+    pub(super) delivered_tokens: [u64; MAX_FOREIGN_OUTPUT_NOTES],
     flush_releases: bool,
     scratch_flush_releases: bool,
     enabled_sources: [u64; BITSET_WORDS],
@@ -83,6 +84,7 @@ impl ProcessorMidiState {
             owner_order,
             owner_waves,
             delivered: ForeignOutputEvents::new(),
+            delivered_tokens: [0; MAX_FOREIGN_OUTPUT_NOTES],
             flush_releases: false,
             scratch_flush_releases: false,
             enabled_sources,
@@ -140,7 +142,11 @@ impl ProcessorMidiState {
     ) -> Result<usize, SessionPlaybackError> {
         self.delivered.clear();
         self.router
-            .deliver_to_destination(destination_track, &mut self.delivered)
+            .deliver_to_destination_with_tokens(
+                destination_track,
+                &mut self.delivered,
+                &mut self.delivered_tokens,
+            )
             .map_err(SessionPlaybackError::ProcessorMidiRouting)
     }
 
@@ -490,20 +496,13 @@ pub(super) fn routed_notes_for_frame<'a>(
     &delivered[start..*cursor]
 }
 
-#[inline]
-fn routed_note_token(note: ForeignNote) -> u64 {
-    match note.note_id {
-        Some(id) => (1_u64 << 32) | u64::from(id.get()),
-        None => ((u64::from(note.channel) << 8) | u64::from(note.pitch)) + 1,
-    }
-}
-
 /// Stage delivered processor-MIDI events into a native mutable instrument
 /// track without heap allocation.
 pub(super) fn stage_delivered_to_mutable_instrument(
     runtime: &mut MutableInstrumentTrackRuntime,
     track: TrackId,
     delivered: &[ForeignNote],
+    delivered_tokens: &[u64],
     chunk_offset: usize,
     chunk_len: usize,
 ) -> Result<(), SessionPlaybackError> {
@@ -518,7 +517,7 @@ pub(super) fn stage_delivered_to_mutable_instrument(
     };
     let mut native = [placeholder; MAX_FOREIGN_OUTPUT_NOTES];
     let mut len = 0_usize;
-    for &note in delivered {
+    for (index, &note) in delivered.iter().enumerate() {
         if len >= MAX_FOREIGN_OUTPUT_NOTES {
             return Err(SessionPlaybackError::ProcessorMidiRouting(
                 ProcessorMidiRoutingError::OutputBufferOverflow,
@@ -527,7 +526,7 @@ pub(super) fn stage_delivered_to_mutable_instrument(
         let frame_offset = usize::from(note.frame)
             .saturating_sub(chunk_offset)
             .min(max_rel);
-        let token = routed_note_token(note);
+        let token = delivered_tokens.get(index).copied().unwrap_or(0);
         let event = match note.kind {
             ForeignNoteKind::On => NativeInstrumentEvent::NoteOn {
                 frame_offset,
