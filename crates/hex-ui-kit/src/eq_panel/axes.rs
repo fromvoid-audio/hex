@@ -2,13 +2,13 @@
 use hex_widgets::ResponseGraphAxes;
 
 pub fn upper(rate: u32) -> f32 {
-    (rate as f32 * 0.49).min(20_000.0)
+    hex_ui_model::eq_panel::axes::upper(rate)
 }
 pub fn x(frequency: f32, rate: u32) -> f32 {
-    x_with_upper(frequency, upper(rate))
+    hex_ui_model::eq_panel::axes::x(frequency, rate)
 }
 pub fn x_with_upper(frequency: f32, upper: f32) -> f32 {
-    ((frequency / 20.0).ln() / (upper / 20.0).ln()).clamp(0.0, 1.0)
+    hex_ui_model::eq_panel::axes::x_with_upper(frequency, upper)
 }
 pub fn frequency_axes(rate: u32) -> ResponseGraphAxes {
     let ticks = [
@@ -76,6 +76,23 @@ mod tests {
             assert!((x(middle, rate) - 0.5).abs() < 0.000001);
             assert_eq!(axes.vertical[2].1.as_ref(), "0 db");
             assert_eq!(axes.right[2].1.as_ref(), "-48");
+        }
+    }
+
+    #[test]
+    fn eq_log_axes_guard_extreme_rates_and_bounds() {
+        for rate in [0, 40, 41] {
+            let axes = frequency_axes(rate);
+            assert!(
+                axes.horizontal
+                    .iter()
+                    .all(|(pos, _)| pos.is_finite() && (0.0..=1.0).contains(pos))
+            );
+            assert!(axes.horizontal.windows(2).all(|p| p[0].0 < p[1].0));
+        }
+        for bad_upper in [f32::NAN, -10.0, 0.0, 20.0, f32::INFINITY] {
+            let pos = x_with_upper(1_000.0, bad_upper);
+            assert!(pos.is_finite() && (0.0..=1.0).contains(&pos));
         }
     }
 }
