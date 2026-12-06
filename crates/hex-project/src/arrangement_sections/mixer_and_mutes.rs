@@ -106,6 +106,35 @@ fn push_mixer_point(points: &mut Vec<MixerAutomationPoint>, point: MixerAutomati
     points.push(point);
 }
 
+fn push_mixer_seam(
+    points: &mut Vec<MixerAutomationPoint>,
+    seam: BeatTime,
+    incoming: f32,
+    outgoing_val: f32,
+    outgoing_mode: AutomationInterpolation,
+) {
+    if let Some(last) = points.last()
+        && last.outgoing != AutomationInterpolation::Step
+        && incoming.to_bits() != outgoing_val.to_bits()
+        && let Some(prev_tick) = seam.raw().checked_sub(1)
+        && prev_tick > last.beat.raw()
+    {
+        points.push(MixerAutomationPoint {
+            beat: BeatTime::from_raw(prev_tick),
+            value: incoming,
+            outgoing: AutomationInterpolation::Step,
+        });
+    }
+    push_mixer_point(
+        points,
+        MixerAutomationPoint {
+            beat: seam,
+            value: outgoing_val,
+            outgoing: outgoing_mode,
+        },
+    );
+}
+
 fn assemble_mixer_lane(
     lane: &MixerAutomationLane,
     target: MixerLaneTarget,
@@ -116,7 +145,8 @@ fn assemble_mixer_lane(
         return Ok(MixerAutomationLane::default());
     }
     let source = lane.points();
-    let mut points = Vec::with_capacity(source.len().saturating_add(placements.len() * 2));
+    let mut points = Vec::with_capacity(source.len().saturating_add(placements.len() * 3));
+    let mut prev_end_incoming: Option<f32> = None;
     for placement in placements {
         if let Some(end) = placement.end
             && placement.start >= end
@@ -124,14 +154,24 @@ fn assemble_mixer_lane(
             continue;
         }
         let (value, outgoing) = sample_mixer(source, fallback, placement.start, false);
-        push_mixer_point(
-            &mut points,
-            MixerAutomationPoint {
-                beat: placement.destination,
+        if let Some(incoming) = prev_end_incoming {
+            push_mixer_seam(
+                &mut points,
+                placement.destination,
+                incoming,
                 value,
                 outgoing,
-            },
-        );
+            );
+        } else {
+            push_mixer_point(
+                &mut points,
+                MixerAutomationPoint {
+                    beat: placement.destination,
+                    value,
+                    outgoing,
+                },
+            );
+        }
         let first = source.partition_point(|p| p.beat <= placement.start);
         let last = placement
             .end
@@ -147,6 +187,9 @@ fn assemble_mixer_lane(
             );
             push_mixer_point(&mut points, MixerAutomationPoint { beat, ..*point });
         }
+        prev_end_incoming = placement
+            .end
+            .map(|end| sample_mixer(source, fallback, end, true).0);
     }
     MixerAutomationLane::new(target, points)
 }
@@ -432,14 +475,25 @@ fn splice_captured_mixer_lane(
         points.extend_from_slice(&source[..first_cut]);
     }
     if let Some(cp) = captured {
-        push_mixer_point(
-            &mut points,
-            MixerAutomationPoint {
-                beat: at,
-                value: cp.start_value,
-                outgoing: cp.start_outgoing,
-            },
-        );
+        if !source.is_empty() {
+            let (prefix_incoming, _) = sample_mixer(source, fallback, at, true);
+            push_mixer_seam(
+                &mut points,
+                at,
+                prefix_incoming,
+                cp.start_value,
+                cp.start_outgoing,
+            );
+        } else {
+            push_mixer_point(
+                &mut points,
+                MixerAutomationPoint {
+                    beat: at,
+                    value: cp.start_value,
+                    outgoing: cp.start_outgoing,
+                },
+            );
+        }
         for point in &cp.points {
             let beat = BeatTime::from_raw(
                 at.raw()
@@ -449,11 +503,9 @@ fn splice_captured_mixer_lane(
             push_mixer_point(&mut points, MixerAutomationPoint { beat, ..*point });
         }
         if source.is_empty()
-            && (cp.start_outgoing != AutomationInterpolation::Step
-                || cp
-                    .points
-                    .last()
-                    .is_some_and(|p| p.outgoing != AutomationInterpolation::Step))
+            && points
+                .last()
+                .is_some_and(|p| p.outgoing != AutomationInterpolation::Step)
         {
             push_mixer_point(
                 &mut points,
@@ -477,14 +529,18 @@ fn splice_captured_mixer_lane(
     }
     if !source.is_empty() {
         let (suffix_val, suffix_out) = sample_mixer(source, fallback, at, false);
-        push_mixer_point(
-            &mut points,
-            MixerAutomationPoint {
-                beat: end,
-                value: suffix_val,
-                outgoing: suffix_out,
-            },
-        );
+        if let Some(cp) = captured {
+            push_mixer_seam(&mut points, end, cp.end_incoming, suffix_val, suffix_out);
+        } else {
+            push_mixer_point(
+                &mut points,
+                MixerAutomationPoint {
+                    beat: end,
+                    value: suffix_val,
+                    outgoing: suffix_out,
+                },
+            );
+        }
         let after = source.partition_point(|p| p.beat <= at);
         for point in &source[after..] {
             let beat = BeatTime::from_raw(
@@ -624,4 +680,252 @@ pub(super) fn track_mixer_point_count(track: &Track) -> Result<usize, Invalid> {
             .ok_or(Invalid("mixer automation point count overflow"))?;
     }
     Ok(total)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::arrangement_sections::splice::Transform;
+
+    fn b(whole: u64) -> BeatTime {
+        BeatTime::from_quarters(whole).unwrap()
+    }
+
+    fn assert_close(actual: Option<f32>, expected: f32, label: &str) {
+        let v = actual.expect(label);
+        assert!(
+            (v - expected).abs() < 1e-3,
+            "{label}: expected {expected}, got {v}"
+        );
+    }
+
+    #[test]
+    fn duplicate_section_preserves_linear_and_curve_mixer_ramps_across_seam() {
+        // Linear balance ramp from -1.0 at beat 0 to +1.0 at beat 4.
+        let linear = MixerAutomationLane::new(
+            MixerLaneTarget::Balance,
+            vec![
+                MixerAutomationPoint {
+                    beat: b(0),
+                    value: -1.0,
+                    outgoing: AutomationInterpolation::Linear,
+                },
+                MixerAutomationPoint {
+                    beat: b(4),
+                    value: 1.0,
+                    outgoing: AutomationInterpolation::Step,
+                },
+            ],
+        )
+        .unwrap();
+        let dup = transform_mixer_lane_for_splice(
+            &linear,
+            MixerLaneTarget::Balance,
+            0.0,
+            Transform::Duplicate {
+                start: b(0),
+                end: b(4),
+            },
+        )
+        .unwrap();
+        // Original [0, 4) still ramps -1.0 -> +1.0 (not flattened to -1.0).
+        assert_close(dup.value_at(b(0)), -1.0, "dup orig start");
+        assert_close(dup.value_at(b(2)), 0.0, "dup orig mid");
+        assert_close(
+            dup.value_at(BeatTime::from_raw(b(4).raw() - 1)),
+            1.0,
+            "dup orig end seam",
+        );
+        // Duplicated [4, 8) restarts at -1.0 and ramps to +1.0 at beat 8.
+        assert_close(dup.value_at(b(4)), -1.0, "dup copy start");
+        assert_close(dup.value_at(b(6)), 0.0, "dup copy mid");
+        assert_close(dup.value_at(b(8)), 1.0, "dup copy end");
+
+        // Curved send ramp preserves incoming curve endpoint before seam.
+        let curve = AutomationInterpolation::Curve(crate::CurveTension::from_millis(500).unwrap());
+        let curved = MixerAutomationLane::new(
+            MixerLaneTarget::Send(ReturnId(1)),
+            vec![
+                MixerAutomationPoint {
+                    beat: b(0),
+                    value: 0.0,
+                    outgoing: curve,
+                },
+                MixerAutomationPoint {
+                    beat: b(4),
+                    value: 1.0,
+                    outgoing: AutomationInterpolation::Step,
+                },
+            ],
+        )
+        .unwrap();
+        let dup_curve = transform_mixer_lane_for_splice(
+            &curved,
+            MixerLaneTarget::Send(ReturnId(1)),
+            0.0,
+            Transform::Duplicate {
+                start: b(0),
+                end: b(4),
+            },
+        )
+        .unwrap();
+        let expected_mid = curve.interpolate(0.0, 1.0, 0.5) as f32;
+        assert_close(dup_curve.value_at(b(2)), expected_mid, "curve orig mid");
+        assert_close(
+            dup_curve.value_at(BeatTime::from_raw(b(4).raw() - 1)),
+            1.0,
+            "curve orig seam",
+        );
+        assert_close(dup_curve.value_at(b(4)), 0.0, "curve copy start");
+        assert_close(dup_curve.value_at(b(6)), expected_mid, "curve copy mid");
+    }
+
+    #[test]
+    fn delete_and_reorder_preserve_non_step_mixer_incoming_seams() {
+        // Linear balance ramp 0.0 at beat 0 -> 0.8 at beat 8 (0.4 at beat 4).
+        let lane = MixerAutomationLane::new(
+            MixerLaneTarget::Balance,
+            vec![
+                MixerAutomationPoint {
+                    beat: b(0),
+                    value: 0.0,
+                    outgoing: AutomationInterpolation::Linear,
+                },
+                MixerAutomationPoint {
+                    beat: b(8),
+                    value: 0.8,
+                    outgoing: AutomationInterpolation::Step,
+                },
+            ],
+        )
+        .unwrap();
+
+        // Deleting [4, 8) leaves [0, 4) ramping 0.0 -> 0.4, then jumping to 0.8 at beat 4.
+        let deleted = transform_mixer_lane_for_splice(
+            &lane,
+            MixerLaneTarget::Balance,
+            0.0,
+            Transform::Delete {
+                start: b(4),
+                end: b(8),
+            },
+        )
+        .unwrap();
+        assert_close(deleted.value_at(b(2)), 0.2, "delete prefix mid");
+        assert_close(
+            deleted.value_at(BeatTime::from_raw(b(4).raw() - 1)),
+            0.4,
+            "delete prefix seam",
+        );
+        assert_close(deleted.value_at(b(4)), 0.8, "delete suffix start");
+
+        // Reordering [4, 8) before [0, 4) places [4, 8) (0.4 -> 0.8) at [0, 4)
+        // and [0, 4) (0.0 -> 0.4) at [4, 8), preserving both seams.
+        let placements = [
+            MixerPlacement {
+                start: b(4),
+                end: Some(b(8)),
+                destination: b(0),
+            },
+            MixerPlacement {
+                start: b(0),
+                end: Some(b(4)),
+                destination: b(4),
+            },
+            MixerPlacement {
+                start: b(8),
+                end: None,
+                destination: b(8),
+            },
+        ];
+        let reordered =
+            assemble_mixer_lane(&lane, MixerLaneTarget::Balance, 0.0, &placements).unwrap();
+        assert_close(reordered.value_at(b(0)), 0.4, "reorder first start");
+        assert_close(reordered.value_at(b(2)), 0.6, "reorder first mid");
+        assert_close(
+            reordered.value_at(BeatTime::from_raw(b(4).raw() - 1)),
+            0.8,
+            "reorder first seam",
+        );
+        assert_close(reordered.value_at(b(4)), 0.0, "reorder second start");
+        assert_close(reordered.value_at(b(6)), 0.2, "reorder second mid");
+        assert_close(
+            reordered.value_at(BeatTime::from_raw(b(8).raw() - 1)),
+            0.4,
+            "reorder second seam",
+        );
+        assert_close(reordered.value_at(b(8)), 0.8, "reorder tail");
+    }
+
+    #[test]
+    fn paste_captured_mixer_lane_preserves_prefix_and_pasted_end_incoming_seams() {
+        // Target lane ramps 0.0 -> 0.8 across [0, 8) (value 0.4 at beat 4).
+        let target = MixerAutomationLane::new(
+            MixerLaneTarget::Send(ReturnId(1)),
+            vec![
+                MixerAutomationPoint {
+                    beat: b(0),
+                    value: 0.0,
+                    outgoing: AutomationInterpolation::Linear,
+                },
+                MixerAutomationPoint {
+                    beat: b(8),
+                    value: 0.8,
+                    outgoing: AutomationInterpolation::Step,
+                },
+            ],
+        )
+        .unwrap();
+
+        // Captured section ramps 0.1 -> 0.9 across [0, 4).
+        let src = MixerAutomationLane::new(
+            MixerLaneTarget::Send(ReturnId(1)),
+            vec![
+                MixerAutomationPoint {
+                    beat: b(0),
+                    value: 0.1,
+                    outgoing: AutomationInterpolation::Linear,
+                },
+                MixerAutomationPoint {
+                    beat: b(4),
+                    value: 0.9,
+                    outgoing: AutomationInterpolation::Step,
+                },
+            ],
+        )
+        .unwrap();
+        let captured = capture_mixer_lane(&src, 0.0, b(0), b(4)).unwrap();
+
+        // Paste at beat 4 into non-empty target lane.
+        let pasted = splice_captured_mixer_lane(
+            &target,
+            MixerLaneTarget::Send(ReturnId(1)),
+            0.0,
+            b(4),
+            b(8),
+            b(4),
+            Some(&captured),
+        )
+        .unwrap();
+
+        // Prefix [0, 4) preserves 0.0 -> 0.4 (does not bend toward pasted start 0.1).
+        assert_close(pasted.value_at(b(2)), 0.2, "paste prefix mid");
+        assert_close(
+            pasted.value_at(BeatTime::from_raw(b(4).raw() - 1)),
+            0.4,
+            "paste prefix seam",
+        );
+        // Pasted [4, 8) preserves 0.1 -> 0.9 (does not bend toward suffix start 0.4).
+        assert_close(pasted.value_at(b(4)), 0.1, "paste body start");
+        assert_close(pasted.value_at(b(6)), 0.5, "paste body mid");
+        assert_close(
+            pasted.value_at(BeatTime::from_raw(b(8).raw() - 1)),
+            0.9,
+            "paste body end seam",
+        );
+        // Shifted suffix [8, 12) preserves 0.4 -> 0.8.
+        assert_close(pasted.value_at(b(8)), 0.4, "paste suffix start");
+        assert_close(pasted.value_at(b(10)), 0.6, "paste suffix mid");
+        assert_close(pasted.value_at(b(12)), 0.8, "paste suffix end");
+    }
 }
