@@ -364,7 +364,6 @@ pub(super) fn detail(
 
 /// A capped approximation for wide columns. Silence contributes real zero;
 /// unavailable data or budget exhaustion defers to the caller's fallback.
-#[cfg(test)]
 pub(super) fn coarse(
     query: &Read<'_, '_>,
     waveform: &CachedWaveform,
@@ -372,18 +371,7 @@ pub(super) fn coarse(
     range: Range<u64>,
     remaining: &mut usize,
 ) -> Option<[CachedPeak; 2]> {
-    coarse_and_rms(query, waveform, grouped, range, remaining).map(|(peaks, _)| peaks)
-}
-
-pub(super) fn coarse_and_rms(
-    query: &Read<'_, '_>,
-    waveform: &CachedWaveform,
-    grouped: Option<&AudioEventSourceWaveforms>,
-    range: Range<u64>,
-    remaining: &mut usize,
-) -> Option<([CachedPeak; 2], Option<[f32; 2]>)> {
-    let total_frames = range.end.saturating_sub(range.start);
-    coarse_peaks_and_rms_from(
+    coarse_peaks_from(
         |source_id| {
             if let Some(grouped) = grouped {
                 grouped.waveform(source_id).map(Arc::as_ref)
@@ -391,33 +379,23 @@ pub(super) fn coarse_and_rms(
                 Some(waveform)
             }
         },
-        total_frames,
         |visit| query.visit_ranges(range, remaining, visit),
     )
 }
 
-pub(super) fn coarse_peaks_and_rms_from<'a>(
+pub(super) fn coarse_peaks_from<'a>(
     source: impl Fn(u64) -> Option<&'a CachedWaveform>,
-    total_frames: u64,
     visit_ranges: impl FnOnce(
         &mut dyn FnMut(FrameFadeRange),
     ) -> Result<Option<FrameFadeCoverage>, Invalid>,
-) -> Option<([CachedPeak; 2], Option<[f32; 2]>)> {
+) -> Option<[CachedPeak; 2]> {
     let mut peaks = None;
     let mut available = true;
-    let mut sum_sq = [0.0_f64; 2];
-    let mut rms_frames = 0.0_f64;
-    let mut has_rms = false;
     let coverage = visit_ranges(&mut |part| {
         let Some(waveform) = source(part.sample.source_id()) else {
             available = false;
             return;
         };
-        let total_gain = part
-            .sample
-            .gains()
-            .into_iter()
-            .fold(1.0_f32, |acc, g| acc * g);
         for range in part.source.into_iter().flatten() {
             let (Ok(start), Ok(end)) = (usize::try_from(range.start), usize::try_from(range.end))
             else {
@@ -428,14 +406,6 @@ pub(super) fn coarse_peaks_and_rms_from<'a>(
                 available = false;
                 continue;
             };
-            if let Some(rms) = waveform.rms_for_frames(start, end) {
-                let w = (end - start) as f64;
-                let g = f64::from(total_gain.abs());
-                sum_sq[0] += (f64::from(rms[0]) * g).powi(2) * w;
-                sum_sq[1] += (f64::from(rms[1]) * g).powi(2) * w;
-                rms_frames += w;
-                has_rms = true;
-            }
             for gain in part.sample.gains() {
                 if gain != 1.0 {
                     for peak in &mut pair {
@@ -454,18 +424,7 @@ pub(super) fn coarse_peaks_and_rms_from<'a>(
     if coverage.has_silence {
         merge(&mut peaks, ZERO);
     }
-    let rms = if has_rms {
-        let denom = rms_frames.max(total_frames as f64);
-        (denom > 0.0).then(|| {
-            [
-                (sum_sq[0] / denom).sqrt() as f32,
-                (sum_sq[1] / denom).sqrt() as f32,
-            ]
-        })
-    } else {
-        None
-    };
-    peaks.map(|peaks| (peaks, rms))
+    peaks
 }
 
 pub(super) fn overrange(peaks: [CachedPeak; 2]) -> CachedOverrange {
@@ -732,7 +691,7 @@ mod tests {
         assert!(Arc::ptr_eq(&waveform, &peak_only));
         assert!(!projection.has_exact_pcm());
         let mut remaining = RANGE_BUDGET;
-        let (peaks, _) = coarse_and_rms(
+        let peaks = coarse(
             &Read::Arrangement(&projection.query().unwrap()),
             &waveform,
             None,
@@ -766,7 +725,7 @@ mod tests {
         )
         .expect("uniform event mute on peak-only streamed clip must resolve");
         let mut remaining = RANGE_BUDGET;
-        let (peaks, _) = coarse_and_rms(
+        let peaks = coarse(
             &Read::Arrangement(&projection.query().unwrap()),
             &waveform,
             None,
@@ -811,8 +770,7 @@ mod tests {
             .resolve(&query)
             .expect("surviving left event resolves");
         let mut remaining = RANGE_BUDGET;
-        let (left_peaks, _) =
-            coarse_and_rms(&left_event, &waveform, None, 0..16, &mut remaining).unwrap();
+        let left_peaks = coarse(&left_event, &waveform, None, 0..16, &mut remaining).unwrap();
         assert!((left_peaks[0].max - 0.5 * gain.linear()).abs() < 1e-5);
 
         model

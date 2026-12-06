@@ -2714,23 +2714,10 @@ fn zero_line_quad_is_present_in_binned_and_fine_modes_and_compact_rows_sum_stere
     // 3. Identical-channel mono draws 1 lane even at tall height; reference_stereo forces 2 lanes.
     let mono_tall = prepare_waveform_geometry(&mono, &mapping, 0, 4, tall, 2, None).unwrap();
     assert_eq!(mono_tall.display.channels().len(), 1);
-    assert!(
-        mono_tall.display.channels()[0].has_rms_band(),
-        "summarized audio with filled peak area must attach inner RMS band"
-    );
-    let peak_only = Arc::new(CachedWaveform::from_peaks(4, mono.bins().to_vec()).unwrap());
-    let peak_only_geom =
-        prepare_waveform_geometry(&peak_only, &mapping, 0, 4, tall, 2, None).unwrap();
-    assert!(
-        !peak_only_geom.display.channels()[0].has_rms_band(),
-        "peak-only fixtures without RMS must not invent an RMS band"
-    );
     {
         let _ref = use_reference_stereo(true);
         let forced = prepare_waveform_geometry(&mono, &mapping, 0, 4, tall, 2, None).unwrap();
         assert_eq!(forced.display.channels().len(), 2);
-        assert!(forced.display.channels()[0].has_rms_band());
-        assert!(forced.display.channels()[1].has_rms_band());
     }
 }
 
@@ -3053,7 +3040,7 @@ fn clip_detail_window_renders_exact_peaks_and_deep_zoom_sample_trace_at_nonzero_
 }
 
 #[test]
-fn warped_musical_event_fade_uses_canonical_pcm_sample_trace_and_rms_during_fade_drag() {
+fn warped_musical_event_fade_uses_canonical_pcm_sample_trace_and_live_fade_overview() {
     use hex_devices::SineTable;
     use hex_engine::{Audio, PreparedRevision, audio_transform::AudioTransformPreparation};
     use hex_project::{ClipFade, Command, Created, Editor, Project, WarpMode, default_audio_warp};
@@ -3191,7 +3178,7 @@ fn warped_musical_event_fade_uses_canonical_pcm_sample_trace_and_rms_during_fade
         "canonical warped clip must refine to exact sample trace at deep zoom"
     );
 
-    // Live fade preview disables canonical fallback but still renders inner RMS band.
+    // Live fade preview disables canonical fallback while still rendering stereo peaks.
     let live_fade = ClipFade::new(clip.duration(), 0, clip.duration() / 2, 0).unwrap();
     let (live_wf, live_proj) = crate::editor::waveform_musical_event::Projection::for_display(
         model.project(),
@@ -3226,14 +3213,13 @@ fn warped_musical_event_fade_uses_canonical_pcm_sample_trace_and_rms_during_fade
         None,
     )
     .expect("live fade warped overview");
-    assert!(
-        live_wide.display.channels()[0].has_rms_band(),
-        "live warped fade preview must render inner RMS band"
-    );
+    assert_eq!(live_wide.display.channels().len(), 2);
+    assert!(!live_wide.channels[0].outline.is_empty());
+    assert!(!live_wide.channels[1].outline.is_empty());
 }
 
 #[test]
-fn prepared_exact_and_prepared_fade_render_rms_and_deep_zoom_sample_trace() {
+fn prepared_exact_and_prepared_fade_render_wide_and_deep_zoom_sample_trace() {
     use hex_project::{ClipFade, Command, Created, Editor, Project};
     use hex_session::service::AudioClipWaveform;
 
@@ -3305,10 +3291,7 @@ fn prepared_exact_and_prepared_fade_render_rms_and_deep_zoom_sample_trace() {
             None,
         )
         .expect("wide prepared geometry");
-        assert!(
-            wide.display.channels()[0].has_rms_band(),
-            "prepared mapping must attach inner RMS band"
-        );
+        assert!(!wide.display.channels().is_empty());
         let deep = prepare_waveform_geometry_with_scale(
             &waveform,
             &WaveformGeometryRequest {

@@ -374,18 +374,21 @@ fn narrow_audio_and_midi_clips_paint_as_joined_color_bars(cx: &mut TestAppContex
         view.timeline_caches.drag_lanes[&track].width
     });
     let notes = Box::leak(format!("clip-notes-{}", midi.value()).into_boxed_str());
-    for (width, shows_detail) in [(8.0, false), (14.0, true), (8.0, false), (36.0, true)] {
+    for width in [5.0, 8.0, 14.0, 36.0] {
         let length = (200.0 * lane_width / width).round() as u64;
         set_view(&mut visual, 24_000, length);
         assert!(visual.debug_bounds(audio_edge).is_some());
         assert!(visual.debug_bounds(midi_edge).is_some());
         let bounds = visual.debug_bounds(audio_visual).unwrap();
         assert!((f32::from(bounds.size.width) - width).abs() < 1.0);
-        assert_eq!(
+        assert!(
             visual.debug_bounds("clip-waveform-body").is_some(),
-            shows_detail
+            "audio clip waveform body must remain visible at width {width}"
         );
-        assert_eq!(visual.debug_bounds(notes).is_some(), shows_detail);
+        assert!(
+            visual.debug_bounds(notes).is_some(),
+            "midi clip notes must remain visible at width {width}"
+        );
         assert_eq!(
             editor.read_with(&visual, |view, _| view.selected_clip()),
             Some(first)
