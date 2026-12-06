@@ -782,3 +782,211 @@ fn live_mode_settings_toggle_persists_and_controls_confirmation_modal(cx: &mut T
     visual.run_until_parked();
     assert!(!offer_live.is_pending());
 }
+
+#[gpui::test]
+fn strict_blocking_modals_block_global_shortcuts_and_focusless_space(cx: &mut TestAppContext) {
+    cx.update(super::super::bind_editor_keys);
+    let (handle, editor) = crate::editor::clip_drag_ui_test::editor_window(
+        cx,
+        Project::new(48_000).unwrap(),
+        Arc::default(),
+    );
+    let mut visual = VisualTestContext::from_window(handle, cx);
+    visual.update(|window, _| window.activate_window());
+    visual.run_until_parked();
+
+    let editor_focus = editor.read_with(&visual, |view, _| view.focus.clone());
+    visual.update(|window, _| editor_focus.focus(window));
+    visual.run_until_parked();
+
+    let initial_browser_open = editor.read_with(&visual, |view, _| view.browser.open);
+    let (_service, offer) = make_confirmation_offer(Duration::from_secs(30));
+    editor.update(&mut visual, |view, cx| {
+        view.install_device_confirmation(offer.clone());
+        cx.notify();
+    });
+    visual.run_until_parked();
+    assert!(visual.debug_bounds("device-insert-confirmation").is_some());
+
+    // Global None-context shortcuts must neither open sibling panels nor steal confirmation focus.
+    for shortcut in [
+        "cmd-f",
+        "cmd-alt-b",
+        "cmd-,",
+        "cmd-alt-t",
+        "cmd-shift-l",
+        "cmd-shift-r",
+    ] {
+        visual.simulate_keystrokes(shortcut);
+        visual.run_until_parked();
+        editor.read_with(&visual, |view, _| {
+            assert_eq!(
+                view.browser.open, initial_browser_open,
+                "{shortcut} must not toggle/open browser behind confirmation modal"
+            );
+            assert!(
+                !view.settings.theme.open,
+                "{shortcut} must not open theme settings behind confirmation modal"
+            );
+            assert!(
+                !view.settings.tuning.open,
+                "{shortcut} must not open tuning behind confirmation modal"
+            );
+            assert!(
+                !view.settings.changelog.is_open(),
+                "{shortcut} must not open changelog behind confirmation modal"
+            );
+            assert!(
+                !view.settings.issue_report.is_open(),
+                "{shortcut} must not open issue report behind confirmation modal"
+            );
+        });
+        assert!(
+            !visual.update(|window, _| editor_focus.is_focused(window)),
+            "{shortcut} must not steal focus to root self.focus"
+        );
+    }
+
+    // Even when window focus is None, focusless-Space fallback must not toggle playback or steal focus.
+    visual.update(|window, _| window.blur());
+    visual.run_until_parked();
+    visual.simulate_keystrokes("space");
+    visual.run_until_parked();
+    assert!(
+        editor.read_with(&visual, |view, _| !view.desired_playing(false)),
+        "focusless Space must not start playback behind confirmation modal"
+    );
+    assert!(
+        !visual.update(|window, _| editor_focus.is_focused(window)),
+        "focusless Space must not steal focus to root self.focus behind confirmation modal"
+    );
+
+    // Dismiss confirmation and verify the same global-shortcut isolation for missing_media.
+    editor.update(&mut visual, |view, cx| {
+        view.clear_device_confirmation_on_project_replace();
+        let focus = cx.focus_handle();
+        let generation = view.project_generation;
+        view.settings.missing_media = Some(crate::editor::missing_media::Panel::test_panel(
+            generation, focus,
+        ));
+        cx.notify();
+    });
+    visual.run_until_parked();
+    assert!(visual.debug_bounds("missing-media-overlay").is_some());
+
+    for shortcut in [
+        "cmd-f",
+        "cmd-alt-b",
+        "cmd-,",
+        "cmd-alt-t",
+        "cmd-shift-l",
+        "cmd-shift-r",
+    ] {
+        visual.simulate_keystrokes(shortcut);
+        visual.run_until_parked();
+        editor.read_with(&visual, |view, _| {
+            assert_eq!(view.browser.open, initial_browser_open);
+            assert!(!view.settings.theme.open);
+            assert!(!view.settings.tuning.open);
+            assert!(!view.settings.changelog.is_open());
+            assert!(!view.settings.issue_report.is_open());
+        });
+    }
+
+    visual.update(|window, _| window.blur());
+    visual.run_until_parked();
+    visual.simulate_keystrokes("space");
+    visual.run_until_parked();
+    assert!(
+        editor.read_with(&visual, |view, _| !view.desired_playing(false)),
+        "focusless Space must not start playback behind missing-media modal"
+    );
+}
+
+#[gpui::test]
+fn issue_report_and_sibling_modals_block_space_and_isolate_backdrop_mouse(cx: &mut TestAppContext) {
+    cx.update(super::super::bind_editor_keys);
+    let (handle, editor) = crate::editor::clip_drag_ui_test::editor_window(
+        cx,
+        Project::new(48_000).unwrap(),
+        Arc::default(),
+    );
+    let mut visual = VisualTestContext::from_window(handle, cx);
+    visual.update(|window, _| window.activate_window());
+    visual.run_until_parked();
+
+    let arrangement = visual.debug_bounds("arrangement-content").unwrap();
+    let grid = point(
+        arrangement.origin.x + arrangement.size.width * 0.5,
+        arrangement.top() + px(12.0),
+    );
+    let modifiers = Modifiers::default();
+
+    // 1. Issue report modal: Space (even outside text inputs or when blurred) must not toggle playback,
+    //    and backdrop must isolate wheel zoom and capture-phase middle-click pan.
+    editor.update_in(&mut visual, |view, window, cx| {
+        view.open_issue_report(window, cx);
+        // Move focus from the summary TextInput to the overlay container so `hex_text_input` is absent.
+        view.settings.issue_report.focus_overlay_for_test(window);
+    });
+    visual.run_until_parked();
+    assert!(visual.debug_bounds("issue-report-overlay").is_some());
+    visual.simulate_keystrokes("space");
+    visual.run_until_parked();
+    assert!(
+        editor.read_with(&visual, |view, _| !view.desired_playing(false)),
+        "Space on issue-report modal container must not toggle playback"
+    );
+    visual.update(|window, _| window.blur());
+    visual.run_until_parked();
+    visual.simulate_keystrokes("space");
+    visual.run_until_parked();
+    assert!(
+        editor.read_with(&visual, |view, _| !view.desired_playing(false)),
+        "focusless Space behind issue-report modal must not toggle playback"
+    );
+
+    let assert_backdrop_isolated =
+        |visual: &mut VisualTestContext, editor: &gpui::Entity<EditorView>, name: &str| {
+            let initial_viewport = editor.read_with(visual, |view, _| view.viewport);
+            visual.simulate_event(ScrollWheelEvent {
+                position: grid,
+                delta: ScrollDelta::Pixels(point(px(0.0), px(80.0))),
+                ..Default::default()
+            });
+            visual.run_until_parked();
+            assert_eq!(
+                editor.read_with(visual, |view, _| view.viewport),
+                initial_viewport,
+                "scrolling over {name} must not zoom timeline"
+            );
+            visual.simulate_mouse_down(grid, MouseButton::Middle, modifiers);
+            visual.run_until_parked();
+            assert!(
+                editor.read_with(visual, |view, _| view.interaction.arrangement_pan.is_none()),
+                "middle-click over {name} must not start Arrangement pan"
+            );
+            visual.simulate_mouse_up(grid, MouseButton::Middle, modifiers);
+            visual.run_until_parked();
+        };
+
+    assert_backdrop_isolated(&mut visual, &editor, "issue-report-overlay");
+
+    // 2. Changelog overlay isolates wheel zoom and middle-click pan.
+    editor.update_in(&mut visual, |view, window, cx| {
+        view.close_issue_report(window, cx);
+        view.open_changelog(window, cx);
+    });
+    visual.run_until_parked();
+    assert!(visual.debug_bounds("changelog-overlay").is_some());
+    assert_backdrop_isolated(&mut visual, &editor, "changelog-overlay");
+
+    // 3. Theme settings backdrop isolates wheel zoom and middle-click pan.
+    editor.update_in(&mut visual, |view, window, cx| {
+        view.close_changelog(window, cx);
+        view.open_theme_settings(window, cx);
+    });
+    visual.run_until_parked();
+    assert!(visual.debug_bounds("theme settings backdrop").is_some());
+    assert_backdrop_isolated(&mut visual, &editor, "theme settings backdrop");
+}

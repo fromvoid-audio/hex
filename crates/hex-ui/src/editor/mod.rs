@@ -715,6 +715,15 @@ impl EditorView {
         self.active_overlay_kind().is_some()
     }
 
+    /// Hard modals that must be resolved before global workspace/panel actions
+    /// may open sibling panels, toggle the browser, or steal focus.
+    pub(super) fn has_strict_blocking_modal(&self) -> bool {
+        self.device_panel.insert_confirmation.is_some()
+            || self.settings.missing_media.is_some()
+            || self.persistence.close_prompt_open
+            || self.update_preparing()
+    }
+
     /// Modal operations retain project selections but must not delete them.
     pub(super) fn selection_delete_blocked(&self) -> bool {
         self.persistence.opening_project

@@ -13,8 +13,8 @@ impl EditorView {
         cx: &mut Context<Self>,
     ) -> bool {
         if super::super::device_panel::picker_is_open(self)
-            || self.device_panel.insert_confirmation.is_some()
-            || self.settings.missing_media.is_some()
+            || self.has_strict_blocking_modal()
+            || self.settings.issue_report.is_open()
         {
             return false;
         }
@@ -27,6 +27,7 @@ impl EditorView {
                     || context.contains("hex_modulator_slot")
                     || context.contains("hex_device_confirmation")
                     || context.contains("hex_missing_media")
+                    || context.contains("hex_issue_report")
             })
         {
             if !event.is_held {

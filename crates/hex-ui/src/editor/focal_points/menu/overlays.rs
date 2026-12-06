@@ -140,6 +140,7 @@ impl EditorView {
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
         let modal = self.interaction.focal_delete.editor_modal.as_ref()?;
+        let modal_focus = modal.focus.clone();
         let items = self.mark_menu_items();
         let active_index = self.active_mark_menu_index(&items);
         let active_theme = theme::ActiveTheme::get(cx);
@@ -337,9 +338,9 @@ impl EditorView {
                                 })
                                 .on_mouse_down(
                                     MouseButton::Left,
-                                    cx.listener(move |view, _, _, cx| {
+                                    cx.listener(move |view, _, window, cx| {
                                         cx.stop_propagation();
-                                        view.delete_mark_type_at(index, cx);
+                                        view.delete_mark_type_at(index, window, cx);
                                     }),
                                 )
                                 .child(theme::text("×")),
@@ -502,15 +503,18 @@ impl EditorView {
 
         Some(
             div()
+                .modal_mouse()
                 .id("mark-type-editor-backdrop")
                 .debug_selector(|| "mark-type-editor-backdrop".into())
-                .occlude()
                 .absolute()
                 .inset_0()
                 .flex()
                 .items_center()
                 .justify_center()
                 .bg(theme::modal_backdrop(active_theme))
+                .track_focus(&modal_focus)
+                .key_context("hex_mark_editor")
+                .on_key_down(|_, _, cx| cx.stop_propagation())
                 .on_mouse_down(
                     MouseButton::Left,
                     cx.listener(|view, _, window, cx| {
@@ -532,6 +536,10 @@ impl EditorView {
                         view.close_mark_type_editor(window, cx);
                     }),
                 )
+                .on_mouse_up(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                .on_mouse_up(MouseButton::Right, |_, _, cx| cx.stop_propagation())
+                .on_mouse_up(MouseButton::Middle, |_, _, cx| cx.stop_propagation())
+                .on_scroll_wheel(|_, _, cx| cx.stop_propagation())
                 .child(card)
                 .into_any_element(),
         )

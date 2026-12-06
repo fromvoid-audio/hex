@@ -5,6 +5,9 @@ use super::*;
 
 impl EditorView {
     pub(in crate::editor) fn open_tuning(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.has_strict_blocking_modal() {
+            return;
+        }
         self.interaction.pointer_down = None;
         self.settings.tuning.open = true;
         self.settings.tuning.midi_last_query = None;

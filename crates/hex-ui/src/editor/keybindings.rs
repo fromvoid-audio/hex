@@ -269,6 +269,22 @@ pub(super) fn bind_editor_keys(cx: &mut App) {
         ]
         .map(|key| KeyBinding::new(key, gpui::NoAction, Some("hex_automation_track_header"))),
     );
+    // Strict blocking modals must not allow global workspace/panel shortcuts to
+    // open hidden panels behind them or steal modal focus.
+    for context in ["hex_device_confirmation", "hex_missing_media"] {
+        cx.bind_keys(
+            [
+                "cmd-f",
+                "cmd-alt-b",
+                "cmd-alt-f",
+                "cmd-,",
+                "cmd-alt-t",
+                "cmd-shift-l",
+                "cmd-shift-r",
+            ]
+            .map(|key| KeyBinding::new(key, gpui::NoAction, Some(context))),
+        );
+    }
 }
 
 pub(super) fn escape_binding() -> KeyBinding {

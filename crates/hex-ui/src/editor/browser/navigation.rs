@@ -56,6 +56,12 @@ impl EditorView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if self.has_strict_blocking_modal() {
+            return;
+        }
+        if self.is_focal_mark_editor_open() {
+            self.close_mark_type_editor(window, cx);
+        }
         if self.settings.changelog.is_open() {
             self.close_changelog(window, cx);
         }
@@ -127,6 +133,9 @@ impl EditorView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if self.has_strict_blocking_modal() {
+            return;
+        }
         self.browser.open = !self.browser.open;
         if !self.browser.open {
             self.browser.layout.sidebar_drag = None;

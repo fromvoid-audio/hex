@@ -385,10 +385,15 @@ impl EditorView {
                 && event.keystroke.modifiers == gpui::Modifiers::default()
                 && let Some(entity) = keyboard_entity.upgrade()
                 && !entity.read(cx).contains_focused_surface(window, cx)
+                && !entity.read(cx).has_blocking_overlay()
+                && !entity.read(cx).persistence.close_prompt_open
                 && !event.context_stack.iter().any(|context| {
                     context.contains("hex_text_editing")
                         || context.contains("hex_text_input")
                         || context.contains("hex_browser_search")
+                        || context.contains("hex_device_confirmation")
+                        || context.contains("hex_missing_media")
+                        || context.contains("hex_issue_report")
                 })
             {
                 entity.update(cx, |view, cx| {

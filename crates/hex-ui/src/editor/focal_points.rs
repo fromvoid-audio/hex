@@ -68,6 +68,7 @@ pub(super) struct FocalKeyHold {
 }
 
 pub(super) struct MarkTypeEditorModal {
+    pub(super) focus: gpui::FocusHandle,
     pub(super) editing: Option<MarkTypeInlineEdit>,
 }
 

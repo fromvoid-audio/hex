@@ -214,6 +214,9 @@ pub(super) fn bind_keys(cx: &mut App) {
 
 impl EditorView {
     pub(super) fn open_changelog(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.has_strict_blocking_modal() {
+            return;
+        }
         self.settings.changelog.open = true;
         self.settings.changelog.focus.focus(window);
         cx.notify();
@@ -415,6 +418,7 @@ impl EditorView {
         }
         Some(
             div()
+                .modal_mouse()
                 .id("changelog-overlay")
                 .debug_selector(|| "changelog-overlay".into())
                 .absolute()
@@ -433,6 +437,12 @@ impl EditorView {
                     cx.stop_propagation();
                 }))
                 .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                .on_mouse_down(gpui::MouseButton::Right, |_, _, cx| cx.stop_propagation())
+                .on_mouse_down(gpui::MouseButton::Middle, |_, _, cx| cx.stop_propagation())
+                .on_mouse_up(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                .on_mouse_up(gpui::MouseButton::Right, |_, _, cx| cx.stop_propagation())
+                .on_mouse_up(gpui::MouseButton::Middle, |_, _, cx| cx.stop_propagation())
+                .on_scroll_wheel(|_, _, cx| cx.stop_propagation())
                 .child(
                     div()
                         .debug_selector(|| "changelog-reader".into())
