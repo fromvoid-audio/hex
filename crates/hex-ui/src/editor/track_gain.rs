@@ -666,6 +666,26 @@ impl EditorView {
         self.tracks.gain_controls.pending_recovery.take().is_some()
     }
 
+    #[cfg(all(test, feature = "ui-test-support"))]
+    pub(super) fn has_pending_mixer_recovery(&self) -> bool {
+        self.tracks.gain_controls.pending_recovery.is_some()
+    }
+
+    #[cfg(all(test, feature = "ui-test-support"))]
+    pub(super) fn install_submitted_mixer_edit_for_test(&mut self, track: TrackId) {
+        let mut receipt = Receipt::new(self.project_generation);
+        receipt.submitted(1);
+        self.tracks.gain_controls.pending_recovery = Some(PendingRecovery {
+            receipt: Some(receipt),
+            context: AudioSourceContext {
+                project_generation: self.project_generation,
+                editor_revision: self.state.as_ref().map_or(0, |s| s.revision),
+            },
+            target: RecoveryTarget::TrackBalance(track),
+            value: 0.25,
+        });
+    }
+
     pub(super) fn retire_deferred_mixer_edit(&mut self) -> bool {
         self.tracks.gain_controls.retire_deferred_recovery()
     }

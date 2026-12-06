@@ -59,6 +59,22 @@ impl State {
         }
     }
 
+    pub(super) fn is_pending(&self) -> bool {
+        self.pending.is_some()
+    }
+
+    #[cfg(all(test, feature = "ui-test-support"))]
+    pub(super) fn install_pending_for_test(&mut self, generation: u64) {
+        let mut receipt = Receipt::new(generation);
+        receipt.submitted(1);
+        self.pending = Some(Pending {
+            generation,
+            revision: 0,
+            choice: ProjectSampleRate::Fixed(96_000),
+            receipt,
+        });
+    }
+
     pub(super) fn refused(&mut self, reason: String) {
         self.pending = None;
         self.error = Some(reason);

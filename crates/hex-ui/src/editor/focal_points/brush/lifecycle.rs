@@ -103,14 +103,16 @@ impl EditorView {
                 stroke.receipt = Some(Receipt::new(stroke.generation));
                 stroke.submitted = Some(submitted);
                 self.interaction.focal_delete.brush_stroke = Some(stroke);
-                self.enqueue(Request::Edit(Command::from(
+                if !self.enqueue(Request::Edit(Command::from(
                     hex_project::TrackCommand::ToggleTrackFocalRange {
                         tracks,
                         start,
                         end,
                         mark_type,
                     },
-                )));
+                ))) {
+                    self.retire_pending_focal_brush();
+                }
             }
             BrushPreview::Erase { tracks, start, end } => {
                 if let Some(&last_track) = tracks.last() {
@@ -122,10 +124,39 @@ impl EditorView {
                     stroke.receipt = Some(Receipt::new(stroke.generation));
                     stroke.submitted = Some(submitted);
                     self.interaction.focal_delete.brush_stroke = Some(stroke);
+                    let mut last_enqueued = None;
                     for track in tracks {
-                        self.enqueue(Request::Edit(Command::from(
+                        if !self.enqueue(Request::Edit(Command::from(
                             hex_project::TrackCommand::RemoveTrackFocalRange { track, start, end },
-                        )));
+                        ))) {
+                            break;
+                        }
+                        last_enqueued = Some(track);
+                    }
+                    if last_enqueued != Some(last_track) {
+                        match last_enqueued {
+                            None => {
+                                self.retire_pending_focal_brush();
+                            }
+                            Some(actual_last) => {
+                                let updated = SubmittedBrushCommand::Erase {
+                                    track: actual_last,
+                                    start,
+                                    end,
+                                };
+                                let still_queued = self
+                                    .queued_requests()
+                                    .any(|request| updated.matches(request));
+                                if let Some(active) =
+                                    self.interaction.focal_delete.brush_stroke.as_mut()
+                                {
+                                    active.submitted = Some(updated);
+                                }
+                                if !still_queued {
+                                    self.focal_brush_submitted();
+                                }
+                            }
+                        }
                     }
                 }
             }

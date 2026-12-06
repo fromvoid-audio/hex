@@ -299,7 +299,9 @@ impl EditorView {
         let intent = gesture.paint.intent();
         gesture.receipt = Some(Receipt::new(gesture.paint.generation));
         self.interaction.clip_paint_gesture = Some(gesture);
-        self.enqueue(Request::PaintMidiClip(intent));
+        if !self.enqueue(Request::PaintMidiClip(intent)) {
+            self.retire_pending_clip_paint();
+        }
         true
     }
 
