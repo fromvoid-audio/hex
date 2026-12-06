@@ -102,17 +102,19 @@ impl EditorView {
         }
     }
 
-    pub(in super::super) fn device_insert_confirmation_overlay(
+    pub(in super::super) fn reconcile_device_insert_confirmation(
         &mut self,
         window: &mut Window,
         cx: &mut Context<Self>,
-    ) -> Option<gpui::Stateful<Div>> {
-        let pending = self
+    ) -> bool {
+        let Some(pending) = self
             .device_panel
             .insert_confirmation
-            .as_ref()?
-            .offer
-            .is_pending();
+            .as_ref()
+            .map(|confirmation| confirmation.offer.is_pending())
+        else {
+            return false;
+        };
         if !pending {
             let retired = self.device_panel.insert_confirmation.take();
             if let Some(confirmation) = retired
@@ -125,7 +127,7 @@ impl EditorView {
                 target.focus(window);
             }
             self.device_panel.confirmation_restore_focus = None;
-            return None;
+            return false;
         }
         if self.persistence.opening_project
             || self.persistence.close_prompt_open
@@ -135,6 +137,17 @@ impl EditorView {
             if let Some(confirmation) = self.device_panel.insert_confirmation.as_mut() {
                 confirmation.focused_once = false;
             }
+            return false;
+        }
+        true
+    }
+
+    pub(in super::super) fn device_insert_confirmation_overlay(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<gpui::Stateful<Div>> {
+        if !self.reconcile_device_insert_confirmation(window, cx) {
             return None;
         }
         let confirmation = self.device_panel.insert_confirmation.as_mut()?;

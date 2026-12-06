@@ -98,7 +98,8 @@ impl Render for EditorView {
         self.reconcile_device_action_menu(window, cx);
         super::device_automation::reconcile_visible_windows(self);
         let workspace = self.render_workspace(window, cx);
-        let key_context = if self.device_panel.insert_confirmation.is_some() {
+        let device_confirmation_active = self.reconcile_device_insert_confirmation(window, cx);
+        let key_context = if device_confirmation_active {
             "hex_device_confirmation"
         } else if super::device_panel::source_naming(self) {
             "hex_source_name hex_text_editing"

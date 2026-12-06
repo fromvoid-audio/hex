@@ -235,6 +235,7 @@ impl WorkerLoop {
                 | Request::ContinuePluginParameterConversion
                 | Request::ContinuePluginStateRestore
                 | Request::ContinueStoppedPlaybackRestore
+                | Request::ResidentArrangementSeek(_)
         );
         let mut outcome = RequestOutcome::new(request_complete);
         let mut repeated_device_insert = false;

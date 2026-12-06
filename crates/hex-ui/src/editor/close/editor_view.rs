@@ -195,6 +195,9 @@ impl EditorView {
                 self.release_automation_close(cx);
                 self.handle_service_disconnected(cx);
                 if is_update {
+                    if self.error.is_none() {
+                        self.error = Some("project worker stopped · update cancelled".into());
+                    }
                     if quit {
                         quit_refused(cx);
                     }
