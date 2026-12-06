@@ -69,7 +69,7 @@ public:
             frame_set=false;
         }
         view->release();view=nullptr;
-        if(frame) { frame->release();frame=nullptr; }
+        if(frame) { frame->release_host_owner();frame=nullptr; }
         if(window) {
             if(was_visible) [window close];
             [window release];window=nil;
