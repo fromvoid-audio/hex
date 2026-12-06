@@ -2200,3 +2200,575 @@ fn in_place_bounce_clears_track_midi_processor_and_undo_restores_it() {
             .is_some()
     );
 }
+
+#[test]
+fn bounce_routing_checks_scope_to_target_tracks() {
+    let mut editor = crate::Editor::new(Project::new(48_000).unwrap(), 64).unwrap();
+    let Created::Imported {
+        track: target,
+        clip: target_clip,
+        ..
+    } = editor
+        .execute(Command::from(crate::ClipCommand::ImportAudioTrack {
+            name: "target".into(),
+            path: "target.wav".into(),
+            sample_rate: 48_000,
+            frames: 200,
+        }))
+        .unwrap()
+    else {
+        panic!("target")
+    };
+    editor
+        .execute(Command::from(crate::DeviceCommand::InsertInstrument {
+            track: target,
+            state: hex_lattice_contract::NativeDeviceState::new(
+                hex_lattice_contract::DeviceTypeId::from_static("hex.instrument.subtractive"),
+                1,
+                vec![],
+            )
+            .unwrap(),
+        }))
+        .unwrap();
+    let Created::Track(unrelated_a) = editor
+        .execute(Command::from(crate::MidiCommand::AddMidiTrack {
+            name: "other a".into(),
+        }))
+        .unwrap()
+    else {
+        panic!("other a")
+    };
+    let Created::Track(unrelated_b) = editor
+        .execute(Command::from(crate::MidiCommand::AddMidiTrack {
+            name: "other b".into(),
+        }))
+        .unwrap()
+    else {
+        panic!("other b")
+    };
+    editor
+        .execute(Command::from(crate::DeviceCommand::InsertInstrument {
+            track: unrelated_b,
+            state: hex_lattice_contract::NativeDeviceState::new(
+                hex_lattice_contract::DeviceTypeId::from_static("hex.instrument.subtractive"),
+                1,
+                vec![],
+            )
+            .unwrap(),
+        }))
+        .unwrap();
+    let Created::ReturnTrack(ret_a) = editor
+        .execute(Command::from(crate::TrackCommand::AddReturnTrack {
+            name: "ret a".into(),
+        }))
+        .unwrap()
+    else {
+        panic!("ret a")
+    };
+    let Created::ReturnTrack(ret_b) = editor
+        .execute(Command::from(crate::TrackCommand::AddReturnTrack {
+            name: "ret b".into(),
+        }))
+        .unwrap()
+    else {
+        panic!("ret b")
+    };
+
+    // Unrelated routing elsewhere in the project must never block bouncing `target`.
+    editor
+        .execute(Command::from(crate::RoutingCommand::SetReturnFeed {
+            source: ret_a,
+            destination: ret_b,
+            gain: 0.5,
+        }))
+        .unwrap();
+    editor
+        .execute(Command::from(crate::RoutingCommand::SetAudioFeed {
+            source: crate::RoutingOwner::Track(unrelated_a),
+            destination: unrelated_b,
+            gain: 0.7,
+        }))
+        .unwrap();
+    editor
+        .execute(Command::from(crate::RoutingCommand::SetMidiSource {
+            destination: unrelated_b,
+            source: Some(unrelated_a),
+        }))
+        .unwrap();
+    editor
+        .execute(Command::from(crate::RoutingCommand::SetTrackOutput {
+            track: unrelated_a,
+            destination: crate::TrackOutputDestination::SendsOnly,
+        }))
+        .unwrap();
+
+    let range = TimeRange::new(vec![target], 0, 200).unwrap();
+    assert_eq!(
+        editor
+            .project()
+            .plan_arrangement_bounce(&BounceTarget::Track(target), true)
+            .unwrap()
+            .len(),
+        1
+    );
+    assert_eq!(
+        editor
+            .project()
+            .plan_arrangement_bounce(&BounceTarget::Clips(vec![target_clip]), false)
+            .unwrap()
+            .len(),
+        1
+    );
+    assert_eq!(
+        editor
+            .project()
+            .plan_arrangement_bounce(&BounceTarget::Range(range.clone()), false)
+            .unwrap()
+            .len(),
+        1
+    );
+    assert_eq!(
+        editor
+            .project()
+            .plan_arrangement_bounce(
+                &BounceTarget::MergedRange {
+                    range: range.clone(),
+                    expand_groups: true,
+                },
+                false,
+            )
+            .unwrap()
+            .len(),
+        1
+    );
+
+    // Post-fader output destinations on `target` stay live on in-place bounce and
+    // copy onto new-track bounces. Only `Default`/`Main` are valid for merged ranges.
+    for destination in [
+        crate::TrackOutputDestination::Main,
+        crate::TrackOutputDestination::SendsOnly,
+        crate::TrackOutputDestination::Return(ret_a),
+        crate::TrackOutputDestination::Track(unrelated_b),
+    ] {
+        editor
+            .execute(Command::from(crate::RoutingCommand::SetTrackOutput {
+                track: target,
+                destination,
+            }))
+            .unwrap();
+        let in_place_plan = editor
+            .project()
+            .plan_arrangement_bounce(&BounceTarget::Track(target), true)
+            .unwrap();
+        assert_eq!(in_place_plan.len(), 1);
+        editor
+            .execute(Command::from(crate::ClipCommand::CommitArrangementBounce {
+                target: BounceTarget::Track(target),
+                in_place: true,
+                adoption: BounceAdoption::NewTracks,
+                files: vec![BounceFile {
+                    source: BounceSource::Arrangement,
+                    track: target,
+                    start: 0,
+                    frames: 200,
+                    path: "target_in_place.wav".into(),
+                }],
+            }))
+            .unwrap();
+        assert_eq!(
+            editor.project().track(target).unwrap().output_destination(),
+            destination
+        );
+        editor.project().validate_playback_routing().unwrap();
+        assert!(editor.undo());
+
+        editor
+            .execute(Command::from(crate::ClipCommand::CommitArrangementBounce {
+                target: BounceTarget::Clips(vec![target_clip]),
+                in_place: false,
+                adoption: BounceAdoption::NewTracks,
+                files: vec![BounceFile {
+                    source: BounceSource::Arrangement,
+                    track: target,
+                    start: 0,
+                    frames: 200,
+                    path: "target_new_track.wav".into(),
+                }],
+            }))
+            .unwrap();
+        let bounced_track = editor
+            .project()
+            .tracks()
+            .iter()
+            .find(|track| track.name() == "target bounce")
+            .unwrap();
+        assert_eq!(bounced_track.output_destination(), destination);
+        editor.project().validate_playback_routing().unwrap();
+        assert!(editor.undo());
+
+        let merged = editor.project().plan_arrangement_bounce(
+            &BounceTarget::MergedRange {
+                range: range.clone(),
+                expand_groups: true,
+            },
+            false,
+        );
+        if destination == crate::TrackOutputDestination::Main {
+            assert!(merged.is_ok());
+        } else {
+            assert_eq!(
+                merged.unwrap_err().to_string(),
+                "bounce does not support external audio or midi routing"
+            );
+        }
+    }
+
+    // Reset target output to Default, then verify an outgoing audio feed from `target`
+    // stays intact across whole-track in-place bounce.
+    editor
+        .execute(Command::from(crate::RoutingCommand::SetTrackOutput {
+            track: target,
+            destination: crate::TrackOutputDestination::Default,
+        }))
+        .unwrap();
+    editor
+        .execute(Command::from(crate::RoutingCommand::SetAudioFeed {
+            source: crate::RoutingOwner::Track(target),
+            destination: unrelated_b,
+            gain: 0.5,
+        }))
+        .unwrap();
+    editor
+        .execute(Command::from(crate::ClipCommand::CommitArrangementBounce {
+            target: BounceTarget::Track(target),
+            in_place: true,
+            adoption: BounceAdoption::NewTracks,
+            files: vec![BounceFile {
+                source: BounceSource::Arrangement,
+                track: target,
+                start: 0,
+                frames: 200,
+                path: "target_with_out_feed.wav".into(),
+            }],
+        }))
+        .unwrap();
+    assert!(editor.project().audio_feeds().iter().any(|feed| {
+        feed.source() == crate::RoutingOwner::Track(target) && feed.destination() == unrelated_b
+    }));
+    assert!(editor.undo());
+
+    // Outgoing MIDI route from `target` blocks in-place bounce (which removes MIDI clips),
+    // while new-track clip/range bounce stays allowed.
+    editor
+        .execute(Command::from(crate::RoutingCommand::SetMidiSource {
+            destination: unrelated_b,
+            source: Some(target),
+        }))
+        .unwrap();
+    assert_eq!(
+        editor
+            .project()
+            .plan_arrangement_bounce(&BounceTarget::Track(target), true)
+            .unwrap_err()
+            .to_string(),
+        "bounce does not support external audio or midi routing"
+    );
+    assert!(
+        editor
+            .project()
+            .plan_arrangement_bounce(&BounceTarget::Clips(vec![target_clip]), false)
+            .is_ok()
+    );
+    assert!(
+        editor
+            .project()
+            .plan_arrangement_bounce(&BounceTarget::Range(range.clone()), false)
+            .is_ok()
+    );
+    assert!(editor.undo());
+
+    // Incoming audio feed (track or return), exclusive track output, or incoming MIDI
+    // into `target` must still be refused for all bounce targets.
+    let incoming_cases = [
+        Command::from(crate::RoutingCommand::SetAudioFeed {
+            source: crate::RoutingOwner::Track(unrelated_a),
+            destination: target,
+            gain: 0.5,
+        }),
+        Command::from(crate::RoutingCommand::SetAudioFeed {
+            source: crate::RoutingOwner::Return(ret_a),
+            destination: target,
+            gain: 0.5,
+        }),
+        Command::from(crate::RoutingCommand::SetTrackOutput {
+            track: unrelated_a,
+            destination: crate::TrackOutputDestination::Track(target),
+        }),
+        Command::from(crate::RoutingCommand::SetMidiSource {
+            destination: target,
+            source: Some(unrelated_a),
+        }),
+    ];
+    for command in incoming_cases {
+        editor.execute(command).unwrap();
+        for (bounce_target, in_place) in [
+            (BounceTarget::Track(target), true),
+            (BounceTarget::Clips(vec![target_clip]), false),
+            (BounceTarget::Range(range.clone()), false),
+            (
+                BounceTarget::MergedRange {
+                    range: range.clone(),
+                    expand_groups: true,
+                },
+                false,
+            ),
+        ] {
+            assert_eq!(
+                editor
+                    .project()
+                    .plan_arrangement_bounce(&bounce_target, in_place)
+                    .unwrap_err()
+                    .to_string(),
+                "bounce does not support external audio or midi routing"
+            );
+        }
+        assert!(editor.undo());
+    }
+}
+
+#[test]
+fn group_bounce_routing_checks_scope_to_group_subtree() {
+    let mut editor = crate::Editor::new(Project::new(48_000).unwrap(), 64).unwrap();
+    let Created::Imported { track: child, .. } = editor
+        .execute(Command::from(crate::ClipCommand::ImportAudioTrack {
+            name: "child".into(),
+            path: "child.wav".into(),
+            sample_rate: 48_000,
+            frames: 200,
+        }))
+        .unwrap()
+    else {
+        panic!("child")
+    };
+    editor
+        .execute(Command::from(crate::DeviceCommand::InsertInstrument {
+            track: child,
+            state: hex_lattice_contract::NativeDeviceState::new(
+                hex_lattice_contract::DeviceTypeId::from_static("hex.instrument.subtractive"),
+                1,
+                vec![],
+            )
+            .unwrap(),
+        }))
+        .unwrap();
+    let Created::Track(group) = editor
+        .execute(Command::from(crate::TrackCommand::GroupTracks {
+            tracks: crate::TrackSelectionIds::new(&[child]).unwrap(),
+            name: "bus".into(),
+        }))
+        .unwrap()
+    else {
+        panic!("group")
+    };
+    let Created::Track(outside_a) = editor
+        .execute(Command::from(crate::MidiCommand::AddMidiTrack {
+            name: "outside a".into(),
+        }))
+        .unwrap()
+    else {
+        panic!("outside a")
+    };
+    let Created::Track(outside_b) = editor
+        .execute(Command::from(crate::MidiCommand::AddMidiTrack {
+            name: "outside b".into(),
+        }))
+        .unwrap()
+    else {
+        panic!("outside b")
+    };
+    editor
+        .execute(Command::from(crate::DeviceCommand::InsertInstrument {
+            track: outside_b,
+            state: hex_lattice_contract::NativeDeviceState::new(
+                hex_lattice_contract::DeviceTypeId::from_static("hex.instrument.subtractive"),
+                1,
+                vec![],
+            )
+            .unwrap(),
+        }))
+        .unwrap();
+    let Created::ReturnTrack(ret_a) = editor
+        .execute(Command::from(crate::TrackCommand::AddReturnTrack {
+            name: "ret a".into(),
+        }))
+        .unwrap()
+    else {
+        panic!("ret a")
+    };
+    let Created::ReturnTrack(ret_b) = editor
+        .execute(Command::from(crate::TrackCommand::AddReturnTrack {
+            name: "ret b".into(),
+        }))
+        .unwrap()
+    else {
+        panic!("ret b")
+    };
+
+    // Unrelated routing plus post-fader output & outgoing audio feed on the group bus
+    // itself remain valid for both whole-group collapse and group range bounce.
+    editor
+        .execute(Command::from(crate::RoutingCommand::SetReturnFeed {
+            source: ret_a,
+            destination: ret_b,
+            gain: 0.4,
+        }))
+        .unwrap();
+    editor
+        .execute(Command::from(crate::RoutingCommand::SetAudioFeed {
+            source: crate::RoutingOwner::Track(outside_a),
+            destination: outside_b,
+            gain: 0.5,
+        }))
+        .unwrap();
+    editor
+        .execute(Command::from(crate::RoutingCommand::SetMidiSource {
+            destination: outside_b,
+            source: Some(outside_a),
+        }))
+        .unwrap();
+    editor
+        .execute(Command::from(crate::RoutingCommand::SetTrackOutput {
+            track: group,
+            destination: crate::TrackOutputDestination::Return(ret_a),
+        }))
+        .unwrap();
+    editor
+        .execute(Command::from(crate::RoutingCommand::SetAudioFeed {
+            source: crate::RoutingOwner::Track(group),
+            destination: outside_b,
+            gain: 0.8,
+        }))
+        .unwrap();
+
+    let group_range = TimeRange::new(vec![group], 0, 200).unwrap();
+    editor
+        .execute(Command::from(crate::ClipCommand::CommitArrangementBounce {
+            target: BounceTarget::Range(group_range.clone()),
+            in_place: false,
+            adoption: BounceAdoption::NewTracks,
+            files: vec![BounceFile {
+                source: BounceSource::Arrangement,
+                track: group,
+                start: 0,
+                frames: 200,
+                path: "group_range.wav".into(),
+            }],
+        }))
+        .unwrap();
+    let range_copy = editor
+        .project()
+        .tracks()
+        .iter()
+        .find(|track| track.name() == "bus bounce")
+        .unwrap();
+    assert_eq!(
+        range_copy.output_destination(),
+        crate::TrackOutputDestination::Return(ret_a)
+    );
+    editor.project().validate_playback_routing().unwrap();
+    assert!(editor.undo());
+
+    editor
+        .execute(Command::from(crate::ClipCommand::CommitArrangementBounce {
+            target: BounceTarget::Track(group),
+            in_place: true,
+            adoption: BounceAdoption::NewTracks,
+            files: vec![BounceFile {
+                source: BounceSource::Arrangement,
+                track: group,
+                start: 0,
+                frames: 200,
+                path: "group_collapse.wav".into(),
+            }],
+        }))
+        .unwrap();
+    assert_eq!(
+        editor.project().track(group).unwrap().output_destination(),
+        crate::TrackOutputDestination::Return(ret_a)
+    );
+    assert!(editor.project().audio_feeds().iter().any(|feed| {
+        feed.source() == crate::RoutingOwner::Track(group) && feed.destination() == outside_b
+    }));
+    editor.project().validate_playback_routing().unwrap();
+    assert!(editor.undo());
+
+    // Any child with non-default output or incoming routing into the subtree refuses both.
+    let subtree_refusals = [
+        Command::from(crate::RoutingCommand::SetTrackOutput {
+            track: child,
+            destination: crate::TrackOutputDestination::Main,
+        }),
+        Command::from(crate::RoutingCommand::SetTrackOutput {
+            track: child,
+            destination: crate::TrackOutputDestination::SendsOnly,
+        }),
+        Command::from(crate::RoutingCommand::SetAudioFeed {
+            source: crate::RoutingOwner::Track(outside_a),
+            destination: child,
+            gain: 0.5,
+        }),
+        Command::from(crate::RoutingCommand::SetTrackOutput {
+            track: outside_a,
+            destination: crate::TrackOutputDestination::Track(group),
+        }),
+        Command::from(crate::RoutingCommand::SetMidiSource {
+            destination: child,
+            source: Some(outside_a),
+        }),
+    ];
+    for command in subtree_refusals {
+        editor.execute(command).unwrap();
+        assert_eq!(
+            editor
+                .project()
+                .plan_arrangement_bounce(&BounceTarget::Track(group), true)
+                .unwrap_err()
+                .to_string(),
+            "bounce does not support external audio or midi routing"
+        );
+        assert_eq!(
+            editor
+                .project()
+                .plan_arrangement_bounce(&BounceTarget::Range(group_range.clone()), false)
+                .unwrap_err()
+                .to_string(),
+            "bounce does not support external audio or midi routing"
+        );
+        assert!(editor.undo());
+    }
+
+    // Outgoing audio feed or MIDI route from a child refuses whole-group collapse
+    // because deleting children would destroy those routes.
+    for command in [
+        Command::from(crate::RoutingCommand::SetAudioFeed {
+            source: crate::RoutingOwner::Track(child),
+            destination: outside_b,
+            gain: 0.5,
+        }),
+        Command::from(crate::RoutingCommand::SetMidiSource {
+            destination: outside_b,
+            source: Some(child),
+        }),
+    ] {
+        editor.execute(command).unwrap();
+        assert_eq!(
+            editor
+                .project()
+                .plan_arrangement_bounce(&BounceTarget::Track(group), true)
+                .unwrap_err()
+                .to_string(),
+            "bounce does not support external audio or midi routing"
+        );
+        assert!(editor.undo());
+    }
+}
