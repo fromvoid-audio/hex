@@ -31,6 +31,7 @@ use codec::{
     read_record, read_u16, read_u32, write_label, write_path, write_record,
 };
 
+#[cfg(unix)]
 const PLATFORM: u8 = b'u';
 #[cfg(windows)]
 const PLATFORM: u8 = b'w';
