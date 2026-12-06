@@ -550,7 +550,7 @@ fn interrupted_or_replaced_foreign_source_retains_its_original_draft() {
             ..scope.context()
         };
         if interrupt {
-            lane.interrupt_if_source_changed(current)
+            let _ = lane.interrupt_if_source_changed(current);
         } else {
             lane.receive(
                 &session,
@@ -967,4 +967,48 @@ fn deferred_poll_queues_multiple_native_touches_and_commits_in_order() {
     assert!(session.editor.undo());
     assert!(session.editor.undo());
     assert_eq!(session.project(), &original_project);
+}
+
+#[test]
+fn interrupt_if_source_changed_clears_stale_failed_and_reports_retained_deferred_takes() {
+    let (files, session, scope, source) = fixture();
+    let mut lane = failed_lane_for_test(
+        &session,
+        scope,
+        source,
+        &files.0.join("failed-take.draft"),
+        DraftTerminal::Interrupted,
+    );
+    let path = files.0.join("deferred-take.draft");
+    lane.deferred.push_back(DeferredCommit {
+        scope,
+        command: Box::new(hex_project::Command::from(
+            hex_project::TrackCommand::AddTrack {
+                name: "deferred".into(),
+            },
+        )),
+        path: path.clone(),
+    });
+    assert!(!lane.close_safe());
+
+    // Same project generation keeps both failed and deferred entries intact.
+    let same_gen = AudioSourceContext {
+        project_generation: scope.stamp.project_generation,
+        editor_revision: scope.stamp.editor_revision + 1,
+    };
+    assert!(lane.interrupt_if_source_changed(same_gen).is_empty());
+    assert!(!lane.close_safe());
+
+    // New project generation clears stale failed state and reports Retained(path) for deferred.
+    let next_gen = AudioSourceContext {
+        project_generation: scope.stamp.project_generation + 1,
+        editor_revision: 0,
+    };
+    let retained = lane.interrupt_if_source_changed(next_gen);
+    assert_eq!(retained.len(), 1);
+    assert_eq!(
+        retained[0].progress,
+        DeviceAutomationTakeProgress::Retained(path)
+    );
+    assert!(lane.close_safe());
 }

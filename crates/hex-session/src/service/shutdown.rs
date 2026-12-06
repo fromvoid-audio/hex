@@ -46,9 +46,12 @@ impl Service {
     /// without delaying shutdown or modifying staged files.
     pub fn shutdown(&mut self, timeout: Duration) -> Result<(), ShutdownError> {
         self.shutdown.store(true, Ordering::Release);
-        // Disconnect wakes a worker blocked in its idle request receive; notify
-        // all condvar signals so any bounded backpressure/fence wait exits immediately.
-        self.requests = None;
+        // Disconnect wakes a worker blocked in its idle request receive; cancel
+        // any admitted bounce controls and notify all condvar signals so any
+        // bounded backpressure/fence wait exits immediately.
+        if let Some(requests) = self.requests.take() {
+            requests.cancel_pending_bounces();
+        }
         self.export_drain_signal.notify();
         self.outcome_drain_signal.notify();
         self.worker_wake_signal.notify();

@@ -525,7 +525,10 @@ impl Lane {
         Ok(Step::Commit(deferred.command, deferred.path))
     }
 
-    pub(super) fn interrupt_if_source_changed(&mut self, current: AudioSourceContext) {
+    pub(super) fn interrupt_if_source_changed(
+        &mut self,
+        current: AudioSourceContext,
+    ) -> Vec<DeviceAutomationTakeCompletion> {
         if let Some(active) = self
             .active
             .as_ref()
@@ -533,8 +536,27 @@ impl Lane {
         {
             let _ = active.worker.request_interruption_on_control();
         }
-        self.deferred
-            .retain(|entry| entry.scope.stamp.project_generation == current.project_generation);
+        if self.failed.as_ref().is_some_and(|failed| {
+            failed.scope.stamp.project_generation != current.project_generation
+        }) {
+            self.failed = None;
+            self.verified_plugin_copy = None;
+            self.verified_native_copy = None;
+        }
+        let mut retained = Vec::new();
+        let mut kept = std::collections::VecDeque::with_capacity(self.deferred.len());
+        while let Some(entry) = self.deferred.pop_front() {
+            if entry.scope.stamp.project_generation == current.project_generation {
+                kept.push_back(entry);
+            } else {
+                retained.push(DeviceAutomationTakeCompletion {
+                    request_id: 0,
+                    progress: DeviceAutomationTakeProgress::Retained(entry.path),
+                });
+            }
+        }
+        self.deferred = kept;
+        retained
     }
 
     fn resolve(

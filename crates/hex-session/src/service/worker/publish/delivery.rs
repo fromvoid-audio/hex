@@ -477,10 +477,17 @@ impl WorkerLoop {
         if !plugin_recording.pending() {
             // Recorded SDK input retains its original writer until the actual
             // source observation has drained its last point and interruption.
-            native_automation_take.interrupt_if_source_changed(hex_engine::AudioSourceContext {
-                project_generation,
-                editor_revision: revision,
-            });
+            let retained_deferred = native_automation_take.interrupt_if_source_changed(
+                hex_engine::AudioSourceContext {
+                    project_generation,
+                    editor_revision: revision,
+                },
+            );
+            if device_automation_take_complete.is_none()
+                && let Some(first) = retained_deferred.into_iter().next()
+            {
+                device_automation_take_complete = Some(first);
+            }
         }
         if let Some(completion) = device_automation_take_complete.as_mut() {
             if let Some((path, _)) = adopted_device_draft {
