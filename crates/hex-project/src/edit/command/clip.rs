@@ -53,6 +53,15 @@ pub enum ClipCommand {
         range: crate::TimeRange,
         active: bool,
     },
+    /// Remove every deactivated (muted) clip in `scope` on the targeted tracks
+    /// (including descendant tracks of any selected group) in one undoable edit.
+    /// Active clips, Console stop markers, assets, devices, automation, and
+    /// track structure remain untouched. Stale track IDs refuse before mutation;
+    /// tracks with no muted clips in `scope` are a no-op.
+    ClearMutedClips {
+        tracks: crate::TrackSelectionIds,
+        scope: crate::ClearMutedClipsScope,
+    },
     /// Apply one clip-wide value to a frozen Arrangement selection atomically.
     EditClips {
         clips: Vec<ClipId>,

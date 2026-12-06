@@ -1340,3 +1340,448 @@ fn remove_silence_refuses_stale_context_menu_action_and_omits_midi_clips(cx: &mu
         assert!(!menu.items.iter().any(|item| item.label == "remove silence"));
     });
 }
+
+#[gpui::test]
+fn track_header_clear_muted_clips_removes_muted_clips_with_undo_and_omits_when_none(
+    cx: &mut TestAppContext,
+) {
+    use super::super::drag::group_drag_ui_test::{fixture, pump};
+    use hex_project::{BeatTime, ClipCommand, MidiCommand, TrackCommand};
+
+    let (_files, handle, editor, originals) = fixture(cx);
+    let mut visual = VisualTestContext::from_window(handle, cx);
+    let t1 = editor.read_with(&visual, |view, _| {
+        view.state.as_ref().unwrap().project.tracks()[0].id()
+    });
+
+    // Right-clicking the track header when all clips are active must omit "clear muted clips".
+    let header_selector =
+        Box::leak(format!("arrangement-track-header-{}", t1.value()).into_boxed_str());
+    let header_bounds = visual
+        .debug_bounds(header_selector)
+        .expect("arrangement track header");
+    visual.simulate_mouse_down(
+        header_bounds.center(),
+        MouseButton::Right,
+        Modifiers::default(),
+    );
+    visual.simulate_mouse_up(
+        header_bounds.center(),
+        MouseButton::Right,
+        Modifiers::default(),
+    );
+    visual.run_until_parked();
+    editor.read_with(&visual, |view, _| {
+        let menu = view.interaction.context_menu.as_ref().unwrap();
+        assert!(
+            !menu
+                .items
+                .iter()
+                .any(|item| item.label == "clear muted clips")
+        );
+    });
+    visual.simulate_keystrokes("escape");
+
+    // Add a second track with a muted MIDI clip, a muted MIDI clip on t1, and a muted Session cell on t1.
+    editor.update(&mut visual, |view, _| {
+        assert!(
+            view.enqueue(Request::Edit(Command::from(TrackCommand::AddTrack {
+                name: "t2".into(),
+            })))
+        );
+        assert!(
+            view.enqueue(Request::Edit(Command::from(ClipCommand::AddScene {
+                name: "s1".into(),
+            })))
+        );
+    });
+    pump(&editor, &mut visual);
+    let (t2, scene) = editor.read_with(&visual, |view, _| {
+        let p = &view.state.as_ref().unwrap().project;
+        (p.tracks()[1].id(), p.scenes()[0].id())
+    });
+    editor.update(&mut visual, |view, _| {
+        assert!(
+            view.enqueue(Request::Edit(Command::from(MidiCommand::PlaceMidiClip {
+                track: t1,
+                start: BeatTime::from_quarters(32).unwrap(),
+                length: BeatTime::from_quarters(4).unwrap(),
+            })))
+        );
+        assert!(
+            view.enqueue(Request::Edit(Command::from(MidiCommand::PlaceMidiClip {
+                track: t2,
+                start: BeatTime::ZERO,
+                length: BeatTime::from_quarters(4).unwrap(),
+            })))
+        );
+        assert!(view.enqueue(Request::Edit(Command::from(
+            ClipCommand::CreateSessionMidiClip {
+                track: t1,
+                scene,
+                name: "cell".into(),
+                source_length: BeatTime::from_quarters(4).unwrap(),
+            }
+        ))));
+    });
+    pump(&editor, &mut visual);
+    let (t1_midi, t2_midi, session_clip) = editor.read_with(&visual, |view, _| {
+        let p = &view.state.as_ref().unwrap().project;
+        let t1_midi = p.track(t1).unwrap().midi_clips()[0].id();
+        let t2_midi = p.track(t2).unwrap().midi_clips()[0].id();
+        let session_clip = match p.session_cell(t1, scene).unwrap() {
+            hex_project::SessionCellContent::Midi(clip) => clip.id(),
+            _ => panic!("expected session midi clip"),
+        };
+        (t1_midi, t2_midi, session_clip)
+    });
+
+    // Mute originals[0], t1_midi, t2_midi, and the session cell; leave originals[1] & originals[2] active.
+    for clip in [originals[0], t1_midi, t2_midi, session_clip] {
+        editor.update(&mut visual, |view, _| {
+            assert!(
+                view.enqueue(Request::Edit(Command::from(ClipCommand::SetClipActive {
+                    clip,
+                    active: false,
+                })))
+            );
+        });
+    }
+    pump(&editor, &mut visual);
+
+    let before = editor.read_with(&visual, |view, _| {
+        view.state.as_ref().unwrap().project.snapshot()
+    });
+
+    // Right-click track 1's header via real pointer event and invoke "clear muted clips".
+    editor.update(&mut visual, |view, cx| {
+        view.mode = super::super::EditorMode::Arrangement;
+        view.selected_clip = None;
+        view.tracks
+            .scroll
+            .scroll_to_item(0, gpui::ScrollStrategy::Top);
+        cx.notify();
+    });
+    visual.run_until_parked();
+    let header_bounds = visual
+        .debug_bounds(header_selector)
+        .expect("arrangement track header");
+    visual.simulate_mouse_down(
+        header_bounds.center(),
+        MouseButton::Right,
+        Modifiers::default(),
+    );
+    visual.simulate_mouse_up(
+        header_bounds.center(),
+        MouseButton::Right,
+        Modifiers::default(),
+    );
+    visual.run_until_parked();
+    let clear_action = editor.read_with(&visual, |view, _| {
+        view.interaction
+            .context_menu
+            .as_ref()
+            .expect("track header menu")
+            .items
+            .iter()
+            .find(|item| item.label == "clear muted clips")
+            .expect("track header menu must offer clear muted clips")
+            .action
+            .clone()
+    });
+    visual.update(|window, cx| {
+        editor.update(cx, |view, cx| {
+            view.select_context_item(clear_action, window, cx)
+        })
+    });
+    pump(&editor, &mut visual);
+
+    let after = editor.read_with(&visual, |view, _| {
+        assert!(view.error.is_none(), "{:?}", view.error);
+        let p = &view.state.as_ref().unwrap().project;
+        assert!(p.clip(originals[0]).is_none());
+        assert!(p.midi_clip(t1_midi).is_none());
+        assert!(p.clip(originals[1]).is_some());
+        assert!(p.clip(originals[2]).is_some());
+        assert!(p.midi_clip(t2_midi).is_some());
+        assert!(p.session_cell(t1, scene).is_some());
+        p.snapshot()
+    });
+
+    // Opening track 1's menu again omits "clear muted clips" because none remain.
+    visual.update(|window, cx| {
+        editor.update(cx, |view, cx| {
+            view.open_track_color_context_menu(point(px(100.0), px(100.0)), t1, window, cx)
+        })
+    });
+    editor.read_with(&visual, |view, _| {
+        let menu = view.interaction.context_menu.as_ref().unwrap();
+        assert!(
+            !menu
+                .items
+                .iter()
+                .any(|item| item.label == "clear muted clips")
+        );
+    });
+    visual.simulate_keystrokes("escape");
+
+    // Single undo restores both removed clips; redo re-applies cleanly.
+    editor.update(&mut visual, |view, _| assert!(view.enqueue(Request::Undo)));
+    pump(&editor, &mut visual);
+    editor.read_with(&visual, |view, _| {
+        assert_eq!(view.state.as_ref().unwrap().project.snapshot(), before);
+    });
+    editor.update(&mut visual, |view, _| assert!(view.enqueue(Request::Redo)));
+    pump(&editor, &mut visual);
+    editor.read_with(&visual, |view, _| {
+        assert_eq!(view.state.as_ref().unwrap().project.snapshot(), after);
+    });
+}
+
+#[gpui::test]
+fn track_header_clear_muted_clips_supports_session_mode_group_and_multi_selection(
+    cx: &mut TestAppContext,
+) {
+    use super::super::drag::group_drag_ui_test::{fixture, pump};
+    use hex_project::{BeatTime, ClipCommand, MidiCommand, TrackCommand, TrackSelectionIds};
+
+    let (_files, handle, editor, originals) = fixture(cx);
+    let mut visual = VisualTestContext::from_window(handle, cx);
+    editor.update(&mut visual, |view, _| {
+        assert!(
+            view.enqueue(Request::Edit(Command::from(TrackCommand::AddTrack {
+                name: "t2".into(),
+            })))
+        );
+        assert!(
+            view.enqueue(Request::Edit(Command::from(ClipCommand::AddScene {
+                name: "s1".into(),
+            })))
+        );
+    });
+    pump(&editor, &mut visual);
+    let (t1, t2, scene) = editor.read_with(&visual, |view, _| {
+        let p = &view.state.as_ref().unwrap().project;
+        (p.tracks()[0].id(), p.tracks()[1].id(), p.scenes()[0].id())
+    });
+    editor.update(&mut visual, |view, _| {
+        assert!(
+            view.enqueue(Request::Edit(Command::from(MidiCommand::PlaceMidiClip {
+                track: t2,
+                start: BeatTime::ZERO,
+                length: BeatTime::from_quarters(4).unwrap(),
+            })))
+        );
+        assert!(view.enqueue(Request::Edit(Command::from(
+            ClipCommand::CreateSessionMidiClip {
+                track: t1,
+                scene,
+                name: "s-cell".into(),
+                source_length: BeatTime::from_quarters(4).unwrap(),
+            }
+        ))));
+    });
+    pump(&editor, &mut visual);
+    let (t2_midi, session_clip) = editor.read_with(&visual, |view, _| {
+        let p = &view.state.as_ref().unwrap().project;
+        let t2_midi = p.track(t2).unwrap().midi_clips()[0].id();
+        let session_clip = match p.session_cell(t1, scene).unwrap() {
+            hex_project::SessionCellContent::Midi(clip) => clip.id(),
+            _ => panic!("session midi"),
+        };
+        (t2_midi, session_clip)
+    });
+    for clip in [originals[0], t2_midi, session_clip] {
+        editor.update(&mut visual, |view, _| {
+            assert!(
+                view.enqueue(Request::Edit(Command::from(ClipCommand::SetClipActive {
+                    clip,
+                    active: false,
+                })))
+            );
+        });
+    }
+    pump(&editor, &mut visual);
+
+    // Session mode: track header context menu clears muted Session clip without touching Arrangement clips.
+    editor.update(&mut visual, |view, cx| {
+        view.mode = super::super::EditorMode::Session;
+        cx.notify();
+    });
+    visual.run_until_parked();
+    let session_action = visual.update(|window, cx| {
+        editor.update(cx, |view, cx| {
+            view.open_track_color_context_menu(point(px(100.0), px(100.0)), t1, window, cx);
+            view.interaction
+                .context_menu
+                .as_ref()
+                .unwrap()
+                .items
+                .iter()
+                .find(|item| item.label == "clear muted clips")
+                .expect("session track header offers clear muted clips")
+                .action
+                .clone()
+        })
+    });
+    visual.update(|window, cx| {
+        editor.update(cx, |view, cx| {
+            view.select_context_item(session_action, window, cx)
+        })
+    });
+    pump(&editor, &mut visual);
+    editor.read_with(&visual, |view, _| {
+        let p = &view.state.as_ref().unwrap().project;
+        assert!(p.session_cell(t1, scene).is_none());
+        assert!(p.clip(originals[0]).is_some());
+        assert!(p.midi_clip(t2_midi).is_some());
+    });
+
+    // Switch back to Arrangement, group both tracks, and clear muted clips via the group track header.
+    editor.update(&mut visual, |view, cx| {
+        view.mode = super::super::EditorMode::Arrangement;
+        assert!(
+            view.enqueue(Request::Edit(Command::from(TrackCommand::GroupTracks {
+                tracks: TrackSelectionIds::new(&[t1, t2]).unwrap(),
+                name: "bus".into(),
+            })))
+        );
+        cx.notify();
+    });
+    pump(&editor, &mut visual);
+    let group = editor.read_with(&visual, |view, _| {
+        view.state
+            .as_ref()
+            .unwrap()
+            .project
+            .tracks()
+            .iter()
+            .find(|t| t.is_group())
+            .unwrap()
+            .id()
+    });
+    let group_action = visual.update(|window, cx| {
+        editor.update(cx, |view, cx| {
+            view.open_track_color_context_menu(point(px(100.0), px(100.0)), group, window, cx);
+            view.interaction
+                .context_menu
+                .as_ref()
+                .unwrap()
+                .items
+                .iter()
+                .find(|item| item.label == "clear muted clips")
+                .expect("group track header offers clear muted clips")
+                .action
+                .clone()
+        })
+    });
+    visual.update(|window, cx| {
+        editor.update(cx, |view, cx| {
+            view.select_context_item(group_action, window, cx)
+        })
+    });
+    pump(&editor, &mut visual);
+    editor.read_with(&visual, |view, _| {
+        let p = &view.state.as_ref().unwrap().project;
+        assert!(p.clip(originals[0]).is_none());
+        assert!(p.midi_clip(t2_midi).is_none());
+        assert!(p.clip(originals[1]).is_some());
+        assert!(p.clip(originals[2]).is_some());
+    });
+}
+
+#[gpui::test]
+fn track_header_clear_muted_clips_refuses_stale_and_mode_mismatched_actions(
+    cx: &mut TestAppContext,
+) {
+    use super::super::drag::group_drag_ui_test::{fixture, pump};
+    use hex_project::{ClipCommand, TrackCommand};
+
+    let (_files, handle, editor, originals) = fixture(cx);
+    let mut visual = VisualTestContext::from_window(handle, cx);
+    let t1 = editor.read_with(&visual, |view, _| {
+        view.state.as_ref().unwrap().project.tracks()[0].id()
+    });
+    editor.update(&mut visual, |view, _| {
+        assert!(
+            view.enqueue(Request::Edit(Command::from(ClipCommand::SetClipActive {
+                clip: originals[0],
+                active: false,
+            })))
+        );
+    });
+    pump(&editor, &mut visual);
+
+    let captured = visual.update(|window, cx| {
+        editor.update(cx, |view, cx| {
+            view.open_track_color_context_menu(point(px(100.0), px(100.0)), t1, window, cx);
+            view.interaction
+                .context_menu
+                .as_ref()
+                .unwrap()
+                .items
+                .iter()
+                .find(|item| item.label == "clear muted clips")
+                .unwrap()
+                .action
+                .clone()
+        })
+    });
+
+    // Switching to Session mode refuses an Arrangement-scoped clear action.
+    editor.update(&mut visual, |view, cx| {
+        view.mode = super::super::EditorMode::Session;
+        cx.notify();
+    });
+    visual.update(|window, cx| {
+        editor.update(cx, |view, cx| {
+            view.select_context_item(captured.clone(), window, cx)
+        })
+    });
+    editor.read_with(&visual, |view, _| {
+        assert_eq!(view.worker_requests_pending, 0);
+        assert!(
+            view.state
+                .as_ref()
+                .unwrap()
+                .project
+                .clip(originals[0])
+                .is_some()
+        );
+    });
+
+    // Advancing project revision refuses the stale captured action even back in Arrangement mode.
+    editor.update(&mut visual, |view, cx| {
+        view.mode = super::super::EditorMode::Arrangement;
+        assert!(
+            view.enqueue(Request::Edit(Command::from(TrackCommand::RenameTrack {
+                track: t1,
+                name: "renamed".into(),
+            })))
+        );
+        cx.notify();
+    });
+    pump(&editor, &mut visual);
+    let before = editor.read_with(&visual, |view, _| {
+        (
+            view.state.as_ref().unwrap().revision,
+            view.state.as_ref().unwrap().project.clone(),
+        )
+    });
+    visual.update(|window, cx| {
+        editor.update(cx, |view, cx| {
+            view.select_context_item(captured, window, cx)
+        })
+    });
+    visual.run_until_parked();
+    editor.read_with(&visual, |view, _| {
+        assert_eq!(view.worker_requests_pending, 0);
+        assert_eq!(
+            (
+                view.state.as_ref().unwrap().revision,
+                view.state.as_ref().unwrap().project.clone()
+            ),
+            before
+        );
+    });
+}

@@ -129,6 +129,7 @@ impl Command {
                     ClipCommandScope::Geometry { clip: *source }
                 }
                 ClipCommand::SetTimeRangeActive { .. }
+                | ClipCommand::ClearMutedClips { .. }
                 | ClipCommand::EditClips { .. }
                 | ClipCommand::DeleteTimeRange { .. }
                 | ClipCommand::PasteTimeRange { .. }

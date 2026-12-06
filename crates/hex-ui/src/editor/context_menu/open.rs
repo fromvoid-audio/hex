@@ -215,9 +215,33 @@ impl EditorView {
                 action: EditorContextAction::BounceTracks {
                     generation,
                     revision,
-                    tracks,
+                    tracks: tracks.clone(),
                 },
             });
+            let clear_scope = match self.mode {
+                super::super::EditorMode::Arrangement => {
+                    hex_project::ClearMutedClipsScope::Arrangement
+                }
+                super::super::EditorMode::Session => hex_project::ClearMutedClipsScope::Session,
+            };
+            if state
+                .project
+                .muted_clip_count(&tracks, clear_scope)
+                .unwrap_or(0)
+                > 0
+            {
+                menu.items.push(MenuItem {
+                    label: "clear muted clips",
+                    swatch: None,
+                    checked: false,
+                    action: EditorContextAction::ClearMutedClips {
+                        generation,
+                        revision,
+                        tracks,
+                        scope: clear_scope,
+                    },
+                });
+            }
         }
         if self.mode == super::super::EditorMode::Arrangement {
             let selected = self.selected_clip_ids();

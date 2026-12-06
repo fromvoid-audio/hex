@@ -92,6 +92,9 @@ impl Project {
             ClipCommand::SetTimeRangeActive { range, active } => {
                 crate::clip_activation::set_range(self, &range, active)
             }
+            ClipCommand::ClearMutedClips { tracks, scope } => {
+                crate::clip_activation::clear_muted_clips(self, &tracks, scope)
+            }
             ClipCommand::SetClipFlavor { clip, flavor } => self.set_clip_flavor(clip, flavor),
             ClipCommand::DeleteTimeRange { range } => crate::time_range::clear(self, &range),
             ClipCommand::PasteTimeRange {

@@ -70,6 +70,12 @@ pub(super) enum EditorContextAction {
         revision: u64,
         clips: Vec<ClipId>,
     },
+    ClearMutedClips {
+        generation: u64,
+        revision: u64,
+        tracks: hex_project::TrackSelectionIds,
+        scope: hex_project::ClearMutedClipsScope,
+    },
     TrackClipboard {
         generation: u64,
         revision: u64,

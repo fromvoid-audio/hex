@@ -4,8 +4,27 @@
 //! retrigger with their remaining duration; envelope/phase continuity is not promised.
 use crate::{
     BeatTime, ClipId, Created, Invalid, MAX_CLIPS, MAX_NOTES, MidiClip, Project,
-    SessionCellContent, TimeRange,
+    SessionCellContent, TimeRange, TrackContent, TrackSelectionIds,
 };
+use std::collections::BTreeSet;
+
+/// Clip domain targeted by `ClipCommand::ClearMutedClips`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ClearMutedClipsScope {
+    /// Remove deactivated Arrangement audio and MIDI clips on the targeted tracks.
+    Arrangement,
+    /// Remove deactivated Console (Session) audio and MIDI clip cells on the targeted tracks.
+    /// Active Session clips and explicit Stop markers are preserved.
+    Session,
+}
+
+fn session_cell_is_muted_clip(content: &SessionCellContent) -> bool {
+    match content {
+        SessionCellContent::Audio(clip) => !clip.active(),
+        SessionCellContent::Midi(clip) => !clip.active(),
+        SessionCellContent::Stop => false,
+    }
+}
 
 impl Project {
     /// Authored activation of an exact Arrangement or Session clip identity.
@@ -38,6 +57,49 @@ impl Project {
             found = Some(found.unwrap_or(false) || active);
         })?;
         Ok(found)
+    }
+
+    /// Count deactivated (muted) clips in `scope` across `tracks`, expanding
+    /// any selected group track to its descendant subtree. Rejects stale or
+    /// missing track identities.
+    pub fn muted_clip_count(
+        &self,
+        tracks: &TrackSelectionIds,
+        scope: ClearMutedClipsScope,
+    ) -> Result<usize, Invalid> {
+        let flags = self.track_hierarchy()?.selected_subtrees(tracks)?;
+        match scope {
+            ClearMutedClipsScope::Arrangement => Ok(self
+                .tracks()
+                .iter()
+                .enumerate()
+                .filter(|(index, _)| flags[*index])
+                .map(|(_, track)| {
+                    track.clips().iter().filter(|clip| !clip.active()).count()
+                        + track
+                            .midi_clips()
+                            .iter()
+                            .filter(|clip| !clip.active())
+                            .count()
+                })
+                .sum()),
+            ClearMutedClipsScope::Session => {
+                let targets: BTreeSet<_> = self
+                    .tracks()
+                    .iter()
+                    .enumerate()
+                    .filter_map(|(index, track)| flags[index].then_some(track.id()))
+                    .collect();
+                Ok(self
+                    .session_cells()
+                    .iter()
+                    .filter(|cell| {
+                        targets.contains(&cell.track())
+                            && session_cell_is_muted_clip(cell.content())
+                    })
+                    .count())
+            }
+        }
     }
 
     fn visit_range_activation(
@@ -261,6 +323,61 @@ pub(crate) fn set_range(
         Project::from_snapshot(candidate.snapshot())?;
     }
     *project = candidate;
+    Ok(Created::None)
+}
+
+pub(crate) fn clear_muted_clips(
+    project: &mut Project,
+    tracks: &TrackSelectionIds,
+    scope: ClearMutedClipsScope,
+) -> Result<Created, Invalid> {
+    let flags = project.track_hierarchy()?.selected_subtrees(tracks)?;
+    match scope {
+        ClearMutedClipsScope::Arrangement => {
+            for (index, track) in project.tracks.iter_mut().enumerate() {
+                if !flags[index] {
+                    continue;
+                }
+                let has_muted = track.clips().iter().any(|clip| !clip.active())
+                    || track.midi_clips().iter().any(|clip| !clip.active());
+                if !has_muted {
+                    continue;
+                }
+                // Copy only survivors. History may still own the complete original row.
+                track.content = TrackContent {
+                    audio_clips: track
+                        .clips()
+                        .iter()
+                        .filter(|clip| clip.active())
+                        .cloned()
+                        .collect(),
+                    midi_clips: track
+                        .midi_clips()
+                        .iter()
+                        .filter(|clip| clip.active())
+                        .cloned()
+                        .collect(),
+                }
+                .into();
+            }
+        }
+        ClearMutedClipsScope::Session => {
+            let targets: BTreeSet<_> = project
+                .tracks()
+                .iter()
+                .enumerate()
+                .filter_map(|(index, track)| flags[index].then_some(track.id()))
+                .collect();
+            let has_muted = project.session.cells.iter().any(|cell| {
+                targets.contains(&cell.track) && session_cell_is_muted_clip(&cell.content)
+            });
+            if has_muted {
+                project.session.cells.retain(|cell| {
+                    !(targets.contains(&cell.track) && session_cell_is_muted_clip(&cell.content))
+                });
+            }
+        }
+    }
     Ok(Created::None)
 }
 
