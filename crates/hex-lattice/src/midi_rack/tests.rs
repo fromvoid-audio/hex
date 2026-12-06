@@ -419,3 +419,113 @@ fn two_branch_midi_rack_preserves_distinct_ids_duplicate_pitches_bypass_and_refu
     pair.rollback_block();
     assert_eq!(pair.committed_active_occurrences(), 4);
 }
+
+#[test]
+fn sort_native_midi_events_never_inverts_same_frame_note_on_and_off() {
+    let mut events = [
+        NativeInstrumentEvent::NoteOn {
+            frame_offset: 5,
+            occurrence_id: 10,
+            pitch: 60,
+            velocity: 100,
+        },
+        NativeInstrumentEvent::NoteOff {
+            frame_offset: 5,
+            occurrence_id: 10,
+        },
+        NativeInstrumentEvent::NoteOff {
+            frame_offset: 5,
+            occurrence_id: 9,
+        },
+        NativeInstrumentEvent::NoteOn {
+            frame_offset: 5,
+            occurrence_id: 11,
+            pitch: 60,
+            velocity: 90,
+        },
+    ];
+    crate::midi_processor::sort_native_midi_events(&mut events);
+    assert!(matches!(
+        events[0],
+        NativeInstrumentEvent::NoteOff {
+            frame_offset: 5,
+            occurrence_id: 9
+        }
+    ));
+    assert!(matches!(
+        events[1],
+        NativeInstrumentEvent::NoteOn {
+            frame_offset: 5,
+            occurrence_id: 10,
+            ..
+        }
+    ));
+    assert!(matches!(
+        events[2],
+        NativeInstrumentEvent::NoteOn {
+            frame_offset: 5,
+            occurrence_id: 11,
+            ..
+        }
+    ));
+    assert!(matches!(
+        events[3],
+        NativeInstrumentEvent::NoteOff {
+            frame_offset: 5,
+            occurrence_id: 10
+        }
+    ));
+}
+
+#[test]
+fn preflight_enforces_narrowed_child_branch_active_cap() {
+    // Rack active cap = 4 -> max_branch_active = 2, while child prepared with default cap 64.
+    let rack = PreparedMidiRack::with_caps(
+        NonZeroU64::new(1).unwrap(),
+        [NonZeroU64::new(10).unwrap(), NonZeroU64::new(20).unwrap()],
+        [false, true],
+        [
+            Some(Box::new(
+                PreparedTransposeMidiProcessor::new(0, TransposeOutOfRangePolicy::Refuse).unwrap(),
+            )),
+            None,
+        ],
+        MidiRackCaps {
+            max_active_occurrences: 4,
+            ..MidiRackCaps::default()
+        },
+    )
+    .unwrap();
+    let mut pair = NativeMidiProcessorRuntimePair::new(&rack, test_limits()).unwrap();
+    let mut out = [NativeInstrumentEvent::NoteOff {
+        frame_offset: 0,
+        occurrence_id: 1,
+    }; 16];
+    let three_notes = [
+        NativeInstrumentEvent::NoteOn {
+            frame_offset: 0,
+            occurrence_id: 1,
+            pitch: 60,
+            velocity: 100,
+        },
+        NativeInstrumentEvent::NoteOn {
+            frame_offset: 1,
+            occurrence_id: 2,
+            pitch: 64,
+            velocity: 100,
+        },
+        NativeInstrumentEvent::NoteOn {
+            frame_offset: 2,
+            occurrence_id: 3,
+            pitch: 67,
+            velocity: 100,
+        },
+    ];
+    pair.begin_block();
+    assert_eq!(
+        pair.process_block(&three_notes, 64, &mut out, None),
+        Err(NativeMidiProcessorError::ActiveOccurrenceCapacityExceeded)
+    );
+    pair.rollback_block();
+    assert!(pair.committed_is_quiescent());
+}

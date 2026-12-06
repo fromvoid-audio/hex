@@ -203,33 +203,47 @@ impl NoteLengthMidiRuntime {
         work_units: usize,
         sink: &mut MidiProcessorOutput<'_>,
     ) {
-        // Allocation-free stable sort by `(frame_offset, rank)`:
-        // CC/Expr (0) < NoteOff (1) < NoteOn (2).
-        let sort_key = |ev: NativeInstrumentEvent| -> (usize, u8) {
-            let rank = match ev {
-                NativeInstrumentEvent::Expression { .. }
-                | NativeInstrumentEvent::ControlChange { .. }
-                | NativeInstrumentEvent::PitchBend { .. } => 0,
-                NativeInstrumentEvent::NoteOff { .. } => 1,
-                NativeInstrumentEvent::NoteOn { .. } => 2,
-                _ => 3,
-            };
-            (ev.frame_offset(), rank)
-        };
-        for i in 1..merged.len() {
-            let cur = merged[i];
-            let key = sort_key(cur);
-            let mut j = i;
-            while j > 0 && sort_key(merged[j - 1]) > key {
-                merged[j] = merged[j - 1];
-                j -= 1;
-            }
-            merged[j] = cur;
-        }
+        hex_lattice::midi_processor::sort_native_midi_events(merged);
         let _ = sink.charge_work(work_units);
         for &ev in merged.iter() {
             let _ = sink.push(ev);
         }
+    }
+
+    fn drain_due_up_to(
+        &mut self,
+        up_to_frames: usize,
+        clock: Option<&dyn NativeInstrumentClock>,
+        batch: &mut EmitBatch<'_>,
+    ) -> Result<(), NativeMidiProcessorError> {
+        if up_to_frames == 0 || !self.queue.has_due_in_block(up_to_frames, clock)? {
+            return Ok(());
+        }
+        let mut due_buf = [DueMidiEvent {
+            frame_offset: 0,
+            sequence: 0,
+            kind: ScheduledMidiKind::NoteOff { occurrence_id: 1 },
+        }; FUTURE_MIDI_EVENT_QUEUE_CAPACITY];
+        let due_len = self.queue.drain_due(up_to_frames, clock, &mut due_buf)?;
+        for &due in &due_buf[..due_len] {
+            if let ScheduledMidiKind::NoteOff { occurrence_id } = due.kind {
+                let slot = Self::find_generated(
+                    &self.active_generated[..self.active_generated_len],
+                    occurrence_id,
+                )
+                .ok_or(NativeMidiProcessorError::OrphanedNoteOff)?;
+                self.remove_generated(slot);
+            }
+            batch.push(due.into_native_event())?;
+            *batch.work_units = batch
+                .work_units
+                .checked_add(1)
+                .ok_or(NativeMidiProcessorError::WorkBudgetExceeded)?;
+            if *batch.work_units > self.config.max_work_units {
+                return Err(NativeMidiProcessorError::WorkBudgetExceeded);
+            }
+        }
+        Ok(())
     }
 
     fn run_block_in_place(
@@ -266,6 +280,18 @@ impl NoteLengthMidiRuntime {
         let mut merged_len = 0_usize;
 
         for &event in input {
+            let drain_end = event.frame_offset().saturating_add(1).min(frame_count);
+            {
+                let mut batch = EmitBatch {
+                    small: &mut small_merged,
+                    large: &mut large_merged_storage,
+                    len: &mut merged_len,
+                    cap: out_cap,
+                    record_events,
+                    work_units: &mut work_units,
+                };
+                self.drain_due_up_to(drain_end, clock, &mut batch)?;
+            }
             work_units = work_units
                 .checked_add(1)
                 .ok_or(NativeMidiProcessorError::WorkBudgetExceeded)?;
@@ -373,39 +399,17 @@ impl NoteLengthMidiRuntime {
             }
         }
 
-        // Drain any scheduled generated NoteOffs due inside [0, frame_count).
-        if self.queue.has_due_in_block(frame_count, clock)? {
-            let mut due_buf = [DueMidiEvent {
-                frame_offset: 0,
-                sequence: 0,
-                kind: ScheduledMidiKind::NoteOff { occurrence_id: 1 },
-            }; FUTURE_MIDI_EVENT_QUEUE_CAPACITY];
-            let due_len = self.queue.drain_due(frame_count, clock, &mut due_buf)?;
-            for &due in &due_buf[..due_len] {
-                if let ScheduledMidiKind::NoteOff { occurrence_id } = due.kind {
-                    let slot = Self::find_generated(
-                        &self.active_generated[..self.active_generated_len],
-                        occurrence_id,
-                    )
-                    .ok_or(NativeMidiProcessorError::OrphanedNoteOff)?;
-                    self.remove_generated(slot);
-                }
-                let mut batch = EmitBatch {
-                    small: &mut small_merged,
-                    large: &mut large_merged_storage,
-                    len: &mut merged_len,
-                    cap: out_cap,
-                    record_events,
-                    work_units: &mut work_units,
-                };
-                batch.push(due.into_native_event())?;
-                work_units = work_units
-                    .checked_add(1)
-                    .ok_or(NativeMidiProcessorError::WorkBudgetExceeded)?;
-                if work_units > self.config.max_work_units {
-                    return Err(NativeMidiProcessorError::WorkBudgetExceeded);
-                }
-            }
+        // Drain any remaining scheduled generated NoteOffs due inside [0, frame_count).
+        {
+            let mut batch = EmitBatch {
+                small: &mut small_merged,
+                large: &mut large_merged_storage,
+                len: &mut merged_len,
+                cap: out_cap,
+                record_events,
+                work_units: &mut work_units,
+            };
+            self.drain_due_up_to(frame_count, clock, &mut batch)?;
         }
 
         if let Some(sink) = emit {
@@ -538,6 +542,14 @@ impl MutableMidiProcessorRuntime for NoteLengthMidiRuntime {
 
     fn fixed_storage_bytes(&self) -> usize {
         std::mem::size_of::<Self>()
+    }
+
+    fn narrow_active_occurrence_ceiling(&mut self, max_active: usize) -> bool {
+        if max_active == 0 {
+            return false;
+        }
+        self.config.max_active_occurrences = self.config.max_active_occurrences.min(max_active);
+        true
     }
 
     fn as_any(&self) -> &dyn Any {

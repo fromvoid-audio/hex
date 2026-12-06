@@ -736,4 +736,108 @@ mod tests {
         ));
         assert!(pair.committed_is_quiescent());
     }
+
+    #[test]
+    fn interleaved_drain_respects_active_cap_and_same_frame_gate_keeps_note_on_first() {
+        // Part 1 (H13): With active_cap = 2 and gate 50%, 4 steps inside one block
+        // must drain expired NoteOffs before triggering later steps instead of
+        // hitting a false ActiveOccurrenceCapacityExceeded refusal.
+        let settings = ArpeggiatorSettings {
+            style: ArpeggiatorStyle::Up,
+            rate: 0, // 1/32 -> 1/8 beat = 3000 frames @ 120 BPM, 48 kHz
+            gate_percent: 50,
+            steps: 1,
+            distance: 0,
+            retrigger: ArpeggiatorRetrigger::Note,
+        };
+        let prepared = PreparedArpeggiatorMidiProcessor::with_caps(
+            settings,
+            ARPEGGIATOR_MAX_INPUT_EVENTS,
+            ARPEGGIATOR_MAX_OUTPUT_EVENTS,
+            2,
+            ARPEGGIATOR_MAX_WORK_UNITS,
+        )
+        .unwrap();
+        let mut pair = NativeMidiProcessorRuntimePair::new(&prepared, test_limits()).unwrap();
+        let clock = LinearClock {
+            start_frame: 0,
+            sample_rate: 48_000,
+            micro_bpm: 120_000_000,
+        };
+        let note_in = [NativeInstrumentEvent::NoteOn {
+            frame_offset: 0,
+            occurrence_id: 1,
+            pitch: 60,
+            velocity: 100,
+        }];
+        let mut out_buf = [NativeInstrumentEvent::NoteOff {
+            frame_offset: 0,
+            occurrence_id: 1,
+        }; 32];
+        pair.begin_block();
+        let n = pair
+            .process_block(&note_in, 12_000, &mut out_buf, Some(&clock))
+            .unwrap();
+        pair.commit_block();
+        assert_eq!(n, 16); // 8 steps * (NoteOn + NoteOff)
+
+        // Part 2 (H14): Extreme fast tempo + 1% gate collapses NoteOn & NoteOff onto
+        // the exact same frame_offset -> NoteOn MUST strictly precede its paired NoteOff.
+        let short_gate = ArpeggiatorSettings {
+            style: ArpeggiatorStyle::Up,
+            rate: 0,
+            gate_percent: 1,
+            steps: 1,
+            distance: 0,
+            retrigger: ArpeggiatorRetrigger::Note,
+        };
+        let prepared_short = PreparedArpeggiatorMidiProcessor::new(short_gate).unwrap();
+        let mut pair_short =
+            NativeMidiProcessorRuntimePair::new(&prepared_short, test_limits()).unwrap();
+        // 1/32 step at 999 BPM, 8 kHz: step ~60.06 frames, 1% gate ~0.60 frames ->
+        // step 1's NoteOn (60.06) and NoteOff (60.66) both resolve to frame offset 61!
+        let fast_clock = LinearClock {
+            start_frame: 0,
+            sample_rate: 8_000,
+            micro_bpm: 999_000_000,
+        };
+        let single_in = [
+            NativeInstrumentEvent::NoteOn {
+                frame_offset: 0,
+                occurrence_id: 1,
+                pitch: 60,
+                velocity: 100,
+            },
+            NativeInstrumentEvent::NoteOff {
+                frame_offset: 40,
+                occurrence_id: 1,
+            },
+        ];
+        pair_short.begin_block();
+        let ns = pair_short
+            .process_block(&single_in, 45, &mut out_buf, Some(&fast_clock))
+            .unwrap();
+        pair_short.commit_block();
+        assert_eq!(ns, 4);
+        // Step 1's NoteOn and NoteOff land on the exact same frame offset (61):
+        // NoteOn MUST strictly precede its paired NoteOff!
+        let (on_off, on_id) = match out_buf[2] {
+            NativeInstrumentEvent::NoteOn {
+                frame_offset,
+                occurrence_id,
+                ..
+            } => (frame_offset, occurrence_id),
+            other => panic!("expected NoteOn before same-frame NoteOff, got {other:?}"),
+        };
+        let (off_off, off_id) = match out_buf[3] {
+            NativeInstrumentEvent::NoteOff {
+                frame_offset,
+                occurrence_id,
+            } => (frame_offset, occurrence_id),
+            other => panic!("expected paired NoteOff second, got {other:?}"),
+        };
+        assert_eq!(on_off, off_off);
+        assert_eq!(on_id, off_id);
+        assert!(pair_short.committed_is_quiescent());
+    }
 }

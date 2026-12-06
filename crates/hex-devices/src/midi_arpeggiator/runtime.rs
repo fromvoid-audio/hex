@@ -105,29 +105,7 @@ impl ArpeggiatorMidiRuntime {
         work_units: usize,
         sink: &mut MidiProcessorOutput<'_>,
     ) {
-        // Allocation-free stable sort by `(frame_offset, rank)`:
-        // CC/Expr (0) < NoteOff (1) < NoteOn (2).
-        let sort_key = |ev: NativeInstrumentEvent| -> (usize, u8) {
-            let rank = match ev {
-                NativeInstrumentEvent::Expression { .. }
-                | NativeInstrumentEvent::ControlChange { .. }
-                | NativeInstrumentEvent::PitchBend { .. } => 0,
-                NativeInstrumentEvent::NoteOff { .. } => 1,
-                NativeInstrumentEvent::NoteOn { .. } => 2,
-                _ => 3,
-            };
-            (ev.frame_offset(), rank)
-        };
-        for i in 1..merged.len() {
-            let cur = merged[i];
-            let key = sort_key(cur);
-            let mut j = i;
-            while j > 0 && sort_key(merged[j - 1]) > key {
-                merged[j] = merged[j - 1];
-                j -= 1;
-            }
-            merged[j] = cur;
-        }
+        hex_lattice::midi_processor::sort_native_midi_events(merged);
         let _ = sink.charge_work(work_units);
         for &ev in merged.iter() {
             let _ = sink.push(ev);
@@ -206,6 +184,49 @@ impl ArpeggiatorMidiRuntime {
                 Ok(())
             };
 
+        let drain_due_up_to = |this: &mut Self,
+                               up_to_frames: usize,
+                               merged_len: &mut usize,
+                               small_merged: &mut [NativeInstrumentEvent; SMALL_MERGED_CAP],
+                               large_merged_storage: &mut Option<
+            [NativeInstrumentEvent; ARPEGGIATOR_MAX_OUTPUT_EVENTS],
+        >,
+                               work_units: &mut usize|
+         -> Result<(), NativeMidiProcessorError> {
+            if up_to_frames == 0 || !this.queue.has_due_in_block(up_to_frames, clock)? {
+                return Ok(());
+            }
+            let mut due_buf = [DueMidiEvent {
+                frame_offset: 0,
+                sequence: 0,
+                kind: ScheduledMidiKind::NoteOff { occurrence_id: 1 },
+            }; FUTURE_MIDI_EVENT_QUEUE_CAPACITY];
+            let due_len = this.queue.drain_due(up_to_frames, clock, &mut due_buf)?;
+            for &due in &due_buf[..due_len] {
+                if let ScheduledMidiKind::NoteOff { occurrence_id } = due.kind {
+                    let slot = Self::find_generated(
+                        &this.active_generated[..this.active_generated_len],
+                        occurrence_id,
+                    )
+                    .ok_or(NativeMidiProcessorError::OrphanedNoteOff)?;
+                    this.remove_generated(slot);
+                }
+                push_merged(
+                    due.into_native_event(),
+                    merged_len,
+                    small_merged,
+                    large_merged_storage,
+                )?;
+                *work_units = work_units
+                    .checked_add(1)
+                    .ok_or(NativeMidiProcessorError::WorkBudgetExceeded)?;
+                if *work_units > this.config.max_work_units {
+                    return Err(NativeMidiProcessorError::WorkBudgetExceeded);
+                }
+            }
+            Ok(())
+        };
+
         let mut in_idx = 0_usize;
         let mut steps_emitted = 0_usize;
 
@@ -233,6 +254,15 @@ impl ArpeggiatorMidiRuntime {
             if consume_input {
                 let event = input[in_idx];
                 in_idx += 1;
+                let drain_end = event.frame_offset().saturating_add(1).min(frame_count);
+                drain_due_up_to(
+                    self,
+                    drain_end,
+                    &mut merged_len,
+                    &mut small_merged,
+                    &mut large_merged_storage,
+                    &mut work_units,
+                )?;
                 work_units = work_units
                     .checked_add(1)
                     .ok_or(NativeMidiProcessorError::WorkBudgetExceeded)?;
@@ -304,6 +334,15 @@ impl ArpeggiatorMidiRuntime {
                     }
                 }
             } else if let (Some(step_off), Some(step_beat)) = (next_step_off, self.next_step_beat) {
+                let drain_end = step_off.saturating_add(1).min(frame_count);
+                drain_due_up_to(
+                    self,
+                    drain_end,
+                    &mut merged_len,
+                    &mut small_merged,
+                    &mut large_merged_storage,
+                    &mut work_units,
+                )?;
                 if steps_emitted >= MAX_GENERATED_STEPS_PER_BLOCK {
                     return Err(NativeMidiProcessorError::WorkBudgetExceeded);
                 }
@@ -358,37 +397,15 @@ impl ArpeggiatorMidiRuntime {
             }
         }
 
-        // Drain all scheduled generated NoteOffs due inside `[0, frame_count)`.
-        if self.queue.has_due_in_block(frame_count, clock)? {
-            let mut due_buf = [DueMidiEvent {
-                frame_offset: 0,
-                sequence: 0,
-                kind: ScheduledMidiKind::NoteOff { occurrence_id: 1 },
-            }; FUTURE_MIDI_EVENT_QUEUE_CAPACITY];
-            let due_len = self.queue.drain_due(frame_count, clock, &mut due_buf)?;
-            for &due in &due_buf[..due_len] {
-                if let ScheduledMidiKind::NoteOff { occurrence_id } = due.kind {
-                    let slot = Self::find_generated(
-                        &self.active_generated[..self.active_generated_len],
-                        occurrence_id,
-                    )
-                    .ok_or(NativeMidiProcessorError::OrphanedNoteOff)?;
-                    self.remove_generated(slot);
-                }
-                push_merged(
-                    due.into_native_event(),
-                    &mut merged_len,
-                    &mut small_merged,
-                    &mut large_merged_storage,
-                )?;
-                work_units = work_units
-                    .checked_add(1)
-                    .ok_or(NativeMidiProcessorError::WorkBudgetExceeded)?;
-                if work_units > self.config.max_work_units {
-                    return Err(NativeMidiProcessorError::WorkBudgetExceeded);
-                }
-            }
-        }
+        // Drain any remaining scheduled generated NoteOffs due inside `[0, frame_count)`.
+        drain_due_up_to(
+            self,
+            frame_count,
+            &mut merged_len,
+            &mut small_merged,
+            &mut large_merged_storage,
+            &mut work_units,
+        )?;
 
         if let Some(sink) = emit {
             if let Some(buf) = large_merged_storage.as_mut() {
@@ -541,6 +558,14 @@ impl MutableMidiProcessorRuntime for ArpeggiatorMidiRuntime {
 
     fn fixed_storage_bytes(&self) -> usize {
         std::mem::size_of::<Self>()
+    }
+
+    fn narrow_active_occurrence_ceiling(&mut self, max_active: usize) -> bool {
+        if max_active == 0 {
+            return false;
+        }
+        self.config.max_active_occurrences = self.config.max_active_occurrences.min(max_active);
+        true
     }
 
     fn as_any(&self) -> &dyn Any {

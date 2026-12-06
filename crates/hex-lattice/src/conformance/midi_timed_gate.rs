@@ -542,6 +542,14 @@ impl MutableMidiProcessorRuntime for TimedGateRuntime {
         std::mem::size_of::<Self>()
     }
 
+    fn narrow_active_occurrence_ceiling(&mut self, max_active: usize) -> bool {
+        if max_active == 0 {
+            return false;
+        }
+        self.config.max_active_occurrences = self.config.max_active_occurrences.min(max_active);
+        true
+    }
+
     fn as_any(&self) -> &dyn Any {
         self
     }

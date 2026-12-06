@@ -766,4 +766,143 @@ mod tests {
         ));
         assert!(pair.committed_is_quiescent());
     }
+
+    #[test]
+    fn interleaved_drain_preserves_cut_mode_partition_invariance_and_capacity() {
+        // 10 ms * 10% gate = 1 ms = 48 frames @ 48 kHz, Cut mode, active cap = 2.
+        let settings = NoteLengthSettings {
+            trigger: NoteLengthTrigger::NoteOn,
+            mode: NoteLengthMode::Time,
+            time_ms: 10,
+            sync_rate: 4,
+            gate_percent: 10,
+            retrigger: NoteLengthRetrigger::Cut,
+        };
+        let prepared = PreparedNoteLengthMidiProcessor::with_caps(
+            settings,
+            48_000,
+            NOTE_LENGTH_MAX_INPUT_EVENTS,
+            NOTE_LENGTH_MAX_OUTPUT_EVENTS,
+            2,
+            NOTE_LENGTH_MAX_WORK_UNITS,
+        )
+        .unwrap();
+        let mut whole = NativeMidiProcessorRuntimePair::new(&prepared, test_limits()).unwrap();
+        let mut split = NativeMidiProcessorRuntimePair::new(&prepared, test_limits()).unwrap();
+
+        // Three sequential same-pitch notes at frames 0, 100, 200; each 48-frame note
+        // expires BEFORE the next arrives (at 48, 148, 248).
+        let input = [
+            NativeInstrumentEvent::NoteOn {
+                frame_offset: 0,
+                occurrence_id: 1,
+                pitch: 60,
+                velocity: 100,
+            },
+            NativeInstrumentEvent::NoteOff {
+                frame_offset: 10,
+                occurrence_id: 1,
+            },
+            NativeInstrumentEvent::NoteOn {
+                frame_offset: 100,
+                occurrence_id: 2,
+                pitch: 60,
+                velocity: 100,
+            },
+            NativeInstrumentEvent::NoteOff {
+                frame_offset: 110,
+                occurrence_id: 2,
+            },
+            NativeInstrumentEvent::NoteOn {
+                frame_offset: 200,
+                occurrence_id: 3,
+                pitch: 60,
+                velocity: 100,
+            },
+            NativeInstrumentEvent::NoteOff {
+                frame_offset: 210,
+                occurrence_id: 3,
+            },
+        ];
+
+        let mut out_whole = [NativeInstrumentEvent::NoteOff {
+            frame_offset: 0,
+            occurrence_id: 1,
+        }; 32];
+        let clock_whole = LinearClock {
+            start_frame: 0,
+            sample_rate: 48_000,
+            micro_bpm: 120_000_000,
+        };
+        whole.begin_block();
+        let nw = whole
+            .process_block(&input, 256, &mut out_whole, Some(&clock_whole))
+            .unwrap();
+        whole.commit_block();
+        assert_eq!(nw, 6);
+
+        let mut split_events = Vec::new();
+        let mut out_half = [NativeInstrumentEvent::NoteOff {
+            frame_offset: 0,
+            occurrence_id: 1,
+        }; 32];
+        let half1 = &input[..4];
+        let half2 = [
+            NativeInstrumentEvent::NoteOn {
+                frame_offset: 72,
+                occurrence_id: 3,
+                pitch: 60,
+                velocity: 100,
+            },
+            NativeInstrumentEvent::NoteOff {
+                frame_offset: 82,
+                occurrence_id: 3,
+            },
+        ];
+        split.begin_block();
+        let n1 = split
+            .process_block(half1, 128, &mut out_half, Some(&clock_whole))
+            .unwrap();
+        split.commit_block();
+        split_events.extend_from_slice(&out_half[..n1]);
+
+        let clock_half2 = LinearClock {
+            start_frame: 128,
+            sample_rate: 48_000,
+            micro_bpm: 120_000_000,
+        };
+        split.begin_block();
+        let n2 = split
+            .process_block(&half2, 128, &mut out_half, Some(&clock_half2))
+            .unwrap();
+        split.commit_block();
+        for ev in &out_half[..n2] {
+            let shifted = match *ev {
+                NativeInstrumentEvent::NoteOn {
+                    frame_offset,
+                    occurrence_id,
+                    pitch,
+                    velocity,
+                } => NativeInstrumentEvent::NoteOn {
+                    frame_offset: frame_offset + 128,
+                    occurrence_id,
+                    pitch,
+                    velocity,
+                },
+                NativeInstrumentEvent::NoteOff {
+                    frame_offset,
+                    occurrence_id,
+                } => NativeInstrumentEvent::NoteOff {
+                    frame_offset: frame_offset + 128,
+                    occurrence_id,
+                },
+                other => other,
+            };
+            split_events.push(shifted);
+        }
+
+        assert_eq!(&out_whole[..nw], split_events.as_slice());
+        assert!(whole.committed_is_quiescent());
+        assert!(split.committed_is_quiescent());
+    }
 }
