@@ -678,7 +678,11 @@ impl NativeRuntimeChain {
                             _ => false,
                         } =>
                 {
-                    let old_effective = old.committed_effective_bypassed;
+                    let old_effective = if old.automation.has_host_bypass() {
+                        old.committed_effective_bypassed
+                    } else {
+                        old.bypassed
+                    };
                     let target_bypassed = if entry.automation.has_host_bypass() {
                         old_effective
                     } else {
@@ -695,6 +699,9 @@ impl NativeRuntimeChain {
                         entry.scratch_effective_bypassed = old_effective;
                         entry.committed_bypass_initialized = old.committed_bypass_initialized;
                         entry.scratch_bypass_initialized = old.committed_bypass_initialized;
+                    } else {
+                        entry.committed_effective_bypassed = entry.bypassed;
+                        entry.scratch_effective_bypassed = entry.bypassed;
                     }
                     if entry.supports_power_off
                         && !entry.bypassed
