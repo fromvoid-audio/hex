@@ -16,8 +16,8 @@ use std::{
     sync::atomic::AtomicBool,
 };
 
-const MIN_SAMPLE_RATE: u32 = 8_000;
-const MAX_SAMPLE_RATE: u32 = 192_000;
+const MIN_SAMPLE_RATE: u32 = crate::MIN_MEDIA_SAMPLE_RATE;
+const MAX_SAMPLE_RATE: u32 = crate::MAX_MEDIA_SAMPLE_RATE;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum AiffEncoding {
