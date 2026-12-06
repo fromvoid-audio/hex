@@ -268,6 +268,7 @@ pub(super) fn peaks(
             preview,
         } => coarse_peaks_from(
             |source| projection.waveform(waveform, &projection.source_clock, source),
+            0,
             |visit| match clock {
                 Clock::Arrangement => preview.visit_arrangement(range, remaining, visit),
                 Clock::Event(event) => preview.visit_event(event.id, range, remaining, visit),
@@ -358,6 +359,7 @@ fn placement_peaks<'a>(
         let clock = read.source.musical_clock()?;
         let peaks = coarse_peaks_from(
             |source| projection.waveform(original, clock, source),
+            0,
             |visit| preview.visit_arrangement(start..end, remaining, visit),
         )?;
         merge(&mut combined, peaks);

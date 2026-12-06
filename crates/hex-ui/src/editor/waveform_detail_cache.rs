@@ -20,8 +20,8 @@ use std::{
     },
 };
 
-const MAX_CACHED_DETAIL_WINDOWS: usize = 16;
-const MAX_CACHED_DETAIL_FRAMES: usize = 1_572_864;
+const MAX_CACHED_DETAIL_WINDOWS: usize = 64;
+const MAX_CACHED_DETAIL_FRAMES: usize = 8_388_608;
 const MAX_IN_FLIGHT_DETAIL_REQUESTS: usize = 4;
 const MAX_FAILED_KEYS: usize = 32;
 const MIN_DETAIL_WINDOW_FRAMES: u64 = 16_384;
@@ -359,7 +359,7 @@ pub(in crate::editor) fn quantize_detail_window(
         return None;
     }
     let target = span
-        .saturating_mul(2)
+        .saturating_add(span / 2)
         .clamp(MIN_DETAIL_WINDOW_FRAMES.min(max_window), max_window);
     let window_len = target
         .checked_next_power_of_two()
@@ -591,12 +591,17 @@ impl EditorView {
             cx.spawn(async move |this, cx| {
                 let result = task.await;
                 let _ = this.update(cx, |view, cx| {
-                    let changed = view
-                        .timeline_caches
-                        .waveform_detail_cache
-                        .borrow_mut()
-                        .complete(generation, key, &cancelled, result);
+                    let mut cache = view.timeline_caches.waveform_detail_cache.borrow_mut();
+                    let inserted_detail = result.is_ok()
+                        && generation == cache.generation
+                        && !cancelled.load(Ordering::Acquire);
+                    let changed = cache.complete(generation, key, &cancelled, result);
+                    drop(cache);
                     if changed {
+                        if inserted_detail {
+                            view.timeline_caches.waveform_detail_epoch =
+                                view.timeline_caches.waveform_detail_epoch.wrapping_add(1);
+                        }
                         cx.notify();
                     }
                 });
@@ -780,15 +785,23 @@ mod tests {
     #[test]
     fn visible_detail_windows_settle_when_the_view_exceeds_the_cache() {
         let temp = crate::test_temp::TestTempDir::new("detail-working-set");
-        let file = verified_detail_file(&temp, 2_500_000);
+        let path = temp.join("sample.wav");
+        // Inspect a 48 kHz WAV at 192 kHz project rate (4x playback frames) so
+        // the test fixture stays small on disk while exercising the full frame budget.
+        crate::test_temp::write_silent_pcm16_wav(&path, 2_500_000);
+        let limits = hex_media::VerifiedWavReaderLimits::new(
+            hex_media::WavReaderLimits::new(16_000_000, 2_500_000, 64, 4096),
+            64 * 1024,
+        );
+        let file = VerifiedAudioFile::inspect(path, 192_000, limits, || false).unwrap();
         let identity = file.waveform_detail_identity();
         let mut cache = WaveformDetailCache::default();
         // Small windows fill the entry limit; large windows fill the frame limit.
         for (start_step, span, budget) in [
             (25_000, 256, MAX_CACHED_DETAIL_WINDOWS),
             (
-                300_000,
-                115_000,
+                280_000,
+                180_000,
                 MAX_CACHED_DETAIL_FRAMES / MAX_WAVEFORM_DETAIL_WINDOW_FRAMES,
             ),
         ] {
@@ -1078,9 +1091,10 @@ mod tests {
     fn detail_cache_enforces_lru_and_frame_budget_and_generation_reset() {
         let mut cache = WaveformDetailCache::default();
         cache.reconcile_generation(1);
-        let id = dummy_identity(7, 10_000_000);
-        // Insert 10 windows of 262,144 frames each (exceeds 1,572,864-frame budget -> retains 6).
-        for i in 0..10u64 {
+        let id = dummy_identity(7, 20_000_000);
+        // Exceed the frame budget with maximum-size windows and verify LRU eviction.
+        let count = (MAX_CACHED_DETAIL_FRAMES / MAX_WAVEFORM_DETAIL_WINDOW_FRAMES) as u64 + 4;
+        for i in 0..count {
             let start = i * 300_000;
             let len = MAX_WAVEFORM_DETAIL_WINDOW_FRAMES as u64;
             cache.insert(
@@ -1095,14 +1109,218 @@ mod tests {
         assert!(cache.cached_frames <= MAX_CACHED_DETAIL_FRAMES);
         assert!(cache.entries.len() <= MAX_CACHED_DETAIL_WINDOWS);
         assert!(cache.lookup_covering(id, 0, 1_000).is_none());
+        let last = count - 1;
         let (ws, _) = cache
-            .lookup_covering(id, 9 * 300_000 + 100, 9 * 300_000 + 5_000)
+            .lookup_covering(id, last * 300_000 + 100, last * 300_000 + 5_000)
             .expect("most recent window retained");
-        assert_eq!(ws, 9 * 300_000);
+        assert_eq!(ws, last * 300_000);
 
         // Generation change clears cached entries immediately.
         cache.reconcile_generation(2);
         assert!(cache.entries.is_empty());
         assert_eq!(cache.cached_frames, 0);
+    }
+
+    #[test]
+    fn multi_track_two_second_detail_working_set_fits_without_starvation() {
+        let temp = crate::test_temp::TestTempDir::new("detail-multi-track");
+        let path = temp.join("stem.wav");
+        crate::test_temp::write_silent_pcm16_wav(&path, 500_000);
+        let limits = hex_media::VerifiedWavReaderLimits::new(
+            hex_media::WavReaderLimits::new(8_000_000, 500_000, 64, 4096),
+            64 * 1024,
+        );
+        let file = VerifiedAudioFile::inspect(path, 192_000, limits, || false).unwrap();
+        let identity = file.waveform_detail_identity();
+        let mut cache = WaveformDetailCache::default();
+        // 16 visible clips each spanning 100,000 frames (~2 s at 48 kHz) must all stay cached
+        // simultaneously without starving tracks 7..16.
+        let desired: Vec<_> = (0..16u64)
+            .map(|i| {
+                let start = i * 120_000;
+                (start, start + 100_000, &file)
+            })
+            .collect();
+        for _ in 0..16 {
+            let batch = cache.plan_requests(desired.iter().copied());
+            if batch.is_empty() {
+                break;
+            }
+            for (generation, key, _, token) in batch {
+                let frames = (key.end - key.start) as usize;
+                assert!(cache.complete(generation, key, &token, Ok(dummy_detail_waveform(frames))));
+            }
+        }
+        for &(start, end, _) in &desired {
+            assert!(
+                cache.lookup_covering(identity, start, end).is_some(),
+                "clip span {start}..{end} was starved out of WaveformDetailCache"
+            );
+        }
+    }
+
+    #[cfg(feature = "ui-test-support")]
+    #[gpui::test]
+    fn detail_window_completion_invalidates_clip_content_cache_and_repaints_exact_waveform(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        use crate::editor::track_reorder_ui_test::next;
+        use crate::editor::viewport::Viewport;
+        use hex_session::service::{Request, Service};
+
+        let temp = crate::test_temp::TestTempDir::new("detail-clip-cache-invalidation");
+        let path = temp.join("kick.wav");
+        // Write a 32,768-frame 16-bit mono WAV that is silent in 0..512 and has a
+        // full-scale impulse at frame 1,000 (inside coarse bin 0 when summarized to 16 bins).
+        let frames = 32_768u32;
+        {
+            let data_bytes = frames * 2;
+            let mut wav = Vec::with_capacity(44 + data_bytes as usize);
+            wav.extend_from_slice(b"RIFF");
+            wav.extend_from_slice(&(36 + data_bytes).to_le_bytes());
+            wav.extend_from_slice(b"WAVEfmt ");
+            wav.extend_from_slice(&16u32.to_le_bytes());
+            wav.extend_from_slice(&1u16.to_le_bytes());
+            wav.extend_from_slice(&1u16.to_le_bytes());
+            wav.extend_from_slice(&48_000u32.to_le_bytes());
+            wav.extend_from_slice(&(48_000u32 * 2).to_le_bytes());
+            wav.extend_from_slice(&2u16.to_le_bytes());
+            wav.extend_from_slice(&16u16.to_le_bytes());
+            wav.extend_from_slice(b"data");
+            wav.extend_from_slice(&data_bytes.to_le_bytes());
+            for i in 0..frames {
+                let sample: i16 = if i == 1_000 { 32_000 } else { 0 };
+                wav.extend_from_slice(&sample.to_le_bytes());
+            }
+            std::fs::write(&path, wav).unwrap();
+        }
+
+        cx.update(super::super::bind_editor_keys);
+        let service = Service::new(48_000, 16, 4_000_000).unwrap();
+        let _initial = next(&service);
+        service
+            .submit(Request::NewWithAudioMode {
+                mode: hex_session::DocumentAudioMode::VerifiedStreaming,
+                reservation: Some(hex_session::SourcePlanReservation {
+                    reader: hex_media::VerifiedWavReaderLimits {
+                        reader: hex_media::WavReaderLimits {
+                            max_file_bytes: 64 * 1024 * 1024,
+                            max_source_frames: 4_000_000,
+                            max_header_count: 32,
+                            max_window_frames: 4096,
+                        },
+                        max_manifest_bytes: 1024 * 1024,
+                    },
+                    max_retained_sources: 4,
+                    max_path_bytes: 1024 * 1024,
+                    max_manifest_bytes: 4 * 1024 * 1024,
+                }),
+            })
+            .unwrap();
+        let replacement = next(&service);
+        assert!(replacement.project_replaced);
+        service.submit(Request::Import(path)).unwrap();
+        let mut imported = next(&service);
+        assert!(imported.error.is_none(), "{:?}", imported.error);
+        let track = imported.state.project.tracks()[0].id();
+        let clip = imported.state.project.tracks()[0].clips()[0].id();
+        let asset = imported.state.project.tracks()[0].clips()[0].asset();
+        let identity = match imported
+            .state
+            .canonical_audio_source
+            .as_ref()
+            .and_then(|sources| sources.sources().get(&asset))
+        {
+            Some(AudioSourceBinding::VerifiedFile(file)) => file.waveform_detail_identity(),
+            other => panic!("expected VerifiedFile binding, got {:?}", other.is_some()),
+        };
+
+        // Coarse peak-only overview: 16 bins over 32,768 frames (2,048 frames/bin), so
+        // bin 0 covers 0..2048 and carries the full-scale impulse from frame 1,000.
+        let mut bins = vec![[hex_media::waveform::Peak { min: 0.0, max: 0.0 }; 2]; 16];
+        bins[0] = [hex_media::waveform::Peak {
+            min: 0.0,
+            max: 0.98,
+        }; 2];
+        let coarse_overview = Arc::new(Waveform::from_peaks(32_768, bins).unwrap());
+        let src = &imported.state;
+        imported.state = Arc::new(hex_session::service::ViewState {
+            canonical_audio_source: src.canonical_audio_source.clone(),
+            comparison_audio: src.comparison_audio.clone(),
+            project: Arc::clone(&src.project),
+            waveforms: Arc::new(std::collections::BTreeMap::from([(asset, coarse_overview)])),
+            source_overviews: src.source_overviews.clone(),
+            audio_clip_waveforms: Arc::clone(&src.audio_clip_waveforms),
+            midi_preview: Arc::clone(&src.midi_preview),
+            gain_preview: src.gain_preview.clone(),
+            timeline_frames: src.timeline_frames,
+            can_undo: src.can_undo,
+            can_redo: src.can_redo,
+            revision: src.revision,
+            unsaved: src.unsaved,
+            document_path: src.document_path.clone(),
+        });
+
+        let window = cx.add_window(|window, cx| {
+            let mut view = EditorView::new(window, cx, service, Err("headless test".into()));
+            view.receive(replacement);
+            view.receive(imported);
+            view.mode = EditorMode::Arrangement;
+            view.viewport = Some(Viewport {
+                start: 0,
+                length: 512,
+            });
+            view
+        });
+        let editor = window.root(cx).unwrap();
+        let mut visual = gpui::VisualTestContext::from_window(window.into(), cx);
+        visual.simulate_resize(gpui::size(gpui::px(1_280.0), gpui::px(800.0)));
+        visual.run_until_parked();
+
+        // Background detail read must have completed, bumped waveform_detail_epoch,
+        // invalidated ClipContents's cached scene, and repainted exact silent PCM in 0..512
+        // instead of leaving the track stuck on the stale cached coarse overview.
+        let clip_bounds = visual
+            .debug_bounds(Box::leak(
+                format!("clip-visual-{}", clip.value()).into_boxed_str(),
+            ))
+            .expect("painted clip bounds");
+        editor.read_with(&visual, |view, cx| {
+            assert!(
+                view.timeline_caches.waveform_detail_epoch > 0,
+                "completing a waveform detail read must advance waveform_detail_epoch"
+            );
+            assert!(
+                view.timeline_caches
+                    .waveform_detail_cache
+                    .borrow()
+                    .lookup_covering(identity, 0, 512)
+                    .is_some(),
+                "detail window covering 0..512 must be cached"
+            );
+            assert!(
+                view.timeline_caches
+                    .clip_content_cache
+                    .build_count(track, cx)
+                    .unwrap_or(0)
+                    >= 2,
+                "ClipContents must rebuild after detail PCM arrives instead of replaying the stale coarse scene"
+            );
+            let cache = view.timeline_caches.waveform_geometry_cache.borrow();
+            let last_paint = cache
+                .painted_waveforms()
+                .iter()
+                .rev()
+                .find(|sample| {
+                    sample.bounds.origin.y >= clip_bounds.origin.y
+                        && sample.bounds.bottom() <= clip_bounds.bottom()
+                })
+                .expect("painted clip waveform");
+            let span = last_paint.ordinates[0].1 - last_paint.ordinates[0].0;
+            assert!(
+                span < 1.0,
+                "repainted zoomed clip must show exact silent PCM in 0..512 rather than coarse bin 0 spike (span={span})"
+            );
+        });
     }
 }

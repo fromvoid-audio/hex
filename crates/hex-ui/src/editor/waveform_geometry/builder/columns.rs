@@ -1,6 +1,50 @@
 //! Columnar waveform geometry aggregation and path building.
 use super::*;
 
+fn delegate_to_canonical_fallback(
+    fallback: &WaveformWindow,
+    request: &WaveformGeometryRequest<'_>,
+    layout: WaveformLayout,
+    local_pitch: Option<f32>,
+    overrange: WaveformOverrange,
+) -> Option<Option<WaveformGeometry>> {
+    if fallback.visible == (request.visible_start..request.visible_end) {
+        let delegated = WaveformGeometryRequest {
+            mapping: &fallback.mapping,
+            ..*request
+        };
+        return Some(build_waveform_geometry(
+            &fallback.waveform,
+            &delegated,
+            layout,
+            local_pitch,
+            overrange,
+        ));
+    }
+    if request.grid.is_none()
+        && local_pitch.is_none()
+        && fallback.visible.end.saturating_sub(fallback.visible.start)
+            == request.visible_end.saturating_sub(request.visible_start)
+    {
+        let delegated = WaveformGeometryRequest {
+            mapping: &fallback.mapping,
+            visible_start: fallback.visible.start,
+            visible_end: fallback.visible.end,
+            ..*request
+        };
+        if let Some(delegated_layout) = WaveformLayout::new(&delegated) {
+            return Some(build_waveform_geometry(
+                &fallback.waveform,
+                &delegated,
+                delegated_layout,
+                None,
+                overrange,
+            ));
+        }
+    }
+    None
+}
+
 pub(in crate::editor) fn build_waveform_geometry(
     waveform: &CachedWaveform,
     request: &WaveformGeometryRequest<'_>,
@@ -8,48 +52,39 @@ pub(in crate::editor) fn build_waveform_geometry(
     local_pitch: Option<f32>,
     overrange: WaveformOverrange,
 ) -> Option<WaveformGeometry> {
-    if let WaveformMapping::MusicalEventFade {
-        projection,
-        clock,
-        fallback: Some(fallback),
-    } = request.mapping
-        && projection.uses_canonical_fallback(clock)
-        && fallback.waveform.bounded_samples(0..1, 1).is_some()
-    {
-        if fallback.visible == (request.visible_start..request.visible_end) {
-            let delegated = WaveformGeometryRequest {
-                mapping: &fallback.mapping,
-                ..*request
-            };
-            return build_waveform_geometry(
-                &fallback.waveform,
-                &delegated,
-                layout,
-                local_pitch,
-                overrange,
-            );
-        }
-        if request.grid.is_none()
-            && local_pitch.is_none()
-            && fallback.visible.end.saturating_sub(fallback.visible.start)
-                == request.visible_end.saturating_sub(request.visible_start)
+    let canonical_fallback = match request.mapping {
+        WaveformMapping::MusicalEventFade {
+            projection,
+            clock,
+            fallback: Some(fallback),
+        } if projection.uses_canonical_fallback(clock)
+            && fallback.waveform.bounded_samples(0..1, 1).is_some() =>
         {
-            let delegated = WaveformGeometryRequest {
-                mapping: &fallback.mapping,
-                visible_start: fallback.visible.start,
-                visible_end: fallback.visible.end,
-                ..*request
-            };
-            if let Some(delegated_layout) = WaveformLayout::new(&delegated) {
-                return build_waveform_geometry(
-                    &fallback.waveform,
-                    &delegated,
-                    delegated_layout,
-                    None,
-                    overrange,
-                );
-            }
+            Some(fallback.as_ref())
         }
+        WaveformMapping::Frame {
+            projection,
+            clock: waveform_frame::Clock::Arrangement,
+            fallback: Some(fallback),
+        } if waveform.bounded_samples(0..1, 1).is_none()
+            && projection.uses_canonical_arrangement_fallback()
+            && fallback.waveform.bounded_samples(0..1, 1).is_some()
+            && layout.exceeds_summary_resolution(waveform) =>
+        {
+            Some(fallback.as_ref())
+        }
+        _ => None,
+    };
+    if let Some(fallback) = canonical_fallback
+        && let Some(geometry) = delegate_to_canonical_fallback(
+            fallback,
+            request,
+            layout,
+            local_pitch,
+            overrange.clone(),
+        )
+    {
+        return geometry;
     }
     let WaveformGeometryRequest {
         mapping,
@@ -166,6 +201,7 @@ pub(in crate::editor) fn build_waveform_geometry(
                             waveform,
                             projection.grouped_sources(),
                             start..end,
+                            detail_budget,
                             &mut range_budget,
                         )?
                     };
@@ -180,11 +216,14 @@ pub(in crate::editor) fn build_waveform_geometry(
                 )?;
                 Some(peaks)
             }
-            WaveformMapping::PreparedFade(fade) => {
-                Some(fade.peaks(waveform, start..end, layout.frame_detail_budget())?)
-            }
+            WaveformMapping::PreparedFade(fade) => Some(fade.peaks(
+                waveform,
+                start..end,
+                layout.frame_detail_budget(),
+                detail_budget,
+            )?),
             WaveformMapping::PreparedExact(exact) => {
-                Some(exact.peaks(waveform, start..end, layout.frame_detail_budget())?)
+                Some(exact.peaks(waveform, start..end, detail_budget)?)
             }
             WaveformMapping::PreparedMusicalFade(fade) => {
                 Some(fade.peaks(musical.as_ref()?, waveform, start..end)?)
@@ -341,6 +380,7 @@ pub(in crate::editor) fn build_waveform_geometry(
             request,
             layout,
             &overrange,
+            &overrange_input,
             SampleTraceStyle {
                 single_lane,
                 lane_count,

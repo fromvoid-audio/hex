@@ -77,6 +77,13 @@ impl WaveformLayout {
         (4_194_304 / self.grid.columns).min(4_096)
     }
 
+    pub(super) fn exceeds_summary_resolution(self, waveform: &CachedWaveform) -> bool {
+        let frames_per_col = self.frames as f64 / self.grid.columns.max(1) as f64;
+        let summary_frames_per_bin =
+            waveform.source_frames() as f64 / waveform.bins().len().max(1) as f64;
+        frames_per_col < summary_frames_per_bin * 1.5 || frames_per_col <= 1.0
+    }
+
     /// Exact bins survive a viewport's padded grid moving by one or more steps.
     /// The nonintegral fallback keeps its window-specific geometry key.
     pub(super) fn coarse_placement(self, bounds: Bounds<Pixels>) -> Option<CoarsePlacement> {
@@ -184,6 +191,7 @@ fn try_build_sample_trace_geometry(
     request: &WaveformGeometryRequest<'_>,
     layout: WaveformLayout,
     overrange: &WaveformOverrange,
+    overrange_input: &WaveformOverrange,
     style: SampleTraceStyle,
 ) -> Option<WaveformGeometry> {
     let SampleTraceStyle {
@@ -399,6 +407,29 @@ fn try_build_sample_trace_geometry(
                 cursor += 1;
             }
         }
+        WaveformMapping::Frame {
+            projection, clock, ..
+        } => {
+            if !projection.has_exact_pcm() {
+                return None;
+            }
+            let frame_query = projection.query()?;
+            let frame = clock.resolve(&frame_query)?;
+            effective_gain = 1.0;
+            effective_fade = None;
+            for offset in 0..sample_count {
+                let t = sample_start + offset as u64;
+                let sample = match frame.sample(t).ok()? {
+                    Some(sample) => {
+                        let source = usize::try_from(sample.source_frame()).ok()?;
+                        let pcm = waveform.bounded_samples(source..source.checked_add(1)?, 1)?;
+                        sample.apply_to(*pcm.first()?)
+                    }
+                    None => [0.0, 0.0],
+                };
+                frames_pcm.push((t, sample));
+            }
+        }
         _ => return None,
     }
     if frames_pcm.len() < 2 {
@@ -514,7 +545,7 @@ fn try_build_sample_trace_geometry(
         display,
         #[cfg(test)]
         overrange: overrange.clone(),
-        overrange_input: overrange.clone(),
+        overrange_input: overrange_input.clone(),
         #[cfg(test)]
         channels: outlines,
         columns: frames_pcm.len(),

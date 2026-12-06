@@ -403,6 +403,7 @@ pub(in crate::editor) struct TimelineCacheState {
     pub(in crate::editor) clip_content_cache: super::clip_content_cache::TrackCache,
     pub(in crate::editor) track_header_cache: super::track_header_cache::TrackHeaderCache,
     pub(in crate::editor) waveform_overrange_epoch: u64,
+    pub(in crate::editor) waveform_detail_epoch: u64,
     pub(in crate::editor) drag_lanes: std::collections::HashMap<TrackId, super::drag::LaneBounds>,
     pub(in crate::editor) track_drop_lanes:
         std::collections::HashMap<TrackId, super::drag::LaneBounds>,
@@ -438,6 +439,7 @@ impl TimelineCacheState {
             clip_content_cache: super::clip_content_cache::TrackCache::default(),
             track_header_cache: super::track_header_cache::TrackHeaderCache::default(),
             waveform_overrange_epoch: 0,
+            waveform_detail_epoch: 0,
             drag_lanes: std::collections::HashMap::new(),
             track_drop_lanes: std::collections::HashMap::new(),
             drag_lane_epochs: std::collections::HashMap::new(),
