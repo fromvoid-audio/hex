@@ -34,8 +34,8 @@ pub use cancellation::{Cancellation, ScanDeadline, ScanDiagnostics, ScanMode, To
 pub use clap_worker::{scan_clap_folders, scan_clap_standard};
 #[cfg(test)]
 use vst3_worker::{
-    CachedResult, DiscoveryOutcome, ScanTools, cached_result, discover, discovery_app_path, drain,
-    poll_and_drain, scan_batch, scanner_command, wait_scanner_child,
+    CachedResult, DiscoveryOutcome, ScanTools, ScannerChildPipes, cached_result, discover,
+    discovery_app_path, drain, poll_and_drain, scan_batch, scanner_command, wait_scanner_child,
 };
 pub use vst3_worker::{
     available_app, scan, scan_folders, scan_folders_with_deadline, scan_folders_with_mode,
@@ -577,9 +577,11 @@ mod tests {
         let started = Instant::now();
         let outcome = wait_scanner_child(
             &mut child,
-            &mut output,
-            &mut diagnostic,
-            &mut cancel,
+            ScannerChildPipes {
+                output: &mut output,
+                diagnostic: &mut diagnostic,
+                cancel: &mut cancel,
+            },
             &owner.token(),
             ScanDeadline::default(),
             Duration::from_millis(40),
