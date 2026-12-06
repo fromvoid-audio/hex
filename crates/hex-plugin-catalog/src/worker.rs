@@ -251,6 +251,35 @@ mod tests {
     }
 
     #[test]
+    fn cancelled_single_vst3_scan_leaves_catalog_unchanged_without_poisoning() {
+        let root = crate::test_temp::TestTempDir::new_canonical("hex-catalog-cancel-single");
+        let catalog_path = root.join("catalog.json");
+        let bundle = root.join("Demo.vst3");
+        std::fs::create_dir_all(&bundle).unwrap();
+
+        let cancel = Cancellation::default();
+        assert!(cancel.cancel());
+        let update = scan_with_deadline(
+            &catalog_path,
+            &root.join("hex.app"),
+            bundle,
+            cancel.token(),
+            ScanDeadline::default(),
+        );
+        assert!(update.catalog.is_none());
+        assert!(
+            update.status.contains("scan cancelled"),
+            "unexpected status: {}",
+            update.status
+        );
+        let loaded = Catalog::load(&catalog_path).unwrap();
+        assert!(
+            loaded.entries.is_empty(),
+            "cancelled single-bundle scan must not persist a failure_identity entry"
+        );
+    }
+
+    #[test]
     fn cancellation_wins_until_commit_and_never_claims_a_late_cancel() {
         let owner = Cancellation::default();
         let token = owner.token();

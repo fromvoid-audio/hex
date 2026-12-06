@@ -57,9 +57,15 @@ pub fn scan_with_deadline(
         ..
     } = outcome;
     // The atomic transition is the cancellation/publication linearization point.
-    let result = match token.begin_publication() {
-        Ok(true) => result,
-        Ok(false) => Err("scan cancelled".into()),
+    match token.begin_publication() {
+        Ok(true) => {}
+        Ok(false) => {
+            return Update {
+                catalog: None,
+                diagnostics: Some(diagnostics),
+                status: "scan cancelled · catalog unchanged".into(),
+            };
+        }
         Err(status) => {
             return Update {
                 catalog: None,
@@ -67,7 +73,7 @@ pub fn scan_with_deadline(
                 status,
             };
         }
-    };
+    }
     let status = match &result {
         Ok(_) => "vst3 discovered".into(),
         Err(error) => error.clone(),
