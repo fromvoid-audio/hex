@@ -355,9 +355,11 @@ impl MutableInstrumentTrackRuntime {
             .resources
             .as_ref()
             .map_or(resources, |lease| lease.resources());
-        let needs_bypass = instrument_bypass
-            .is_some_and(|input| input.block.host_bypass_at(input.offset).is_some())
-            || self.bypass_state.is_active();
+        let needs_bypass = instrument_bypass.is_some_and(|input| {
+            input.static_bypassed
+                || (0..frames.len())
+                    .any(|offset| input.block.host_bypass_at(input.offset + offset).is_some())
+        }) || self.bypass_state.is_active();
         let render_instrument =
             |target: &mut [[f32; 2]]| -> Result<(), MutableInstrumentRuntimeError> {
                 let needs_gains = volume::needs_gains(
