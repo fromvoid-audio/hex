@@ -179,15 +179,30 @@ mod pipe_imp {
         pub fn signal(&self) {
             if !self.pending.swap(true, Ordering::AcqRel) {
                 let byte: u8 = 1;
-                // SAFETY: Non-blocking 1-byte write into live pipe descriptor; EAGAIN
-                // simply means a wakeup token is already queued.
-                let _ = unsafe {
-                    libc::write(
-                        self.write_fd.as_raw_fd(),
-                        (&byte as *const u8).cast::<libc::c_void>(),
-                        1,
-                    )
-                };
+                loop {
+                    // SAFETY: Non-blocking 1-byte write into live pipe descriptor.
+                    let rc = unsafe {
+                        libc::write(
+                            self.write_fd.as_raw_fd(),
+                            (&byte as *const u8).cast::<libc::c_void>(),
+                            1,
+                        )
+                    };
+                    if rc == 1 {
+                        break;
+                    }
+                    let err = io::Error::last_os_error();
+                    if err.kind() == io::ErrorKind::Interrupted {
+                        continue;
+                    }
+                    // `WouldBlock` (`EAGAIN`) means a wakeup byte is already queued in
+                    // the pipe. Any other failure wrote nothing, so clear `pending`
+                    // rather than permanently suppressing future wakeups.
+                    if err.kind() != io::ErrorKind::WouldBlock {
+                        self.pending.store(false, Ordering::Release);
+                    }
+                    break;
+                }
             }
         }
 
@@ -228,7 +243,13 @@ mod pipe_imp {
                     Some(until) => until.saturating_duration_since(Instant::now()),
                     None => timeout,
                 };
-                let timeout_ms = remaining.as_millis().min(i32::MAX as u128) as i32;
+                let timeout_ms = if remaining.is_zero() {
+                    0
+                } else {
+                    let ms = remaining.as_millis();
+                    let rounded = if ms == 0 { 1 } else { ms };
+                    rounded.min(i32::MAX as u128) as i32
+                };
                 let mut pfd = libc::pollfd {
                     fd: self.read_fd.as_raw_fd(),
                     events: libc::POLLIN,
@@ -332,6 +353,17 @@ mod tests {
         assert!(
             wakeup.wait_timeout(Duration::from_millis(50)),
             "pipe signal after drain must wake"
+        );
+    }
+
+    #[test]
+    fn pipe_wakeup_rounds_sub_millisecond_timeout_up_instead_of_polling_zero() {
+        let wakeup = pipe_imp::RtWakeup::new().expect("create pipe wakeup");
+        let started = std::time::Instant::now();
+        assert!(!wakeup.wait_timeout(Duration::from_micros(500)));
+        assert!(
+            started.elapsed() >= Duration::from_micros(500),
+            "non-zero sub-millisecond timeout must wait at least its requested duration"
         );
     }
 }
