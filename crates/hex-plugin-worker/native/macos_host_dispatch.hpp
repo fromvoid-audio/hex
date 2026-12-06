@@ -3,7 +3,21 @@
 
 namespace hex_instance {
 inline tresult PLUGIN_API Host::restartComponent(int32 flags) {
-    if (![NSThread isMainThread]) { refuse(WrongThread); return kResultFalse; }
+    if (![NSThread isMainThread]) {
+        if (!accepting.load(std::memory_order_acquire)) return kResultFalse;
+        tolerated_diagnostics.fetch_or(WrongThread,std::memory_order_relaxed);
+        const uint32 bits=static_cast<uint32>(flags);
+        if (bits & ~uint32{0xFFF}) {
+            tolerated_diagnostics.fetch_or(UnknownRestart,std::memory_order_relaxed);
+            return kInvalidArgument;
+        }
+        if (!bits) return kResultOk;
+        record_off_thread_kind(Restart);
+        if (!off_thread_callbacks.push({0,static_cast<ParamID>(bits),Restart})) {
+            off_thread_callbacks.overflow_restarts.fetch_or(bits,std::memory_order_release);
+        }
+        return kResultOk;
+    }
     if (!accepting) return kResultFalse;
     const bool latency_enabled=observes_latency_restarts.load(std::memory_order_acquire);
     // A setter may report changed latency while applying host feedback.
@@ -103,11 +117,54 @@ inline tresult PLUGIN_API Host::restartComponent(int32 flags) {
     return kResultOk;
 }
 
+inline void Host::drain_off_thread_callbacks_on_control() {
+    if (![NSThread isMainThread] || !accepting.load(std::memory_order_acquire) ||
+        dispatching || applying_saved_state) return;
+    if (const uint32 seen=off_thread_callbacks.seen_kinds.load(std::memory_order_relaxed)) {
+        if (!off_thread_callbacks.logged_once.exchange(true,std::memory_order_relaxed)) {
+            static const auto log=os_log_create("org.portalsurfer.hex.vst3","host");
+            os_log(log,"vst3 off-thread IComponentHandler callback deferred to main thread (kinds=0x%x)",
+                static_cast<unsigned>(seen));
+        }
+    }
+    OffThreadCallback item{};
+    for (size_t drained=0;drained<HOST_OFF_THREAD_CALLBACK_COUNT && off_thread_callbacks.pop(item);++drained) {
+        if (item.kind==Restart) {
+            (void)restartComponent(static_cast<int32>(item.id));
+        } else if (item.kind==GroupBegin) {
+            if (advertises_editor_groups && !editor_admission_closed()) {
+                if (cohort) {
+                    poison_cohort();
+                } else if (sequence<=std::numeric_limits<uint64>::max()-2 && make_edit_room(2)) {
+                    (void)startGroupEdit();
+                } else {
+                    tolerated_diagnostics.fetch_or(QueueFull,std::memory_order_relaxed);
+                }
+            }
+        } else if (item.kind==GroupEnd) {
+            if (advertises_editor_groups && !editor_admission_closed()) {
+                if (cohort) {
+                    (void)finishGroupEdit();
+                } else {
+                    tolerated_diagnostics.fetch_or(InvalidEdit,std::memory_order_relaxed);
+                }
+            }
+        } else {
+            (void)admit_grouped_edit(item.id,item.kind,item.value);
+        }
+        off_thread_callbacks.complete_popped_edit(item.kind);
+    }
+    if (const uint32 overflow=off_thread_callbacks.overflow_restarts.exchange(0,std::memory_order_acq_rel)) {
+        (void)restartComponent(static_cast<int32>(overflow));
+    }
+}
+
 inline HostDispatch Host::dispatch(IEditController* controller) {
     HostDispatch result{}; result.metadata_revision=metadata.revision;
     if (![NSThread isMainThread]) { refuse(WrongThread); result.disposition=HostDisposition::WrongThread; return result; }
     if (!accepting) { result.disposition=HostDisposition::Retiring; return result; }
     if (dispatching) { recursive=true; refuse(RecursiveRestart); result.disposition=HostDisposition::Recursive; return result; }
+    drain_off_thread_callbacks_on_control();
     if (!count) return result;
     const auto request=requests[first];
     result.sequence=request.sequence;
@@ -291,6 +348,7 @@ inline HostDispatch Host::refresh_controller_on_control(IEditController* control
 
 inline bool Host::synchronize_parameter_feedback(IEditController* controller) {
     if(![NSThread isMainThread] || !accepting || dispatching) return false;
+    drain_off_thread_callbacks_on_control();
     uint8_t phase=Ready;
     if(!feedback.phase.compare_exchange_strong(phase,Reading,std::memory_order_acq_rel)) return true;
     const auto staged=feedback.snapshot;

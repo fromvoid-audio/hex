@@ -17,6 +17,7 @@ class Host final : public IHostApplication, public IComponentHandler, public ICo
     std::unique_ptr<std::array<HostMessage,HOST_MESSAGE_COUNT>> messages;
     std::array<EditEvent,HOST_REQUEST_COUNT> requests{};
     std::array<EditEvent,HOST_EDIT_COUNT> edits{};
+    OffThreadCallbackQueue off_thread_callbacks{};
     std::atomic<uint64> edits_read{0},edits_written{0};
     std::atomic<uint32> pending_edits{0};
     // The serialized reader opts this instance in. Only the main SDK lane
@@ -123,7 +124,9 @@ public:
     // Normal dispatch, feedback and latency observations stay live.
     bool seal_editor_edits_on_control() {
         if(![NSThread isMainThread] || !accepting || dispatching || applying_saved_state ||
-            active_count || cohort || editor_detaching) return false;
+            editor_detaching) return false;
+        drain_off_thread_callbacks_on_control();
+        if(active_count || cohort) return false;
         editor_edits_sealed=true;
         return true;
     }
@@ -131,8 +134,10 @@ public:
     // processor. Only its exact owner can release it, even across retries.
     bool hold_editor_admission_on_control(uint64 ordinal) {
         if(![NSThread isMainThread] || !ordinal || !accepting || dispatching ||
-            applying_saved_state || active_count || cohort || editor_edits_sealed || editor_detaching)
+            applying_saved_state || editor_edits_sealed || editor_detaching)
             return false;
+        drain_off_thread_callbacks_on_control();
+        if(active_count || cohort) return false;
         if(editor_admission_held) return ordinal==editor_hold_ordinal;
         if(ordinal<=editor_hold_ordinal) return false;
         editor_hold_ordinal=ordinal;
@@ -151,6 +156,7 @@ public:
     EditorDetachAdmission begin_editor_detach_on_control() {
         if(![NSThread isMainThread] || !accepting || dispatching || applying_saved_state ||
             editor_edits_sealed || editor_detaching) return EditorDetachAdmission::Refused;
+        drain_off_thread_callbacks_on_control();
         if(active_count || cohort) return EditorDetachAdmission::GestureActive;
         editor_detaching=true;
         return EditorDetachAdmission::Granted;
@@ -240,7 +246,7 @@ public:
     tresult PLUGIN_API requestOpenEditor(FIDString) override { return kNotImplemented; }
     tresult PLUGIN_API startGroupEdit() override {
         if(!advertises_editor_groups) return kNotImplemented;
-        if(![NSThread isMainThread]) {refuse(WrongThread);return kResultFalse;}
+        if(![NSThread isMainThread]) return enqueue_off_thread_edit(0,GroupBegin,0);
         if(!accepting) {refuse(Retiring);return kResultFalse;}
         if(editor_admission_closed() && !applying_saved_state) return kResultFalse;
         if(dispatching) {recursive=true;refuse(RecursiveRestart);return kResultFalse;}
@@ -257,7 +263,7 @@ public:
     }
     tresult PLUGIN_API finishGroupEdit() override {
         if(!advertises_editor_groups) return kNotImplemented;
-        if(![NSThread isMainThread]) {refuse(WrongThread);return kResultFalse;}
+        if(![NSThread isMainThread]) return enqueue_off_thread_edit(0,GroupEnd,0);
         if(!accepting) {refuse(Retiring);return kResultFalse;}
         if(editor_admission_closed() && !applying_saved_state) return kResultFalse;
         if(dispatching) {recursive=true;refuse(RecursiveRestart);return kResultFalse;}
@@ -284,10 +290,35 @@ public:
         return terminal==GroupEnd?kResultOk:kResultFalse;
     }
 private:
+    void record_off_thread_kind(uint32 kind) {
+        uint32 bit=kind<7?(1u<<kind):0u;
+        const auto processing=processing_thread.load(std::memory_order_acquire);
+        if(processing && pthread_equal(processing,pthread_self())) bit|=(1u<<7);
+        off_thread_callbacks.seen_kinds.fetch_or(bit,std::memory_order_relaxed);
+    }
+    tresult enqueue_off_thread_edit(ParamID id,uint32 kind,ParamValue value) {
+        if(!accepting.load(std::memory_order_acquire)) return kResultFalse;
+        tolerated_diagnostics.fetch_or(WrongThread,std::memory_order_relaxed);
+        if(kind==Perform) {
+            if(!std::isfinite(value)) {
+                tolerated_diagnostics.fetch_or(InvalidEdit|InvalidEditValue,std::memory_order_relaxed);
+                return kInvalidArgument;
+            }
+            value=std::clamp(value,0.0,1.0);
+        }
+        record_off_thread_kind(kind);
+        if(!off_thread_callbacks.push({value,id,kind})) {
+            tolerated_diagnostics.fetch_or(QueueFull,std::memory_order_relaxed);
+            return kResultFalse;
+        }
+        return kResultOk;
+    }
+    void drain_off_thread_callbacks_on_control();
     tresult admit_grouped_edit(ParamID id,uint32 kind,ParamValue value) {
-        if([NSThread isMainThread] && cohort && refused_cohort && kind!=End) return kResultFalse;
+        if(![NSThread isMainThread]) return enqueue_off_thread_edit(id,kind,value);
+        if(cohort && refused_cohort && kind!=End) return kResultFalse;
         const auto result=admit_edit(id,kind,value);
-        if(result!=kResultOk && [NSThread isMainThread] && cohort) poison_cohort();
+        if(result!=kResultOk && cohort) poison_cohort();
         return result;
     }
     // A grouped edit refusal is reported by its reserved GroupAborted row.
@@ -597,7 +628,11 @@ public:
         const auto diff=written-read;
         return static_cast<uint32>(diff>HOST_EDIT_COUNT?HOST_EDIT_COUNT:diff);
     }
-    uint32 pending_parameter_edits() const { return pending_edits.load(std::memory_order_acquire); }
+    uint32 pending_parameter_edits() const {
+        if(!accepting.load(std::memory_order_acquire)) return 0;
+        return pending_edits.load(std::memory_order_acquire)+
+            off_thread_callbacks.pending_edits.load(std::memory_order_acquire);
+    }
     // Main-only monotonic admission revision also detects an edit that the
     // worker has already completed during a foreign state-read callback.
     uint64 callback_revision_on_control() const { return sequence; }

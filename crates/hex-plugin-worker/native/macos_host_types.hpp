@@ -183,4 +183,73 @@ enum HostRefusal : uint32 { WrongThread=1, UnknownRestart=2, GraphControlRequire
     DuplicateEditBegin=1u<<15, MissingPerformBegin=1u<<16, MissingEndBegin=1u<<17,
     FeedbackParameterMissing=1u<<18, FeedbackSetterRefused=1u<<19, FeedbackValueInvalid=1u<<20 };
 
+// Bounded lock-free MPSC staging for commercial VST3 plug-ins that invoke
+// IComponentHandler / IComponentHandler2 callbacks off the main thread (such
+// as Soundtoys AutoGain or background/processing threads). Producers do zero
+// locking, allocation, or logging; the main lane replays staged events in FIFO
+// order through the ordinary main-thread admission rules.
+inline constexpr size_t HOST_OFF_THREAD_CALLBACK_COUNT=256;
+struct OffThreadCallback {
+    ParamValue value=0;
+    ParamID id=0;
+    uint32 kind=Restart;
+};
+struct OffThreadCallbackQueue {
+    static_assert((HOST_OFF_THREAD_CALLBACK_COUNT&(HOST_OFF_THREAD_CALLBACK_COUNT-1))==0,
+        "off-thread callback queue capacity must be a power of two");
+    struct Slot {
+        std::atomic<uint64> turn{0};
+        OffThreadCallback event{};
+    };
+    std::array<Slot,HOST_OFF_THREAD_CALLBACK_COUNT> slots{};
+    std::atomic<uint64> write_pos{0};
+    uint64 read_pos=0;
+    std::atomic<uint32> pending_edits{0};
+    std::atomic<uint32> overflow_restarts{0};
+    std::atomic<uint32> seen_kinds{0};
+    std::atomic<bool> logged_once{false};
+
+    OffThreadCallbackQueue() {
+        for(size_t i=0;i<HOST_OFF_THREAD_CALLBACK_COUNT;++i)
+            slots[i].turn.store(i,std::memory_order_relaxed);
+    }
+    bool push(const OffThreadCallback& event) {
+        constexpr uint64 mask=HOST_OFF_THREAD_CALLBACK_COUNT-1;
+        uint64 pos=write_pos.load(std::memory_order_relaxed);
+        for(int attempt=0;attempt<8;++attempt) {
+            auto& slot=slots[pos&mask];
+            const uint64 turn=slot.turn.load(std::memory_order_acquire);
+            const int64 diff=static_cast<int64>(turn)-static_cast<int64>(pos);
+            if(diff==0) {
+                if(write_pos.compare_exchange_weak(
+                        pos,pos+1,std::memory_order_relaxed,std::memory_order_relaxed)) {
+                    slot.event=event;
+                    if(event.kind!=Restart)
+                        pending_edits.fetch_add(1,std::memory_order_release);
+                    slot.turn.store(pos+1,std::memory_order_release);
+                    return true;
+                }
+            } else if(diff<0) {
+                return false;
+            } else {
+                pos=write_pos.load(std::memory_order_relaxed);
+            }
+        }
+        return false;
+    }
+    bool pop(OffThreadCallback& out) {
+        constexpr uint64 mask=HOST_OFF_THREAD_CALLBACK_COUNT-1;
+        auto& slot=slots[read_pos&mask];
+        const uint64 turn=slot.turn.load(std::memory_order_acquire);
+        if(turn!=read_pos+1) return false;
+        out=slot.event;
+        slot.turn.store(read_pos+HOST_OFF_THREAD_CALLBACK_COUNT,std::memory_order_release);
+        ++read_pos;
+        return true;
+    }
+    void complete_popped_edit(uint32 kind) {
+        if(kind!=Restart) pending_edits.fetch_sub(1,std::memory_order_acq_rel);
+    }
+};
+
 } // namespace hex_instance

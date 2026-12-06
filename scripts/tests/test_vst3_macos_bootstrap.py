@@ -436,12 +436,12 @@ class NativeBootstrapTests(unittest.TestCase):
 
     def test_processing_thread_callbacks_refuse_before_controller_or_message_work(self):
         value = self.host_control(10)
-        self.assertNotEqual(value["processing_callback"], 0)
+        self.assertEqual(value["processing_callback"], 0, "off-thread restartComponent defers to main thread")
         self.assertEqual(value["processing_message"], 0, "IMessage from processing thread is tolerated")
         self.assertEqual(value["worker_dispatch"], 6)
-        self.assertEqual(value["dispatched"], 0)
-        self.assertEqual((value["after_revision"], value["after_value"]), (1, 0.25))
-        self.assertTrue(value["refusals"] & 1)
+        self.assertEqual(value["dispatched"], 1)
+        self.assertEqual((value["after_revision"], value["after_value"]), (2, 0.25))
+        self.assertEqual(value["refusals"], 0)
         self.assertTrue(value["closed"] and value["unloaded"])
 
     def test_retained_message_keeps_host_pool_and_module_until_process_retirement(self):
