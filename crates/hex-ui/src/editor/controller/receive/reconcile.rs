@@ -179,6 +179,7 @@ impl EditorView {
             self.session_grid.selected_cell = None;
             self.session_grid.copy_source = None;
             self.session_grid.track_start = 0;
+            self.tracks.layout.pending_reveal_track = None;
             self.midi_editor.selection.clear();
             self.timeline_nav.arrangement_focus.reset();
             self.reconcile_arrangement_focus();
@@ -381,6 +382,17 @@ impl EditorView {
                 .arrangement_focus
                 .reveal_created_track(track);
             self.reconcile_arrangement_focus();
+            if !event.project_replaced
+                && event.error.is_none()
+                && self.state.as_ref().is_some_and(|state| {
+                    state
+                        .project
+                        .track(track)
+                        .is_some_and(hex_project::Track::is_group)
+                })
+            {
+                self.reveal_group_head_into_view(track);
+            }
         } else if let Some(hex_project::Created::Clip(clip)) = event.created {
             let track = self.state.as_ref().and_then(|state| {
                 state

@@ -1091,3 +1091,308 @@ fn track_clipboard_context_menu_copy_then_keyboard_paste_retains_its_input_scope
         assert_eq!(state.project.track(ids[0]).unwrap().name(), "track 1");
     });
 }
+
+fn assert_arrangement_header_in_view(
+    visual: &mut VisualTestContext,
+    editor: &Entity<EditorView>,
+    track: TrackId,
+    label: &str,
+) {
+    use gpui::px;
+    let key = Box::leak(format!("arrangement-track-header-{}", track.value()).into_boxed_str());
+    let header = visual
+        .debug_bounds(key)
+        .unwrap_or_else(|| panic!("{label}: header must be rendered in view"));
+    let viewport = editor.read_with(visual, |view, _| view.tracks.scroll.list.viewport_bounds());
+    assert!(
+        header.top() >= viewport.top() - px(0.5) && header.bottom() <= viewport.bottom() + px(0.5),
+        "{label}: header {header:?} must fit inside viewport {viewport:?}"
+    );
+}
+
+#[gpui::test]
+fn grouping_top_visible_track_scrolls_group_head_into_view(cx: &mut TestAppContext) {
+    use gpui::{px, size};
+    let (mut visual, editor, ids) = live_tracks(cx, 14, false);
+    visual.simulate_resize(size(px(1200.0), px(420.0)));
+    visual.run_until_parked();
+    editor.update(&mut visual, |view, cx| {
+        view.tracks
+            .scroll
+            .scroll_to_item(6, gpui::ScrollStrategy::Top);
+        cx.notify();
+    });
+    visual.run_until_parked();
+    select(&mut visual, ids[6], false);
+    visual.simulate_keystrokes("g");
+    receive(&mut visual, &editor);
+    let shortcut_group = editor.read_with(&visual, |view, _| {
+        let project = &view.state.as_ref().unwrap().project;
+        let group = project.track(ids[6]).unwrap().parent_group().unwrap();
+        assert_eq!(view.selected_track, Some(group));
+        group
+    });
+    assert_arrangement_header_in_view(
+        &mut visual,
+        &editor,
+        shortcut_group,
+        "shortcut top group head",
+    );
+
+    // Context-menu grouping on a scrolled top track also scrolls the group head into view.
+    editor.update(&mut visual, |view, cx| {
+        view.tracks
+            .scroll
+            .scroll_to_item(9, gpui::ScrollStrategy::Top);
+        cx.notify();
+    });
+    visual.run_until_parked();
+    let at = bounds(&mut visual, ids[8]).center();
+    visual.simulate_mouse_down(at, MouseButton::Right, Modifiers::default());
+    visual.simulate_mouse_up(at, MouseButton::Right, Modifiers::default());
+    visual.run_until_parked();
+    let index = editor.read_with(&visual, |view, _| {
+        view.interaction
+            .context_menu
+            .as_ref()
+            .unwrap()
+            .items
+            .iter()
+            .position(|item| item.label == "group tracks")
+            .unwrap()
+    });
+    for _ in 0..index {
+        visual.simulate_keystrokes("down");
+    }
+    visual.simulate_keystrokes("enter");
+    receive(&mut visual, &editor);
+    let menu_group = editor.read_with(&visual, |view, _| {
+        view.state
+            .as_ref()
+            .unwrap()
+            .project
+            .track(ids[8])
+            .unwrap()
+            .parent_group()
+            .unwrap()
+    });
+    assert_arrangement_header_in_view(
+        &mut visual,
+        &editor,
+        menu_group,
+        "context menu top group head",
+    );
+}
+
+#[gpui::test]
+fn grouping_offscreen_group_head_scrolls_above_and_below_into_view(cx: &mut TestAppContext) {
+    use gpui::{px, size};
+    let (mut visual, editor, ids) = live_tracks(cx, 16, false);
+    visual.simulate_resize(size(px(1200.0), px(420.0)));
+    visual.run_until_parked();
+
+    // Case 1: Group head lands ABOVE the viewport (multi-selection spanning above scroll top).
+    editor.update(&mut visual, |view, cx| {
+        view.tracks
+            .scroll
+            .scroll_to_item(6, gpui::ScrollStrategy::Top);
+        cx.notify();
+    });
+    visual.run_until_parked();
+    // Click track 6 so header focus is active, then select range 4..=6 with track 6 active.
+    select(&mut visual, ids[6], false);
+    editor.update(&mut visual, |view, cx| {
+        let project = &view.state.as_ref().unwrap().project;
+        view.tracks.selection.select(project, ids[4], false, false);
+        view.tracks.selection.select(project, ids[6], true, false);
+        view.selected_track = Some(ids[6]);
+        cx.notify();
+    });
+    visual.run_until_parked();
+    visual.simulate_keystrokes("g");
+    receive(&mut visual, &editor);
+    let upper_group = editor.read_with(&visual, |view, _| {
+        view.state
+            .as_ref()
+            .unwrap()
+            .project
+            .track(ids[6])
+            .unwrap()
+            .parent_group()
+            .unwrap()
+    });
+    assert_arrangement_header_in_view(&mut visual, &editor, upper_group, "upper group head");
+
+    // Case 2: Group head lands BELOW the viewport (non-contiguous selection triggers list.reset()).
+    editor.update(&mut visual, |view, cx| {
+        view.tracks
+            .scroll
+            .scroll_to_item(0, gpui::ScrollStrategy::Top);
+        cx.notify();
+    });
+    visual.run_until_parked();
+    select(&mut visual, ids[1], false);
+    editor.update(&mut visual, |view, cx| {
+        let project = &view.state.as_ref().unwrap().project;
+        view.tracks.selection.select(project, ids[1], false, false);
+        view.tracks.selection.select(project, ids[14], false, true);
+        view.selected_track = Some(ids[14]);
+        cx.notify();
+    });
+    visual.run_until_parked();
+    visual.simulate_keystrokes("g");
+    receive(&mut visual, &editor);
+    let lower_group = editor.read_with(&visual, |view, _| {
+        view.state
+            .as_ref()
+            .unwrap()
+            .project
+            .track(ids[14])
+            .unwrap()
+            .parent_group()
+            .unwrap()
+    });
+    assert_arrangement_header_in_view(&mut visual, &editor, lower_group, "lower group head");
+}
+
+#[gpui::test]
+fn grouping_already_visible_track_preserves_arrangement_scroll(cx: &mut TestAppContext) {
+    use gpui::{px, size};
+    let (mut visual, editor, ids) = live_tracks(cx, 12, false);
+    visual.simulate_resize(size(px(1200.0), px(520.0)));
+    visual.run_until_parked();
+    let before = editor.read_with(&visual, |view, _| {
+        view.tracks.scroll.list.logical_scroll_top()
+    });
+    select(&mut visual, ids[1], false);
+    visual.simulate_keystrokes("g");
+    receive(&mut visual, &editor);
+    let (after, group) = editor.read_with(&visual, |view, _| {
+        (
+            view.tracks.scroll.list.logical_scroll_top(),
+            view.state
+                .as_ref()
+                .unwrap()
+                .project
+                .track(ids[1])
+                .unwrap()
+                .parent_group()
+                .unwrap(),
+        )
+    });
+    assert_eq!(
+        (after.item_ix, after.offset_in_item),
+        (before.item_ix, before.offset_in_item),
+        "already-visible group head must not jump scroll"
+    );
+    assert!(
+        visual
+            .debug_bounds(Box::leak(
+                format!("arrangement-track-header-{}", group.value()).into_boxed_str(),
+            ))
+            .is_some()
+    );
+}
+
+#[gpui::test]
+fn grouping_tracks_in_session_view_scrolls_offscreen_group_head_into_view(cx: &mut TestAppContext) {
+    use gpui::{px, size};
+    let (mut visual, editor, ids) = live_tracks(cx, 12, false);
+    visual.simulate_resize(size(px(760.0), px(520.0)));
+    editor.update(&mut visual, |view, cx| {
+        view.set_mode(super::EditorMode::Session);
+        cx.notify();
+    });
+    visual.run_until_parked();
+    let visible_columns = editor.read_with(&visual, |view, _| view.session_grid.visible_columns);
+    assert!(
+        visible_columns < ids.len(),
+        "test fixture must overflow horizontally (visible_columns={visible_columns})"
+    );
+
+    // Case 1: Group head lands to the LEFT of the current Session page.
+    let page_start = visible_columns
+        .min(ids.len().saturating_sub(visible_columns))
+        .max(2);
+    editor.update(&mut visual, |view, cx| {
+        view.session_grid.track_start = page_start;
+        cx.notify();
+    });
+    visual.run_until_parked();
+    let header_key =
+        Box::leak(format!("session-track-{}", ids[page_start].value()).into_boxed_str());
+    let at = visual.debug_bounds(header_key).unwrap().center();
+    visual.simulate_click(at, Modifiers::default());
+    visual.run_until_parked();
+    editor.update(&mut visual, |view, cx| {
+        let project = &view.state.as_ref().unwrap().project;
+        view.tracks.selection.select(project, ids[0], false, false);
+        view.tracks
+            .selection
+            .select(project, ids[page_start], true, false);
+        view.selected_track = Some(ids[page_start]);
+        cx.notify();
+    });
+    visual.run_until_parked();
+    visual.simulate_keystrokes("g");
+    receive(&mut visual, &editor);
+    let left_group = editor.read_with(&visual, |view, _| {
+        view.state
+            .as_ref()
+            .unwrap()
+            .project
+            .track(ids[page_start])
+            .unwrap()
+            .parent_group()
+            .unwrap()
+    });
+    assert!(
+        visual
+            .debug_bounds(Box::leak(
+                format!("session-track-{}", left_group.value()).into_boxed_str(),
+            ))
+            .is_some(),
+        "group head created to the left of the current Session page must scroll into view"
+    );
+
+    // Case 2: Group head lands to the RIGHT of the current Session page.
+    editor.update(&mut visual, |view, cx| {
+        view.session_grid.track_start = 0;
+        cx.notify();
+    });
+    visual.run_until_parked();
+    let first_header = Box::leak(format!("session-track-{}", left_group.value()).into_boxed_str());
+    let at = visual.debug_bounds(first_header).unwrap().center();
+    visual.simulate_click(at, Modifiers::default());
+    visual.run_until_parked();
+    let far_right = *ids.last().unwrap();
+    editor.update(&mut visual, |view, cx| {
+        let project = &view.state.as_ref().unwrap().project;
+        view.tracks
+            .selection
+            .select(project, far_right, false, false);
+        view.selected_track = Some(far_right);
+        cx.notify();
+    });
+    visual.run_until_parked();
+    visual.simulate_keystrokes("g");
+    receive(&mut visual, &editor);
+    let right_group = editor.read_with(&visual, |view, _| {
+        view.state
+            .as_ref()
+            .unwrap()
+            .project
+            .track(far_right)
+            .unwrap()
+            .parent_group()
+            .unwrap()
+    });
+    assert!(
+        visual
+            .debug_bounds(Box::leak(
+                format!("session-track-{}", right_group.value()).into_boxed_str(),
+            ))
+            .is_some(),
+        "group head created to the right of the current Session page must scroll into view"
+    );
+}
