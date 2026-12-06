@@ -565,6 +565,16 @@ pub fn deliver_packets_with_notes<'a>(
     )
 }
 
+/// Clock and sink context for [`deliver_timed_packets_with_notes`] and
+/// [`deliver_timed_packets_with_notes_filtered`].
+pub struct TimedNoteDelivery<'a> {
+    pub timebase: MachTimebase,
+    pub clock: &'a mut MonotonicTimestampClock,
+    pub notes: &'a HeldNoteInput,
+    pub publish: &'a dyn Fn(Controllers),
+    pub note: &'a dyn Fn(TimestampedNoteEvent),
+}
+
 /// Channel-filtered counterpart of [`deliver_packets_with_notes`].
 pub fn deliver_packets_with_notes_filtered<'a>(
     decoder: &mut Decoder,
@@ -576,64 +586,60 @@ pub fn deliver_packets_with_notes_filtered<'a>(
     note: &dyn Fn(NoteEvent),
 ) -> Controllers {
     let mut clock = MonotonicTimestampClock::default();
+    let forward = |timed: TimestampedNoteEvent| note(timed.event);
     deliver_timed_packets_with_notes_filtered(
         decoder,
         filter,
         current,
-        MachTimebase::NANOSECONDS,
-        &mut clock,
         packets.into_iter().map(|data| TimedPacket {
             timestamp_ticks: 0,
             data,
         }),
-        notes,
-        publish,
-        &|timed| note(timed.event),
+        TimedNoteDelivery {
+            timebase: MachTimebase::NANOSECONDS,
+            clock: &mut clock,
+            notes,
+            publish,
+            note: &forward,
+        },
     )
 }
 
 /// Hardware-timestamped counterpart of `deliver_packets_with_notes`. Each packet's
-/// raw Mach host timestamp is converted via `timebase` and clamped to monotonic
-/// non-decreasing nanoseconds via `clock` before attaching to every emitted
+/// raw Mach host timestamp is converted via `delivery.timebase` and clamped to monotonic
+/// non-decreasing nanoseconds via `delivery.clock` before attaching to every emitted
 /// [`TimestampedNoteEvent`] (including `NoteEvent::ControlChange` and overflow resets).
-#[allow(clippy::too_many_arguments)]
 pub fn deliver_timed_packets_with_notes<'a>(
     decoder: &mut Decoder,
     channel: u8,
     current: Controllers,
-    timebase: MachTimebase,
-    clock: &mut MonotonicTimestampClock,
     packets: impl IntoIterator<Item = TimedPacket<'a>>,
-    notes: &HeldNoteInput,
-    publish: &dyn Fn(Controllers),
-    note: &dyn Fn(TimestampedNoteEvent),
+    delivery: TimedNoteDelivery<'_>,
 ) -> Controllers {
     deliver_timed_packets_with_notes_filtered(
         decoder,
         ChannelFilter::Single(channel),
         current,
-        timebase,
-        clock,
         packets,
-        notes,
-        publish,
-        note,
+        delivery,
     )
 }
 
 /// Channel-filtered counterpart of [`deliver_timed_packets_with_notes`].
-#[allow(clippy::too_many_arguments)]
 pub fn deliver_timed_packets_with_notes_filtered<'a>(
     decoder: &mut Decoder,
     filter: ChannelFilter,
     mut current: Controllers,
-    timebase: MachTimebase,
-    clock: &mut MonotonicTimestampClock,
     packets: impl IntoIterator<Item = TimedPacket<'a>>,
-    notes: &HeldNoteInput,
-    publish: &dyn Fn(Controllers),
-    note: &dyn Fn(TimestampedNoteEvent),
+    delivery: TimedNoteDelivery<'_>,
 ) -> Controllers {
+    let TimedNoteDelivery {
+        timebase,
+        clock,
+        notes,
+        publish,
+        note,
+    } = delivery;
     if notes.is_cancelled() {
         return current;
     }

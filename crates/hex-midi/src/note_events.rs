@@ -473,8 +473,8 @@ mod tests {
     #[test]
     fn sustain_expression_and_general_cc_deliver_in_wire_order_with_monotonic_timestamps() {
         use crate::{
-            MachTimebase, MonotonicTimestampClock, TimedPacket, TimestampedNoteEvent,
-            deliver_timed_packets_with_notes,
+            MachTimebase, MonotonicTimestampClock, TimedNoteDelivery, TimedPacket,
+            TimestampedNoteEvent, deliver_timed_packets_with_notes,
         };
         let mut decoder = Decoder::default();
         let held = HeldNoteInput::default();
@@ -490,8 +490,6 @@ mod tests {
             &mut decoder,
             2,
             Controllers::default(),
-            timebase,
-            &mut clock,
             [
                 TimedPacket {
                     timestamp_ticks: 24_000,
@@ -506,9 +504,13 @@ mod tests {
                     data: &[0xb1, 64, 127, 0xb2, 64, 0],
                 },
             ],
-            &held,
-            &|snapshot| controllers.borrow_mut().push(snapshot),
-            &|timed| events.borrow_mut().push(timed),
+            TimedNoteDelivery {
+                timebase,
+                clock: &mut clock,
+                notes: &held,
+                publish: &|snapshot| controllers.borrow_mut().push(snapshot),
+                note: &|timed| events.borrow_mut().push(timed),
+            },
         );
         assert_eq!(last.sustain, 0);
         assert_eq!(last.expression, 96);
@@ -590,12 +592,14 @@ mod tests {
             &mut decoder,
             2,
             last,
-            timebase,
-            &mut clock,
             packets,
-            &held,
-            &|_| {},
-            &|timed| burst_events.borrow_mut().push(timed),
+            TimedNoteDelivery {
+                timebase,
+                clock: &mut clock,
+                notes: &held,
+                publish: &|_| {},
+                note: &|timed| burst_events.borrow_mut().push(timed),
+            },
         );
         let recorded = burst_events.borrow();
         assert_eq!(recorded.len(), crate::CALLBACK_PACKETS + 1);

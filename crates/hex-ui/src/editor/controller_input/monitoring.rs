@@ -211,15 +211,17 @@ mod tests {
             &mut hex_midi::Decoder::default(),
             2,
             Default::default(),
-            hex_midi::MachTimebase::APPLE_SILICON_24MHZ,
-            &mut clock,
             [hex_midi::TimedPacket {
                 timestamp_ticks: 24_000,
                 data: &[0x92, 60, 37, 60, 0][..],
             }],
-            &held,
-            sink.publish.as_ref(),
-            sink.note.as_ref(),
+            hex_midi::TimedNoteDelivery {
+                timebase: hex_midi::MachTimebase::APPLE_SILICON_24MHZ,
+                clock: &mut clock,
+                notes: &held,
+                publish: sink.publish.as_ref(),
+                note: sink.note.as_ref(),
+            },
         );
         let mut actual = [[0.0; 2]; 64];
         playback.render(&mut actual).unwrap();
@@ -423,15 +425,17 @@ mod unit_tests {
             &mut hex_midi::Decoder::default(),
             2,
             Default::default(),
-            hex_midi::MachTimebase::NANOSECONDS,
-            &mut clock,
             [hex_midi::TimedPacket {
                 timestamp_ticks: 1_000,
                 data: &[0x92, 60, 37][..],
             }],
-            &held,
-            sink.publish.as_ref(),
-            sink.note.as_ref(),
+            hex_midi::TimedNoteDelivery {
+                timebase: hex_midi::MachTimebase::NANOSECONDS,
+                clock: &mut clock,
+                notes: &held,
+                publish: sink.publish.as_ref(),
+                note: sink.note.as_ref(),
+            },
         );
         let hex_midi::HeldNotesRead::Snapshot(notes) = held.read() else {
             panic!("expected a published hardware note");
@@ -547,15 +551,17 @@ mod unit_tests {
             &mut hex_midi::Decoder::default(),
             2,
             Default::default(),
-            hex_midi::MachTimebase::NANOSECONDS,
-            &mut clock,
             [hex_midi::TimedPacket {
                 timestamp_ticks: 1_000,
                 data: packet.as_slice(),
             }],
-            &held,
-            sink.publish.as_ref(),
-            sink.note.as_ref(),
+            hex_midi::TimedNoteDelivery {
+                timebase: hex_midi::MachTimebase::NANOSECONDS,
+                clock: &mut clock,
+                notes: &held,
+                publish: sink.publish.as_ref(),
+                note: sink.note.as_ref(),
+            },
         );
         assert!(events.try_iter().count() < 513);
         assert!(capture.missed_input());
