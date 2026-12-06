@@ -107,14 +107,23 @@ pub fn redact_text(input: &str, ctx: &RedactionContext) -> String {
     text = scrub_bearer_tokens(text);
     text = scrub_authorization_headers(&text);
 
-    // 3. Scrub hostname occurrences (including `<host>.local`)
+    // 3. Scrub hostname occurrences (including `<host>.local`, case-insensitively)
     if let Some(host) = &ctx.hostname
         && host.len() >= 3
     {
-        let local_variant = if host.ends_with(".local") {
-            host.trim_end_matches(".local").to_owned()
-        } else {
-            format!("{host}.local")
+        const LOCAL_SUFFIX: &[u8] = b".local";
+        let local_variant = match host
+            .len()
+            .checked_sub(LOCAL_SUFFIX.len())
+            .filter(|&split| {
+                host.as_bytes()
+                    .get(split..)
+                    .is_some_and(|tail| tail.eq_ignore_ascii_case(LOCAL_SUFFIX))
+            })
+            .and_then(|split| host.get(..split))
+        {
+            Some(stripped) => stripped.to_owned(),
+            None => format!("{host}.local"),
         };
         if host.len() >= local_variant.len() {
             text = replace_bounded_identifier(&text, host, "<host>");
@@ -449,10 +458,12 @@ fn replace_bounded_identifier(input: &str, needle: &str, replacement: &str) -> S
         out.push_str(&input[pos..start]);
         if left_ok && right_ok {
             out.push_str(replacement);
+            pos = end;
         } else {
-            out.push_str(&input[start..end]);
+            let step = input[start..].chars().next().map_or(1, char::len_utf8);
+            out.push_str(&input[start..start + step]);
+            pos = start + step;
         }
-        pos = end;
     }
     out.push_str(&input[pos..]);
     out
@@ -685,5 +696,28 @@ mod tests {
             scrubbed,
             "host=<host> user=<user> and <user>@<host> keep=MyAlice/superStudio-Mac.local"
         );
+    }
+
+    #[test]
+    fn redacts_uppercase_local_hostname_short_variant_and_overlapping_identifiers() {
+        // M14: uppercase/mixed-case `.LOCAL` hostname also redacts the bare short hostname.
+        let ctx = RedactionContext::new(None, None, Some("Studio-Mac.LOCAL".into()));
+        assert_eq!(
+            redact_text(
+                "on Studio-Mac and studio-mac.local and STUDIO-MAC.LOCAL",
+                &ctx
+            ),
+            "on <host> and <host> and <host>"
+        );
+
+        let ctx_mixed = RedactionContext::new(None, None, Some("Studio-Mac.Local".into()));
+        assert_eq!(redact_text("node=studio-mac", &ctx_mixed), "node=<host>");
+
+        // M15: boundary-rejected match advances by one UTF-8 char so overlapping match is redacted.
+        let ctx_overlap = RedactionContext::new(None, None, Some("mac-mac".into()));
+        assert_eq!(redact_text("xmac-mac-mac", &ctx_overlap), "xmac-<host>");
+        // Multi-byte UTF-8 safe advance on overlapping non-ASCII identifier.
+        let ctx_utf8 = RedactionContext::new(None, None, Some("音-音".into()));
+        assert_eq!(redact_text("x音-音-音", &ctx_utf8), "x音-<host>");
     }
 }
