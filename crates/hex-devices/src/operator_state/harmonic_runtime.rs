@@ -509,7 +509,7 @@ impl PreparedMutableInstrumentRuntime for Factory {
         }
     }
     fn max_release_tail_frames(&self) -> u64 {
-        if self.settings.companion.requires_runtime() {
+        let base = if self.settings.companion.requires_runtime() {
             140 * u64::from(self.rate)
         } else {
             self.configuration.release_frames()
@@ -525,7 +525,18 @@ impl PreparedMutableInstrumentRuntime for Factory {
             quality::TAIL
         } else {
             0
-        })
+        });
+        let spread_tail = if self.settings.pitch_perf.spread > 0.0 {
+            pitch_perf::SpreadStage::MAX_TAIL_FRAMES
+        } else {
+            0
+        };
+        let tone_tail = if self.settings.performance.tone < 100.0 {
+            performance::ToneFilter::max_tail_frames(self.rate)
+        } else {
+            0
+        };
+        base.saturating_add(spread_tail).saturating_add(tone_tail)
     }
     fn create_runtime(&self) -> Box<dyn MutableInstrumentRuntime> {
         Box::new(Runtime {

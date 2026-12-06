@@ -309,7 +309,7 @@ impl WavetableInstrumentRuntime {
                 cents,
                 ..
             } => {
-                if !(-4_800..=4_800).contains(&cents) {
+                if !(-9_600..=9_600).contains(&cents) {
                     return Err(NativeInstrumentRuntimeError::InvalidEventBatch);
                 }
                 for voice in active[..prepared.voice_limit]
