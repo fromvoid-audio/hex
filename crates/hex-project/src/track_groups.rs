@@ -521,6 +521,37 @@ impl Project {
         Ok(Created::None)
     }
 
+    pub(crate) fn apply_group_color_to_tracks(
+        &mut self,
+        group: TrackId,
+    ) -> Result<Created, Invalid> {
+        let hierarchy = self.track_hierarchy()?;
+        let row = hierarchy
+            .row(group)
+            .ok_or(Invalid("track no longer exists"))?;
+        if row.kind != TrackKind::Group {
+            return Err(Invalid("selected track is not a group"));
+        }
+        let color = self
+            .tracks
+            .get(row.start)
+            .ok_or(Invalid("group track is missing"))?
+            .color;
+        let range = row
+            .start
+            .checked_add(1)
+            .filter(|start| *start <= row.end)
+            .ok_or(Invalid("track subtree range overflow"))?..row.end;
+        let descendants = self
+            .tracks
+            .get_mut(range)
+            .ok_or(Invalid("track subtree exceeds inventory"))?;
+        for track in descendants {
+            track.color = color;
+        }
+        Ok(Created::None)
+    }
+
     /// Deleting a selected group deletes its complete subtree. Ungroup is the
     /// separate retaining operation. Source files and the asset table stay owned.
     pub(crate) fn remove_track_subtrees(&mut self, ids: &[TrackId]) -> Result<Created, Invalid> {
@@ -628,5 +659,174 @@ mod tests {
             .execute(Command::from(crate::TrackCommand::UngroupTrack(group)))
             .unwrap();
         assert!(!editor.project().has_group_tracks());
+    }
+
+    #[test]
+    fn apply_group_color_to_tracks_colors_full_subtree_atomically_and_preserves_siblings() {
+        use crate::{ElementColor, TrackCommand};
+
+        let mut editor = Editor::new(Project::new(48_000).unwrap(), 16).unwrap();
+        let mut add = |name: &str, color: ElementColor| -> TrackId {
+            let Created::Track(id) = editor
+                .execute(Command::from(TrackCommand::AddTrack { name: name.into() }))
+                .unwrap()
+            else {
+                panic!("track")
+            };
+            editor
+                .execute(Command::from(TrackCommand::SetTrackColor {
+                    track: id,
+                    color,
+                }))
+                .unwrap();
+            id
+        };
+        let a = add("a", ElementColor::Red);
+        let b = add("b", ElementColor::Amber);
+        let c = add("c", ElementColor::Green);
+        let outside = add("outside", ElementColor::Violet);
+
+        let Created::Track(inner) = editor
+            .execute(Command::from(TrackCommand::GroupTracks {
+                tracks: TrackSelectionIds::new(&[b, c]).unwrap(),
+                name: "inner".into(),
+            }))
+            .unwrap()
+        else {
+            panic!("inner group")
+        };
+        editor
+            .execute(Command::from(TrackCommand::SetTrackColor {
+                track: inner,
+                color: ElementColor::Rose,
+            }))
+            .unwrap();
+        let Created::Track(outer) = editor
+            .execute(Command::from(TrackCommand::GroupTracks {
+                tracks: TrackSelectionIds::new(&[a, inner]).unwrap(),
+                name: "outer".into(),
+            }))
+            .unwrap()
+        else {
+            panic!("outer group")
+        };
+        editor
+            .execute(Command::from(TrackCommand::SetTrackColor {
+                track: outer,
+                color: ElementColor::Cyan,
+            }))
+            .unwrap();
+
+        let before = editor.project().snapshot();
+        editor
+            .execute(Command::from(TrackCommand::ApplyGroupColorToTracks(outer)))
+            .unwrap();
+        let after = editor.project().snapshot();
+
+        for id in [outer, a, inner, b, c] {
+            assert_eq!(
+                editor.project().track(id).unwrap().color(),
+                ElementColor::Cyan
+            );
+        }
+        assert_eq!(
+            editor.project().track(outside).unwrap().color(),
+            ElementColor::Violet
+        );
+
+        assert!(editor.undo());
+        assert_eq!(editor.project().snapshot(), before);
+        assert!(editor.redo());
+        assert_eq!(editor.project().snapshot(), after);
+    }
+
+    #[test]
+    fn apply_group_color_to_tracks_handles_noops_empty_groups_and_invalid_targets() {
+        use crate::{ElementColor, TrackCommand};
+
+        let mut editor = Editor::new(Project::new(48_000).unwrap(), 16).unwrap();
+        let Created::Track(child) = editor
+            .execute(Command::from(TrackCommand::AddTrack { name: "a".into() }))
+            .unwrap()
+        else {
+            panic!("child")
+        };
+        let Created::Track(ordinary) = editor
+            .execute(Command::from(TrackCommand::AddTrack { name: "b".into() }))
+            .unwrap()
+        else {
+            panic!("ordinary")
+        };
+        let Created::Track(group) = editor
+            .execute(Command::from(TrackCommand::GroupTracks {
+                tracks: TrackSelectionIds::new(&[child]).unwrap(),
+                name: "bus".into(),
+            }))
+            .unwrap()
+        else {
+            panic!("group")
+        };
+        // Group inherits its first child's color, so all descendants already match.
+        let group_color = editor.project().track(group).unwrap().color();
+        assert_eq!(editor.project().track(child).unwrap().color(), group_color);
+
+        // Create a redo branch to verify no-ops and rejections preserve both history stacks.
+        editor
+            .execute(Command::from(TrackCommand::RenameTrack {
+                track: ordinary,
+                name: "renamed".into(),
+            }))
+            .unwrap();
+        assert!(editor.undo());
+        assert!(editor.can_redo());
+        let snapshot = editor.project().snapshot();
+
+        // Matching descendants are a no-op that preserves redo.
+        editor
+            .execute(Command::from(TrackCommand::ApplyGroupColorToTracks(group)))
+            .unwrap();
+        assert!(editor.can_redo());
+        assert_eq!(editor.project().snapshot(), snapshot);
+
+        // Ordinary and missing targets refuse before mutation and preserve redo.
+        assert_eq!(
+            editor.execute(Command::from(TrackCommand::ApplyGroupColorToTracks(
+                ordinary
+            ))),
+            Err(Invalid("selected track is not a group"))
+        );
+        assert_eq!(
+            editor.execute(Command::from(TrackCommand::ApplyGroupColorToTracks(
+                TrackId(999_999)
+            ))),
+            Err(Invalid("track no longer exists"))
+        );
+        assert!(editor.can_redo());
+        assert_eq!(editor.project().snapshot(), snapshot);
+
+        // Removing the sole child leaves an empty group; applying color is a clean no-op.
+        editor
+            .execute(Command::from(TrackCommand::RemoveTrack(child)))
+            .unwrap();
+        editor
+            .execute(Command::from(TrackCommand::SetTrackColor {
+                track: group,
+                color: ElementColor::Orange,
+            }))
+            .unwrap();
+        editor
+            .execute(Command::from(TrackCommand::RenameTrack {
+                track: ordinary,
+                name: "after-empty".into(),
+            }))
+            .unwrap();
+        assert!(editor.undo());
+        assert!(editor.can_redo());
+        let empty_snapshot = editor.project().snapshot();
+        editor
+            .execute(Command::from(TrackCommand::ApplyGroupColorToTracks(group)))
+            .unwrap();
+        assert!(editor.can_redo());
+        assert_eq!(editor.project().snapshot(), empty_snapshot);
     }
 }

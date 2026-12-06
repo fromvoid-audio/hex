@@ -27,6 +27,9 @@ pub(super) fn track_command(value: &TrackCommand) -> Description {
         TrackCommand::SetTrackColor { track, .. } => {
             describe!("set_track_color"; ["track" => track.value()]; omitted="color")
         }
+        TrackCommand::ApplyGroupColorToTracks(group) => {
+            describe!("apply_group_color_to_tracks"; ["group" => group.value()]; omitted="")
+        }
         TrackCommand::ToggleTrackFocalRange {
             tracks, start, end, ..
         } => {
