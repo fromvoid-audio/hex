@@ -1,4 +1,6 @@
 //! Native, foreign, and powered-off runtime construction for closed effect chains.
+
+mod factory;
 use super::*;
 
 impl ChainCustody {
@@ -569,171 +571,18 @@ impl ChainCustody {
             let state = OwnedShared::new_owned(migrated);
             state.parts().ok_or(AudioStorageError::UnknownStorage)?;
             let (configuration, state) = state.into_paired_parts_on_control();
-            let (factory, processor_declaration) = if limiter {
-                use hex_devices::limiter::{LimiterDefinition, parameter};
-                let structural = parameters.iter().any(|id| {
-                    matches!(
-                        *id,
-                        parameter::LOOKAHEAD | parameter::ROUTING | parameter::MODE
-                    )
-                });
-                let (owner, declaration) = if structural {
-                    OwnedShared::new_owned(
-                        LimiterDefinition::prepare_owned_structural_for_parameters(
-                            &configuration,
-                            rate,
-                            parameters,
-                        )
-                        .map_err(|_| AudioStorageError::UnsupportedGraph)?,
-                    )
-                    .into_owned_processor_parts_on_control()
-                } else {
-                    OwnedShared::new_owned(
-                        LimiterDefinition::prepare_owned(&configuration, rate, parameters)
-                            .map_err(|_| AudioStorageError::UnsupportedGraph)?,
-                    )
-                    .into_owned_processor_parts_on_control()
-                };
-                declaration
-                    .parts(&owner)
-                    .ok_or(AudioStorageError::UnknownStorage)?;
-                (
-                    Some(PreparedProcessorFactory::Owned(owner)),
-                    Some(declaration),
-                )
-            } else if delay {
-                let (owner, declaration) = OwnedShared::new_owned(
-                    hex_devices::delay::DelayDefinition::prepare_owned(
-                        &configuration,
-                        rate,
-                        parameters,
-                    )
-                    .map_err(|_| AudioStorageError::UnsupportedGraph)?,
-                )
-                .into_owned_processor_parts_on_control();
-                declaration
-                    .parts(&owner)
-                    .ok_or(AudioStorageError::UnknownStorage)?;
-                (
-                    Some(PreparedProcessorFactory::Owned(owner)),
-                    Some(declaration),
-                )
-            } else if chorus {
-                let (owner, declaration) = OwnedShared::new_owned(
-                    hex_devices::chorus::ChorusDefinition::prepare_owned(
-                        &configuration,
-                        rate,
-                        parameters,
-                    )
-                    .map_err(|_| AudioStorageError::UnsupportedGraph)?,
-                )
-                .into_owned_processor_parts_on_control();
-                declaration
-                    .parts(&owner)
-                    .ok_or(AudioStorageError::UnknownStorage)?;
-                (
-                    Some(PreparedProcessorFactory::Owned(owner)),
-                    Some(declaration),
-                )
-            } else if filter_delay {
-                let (owner, declaration) = OwnedShared::new_owned(
-                    hex_devices::filter_delay::FilterDelayDefinition::prepare_owned(
-                        &configuration,
-                        rate,
-                        parameters,
-                    )
-                    .map_err(|_| AudioStorageError::UnsupportedGraph)?,
-                )
-                .into_owned_processor_parts_on_control();
-                declaration
-                    .parts(&owner)
-                    .ok_or(AudioStorageError::UnknownStorage)?;
-                (
-                    Some(PreparedProcessorFactory::Owned(owner)),
-                    Some(declaration),
-                )
-            } else if shifter {
-                let (owner, declaration) = OwnedShared::new_owned(
-                    hex_devices::shifter::ShifterDefinition::prepare_owned(
-                        &configuration,
-                        rate,
-                        parameters,
-                    )
-                    .map_err(|_| AudioStorageError::UnsupportedGraph)?,
-                )
-                .into_owned_processor_parts_on_control();
-                declaration
-                    .parts(&owner)
-                    .ok_or(AudioStorageError::UnknownStorage)?;
-                (
-                    Some(PreparedProcessorFactory::Owned(owner)),
-                    Some(declaration),
-                )
-            } else if eq {
-                let prepared = EqDefinition::prepare_owned(&configuration, rate, parameters)
-                    .map_err(|_| AudioStorageError::UnsupportedGraph)?;
-                processor_backing_bytes = prepared.configuration_storage_bytes();
-                let (owner, declaration) =
-                    OwnedShared::new_owned(prepared).into_owned_processor_parts_on_control();
-                declaration
-                    .parts(&owner)
-                    .ok_or(AudioStorageError::UnknownStorage)?;
-                (
-                    Some(PreparedProcessorFactory::Owned(owner)),
-                    Some(declaration),
-                )
-            } else if eq8 {
-                let (owner, declaration) = OwnedShared::new_owned(
-                    hex_devices::eq8::Eq8Definition::prepare_owned(
-                        &configuration,
-                        rate,
-                        parameters,
-                    )
-                    .map_err(|_| AudioStorageError::UnsupportedGraph)?,
-                )
-                .into_owned_processor_parts_on_control();
-                declaration
-                    .parts(&owner)
-                    .ok_or(AudioStorageError::UnknownStorage)?;
-                (
-                    Some(PreparedProcessorFactory::Owned(owner)),
-                    Some(declaration),
-                )
-            } else if reverb {
-                let (owner, declaration) = OwnedShared::new_owned(
-                    hex_devices::reverb::ReverbDefinition::prepare_owned_room_for_parameters(
-                        &configuration,
-                        rate,
-                        parameters,
-                    )
-                    .map_err(|_| AudioStorageError::UnsupportedGraph)?,
-                )
-                .into_owned_processor_parts_on_control();
-                declaration
-                    .parts(&owner)
-                    .ok_or(AudioStorageError::UnknownStorage)?;
-                (
-                    Some(PreparedProcessorFactory::Owned(owner)),
-                    Some(declaration),
-                )
-            } else if let Some((owner, declaration)) = processor {
-                declaration
-                    .parts(&owner)
-                    .ok_or(AudioStorageError::UnknownStorage)?;
-                (
-                    Some(PreparedProcessorFactory::Owned(owner)),
-                    Some(declaration),
-                )
-            } else {
-                (
-                    if powered_off {
-                        Some(PreparedProcessorFactory::PoweredOff)
-                    } else {
-                        foreign.map(PreparedProcessorFactory::Foreign)
-                    },
-                    None,
-                )
-            };
+            let (factory, processor_declaration) = factory::prepare_processor_factory(
+                factory::ProcessorFactoryInputs {
+                    migrated_type,
+                    configuration: &configuration,
+                    rate,
+                    parameters,
+                    processor,
+                    powered_off,
+                    foreign,
+                },
+                &mut processor_backing_bytes,
+            )?;
             let modulation = modulation
                 .map(|plan| {
                     if let (Some(effects), Some(foreign)) = (effects, foreign) {
@@ -743,53 +592,7 @@ impl ChainCustody {
                             .prepare_foreign(device, identity, effects, foreign, rate)
                             .map_err(|_| AudioStorageError::UnsupportedGraph);
                     }
-                    let metadata: &dyn NativeDeviceMetadata = if utility {
-                        definition
-                    } else if saturator {
-                        &hex_devices::saturator::SATURATOR_DEFINITION
-                    } else if auto_pan {
-                        &hex_devices::auto_pan::AUTO_PAN_DEFINITION
-                    } else if overdrive {
-                        &hex_devices::overdrive::OVERDRIVE_DEFINITION
-                    } else if compressor {
-                        &hex_devices::compressor::COMPRESSOR_DEFINITION
-                    } else if eq {
-                        &EQ_DEFINITION
-                    } else if eq8 {
-                        &hex_devices::eq8::EQ8_DEFINITION
-                    } else if eq_three {
-                        &hex_devices::eq_three::EQ_THREE_DEFINITION
-                    } else if channel_eq {
-                        &hex_devices::channel_eq::CHANNEL_EQ_DEFINITION
-                    } else if redux {
-                        &hex_devices::redux::REDUX_DEFINITION
-                    } else if erosion {
-                        &hex_devices::erosion::EROSION_DEFINITION
-                    } else if external_audio_effect {
-                        &hex_devices::external_audio_effect::EXTERNAL_AUDIO_EFFECT_DEFINITION
-                    } else if multiband_dynamics {
-                        &hex_devices::multiband_dynamics::MULTIBAND_DYNAMICS_DEFINITION
-                    } else if phaser_flanger {
-                        &hex_devices::phaser_flanger::PHASER_FLANGER_DEFINITION
-                    } else if delay {
-                        &hex_devices::delay::DEFINITION
-                    } else if filter_delay {
-                        &hex_devices::filter_delay::FILTER_DELAY_DEFINITION
-                    } else if chorus {
-                        &hex_devices::chorus::CHORUS_DEFINITION
-                    } else if shifter {
-                        &hex_devices::shifter::SHIFTER_DEFINITION
-                    } else if limiter {
-                        &hex_devices::limiter::DEFINITION
-                    } else if rattle {
-                        &hex_devices::rattle::RATTLE_DEFINITION
-                    } else if gate {
-                        &hex_devices::gate::GATE_DEFINITION
-                    } else if reverb {
-                        &hex_devices::reverb::REVERB_DEFINITION
-                    } else {
-                        return Err(AudioStorageError::UnsupportedGraph);
-                    };
+                    let metadata = factory::native_effect_metadata(migrated_type, definition)?;
                     plan.prepare(&configuration, metadata, factory.as_ref())
                         .map(Some)
                         .map_err(|_| AudioStorageError::UnsupportedGraph)
