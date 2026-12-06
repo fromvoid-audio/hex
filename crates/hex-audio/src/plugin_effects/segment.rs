@@ -31,6 +31,13 @@ impl OutputMidiQueue {
     /// Starts a new host callback, clearing prior per-callback ordinary events
     /// while retaining any undrained priority releases or channel cleanup latches.
     pub(super) fn begin_callback(&mut self) {
+        self.clear_ordinary();
+    }
+
+    /// Discards ordinary per-callback events while retaining undrained
+    /// `priority_releases` and `cleanup_channels` so transient output
+    /// concealment never strands downstream MIDI notes.
+    pub(super) fn clear_ordinary(&mut self) {
         self.ordinary.clear();
         self.dropped_ordinary = 0;
     }
@@ -484,7 +491,9 @@ impl NativeEffectCallback {
             // bypass. An instrument's dry history is already silence.
             frames[start..end].copy_from_slice(&self.inner.dry_output[start..end]);
             self.inner.concealed_output = true;
-            self.inner.output_events.clear();
+            // Discard ordinary per-callback events without wiping retained
+            // priority_releases or cleanup_channels so downstream notes release cleanly.
+            self.inner.output_events.clear_ordinary();
         } else if !node.bypassed {
             for &event in raw_output_events.as_slice() {
                 if let Some(translated) = translate_output_midi_event(event, offset) {
@@ -861,5 +870,38 @@ mod tests {
         let mut next_out = hex_lattice::foreign::ForeignOutputEvents::new();
         assert_eq!(queue.drain_into(&mut next_out), 1);
         assert_eq!(next_out.as_slice(), &[release]);
+    }
+
+    #[test]
+    fn clear_ordinary_preserves_priority_releases_and_cleanup_channels_on_concealed_output() {
+        let mut queue = OutputMidiQueue::new();
+        // Saturate ordinary and priority_releases so both priority_releases and cleanup_channels are populated.
+        for i in 0..hex_lattice::foreign::MAX_FOREIGN_OUTPUT_NOTES {
+            queue.push(test_note(i as u16, 0, 60, ForeignNoteKind::On, 100));
+        }
+        let release = test_note(5, 2, 64, ForeignNoteKind::Off, 0);
+        queue.push(release);
+        for i in 0..=hex_lattice::foreign::MAX_FOREIGN_OUTPUT_NOTES {
+            queue.push(test_note(
+                i as u16,
+                5,
+                (i % 128) as u8,
+                ForeignNoteKind::Off,
+                0,
+            ));
+        }
+        assert_ne!(queue.cleanup_channels & (1u16 << 5), 0);
+
+        // Concealed output clears ordinary events ONLY, preserving releases & cleanup_channels.
+        queue.clear_ordinary();
+        assert!(queue.ordinary.is_empty());
+        assert_ne!(queue.cleanup_channels & (1u16 << 5), 0);
+        let mut out1 = hex_lattice::foreign::ForeignOutputEvents::new();
+        let mut out2 = hex_lattice::foreign::ForeignOutputEvents::new();
+        let _ = queue.drain_into(&mut out1);
+        let _ = queue.drain_into(&mut out2);
+        let drained = [out1.as_slice(), out2.as_slice()].concat();
+        assert!(drained.contains(&release));
+        assert!(drained.contains(&test_note(0, 5, 123, ForeignNoteKind::ControlChange, 0)));
     }
 }

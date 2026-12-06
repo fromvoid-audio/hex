@@ -99,7 +99,7 @@ impl AudioOutput {
 
     /// Stop wins over every command queued before the next callback; never queue-dependent.
     pub fn stop(&self) {
-        self.stop.store(true, Relaxed);
+        self.stop.store(true, std::sync::atomic::Ordering::Release);
     }
 }
 
@@ -119,8 +119,7 @@ fn build<T: SizedSample + FromSample<f32>>(
         move |data: &mut [T], _| {
             let _rt_guard = hex_lattice_contract::enter_realtime_callback();
             let start = Instant::now();
-            let stopping = stop.swap(false, Relaxed);
-            apply_controls(&mut engine, &mut commands, stopping);
+            apply_controls_with_stop(&mut engine, &mut commands, &stop);
             engine.begin_block();
             let frames = data.len() / channels;
             for frame in data.chunks_mut(channels) {
@@ -146,14 +145,21 @@ fn build<T: SizedSample + FromSample<f32>>(
         },
         move |error: cpal::Error| {
             if error.kind() != cpal::ErrorKind::Xrun {
-                errors.device_fault.store(true, Relaxed);
+                errors
+                    .device_fault
+                    .store(true, std::sync::atomic::Ordering::Release);
             }
         },
         None,
     )
 }
 
-fn apply_controls(engine: &mut LiveEngine, commands: &mut Consumer<Command>, stopping: bool) {
+fn apply_controls_with_stop(
+    engine: &mut LiveEngine,
+    commands: &mut Consumer<Command>,
+    stop: &AtomicBool,
+) {
+    let mut stopping = stop.swap(false, std::sync::atomic::Ordering::AcqRel);
     for _ in 0..32 {
         let Ok(command) = commands.pop() else {
             break;
@@ -167,9 +173,18 @@ fn apply_controls(engine: &mut LiveEngine, commands: &mut Consumer<Command>, sto
             engine.apply(command);
         }
     }
+    // Re-check with Acquire/Release AFTER draining commands so a concurrent
+    // stop() stored after Play was pushed always wins on weakly-ordered CPUs.
+    stopping |= stop.swap(false, std::sync::atomic::Ordering::AcqRel);
     if stopping {
         engine.apply(Command::Stop);
     }
+}
+
+#[cfg(test)]
+fn apply_controls(engine: &mut LiveEngine, commands: &mut Consumer<Command>, stopping: bool) {
+    let stop = AtomicBool::new(stopping);
+    apply_controls_with_stop(engine, commands, &stop);
 }
 
 #[cfg(test)]
@@ -194,6 +209,15 @@ mod tests {
         apply_controls(&mut engine, &mut consumer, false);
         engine.publish(&telemetry);
         assert!(telemetry.playing.load(Relaxed));
+
+        // Stop stored with Release after Play is pushed always wins via AcqRel post-drain check.
+        producer.push(Command::Play).unwrap();
+        let stop = AtomicBool::new(false);
+        stop.store(true, std::sync::atomic::Ordering::Release);
+        apply_controls_with_stop(&mut engine, &mut consumer, &stop);
+        engine.publish(&telemetry);
+        assert!(!telemetry.playing.load(Relaxed));
+        assert!(!stop.load(std::sync::atomic::Ordering::Acquire));
     }
 
     #[test]

@@ -149,23 +149,31 @@ impl Status {
     }
 
     /// Wait-free callback publication of output sample peaks and between-poll
-    /// latched max-peak/clip flags. Nonnegative finite IEEE-754 f32 values
-    /// preserve ordering as `u32`, so `fetch_max` is exact and lock-free.
+    /// latched max-peak/clip flags. Strictly positive finite IEEE-754 f32 values
+    /// preserve ordering as `u32` (excluding `-0.0`, whose sign bit `0x8000_0000`
+    /// would poison `fetch_max`), so `fetch_max` is exact and lock-free.
     pub fn record_output_peaks(&self, peaks: [f32; 2]) {
-        self.peak_left.store(peaks[0].to_bits(), Relaxed);
-        self.peak_right.store(peaks[1].to_bits(), Relaxed);
+        let sanitize = |value: f32| {
+            if value.is_finite() && value > 0.0 {
+                value
+            } else {
+                0.0
+            }
+        };
+        let left = sanitize(peaks[0]);
+        let right = sanitize(peaks[1]);
+        self.peak_left.store(left.to_bits(), Relaxed);
+        self.peak_right.store(right.to_bits(), Relaxed);
         let mut clip_mask = 0_u32;
-        if peaks[0].is_finite() && peaks[0] >= 0.0 {
-            self.latched_peak_left
-                .fetch_max(peaks[0].to_bits(), Relaxed);
-            if peaks[0] > 1.0 {
+        if left > 0.0 {
+            self.latched_peak_left.fetch_max(left.to_bits(), Relaxed);
+            if left > 1.0 {
                 clip_mask |= 1;
             }
         }
-        if peaks[1].is_finite() && peaks[1] >= 0.0 {
-            self.latched_peak_right
-                .fetch_max(peaks[1].to_bits(), Relaxed);
-            if peaks[1] > 1.0 {
+        if right > 0.0 {
+            self.latched_peak_right.fetch_max(right.to_bits(), Relaxed);
+            if right > 1.0 {
                 clip_mask |= 2;
             }
         }
@@ -740,8 +748,18 @@ mod tests {
             status.take_latched_output_peaks(),
             ([0.0, 0.0], [false, false])
         );
-        // Non-finite or negative values do not corrupt the latch.
+        // Non-finite, negative, or -0.0 values must not corrupt the latch.
         status.record_output_peaks([f32::NAN, -2.0]);
+        status.record_output_peaks([-0.0, -0.0]);
+        status.record_output_peaks([0.5, 0.25]);
+        assert_eq!(
+            status.take_latched_output_peaks(),
+            ([0.5, 0.25], [false, false])
+        );
+        // -0.0 alone must report +0.0 (zero bits) rather than 0x8000_0000.
+        status.record_output_peaks([-0.0, -0.0]);
+        assert_eq!(status.peak_left.load(Relaxed), 0);
+        assert_eq!(status.peak_right.load(Relaxed), 0);
         assert_eq!(
             status.take_latched_output_peaks(),
             ([0.0, 0.0], [false, false])
