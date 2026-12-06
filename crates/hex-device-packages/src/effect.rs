@@ -379,6 +379,7 @@ impl OwnedProcessorRuntime for InstalledEffectRuntime {
                     || pending_count + changes_at_sample > self.param_scratch.len())
             {
                 let chunk = &mut frames[seg_start..sample_offset];
+                sanitize_non_finite_frames(chunk);
                 self.observe_tail_input(chunk);
                 if call_process_with_borrowed_resources(
                     &mut self.instance,
@@ -416,6 +417,7 @@ impl OwnedProcessorRuntime for InstalledEffectRuntime {
         // Flush trailing segment.
         if seg_start < frames.len() {
             let chunk = &mut frames[seg_start..];
+            sanitize_non_finite_frames(chunk);
             self.observe_tail_input(chunk);
             if call_process_with_borrowed_resources(
                 &mut self.instance,
@@ -476,6 +478,7 @@ impl OwnedProcessorRuntime for InstalledEffectRuntime {
         while offset < frames.len() {
             let end = (offset + max_chunk).min(frames.len());
             let len = end - offset;
+            sanitize_non_finite_frames(&mut frames[offset..end]);
             self.observe_tail_input(&frames[offset..end]);
             let events = if offset == 0 {
                 &self.param_scratch[..pending_count]
@@ -515,7 +518,8 @@ impl OwnedProcessorRuntime for InstalledEffectRuntime {
     }
 
     fn reset(&mut self) {
-        self.faulted = false;
+        // Do not un-latch a genuinely faulted C instance on RT reset; only
+        // control-side recreation may replace a faulted native module instance.
         self.committed_tail_remaining = 0;
         self.speculative_tail_remaining = 0;
         self.committed_values = self.base_values;
@@ -532,5 +536,17 @@ impl OwnedProcessorRuntime for InstalledEffectRuntime {
 
     fn as_any(&self) -> &dyn Any {
         self
+    }
+}
+
+#[inline]
+fn sanitize_non_finite_frames(frames: &mut [StereoFrame]) {
+    for frame in frames.iter_mut() {
+        if !frame[0].is_finite() {
+            frame[0] = 0.0;
+        }
+        if !frame[1].is_finite() {
+            frame[1] = 0.0;
+        }
     }
 }

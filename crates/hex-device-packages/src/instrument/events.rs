@@ -261,7 +261,7 @@ impl InstalledInstrumentRuntime {
                     if !self.supports_note_expression() {
                         return Err(NativeInstrumentRuntimeError::UnsupportedNotePressure);
                     }
-                    if !(-4800..=4800).contains(&cents)
+                    if !(-9600..=9600).contains(&cents)
                         || !active
                             .iter()
                             .any(|s| matches!(s, Some((id, _)) if *id == occurrence_id.get()))

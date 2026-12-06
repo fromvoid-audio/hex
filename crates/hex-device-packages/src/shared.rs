@@ -93,6 +93,34 @@ pub(super) fn abi_param_to_descriptor(
     Ok((descriptor, name.to_owned()))
 }
 
+/// Exact maximum raw module state bytes that fit inside one `NativeDeviceState`
+/// (`MAX_NATIVE_DEVICE_STATE_BYTES`) after accounting for the `PackageIdentityEnvelope`
+/// header and `HXPM` parameter-table wrapper overhead.
+pub(super) fn max_wrapped_raw_state_bytes(
+    identity: &PackageIdentityEnvelope,
+    param_count: usize,
+) -> usize {
+    let envelope_header = 4
+        + 1
+        + 2
+        + 2
+        + 2
+        + 4
+        + 4
+        + 4
+        + 32
+        + 1
+        + identity.publisher_id.len()
+        + 1
+        + identity.type_id.len()
+        + 4;
+    let param_table = 8usize.saturating_add(param_count.saturating_mul(8));
+    let overhead = envelope_header.saturating_add(param_table);
+    hex_lattice_contract::MAX_NATIVE_DEVICE_STATE_BYTES
+        .saturating_sub(overhead)
+        .min(PACKAGE_ABI_MAX_STATE_BYTES as usize)
+}
+
 pub(super) fn encode_param_wrapped_state(
     identity: &PackageIdentityEnvelope,
     params: &[(u32, f32)],
@@ -100,6 +128,9 @@ pub(super) fn encode_param_wrapped_state(
 ) -> Result<Vec<u8>, DeviceContractError> {
     if raw_state.len() > PACKAGE_ABI_MAX_STATE_BYTES as usize {
         return Err(DeviceContractError::MalformedState);
+    }
+    if raw_state.len() > max_wrapped_raw_state_bytes(identity, params.len()) {
+        return Err(DeviceContractError::StateTooLarge);
     }
     let param_count =
         u16::try_from(params.len()).map_err(|_| DeviceContractError::MalformedState)?;
@@ -236,6 +267,9 @@ impl SharedPackageDefinition {
             ui_version: versions.ui_version,
             package_sha256,
         };
+        if default_raw_state.len() > max_wrapped_raw_state_bytes(&identity, parameters.len()) {
+            return Err(DeviceContractError::StateTooLarge);
+        }
 
         Ok(Self {
             module,
