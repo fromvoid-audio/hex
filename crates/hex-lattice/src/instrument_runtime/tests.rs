@@ -1345,3 +1345,97 @@ fn in_place_opaque_runtime_preserves_state_across_commits_without_cloning() {
     assert_eq!(block2, [[5.0; 2], [6.0; 2], [7.0; 2], [8.0; 2]]);
     assert_eq!(copies.load(Ordering::Relaxed), 0);
 }
+
+#[test]
+fn instrument_runtime_pair_accepts_full_96_semitone_mpe_pitch_bend_and_rejects_out_of_range() {
+    struct BendAcceptRuntime(#[allow(dead_code)] u8);
+    impl MutableInstrumentRuntime for BendAcceptRuntime {
+        fn preflight_events(
+            &self,
+            _: &[NativeInstrumentEvent],
+            _: usize,
+            _: &dyn crate::DeviceResources,
+        ) -> Result<(), NativeInstrumentRuntimeError> {
+            Ok(())
+        }
+        fn process_block(
+            &mut self,
+            _: &[NativeInstrumentEvent],
+            _: &mut [StereoFrame],
+            _: &dyn crate::DeviceResources,
+        ) {
+        }
+        fn reset(&mut self) {}
+        fn is_quiescent(&self) -> bool {
+            true
+        }
+        fn can_copy_history_from(&self, _: &dyn MutableInstrumentRuntime) -> bool {
+            true
+        }
+        fn copy_history_from(&mut self, _: &dyn MutableInstrumentRuntime) {}
+        fn fixed_storage_bytes(&self) -> usize {
+            std::mem::size_of::<Self>()
+        }
+        fn as_any(&self) -> &dyn std::any::Any {
+            self
+        }
+    }
+    struct BendAcceptFactory;
+    impl PreparedMutableInstrumentRuntime for BendAcceptFactory {
+        fn runtime_version(&self) -> u32 {
+            1
+        }
+        fn declared_twin_bytes(&self) -> usize {
+            std::mem::size_of::<BendAcceptRuntime>()
+        }
+        fn max_events_per_block(&self) -> usize {
+            8
+        }
+        fn max_active_occurrences(&self) -> usize {
+            2
+        }
+        fn max_release_tail_frames(&self) -> u64 {
+            4
+        }
+        fn create_runtime(&self) -> Box<dyn MutableInstrumentRuntime> {
+            Box::new(BendAcceptRuntime(1))
+        }
+        fn as_any(&self) -> &dyn std::any::Any {
+            self
+        }
+    }
+
+    let mut pair = NativeInstrumentRuntimePair::new(&BendAcceptFactory, TEST_LIMITS).unwrap();
+    let mut out = [[0.0; 2]; 8];
+    let occ = std::num::NonZeroU64::new(1).unwrap();
+    for cents in [-9_600_i16, 9_600] {
+        pair.begin_block();
+        pair.process_block(
+            &[NativeInstrumentEvent::NotePitchBend {
+                frame_offset: 0,
+                occurrence_id: occ,
+                cents,
+            }],
+            &mut out,
+            &crate::EMPTY_DEVICE_RESOURCES,
+        )
+        .unwrap();
+        pair.commit_block();
+    }
+    for bad_cents in [-9_601_i16, 9_601] {
+        pair.begin_block();
+        assert_eq!(
+            pair.process_block(
+                &[NativeInstrumentEvent::NotePitchBend {
+                    frame_offset: 0,
+                    occurrence_id: occ,
+                    cents: bad_cents,
+                }],
+                &mut out,
+                &crate::EMPTY_DEVICE_RESOURCES,
+            ),
+            Err(NativeInstrumentRuntimeError::InvalidEventBatch)
+        );
+        pair.rollback_block();
+    }
+}

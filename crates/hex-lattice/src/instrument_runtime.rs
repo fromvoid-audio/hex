@@ -132,7 +132,7 @@ pub enum NativeInstrumentEvent {
         occurrence_id: NonZeroU64,
         value: u8,
     },
-    /// Per-note MPE pitch offset in cents (`-4800..=4800`, 0 = unbent).
+    /// Per-note MPE pitch offset in cents (`-9600..=9600`, 0 = unbent).
     NotePitchBend {
         frame_offset: usize,
         occurrence_id: NonZeroU64,

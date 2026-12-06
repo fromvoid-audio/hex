@@ -534,7 +534,7 @@ pub(crate) fn validate_midi_event_batch(
             NativeInstrumentEvent::NoteOff { occurrence_id, .. } => occurrence_id != 0,
             NativeInstrumentEvent::NotePressure { value, .. }
             | NativeInstrumentEvent::NoteTimbre { value, .. } => value <= 127,
-            NativeInstrumentEvent::NotePitchBend { cents, .. } => (-4_800..=4_800).contains(&cents),
+            NativeInstrumentEvent::NotePitchBend { cents, .. } => (-9_600..=9_600).contains(&cents),
             NativeInstrumentEvent::ControlChange { cc, value, .. } => cc <= 127 && value <= 127,
             NativeInstrumentEvent::PitchBend { value, .. } => (-8_192..=8_191).contains(&value),
             NativeInstrumentEvent::Expression { expression, .. } => expression.is_valid(),

@@ -176,7 +176,9 @@ impl MutableMidiProcessorRuntime for MidiRackRuntime {
                 let Some(runtime) = self.branch_runtimes[b].as_deref() else {
                     continue;
                 };
-                if runtime.is_quiescent() && !runtime.has_pending_empty_input_work() {
+                let pending_empty_work =
+                    !self.branch_bypassed[b] && runtime.has_pending_empty_input_work();
+                if runtime.is_quiescent() && !pending_empty_work {
                     continue;
                 }
                 let remaining_cap = effective_cap.saturating_sub(total_predicted);
@@ -266,7 +268,9 @@ impl MutableMidiProcessorRuntime for MidiRackRuntime {
             )?;
             let remaining_cap = effective_cap.saturating_sub(total_predicted);
             let predicted = if let Some(runtime) = self.branch_runtimes[b].as_deref() {
-                if b_len > 0 || !runtime.is_quiescent() || runtime.has_pending_empty_input_work() {
+                let pending_empty_work =
+                    !self.branch_bypassed[b] && runtime.has_pending_empty_input_work();
+                if b_len > 0 || !runtime.is_quiescent() || pending_empty_work {
                     let count = runtime.preflight_block(
                         &branch_in[..b_len],
                         frame_count,
@@ -389,7 +393,9 @@ impl MutableMidiProcessorRuntime for MidiRackRuntime {
 
             let remaining = out_cap.saturating_sub(merged_len);
             let b_out_len = if let Some(runtime) = self.branch_runtimes[b].as_deref_mut() {
-                if b_len > 0 || !runtime.is_quiescent() || runtime.has_pending_empty_input_work() {
+                let pending_empty_work =
+                    !self.branch_bypassed[b] && runtime.has_pending_empty_input_work();
+                if b_len > 0 || !runtime.is_quiescent() || pending_empty_work {
                     let mut sink = MidiProcessorOutput::new(
                         &mut self.branch_out_scratch[..remaining],
                         remaining,
@@ -594,10 +600,12 @@ impl MutableMidiProcessorRuntime for MidiRackRuntime {
     }
 
     fn has_pending_empty_input_work(&self) -> bool {
-        self.branch_runtimes
-            .iter()
-            .flatten()
-            .any(|runtime| runtime.has_pending_empty_input_work())
+        self.branch_runtimes.iter().enumerate().any(|(b, slot)| {
+            !self.branch_bypassed[b]
+                && slot
+                    .as_deref()
+                    .is_some_and(|runtime| runtime.has_pending_empty_input_work())
+        })
     }
 
     fn reset(&mut self) {

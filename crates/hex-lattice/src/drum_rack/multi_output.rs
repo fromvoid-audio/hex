@@ -47,21 +47,24 @@ impl DrumRackRuntime {
                     }
                 }
 
+                let entry = RoutedPadOccurrence {
+                    occurrence_id,
+                    pad_index: pad_idx_u8,
+                    note_off_sent: false,
+                };
                 if let Some(existing) =
                     Self::find_routed(&self.routed, self.routed_len, occurrence_id)
                 {
-                    self.routed[existing] = RoutedPadOccurrence {
-                        occurrence_id,
-                        pad_index: pad_idx_u8,
-                        note_off_sent: false,
-                    };
+                    self.routed[existing] = entry;
                 } else if self.routed_len < self.routed.len() {
-                    self.routed[self.routed_len] = RoutedPadOccurrence {
-                        occurrence_id,
-                        pad_index: pad_idx_u8,
-                        note_off_sent: false,
-                    };
+                    self.routed[self.routed_len] = entry;
                     self.routed_len += 1;
+                } else if let Some(evict_slot) =
+                    self.find_evictable_released_slot(&self.routed, self.routed_len)
+                {
+                    self.routed
+                        .copy_within(evict_slot + 1..self.routed_len, evict_slot);
+                    self.routed[self.routed_len - 1] = entry;
                 } else {
                     return;
                 }
@@ -214,6 +217,7 @@ impl MultiOutputInstrumentRuntime for DrumRackRuntime {
                         &[],
                         &pad_resources,
                     );
+                    self.scratch_dirty_len = chunk_len;
                     continue;
                 }
 

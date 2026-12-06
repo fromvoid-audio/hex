@@ -71,6 +71,50 @@ impl DrumRackRuntime {
             .position(|entry| entry.occurrence_id == occurrence_id)
     }
 
+    #[inline]
+    pub(super) fn find_evictable_released_slot(
+        &self,
+        routed: &[RoutedPadOccurrence],
+        len: usize,
+    ) -> Option<usize> {
+        routed[..len].iter().position(|entry| {
+            entry.note_off_sent
+                && self
+                    .pads
+                    .get(usize::from(entry.pad_index))
+                    .is_some_and(|pad| !pad.runtime.supports_active_occurrence_ids())
+        })
+    }
+
+    #[inline]
+    pub(super) fn insert_routed_occurrence(
+        &self,
+        routed: &mut [RoutedPadOccurrence; DRUM_RACK_MAX_ACTIVE_OCCURRENCES],
+        len: &mut usize,
+        occurrence_id: u64,
+        pad_index: u8,
+    ) -> Result<(), NativeInstrumentRuntimeError> {
+        let entry = RoutedPadOccurrence {
+            occurrence_id,
+            pad_index,
+            note_off_sent: false,
+        };
+        if let Some(existing) = Self::find_routed(routed, *len, occurrence_id) {
+            routed[existing] = entry;
+            Ok(())
+        } else if *len < routed.len() {
+            routed[*len] = entry;
+            *len += 1;
+            Ok(())
+        } else if let Some(evict_slot) = self.find_evictable_released_slot(routed, *len) {
+            routed.copy_within(evict_slot + 1..*len, evict_slot);
+            routed[*len - 1] = entry;
+            Ok(())
+        } else {
+            Err(NativeInstrumentRuntimeError::ActiveOccurrenceCapacityExceeded)
+        }
+    }
+
     /// Single-pass dry-run over `events` returning the bitmask of pads that
     /// receive at least one routed event and the resulting dense routed table.
     fn simulate_touched_pads(
@@ -126,22 +170,12 @@ impl DrumRackRuntime {
                         }
                     }
 
-                    if let Some(existing) = Self::find_routed(&sim_routed, sim_len, occurrence_id) {
-                        sim_routed[existing] = RoutedPadOccurrence {
-                            occurrence_id,
-                            pad_index: pad_idx_u8,
-                            note_off_sent: false,
-                        };
-                    } else if sim_len < sim_routed.len() {
-                        sim_routed[sim_len] = RoutedPadOccurrence {
-                            occurrence_id,
-                            pad_index: pad_idx_u8,
-                            note_off_sent: false,
-                        };
-                        sim_len += 1;
-                    } else {
-                        return Err(NativeInstrumentRuntimeError::ActiveOccurrenceCapacityExceeded);
-                    }
+                    self.insert_routed_occurrence(
+                        &mut sim_routed,
+                        &mut sim_len,
+                        occurrence_id,
+                        pad_idx_u8,
+                    )?;
                     touched_mask |= 1_u16 << pad_idx;
                 }
                 NativeInstrumentEvent::NoteOff { occurrence_id, .. } => {
@@ -236,22 +270,12 @@ impl DrumRackRuntime {
                         }
                     }
 
-                    if let Some(existing) = Self::find_routed(&sim_routed, sim_len, occurrence_id) {
-                        sim_routed[existing] = RoutedPadOccurrence {
-                            occurrence_id,
-                            pad_index: pad_idx_u8,
-                            note_off_sent: false,
-                        };
-                    } else if sim_len < sim_routed.len() {
-                        sim_routed[sim_len] = RoutedPadOccurrence {
-                            occurrence_id,
-                            pad_index: pad_idx_u8,
-                            note_off_sent: false,
-                        };
-                        sim_len += 1;
-                    } else {
-                        return Err(NativeInstrumentRuntimeError::ActiveOccurrenceCapacityExceeded);
-                    }
+                    self.insert_routed_occurrence(
+                        &mut sim_routed,
+                        &mut sim_len,
+                        occurrence_id,
+                        pad_idx_u8,
+                    )?;
 
                     if pad_idx == target_pad {
                         if len >= cap {
