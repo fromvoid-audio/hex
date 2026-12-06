@@ -227,6 +227,11 @@ pub fn fast_ln_f64(x: f64) -> f64 {
     if !x.is_finite() || x <= 0.0 {
         return x.ln();
     }
+    if x < f64::MIN_POSITIVE {
+        // Rescale positive subnormal into normal range by 2^54 and subtract 54*ln(2).
+        const SUBNORMAL_SCALE: f64 = (1_u64 << 54) as f64;
+        return fast_ln_positive_finite_f64(x * SUBNORMAL_SCALE) - 54.0 * std::f64::consts::LN_2;
+    }
     fast_ln_positive_finite_f64(x)
 }
 
@@ -256,15 +261,15 @@ fn all_finite_8(xs: &[f64; 8]) -> bool {
 #[inline(never)]
 pub fn fast_ln_f64_8(xs: &[f64; 8]) -> [f64; 8] {
     let x = *xs;
-    let all_pos = (x[0] > 0.0)
-        & (x[1] > 0.0)
-        & (x[2] > 0.0)
-        & (x[3] > 0.0)
-        & (x[4] > 0.0)
-        & (x[5] > 0.0)
-        & (x[6] > 0.0)
-        & (x[7] > 0.0);
-    if !(all_pos && all_finite_8(&x)) {
+    let all_normal_pos = (x[0] >= f64::MIN_POSITIVE)
+        & (x[1] >= f64::MIN_POSITIVE)
+        & (x[2] >= f64::MIN_POSITIVE)
+        & (x[3] >= f64::MIN_POSITIVE)
+        & (x[4] >= f64::MIN_POSITIVE)
+        & (x[5] >= f64::MIN_POSITIVE)
+        & (x[6] >= f64::MIN_POSITIVE)
+        & (x[7] >= f64::MIN_POSITIVE);
+    if !(all_normal_pos && all_finite_8(&x)) {
         return fast_ln_f64_8_cold(xs);
     }
 
@@ -773,6 +778,35 @@ mod tests {
                     );
                 }
             }
+        }
+    }
+
+    #[test]
+    fn fast_ln_f64_and_8_wide_match_libm_accurately_on_positive_subnormals() {
+        let subnormals: [f64; 8] = [
+            f64::from_bits(1),                     // smallest positive subnormal (~5e-324)
+            f64::from_bits(0x0000_0000_0000_0010), // 16 * min subnormal
+            f64::from_bits(0x0000_0001_0000_0000), // mid subnormal
+            f64::from_bits(0x0008_0000_0000_0000), // 0.5 * MIN_POSITIVE
+            f64::from_bits(0x000f_ffff_ffff_ffff), // largest subnormal
+            f64::MIN_POSITIVE,                     // smallest normal
+            1.0,
+            42.5,
+        ];
+        let wide = fast_ln_f64_8(&subnormals);
+        for (i, &x) in subnormals.iter().enumerate() {
+            let scalar = fast_ln_f64(x);
+            let exact = x.ln();
+            let err = (scalar - exact).abs();
+            assert!(
+                err < 1e-10,
+                "lane {i} x={x:e}: fast_ln_f64={scalar} vs ln={exact} (err={err:e})"
+            );
+            assert_eq!(
+                wide[i].to_bits(),
+                scalar.to_bits(),
+                "8-wide must be bit-exact with scalar on lane {i} x={x:e}"
+            );
         }
     }
 }

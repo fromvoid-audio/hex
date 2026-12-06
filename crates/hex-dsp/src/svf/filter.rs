@@ -64,6 +64,10 @@ impl SvfFilter {
         frame: SvfFrame,
         a: f64,
     ) -> [f64; 2] {
+        let input = [
+            if input[0].is_finite() { input[0] } else { 0.0 },
+            if input[1].is_finite() { input[1] } else { 0.0 },
+        ];
         let s0_ic1 = &mut state.s0_ic1;
         let s0_ic2 = &mut state.s0_ic2;
         let s1_ic1 = &mut state.s1_ic1;
@@ -71,6 +75,7 @@ impl SvfFilter {
         let g = frame.g;
         let k = frame.k;
         let [w0, w1, w2] = frame.weights;
+        let sanitize_state = |v: f64| if v.is_finite() { flush_quiet(v) } else { 0.0 };
 
         let v1_0 = [
             a * (s0_ic1[0] + g * (input[0] - s0_ic2[0])),
@@ -82,16 +87,16 @@ impl SvfFilter {
             input[1] - k * v1_0[1] - v2_0[1],
         ];
         *s0_ic1 = [
-            flush_quiet(2.0 * v1_0[0] - s0_ic1[0]),
-            flush_quiet(2.0 * v1_0[1] - s0_ic1[1]),
+            sanitize_state(2.0 * v1_0[0] - s0_ic1[0]),
+            sanitize_state(2.0 * v1_0[1] - s0_ic1[1]),
         ];
         *s0_ic2 = [
-            flush_quiet(2.0 * v2_0[0] - s0_ic2[0]),
-            flush_quiet(2.0 * v2_0[1] - s0_ic2[1]),
+            sanitize_state(2.0 * v2_0[0] - s0_ic2[0]),
+            sanitize_state(2.0 * v2_0[1] - s0_ic2[1]),
         ];
         let first = [
-            w0 * v2_0[0] + w1 * v1_0[0] + w2 * high_0[0],
-            w0 * v2_0[1] + w1 * v1_0[1] + w2 * high_0[1],
+            sanitize_state(w0 * v2_0[0] + w1 * v1_0[0] + w2 * high_0[0]),
+            sanitize_state(w0 * v2_0[1] + w1 * v1_0[1] + w2 * high_0[1]),
         ];
 
         let v1_1 = [
@@ -104,25 +109,29 @@ impl SvfFilter {
             first[1] - k * v1_1[1] - v2_1[1],
         ];
         *s1_ic1 = [
-            flush_quiet(2.0 * v1_1[0] - s1_ic1[0]),
-            flush_quiet(2.0 * v1_1[1] - s1_ic1[1]),
+            sanitize_state(2.0 * v1_1[0] - s1_ic1[0]),
+            sanitize_state(2.0 * v1_1[1] - s1_ic1[1]),
         ];
         *s1_ic2 = [
-            flush_quiet(2.0 * v2_1[0] - s1_ic2[0]),
-            flush_quiet(2.0 * v2_1[1] - s1_ic2[1]),
+            sanitize_state(2.0 * v2_1[0] - s1_ic2[0]),
+            sanitize_state(2.0 * v2_1[1] - s1_ic2[1]),
         ];
         let second = [
-            w0 * v2_1[0] + w1 * v1_1[0] + w2 * high_1[0],
-            w0 * v2_1[1] + w1 * v1_1[1] + w2 * high_1[1],
+            sanitize_state(w0 * v2_1[0] + w1 * v1_1[0] + w2 * high_1[0]),
+            sanitize_state(w0 * v2_1[1] + w1 * v1_1[1] + w2 * high_1[1]),
         ];
 
         let filtered = [
             first[0] + (second[0] - first[0]) * frame.cascade,
             first[1] + (second[1] - first[1]) * frame.cascade,
         ];
-        [
+        let out = [
             input[0] + (filtered[0] - input[0]) * frame.wet,
             input[1] + (filtered[1] - input[1]) * frame.wet,
+        ];
+        [
+            if out[0].is_finite() { out[0] } else { 0.0 },
+            if out[1].is_finite() { out[1] } else { 0.0 },
         ]
     }
 
@@ -285,20 +294,65 @@ impl SvfFilter {
     /// Process one sample with a caller-precomputed `a = frame.norm()`.
     #[inline(always)]
     pub fn process_precomputed(&mut self, input: f64, frame: SvfFrame, a: f64) -> f64 {
+        let input = if input.is_finite() { input } else { 0.0 };
+        let sanitize_state = |v: f64| if v.is_finite() { flush_quiet(v) } else { 0.0 };
         let mut x = input;
         let mut first = 0.0;
         for (index, state) in self.states.iter_mut().enumerate() {
             let v1 = a * (state[0] + frame.g * (x - state[1]));
             let v2 = state[1] + frame.g * v1;
             let high = x - frame.k * v1 - v2;
-            state[0] = flush_quiet(2.0 * v1 - state[0]);
-            state[1] = flush_quiet(2.0 * v2 - state[1]);
-            x = frame.weights[0] * v2 + frame.weights[1] * v1 + frame.weights[2] * high;
+            state[0] = sanitize_state(2.0 * v1 - state[0]);
+            state[1] = sanitize_state(2.0 * v2 - state[1]);
+            x = sanitize_state(
+                frame.weights[0] * v2 + frame.weights[1] * v1 + frame.weights[2] * high,
+            );
             if index == 0 {
                 first = x;
             }
         }
         let filtered = first + (x - first) * frame.cascade;
-        input + (filtered - input) * frame.wet
+        let out = input + (filtered - input) * frame.wet;
+        if out.is_finite() { out } else { 0.0 }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn svf_filter_sanitizes_non_finite_inputs_without_poisoning_integrator_state() {
+        let frame = SvfFrame {
+            g: 0.25,
+            k: 0.707,
+            weights: [1.0, 0.0, 0.0],
+            cascade: 1.0,
+            wet: 1.0,
+        };
+        let norm = frame.norm();
+        let mut filter = SvfFilter::new();
+        for bad in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+            let out = filter.process(bad, frame);
+            assert!(out.is_finite(), "scalar output must be finite for {bad}");
+            assert!(
+                filter.states().into_iter().flatten().all(f64::is_finite),
+                "scalar integrator states must remain finite after {bad}"
+            );
+        }
+        let after = filter.process(0.5, frame);
+        assert!(after.is_finite() && after.abs() > 0.0);
+
+        let mut stereo = StereoSvfState::default();
+        for bad in [[f64::NAN, 0.5], [f64::INFINITY, f64::NEG_INFINITY]] {
+            let out = SvfFilter::step_stereo_precomputed(bad, &mut stereo, frame, norm);
+            assert!(out[0].is_finite() && out[1].is_finite());
+            for lane in [stereo.s0_ic1, stereo.s0_ic2, stereo.s1_ic1, stereo.s1_ic2] {
+                assert!(lane[0].is_finite() && lane[1].is_finite());
+            }
+        }
+        let after_stereo =
+            SvfFilter::step_stereo_precomputed([0.5, -0.5], &mut stereo, frame, norm);
+        assert!(after_stereo[0].is_finite() && after_stereo[1].is_finite());
     }
 }
