@@ -119,8 +119,19 @@ impl VerifiedStreamingHost {
         self.preparation = None;
         self.domains = std::array::from_fn(|_| None);
         self.submitted = std::array::from_fn(|_| None);
+        self.pcm_frames = 0;
         self.last = None;
         self.blocked = None;
+    }
+
+    pub(super) fn release_reserved_pcm_frames(&mut self, frames: u64) {
+        self.pcm_frames = self.pcm_frames.checked_sub(frames).unwrap_or(u64::MAX);
+    }
+
+    pub(super) fn reclaim_cancelled_preparation(&mut self) -> Option<Preparation> {
+        let cancelled = self.preparation.take()?;
+        self.release_reserved_pcm_frames(cancelled.resident_copy_frames);
+        Some(cancelled)
     }
 
     #[cfg(test)]
@@ -296,7 +307,7 @@ impl NativeAudioSink {
                         )
                 )
             }) {
-                self.verified.preparation = None;
+                let _ = self.verified.reclaim_cancelled_preparation();
             } else {
                 if self.verified.blocked != Some(key) {
                     self.observe(context, "busy", EditorPublicationState::Busy);
@@ -487,6 +498,23 @@ mod tests {
         host.clear_for_relinquish();
         assert!(host.last.is_none());
         assert!(host.blocked.is_none());
+        assert_eq!(host.pcm_frames, 0);
         assert!(host.is_quiescent());
+    }
+
+    #[test]
+    fn release_reserved_pcm_frames_and_relinquish_reclaim_budget_without_leak() {
+        let mut host = VerifiedStreamingHost::default();
+        host.pcm_frames = host.pcm_frames.saturating_add(12_345);
+        host.pcm_frames = host.pcm_frames.saturating_add(4_096);
+        host.release_reserved_pcm_frames(12_345);
+        assert_eq!(host.pcm_frames, 4_096);
+        host.release_reserved_pcm_frames(4_096);
+        assert_eq!(host.pcm_frames, 0);
+
+        host.pcm_frames = 99_999;
+        host.clear_for_relinquish();
+        assert_eq!(host.pcm_frames, 0);
+        assert!(host.reclaim_cancelled_preparation().is_none());
     }
 }
