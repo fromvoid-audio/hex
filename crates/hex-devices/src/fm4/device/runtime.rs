@@ -326,9 +326,17 @@ impl Voice {
                 8191.0
             }
             * 200.0;
+        const MAX_BENT_PHASE_STEP: u64 = (1_u64 << 63) - 1;
         let total_cents = f64::from(pitch_offset_cents) + channel_cents;
         let ratio = 2.0_f64.powf(total_cents / 1200.0);
-        base_steps.map(|step| ((step as f64) * ratio).round().max(1.0) as u64)
+        base_steps.map(|step| {
+            let scaled = (step as f64) * ratio;
+            if !scaled.is_finite() || scaled >= (1_u64 << 63) as f64 {
+                MAX_BENT_PHASE_STEP
+            } else {
+                (scaled.round() as u64).clamp(1, MAX_BENT_PHASE_STEP)
+            }
+        })
     }
 
     fn retarget_steps(&mut self, base_steps: [u64; 4], channel_pitch_bend: i16) {

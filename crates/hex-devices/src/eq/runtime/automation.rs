@@ -108,6 +108,9 @@ impl EqState {
         if let Some((index, field)) = grant.node_slot() {
             let mut probe = self.nodes[index];
             probe.set(field, value)?;
+            if probe.enabled && probe.legacy_shelf && !stages_are_finite(&design(probe, 48_000)) {
+                return Err(DeviceContractError::InvalidParameterValue);
+            }
         }
         Ok(())
     }
@@ -397,6 +400,17 @@ impl EqRuntime {
                     {
                         patch.node.set(field, value)?;
                     }
+                }
+            }
+            let mut live_bits = preflight_nodes.live_mask;
+            while live_bits != 0 {
+                let index = live_bits.trailing_zeros() as usize;
+                live_bits &= live_bits - 1;
+                if let Some(patch) = preflight_nodes.patches[index]
+                    && patch.node.enabled
+                    && !stages_are_finite(&design(patch.node, self.sample_rate))
+                {
+                    return Err(DeviceContractError::InvalidParameterValue);
                 }
             }
         }
@@ -1278,5 +1292,51 @@ mod live_transient_batch_tests {
             chain.rollback_block();
             assert_eq!(frames, untouched);
         }
+
+        // H7: disabled imported legacy_shelf with negative RBJ shelf-slope radicand
+        // (gain_db=15, q=5) must not be live-enabled into NaN biquad coefficients.
+        let mut nan_state = EqState::default();
+        let mut bad_shelf = Node::new(node_id, 200.0, 15.0, 0).unwrap();
+        bad_shelf.kind = NodeKind::LowShelf;
+        bad_shelf.q = 5.0;
+        bad_shelf.legacy_shelf = true;
+        bad_shelf.enabled = false;
+        nan_state.add(bad_shelf).unwrap();
+        assert!(
+            nan_state
+                .validate_live_transient_parameter(
+                    node_id.parameter(NodeParameter::Enabled).unwrap(),
+                    ParameterValue::Bool(true),
+                )
+                .is_err(),
+            "EqState must reject live-enabling a legacy_shelf with non-finite RBJ coefficients"
+        );
+        let (mut nan_chain, nan_identity) = eq_chain(nan_state);
+        let enable_batch = NativeTransientBatch::single(
+            nan_identity,
+            NativeTransientOperation::Set(NativeTransientValue::Parameter {
+                id: node_id.parameter(NodeParameter::Enabled).unwrap(),
+                value: ParameterValue::Bool(true),
+            }),
+        );
+        assert!(
+            nan_chain.validate_transient_batch(enable_batch).is_err(),
+            "EqRuntime must reject live-enabling a disabled legacy_shelf whose design() is non-finite"
+        );
+        let mut buf = untouched;
+        nan_chain.begin_block();
+        assert!(
+            nan_chain
+                .process_range_tapped_with_context(
+                    0..1,
+                    &mut buf,
+                    StageProcessContext::new(0, None, None)
+                        .with_transient_batch(Some(&enable_batch)),
+                    &mut |_, _, _, _, _, _| {},
+                )
+                .is_err()
+        );
+        nan_chain.rollback_block();
+        assert_eq!(buf, untouched);
     }
 }

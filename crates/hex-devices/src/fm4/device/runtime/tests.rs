@@ -1031,3 +1031,22 @@ fn single_unmodulated_carrier_chunked_fast_path_matches_inline_source_bit_for_bi
         }
     }
 }
+
+#[test]
+fn bent_steps_clamps_upward_mpe_pitch_bend_strictly_below_nyquist() {
+    const NYQUIST: u64 = 1_u64 << 63;
+    let high_base = [(1_u64 << 62) + 123_456; 4];
+    // +9600 cents (+8 octaves) + max positive channel bend (+200c) would overflow
+    // both Nyquist (2^63) and u64::MAX (2^64 - 1) without clamping.
+    let bent_max = Voice::bent_steps(high_base, 9_600, 8191);
+    for step in bent_max {
+        assert!(
+            (1..NYQUIST).contains(&step),
+            "bent step must stay in [1, 2^63), got {step:#x}"
+        );
+        assert_eq!(step, NYQUIST - 1);
+    }
+    // Extreme downward bend still floors cleanly at 1.
+    let bent_min = Voice::bent_steps([1; 4], -9_600, -8192);
+    assert_eq!(bent_min, [1; 4]);
+}
