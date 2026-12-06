@@ -29,6 +29,7 @@ pub struct Pending {
     child: Child,
     pid: Option<Pid>,
     state: GroupCleanupState,
+    custody_lost: bool,
 }
 
 impl Pending {
@@ -36,13 +37,19 @@ impl Pending {
         if self.state.is_complete() {
             return Ok(true);
         }
+        if self.custody_lost {
+            return Err("child custody lost".into());
+        }
         let Some(pid) = self.pid else {
             // An unsupported PID never authorizes a group signal or result.
             let status = loop {
                 match self.child.try_wait() {
                     Ok(status) => break status,
                     Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
-                    Err(_) => return Err("unidentified child wait failed".into()),
+                    Err(_) => {
+                        self.custody_lost = true;
+                        return Err("unidentified child wait failed".into());
+                    }
                 }
             };
             if status.is_none() {
@@ -60,7 +67,10 @@ impl Pending {
                 ) {
                     Ok(value) => break value,
                     Err(rustix::io::Errno::INTR) => continue,
-                    Err(_) => return Err("child observation failed".into()),
+                    Err(_) => {
+                        self.custody_lost = true;
+                        return Err("child observation failed".into());
+                    }
                 }
             };
             if state.is_none() {
@@ -70,7 +80,10 @@ impl Pending {
                 match self.child.wait() {
                     Ok(_) => break,
                     Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
-                    Err(_) => return Err("direct reap failed".into()),
+                    Err(_) => {
+                        self.custody_lost = true;
+                        return Err("direct reap failed".into());
+                    }
                 }
             }
             self.state.record_direct_reaped();
@@ -86,7 +99,10 @@ impl Pending {
                     self.state.record_complete();
                     return Ok(true);
                 }
-                Err(_) => return Err("descendant reap failed".into()),
+                Err(_) => {
+                    self.custody_lost = true;
+                    return Err("descendant reap failed".into());
+                }
             }
         }
     }
@@ -105,6 +121,10 @@ impl Pending {
 impl Drop for Pending {
     fn drop(&mut self) {
         if self.state.is_complete() {
+            return;
+        }
+        if self.custody_lost {
+            self.state.record_complete();
             return;
         }
         if !self.state.direct_reaped {
@@ -159,6 +179,7 @@ impl SupervisionStrategy for LinuxSubreaperStrategy {
             child,
             pid: None,
             state: GroupCleanupState::new(false),
+            custody_lost: false,
         }
     }
 
@@ -202,6 +223,7 @@ impl SupervisionStrategy for LinuxSubreaperStrategy {
             child,
             pid: Some(pid),
             state: GroupCleanupState::new(group_scoped),
+            custody_lost: false,
         }
     }
 

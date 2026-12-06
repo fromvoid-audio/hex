@@ -312,8 +312,14 @@ pub(crate) fn run_supervised<S: SupervisionStrategy>(
             }
         }
         if sent == input.len() && !write_closed {
-            if protocol.shutdown(std::net::Shutdown::Write).is_err() {
-                cause = Some("request close failed".into());
+            match protocol.shutdown(std::net::Shutdown::Write) {
+                Ok(()) => {}
+                Err(e)
+                    if matches!(
+                        e.kind(),
+                        std::io::ErrorKind::NotConnected | std::io::ErrorKind::BrokenPipe
+                    ) => {}
+                Err(_) => cause = Some("request close failed".into()),
             }
             write_closed = true;
         }
@@ -483,12 +489,16 @@ pub struct DirectPending {
     direct_reaped: bool,
     complete: bool,
     group_scoped: bool,
+    custody_lost: bool,
 }
 
 impl DirectPending {
     pub fn poll(&mut self) -> Result<bool, String> {
         if self.complete {
             return Ok(true);
+        }
+        if self.custody_lost {
+            return Err("direct child custody lost".into());
         }
         if let Some(pid) = self.pid {
             let state = loop {
@@ -498,7 +508,10 @@ impl DirectPending {
                 ) {
                     Ok(value) => break value,
                     Err(rustix::io::Errno::INTR) => continue,
-                    Err(_) => return Err("direct child observation failed".into()),
+                    Err(_) => {
+                        self.custody_lost = true;
+                        return Err("direct child observation failed".into());
+                    }
                 }
             };
             if state.is_none() {
@@ -508,7 +521,10 @@ impl DirectPending {
                 match self.child.wait() {
                     Ok(_) => break,
                     Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
-                    Err(_) => return Err("direct child wait failed".into()),
+                    Err(_) => {
+                        self.custody_lost = true;
+                        return Err("direct child wait failed".into());
+                    }
                 }
             }
         } else {
@@ -517,7 +533,10 @@ impl DirectPending {
                 match self.child.try_wait() {
                     Ok(status) => break status,
                     Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
-                    Err(_) => return Err("unidentified child wait failed".into()),
+                    Err(_) => {
+                        self.custody_lost = true;
+                        return Err("unidentified child wait failed".into());
+                    }
                 }
             };
             if status.is_none() {
@@ -541,6 +560,10 @@ impl DirectPending {
 
 impl Drop for DirectPending {
     fn drop(&mut self) {
+        if self.custody_lost {
+            self.complete = true;
+            return;
+        }
         if !self.direct_reaped {
             let _ = kill_unreaped_child(&mut self.child);
             loop {
@@ -583,6 +606,7 @@ impl SupervisionStrategy for DirectChildStrategy {
             direct_reaped: false,
             complete: false,
             group_scoped: false,
+            custody_lost: false,
         }
     }
 
@@ -632,6 +656,7 @@ impl SupervisionStrategy for DirectChildStrategy {
             direct_reaped: false,
             complete: false,
             group_scoped,
+            custody_lost: false,
         }
     }
 
@@ -861,6 +886,7 @@ mod tests {
             direct_reaped: false,
             complete: false,
             group_scoped: true,
+            custody_lost: false,
         };
         drop(pending);
         // After Drop completes, the direct child has been killed and reaped, so
@@ -909,5 +935,67 @@ mod tests {
         assert_eq!(output.cause, None, "unexpected failure: {:?}", output.cause);
         assert!(pending.is_none());
         assert!(output.cleanup.direct_reaped);
+    }
+
+    #[test]
+    fn fast_exiting_helper_ignores_not_connected_on_write_shutdown() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let dir = crate::test_temp::TestTempDir::new("hex-scan-supervisor-fast-exit");
+        let helper = dir.join("fast-exit.sh");
+        // Write reply directly to stdin (UnixStream::pair is full-duplex) and exit
+        // immediately so the peer closes before or right as the parent calls
+        // `protocol.shutdown(Shutdown::Write)`.
+        std::fs::write(
+            &helper,
+            "#!/bin/sh\n/usr/bin/python3 -c 'import os; os.write(0, b\"ok\")'\n",
+        )
+        .unwrap();
+        let mut perms = std::fs::metadata(&helper).unwrap().permissions();
+        perms.set_mode(0o755);
+        std::fs::set_permissions(&helper, perms).unwrap();
+
+        let (output, pending) = run_direct_child_with_options(
+            &helper,
+            Path::new("unused"),
+            1,
+            Duration::from_secs(2),
+            &[],
+            1024,
+            SupervisionOptions::default(),
+        )
+        .expect("run fast-exiting helper");
+        assert_eq!(output.cause, None, "unexpected failure: {:?}", output.cause);
+        assert_eq!(output.packet, b"ok");
+        assert!(pending.is_none());
+        assert!(output.cleanup.direct_reaped);
+    }
+
+    #[test]
+    fn direct_pending_latches_custody_lost_and_skips_kill_on_drop() {
+        let mut child = Command::new("/usr/bin/true")
+            .process_group(0)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .expect("spawn true child");
+        let pid = Pid::from_raw(i32::try_from(child.id()).unwrap()).unwrap();
+        let _ = child.wait().expect("reap externally to force ECHILD");
+
+        let mut pending = DirectPending {
+            child,
+            pid: Some(pid),
+            direct_reaped: false,
+            complete: false,
+            group_scoped: true,
+            custody_lost: false,
+        };
+        let first = pending.poll();
+        assert!(first.is_err());
+        assert!(pending.custody_lost);
+        assert_eq!(pending.poll().unwrap_err(), "direct child custody lost");
+        // Drop must return cleanly without signaling a lost/recycled PID.
+        drop(pending);
     }
 }

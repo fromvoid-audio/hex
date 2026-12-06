@@ -153,7 +153,10 @@ where
                 match lease.poll() {
                     Ok(true) => break,
                     Ok(false) => {}
-                    Err(error) => eprintln!("cleanup retained: {error}"),
+                    Err(error) => {
+                        eprintln!("cleanup retained: {error}");
+                        return Err(format!("cleanup failed after retained lease: {error}"));
+                    }
                 };
                 let timeout = rustix::event::Timespec {
                     tv_sec: 0,
