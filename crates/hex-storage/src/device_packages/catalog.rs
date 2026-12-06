@@ -46,6 +46,8 @@ impl CatalogFile {
 
 mod persistence;
 
+pub(crate) use persistence::read_regular_file_bounded;
+
 fn decode_pinned_state(
     state: &NativeDeviceState,
 ) -> Result<(PackageIdentityEnvelope, &[u8]), PackageInstallError> {
@@ -234,6 +236,7 @@ impl DevicePackageCatalog {
         // Pending generations are already hidden. Keep their catalog records
         // until removal succeeds so a transient filesystem error can be retried.
         for rec in &to_delete {
+            super::archive::validate_generation_rel_dir(&rec.generation_rel_dir)?;
             let dir = self.root.join(&rec.generation_rel_dir);
             if let Err(error) = fs::remove_dir_all(dir)
                 && error.kind() != io::ErrorKind::NotFound
@@ -264,11 +267,21 @@ impl DevicePackageCatalog {
                 "generation not installed",
             ));
         };
+        super::archive::validate_generation_rel_dir(&catalog.packages[idx].generation_rel_dir)?;
         let gen_dir = self.root.join(&catalog.packages[idx].generation_rel_dir);
         let mut tampered_path: Option<String> = None;
         for (rel, expected_sha) in &catalog.packages[idx].manifest.content_digests {
+            if super::archive::validate_relative_path(rel).is_err() {
+                tampered_path = Some(rel.clone());
+                break;
+            }
             let full = gen_dir.join(rel);
-            let Ok(bytes) = fs::read(&full) else {
+            let Ok(bytes) = persistence::read_regular_file_bounded(
+                &full,
+                MAX_ARCHIVE_BYTES,
+                "generation payload file",
+                "generation payload file exceeds MAX_ARCHIVE_BYTES",
+            ) else {
                 tampered_path = Some(rel.clone());
                 break;
             };

@@ -34,6 +34,17 @@ mod tests;
 
 pub use archive::{encode_hexdevice_archive, sha256_hex};
 pub use catalog::DevicePackageCatalog;
+pub(crate) use catalog::read_regular_file_bounded;
+
+/// Validate archive structure, digests, and provenance policy without writing
+/// to disk, returning the validated `(type_id, device_kind)` pair.
+pub(crate) fn validate_archive_identity(
+    archive_bytes: &[u8],
+    policy: &AdmissionPolicy,
+) -> Result<(String, u32), PackageInstallError> {
+    let parsed = archive::parse_and_validate_archive(archive_bytes, policy)?;
+    Ok((parsed.manifest.type_id, parsed.manifest.device_kind))
+}
 
 use hex_lattice_contract::package_abi::{ManifestVersions, PackageIdentityEnvelope};
 use serde::{Deserialize, Serialize};

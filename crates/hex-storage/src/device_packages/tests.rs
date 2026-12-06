@@ -970,3 +970,170 @@ fn catalog_lock_uses_nonblocking_shared_reads_refuses_symlinks_and_unlocks_on_dr
         assert_eq!(fs::read(&decoy).unwrap(), b"untouched");
     }
 }
+
+#[test]
+fn catalog_rejects_escaped_generation_rel_dir_content_digests_and_symlinks() {
+    let tmp = TempLib::new("catalog_escape");
+    let lib_root = tmp.0.join("lib");
+    let victim_dir = tmp.0.join("victim_dir");
+    fs::create_dir_all(&victim_dir).unwrap();
+    let victim_file = victim_dir.join("precious.txt");
+    fs::write(&victim_file, b"keep-me").unwrap();
+
+    let catalog = DevicePackageCatalog::open_and_recover(&lib_root).unwrap();
+    let (policy, auth) = test_policy();
+    let archive = make_valid_archive("hex.factory", "hex.pkg.utility", (1, 0, 0), 7, &auth);
+    let InstallOutcome::Installed(rec) = catalog.install_bytes(&archive, &policy, None).unwrap()
+    else {
+        panic!("expected fresh install");
+    };
+    let catalog_path = lib_root.join("catalog.json");
+    let orig_json = fs::read_to_string(&catalog_path).unwrap();
+
+    // 1. Escaped generation_rel_dir with removal_pending = true must be rejected
+    //    without deleting the outside victim directory.
+    let mut tampered: serde_json::Value = serde_json::from_str(&orig_json).unwrap();
+    tampered["packages"][0]["generation_rel_dir"] = serde_json::json!("../victim_dir");
+    tampered["packages"][0]["removal_pending"] = serde_json::json!(true);
+    fs::write(&catalog_path, serde_json::to_vec(&tampered).unwrap()).unwrap();
+    assert!(matches!(
+        catalog.reclaim_pending_removals(|_| false),
+        Err(PackageInstallError::InvalidPath(_))
+    ));
+    assert!(matches!(
+        catalog.list(),
+        Err(PackageInstallError::InvalidPath(_))
+    ));
+    assert_eq!(fs::read(&victim_file).unwrap(), b"keep-me");
+
+    // 2. Escaped content_digests key must be rejected on catalog load.
+    let mut tampered_digest: serde_json::Value = serde_json::from_str(&orig_json).unwrap();
+    tampered_digest["packages"][0]["manifest"]["content_digests"] = serde_json::json!({
+        "../../victim_dir/precious.txt": sha256_hex(b"keep-me")
+    });
+    fs::write(&catalog_path, serde_json::to_vec(&tampered_digest).unwrap()).unwrap();
+    assert!(matches!(
+        catalog.verify_generation_integrity("hex.pkg.utility", (1, 0, 0)),
+        Err(PackageInstallError::InvalidPath(_))
+    ));
+
+    // 3. Escaped native_module_rel_path must be rejected on catalog load.
+    let mut tampered_native: serde_json::Value = serde_json::from_str(&orig_json).unwrap();
+    tampered_native["packages"][0]["native_module_rel_path"] =
+        serde_json::json!("../victim_dir/precious.txt");
+    fs::write(&catalog_path, serde_json::to_vec(&tampered_native).unwrap()).unwrap();
+    assert!(matches!(
+        catalog.list(),
+        Err(PackageInstallError::InvalidPath(_))
+    ));
+
+    // 4. Restore valid catalog, then replace generation dir with a symlink to victim_dir.
+    #[cfg(unix)]
+    {
+        fs::write(&catalog_path, &orig_json).unwrap();
+        let gen_dir = lib_root.join(&rec.generation_rel_dir);
+        fs::remove_dir_all(&gen_dir).unwrap();
+        std::os::unix::fs::symlink(&victim_dir, &gen_dir).unwrap();
+        assert!(matches!(
+            catalog.list(),
+            Err(PackageInstallError::InvalidManifest(_))
+        ));
+        assert!(matches!(
+            catalog.reclaim_pending_removals(|_| false),
+            Err(PackageInstallError::InvalidManifest(_))
+        ));
+        assert_eq!(fs::read(&victim_file).unwrap(), b"keep-me");
+    }
+}
+
+#[test]
+fn signed_distribution_fails_closed_even_with_allowlisted_key_and_64_hex_signature() {
+    let tmp = TempLib::new("signed_dist_fail_closed");
+    let catalog = DevicePackageCatalog::open_and_recover(&tmp.0).unwrap();
+
+    let native = dummy_native_slice(3);
+    let mut digests = BTreeMap::new();
+    digests.insert("bin/device.dylib".to_owned(), sha256_hex(&native));
+    let manifest = PackageManifest {
+        schema_version: 1,
+        publisher_id: "hex.factory".to_owned(),
+        type_id: "hex.pkg.utility".to_owned(),
+        display_name: "utility".to_owned(),
+        package_major: 1,
+        package_minor: 0,
+        package_patch: 0,
+        state_version: 1,
+        abi_version: PACKAGE_ABI_VERSION_V1,
+        ui_version: 1,
+        device_kind: DEVICE_KIND_AUDIO_EFFECT,
+        capabilities: CAP_AUDIO_EFFECT | CAP_PARAMETER_EVENTS | CAP_ZERO_LATENCY,
+        target_os: std::env::consts::OS.to_owned(),
+        target_arch: std::env::consts::ARCH.to_owned(),
+        min_os_version: "14.0".to_owned(),
+        native_module_path: "bin/device.dylib".to_owned(),
+        ui_schema_path: None,
+        presets: Vec::new(),
+        assets: Vec::new(),
+        native_dependencies: Vec::new(),
+        content_digests: digests,
+        provenance: PackageProvenance::SignedDistribution {
+            publisher_key_id: "prod-key-1".to_owned(),
+            signature_hex: "0".repeat(64),
+        },
+    };
+    let archive = encode_hexdevice_archive(
+        &manifest,
+        &[(
+            "bin/device.dylib",
+            ArchiveEntryKind::RegularFile,
+            ArchiveCompression::Stored,
+            native.len(),
+            native.as_slice(),
+        )],
+    )
+    .unwrap();
+
+    let mut policy = AdmissionPolicy::host_default();
+    policy.allow_distribution_key("hex.factory", "prod-key-1");
+
+    let err = catalog
+        .install_bytes(&archive, &policy, None)
+        .expect_err("forged SignedDistribution must fail closed");
+    assert!(
+        matches!(err, PackageInstallError::UntrustedProvenance(_)),
+        "expected UntrustedProvenance, got {err:?}"
+    );
+    assert!(catalog.list().unwrap().is_empty());
+}
+
+#[cfg(unix)]
+#[test]
+fn install_file_and_catalog_read_refuse_symlinks() {
+    let tmp = TempLib::new("symlink_install");
+    let lib_root = tmp.0.join("lib");
+    let catalog = DevicePackageCatalog::open_and_recover(&lib_root).unwrap();
+    let (policy, auth) = test_policy();
+    let archive = make_valid_archive("hex.factory", "hex.pkg.utility", (1, 0, 0), 9, &auth);
+
+    let real_archive = tmp.0.join("real.hexdevice");
+    fs::write(&real_archive, &archive).unwrap();
+    let link_archive = tmp.0.join("link.hexdevice");
+    std::os::unix::fs::symlink(&real_archive, &link_archive).unwrap();
+
+    // Symlink source archive must be rejected via O_NOFOLLOW.
+    let err = catalog
+        .install_file(&link_archive, &policy, None)
+        .expect_err("symlink source archive must fail");
+    assert!(matches!(err, PackageInstallError::Io(_)));
+    assert!(catalog.list().unwrap().is_empty());
+
+    // Valid regular file installs cleanly.
+    let _ = catalog.install_file(&real_archive, &policy, None).unwrap();
+
+    // Replacing catalog.json with a symlink must fail closed on read.
+    let catalog_path = lib_root.join("catalog.json");
+    let moved_catalog = tmp.0.join("external_catalog.json");
+    fs::rename(&catalog_path, &moved_catalog).unwrap();
+    std::os::unix::fs::symlink(&moved_catalog, &catalog_path).unwrap();
+    assert!(matches!(catalog.list(), Err(PackageInstallError::Io(_))));
+}
