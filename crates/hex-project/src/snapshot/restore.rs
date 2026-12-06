@@ -427,8 +427,8 @@ impl Project {
             candidate.return_feeds = return_feeds;
             candidate.audio_feeds = audio_feeds;
             candidate.midi_routes = midi_routes;
-            project.routing = Self::validate_return_feed_snapshot(&candidate)?.into();
-            project.adopt_playable_snapshot(&candidate)?;
+            project.routing = project.validate_return_feeds_only(&candidate, &ids)?.into();
+            project.adopt_playable_snapshot_with_ids(&candidate, &ids)?;
         } else if project.has_custom_track_io() {
             project.validate_playable_routes()?;
         }

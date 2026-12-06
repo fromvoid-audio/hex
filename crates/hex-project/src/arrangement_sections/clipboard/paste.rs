@@ -395,6 +395,11 @@ pub(in crate::arrangement_sections) fn paste(
     gap_name: String,
     gap_color: ElementColor,
 ) -> Result<Created, Invalid> {
+    if project.has_frozen_tracks() {
+        return Err(Invalid(
+            "unfreeze tracks before editing arrangement sections",
+        ));
+    }
     for (id, expected) in &clipboard.assets {
         if project.asset(*id) != Some(expected) {
             return Err(Invalid(
@@ -443,6 +448,7 @@ pub(in crate::arrangement_sections) fn paste(
 
     let mut tracks = Vec::new();
     let mut gain_units = 0_usize;
+    let mut mixer_units = 0_usize;
     tracks
         .try_reserve_exact(project.tracks.len())
         .map_err(|_| Invalid("could not reserve pasted section track plan"))?;
@@ -451,6 +457,11 @@ pub(in crate::arrangement_sections) fn paste(
         .mark_types()
         .iter()
         .map(crate::MarkType::id)
+        .collect();
+    let valid_returns: std::collections::BTreeSet<_> = project
+        .return_tracks()
+        .iter()
+        .map(crate::ReturnTrack::id)
         .collect();
     for source in &project.tracks {
         let captured = clipboard
@@ -477,6 +488,24 @@ pub(in crate::arrangement_sections) fn paste(
             .checked_add(track.gain_lane.units()?)
             .filter(|&units| units <= crate::MAX_GAIN_POINTS)
             .ok_or(Invalid("project gain envelope point limit reached"))?;
+        super::super::mixer_and_mutes::paste_track_mixer_and_mutes(
+            &mut track,
+            super::super::mixer_and_mutes::PasteWindow {
+                at,
+                end: plan.end,
+                length: clipboard.length,
+                start_frame,
+                frame_length,
+            },
+            &valid_returns,
+            captured.map(|item| &item.mixer_and_mutes),
+        )?;
+        mixer_units = mixer_units
+            .checked_add(super::super::mixer_and_mutes::track_mixer_point_count(
+                &track,
+            )?)
+            .filter(|&units| units <= crate::MAX_MIXER_AUTOMATION_POINTS)
+            .ok_or(Invalid("project mixer automation point limit reached"))?;
 
         let mut audio = super::splice::transform_audio(
             source.clips(),

@@ -2074,3 +2074,129 @@ fn whole_group_in_place_collapse_succeeds_at_max_tracks_limit() {
     assert!(!editor.project().track(group).unwrap().is_group());
     assert!(editor.project().track(child).is_none());
 }
+
+#[test]
+fn in_place_bounce_clears_track_midi_processor_and_undo_restores_it() {
+    let mut editor = crate::Editor::new(Project::new(48_000).unwrap(), 16).unwrap();
+    let Created::Track(track) = editor
+        .execute(Command::from(crate::MidiCommand::AddMidiTrack {
+            name: "synth".into(),
+        }))
+        .unwrap()
+    else {
+        panic!("midi track");
+    };
+    editor
+        .execute(Command::from(crate::DeviceCommand::InsertMidiProcessor {
+            track,
+            state: hex_lattice_contract::NativeDeviceState::new(
+                hex_lattice_contract::DeviceTypeId::from_static("hex.midi.pitch"),
+                1,
+                vec![],
+            )
+            .unwrap(),
+        }))
+        .unwrap();
+    editor
+        .execute(Command::from(crate::DeviceCommand::InsertInstrument {
+            track,
+            state: hex_lattice_contract::NativeDeviceState::new(
+                hex_lattice_contract::DeviceTypeId::from_static("hex.instrument.subtractive"),
+                1,
+                vec![],
+            )
+            .unwrap(),
+        }))
+        .unwrap();
+    let Created::Clip(_clip) = editor
+        .execute(Command::from(crate::MidiCommand::PlaceMidiClip {
+            track,
+            start: crate::BeatTime::ZERO,
+            length: crate::BeatTime::from_quarters(1).unwrap(),
+        }))
+        .unwrap()
+    else {
+        panic!("midi clip");
+    };
+    assert!(
+        editor
+            .project()
+            .track(track)
+            .unwrap()
+            .midi_processor()
+            .is_some()
+    );
+
+    // 1. Whole-track in-place bounce clears midi_processor; Undo restores it.
+    let plan = editor
+        .project()
+        .plan_arrangement_bounce(&BounceTarget::Track(track), true)
+        .unwrap();
+    let frames = plan[0].end - plan[0].start;
+    editor
+        .execute(Command::from(crate::ClipCommand::CommitArrangementBounce {
+            target: BounceTarget::Track(track),
+            in_place: true,
+            adoption: BounceAdoption::NewTracks,
+            files: vec![BounceFile {
+                source: BounceSource::Arrangement,
+                track,
+                start: plan[0].start,
+                frames,
+                path: "flat_whole.wav".into(),
+            }],
+        }))
+        .unwrap();
+    assert!(
+        editor
+            .project()
+            .track(track)
+            .unwrap()
+            .midi_processor()
+            .is_none(),
+        "whole-track in-place bounce must clear baked midi_processor"
+    );
+    assert!(editor.undo());
+    assert!(
+        editor
+            .project()
+            .track(track)
+            .unwrap()
+            .midi_processor()
+            .is_some()
+    );
+
+    // 2. Multi-track in-place bounce also clears midi_processor; Undo restores it.
+    editor
+        .execute(Command::from(crate::ClipCommand::CommitArrangementBounce {
+            target: BounceTarget::Tracks(vec![track]),
+            in_place: true,
+            adoption: BounceAdoption::NewTracks,
+            files: vec![BounceFile {
+                source: BounceSource::Arrangement,
+                track,
+                start: plan[0].start,
+                frames,
+                path: "flat_tracks.wav".into(),
+            }],
+        }))
+        .unwrap();
+    assert!(
+        editor
+            .project()
+            .track(track)
+            .unwrap()
+            .midi_processor()
+            .is_none(),
+        "multi-track in-place bounce must clear baked midi_processor"
+    );
+    assert!(editor.undo());
+    assert!(
+        editor
+            .project()
+            .track(track)
+            .unwrap()
+            .midi_processor()
+            .is_some()
+    );
+}

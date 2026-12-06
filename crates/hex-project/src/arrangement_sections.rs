@@ -441,9 +441,11 @@ mod append;
 pub(crate) mod auto_first;
 mod clipboard;
 mod color;
+mod group_mutes;
 #[cfg(test)]
 mod linked_scene_tests;
 mod meter;
+mod mixer_and_mutes;
 mod move_beyond_end;
 mod reorder;
 mod replace;

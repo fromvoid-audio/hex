@@ -129,7 +129,7 @@ fn assemble_points(
         if let Some(end) = previous_end
             && points
                 .last()
-                .is_some_and(|point| point.outgoing == AutomationInterpolation::Linear)
+                .is_some_and(|point| point.outgoing != AutomationInterpolation::Step)
         {
             let (incoming, _) = base_sample(source, end, true).ok_or(Invalid(
                 "missing incoming device automation section boundary",
@@ -471,7 +471,7 @@ fn splice_pasted_points(
             && at > BeatTime::ZERO
             && points
                 .last()
-                .is_some_and(|point| point.outgoing == AutomationInterpolation::Linear)
+                .is_some_and(|point| point.outgoing != AutomationInterpolation::Step)
         {
             let (incoming, _) = base_sample(source, at, true)
                 .ok_or(Invalid("missing device automation prefix boundary"))?;
@@ -529,7 +529,7 @@ fn splice_pasted_points(
         if let Some(incoming) = inserted_end_incoming
             && points
                 .last()
-                .is_some_and(|point| point.outgoing == AutomationInterpolation::Linear)
+                .is_some_and(|point| point.outgoing != AutomationInterpolation::Step)
             && incoming != suffix_val
         {
             points.push(AutomationPoint {
@@ -565,7 +565,7 @@ fn splice_pasted_points(
     } else if let Some(incoming) = inserted_end_incoming
         && points
             .last()
-            .is_some_and(|point| point.outgoing == AutomationInterpolation::Linear)
+            .is_some_and(|point| point.outgoing != AutomationInterpolation::Step)
     {
         points.push(AutomationPoint {
             beat: end,

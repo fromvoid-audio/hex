@@ -112,7 +112,27 @@ impl Project {
         legacy.audio_feeds.clear();
         legacy.midi_routes.clear();
         let mut base = Self::from_snapshot(legacy)?;
-        let mut seen = existing_ids(snapshot);
+        let existing = existing_ids(snapshot);
+        let feeds = base.validate_return_feeds_only(snapshot, &existing)?;
+        base.routing = feeds.clone().into();
+        base.adopt_playable_snapshot_with_ids(snapshot, &existing)?;
+        Ok(feeds)
+    }
+
+    pub(crate) fn validate_return_feeds_only(
+        &self,
+        snapshot: &Snapshot,
+        existing: &BTreeSet<u64>,
+    ) -> Result<Vec<ReturnFeed>, Invalid> {
+        if snapshot.audio_feeds.len() > crate::MAX_AUDIO_FEEDS
+            || snapshot.midi_routes.len() > crate::MAX_MIDI_ROUTES
+        {
+            return Err(Invalid("authored routing edge limit reached"));
+        }
+        if snapshot.return_feeds.len() > MAX_RETURN_FEEDS {
+            return Err(Invalid("return feed limit reached"));
+        }
+        let mut seen = existing.clone();
         seen.extend(snapshot.audio_feeds.iter().map(|r| r.id));
         seen.extend(snapshot.midi_routes.iter().map(|r| r.id));
         let mut pairs = BTreeSet::new();
@@ -129,13 +149,13 @@ impl Project {
                     "stored return feed gain must be positive and within 0..2",
                 ));
             }
-            let source = base
+            let source = self
                 .return_tracks()
                 .iter()
                 .find(|r| r.id().value() == feed.source)
                 .ok_or(Invalid("return feed owner no longer exists"))?
                 .id();
-            let destination = base
+            let destination = self
                 .return_tracks()
                 .iter()
                 .find(|r| r.id().value() == feed.destination)
@@ -156,9 +176,7 @@ impl Project {
                 signal: RoutingSignal::Audio { channels: 2 },
             });
         }
-        base.validate_routing_proposal(&edges)?;
-        base.routing = feeds.clone().into();
-        base.adopt_playable_snapshot(snapshot)?;
+        self.validate_routing_proposal(&edges)?;
         Ok(feeds)
     }
 
@@ -180,7 +198,22 @@ impl Project {
 
 pub(crate) fn existing_ids(snapshot: &Snapshot) -> BTreeSet<u64> {
     let mut ids = BTreeSet::new();
+    for source in &snapshot.aliases.sources {
+        ids.insert(source.id);
+        if let crate::AliasContentSnapshot::Midi { notes, .. } = &source.content {
+            ids.extend(notes.iter().map(|n| n.id));
+        }
+    }
+    ids.extend(snapshot.arrangement_sections.iter().map(|s| s.id));
+    ids.extend(snapshot.arrangement_locators.iter().map(|l| l.id));
+    ids.extend(snapshot.mark_types.iter().map(|m| m.id));
     ids.extend(snapshot.assets.iter().map(|a| a.id));
+    ids.extend(snapshot.main_devices.iter().map(|d| d.id));
+    for source in &snapshot.native_sources {
+        ids.insert(source.id);
+        ids.extend(source.devices.iter().map(|d| d.id));
+    }
+    ids.extend(snapshot.track_midi_processors.iter().map(|p| p.device.id));
     for track in &snapshot.tracks {
         ids.insert(track.id);
         ids.extend(track.devices.iter().map(|d| d.id));
@@ -422,5 +455,129 @@ mod tests {
         );
         assert!(history.redo());
         assert!(history.project().authored_routing().is_empty());
+    }
+
+    #[test]
+    fn route_ids_reject_collisions_with_all_snapshot_entity_families() {
+        let (mut editor, returns) = fixture(2);
+        let Created::Track(track) = editor
+            .execute(Command::from(crate::MidiCommand::AddMidiTrack {
+                name: "synth".into(),
+            }))
+            .unwrap()
+        else {
+            panic!("midi track");
+        };
+        let Created::Track(other) = editor
+            .execute(Command::from(crate::TrackCommand::AddTrack {
+                name: "other".into(),
+            }))
+            .unwrap()
+        else {
+            panic!("other track");
+        };
+        let Created::Device(main_device) = editor
+            .execute(Command::from(crate::DeviceCommand::InsertMainDevice {
+                before: None,
+                state: hex_lattice_contract::NativeDeviceState::new(
+                    hex_lattice_contract::DeviceTypeId::from_static("hex.utility"),
+                    1,
+                    vec![],
+                )
+                .unwrap(),
+            }))
+            .unwrap()
+        else {
+            panic!("main device");
+        };
+        let Created::Device(midi_proc) = editor
+            .execute(Command::from(crate::DeviceCommand::InsertMidiProcessor {
+                track,
+                state: hex_lattice_contract::NativeDeviceState::new(
+                    hex_lattice_contract::DeviceTypeId::from_static("hex.midi.pitch"),
+                    1,
+                    vec![],
+                )
+                .unwrap(),
+            }))
+            .unwrap()
+        else {
+            panic!("midi processor");
+        };
+        let Created::ArrangementSection(section) = editor
+            .execute(Command::from(
+                crate::SectionCommand::AddArrangementSection {
+                    name: "intro".into(),
+                    color: crate::ElementColor::Cyan,
+                    start: crate::BeatTime::ZERO,
+                    end: crate::BeatTime::from_quarters(4).unwrap(),
+                },
+            ))
+            .unwrap()
+        else {
+            panic!("section");
+        };
+        let Created::ArrangementLocator(locator) = editor
+            .execute(Command::from(
+                crate::SectionCommand::AddArrangementLocator { frame: 0 },
+            ))
+            .unwrap()
+        else {
+            panic!("locator");
+        };
+        let Created::MarkType(mark_type) = editor
+            .execute(Command::from(crate::TrackCommand::AddMarkType {
+                name: "cue".into(),
+                color: crate::ElementColor::Cyan,
+            }))
+            .unwrap()
+        else {
+            panic!("mark type");
+        };
+
+        let mut base = editor
+            .project()
+            .snapshot()
+            .with_return_feed(returns[0], returns[1], 0.5)
+            .unwrap();
+        let audio_route_id = base.next_id;
+        base.next_id += 1;
+        base.audio_feeds.push(crate::AudioFeedSnapshot {
+            id: audio_route_id,
+            source: RoutingOwner::Track(track),
+            destination: other.value(),
+            gain: 0.75,
+        });
+        assert!(Project::from_snapshot(base.clone()).is_ok());
+
+        for colliding in [
+            main_device.value(),
+            midi_proc.value(),
+            section.value(),
+            locator.value(),
+            mark_type.value(),
+        ] {
+            let mut bad_return = base.clone();
+            bad_return.return_feeds[0].id = colliding;
+            assert!(
+                Project::validate_return_feed_snapshot(&bad_return).is_err(),
+                "validate_return_feed_snapshot must reject return feed id colliding with {colliding}"
+            );
+            assert!(
+                Project::from_snapshot(bad_return).is_err(),
+                "from_snapshot must reject return feed id colliding with {colliding}"
+            );
+
+            let mut bad_audio = base.clone();
+            bad_audio.audio_feeds[0].id = colliding;
+            assert!(
+                Project::validate_return_feed_snapshot(&bad_audio).is_err(),
+                "validate_return_feed_snapshot must reject audio feed id colliding with {colliding}"
+            );
+            assert!(
+                Project::from_snapshot(bad_audio).is_err(),
+                "from_snapshot must reject audio feed id colliding with {colliding}"
+            );
+        }
     }
 }

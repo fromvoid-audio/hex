@@ -444,6 +444,11 @@ fn reorder_preview(
     if preview.is_noop() {
         return Ok(Created::None);
     }
+    if project.has_frozen_tracks() {
+        return Err(Invalid(
+            "unfreeze tracks before editing arrangement sections",
+        ));
+    }
     if !placing_copy && project.has_device_automation() {
         return Err(Invalid(crate::AUTOMATION_EDIT_UNSUPPORTED));
     }
@@ -472,6 +477,7 @@ fn reorder_preview(
         .count();
     let mut notes = crate::midi::NoteBudget::with_session(project)?;
     let mut gain_units = 0_usize;
+    let mut mixer_units = 0_usize;
     let mut tracks = Vec::new();
     tracks
         .try_reserve_exact(project.tracks.len())
@@ -488,6 +494,22 @@ fn reorder_preview(
             .checked_add(track.gain_lane.units()?)
             .filter(|n| *n <= crate::MAX_GAIN_POINTS)
             .ok_or(Invalid("project gain envelope point limit reached"))?;
+        super::mixer_and_mutes::transform_track_mixer_for_reorder(&mut track, &preview)?;
+        mixer_units = mixer_units
+            .checked_add(super::mixer_and_mutes::track_mixer_point_count(&track)?)
+            .filter(|n| *n <= crate::MAX_MIXER_AUTOMATION_POINTS)
+            .ok_or(Invalid("project mixer automation point limit reached"))?;
+        if track.is_group() {
+            track.group_output_mutes = super::mixer_and_mutes::reorder_group_mutes(
+                track.group_output_mutes(),
+                [
+                    frame_permutation.start,
+                    frame_permutation.end,
+                    frame_permutation.target,
+                ],
+                |frame| frame_permutation.map(frame),
+            )?;
+        }
         let audio = reorder_audio(
             track.clips(),
             &preview,
