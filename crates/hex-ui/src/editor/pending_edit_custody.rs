@@ -37,6 +37,7 @@ pub(in crate::editor) enum PendingEditCategory {
     TrackClipboard,
     EmptyTracks,
     LocatorAdds,
+    LocatorMove,
     GroupCopy,
     CommittedPasteView,
     CommittedTimeRangeCopyView,
@@ -50,6 +51,7 @@ pub(in crate::editor) enum PendingEditCategory {
     AudioLoopGesture,
     ClipMove,
     ClipPaint,
+    FocalBrush,
     Section,
     TrackReorder,
     MidiDrag,
@@ -63,6 +65,8 @@ pub(in crate::editor) enum PendingEditCategory {
     LoopRail,
     SectionLaunchAfterLoop,
     BrowserInsertions,
+    SampleDrop,
+    ProjectRate,
 }
 
 impl PendingEditCategory {
@@ -78,6 +82,7 @@ impl PendingEditCategory {
         Self::TrackClipboard,
         Self::EmptyTracks,
         Self::LocatorAdds,
+        Self::LocatorMove,
         Self::GroupCopy,
         Self::CommittedPasteView,
         Self::CommittedTimeRangeCopyView,
@@ -91,6 +96,7 @@ impl PendingEditCategory {
         Self::AudioLoopGesture,
         Self::ClipMove,
         Self::ClipPaint,
+        Self::FocalBrush,
         Self::Section,
         Self::TrackReorder,
         Self::MidiDrag,
@@ -104,6 +110,8 @@ impl PendingEditCategory {
         Self::LoopRail,
         Self::SectionLaunchAfterLoop,
         Self::BrowserInsertions,
+        Self::SampleDrop,
+        Self::ProjectRate,
     ];
 
     /// Subset of categories that support idle-queue abandonment retirement during tick.
@@ -327,6 +335,7 @@ impl EditorView {
                 had
             }
             PendingEditCategory::LocatorAdds => self.timeline_nav.locators.clear_adds(),
+            PendingEditCategory::LocatorMove => self.timeline_nav.locators.refuse(),
             PendingEditCategory::GroupCopy => {
                 self.pending_edits.pending_group_copy.take().is_some()
             }
@@ -342,12 +351,13 @@ impl EditorView {
             PendingEditCategory::AudioEvents => self.retire_pending_audio_events(),
             PendingEditCategory::ClipLoop => self.retire_pending_clip_loop(),
             PendingEditCategory::Bypass => self.clear_pending_bypass(),
-            PendingEditCategory::MixerEdit => self.retire_abandoned_mixer_edit(),
+            PendingEditCategory::MixerEdit => self.retire_pending_mixer_edit(),
             PendingEditCategory::ModulationTargetDrag => self.cancel_modulation_target_drag(),
             PendingEditCategory::ModulationDepth => self.retire_pending_modulation_depth(),
             PendingEditCategory::AudioLoopGesture => self.cancel_audio_loop_gesture(),
             PendingEditCategory::ClipMove => self.retire_pending_clip_move(),
             PendingEditCategory::ClipPaint => self.retire_pending_clip_paint(),
+            PendingEditCategory::FocalBrush => self.retire_pending_focal_brush(),
             PendingEditCategory::Section => self.retire_pending_section(),
             PendingEditCategory::TrackReorder => self.retire_pending_track_reorder(),
             PendingEditCategory::MidiDrag => self.retire_pending_midi_drag(),
@@ -357,7 +367,9 @@ impl EditorView {
             PendingEditCategory::Gain => self.retire_pending_gain(),
             PendingEditCategory::DeviceAutomation => self.retire_pending_device_automation(),
             PendingEditCategory::EqCreations => self.retire_all_eq_creations(),
-            PendingEditCategory::DeviceDuplicate => self.retire_abandoned_device_duplicate(),
+            PendingEditCategory::DeviceDuplicate => {
+                self.device_panel.pending_duplicate.take().is_some()
+            }
             PendingEditCategory::LoopRail => self.interaction.pending_loop.take().is_some(),
             PendingEditCategory::SectionLaunchAfterLoop => {
                 self.interaction.section_launch_after_loop.take().is_some()
@@ -367,6 +379,17 @@ impl EditorView {
                 let had = !self.browser.pending_insertions.is_empty();
                 self.browser.pending_insertions.clear();
                 had
+            }
+            PendingEditCategory::SampleDrop => self.browser.pending_sample_drop.take().is_some(),
+            PendingEditCategory::ProjectRate => {
+                if self.settings.project_rate.is_pending() {
+                    self.settings
+                        .project_rate
+                        .refused("project worker stopped".into());
+                    true
+                } else {
+                    false
+                }
             }
         }
     }
@@ -416,6 +439,8 @@ impl EditorView {
             | PendingEditCategory::ModulationTargetDrag
             | PendingEditCategory::AudioLoopGesture
             | PendingEditCategory::ClipPaint
+            | PendingEditCategory::FocalBrush
+            | PendingEditCategory::LocatorMove
             | PendingEditCategory::Section
             | PendingEditCategory::TrackReorder
             | PendingEditCategory::Gain
@@ -423,7 +448,9 @@ impl EditorView {
             | PendingEditCategory::EqCreations
             | PendingEditCategory::LoopRail
             | PendingEditCategory::SectionLaunchAfterLoop
-            | PendingEditCategory::BrowserInsertions => false,
+            | PendingEditCategory::BrowserInsertions
+            | PendingEditCategory::SampleDrop
+            | PendingEditCategory::ProjectRate => false,
         }
     }
 }
@@ -510,6 +537,112 @@ mod tests {
             assert_eq!(view.pending_edits.active_count(), 0);
             assert!(view.interaction.pending_clip_activation.is_none());
             assert!(view.pending_edits.submitted_clip_cuts.is_empty());
+        });
+    }
+
+    #[gpui::test]
+    fn refuse_device_gesture_barriers_clears_save_and_open_persistence_flags(
+        cx: &mut TestAppContext,
+    ) {
+        let (project, _, _, _) = audio_project();
+        let (window, editor) = editor_window(cx, project, Default::default());
+        let mut visual = VisualTestContext::from_window(window, cx);
+        visual.run_until_parked();
+
+        editor.update(&mut visual, |view, _| {
+            view.persistence.saving_project = true;
+            view.persistence.opening_project = true;
+            view.device_panel
+                .gesture_barriers
+                .push_back(hex_session::service::Request::SaveCurrent);
+            view.device_panel
+                .gesture_barriers
+                .push_back(hex_session::service::Request::Open(
+                    std::path::PathBuf::from("/tmp/nonexistent.hex"),
+                ));
+            view.refuse_device_gesture_barriers("device gesture busy");
+        });
+
+        editor.read_with(&visual, |view, _| {
+            assert!(view.device_panel.gesture_barriers.is_empty());
+            assert!(
+                !view.persistence.saving_project,
+                "saving_project must be cleared when SaveCurrent barrier is refused"
+            );
+            assert!(
+                !view.persistence.opening_project,
+                "opening_project must be cleared when Open barrier is refused"
+            );
+        });
+    }
+
+    #[gpui::test]
+    fn disconnect_retires_submitted_mixer_edit_and_pending_project_rate(cx: &mut TestAppContext) {
+        let (project, track, _, _) = audio_project();
+        let (window, editor) = editor_window(cx, project, Default::default());
+        let mut visual = VisualTestContext::from_window(window, cx);
+        visual.run_until_parked();
+
+        editor.update(&mut visual, |view, _| {
+            // Install an already-submitted mixer edit (not merely queued).
+            view.install_submitted_mixer_edit_for_test(track);
+            assert!(
+                view.has_pending_mixer_recovery(),
+                "expected pending mixer recovery"
+            );
+            // Install a submitted project sample-rate change.
+            let generation = view.project_generation;
+            view.settings
+                .project_rate
+                .install_pending_for_test(generation);
+            assert!(
+                view.settings.project_rate.is_pending(),
+                "expected pending project_rate"
+            );
+            // Disconnect must retire BOTH even when already submitted.
+            assert!(view.retire_all_pending_edits_on_disconnect());
+        });
+
+        editor.read_with(&visual, |view, _| {
+            assert!(
+                !view.has_pending_mixer_recovery(),
+                "submitted mixer edit must retire on worker disconnect"
+            );
+            assert!(
+                !view.settings.project_rate.is_pending(),
+                "pending project rate must retire on worker disconnect"
+            );
+        });
+    }
+
+    #[gpui::test]
+    fn early_enqueue_refusal_retires_clip_paint_preview_immediately(cx: &mut TestAppContext) {
+        let (project, track, _, _) = audio_project();
+        let (window, editor) = editor_window(cx, project, Default::default());
+        let mut visual = VisualTestContext::from_window(window, cx);
+        visual.run_until_parked();
+
+        let mut lane_point = None;
+        editor.update(&mut visual, |view, _| {
+            if let Some(lane) = view.timeline_caches.drag_lanes.get(&track).copied() {
+                let x = lane.left + lane.width * 0.25;
+                let y = lane.top + lane.height * 0.5;
+                assert!(view.begin_clip_paint(x, y, false));
+                let x2 = lane.left + lane.width * 0.5;
+                assert!(view.update_clip_paint(x2, y, false));
+                lane_point = Some((x2, y));
+                // Force enqueue() to refuse early via pending_open_path.
+                view.persistence.pending_open_path =
+                    Some(std::path::PathBuf::from("/tmp/next.hex"));
+                assert!(view.finish_clip_paint(x2, y, false));
+            }
+        });
+        assert!(lane_point.is_some(), "expected a visible arrangement lane");
+        editor.read_with(&visual, |view, _| {
+            assert!(
+                view.interaction.clip_paint_gesture.is_none(),
+                "clip paint preview must retire immediately when enqueue refuses early"
+            );
         });
     }
 }

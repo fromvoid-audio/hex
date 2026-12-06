@@ -287,24 +287,16 @@ impl EditorView {
     }
 
     pub(super) fn refuse_device_gesture_barriers(&mut self, reason: &'static str) {
-        let insertions: Vec<_> = self
-            .device_panel
-            .gesture_barriers
-            .iter()
-            .filter_map(insertion_control)
-            .collect();
-        let had_clipboard = self
-            .device_panel
-            .gesture_barriers
+        let barriers = std::mem::take(&mut self.device_panel.gesture_barriers);
+        self.device_panel.catalog_barrier.custody = None;
+        let had_clipboard = barriers
             .iter()
             .any(|request| matches!(request, Request::DeviceClipboard { .. }));
-        self.device_panel.gesture_barriers.clear();
-        self.device_panel.catalog_barrier.custody = None;
+        for request in &barriers {
+            self.retire_unsubmitted_request(request, Some(reason));
+        }
         if had_clipboard {
             self.device_panel.pending_duplicate = None;
-        }
-        for control in insertions {
-            self.retire_plugin_effect(&control, false, Some(reason));
         }
     }
 

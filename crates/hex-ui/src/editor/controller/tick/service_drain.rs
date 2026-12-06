@@ -128,6 +128,21 @@ impl EditorView {
                 "project worker stopped · new project cancelled",
             );
         }
+        while let Some(request) = self.pending_requests.pop_front() {
+            visible_change |=
+                self.retire_unsubmitted_request(&request, Some("project worker stopped"));
+        }
+        if !self.device_panel.gesture_barriers.is_empty() {
+            self.refuse_device_gesture_barriers("project worker stopped");
+            visible_change = true;
+        }
+        if std::mem::take(&mut self.persistence.saving_project) {
+            self.cancel_open_after_save();
+            visible_change = true;
+        }
+        if std::mem::take(&mut self.persistence.opening_project) {
+            visible_change = true;
+        }
         visible_change |= self.retire_all_pending_edits_on_disconnect();
         visible_change
     }
