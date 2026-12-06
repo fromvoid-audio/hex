@@ -511,9 +511,8 @@ impl PreparedParameterAutomation {
             return false;
         }
         match target {
-            DeviceAutomationTarget::HostInputGain
-            | DeviceAutomationTarget::HostOutputGain
-            | DeviceAutomationTarget::HostBypass => true,
+            DeviceAutomationTarget::HostInputGain | DeviceAutomationTarget::HostOutputGain => true,
+            DeviceAutomationTarget::HostBypass => self.has_host_bypass(),
             DeviceAutomationTarget::Parameter(id) => self.ids.binary_search(&id).is_ok(),
             DeviceAutomationTarget::Vst3 { .. } => false,
         }

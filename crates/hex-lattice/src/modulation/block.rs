@@ -320,6 +320,11 @@ impl NativeParameterAutomation for ModulationBlock<'_> {
         self.program.has_routes(parameter)
     }
 
+    fn is_live_transient_override(&self, parameter: ParameterId) -> bool {
+        self.upstream
+            .is_some_and(|input| input.is_live_transient_override(parameter))
+    }
+
     fn value_at(&self, id: ParameterId, offset: usize) -> Option<ParameterValue> {
         self.program
             .ids

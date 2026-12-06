@@ -1904,3 +1904,89 @@ fn curve_shape_produces_symmetric_inflection_free_c_curves() {
         }
     }
 }
+
+#[test]
+fn unarmed_host_bypass_transient_is_rejected_and_armed_host_bypass_applies() {
+    use crate::{
+        NativeRuntimeChain, NativeTransientBatch, NativeTransientInput, NativeTransientOperation,
+        NativeTransientValue, PreparedRuntimeInstance, ProcessorChainOwner,
+        ProcessorInstanceIdentity, StageProcessContext, StereoMatrix,
+    };
+    use hex_lattice_contract::DeviceTypeId;
+
+    let identity = ProcessorInstanceIdentity {
+        owner: ProcessorChainOwner::Track(1),
+        device_id: 11,
+    };
+    let unarmed_program = PreparedParameterAutomation::default();
+    assert!(!unarmed_program.has_host_bypass());
+    assert!(!unarmed_program.supports_transient_input(DeviceAutomationTarget::HostBypass));
+
+    let unarmed_chain = NativeRuntimeChain::new_prepared(vec![PreparedRuntimeInstance {
+        modulation: None,
+        automation: unarmed_program,
+        meter: Default::default(),
+        owner: identity.owner,
+        device_id: identity.device_id,
+        device_type: DeviceTypeId::from_static("test.host_bypass.unarmed"),
+        matrix: StereoMatrix::new([[2.0, 0.0], [0.0, 2.0]]).unwrap(),
+        bypassed: false,
+        sample_rate: 48_000,
+        configuration: None,
+        definition: None,
+    }])
+    .unwrap();
+    let op = NativeTransientOperation::Set(NativeTransientValue::HostBypass(true));
+    assert_eq!(
+        unarmed_chain.validate_transient_input(NativeTransientInput {
+            identity,
+            operation: op,
+        }),
+        Err(Error::InvalidDescriptor)
+    );
+    let batch = NativeTransientBatch::single(identity, op);
+    assert_eq!(
+        unarmed_chain.validate_transient_batch(batch),
+        Err(Error::InvalidDescriptor)
+    );
+
+    // Armed HostBypass validates Ok(true) and actually bypasses processing.
+    let mut armed_program = PreparedParameterAutomation::default();
+    armed_program
+        .arm_host_gain_input(DeviceAutomationTarget::HostBypass)
+        .unwrap();
+    assert!(armed_program.has_host_bypass());
+    assert!(armed_program.supports_transient_input(DeviceAutomationTarget::HostBypass));
+
+    let mut armed_chain = NativeRuntimeChain::new_prepared(vec![PreparedRuntimeInstance {
+        modulation: None,
+        automation: armed_program,
+        meter: Default::default(),
+        owner: identity.owner,
+        device_id: identity.device_id,
+        device_type: DeviceTypeId::from_static("test.host_bypass.armed"),
+        matrix: StereoMatrix::new([[2.0, 0.0], [0.0, 2.0]]).unwrap(),
+        bypassed: false,
+        sample_rate: 48_000,
+        configuration: None,
+        definition: None,
+    }])
+    .unwrap();
+    assert_eq!(armed_chain.validate_transient_batch(batch), Ok(true));
+    armed_chain.begin_block();
+    let mut frames = [[0.25, -0.25]; 8];
+    armed_chain
+        .process_range_tapped_with_context(
+            0..1,
+            &mut frames,
+            StageProcessContext::new(0, None, None).with_transient_batch(Some(&batch)),
+            &mut |_, _, _, _, _, _| {},
+        )
+        .unwrap();
+    armed_chain.commit_block();
+    assert_eq!(
+        frames,
+        [[0.25, -0.25]; 8],
+        "armed HostBypass(true) transient batch must bypass the 2x matrix"
+    );
+}

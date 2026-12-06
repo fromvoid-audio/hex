@@ -151,11 +151,22 @@ impl<'a> TransientBatchAutomation<'a> {
         upstream: Option<&'a dyn NativeParameterAutomation>,
         batch: &NativeTransientBatch,
     ) -> Result<Option<Self>, DeviceContractError> {
+        Self::from_batch_filtered(upstream, batch, |_| true)
+    }
+
+    /// Build a merged view for provider `Set(Parameter)` operations matching
+    /// `include`; returns `Ok(None)` when no matching `Set` ops exist.
+    pub(crate) fn from_batch_filtered(
+        upstream: Option<&'a dyn NativeParameterAutomation>,
+        batch: &NativeTransientBatch,
+        mut include: impl FnMut(ParameterId) -> bool,
+    ) -> Result<Option<Self>, DeviceContractError> {
         let mut overrides =
             [(ParameterId::from_static(1), ParameterValue::Bool(false)); MAX_TRANSIENT_BATCH];
         let mut override_len = 0usize;
         for op in batch.iter() {
             if let NativeTransientOperation::Set(NativeTransientValue::Parameter { id, value }) = op
+                && include(id)
             {
                 if override_len >= MAX_TRANSIENT_BATCH {
                     return Err(DeviceContractError::RuntimeBudgetExceeded);
@@ -245,6 +256,14 @@ impl NativeParameterAutomation for TransientBatchAutomation<'_> {
         &self.ids[..self.ids_len]
     }
 
+    fn normalized_before_clamp(&self, parameter: ParameterId, offset: usize) -> Option<f64> {
+        if self.override_for(parameter).is_some() {
+            return None;
+        }
+        self.upstream
+            .and_then(|u| u.normalized_before_clamp(parameter, offset))
+    }
+
     fn has_sample_rate_modulation(&self, parameter: ParameterId) -> bool {
         self.override_for(parameter).is_none()
             && self
@@ -254,6 +273,9 @@ impl NativeParameterAutomation for TransientBatchAutomation<'_> {
 
     fn is_live_transient_override(&self, parameter: ParameterId) -> bool {
         self.override_for(parameter).is_some()
+            || self
+                .upstream
+                .is_some_and(|u| u.is_live_transient_override(parameter))
     }
 
     fn value_at(&self, parameter: ParameterId, sample_offset: usize) -> Option<ParameterValue> {
@@ -262,6 +284,38 @@ impl NativeParameterAutomation for TransientBatchAutomation<'_> {
         }
         self.upstream
             .and_then(|u| u.value_at(parameter, sample_offset))
+    }
+
+    fn normalized_value_at(&self, parameter: ParameterId, sample_offset: usize) -> Option<f32> {
+        if self.override_for(parameter).is_some() {
+            return None;
+        }
+        self.upstream
+            .and_then(|u| u.normalized_value_at(parameter, sample_offset))
+    }
+
+    fn fill_normalized_slice(&self, parameter: ParameterId, output: &mut [Option<f32>]) -> bool {
+        if self.override_for(parameter).is_some() {
+            return false;
+        }
+        self.upstream
+            .is_some_and(|u| u.fill_normalized_slice(parameter, output))
+    }
+
+    fn fill_values(
+        &self,
+        parameter: ParameterId,
+        output: &mut [Option<ParameterValue>],
+    ) -> Result<(), DeviceContractError> {
+        if let Some(value) = self.override_for(parameter) {
+            output.fill(Some(value));
+            return Ok(());
+        }
+        if let Some(upstream) = self.upstream {
+            return upstream.fill_values(parameter, output);
+        }
+        output.fill(None);
+        Ok(())
     }
 
     fn constant_block_values(
