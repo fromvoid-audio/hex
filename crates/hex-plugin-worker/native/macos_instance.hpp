@@ -515,7 +515,7 @@ public:
         if (!close_objects(clean_stop)) return CloseResult::Refused;
         if (host) {
             if (host->reference_count()!=1) return CloseResult::RetainedHost;
-            host->release(); host=nullptr;
+            host->release_host_owner(); host=nullptr;
         }
         return CloseResult::Closed;
     }

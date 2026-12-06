@@ -39,8 +39,9 @@ inline bool is_plain_transport_space(NSEvent* event) {
 }
 
 class EditorFrame final : public IPlugFrame {
-    std::atomic<uint32> references{1};
-    std::atomic<bool> host_owned{true};
+    static constexpr uint64_t HOST_OWNED_BIT=uint64_t{1}<<63;
+    static constexpr uint64_t REF_COUNT_MASK=0xffffffffULL;
+    std::atomic<uint64_t> ref_state{HOST_OWNED_BIT|1ULL};
     NSWindow* window;
     IPlugView* view;
     NSSize accepted_size;
@@ -234,36 +235,42 @@ public:
         *out=static_cast<IPlugFrame*>(this);addRef();return kResultOk;
     }
     uint32 PLUGIN_API addRef() override {
-        auto count=references.load(std::memory_order_acquire);
-        while(count<std::numeric_limits<uint32>::max()) {
-            if(references.compare_exchange_weak(
-                   count,count+1,std::memory_order_acq_rel,std::memory_order_acquire))
-                return count+1;
+        uint64_t state=ref_state.load(std::memory_order_acquire);
+        while((state&REF_COUNT_MASK)<std::numeric_limits<uint32>::max()) {
+            const uint64_t next=(state&HOST_OWNED_BIT)|((state&REF_COUNT_MASK)+1ULL);
+            if(ref_state.compare_exchange_weak(
+                   state,next,std::memory_order_acq_rel,std::memory_order_acquire))
+                return static_cast<uint32>(next&REF_COUNT_MASK);
         }
-        return count;
+        return static_cast<uint32>(state&REF_COUNT_MASK);
     }
     uint32 PLUGIN_API release() override {
-        // Floor at 1 while EditorWindow holds the host reference so plugin
-        // over-release cannot UAF or double-free EditorWindow's owned frame.
-        const uint32 floor=host_owned.load(std::memory_order_acquire)?1u:0u;
-        auto count=references.load(std::memory_order_acquire);
-        while(count>floor) {
-            if(references.compare_exchange_weak(
-                   count,count-1,std::memory_order_acq_rel,std::memory_order_acquire)) {
-                const uint32 left=count-1;
+        // Floor at 1 while HOST_OWNED_BIT is set in the same atomic word so
+        // plugin over-release cannot UAF/double-free and concurrent compliant
+        // teardown cannot miss deletion.
+        uint64_t state=ref_state.load(std::memory_order_acquire);
+        for(;;) {
+            const uint32 count=static_cast<uint32>(state&REF_COUNT_MASK);
+            const uint32 floor=(state&HOST_OWNED_BIT)?1u:0u;
+            if(count<=floor) return count;
+            const uint64_t next=(state&HOST_OWNED_BIT)|static_cast<uint64_t>(count-1u);
+            if(ref_state.compare_exchange_weak(
+                   state,next,std::memory_order_acq_rel,std::memory_order_acquire)) {
+                const uint32 left=count-1u;
                 if(!left) delete this;
                 return left;
             }
         }
-        return count;
     }
     void release_host_owner() {
-        if(!host_owned.exchange(false,std::memory_order_acq_rel)) return;
-        auto count=references.load(std::memory_order_acquire);
-        while(count>0) {
-            if(references.compare_exchange_weak(
-                   count,count-1,std::memory_order_acq_rel,std::memory_order_acquire)) {
-                if(count==1) delete this;
+        uint64_t state=ref_state.load(std::memory_order_acquire);
+        while(state&HOST_OWNED_BIT) {
+            const uint32 count=static_cast<uint32>(state&REF_COUNT_MASK);
+            const uint32 left=count>0?count-1u:0u;
+            const uint64_t next=static_cast<uint64_t>(left);
+            if(ref_state.compare_exchange_weak(
+                   state,next,std::memory_order_acq_rel,std::memory_order_acquire)) {
+                if(!left) delete this;
                 return;
             }
         }

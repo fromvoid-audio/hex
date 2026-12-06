@@ -12,7 +12,10 @@ namespace hex_instance {
 // that gesture. A standalone value can supersede another complete standalone
 // edit. Explicit gesture boundaries and restart records are never replaced.
 class Host final : public IHostApplication, public IComponentHandler, public IComponentHandler2 {
-    std::atomic<uint32> references{1}, refusals{0}, tolerated_diagnostics{0};
+    static constexpr uint64_t HOST_OWNED_BIT=uint64_t{1}<<63;
+    static constexpr uint64_t REF_COUNT_MASK=0xffffffffULL;
+    std::atomic<uint64_t> ref_state{HOST_OWNED_BIT|1ULL};
+    std::atomic<uint32> refusals{0}, tolerated_diagnostics{0};
     HostMessageDiagnostics message_trace{};
     std::unique_ptr<std::array<HostMessage,HOST_MESSAGE_COUNT>> messages;
     std::array<EditEvent,HOST_REQUEST_COUNT> requests{};
@@ -116,7 +119,9 @@ public:
             message.bind(static_cast<IHostApplication*>(this),trace_messages?&message_trace:nullptr);
     }
     const HostMessageDiagnostics& message_diagnostics() const { return message_trace; }
-    uint32 reference_count() const { return references.load(); }
+    uint32 reference_count() const {
+        return static_cast<uint32>(ref_state.load(std::memory_order_acquire)&REF_COUNT_MASK);
+    }
     uint32 refusal_flags() const { return refusals.load(); }
     uint32 tolerated_flags() const { return tolerated_diagnostics.load(std::memory_order_relaxed); }
     // Do not invent an End or split an atomic group. The caller retains the
@@ -193,18 +198,45 @@ public:
         // Activation may have synchronously caused a newer restart callback.
         pending_latency_restart.compare_exchange_strong(covered,0,std::memory_order_acq_rel);
     }
-    uint32 PLUGIN_API addRef() override { return ++references; }
+    uint32 PLUGIN_API addRef() override {
+        uint64_t state=ref_state.load(std::memory_order_acquire);
+        while ((state&REF_COUNT_MASK)<std::numeric_limits<uint32>::max()) {
+            const uint64_t next=(state&HOST_OWNED_BIT)|((state&REF_COUNT_MASK)+1ULL);
+            if (ref_state.compare_exchange_weak(
+                    state,next,std::memory_order_acq_rel,std::memory_order_acquire))
+                return static_cast<uint32>(next&REF_COUNT_MASK);
+        }
+        return static_cast<uint32>(state&REF_COUNT_MASK);
+    }
     uint32 PLUGIN_API release() override {
-        uint32 current=references.load(std::memory_order_acquire);
-        while (current>0) {
-            if (references.compare_exchange_weak(
-                    current,current-1,std::memory_order_acq_rel,std::memory_order_acquire)) {
-                const uint32 remaining=current-1;
+        // Floor at 1 while Instance holds host custody so plugin over-release
+        // cannot UAF or double-free Instance::host.
+        uint64_t state=ref_state.load(std::memory_order_acquire);
+        for (;;) {
+            const uint32 count=static_cast<uint32>(state&REF_COUNT_MASK);
+            const uint32 floor=(state&HOST_OWNED_BIT)?1u:0u;
+            if (count<=floor) return count;
+            const uint64_t next=(state&HOST_OWNED_BIT)|static_cast<uint64_t>(count-1u);
+            if (ref_state.compare_exchange_weak(
+                    state,next,std::memory_order_acq_rel,std::memory_order_acquire)) {
+                const uint32 remaining=count-1u;
                 if (!remaining) delete this;
                 return remaining;
             }
         }
-        return 0;
+    }
+    void release_host_owner() {
+        uint64_t state=ref_state.load(std::memory_order_acquire);
+        while (state&HOST_OWNED_BIT) {
+            const uint32 count=static_cast<uint32>(state&REF_COUNT_MASK);
+            const uint32 remaining=count>0?count-1u:0u;
+            const uint64_t next=static_cast<uint64_t>(remaining);
+            if (ref_state.compare_exchange_weak(
+                    state,next,std::memory_order_acq_rel,std::memory_order_acquire)) {
+                if (!remaining) delete this;
+                return;
+            }
+        }
     }
     tresult PLUGIN_API queryInterface(const TUID iid,void** out) override {
         if (!out) return kInvalidArgument;
