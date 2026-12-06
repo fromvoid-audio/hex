@@ -10,6 +10,7 @@
 #include <chrono>
 #include <cstdint>
 #include <cstring>
+#include <limits>
 #include <optional>
 #include <new>
 #include <libproc.h>
@@ -39,6 +40,7 @@ inline bool is_plain_transport_space(NSEvent* event) {
 
 class EditorFrame final : public IPlugFrame {
     std::atomic<uint32> references{1};
+    std::atomic<bool> host_owned{true};
     NSWindow* window;
     IPlugView* view;
     NSSize accepted_size;
@@ -231,11 +233,40 @@ public:
                     std::memcmp(iid,INLINE_UID_OF(FUnknown),16))) return kNoInterface;
         *out=static_cast<IPlugFrame*>(this);addRef();return kResultOk;
     }
-    uint32 PLUGIN_API addRef() override { return ++references; }
+    uint32 PLUGIN_API addRef() override {
+        auto count=references.load(std::memory_order_acquire);
+        while(count<std::numeric_limits<uint32>::max()) {
+            if(references.compare_exchange_weak(
+                   count,count+1,std::memory_order_acq_rel,std::memory_order_acquire))
+                return count+1;
+        }
+        return count;
+    }
     uint32 PLUGIN_API release() override {
-        const auto left=--references;
-        if(!left) delete this;
-        return left;
+        // Floor at 1 while EditorWindow holds the host reference so plugin
+        // over-release cannot UAF or double-free EditorWindow's owned frame.
+        const uint32 floor=host_owned.load(std::memory_order_acquire)?1u:0u;
+        auto count=references.load(std::memory_order_acquire);
+        while(count>floor) {
+            if(references.compare_exchange_weak(
+                   count,count-1,std::memory_order_acq_rel,std::memory_order_acquire)) {
+                const uint32 left=count-1;
+                if(!left) delete this;
+                return left;
+            }
+        }
+        return count;
+    }
+    void release_host_owner() {
+        if(!host_owned.exchange(false,std::memory_order_acq_rel)) return;
+        auto count=references.load(std::memory_order_acquire);
+        while(count>0) {
+            if(references.compare_exchange_weak(
+                   count,count-1,std::memory_order_acq_rel,std::memory_order_acquire)) {
+                if(count==1) delete this;
+                return;
+            }
+        }
     }
     tresult PLUGIN_API resizeView(IPlugView* editor,ViewRect* rect) override {
         if(![NSThread isMainThread] || !window || editor!=view || !rect || resizing) return kResultFalse;

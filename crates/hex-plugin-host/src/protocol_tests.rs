@@ -1679,6 +1679,20 @@ fn controller_pages_preserve_sdk_ids_text_and_explicit_conversion_states() {
     assert_eq!(page.as_slice()[0].flags, 1 << 29);
     assert!(!page.as_slice()[0].is_editable());
 
+    // Commercial VST3s expose kIsHidden (1 << 4) without kIsReadOnly (1 << 1).
+    for hidden_flags in [16_u32, 17_u32, 18_u32] {
+        let mut hidden = body.clone();
+        hidden[76..80].copy_from_slice(&hidden_flags.to_le_bytes());
+        let ParameterPageProgress::Page(page) =
+            parameter_page(&hidden, &config, 1, 7, query).unwrap()
+        else {
+            panic!("hidden flags remain observable")
+        };
+        assert_eq!(page.as_slice()[0].flags, hidden_flags);
+        assert!(!page.as_slice()[0].is_editable());
+        assert!(!page.as_slice()[0].supports_authored_automation());
+    }
+
     // A full 64-record page fits the bounded HXVIMD03 limit without truncating strings,
     // enumerating MAX_CONTROLLER_PARAMETERS (8,192) in 128 round-trips.
     assert_eq!(PARAMETER_PAGE_SIZE, 64);

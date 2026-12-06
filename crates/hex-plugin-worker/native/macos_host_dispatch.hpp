@@ -263,9 +263,10 @@ inline HostDispatch Host::refresh_controller_on_control(IEditController* control
             info.flags|=ParameterInfo::kIsHidden|ParameterInfo::kIsReadOnly;
         }
         // Commercial VST3s routinely expose kIsHidden without kIsReadOnly,
-        // or combine kIsReadOnly with kCanAutomate. Normalize read-only
-        // parameters to non-automatable and accept hidden parameters
+        // or combine kIsReadOnly with kCanAutomate. Normalize hidden and
+        // read-only parameters to non-automatable, non-editable descriptors
         // without killing the helper.
+        if(info.flags&ParameterInfo::kIsHidden) info.flags|=ParameterInfo::kIsReadOnly;
         if(info.flags&ParameterInfo::kIsReadOnly) info.flags&=~ParameterInfo::kCanAutomate;
         if(std::isfinite(info.defaultNormalizedValue))
             info.defaultNormalizedValue=std::clamp(info.defaultNormalizedValue,0.0,1.0);

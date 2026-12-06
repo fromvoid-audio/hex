@@ -624,7 +624,6 @@ pub fn parameter_page(
         let default_normalized = f64::from_le_bytes(reader.array()?);
         if id > i32::MAX as u32
             || flags & 3 == 3
-            || (flags & 16 != 0 && flags & 2 == 0)
             || step_count > i32::MAX as u32
             || ![normalized, default_normalized]
                 .into_iter()
