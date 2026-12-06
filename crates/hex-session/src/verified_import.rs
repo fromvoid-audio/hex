@@ -102,6 +102,17 @@ impl Session {
                         Some(ClipCommand::CreateSessionMidiClip { .. })
                     )
                 }),
+                TrackCommand::InsertTrackWithDevice { slot, .. }
+                | TrackCommand::InsertDefaultTrackWithDevice { slot, .. }
+                | TrackCommand::InsertDefaultTrackWithDeviceAndGain { slot, .. } => {
+                    *slot == hex_project::TrackDeviceSlot::Instrument
+                }
+                TrackCommand::PasteTracks { .. } => {
+                    hex_project::Editor::new(self.project().clone(), 1).is_ok_and(|mut editor| {
+                        editor.execute(command.clone()).is_ok()
+                            && project_uses_ordinary_verified_playback(editor.project())
+                    })
+                }
                 _ => false,
             },
             Command::Automation(automation) => match automation.as_ref() {
@@ -122,6 +133,12 @@ impl Session {
                 | DeviceCommand::ImportDeviceAssetIntoNewInstrument { .. }
                 | DeviceCommand::ImportDeviceAssetReplacingInstrument { .. }
                 | DeviceCommand::ImportDeviceAssetForDeviceState { .. } => true,
+                DeviceCommand::PasteDevices { .. } => {
+                    hex_project::Editor::new(self.project().clone(), 1).is_ok_and(|mut editor| {
+                        editor.execute(command.clone()).is_ok()
+                            && project_uses_ordinary_verified_playback(editor.project())
+                    })
+                }
                 _ => false,
             },
             Command::Midi(midi) => matches!(
@@ -742,6 +759,10 @@ pub(crate) fn project_uses_ordinary_verified_playback(project: &Project) -> bool
             .tracks()
             .iter()
             .any(|track| track.instrument().is_some() || !track.midi_clips().is_empty())
+        || project
+            .session_cells()
+            .iter()
+            .any(|cell| matches!(cell.content(), hex_project::SessionCellContent::Midi(_)))
 }
 
 #[cfg(test)]

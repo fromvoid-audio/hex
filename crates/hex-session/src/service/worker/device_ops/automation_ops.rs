@@ -65,7 +65,8 @@ pub(super) fn handle(ctx: &mut WorkerDispatch<'_>, request: Request) -> ControlF
                         canonical_changed: false,
                     }
                 } else if ctx.worker.io.events.resident_publication_enabled()
-                    && ctx.worker.doc.session.audio_mode() == DocumentAudioMode::Resident
+                    && (ctx.worker.doc.session.uses_ordinary_worker_publication()
+                        || ctx.worker.media.resident_snapshot.is_some())
                 {
                     let admission = ctx.worker.io.export_lane.admission_with_resident_owners(
                         ctx.worker.media.compiled.as_ref().map(|(_, prepared)| {
@@ -208,7 +209,8 @@ pub(super) fn handle(ctx: &mut WorkerDispatch<'_>, request: Request) -> ControlF
                     Some((ctx.worker.doc.revision, Arc::clone(&snapshot.prepared)));
             }
             let native_terminal_accepted = ctx.worker.io.events.resident_publication_enabled()
-                && ctx.worker.doc.session.audio_mode() == DocumentAudioMode::Resident
+                && (ctx.worker.doc.session.uses_ordinary_worker_publication()
+                    || ctx.worker.media.resident_snapshot.is_some())
                 && outcome.ack.accepted
                 && matches!(
                     gesture_phase,
@@ -347,8 +349,8 @@ pub(super) fn handle(ctx: &mut WorkerDispatch<'_>, request: Request) -> ControlF
                             ctx.outcome.canonical.replacement_revision = Some(prepared);
                             ctx.outcome.status = Some(
                                 if ctx.worker.io.events.resident_publication_enabled()
-                                    && ctx.worker.doc.session.audio_mode()
-                                        == DocumentAudioMode::Resident
+                                    && (ctx.worker.doc.session.uses_ordinary_worker_publication()
+                                        || ctx.worker.media.resident_snapshot.is_some())
                                 {
                                     "resident edit accepted · waiting for audio"
                                 } else {
@@ -404,7 +406,8 @@ pub(super) fn handle(ctx: &mut WorkerDispatch<'_>, request: Request) -> ControlF
                         ));
                     }
                     if !ctx.worker.io.events.resident_publication_enabled()
-                        || ctx.worker.doc.session.audio_mode() != DocumentAudioMode::Resident
+                        || !(ctx.worker.doc.session.uses_ordinary_worker_publication()
+                            || ctx.worker.media.resident_snapshot.is_some())
                     {
                         return Err(SessionError::Invalid(
                             "device automation recording requires ordinary resident playback",
@@ -488,7 +491,8 @@ pub(super) fn handle(ctx: &mut WorkerDispatch<'_>, request: Request) -> ControlF
             if ctx.worker.io.native_automation_take.busy()
                 || ctx.worker.devices.device_gesture.snapshot().is_some()
                 || !ctx.worker.io.events.resident_publication_enabled()
-                || ctx.worker.doc.session.audio_mode() != DocumentAudioMode::Resident
+                || !(ctx.worker.doc.session.uses_ordinary_worker_publication()
+                    || ctx.worker.media.resident_snapshot.is_some())
             {
                 return ControlFlow::Continue(());
             }

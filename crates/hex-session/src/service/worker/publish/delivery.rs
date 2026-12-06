@@ -354,7 +354,9 @@ impl WorkerLoop {
         };
         if let Some(job) = export_job.as_mut() {
             let streamed = job.streamed.is_some();
-            let verified_only = session.audio_mode() == DocumentAudioMode::VerifiedStreaming;
+            let verified_only = session.audio_mode() == DocumentAudioMode::VerifiedStreaming
+                && !session.uses_ordinary_worker_publication()
+                && resident_snapshot.is_none();
             let needs_private = audio_sink::requires_plugin_profile(session.project());
             let result = if needs_private {
                 let preflight = export_lane.preflight_private_job(job);

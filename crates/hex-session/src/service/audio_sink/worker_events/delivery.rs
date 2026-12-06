@@ -61,6 +61,9 @@ impl WorkerEvents {
                     .as_ref()
                     .is_some_and(|source| {
                         source.audio_mode() == DocumentAudioMode::VerifiedStreaming
+                            && !crate::verified_import::project_uses_ordinary_verified_playback(
+                                &event.state.project,
+                            )
                     })
             })
             .map(|active| (active.key, active.sequence));

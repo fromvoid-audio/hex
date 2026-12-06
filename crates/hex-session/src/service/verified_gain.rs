@@ -18,7 +18,12 @@ impl VerifiedTrackGainSource {
             .state
             .canonical_audio_source
             .as_ref()
-            .filter(|source| source.audio_mode() == DocumentAudioMode::VerifiedStreaming)
+            .filter(|source| {
+                source.audio_mode() == DocumentAudioMode::VerifiedStreaming
+                    && !crate::verified_import::project_uses_ordinary_verified_playback(
+                        &event.state.project,
+                    )
+            })
         else {
             return Ok(None);
         };
