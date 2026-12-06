@@ -153,9 +153,23 @@ impl NativeInstrumentDefinition for InstalledPackageInstrument {
             *slot = if cents.abs() < 1e-4 { 0.0 } else { cents };
         }
         let mut initial_raw_state = [0u8; PACKAGE_ABI_MAX_STATE_BYTES as usize];
-        let initial_raw_state_len = raw_state.len().min(initial_raw_state.len());
-        initial_raw_state[..initial_raw_state_len]
-            .copy_from_slice(&raw_state[..initial_raw_state_len]);
+        if raw_state.len() > initial_raw_state.len() {
+            return Err(DeviceContractError::MalformedState);
+        }
+        let initial_raw_state_len = raw_state.len();
+        initial_raw_state[..initial_raw_state_len].copy_from_slice(raw_state);
+        if (self.shared.descriptor.capabilities & CAP_STATE_PERSISTENCE) != 0
+            && initial_raw_state_len > 0
+        {
+            let mut probe = self
+                .shared
+                .module
+                .create_instance(context.sample_rate)
+                .map_err(|_| DeviceContractError::RuntimeAllocation)?;
+            probe
+                .set_state(&initial_raw_state[..initial_raw_state_len])
+                .map_err(|_| DeviceContractError::MalformedState)?;
+        }
         let mut param_descriptors = [ParameterDescriptor {
             id: ParameterId::from_static(1),
             label: ParameterLabel::from_static("param"),
@@ -288,19 +302,25 @@ impl PreparedMutableInstrumentRuntime for PreparedInstalledInstrumentFactory {
 
     fn create_runtime(&self) -> Box<dyn MutableInstrumentRuntime> {
         let mut instance = self.module.create_instance(self.sample_rate).ok();
+        let mut faulted = instance.is_none();
         if let Some(inst) = instance.as_mut() {
             // Control-thread initialization: apply persisted state blob once at
             // creation time; real-time processing/reset/copy_history never call
             // control-side `get_state` or `set_state`.
             if (self.descriptor.capabilities & CAP_STATE_PERSISTENCE) != 0
                 && self.initial_raw_state_len > 0
+                && inst
+                    .set_state(&self.initial_raw_state[..self.initial_raw_state_len])
+                    .is_err()
             {
-                let _ = inst.set_state(&self.initial_raw_state[..self.initial_raw_state_len]);
+                instance = None;
+                faulted = true;
             }
         }
         Box::new(InstalledInstrumentRuntime::new(
             runtime::InstrumentRuntimeInit {
                 instance,
+                faulted,
                 capabilities: self.descriptor.capabilities,
                 max_release_tail_frames: u64::from(self.descriptor.tail_frames),
                 required_resource_count: self.required_resource_count,

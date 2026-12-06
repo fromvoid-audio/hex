@@ -28,6 +28,7 @@ pub(super) struct InstalledInstrumentRuntime {
 
 pub(super) struct InstrumentRuntimeInit {
     pub(super) instance: Option<PackageInstance>,
+    pub(super) faulted: bool,
     pub(super) capabilities: u64,
     pub(super) max_release_tail_frames: u64,
     pub(super) required_resource_count: usize,
@@ -50,7 +51,9 @@ impl InstalledInstrumentRuntime {
             param_descriptors: init.param_descriptors,
             base_values: init.base_values,
             current_values: init.base_values,
-            applied_values: init.base_values,
+            // Sentinel NaN forces initial base_values synchronization via AbiParamEvent on the
+            // first rendered block (covering packages without CAP_STATE_PERSISTENCE too).
+            applied_values: [f32::NAN; PACKAGE_ABI_MAX_PARAMS as usize],
             note_detune_cents: init.note_detune_cents,
             active_occurrences: [None; MAX_PACKAGE_VOICES],
             param_scratch: [AbiParamEvent {
@@ -71,7 +74,7 @@ impl InstalledInstrumentRuntime {
             }; PACKAGE_ABI_MAX_NOTE_EVENTS as usize],
             silence_in: [[0.0; 2]; PACKAGE_ABI_MAX_FRAMES as usize],
             audio_scratch: [[0.0; 2]; PACKAGE_ABI_MAX_FRAMES as usize],
-            faulted: false,
+            faulted: init.faulted,
         }
     }
 
@@ -335,7 +338,7 @@ impl MutableInstrumentRuntime for InstalledInstrumentRuntime {
     }
 
     fn reset(&mut self) {
-        self.faulted = false;
+        self.faulted = self.instance.is_none();
         self.tail_frames_remaining = 0;
         self.current_values = self.base_values;
 
