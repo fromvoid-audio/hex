@@ -405,7 +405,7 @@ impl PreparedModulationSource {
         inputs: [f32; 2],
         operation: ModulationMathOperation,
     ) -> Result<Self, Error> {
-        if !(8_000..=192_000).contains(&sample_rate)
+        if !hex_lattice_contract::is_supported_device_sample_rate(sample_rate)
             || inputs.iter().any(|value| !(-1.0..=1.0).contains(value))
         {
             return Err(Error::InvalidParameterValue);
@@ -426,7 +426,7 @@ impl PreparedModulationSource {
         inputs: [f32; 2],
         blend: f32,
     ) -> Result<Self, Error> {
-        if !(8_000..=192_000).contains(&sample_rate)
+        if !hex_lattice_contract::is_supported_device_sample_rate(sample_rate)
             || inputs.iter().any(|value| !(-1.0..=1.0).contains(value))
             || !(0.0..=1.0).contains(&blend)
         {
@@ -450,7 +450,7 @@ impl PreparedModulationSource {
         increment: u16,
         bipolar: bool,
     ) -> Result<Self, Error> {
-        if !(8_000..=192_000).contains(&sample_rate) {
+        if !hex_lattice_contract::is_supported_device_sample_rate(sample_rate) {
             return Err(Error::InvalidParameterValue);
         }
         Ok(Self {
@@ -470,7 +470,9 @@ impl PreparedModulationSource {
         glide_frames: u32,
         entries: &[(u8, i16)],
     ) -> Result<Self, Error> {
-        if !(8_000..=192_000).contains(&sample_rate) || glide_frames > 10 * sample_rate {
+        if !hex_lattice_contract::is_supported_device_sample_rate(sample_rate)
+            || glide_frames > 10 * sample_rate
+        {
             return Err(Error::InvalidParameterValue);
         }
         Ok(Self {
@@ -491,7 +493,9 @@ impl PreparedModulationSource {
         falling: bool,
         looping: bool,
     ) -> Result<Self, Error> {
-        if !(8_000..=192_000).contains(&sample_rate) || duration_frames > 60 * sample_rate {
+        if !hex_lattice_contract::is_supported_device_sample_rate(sample_rate)
+            || duration_frames > 60 * sample_rate
+        {
             return Err(Error::InvalidParameterValue);
         }
         let duration =
@@ -514,7 +518,7 @@ impl PreparedModulationSource {
         curves: [ModulationRampCurve; 2],
         single_trigger: bool,
     ) -> Result<Self, Error> {
-        if !(8_000..=192_000).contains(&sample_rate)
+        if !hex_lattice_contract::is_supported_device_sample_rate(sample_rate)
             || durations == [0; 3]
             || durations.iter().any(|&frames| frames > 60 * sample_rate)
         {
@@ -537,7 +541,7 @@ impl PreparedModulationSource {
         sustain: f32,
         single_trigger: bool,
     ) -> Result<Self, Error> {
-        if !(8_000..=192_000).contains(&sample_rate)
+        if !hex_lattice_contract::is_supported_device_sample_rate(sample_rate)
             || !(0.0..=1.0).contains(&sustain)
             || durations.iter().any(|&frames| frames > 60 * sample_rate)
         {
@@ -561,7 +565,9 @@ impl PreparedModulationSource {
         frames_per_step: u32,
         direction: ModulationStepDirection,
     ) -> Result<Self, Error> {
-        if !(8_000..=192_000).contains(&sample_rate) || frames_per_step > 60 * sample_rate {
+        if !hex_lattice_contract::is_supported_device_sample_rate(sample_rate)
+            || frames_per_step > 60 * sample_rate
+        {
             return Err(Error::InvalidParameterValue);
         }
         let duration =
@@ -584,7 +590,7 @@ impl PreparedModulationSource {
         beats_per_step: u64,
         direction: ModulationStepDirection,
     ) -> Result<Self, Error> {
-        if !(8_000..=192_000).contains(&sample_rate) {
+        if !hex_lattice_contract::is_supported_device_sample_rate(sample_rate) {
             return Err(Error::InvalidParameterValue);
         }
         let duration =

@@ -129,7 +129,7 @@ impl NativeDeviceDefinition for OwnedDelayDefinition {
         context: &crate::DevicePreparationContext<'_>,
     ) -> Result<Option<PreparedProcessorFactory>, DeviceContractError> {
         let rate = context.sample_rate;
-        if !(8_000..=192_000).contains(&rate) {
+        if !hex_lattice_contract::is_supported_device_sample_rate(rate) {
             return Err(DeviceContractError::InvalidParameterValue);
         }
         let frames = decode(value)?;

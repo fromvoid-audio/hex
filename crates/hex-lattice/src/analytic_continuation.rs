@@ -127,7 +127,7 @@ impl AnalyticContinuation {
     /// Five milliseconds rounded to the nearest frame, ties upward. This is
     /// a Hex transition policy, not a measured reference-device law.
     pub fn default_duration(sample_rate: u32) -> Result<u32, AnalyticContinuationError> {
-        if !(8_000..=192_000).contains(&sample_rate) {
+        if !hex_lattice_contract::is_supported_device_sample_rate(sample_rate) {
             return Err(AnalyticContinuationError::InvalidDuration);
         }
         Ok(((u64::from(sample_rate) * 5 + 500) / 1_000) as u32)

@@ -72,7 +72,8 @@ impl AudioRackSpec {
         depth: usize,
         state: &mut AudioRackValidationState,
     ) -> Result<(), AudioRackError> {
-        if !(8_000..=192_000).contains(&self.sample_rate) || self.sample_rate != state.expected_rate
+        if !hex_lattice_contract::is_supported_device_sample_rate(self.sample_rate)
+            || self.sample_rate != state.expected_rate
         {
             return Err(AudioRackError::InvalidSampleRate);
         }
