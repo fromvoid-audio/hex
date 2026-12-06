@@ -408,7 +408,7 @@ private:
             return FlushResult::InvalidData;
         if (!data.inputParameterChanges) return FlushResult::Empty;
         const auto count=data.inputParameterChanges->getParameterCount();
-        if (count<0 || count>64) return FlushResult::InvalidData;
+        if (count<0 || count>static_cast<int32>(PARAMETER_POINT_COUNT)) return FlushResult::InvalidData;
         if (!count) return FlushResult::Empty;
         processing_thread=std::this_thread::get_id();
         auto sdk=data;

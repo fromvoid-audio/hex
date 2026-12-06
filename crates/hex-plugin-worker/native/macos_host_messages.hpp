@@ -241,6 +241,13 @@ public:
                 raw_bytes<large_pool.data()+HOST_BINARY_BYTES;
             if(size>HOST_BINARY_BYTES-large_pool_used) {
                 if(aliases_pool) return kOutOfMemory;
+                uint32 other_used=0;
+                for (const auto& entry:values) {
+                    if (&entry!=value && entry.kind==Kind::Binary && entry.uses_large && entry.large_capacity>0) {
+                        other_used+=entry.length;
+                    }
+                }
+                if(size>HOST_BINARY_BYTES-other_used) return kOutOfMemory;
                 compact_large_pool(value);
                 if(size>HOST_BINARY_BYTES-large_pool_used) return kOutOfMemory;
             }

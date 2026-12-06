@@ -1352,7 +1352,20 @@ fn guarded_flush_conflict_is_empty_bound_and_distinct_from_success() {
             })
             .unwrap();
     }
+    assert!(flush_request(&config, 3, 2, &oversized).is_err());
     assert!(guarded_flush_request(&config, 3, 2, &oversized, 4).is_err());
+    let mut exact_max = Parameters::default();
+    for id in 0..MAX_EDITOR_FLUSH_PARAMETERS as u32 {
+        exact_max
+            .push(ParameterPoint {
+                frame: 0,
+                id,
+                normalized: 0.5,
+            })
+            .unwrap();
+    }
+    assert!(flush_request(&config, 3, 2, &exact_max).is_ok());
+    assert!(guarded_flush_request(&config, 3, 2, &exact_max, 4).is_ok());
     let ordinary = flush_request(&config, 3, 2, &points).unwrap();
     let guarded = guarded_flush_request(&config, 3, 2, &points, 4).unwrap();
     assert_eq!(&guarded[4..6], &3_u16.to_le_bytes());

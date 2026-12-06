@@ -262,8 +262,10 @@ inline bool service_epoch_stage(WorkerState& state, EpochStage stage) {
         wire::number(body, state.blocks, 8); wire::number(body, state.frames, 8);
         wire::number(body, state.flush_operation, 8);
         wire::number(body, state.flush_disposition, 1);
-        wire::number(body, state.flushed_values.count, 2);
-        for (uint32 n = 0; n < state.flushed_values.count; ++n) {
+        const uint32 reply_count = std::min<uint32>(
+            state.flushed_values.count, static_cast<uint32>(hex_instance::PARAMETER_POINT_COUNT));
+        wire::number(body, reply_count, 2);
+        for (uint32 n = 0; n < reply_count; ++n) {
             const auto id = state.flushed_values.at(n).id;
             const hex_instance::ParameterSnapshot::Parameter* value = nullptr;
             if (snapshot) {
