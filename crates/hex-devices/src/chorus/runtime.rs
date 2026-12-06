@@ -186,7 +186,7 @@ impl ChorusRuntime {
 
             wet_out[ch] = toned;
             let fb_in = hex_dsp::flush_quiet(inputs[ch] + params.feedback * toned);
-            to_write[ch] = fb_in as f32;
+            to_write[ch] = crate::transactional_ring::clamp_f32_ring_sample(fb_in);
         }
 
         self.ring.scratch_mut()[write_pos] = to_write;

@@ -696,6 +696,9 @@ impl NativeProcessorRuntime for PhaserFlangerRuntime {
         );
         if self.base.admitted == previous.base.admitted && self.base.admitted.iter().any(|&a| a) {
             self.controls.inherit(&previous.controls);
+            self.mode = previous.mode;
+            self.notches = previous.notches;
+            self.lfo_shape = previous.lfo_shape;
             self.center_freq.set_target(previous.center_freq.target());
             self.delay_ms.set_target(previous.delay_ms.target());
             self.feedback.set_target(previous.feedback.target());

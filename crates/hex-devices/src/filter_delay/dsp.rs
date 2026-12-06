@@ -97,6 +97,15 @@ impl TapScalar {
         self.volume.set_target(level_linear(tap.volume_db, tap.on));
         self.pan.set_target(f64::from(tap.pan));
     }
+
+    pub(super) fn all_smoothers_settled(&self) -> bool {
+        self.time_ms.is_settled()
+            && self.feedback.is_settled()
+            && self.freq_hz.is_settled()
+            && self.width.is_settled()
+            && self.volume.is_settled()
+            && self.pan.is_settled()
+    }
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -146,5 +155,9 @@ impl FilterDelayScalar {
 
     pub(super) fn is_quiescent(&self, tail_limit: u32) -> bool {
         self.valid == 0 || self.silent_frames >= tail_limit
+    }
+
+    pub(super) fn all_smoothers_settled(&self) -> bool {
+        self.dry_gain.is_settled() && self.taps.iter().all(TapScalar::all_smoothers_settled)
     }
 }

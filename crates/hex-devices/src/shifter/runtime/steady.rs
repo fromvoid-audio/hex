@@ -275,8 +275,10 @@ impl ShifterRuntime {
 
             let shifted = match targets.mode {
                 ShifterMode::Pitch => {
-                    self.pitch_ring.scratch_mut()[s.pitch_next] =
-                        [shifter_in[0] as f32, shifter_in[1] as f32];
+                    self.pitch_ring.scratch_mut()[s.pitch_next] = [
+                        crate::transactional_ring::clamp_f32_ring_sample(shifter_in[0]),
+                        crate::transactional_ring::clamp_f32_ring_sample(shifter_in[1]),
+                    ];
                     let next_pitch = s.pitch_next + 1;
                     s.pitch_next = if next_pitch == pitch_len {
                         0
@@ -481,7 +483,10 @@ impl ShifterRuntime {
             };
 
             if delay_active {
-                self.delay_ring.scratch_mut()[s.delay_next] = [toned[0] as f32, toned[1] as f32];
+                self.delay_ring.scratch_mut()[s.delay_next] = [
+                    crate::transactional_ring::clamp_f32_ring_sample(toned[0]),
+                    crate::transactional_ring::clamp_f32_ring_sample(toned[1]),
+                ];
                 let next_delay = s.delay_next + 1;
                 s.delay_next = if next_delay == delay_len {
                     0

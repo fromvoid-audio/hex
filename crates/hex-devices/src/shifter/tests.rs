@@ -631,3 +631,46 @@ fn steady_block_and_quiescent_silent_fast_paths_match_single_frame_scalar() {
         );
     }
 }
+
+#[test]
+fn extreme_finite_input_never_poisons_pitch_or_delay_rings() {
+    let sr = 48_000_u32;
+    let base = SHIFTER_DEFINITION.default_state().unwrap();
+    for mode in [0_u32, 1] {
+        let mut state = patch(&base, parameter::MODE, ParameterValue::Choice(mode));
+        state = patch(&state, parameter::DELAY_ENABLED, ParameterValue::Bool(true));
+        state = patch(&state, parameter::DELAY_SYNC, ParameterValue::Bool(false));
+        state = patch(&state, parameter::DELAY_TIME_MS, ParameterValue::Float(5.0));
+        state = patch(&state, parameter::FEEDBACK, ParameterValue::Float(0.9));
+        state = patch(&state, parameter::DRY_WET, ParameterValue::Float(1.0));
+        let mut rt = prepare_runtime(&state, sr, &[]);
+
+        // Run both steady block path and 1-frame scalar path with near-f32::MAX finite inputs.
+        let mut huge = vec![[f32::MAX * 0.9, -f32::MAX * 0.9]; 512];
+        rt.begin_block();
+        rt.process_block(&mut huge, &EMPTY_DEVICE_RESOURCES);
+        rt.commit_block();
+        assert!(
+            huge.iter().flatten().all(|s| s.is_finite()),
+            "mode={mode}: steady path overflowed ring into Inf/NaN"
+        );
+
+        let mut single = [[f32::MAX * 0.9, -f32::MAX * 0.9]];
+        rt.begin_block();
+        rt.process_block(&mut single, &EMPTY_DEVICE_RESOURCES);
+        rt.commit_block();
+        assert!(
+            single[0][0].is_finite() && single[0][1].is_finite(),
+            "mode={mode}: scalar path overflowed ring into Inf/NaN"
+        );
+
+        let mut follow_up = vec![[0.25_f32, -0.25_f32]; 512];
+        rt.begin_block();
+        rt.process_block(&mut follow_up, &EMPTY_DEVICE_RESOURCES);
+        rt.commit_block();
+        assert!(
+            follow_up.iter().flatten().all(|s| s.is_finite()),
+            "mode={mode}: follow-up audio poisoned by non-finite ring samples"
+        );
+    }
+}

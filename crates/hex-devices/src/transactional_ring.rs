@@ -11,6 +11,23 @@
 
 use hex_lattice_contract::DeviceContractError;
 
+/// Maximum finite magnitude stored in `f32` delay/pitch ring buffers.
+///
+/// Well above any real audio signal (+600 dBFS) while leaving ample headroom
+/// below `f32::MAX` (`~3.4e38`) so narrowing casts and Catmull-Rom cubic
+/// interpolation never overflow into `Inf` or `NaN`.
+const MAX_F32_RING_SAMPLE: f64 = 1.0e30;
+
+/// Narrow an `f64` DSP sample into a guaranteed-finite `f32` ring-buffer entry.
+#[inline(always)]
+pub(crate) fn clamp_f32_ring_sample(value: f64) -> f32 {
+    if value.is_finite() {
+        value.clamp(-MAX_F32_RING_SAMPLE, MAX_F32_RING_SAMPLE) as f32
+    } else {
+        0.0
+    }
+}
+
 /// Copy `length` cyclic elements starting at `start` within a `window`-element prefix
 /// of `source` into the same cyclic positions of `destination`.
 ///

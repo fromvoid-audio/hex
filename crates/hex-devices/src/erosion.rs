@@ -811,4 +811,55 @@ mod tests {
         copied.process_block(&mut b, &hex_lattice::EMPTY_DEVICE_RESOURCES);
         assert_eq!(a, b);
     }
+
+    #[test]
+    fn copy_history_preserves_steady_automated_mode() {
+        let base = EROSION_DEFINITION.default_state().unwrap();
+        let state = EROSION_DEFINITION
+            .patch_parameter(&base, parameter::AMOUNT, ParameterValue::Float(0.45))
+            .unwrap();
+        let params = [parameter::MODE];
+        let prep = ErosionDefinition::prepare_owned(&state, 48_000, &params).unwrap();
+        let input: Vec<StereoFrame> = (0..128)
+            .map(|i| [(i as f32 * 0.11).sin() * 0.5, (i as f32 * 0.11).sin() * 0.5])
+            .collect();
+        let auto = TestAutomation {
+            ids: params.to_vec(),
+            values: vec![vec![Some(ParameterValue::Choice(2)); input.len()]], // Sine (default is Noise)
+            advertise_constant: true,
+        };
+
+        let mut rt = crate::inline_owned::InlinePreparedProcessor::create_inline_runtime(&prep);
+        let mut warmup = input.clone();
+        rt.process_block_with_automation(
+            &mut warmup,
+            None,
+            &auto,
+            &hex_lattice::EMPTY_DEVICE_RESOURCES,
+        )
+        .unwrap();
+
+        let mut successor =
+            crate::inline_owned::InlinePreparedProcessor::create_inline_runtime(&prep);
+        successor.copy_history_from(&rt);
+
+        let mut out_orig = input.clone();
+        let mut out_copy = input;
+        rt.process_block_with_automation(
+            &mut out_orig,
+            None,
+            &auto,
+            &hex_lattice::EMPTY_DEVICE_RESOURCES,
+        )
+        .unwrap();
+        successor
+            .process_block_with_automation(
+                &mut out_copy,
+                None,
+                &auto,
+                &hex_lattice::EMPTY_DEVICE_RESOURCES,
+            )
+            .unwrap();
+        assert_eq!(out_orig, out_copy);
+    }
 }

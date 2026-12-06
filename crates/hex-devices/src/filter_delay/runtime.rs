@@ -192,7 +192,7 @@ impl FilterDelayRuntime {
             return;
         }
         if self.speculative.is_quiescent(self.tail_limit)
-            && self.speculative.dry_gain.is_settled()
+            && self.speculative.all_smoothers_settled()
             && frames.iter().all(|&f| f == [0.0; 2])
         {
             return;
