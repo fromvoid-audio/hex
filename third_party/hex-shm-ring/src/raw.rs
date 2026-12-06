@@ -31,7 +31,7 @@ pub(crate) const REGION_BYTES: usize = HEADER_BYTES + 2 * SLOT_COUNT * SLOT_CAPA
 
 pub(crate) const CACHE_LINE_BYTES: usize = 128;
 
-// Header field byte offsets (must match crates/hex-plugin-scan/native/macos_instance_shm.hpp).
+// Header field byte offsets (must match crates/hex-plugin-worker/native/macos_instance_shm.hpp).
 // Line 0 (0..128): immutable header validated on attach.
 const OFF_MAGIC: usize = 0;
 const OFF_VERSION: usize = 8;
