@@ -544,3 +544,26 @@ fn enable_checked_add_overflow_leaves_mailbox_state_unmutated() {
         assert_eq!(state.snapshot.state, State::Disabling);
     }
 }
+
+#[test]
+fn shutdown_returns_unavailable_consistently_across_all_handle_mutations() {
+    let (mut worker, handle, _probe, owner) = fixture();
+    handle.enable(publication(owner, 1)).unwrap();
+    wait(&handle, |s| s.state == State::Active);
+
+    worker.shutdown();
+
+    assert_eq!(handle.new_client(), Err(ControlError::Unavailable));
+    assert_eq!(
+        handle.enable(publication(owner, 2)),
+        Err(ControlError::Unavailable)
+    );
+    assert_eq!(
+        handle.publish(publication(owner, 2)),
+        Err(ControlError::Unavailable)
+    );
+    assert_eq!(handle.disable(owner), Err(ControlError::Unavailable));
+    assert_eq!(handle.retry(owner), Err(ControlError::Unavailable));
+    assert_eq!(handle.recover(owner), Err(ControlError::Unavailable));
+    assert_eq!(handle.snapshot().unwrap().state, State::Stopped);
+}
