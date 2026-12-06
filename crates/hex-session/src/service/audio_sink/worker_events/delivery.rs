@@ -151,8 +151,8 @@ impl WorkerEvents {
                     }
                     let elapsed = started.elapsed();
                     if elapsed >= max_wait {
-                        self.stalled_outcome = Some((event, diagnostic));
-                        self.backpressure_coalesced = self.backpressure_coalesced.saturating_add(1);
+                        self.stalled_outcomes.push_back((event, diagnostic));
+                        self.backpressure_stalled = self.backpressure_stalled.saturating_add(1);
                         self.wake_hook.wake();
                         return true;
                     }
@@ -197,11 +197,12 @@ impl WorkerEvents {
             }
             let elapsed = started.elapsed();
             if elapsed >= max_wait {
-                // Prolonged UI stall: park/coalesce the latest canonical outcome
-                // so the worker stays responsive to audio polling and shutdown,
-                // and flush automatically as soon as the UI drains the channel.
-                self.stalled_outcome = Some((event, diagnostic));
-                self.backpressure_coalesced = self.backpressure_coalesced.saturating_add(1);
+                // Prolonged UI stall: park this outcome in strict FIFO order so
+                // the worker stays responsive to audio polling and shutdown
+                // without dropping ordered Events. Request/continuation dispatch
+                // pauses until stalled outcomes flush.
+                self.stalled_outcomes.push_back((event, diagnostic));
+                self.backpressure_stalled = self.backpressure_stalled.saturating_add(1);
                 self.wake_hook.wake();
                 return true;
             }

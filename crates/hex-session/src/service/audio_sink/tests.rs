@@ -1245,7 +1245,7 @@ fn stalled_event_channel_returns_within_bound_coalesces_and_flushes_on_drain() {
         Duration::from_millis(20),
         |_| {}
     ));
-    assert_eq!(events.backpressure_coalesced(), 0);
+    assert_eq!(events.backpressure_stalled(), 0);
 
     // Revision 2 hits full channel and parks within the bounded wait instead of hanging.
     let started = Instant::now();
@@ -1261,25 +1261,110 @@ fn stalled_event_channel_returns_within_bound_coalesces_and_flushes_on_drain() {
         started.elapsed()
     );
     assert!(events.has_stalled_outcome());
-    assert_eq!(events.backpressure_coalesced(), 1);
+    assert_eq!(events.backpressure_stalled(), 1);
     assert!(wakes.load(Ordering::Acquire) >= 2);
 
-    // Revision 3 coalesces into the stalled slot without deadlocking.
+    // Revision 3 queues behind revision 2 in strict FIFO order without dropping revision 2.
     let pending3 = events.capture_outcome(make_event(3));
     assert!(events.send_pending_with_control_poll_bounded(
         pending3,
         Duration::from_millis(10),
         |_| {}
     ));
-    assert_eq!(events.backpressure_coalesced(), 2);
+    assert_eq!(events.backpressure_stalled(), 2);
 
-    // Once the UI drains revision 1, poll() delivers the coalesced revision 3.
+    // Draining delivers revisions 1, 2, and 3 in exact 1-to-1 FIFO order.
     let first = rx.try_recv().unwrap();
     assert_eq!(first.state.revision, 1);
     events.poll();
+    assert!(
+        events.has_stalled_outcome(),
+        "revision 3 remains stalled until revision 2 is drained"
+    );
+    let second = rx.try_recv().unwrap();
+    assert_eq!(second.state.revision, 2);
+    events.poll();
     assert!(!events.has_stalled_outcome());
-    let flushed = rx.try_recv().unwrap();
-    assert_eq!(flushed.state.revision, 3);
+    let third = rx.try_recv().unwrap();
+    assert_eq!(third.state.revision, 3);
+    assert!(rx.try_recv().is_err());
+
+    // While an outcome is stalled, next_request_with_control_poll must NOT dequeue
+    // new requests until the channel opens, while continuing to poll control/audio
+    // and responding immediately to shutdown.
+    let pending4 = events.capture_outcome(make_event(4));
+    assert!(events.send_pending_with_control_poll_bounded(
+        pending4,
+        Duration::from_millis(10),
+        |_| {}
+    ));
+    let pending5 = events.capture_outcome(make_event(5));
+    assert!(events.send_pending_with_control_poll_bounded(
+        pending5,
+        Duration::from_millis(10),
+        |_| {}
+    ));
+    assert!(events.has_stalled_outcome());
+
+    let (req_tx, req_rx) = mpsc::channel();
+    let doc_intent = Arc::new(std::sync::atomic::AtomicU64::new(0));
+    req_tx
+        .send(QueuedRequest::continuation(
+            Request::SaveCurrent,
+            &doc_intent,
+        ))
+        .unwrap();
+    let drain_signal = Arc::new(super::WakeSignal::default());
+    let wake_signal = Arc::new(super::WakeSignal::default());
+    let events = events.with_wake_signals(Arc::clone(&drain_signal), wake_signal);
+    let control_polls = Arc::new(AtomicUsize::new(0));
+    let control_polls_worker = Arc::clone(&control_polls);
+    let worker = std::thread::spawn(move || {
+        let mut events = events;
+        let mut recording_barrier = super::recording_barrier::State::default();
+        events.next_request_with_control_poll(
+            ControlPollContext {
+                requests: &req_rx,
+                document_intent: &doc_intent,
+                recording_barrier: &mut recording_barrier,
+                bounded: true,
+                plugin_effect: None,
+                device_gesture_active: false,
+                tuning_gesture_active: false,
+                device_insert: None,
+                stopped_restore: None,
+                context: hex_engine::AudioSourceContext {
+                    project_generation: 1,
+                    editor_revision: 5,
+                },
+            },
+            |_, _| {
+                control_polls_worker.fetch_add(1, Ordering::AcqRel);
+                ControlPoll::default()
+            },
+        )
+    });
+    // Give the worker several poll intervals while channel stays full; it must
+    // keep polling control without dequeuing NewProject.
+    let deadline = Instant::now() + Duration::from_millis(500);
+    while control_polls.load(Ordering::Acquire) < 3 && Instant::now() < deadline {
+        std::thread::yield_now();
+    }
+    assert!(
+        control_polls.load(Ordering::Acquire) >= 3,
+        "worker must keep polling while stalled on full event channel"
+    );
+    assert!(
+        !worker.is_finished(),
+        "next_request must not dequeue NewProject while stalled outcome is undelivered"
+    );
+
+    // Drain revision 4 and signal; worker flushes revision 5 and then dequeues NewProject.
+    assert_eq!(rx.try_recv().unwrap().state.revision, 4);
+    drain_signal.notify();
+    let next = worker.join().unwrap().expect("queued SaveCurrent request");
+    assert!(matches!(next.request, Request::SaveCurrent));
+    assert_eq!(rx.try_recv().unwrap().state.revision, 5);
 }
 
 #[test]
