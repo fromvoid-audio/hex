@@ -319,3 +319,191 @@ fn history_inheritance_preserves_audio_and_refuses_incompatible_source_atomicall
         assert_eq!(render(&mut donor, true), expected);
     }
 }
+
+#[test]
+fn stable_sort_native_events_preserves_same_frame_note_on_before_note_off() {
+    let mut events = [
+        NativeInstrumentEvent::NoteOn {
+            frame_offset: 7,
+            occurrence_id: 20,
+            pitch: 64,
+            velocity: 100,
+        },
+        NativeInstrumentEvent::NoteOff {
+            frame_offset: 7,
+            occurrence_id: 20,
+        },
+        NativeInstrumentEvent::NoteOff {
+            frame_offset: 7,
+            occurrence_id: 19,
+        },
+        NativeInstrumentEvent::NoteOn {
+            frame_offset: 7,
+            occurrence_id: 21,
+            pitch: 64,
+            velocity: 90,
+        },
+    ];
+    stable_sort_native_events(&mut events);
+    assert!(matches!(
+        events[0],
+        NativeInstrumentEvent::NoteOff {
+            frame_offset: 7,
+            occurrence_id: 19
+        }
+    ));
+    assert!(matches!(
+        events[1],
+        NativeInstrumentEvent::NoteOn {
+            frame_offset: 7,
+            occurrence_id: 20,
+            ..
+        }
+    ));
+    assert!(matches!(
+        events[2],
+        NativeInstrumentEvent::NoteOn {
+            frame_offset: 7,
+            occurrence_id: 21,
+            ..
+        }
+    ));
+    assert!(matches!(
+        events[3],
+        NativeInstrumentEvent::NoteOff {
+            frame_offset: 7,
+            occurrence_id: 20
+        }
+    ));
+}
+
+#[test]
+fn instrument_bypass_honors_static_bypass_and_mid_block_touch_onset() {
+    use hex_lattice::{
+        ExternalParameterAutomation, NormalizedAutomationValue, PreparedParameterAutomation,
+    };
+    use hex_lattice_contract::DeviceAutomationTarget;
+
+    struct MidBlockBypass {
+        frames: usize,
+        onset: Option<usize>,
+    }
+    impl ExternalParameterAutomation for MidBlockBypass {
+        fn frames(&self) -> usize {
+            self.frames
+        }
+        fn targets(&self) -> &[DeviceAutomationTarget] {
+            &[DeviceAutomationTarget::HostBypass]
+        }
+        fn value_at(
+            &self,
+            target: DeviceAutomationTarget,
+            offset: usize,
+        ) -> Option<NormalizedAutomationValue> {
+            if target != DeviceAutomationTarget::HostBypass {
+                return None;
+            }
+            let start = self.onset?;
+            (offset >= start).then(|| NormalizedAutomationValue::new(1.0).unwrap())
+        }
+    }
+
+    let pcm = [1.0; 16];
+    let views = [view(&pcm)];
+    let resources = BorrowedDeviceResources(&views);
+    let mut program =
+        PreparedParameterAutomation::new_with_host(Vec::new(), Vec::new(), Vec::new()).unwrap();
+    program
+        .prepare_external_host(DeviceAutomationTarget::HostBypass)
+        .unwrap();
+
+    // Case 1: Statically bypassed with an active touch lane that returns None at every frame.
+    // Must stay strictly silent instead of bypassing `needs_bypass`.
+    {
+        let (track, mut onsets) = onsets(&[(0, 64)]);
+        let mut runtime = one_voice(views[0]);
+        let mut events = Vec::with_capacity(MAX_MUTABLE_EVENTS_PER_QUERY);
+        let mut output = [[0.0; 2]; 64];
+        let ext = MidBlockBypass {
+            frames: 64,
+            onset: None,
+        };
+        let block = program.block_with_external(None, 64, None, &ext).unwrap();
+        runtime.begin_block();
+        runtime
+            .process_segment_with_resources(
+                TrackSegmentSpan {
+                    track,
+                    performance_start: 0,
+                    source_start: 0,
+                },
+                &mut output,
+                &mut onsets,
+                &mut events,
+                SegmentHostInputs {
+                    resources: &resources,
+                    instrument_bypass: Some(InstrumentBypassInput {
+                        block: &block,
+                        offset: 0,
+                        static_bypassed: true,
+                    }),
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        runtime.commit_block();
+        assert!(
+            output.iter().flatten().all(|&s| s == 0.0),
+            "statically bypassed instrument must stay silent when touch lane is inactive"
+        );
+    }
+
+    // Case 2: Statically active, touch bypass begins mid-block at offset 8 (None on 0..8,
+    // bypassed on 8..64). Must sound before offset 8 and fade to silence within the same block!
+    {
+        let (track, mut onsets) = onsets(&[(0, 64)]);
+        let mut runtime = one_voice(views[0]);
+        let mut events = Vec::with_capacity(MAX_MUTABLE_EVENTS_PER_QUERY);
+        let mut output = [[0.0; 2]; 64];
+        let ext = MidBlockBypass {
+            frames: 64,
+            onset: Some(8),
+        };
+        let block = program.block_with_external(None, 64, None, &ext).unwrap();
+        runtime.begin_block();
+        runtime
+            .process_segment_with_resources(
+                TrackSegmentSpan {
+                    track,
+                    performance_start: 0,
+                    source_start: 0,
+                },
+                &mut output,
+                &mut onsets,
+                &mut events,
+                SegmentHostInputs {
+                    resources: &resources,
+                    instrument_bypass: Some(InstrumentBypassInput {
+                        block: &block,
+                        offset: 0,
+                        static_bypassed: false,
+                    }),
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        runtime.commit_block();
+        let early_peak = output[1..8].iter().fold(0.0_f32, |m, f| m.max(f[0].abs()));
+        let late_peak = output[56..64]
+            .iter()
+            .fold(0.0_f32, |m, f| m.max(f[0].abs()));
+        assert!(
+            early_peak > 0.1,
+            "expected audible signal before mid-block bypass onset, got {early_peak}"
+        );
+        assert!(
+            late_peak < 1e-5,
+            "expected silence after mid-block bypass fade, got {late_peak}"
+        );
+    }
+}

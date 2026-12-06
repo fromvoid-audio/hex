@@ -62,32 +62,83 @@ pub(crate) const MAX_MUTABLE_EVENTS_PER_QUERY: usize = MAX_MUTABLE_NOTE_EVENTS_P
 pub(crate) const MAX_MUTABLE_SPANS_PER_QUERY: usize = 192;
 pub(crate) const MAX_MUTABLE_EXPRESSION_EVENTS_PER_QUERY: usize = 64;
 
-fn native_event_sort_key(event: NativeInstrumentEvent) -> (usize, u8, u64) {
-    let (rank, occurrence_id) = match event {
+fn native_event_same_frame_key(
+    event: NativeInstrumentEvent,
+    same_frame_run: &[NativeInstrumentEvent],
+    has_note_on: bool,
+) -> (u8, u64) {
+    match event {
         NativeInstrumentEvent::Expression { .. }
         | NativeInstrumentEvent::ControlChange { .. }
         | NativeInstrumentEvent::PitchBend { .. } => (0, 0),
-        NativeInstrumentEvent::NoteOff { occurrence_id, .. } => (1, occurrence_id),
+        NativeInstrumentEvent::NoteOff { occurrence_id, .. } => {
+            if has_note_on
+                && same_frame_run.iter().any(|other| {
+                    matches!(
+                        *other,
+                        NativeInstrumentEvent::NoteOn {
+                            occurrence_id: on_id,
+                            ..
+                        } if on_id == occurrence_id
+                    )
+                })
+            {
+                (6, occurrence_id)
+            } else {
+                (1, occurrence_id)
+            }
+        }
         NativeInstrumentEvent::NoteOn { occurrence_id, .. } => (2, occurrence_id),
         NativeInstrumentEvent::NotePitchBend { occurrence_id, .. } => (3, occurrence_id.get()),
         NativeInstrumentEvent::NoteTimbre { occurrence_id, .. } => (4, occurrence_id.get()),
         NativeInstrumentEvent::NotePressure { occurrence_id, .. } => (5, occurrence_id.get()),
-    };
-    (event.frame_offset(), rank, occurrence_id)
+    }
 }
 
 /// Allocation-free stable insertion sort preserving arrival/wire order for
-/// equal `(frame_offset, rank, occurrence_id)` (e.g., same-offset CCs).
+/// equal `(frame_offset, rank, occurrence_id)` (e.g., same-offset CCs), while
+/// ensuring same-frame `NoteOff(id)` never inverts ahead of its paired `NoteOn(id)`.
 pub(crate) fn stable_sort_native_events(events: &mut [NativeInstrumentEvent]) {
+    if events.len() <= 1 {
+        return;
+    }
+    // Phase 1: stable insertion sort by `frame_offset`.
     for i in 1..events.len() {
         let current = events[i];
-        let key = native_event_sort_key(current);
+        let offset = current.frame_offset();
         let mut j = i;
-        while j > 0 && native_event_sort_key(events[j - 1]) > key {
+        while j > 0 && events[j - 1].frame_offset() > offset {
             events[j] = events[j - 1];
             j -= 1;
         }
         events[j] = current;
+    }
+
+    // Phase 2: stable insertion sort within each contiguous same-frame run.
+    let mut start = 0_usize;
+    while start < events.len() {
+        let frame = events[start].frame_offset();
+        let mut end = start + 1;
+        while end < events.len() && events[end].frame_offset() == frame {
+            end += 1;
+        }
+        if end - start > 1 {
+            let slice = &mut events[start..end];
+            let has_note_on = slice
+                .iter()
+                .any(|ev| matches!(ev, NativeInstrumentEvent::NoteOn { .. }));
+            for i in 1..slice.len() {
+                let current = slice[i];
+                let key = native_event_same_frame_key(current, slice, has_note_on);
+                let mut j = i;
+                while j > 0 && native_event_same_frame_key(slice[j - 1], slice, has_note_on) > key {
+                    slice[j] = slice[j - 1];
+                    j -= 1;
+                }
+                slice[j] = current;
+            }
+        }
+        start = end;
     }
 }
 /// The MIDI compiler admits at most 64 overlapping source intervals per
