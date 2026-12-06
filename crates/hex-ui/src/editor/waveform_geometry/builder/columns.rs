@@ -58,18 +58,27 @@ pub(in crate::editor) fn build_waveform_geometry(
             clock,
             fallback: Some(fallback),
         } if projection.uses_canonical_fallback(clock)
-            && fallback.waveform.bounded_samples(0..1, 1).is_some() =>
+            && fallback
+                .waveform
+                .bounded_exact_peaks_for_frames(0, 1, 1)
+                .is_some()
+            && layout.exceeds_summary_resolution(waveform) =>
         {
             Some(fallback.as_ref())
         }
         WaveformMapping::Frame {
             projection,
-            clock: waveform_frame::Clock::Arrangement,
+            clock,
             fallback: Some(fallback),
-        } if waveform.bounded_samples(0..1, 1).is_none()
-            && projection.uses_canonical_arrangement_fallback()
-            && fallback.waveform.bounded_samples(0..1, 1).is_some()
-            && layout.exceeds_summary_resolution(waveform) =>
+        } if !projection.has_exact_pcm()
+            && projection.uses_canonical_fallback(*clock)
+            && fallback
+                .waveform
+                .bounded_exact_peaks_for_frames(0, 1, 1)
+                .is_some()
+            && projection.exceeds_summary_resolution(*clock, waveform, |w| {
+                layout.exceeds_summary_resolution(w)
+            }) =>
         {
             Some(fallback.as_ref())
         }
@@ -191,14 +200,22 @@ pub(in crate::editor) fn build_waveform_geometry(
         let peaks = match mapping {
             WaveformMapping::Frame { projection, .. } => {
                 let frame = frame.as_ref()?;
+                let window_start = projection.source_window_start();
                 let frame_detail_budget = layout.frame_detail_budget();
                 let peaks =
                     if projection.has_exact_pcm() && end - start <= frame_detail_budget as u64 {
-                        waveform_frame::detail(frame, waveform, start..end, frame_detail_budget)?
+                        waveform_frame::detail(
+                            frame,
+                            waveform,
+                            window_start,
+                            start..end,
+                            frame_detail_budget,
+                        )?
                     } else {
                         waveform_frame::coarse(
                             frame,
                             waveform,
+                            window_start,
                             projection.grouped_sources(),
                             start..end,
                             detail_budget,
@@ -212,6 +229,7 @@ pub(in crate::editor) fn build_waveform_geometry(
                     event_fade.as_mut()?,
                     waveform,
                     start..end,
+                    detail_budget,
                     &mut range_budget,
                 )?;
                 Some(peaks)

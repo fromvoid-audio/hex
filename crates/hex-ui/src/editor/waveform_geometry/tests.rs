@@ -3737,4 +3737,146 @@ fn zoomed_peak_only_frame_mapping_delegates_to_canonical_exact_pcm_fallback() {
         max_displacement < 0.5,
         "zoomed canonical frame projection must delegate to exact PCM instead of coarse bin bleed (max_displacement={max_displacement})"
     );
+
+    // Event-clock Frame projection (used by the Audio Event Editor) must also
+    // delegate to exact-PCM prepared_root when zoomed past summary resolution.
+    let event_mapping = WaveformMapping::Frame {
+        projection: match &mapping {
+            WaveformMapping::Frame { projection, .. } => Arc::clone(projection),
+            _ => unreachable!(),
+        },
+        clock: waveform_frame::Clock::Event(1),
+        fallback: Some(Arc::new(WaveformWindow {
+            waveform: Arc::clone(&exact_waveform),
+            mapping: WaveformMapping::GainedSource {
+                timeline_origin: 0,
+                gain: clip_ref.gain().linear(),
+                detail: true,
+            },
+            visible: 100..300,
+        })),
+    };
+    let event_geometry = prepare_waveform_geometry_with_scale(
+        &source_wf,
+        &WaveformGeometryRequest {
+            mapping: &event_mapping,
+            amplitude_scale: WaveformAmplitudeScale::Linear,
+            vertical_zoom: WaveformVerticalZoom::UNITY,
+            visible_start: 100,
+            visible_end: 300,
+            bounds,
+            scale: 2.0,
+            columns: 400,
+            grid: None,
+        },
+    )
+    .expect("delegated exact event fallback geometry");
+    let event_displacement = event_geometry.channels[0]
+        .outline
+        .iter()
+        .map(|p| (f32::from(p.y) - center).abs())
+        .fold(0.0_f32, f32::max);
+    assert!(
+        event_displacement < 0.5,
+        "zoomed canonical event frame projection must delegate to exact PCM instead of coarse bin bleed (event_displacement={event_displacement})"
+    );
+}
+
+#[test]
+fn detail_window_frame_mapping_renders_deep_zoom_sample_trace_at_nonzero_offset() {
+    use hex_project::{AudioEventEdit, ClipGain, Command, Created, Editor, Project};
+
+    let mut model = Editor::new(Project::new(48_000).unwrap(), 4).unwrap();
+    let Created::Imported { clip, .. } = model
+        .execute(Command::from(hex_project::ClipCommand::ImportAudioTrack {
+            name: "detail-frame-trace".into(),
+            path: "detail-frame-trace.wav".into(),
+            sample_rate: 48_000,
+            frames: 8_192,
+        }))
+        .unwrap()
+    else {
+        panic!("import");
+    };
+    model
+        .execute(Command::from(hex_project::ClipCommand::EditAudioEvents {
+            clip,
+            operation: AudioEventEdit::SetGain {
+                event: 1,
+                gain: ClipGain::new(-6_021).unwrap(),
+            },
+        }))
+        .unwrap();
+    let mut samples = vec![[0.0, 0.0]; 8_192];
+    for (offset, frame) in samples[4_096..4_256].iter_mut().enumerate() {
+        let v = if offset % 2 == 0 { 0.8 } else { -0.8 };
+        *frame = [v, v];
+    }
+    let full_audio = hex_engine::Audio::new(48_000, samples.clone()).unwrap();
+    let peak_only = Arc::new(
+        CachedWaveform::from_peaks(
+            8_192,
+            hex_media::waveform::summarize(&full_audio, 8)
+                .unwrap()
+                .bins()
+                .to_vec(),
+        )
+        .unwrap(),
+    );
+    let detail_audio = hex_engine::Audio::new(48_000, samples[4_096..4_608].to_vec()).unwrap();
+    let detail_wf = Arc::new(hex_media::waveform::summarize(&detail_audio, 64).unwrap());
+    let project = model.project();
+    let clip_ref = project.clip(clip).unwrap();
+    let (wf, projection) = waveform_frame::Projection::for_display_with_detail(
+        project,
+        clip_ref,
+        waveform_frame::DisplaySources {
+            original: Some(&peak_only),
+            detail: Some((4_096, &detail_wf)),
+            prepared: None,
+        },
+        waveform_frame::DisplayOverrides {
+            fade: None,
+            events: None,
+            gain: None,
+        },
+    )
+    .expect("detail window frame projection");
+    let mapping = WaveformMapping::Frame {
+        projection,
+        clock: waveform_frame::Clock::Event(1),
+        fallback: None,
+    };
+    let bounds = Bounds::new(point(px(0.0), px(0.0)), size(px(200.0), px(80.0)));
+    let geometry = prepare_waveform_geometry_with_scale(
+        &wf,
+        &WaveformGeometryRequest {
+            mapping: &mapping,
+            amplitude_scale: WaveformAmplitudeScale::Linear,
+            vertical_zoom: WaveformVerticalZoom::UNITY,
+            visible_start: 4_100,
+            visible_end: 4_140,
+            bounds,
+            scale: 2.0,
+            columns: 400,
+            grid: None,
+        },
+    )
+    .expect("deep-zoom detail window sample trace geometry");
+    // 40 visible samples rendered as a smooth per-sample trace, not 400 stair-stepped columns.
+    assert_eq!(geometry.columns, 40);
+    let unique_y_count = {
+        let mut ys: Vec<u32> = geometry.channels[0]
+            .outline
+            .iter()
+            .map(|p| f32::from(p.y).to_bits())
+            .collect();
+        ys.sort_unstable();
+        ys.dedup();
+        ys.len()
+    };
+    assert_eq!(
+        unique_y_count, 2,
+        "alternating +-0.8 samples at -6 dB must produce two symmetric trace ordinates"
+    );
 }

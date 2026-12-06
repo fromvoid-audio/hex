@@ -31,6 +31,7 @@ pub(super) struct Key {
     root: AudioClipEdit,
     prepared_frames: Option<u64>,
     grouped: Option<GroupSources>,
+    source_window_start: u64,
     gain: ClipGain,
 }
 
@@ -68,6 +69,7 @@ pub(super) struct Projection {
     legacy_root_fade: bool,
     events: Option<Arc<AudioEvents>>,
     prepared_frames: Option<u64>,
+    source_window_start: u64,
     exact_pcm: bool,
     gain: Option<ClipGain>,
     pub(super) key: Arc<Key>,
@@ -83,9 +85,26 @@ enum FrameSource {
     Grouped(GroupSources),
     Prepared(u64),
     Direct { exact_pcm: bool },
+    DirectWindow { window_start: u64 },
+}
+
+/// Waveform sources supplied to [`Projection::for_display_with_detail`].
+#[derive(Clone, Copy)]
+pub(super) struct DisplaySources<'a> {
+    pub(super) original: Option<&'a Arc<CachedWaveform>>,
+    pub(super) detail: Option<(u64, &'a Arc<CachedWaveform>)>,
+    pub(super) prepared: Option<&'a AudioClipWaveform>,
+}
+
+/// Optional uncommitted display overrides for [`Projection::for_display_with_detail`].
+pub(super) struct DisplayOverrides<'a> {
+    pub(super) fade: Option<ClipFade>,
+    pub(super) events: Option<Cow<'a, AudioEvents>>,
+    pub(super) gain: Option<ClipGain>,
 }
 
 impl Projection {
+    #[cfg(test)]
     pub(super) fn for_display(
         project: &Project,
         clip: &Clip,
@@ -95,6 +114,30 @@ impl Projection {
         events: Option<Cow<'_, AudioEvents>>,
         gain: Option<ClipGain>,
     ) -> Option<(Arc<CachedWaveform>, Arc<Self>)> {
+        Self::for_display_with_detail(
+            project,
+            clip,
+            DisplaySources {
+                original,
+                detail: None,
+                prepared,
+            },
+            DisplayOverrides { fade, events, gain },
+        )
+    }
+
+    pub(super) fn for_display_with_detail(
+        project: &Project,
+        clip: &Clip,
+        sources: DisplaySources<'_>,
+        overrides: DisplayOverrides<'_>,
+    ) -> Option<(Arc<CachedWaveform>, Arc<Self>)> {
+        let DisplaySources {
+            original,
+            detail,
+            prepared,
+        } = sources;
+        let DisplayOverrides { fade, events, gain } = overrides;
         // A complete editor view already belongs to this clip. Cropped fragments
         // and uncommitted edits supply their own sequence to the projection.
         let canonical = clip
@@ -145,14 +188,40 @@ impl Projection {
             if !original_exact
                 && fade.is_none()
                 && events.is_none()
-                && prepared.is_some_and(|view| view.waveform.bounded_samples(0..1, 1).is_some())
+                && prepared.is_some_and(|view| {
+                    view.waveform
+                        .bounded_exact_peaks_for_frames(0, 1, 1)
+                        .is_some()
+                })
             {
                 return None;
             }
-            (
-                waveform,
-                Self::new(project, clip, waveform, fade, events, gain)?,
-            )
+            if !original_exact
+                && (clip.audio_edit().is_some() || events.is_some())
+                && let Some((window_start, detail_waveform)) = detail
+                && detail_waveform.bounded_samples(0..1, 1).is_some()
+                && let Some(asset) = project.asset(clip.asset())
+                && u64::try_from(waveform.source_frames()).ok() == Some(asset.playback_frames())
+                && u64::try_from(detail_waveform.source_frames())
+                    .ok()
+                    .and_then(|len| window_start.checked_add(len))
+                    .is_some_and(|end| end <= asset.playback_frames())
+            {
+                (
+                    detail_waveform,
+                    Self::with_source(
+                        project,
+                        clip,
+                        FrameOverrides { fade, events, gain },
+                        FrameSource::DirectWindow { window_start },
+                    )?,
+                )
+            } else {
+                (
+                    waveform,
+                    Self::new(project, clip, waveform, fade, events, gain)?,
+                )
+            }
         };
         Some((Arc::clone(waveform), Arc::new(projection)))
     }
@@ -192,10 +261,11 @@ impl Projection {
         source: FrameSource,
     ) -> Option<Self> {
         let FrameOverrides { fade, events, gain } = overrides;
-        let (prepared_frames, grouped, exact_pcm) = match source {
-            FrameSource::Grouped(grouped) => (None, Some(grouped), false),
-            FrameSource::Prepared(frames) => (Some(frames), None, false),
-            FrameSource::Direct { exact_pcm } => (None, None, exact_pcm),
+        let (prepared_frames, grouped, source_window_start, exact_pcm) = match source {
+            FrameSource::Grouped(grouped) => (None, Some(grouped), 0, false),
+            FrameSource::Prepared(frames) => (Some(frames), None, 0, false),
+            FrameSource::Direct { exact_pcm } => (None, None, 0, exact_pcm),
+            FrameSource::DirectWindow { window_start } => (None, None, window_start, true),
         };
         let asset = project.asset(clip.asset())?;
         // Only frame edits reach this projection. The project rate matters
@@ -227,6 +297,7 @@ impl Projection {
             legacy_root_fade,
             events,
             prepared_frames,
+            source_window_start,
             exact_pcm,
             gain,
             key: Arc::new(Key {
@@ -235,6 +306,7 @@ impl Projection {
                 root,
                 prepared_frames,
                 grouped,
+                source_window_start,
                 gain: gain.unwrap_or_else(|| clip.gain()),
             }),
         };
@@ -242,12 +314,52 @@ impl Projection {
         Some(projection)
     }
 
+    pub(super) fn source_window_start(&self) -> u64 {
+        self.source_window_start
+    }
+
     pub(super) fn has_exact_pcm(&self) -> bool {
         self.exact_pcm && self.prepared_frames.is_none() && self.key.grouped.is_none()
     }
 
-    pub(super) fn uses_canonical_arrangement_fallback(&self) -> bool {
-        self.fade.is_none() && self.events.is_none()
+    pub(super) fn uses_canonical_fallback(&self, clock: Clock) -> bool {
+        if self.fade.is_some() || self.events.is_some() {
+            return false;
+        }
+        match clock {
+            Clock::Arrangement => true,
+            Clock::Event(_) => self.clip.retained_fade().is_neutral(),
+        }
+    }
+
+    pub(super) fn exceeds_summary_resolution(
+        &self,
+        clock: Clock,
+        waveform: &CachedWaveform,
+        exceeds: impl Fn(&CachedWaveform) -> bool,
+    ) -> bool {
+        if exceeds(waveform) {
+            return true;
+        }
+        let Some(grouped) = self.grouped_sources() else {
+            return false;
+        };
+        let Some(events) = self.key.root.domain.events.as_deref() else {
+            return false;
+        };
+        match clock {
+            Clock::Event(id) => events
+                .events
+                .iter()
+                .find(|event| event.id == id)
+                .and_then(|event| grouped.waveform(event.source))
+                .is_some_and(|source| exceeds(source)),
+            Clock::Arrangement => events.events.iter().any(|event| {
+                grouped
+                    .waveform(event.source)
+                    .is_some_and(|source| exceeds(source))
+            }),
+        }
     }
 
     pub(super) fn grouped_sources(&self) -> Option<&AudioEventSourceWaveforms> {
@@ -336,9 +448,57 @@ pub(super) fn event_source_window(event: AudioEvent, visible: Range<u64>) -> Opt
     Some(first..last)
 }
 
+/// Bounding original-asset source span `[start, end)` needed to evaluate a
+/// frame-clock preview window. Returns `None` when the clip is unsupported,
+/// silent over `visible`, or exceeds the detail-window budget.
+pub(super) fn visible_source_span(
+    project: &Project,
+    clip: &Clip,
+    events: Option<&AudioEvents>,
+    visible: Range<u64>,
+    clock: Clock,
+) -> Option<(u64, u64)> {
+    if visible.start >= visible.end || clip.has_retained_audio_roots() {
+        return None;
+    }
+    let asset = project.asset(clip.asset())?;
+    let tempo = TempoMap::constant(project.sample_rate(), Tempo::DEFAULT).ok()?;
+    let preview = FrameFadePreview::with_preview(
+        clip,
+        &tempo,
+        asset,
+        FrameFadeOverrides {
+            events,
+            ..FrameFadeOverrides::default()
+        },
+    )
+    .ok()??;
+    let read = clock.resolve(&preview)?;
+    let mut remaining = 1_024;
+    let mut bounds: Option<(u64, u64)> = None;
+    read.visit_ranges(visible, &mut remaining, |part| {
+        for range in part.source.into_iter().flatten() {
+            if range.start < range.end {
+                bounds = Some(match bounds {
+                    Some((min_start, max_end)) => {
+                        (min_start.min(range.start), max_end.max(range.end))
+                    }
+                    None => (range.start, range.end),
+                });
+            }
+        }
+    })
+    .ok()??;
+    let (start, end) = bounds?;
+    let span = end.checked_sub(start)?;
+    (span > 0 && span <= hex_session::MAX_WAVEFORM_DETAIL_WINDOW_FRAMES as u64)
+        .then_some((start, end))
+}
+
 pub(super) fn detail(
     query: &Read<'_, '_>,
     waveform: &CachedWaveform,
+    window_start: u64,
     range: Range<u64>,
     limit: usize,
 ) -> Option<[CachedPeak; 2]> {
@@ -350,7 +510,8 @@ pub(super) fn detail(
     for frame in range {
         let sample = match query.sample(frame).ok()? {
             Some(sample) => {
-                let source = usize::try_from(sample.source_frame()).ok()?;
+                let source =
+                    usize::try_from(sample.source_frame().checked_sub(window_start)?).ok()?;
                 let pcm = waveform.bounded_samples(source..source.checked_add(1)?, 1)?;
                 sample.apply_to(*pcm.first()?)
             }
@@ -372,6 +533,7 @@ pub(super) fn detail(
 pub(super) fn coarse(
     query: &Read<'_, '_>,
     waveform: &CachedWaveform,
+    window_start: u64,
     grouped: Option<&AudioEventSourceWaveforms>,
     range: Range<u64>,
     detail_budget: usize,
@@ -385,6 +547,7 @@ pub(super) fn coarse(
                 Some(waveform)
             }
         },
+        if grouped.is_some() { 0 } else { window_start },
         detail_budget,
         |visit| query.visit_ranges(range, remaining, visit),
     )
@@ -392,6 +555,7 @@ pub(super) fn coarse(
 
 pub(super) fn coarse_peaks_from<'a>(
     source: impl Fn(u64) -> Option<&'a CachedWaveform>,
+    window_start: u64,
     detail_budget: usize,
     visit_ranges: impl FnOnce(
         &mut dyn FnMut(FrameFadeRange),
@@ -407,11 +571,23 @@ pub(super) fn coarse_peaks_from<'a>(
         let range_count = part.source.iter().flatten().count().max(1);
         let per_range_budget = detail_budget / range_count;
         for range in part.source.into_iter().flatten() {
-            let (Ok(start), Ok(end)) = (usize::try_from(range.start), usize::try_from(range.end))
-            else {
+            let (Some(start), Some(end)) = (
+                range
+                    .start
+                    .checked_sub(window_start)
+                    .and_then(|v| usize::try_from(v).ok()),
+                range
+                    .end
+                    .checked_sub(window_start)
+                    .and_then(|v| usize::try_from(v).ok()),
+            ) else {
                 available = false;
                 continue;
             };
+            if end > waveform.source_frames() {
+                available = false;
+                continue;
+            }
             let Some(mut pair) = (per_range_budget > 0 && end.saturating_sub(start) > 64)
                 .then(|| waveform.bounded_exact_peaks_for_frames(start, end, per_range_budget))
                 .flatten()
@@ -509,15 +685,18 @@ mod tests {
         let query = projection.query().unwrap();
         let event_read = Clock::Event(event.id).resolve(&query).unwrap();
         let arrangement = Clock::Arrangement.resolve(&query).unwrap();
-        let exact = detail(&event_read, &waveform, 6..7, 1).unwrap();
-        assert_eq!(exact, detail(&arrangement, &waveform, 11..12, 1).unwrap());
+        let exact = detail(&event_read, &waveform, 0, 6..7, 1).unwrap();
+        assert_eq!(
+            exact,
+            detail(&arrangement, &waveform, 0, 11..12, 1).unwrap()
+        );
         assert_eq!(
             exact[0].max,
             (6.0 * fade.shape().gain_at(2)) * gain.linear()
         );
         assert_eq!(exact[1].min, -exact[0].max);
         let mut remaining = RANGE_BUDGET;
-        let coarse = coarse(&event_read, &waveform, None, visible, 0, &mut remaining).unwrap();
+        let coarse = coarse(&event_read, &waveform, 0, None, visible, 0, &mut remaining).unwrap();
         assert_eq!(coarse[0].max, 9.0 * gain.linear());
         assert!(remaining < RANGE_BUDGET);
         assert!(Clock::Event(event.id + 1).resolve(&query).is_none());
@@ -555,6 +734,7 @@ mod tests {
             detail(
                 &Read::Arrangement(&projection.query().unwrap()),
                 &waveform,
+                0,
                 range,
                 8,
             )
@@ -614,6 +794,7 @@ mod tests {
             coarse(
                 &Read::Arrangement(&installed.query().unwrap()),
                 &waveform,
+                0,
                 None,
                 12..24,
                 0,
@@ -627,6 +808,7 @@ mod tests {
             coarse(
                 &Read::Arrangement(&installed.query().unwrap()),
                 &waveform,
+                0,
                 None,
                 0..24,
                 0,
@@ -710,6 +892,7 @@ mod tests {
         let peaks = coarse(
             &Read::Arrangement(&projection.query().unwrap()),
             &waveform,
+            0,
             None,
             0..64,
             0,
@@ -745,6 +928,7 @@ mod tests {
         let peaks = coarse(
             &Read::Arrangement(&projection.query().unwrap()),
             &waveform,
+            0,
             None,
             0..64,
             0,
@@ -788,7 +972,7 @@ mod tests {
             .resolve(&query)
             .expect("surviving left event resolves");
         let mut remaining = RANGE_BUDGET;
-        let left_peaks = coarse(&left_event, &waveform, None, 0..16, 0, &mut remaining).unwrap();
+        let left_peaks = coarse(&left_event, &waveform, 0, None, 0..16, 0, &mut remaining).unwrap();
         assert!((left_peaks[0].max - 0.5 * gain.linear()).abs() < 1e-5);
 
         model
@@ -853,6 +1037,7 @@ mod tests {
         let unrefined = coarse(
             &Read::Arrangement(&query),
             &resident,
+            0,
             None,
             100..300,
             0,
@@ -864,6 +1049,7 @@ mod tests {
         let refined = coarse(
             &Read::Arrangement(&query),
             &resident,
+            0,
             None,
             100..300,
             1_024,
@@ -888,6 +1074,139 @@ mod tests {
             )
             .is_none(),
             "plain peak-only clip must stay on ClipDetail during fade drags"
+        );
+    }
+
+    #[test]
+    fn detail_window_projection_refines_streamed_event_gain_and_live_fade_at_nonzero_offset() {
+        let mut model = Editor::new(Project::new(48_000).unwrap(), 4).unwrap();
+        let Created::Imported { clip, .. } = model
+            .execute(Command::from(hex_project::ClipCommand::ImportAudioTrack {
+                name: "streamed-detail".into(),
+                path: "streamed-detail.wav".into(),
+                sample_rate: 48_000,
+                frames: 8_192,
+            }))
+            .unwrap()
+        else {
+            panic!("import");
+        };
+        // Coarse 4-bin overview (2,048 frames/bin): bin 2 covers 4,096..6,144 and
+        // contains a full-scale spike at frame 5,500 while 4,100..4,400 is silent.
+        let mut samples = vec![[0.0, 0.0]; 8_192];
+        samples[5_500] = [1.0, -1.0];
+        let full_audio = hex_engine::Audio::new(48_000, samples.clone()).unwrap();
+        let full_summary = hex_media::waveform::summarize(&full_audio, 4).unwrap();
+        let peak_only =
+            Arc::new(CachedWaveform::from_peaks(8_192, full_summary.bins().to_vec()).unwrap());
+
+        // Exact PCM detail window covering 4,096..5,120 (silent slice of the file).
+        let window_start = 4_096_u64;
+        let detail_audio = hex_engine::Audio::new(48_000, samples[4_096..5_120].to_vec()).unwrap();
+        let detail_waveform = Arc::new(hex_media::waveform::summarize(&detail_audio, 64).unwrap());
+
+        // Live event fade preview on a plain peak-only clip resolves to the exact detail window.
+        let plain_clip = model.project().clip(clip).unwrap();
+        let mut faded_events = plain_clip.editable_audio_events().unwrap();
+        faded_events.events[0].fade =
+            Some(AudioEventFade::new(0, ClipFade::new(8_192, 0, 1_024, 0).unwrap()).unwrap());
+        let span = visible_source_span(
+            model.project(),
+            plain_clip,
+            Some(&faded_events),
+            4_100..4_400,
+            Clock::Event(faded_events.events[0].id),
+        )
+        .expect("visible event source span");
+        assert_eq!(span, (4_100, 4_400));
+        let (wf, projection) = Projection::for_display_with_detail(
+            model.project(),
+            plain_clip,
+            DisplaySources {
+                original: Some(&peak_only),
+                detail: Some((window_start, &detail_waveform)),
+                prepared: None,
+            },
+            DisplayOverrides {
+                fade: None,
+                events: Some(Cow::Borrowed(&faded_events)),
+                gain: None,
+            },
+        )
+        .expect("live event fade must bind exact detail window");
+        assert!(Arc::ptr_eq(&wf, &detail_waveform));
+        assert!(projection.has_exact_pcm());
+        assert_eq!(projection.source_window_start(), window_start);
+        let query = projection.query().unwrap();
+        let event_read = Clock::Event(faded_events.events[0].id)
+            .resolve(&query)
+            .unwrap();
+        assert_eq!(
+            detail(&event_read, &wf, window_start, 4_100..4_120, 64),
+            Some(ZERO)
+        );
+        let mut remaining = RANGE_BUDGET;
+        assert_eq!(
+            coarse(
+                &event_read,
+                &wf,
+                window_start,
+                None,
+                4_100..4_400,
+                1_024,
+                &mut remaining
+            ),
+            Some(ZERO)
+        );
+        // Querying outside the detail window refuses cleanly so the caller falls back.
+        assert!(detail(&event_read, &wf, window_start, 3_000..3_010, 64).is_none());
+        assert!(
+            coarse(
+                &event_read,
+                &wf,
+                window_start,
+                None,
+                5_200..5_400,
+                1_024,
+                &mut remaining
+            )
+            .is_none()
+        );
+
+        // Streamed uniform event gain (`audio_edit().is_some()`, `prepared = None`)
+        // also binds the detail window and keeps exact silent PCM in 4,100..4,400.
+        model
+            .execute(Command::from(hex_project::ClipCommand::EditAudioEvents {
+                clip,
+                operation: AudioEventEdit::SetGain {
+                    event: 1,
+                    gain: ClipGain::new(6_000).unwrap(),
+                },
+            }))
+            .unwrap();
+        let gained_clip = model.project().clip(clip).unwrap();
+        let (wf, projection) = Projection::for_display_with_detail(
+            model.project(),
+            gained_clip,
+            DisplaySources {
+                original: Some(&peak_only),
+                detail: Some((window_start, &detail_waveform)),
+                prepared: None,
+            },
+            DisplayOverrides {
+                fade: None,
+                events: None,
+                gain: None,
+            },
+        )
+        .expect("streamed uniform event gain must bind exact detail window");
+        assert!(Arc::ptr_eq(&wf, &detail_waveform));
+        assert!(projection.has_exact_pcm());
+        let query = projection.query().unwrap();
+        let arr = Clock::Arrangement.resolve(&query).unwrap();
+        assert_eq!(
+            detail(&arr, &wf, window_start, 4_100..4_120, 64),
+            Some(ZERO)
         );
     }
 }

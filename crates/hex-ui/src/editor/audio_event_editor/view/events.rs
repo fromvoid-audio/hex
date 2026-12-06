@@ -38,9 +38,41 @@ pub(super) fn add_event_elements(
     let prepared_source = match prepared_root {
         None => PreparedSource::Absent,
         Some(waveform) => PreparedSource::Present {
-            exact: waveform.bounded_samples(0..1, 1).is_some(),
+            exact: waveform.bounded_exact_peaks_for_frames(0, 1, 1).is_some(),
             has_event_source: event_source.is_some(),
         },
+    };
+    let bounds_content = content_bounds(frame.root);
+    let verified_file = frame
+        .state
+        .canonical_audio_source
+        .as_ref()
+        .and_then(|sources| sources.sources().get(&frame.clip.asset()))
+        .and_then(|binding| match binding {
+            hex_session::AudioSourceBinding::VerifiedFile(file) => Some(file),
+            _ => None,
+        });
+    let frame_detail = if prepared.is_none()
+        && let Some(waveform) = source.filter(|w| w.bounded_samples(0..1, 1).is_none())
+        && let Some(file) = verified_file
+        && let Some((src_start, src_end)) = super::super::projection::visible_event_source_span(
+            &frame.state.project,
+            frame.clip,
+            super::super::projection::EventSpanView {
+                root: frame.root,
+                events: frame.preview,
+                root_window: frame.root_window,
+                first: frame.first,
+                bounds_content,
+            },
+            waveform,
+        ) {
+        view.timeline_caches
+            .waveform_detail_cache
+            .borrow()
+            .lookup_covering(file.waveform_detail_identity(), src_start, src_end)
+    } else {
+        None
     };
     let frame_source = if should_project_frame_source(FrameSourceProjection {
         preview: if frame.placement.is_some() {
@@ -54,14 +86,21 @@ pub(super) fn add_event_elements(
         original,
         prepared: prepared_source,
     }) {
-        waveform_frame::Projection::for_display(
+        waveform_frame::Projection::for_display_with_detail(
             &frame.state.project,
             frame.clip,
-            source,
-            prepared,
-            None,
-            Some(std::borrow::Cow::Borrowed(frame.preview)),
-            frame.gain_preview,
+            waveform_frame::DisplaySources {
+                original: source,
+                detail: frame_detail
+                    .as_ref()
+                    .map(|(window_start, waveform)| (*window_start, waveform)),
+                prepared,
+            },
+            waveform_frame::DisplayOverrides {
+                fade: None,
+                events: Some(std::borrow::Cow::Borrowed(frame.preview)),
+                gain: frame.gain_preview,
+            },
         )
     } else {
         None
@@ -81,7 +120,6 @@ pub(super) fn add_event_elements(
         };
     let owner = frame.owner;
     let revision = frame.revision;
-    let bounds_content = content_bounds(frame.root);
     for (index, event) in frame.preview.events.iter().enumerate() {
         let raw_a = event.start.max(bounds_content.0);
         let raw_b = event.end.min(bounds_content.1);
@@ -190,6 +228,12 @@ pub(super) fn add_event_elements(
                 visible_start,
                 visible_end,
                 Rc::clone(&view.audio_detail.waveform_geometry_cache),
+                verified_file.map(|file| {
+                    (
+                        file.waveform_detail_identity(),
+                        &view.timeline_caches.waveform_detail_cache,
+                    )
+                }),
                 frame.ink,
             ) {
                 element = element.child(waveform);
@@ -226,15 +270,51 @@ pub(super) fn add_event_elements(
             } else if prepared.is_none() {
                 source
                     .filter(|_| frame.events.sources.is_empty())
-                    .map(|waveform| WaveformWindow {
-                        waveform: Arc::clone(waveform),
-                        mapping: WaveformMapping::Clip {
-                            clip: frame.clip.clone(),
-                            timeline_origin: frame.clip.start(),
-                            gain: Some(frame.clip_gain * event.gain.linear()),
-                            fade: None,
-                        },
-                        visible: source_frame..end_frame,
+                    .map(|waveform| {
+                        let gain = Some(frame.clip_gain * event.gain.linear());
+                        if frame.clip.audio_edit().is_none()
+                            && waveform.bounded_samples(0..1, 1).is_none()
+                            && let Some(file) = verified_file
+                            && let Some((src_start, src_end)) =
+                                crate::editor::waveform_source::visible_clip_source_span(
+                                    frame.clip,
+                                    frame.clip.start(),
+                                    source_frame..end_frame,
+                                    waveform.source_frames(),
+                                )
+                            && let Some((window_start, detail_waveform)) = view
+                                .timeline_caches
+                                .waveform_detail_cache
+                                .borrow()
+                                .lookup_covering(
+                                    file.waveform_detail_identity(),
+                                    src_start,
+                                    src_end,
+                                )
+                        {
+                            return WaveformWindow {
+                                waveform: detail_waveform,
+                                mapping: WaveformMapping::ClipDetail {
+                                    clip: frame.clip.clone(),
+                                    timeline_origin: frame.clip.start(),
+                                    gain,
+                                    fade: None,
+                                    window_start,
+                                    total_source_frames: waveform.source_frames(),
+                                },
+                                visible: source_frame..end_frame,
+                            };
+                        }
+                        WaveformWindow {
+                            waveform: Arc::clone(waveform),
+                            mapping: WaveformMapping::Clip {
+                                clip: frame.clip.clone(),
+                                timeline_origin: frame.clip.start(),
+                                gain,
+                                fade: None,
+                            },
+                            visible: source_frame..end_frame,
+                        }
                     })
             } else {
                 None

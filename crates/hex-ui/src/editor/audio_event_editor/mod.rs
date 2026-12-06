@@ -181,6 +181,10 @@ impl State {
         self.cursor
     }
 
+    pub(in crate::editor) fn owner(&self) -> Option<(ClipId, u64)> {
+        self.owner
+    }
+
     fn set_fade_hover(
         &mut self,
         owner: (ClipId, u64),

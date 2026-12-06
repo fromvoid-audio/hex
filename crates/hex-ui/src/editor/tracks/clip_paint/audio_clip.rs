@@ -208,14 +208,42 @@ impl EditorView {
             None
         };
         let source = if musical_source.is_none() {
-            crate::editor::waveform_frame::Projection::for_display(
+            let frame_detail = if prepared.is_none()
+                && waveform.is_some_and(|w| w.bounded_samples(0..1, 1).is_none())
+                && let Some(hex_session::AudioSourceBinding::VerifiedFile(file)) = state
+                    .canonical_audio_source
+                    .as_ref()
+                    .and_then(|sources| sources.sources().get(&clip.asset()))
+                && let Some((src_start, src_end)) =
+                    crate::editor::waveform_frame::visible_source_span(
+                        &state.project,
+                        clip,
+                        events.as_ref(),
+                        visible_start..visible_end,
+                        crate::editor::waveform_frame::Clock::Arrangement,
+                    ) {
+                self.timeline_caches
+                    .waveform_detail_cache
+                    .borrow()
+                    .lookup_covering(file.waveform_detail_identity(), src_start, src_end)
+            } else {
+                None
+            };
+            crate::editor::waveform_frame::Projection::for_display_with_detail(
                 &state.project,
                 clip,
-                waveform,
-                prepared,
-                fade,
-                events.map(std::borrow::Cow::Owned),
-                gain,
+                crate::editor::waveform_frame::DisplaySources {
+                    original: waveform,
+                    detail: frame_detail
+                        .as_ref()
+                        .map(|(window_start, waveform)| (*window_start, waveform)),
+                    prepared,
+                },
+                crate::editor::waveform_frame::DisplayOverrides {
+                    fade,
+                    events: events.map(std::borrow::Cow::Owned),
+                    gain,
+                },
             )
         } else {
             None

@@ -259,6 +259,7 @@ pub(super) fn peaks(
     query: &mut Query<'_>,
     waveform: &CachedWaveform,
     range: Range<u64>,
+    detail_budget: usize,
     remaining: &mut usize,
 ) -> Option<[CachedPeak; 2]> {
     match query {
@@ -269,6 +270,7 @@ pub(super) fn peaks(
         } => coarse_peaks_from(
             |source| projection.waveform(waveform, &projection.source_clock, source),
             0,
+            detail_budget,
             |visit| match clock {
                 Clock::Arrangement => preview.visit_arrangement(range, remaining, visit),
                 Clock::Event(event) => preview.visit_event(event.id, range, remaining, visit),
@@ -281,7 +283,14 @@ pub(super) fn peaks(
             directed_fade,
         } => {
             let Some(maps) = table.directed() else {
-                return placement_peaks(projection, table, current, range, remaining);
+                return placement_peaks(
+                    projection,
+                    table,
+                    current,
+                    range,
+                    detail_budget,
+                    remaining,
+                );
             };
             let fade = directed_fade.as_mut()?;
             let mut combined = None;
@@ -297,12 +306,11 @@ pub(super) fn peaks(
                 let peaks = if base.is_empty() || gain == 0.0 {
                     SILENCE
                 } else {
-                    placement_peaks(projection, table, current, base, remaining)?.map(|peak| {
-                        CachedPeak {
+                    placement_peaks(projection, table, current, base, detail_budget, remaining)?
+                        .map(|peak| CachedPeak {
                             min: peak.min * gain,
                             max: peak.max * gain,
-                        }
-                    })
+                        })
                 };
                 merge(&mut combined, peaks);
                 cursor = destination.end;
@@ -322,6 +330,7 @@ fn placement_peaks<'a>(
     table: &'a AudioEventOccurrenceWaveforms,
     current: &mut Option<(usize, MusicalEventFadePreview<'a>)>,
     range: Range<u64>,
+    detail_budget: usize,
     remaining: &mut usize,
 ) -> Option<[CachedPeak; 2]> {
     let reads = table.reads();
@@ -360,6 +369,7 @@ fn placement_peaks<'a>(
         let peaks = coarse_peaks_from(
             |source| projection.waveform(original, clock, source),
             0,
+            detail_budget,
             |visit| preview.visit_arrangement(start..end, remaining, visit),
         )?;
         merge(&mut combined, peaks);
