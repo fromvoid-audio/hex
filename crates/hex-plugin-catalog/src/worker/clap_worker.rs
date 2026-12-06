@@ -130,7 +130,15 @@ where
         for (path, outcome) in &results {
             match outcome {
                 Ok(identity) => {
-                    catalog.record_clap(path.clone(), Ok((identity.clone(), Vec::new())))?
+                    let preserved = catalog
+                        .clap_entries
+                        .iter()
+                        .find(|entry| {
+                            entry.path == *path && entry.last_good.as_ref() == Some(identity)
+                        })
+                        .map(|entry| entry.descriptors.clone())
+                        .unwrap_or_default();
+                    catalog.record_clap(path.clone(), Ok((identity.clone(), preserved)))?
                 }
                 Err(error) => catalog.record_clap(path.clone(), Err(error.clone()))?,
             }
@@ -157,6 +165,7 @@ where
 mod tests {
     use super::*;
     use crate::test_temp::TestTempDir;
+    use crate::{ClapBundleIdentity, ClapDescriptor};
     use std::fs;
 
     #[test]
@@ -187,5 +196,67 @@ mod tests {
         assert!(update.status.contains("0 discovered · 1 failed"));
         #[cfg(unix)]
         assert!(update.status.contains("1 linked entries skipped"));
+    }
+
+    #[test]
+    fn clap_folder_rescan_preserves_descriptors_when_identity_unchanged_and_clears_on_change() {
+        let root_guard = TestTempDir::new_canonical("hex-clap-worker-preserve");
+        let root = root_guard.to_path_buf();
+        let bundle = root.join("Synth.clap");
+        fs::create_dir_all(&bundle).unwrap();
+        let catalog_path = root.join("catalog.json");
+
+        let id_v1 = ClapBundleIdentity {
+            supplied_path: bundle.clone(),
+            canonical_path: bundle.clone(),
+            bundle_name: "Synth.clap".into(),
+            bundle_identifier: Some("com.example.synth".into()),
+            info_plist_sha256: Some("a".repeat(64)),
+            executable_relative_path: "Contents/MacOS/Synth".into(),
+            executable_sha256: "a".repeat(64),
+            thin_arm64_module: true,
+        };
+        let mut id_v2 = id_v1.clone();
+        id_v2.executable_sha256 = "b".repeat(64);
+        let desc = ClapDescriptor {
+            api: [1, 2, 0],
+            id: "com.example.synth".into(),
+            name: "example synth".into(),
+            vendor: "example".into(),
+            version: "1.0.0".into(),
+            url: String::new(),
+            manual_url: String::new(),
+            support_url: String::new(),
+            description: String::new(),
+            features: vec!["instrument".into()],
+        };
+
+        crate::storage::update(&catalog_path, |catalog| {
+            catalog.record_clap(bundle.clone(), Ok((id_v1.clone(), vec![desc.clone()])))
+        })
+        .unwrap();
+
+        // Rescan with unchanged identity must preserve previously probed descriptors.
+        let update_same = scan_clap_folders_with_inspector(
+            &catalog_path,
+            std::slice::from_ref(&root),
+            Cancellation::default().token(),
+            |_| Ok(id_v1.clone()),
+        );
+        let cat_same = update_same.catalog.expect("unchanged rescan catalog");
+        assert_eq!(cat_same.clap_entries.len(), 1);
+        assert_eq!(cat_same.clap_entries[0].descriptors, vec![desc]);
+
+        // Rescan with a changed bundle digest must clear stale descriptors.
+        let update_changed = scan_clap_folders_with_inspector(
+            &catalog_path,
+            std::slice::from_ref(&root),
+            Cancellation::default().token(),
+            |_| Ok(id_v2.clone()),
+        );
+        let cat_changed = update_changed.catalog.expect("changed rescan catalog");
+        assert_eq!(cat_changed.clap_entries.len(), 1);
+        assert_eq!(cat_changed.clap_entries[0].last_good, Some(id_v2));
+        assert!(cat_changed.clap_entries[0].descriptors.is_empty());
     }
 }
