@@ -260,7 +260,10 @@ impl NumericControl {
     }
 
     pub(crate) fn finish_text_edit_on_blur(&mut self, cx: &mut Context<Self>) {
-        if self.finish_edit(cx).is_err() && self.revert_invalid_on_blur {
+        if self.finish_edit(cx).is_err()
+            && self.revert_invalid_on_blur
+            && self.pending_text.is_none()
+        {
             self.invalidate_pending_text();
             self.end_text_edit();
             self.edit
