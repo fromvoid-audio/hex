@@ -303,11 +303,39 @@ fn ensure_private_dir(path: &Path) -> io::Result<()> {
     Ok(())
 }
 
+fn sync_parent_directory(parent: &Path) -> io::Result<()> {
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    {
+        use rustix::fs::{Mode, OFlags, open};
+        let fd = open(
+            parent,
+            OFlags::RDONLY | OFlags::DIRECTORY | OFlags::CLOEXEC | OFlags::NOFOLLOW,
+            Mode::empty(),
+        )
+        .map_err(io::Error::from)?;
+        let dir = fs::File::from(fd);
+        dir.sync_all()
+    }
+    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+    {
+        let _ = parent;
+        Ok(())
+    }
+}
+
 fn atomic_write(target: &Path, bytes: &[u8]) -> io::Result<()> {
     if bytes.len() as u64 > MAX_OUTBOX_FILE_BYTES {
         return Err(io::Error::new(
             io::ErrorKind::InvalidData,
             "report exceeds outbox file size limit",
+        ));
+    }
+    if let Ok(meta) = fs::symlink_metadata(target)
+        && meta.file_type().is_symlink()
+    {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "outbox target must not be a symlink",
         ));
     }
     let parent = target
@@ -317,7 +345,16 @@ fn atomic_write(target: &Path, bytes: &[u8]) -> io::Result<()> {
     let mut stage = tempfile::NamedTempFile::new_in(parent)?;
     stage.write_all(bytes)?;
     stage.as_file().sync_all()?;
+    if let Ok(meta) = fs::symlink_metadata(target)
+        && meta.file_type().is_symlink()
+    {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "outbox target must not be a symlink",
+        ));
+    }
     stage.persist(target).map_err(|error| error.error)?;
+    sync_parent_directory(parent)?;
     Ok(())
 }
 
@@ -654,5 +691,27 @@ mod tests {
             .flush_pending(&ObstructingTransport { target })
             .unwrap_err();
         assert!(err.to_string().contains("could not persist failure state"));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn atomic_write_refuses_symlink_target_without_modifying_referent() {
+        use std::os::unix::fs::symlink;
+
+        let dir = tempfile::tempdir().unwrap();
+        let referent = dir.path().join("referent.json");
+        fs::write(&referent, b"original-bytes").unwrap();
+        let link = dir.path().join("target.json");
+        symlink(&referent, &link).unwrap();
+
+        let err = atomic_write(&link, b"replacement").unwrap_err();
+        assert_eq!(err.kind(), io::ErrorKind::InvalidInput);
+        assert_eq!(fs::read(&referent).unwrap(), b"original-bytes");
+        assert!(
+            fs::symlink_metadata(&link)
+                .unwrap()
+                .file_type()
+                .is_symlink()
+        );
     }
 }

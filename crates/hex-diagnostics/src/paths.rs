@@ -28,6 +28,18 @@ impl PlatformPaths {
     }
 }
 
+/// Resolve the user's home directory from standard platform environment variables.
+pub fn home_dir() -> Option<PathBuf> {
+    let raw = if cfg!(windows) {
+        env::var_os("USERPROFILE")
+            .filter(|value| !value.is_empty())
+            .or_else(|| env::var_os("HOME").filter(|value| !value.is_empty()))
+    } else {
+        env::var_os("HOME").filter(|value| !value.is_empty())
+    };
+    raw.map(PathBuf::from)
+}
+
 /// Centralized application support directory derived from an explicit home path.
 ///
 /// - macOS: `<home>/Library/Application Support/hex`
