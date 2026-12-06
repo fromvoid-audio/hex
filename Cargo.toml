@@ -83,3 +83,16 @@ opt-level = 1
 # enabled; release builds are unchanged (Pulse #8996).
 [profile.dev.package.hex-engine]
 opt-level = 1
+
+# Keep real-time audio callback hot-path crates (DSP kernels, runtime chains,
+# and callback/host transport) responsive during local dev runs and tests
+# without weakening debug assertions, overflow checks, or release builds
+# (Pulse #15342).
+[profile.dev.package.hex-dsp]
+opt-level = 1
+
+[profile.dev.package.hex-lattice]
+opt-level = 1
+
+[profile.dev.package.hex-audio]
+opt-level = 1
