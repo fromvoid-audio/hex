@@ -725,6 +725,48 @@ impl EditorView {
             || self.update_preparing()
     }
 
+    /// Close sibling non-strict overlays before focusing browser search or
+    /// opening another non-strict panel so lower z-order panels never steal focus
+    /// behind a higher overlay.
+    pub(in crate::editor) fn close_non_strict_overlays(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.is_focal_mark_editor_open() {
+            self.close_mark_type_editor(window, cx);
+        }
+        if self.settings.changelog.is_open() {
+            self.close_changelog(window, cx);
+        }
+        if self.settings.issue_report.is_open() {
+            self.close_issue_report(window, cx);
+        }
+        if self.diagnostics.cpu_profiler.is_open() {
+            self.close_cpu_profiler(window, cx);
+        }
+        if self.settings.tuning.open {
+            self.close_tuning(window, cx);
+        }
+        if self.settings.theme.open {
+            self.cancel_theme_settings(window, cx);
+        }
+        if device_panel::picker_is_open(self) {
+            device_panel::close_picker(self, window, cx);
+        }
+        if device_panel::source_naming(self) {
+            device_panel::cancel_source_name(self, window, cx);
+        }
+        if self.interaction.context_menu.is_some() {
+            self.dismiss_context_menu(window, cx);
+        }
+        if self.controller_input_is_open() {
+            self.close_controller_input_menu(window, cx);
+        }
+        self.session_grid.send_menu_track = None;
+        self.tracks.io.menu = None;
+    }
+
     /// Modal operations retain project selections but must not delete them.
     pub(super) fn selection_delete_blocked(&self) -> bool {
         self.persistence.opening_project

@@ -169,6 +169,14 @@ impl EditorView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if self.has_strict_blocking_modal() {
+            return;
+        }
+        if self.diagnostics.cpu_profiler.open {
+            self.diagnostics.cpu_profiler.focus.focus(window);
+            return;
+        }
+        self.close_non_strict_overlays(window, cx);
         self.diagnostics.cpu_profiler.open = true;
         self.diagnostics.cpu_profiler.updated = None;
         self.diagnostics.cpu_profiler.identity = None;

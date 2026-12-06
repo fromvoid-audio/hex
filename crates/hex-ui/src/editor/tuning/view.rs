@@ -320,12 +320,20 @@ impl EditorView {
         }
         Some(
             div()
+                .modal_mouse()
                 .id("tuning-overlay")
                 .occlude()
                 .absolute()
                 .inset_0()
                 .pt(px(crate::editor::header::WINDOW_CONTROL_HEIGHT))
                 .bg(rgb(active_theme.color(theme::PaletteRole::Background)))
+                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                .on_mouse_down(MouseButton::Right, |_, _, cx| cx.stop_propagation())
+                .on_mouse_down(MouseButton::Middle, |_, _, cx| cx.stop_propagation())
+                .on_mouse_up(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                .on_mouse_up(MouseButton::Right, |_, _, cx| cx.stop_propagation())
+                .on_mouse_up(MouseButton::Middle, |_, _, cx| cx.stop_propagation())
+                .on_scroll_wheel(|_, _, cx| cx.stop_propagation())
                 .child(content),
         )
     }

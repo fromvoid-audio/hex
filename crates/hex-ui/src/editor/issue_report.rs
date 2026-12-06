@@ -334,6 +334,7 @@ impl EditorView {
         if self.has_strict_blocking_modal() {
             return;
         }
+        self.close_non_strict_overlays(window, cx);
         // Freeze T_report and read-only RuntimeSnapshot BEFORE the user types.
         let reported_at = current_unix_nanos();
         let snapshot = self.capture_runtime_snapshot(reported_at, cx);

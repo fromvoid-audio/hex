@@ -8,6 +8,11 @@ impl EditorView {
         if self.has_strict_blocking_modal() {
             return;
         }
+        if self.settings.tuning.open {
+            self.settings.tuning.focus.focus(window);
+            return;
+        }
+        self.close_non_strict_overlays(window, cx);
         self.interaction.pointer_down = None;
         self.settings.tuning.open = true;
         self.settings.tuning.midi_last_query = None;

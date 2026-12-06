@@ -22,6 +22,7 @@ impl EditorView {
     /// workspace so live playback subviews yield to inline z-order underneath it.
     pub(in crate::editor) fn has_foreground_overlay(&self) -> bool {
         self.has_blocking_overlay()
+            || self.interaction.focal_delete.is_picker_open()
             || self.browser.active_audio_drag.is_some()
             || self.displayed_clip_drag().is_some()
     }

@@ -271,7 +271,11 @@ pub(super) fn bind_editor_keys(cx: &mut App) {
     );
     // Strict blocking modals must not allow global workspace/panel shortcuts to
     // open hidden panels behind them or steal modal focus.
-    for context in ["hex_device_confirmation", "hex_missing_media"] {
+    for context in [
+        "hex_update_preparing",
+        "hex_device_confirmation",
+        "hex_missing_media",
+    ] {
         cx.bind_keys(
             [
                 "cmd-f",

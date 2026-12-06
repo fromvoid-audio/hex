@@ -50,10 +50,7 @@ impl EditorView {
             return false;
         };
         if self.mode != super::EditorMode::Arrangement
-            || self.interaction.context_menu.is_some()
-            || self.settings.theme.open
-            || self.settings.tuning.open
-            || super::device_panel::picker_is_open(self)
+            || self.has_blocking_overlay()
             || self.interaction.active_clip_drag.is_some()
             || self.browser.active_audio_drag.is_some()
             || self.device_panel.active_native_drag.is_some()

@@ -31,7 +31,10 @@ pub(super) fn register_roll_events(
     };
     let wheel_entity = entity.clone();
     window.on_mouse_event(move |event: &ScrollWheelEvent, phase, _, cx| {
-        if !phase.capture() || !bounds.contains(&event.position) {
+        if !phase.capture()
+            || !bounds.contains(&event.position)
+            || wheel_entity.read(cx).has_blocking_overlay()
+        {
             return;
         }
         let Some(nav) = crate::editor::midi_wheel::resolve(
@@ -81,6 +84,9 @@ pub(super) fn register_roll_events(
             height,
         ];
         mouse_down_entity.update(cx, |view, view_cx| {
+            if view.has_blocking_overlay() {
+                return;
+            }
             if view.midi_editor.ruler.cancel() {
                 view_cx.notify();
             }
