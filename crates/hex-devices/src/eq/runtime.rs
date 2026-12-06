@@ -163,9 +163,7 @@ impl PreparedEq {
                     .lanes
                     .iter()
                     .any(|l| l.node == node.id && l.parameter == NodeParameter::Enabled))
-                && !coefficients
-                    .iter()
-                    .all(|c| [c.b0, c.b1, c.b2, c.a1, c.a2].iter().all(|v| v.is_finite()))
+                && !stages_are_finite(&coefficients)
             {
                 return Err(DeviceContractError::InvalidParameterValue);
             }
@@ -375,7 +373,7 @@ mod process;
 mod traits;
 mod transitions;
 use process::{bank, filter, stages_used};
-use traits::design;
+use traits::{design, stages_are_finite};
 use transitions::{
     ModeFade, OutgoingBand, Routing, RuntimeBand, coefficient_smooth_frames, mode_fade_frames,
 };

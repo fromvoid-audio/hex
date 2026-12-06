@@ -88,6 +88,9 @@ impl hex_lattice::OwnedProcessorRuntime for EqRuntime {
         if let Some((index, field)) = grant.node_slot() {
             let mut probe = self.configuration.nodes[index];
             probe.set(field, value)?;
+            if probe.enabled && !stages_are_finite(&design(probe, self.sample_rate)) {
+                return Err(DeviceContractError::InvalidParameterValue);
+            }
         }
         Ok(())
     }
@@ -326,6 +329,12 @@ impl NativeProcessorAudition for EqRuntime {
 /// Infallible after finite/range control validation. Every new shelf uses the
 /// ordinary Q alpha law. Imported S shelves are preflighted and cannot automate
 /// gain/Q/shape before explicitly converting to the new law.
+pub(super) fn stages_are_finite(stages: &BandStages) -> bool {
+    stages
+        .iter()
+        .all(|c| [c.b0, c.b1, c.b2, c.a1, c.a2].iter().all(|v| v.is_finite()))
+}
+
 pub(super) fn design(node: Node, sample_rate: u32) -> BandStages {
     let rate = f64::from(sample_rate);
     let frequency = f64::from(node.frequency_hz).min(rate * 0.49);

@@ -1299,3 +1299,52 @@ fn voice_stealing_prefers_releasing_voices_over_held_and_declicks_steal_boundary
     process(&mut r_steal, &[off(1), off(2), off(3)], 5000);
     assert!(r_steal.is_quiescent());
 }
+
+#[test]
+fn cc121_resets_global_expression_and_recomputes_active_voices() {
+    let mut s = settings();
+    s.global.active = true;
+    let mut r = runtime(s);
+    // Engage ModWheel, PitchBend, and ChannelPressure while a note is active.
+    let _ = process(
+        &mut r,
+        &[
+            on(1, 60),
+            NativeInstrumentEvent::ControlChange {
+                frame_offset: 0,
+                cc: 1,
+                value: 127,
+            },
+            NativeInstrumentEvent::PitchBend {
+                frame_offset: 0,
+                value: 8191,
+            },
+            NativeInstrumentEvent::Expression {
+                frame_offset: 0,
+                expression: NativeInstrumentExpression::ChannelPressure(100),
+            },
+        ],
+        64,
+    );
+    assert_ne!(
+        r.expression, [0.0; 3],
+        "modwheel/pitchbend/pressure should be active"
+    );
+
+    // Send MIDI CC 121 (Reset All Controllers) and verify expression resets to zero.
+    let _ = process(
+        &mut r,
+        &[NativeInstrumentEvent::ControlChange {
+            frame_offset: 0,
+            cc: 121,
+            value: 0,
+        }],
+        64,
+    );
+    assert_eq!(
+        r.expression, [0.0; 3],
+        "CC 121 must reset PitchBend, ModWheel, and ChannelPressure in global expression"
+    );
+    assert_eq!(r.cc_timbre, 0);
+    assert_eq!(r.channel_pitch_bend, 0);
+}

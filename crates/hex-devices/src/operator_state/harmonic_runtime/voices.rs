@@ -85,6 +85,30 @@ fn slot(voices: &[EventVoice; VOICES], settings: global::Settings, pitch: u8) ->
         })
 }
 impl EventProof {
+    fn apply_expression(
+        &mut self,
+        factory: &Factory,
+        expression: hex_lattice::NativeInstrumentExpression,
+    ) -> Result<(), Error> {
+        let next = modulation::expression_after(self.expression, expression)?;
+        if next == self.expression {
+            return Ok(());
+        }
+        self.expression = next;
+        for voice in &mut self.voices {
+            if voice.id != 0 {
+                let effective = factory
+                    .settings
+                    .modulation
+                    .evaluate(voice.pitch, voice.velocity, self.expression)
+                    .map_err(|_| Error::InvalidEventBatch)?;
+                factory.modulated_filter(effective)?;
+                voice.time_rate = factory.effective_time_rate(effective.time_rate);
+            }
+        }
+        Ok(())
+    }
+
     pub(super) fn apply_global(
         &mut self,
         factory: &Factory,
@@ -109,40 +133,36 @@ impl EventProof {
                     return Err(Error::InvalidEventBatch);
                 }
                 if cc == 1 {
-                    let next = modulation::expression_after(
-                        self.expression,
+                    self.apply_expression(
+                        factory,
                         hex_lattice::NativeInstrumentExpression::ModWheel(value),
                     )?;
-                    self.expression = next;
+                } else if cc == 121 {
+                    self.apply_expression(
+                        factory,
+                        hex_lattice::NativeInstrumentExpression::PitchBend(0),
+                    )?;
+                    self.apply_expression(
+                        factory,
+                        hex_lattice::NativeInstrumentExpression::ModWheel(0),
+                    )?;
+                    self.apply_expression(
+                        factory,
+                        hex_lattice::NativeInstrumentExpression::ChannelPressure(0),
+                    )?;
                 }
             }
             NativeInstrumentEvent::PitchBend { value, .. } => {
                 if !(-8192..=8191).contains(&value) {
                     return Err(Error::InvalidEventBatch);
                 }
-                let next = modulation::expression_after(
-                    self.expression,
+                self.apply_expression(
+                    factory,
                     hex_lattice::NativeInstrumentExpression::PitchBend(value),
                 )?;
-                self.expression = next;
             }
             NativeInstrumentEvent::Expression { expression, .. } => {
-                let next = modulation::expression_after(self.expression, expression)?;
-                if next == self.expression {
-                    return Ok(());
-                }
-                self.expression = next;
-                for voice in &mut self.voices {
-                    if voice.id != 0 {
-                        let effective = factory
-                            .settings
-                            .modulation
-                            .evaluate(voice.pitch, voice.velocity, self.expression)
-                            .map_err(|_| Error::InvalidEventBatch)?;
-                        factory.modulated_filter(effective)?;
-                        voice.time_rate = factory.effective_time_rate(effective.time_rate);
-                    }
-                }
+                self.apply_expression(factory, expression)?;
             }
             NativeInstrumentEvent::NoteOn {
                 occurrence_id,
@@ -274,6 +294,10 @@ impl Runtime {
                 } else if cc == 121 {
                     self.cc_timbre = 0;
                     self.channel_pitch_bend = 0;
+                    self.expression(hex_lattice::NativeInstrumentExpression::PitchBend(0))?;
+                    self.expression(hex_lattice::NativeInstrumentExpression::ModWheel(0))?;
+                    return self
+                        .expression(hex_lattice::NativeInstrumentExpression::ChannelPressure(0));
                 }
                 return Ok(());
             }
