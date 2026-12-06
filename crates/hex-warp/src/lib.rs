@@ -20,6 +20,9 @@ pub use granular_overlap::GranularOverlap;
 pub use granular_sequential::{
     GranularCheckpoint, GranularSource, SequentialGranular, SequentialGranularConfig,
 };
+mod render;
+use render::{Accumulator, finite};
+pub use render::{render, render_with_resampler};
 mod resample;
 pub use resample::{PitchWindow, RepitchWindow, Resampler, V2_MAX_TAPS};
 mod source_region;
@@ -40,6 +43,16 @@ pub const MAX_MAP_SEGMENTS: usize = 8_192;
 pub const MAX_POINTS: usize = 1_024;
 pub const MAX_WORK_UNITS: u64 = 1_000_000_000;
 pub const ALGORITHM_VERSION: u32 = 11;
+/// Minimum supported sample rate (Hz) for warp analysis and rendering.
+pub const MIN_WARP_SAMPLE_RATE: u32 = 8_000;
+/// Maximum supported sample rate (Hz) for warp analysis and rendering.
+pub const MAX_WARP_SAMPLE_RATE: u32 = 192_000;
+
+/// Whether `sample_rate` lies within the supported warp DSP range (`8 kHz..=192 kHz`).
+#[inline]
+pub(crate) fn is_supported_warp_sample_rate(sample_rate: u32) -> bool {
+    (MIN_WARP_SAMPLE_RATE..=MAX_WARP_SAMPLE_RATE).contains(&sample_rate)
+}
 const Q32: i128 = 1_i128 << 32;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -138,7 +151,7 @@ pub struct Input<'a> {
 }
 impl<'a> Input<'a> {
     fn validate(self) -> Result<(), Error> {
-        if !(8_000..=192_000).contains(&self.sample_rate)
+        if !is_supported_warp_sample_rate(self.sample_rate)
             || self.region_length == 0
             || self
                 .region_start
@@ -488,349 +501,4 @@ fn buffer<T: Clone>(length: usize, value: T) -> Result<Vec<T>, Error> {
         .map_err(|_| Error::Allocation)?;
     result.resize(length, value);
     Ok(result)
-}
-fn finite(frame: [f64; 2]) -> Result<Frame, Error> {
-    let frame = frame.map(|s| s as f32);
-    if frame.iter().any(|v| !v.is_finite()) {
-        return Err(Error::Invalid(
-            "audio transform produced a nonfinite sample",
-        ));
-    }
-    Ok(frame)
-}
-/// Render with the frozen v1 reconstruction law.
-pub fn render(request: &Request<'_>, cancel: &mut dyn FnMut() -> bool) -> Result<Rendered, Error> {
-    render_with_resampler(request, Resampler::V1, cancel)
-}
-
-/// Render with an explicit reconstruction law. Every mode's fractional reads
-/// use it; analysis and grain/beat/spectral decisions are unchanged.
-pub fn render_with_resampler(
-    request: &Request<'_>,
-    resampler: Resampler,
-    cancel: &mut dyn FnMut() -> bool,
-) -> Result<Rendered, Error> {
-    request.input.validate()?;
-    if request.attacks.len() > MAX_POINTS
-        || (!request.attacks.is_empty() && request.attacks.first() != Some(&0))
-        || request
-            .attacks
-            .iter()
-            .any(|&frame| frame >= request.input.region_length)
-        || request.attacks.windows(2).any(|pair| pair[0] >= pair[1])
-    {
-        return Err(Error::Invalid(
-            "explicit beat attacks must be sorted within the source region and begin at zero",
-        ));
-    }
-
-    match request.mode {
-        Mode::Beats {
-            division_frames,
-            decay,
-            ..
-        } if decay > 100 || division_frames == Some(0) => {
-            return Err(Error::Invalid("invalid transient division or decay"));
-        }
-        Mode::Tones { grain_ms } | Mode::Texture { grain_ms, .. }
-            if !(8..=200).contains(&grain_ms) =>
-        {
-            return Err(Error::Invalid("grain size must be within 8..200 ms"));
-        }
-        Mode::Texture { fluctuation, .. } if fluctuation > 100 => {
-            return Err(Error::Invalid("grain fluctuation must be within 0..100"));
-        }
-        Mode::ComplexPro { formants, envelope }
-            if formants > 100 || !(32..=512).contains(&envelope) =>
-        {
-            return Err(Error::Invalid("invalid formant or envelope setting"));
-        }
-        _ => {}
-    }
-    if request
-        .map
-        .segments
-        .last()
-        .is_none_or(|segment| segment.output_end != request.output_frames as u64)
-    {
-        return Err(Error::Invalid(
-            "audio map extent differs from requested output",
-        ));
-    }
-
-    if request.output_frames == 0
-        || request.output_frames > MAX_OUTPUT_FRAMES
-        || !(-4_800..=4_800).contains(&request.pitch_cents)
-    {
-        return Err(Error::Invalid("invalid audio transform extent or pitch"));
-    }
-    request
-        .map
-        .validate_stretch(request.mode, request.pitch_cents)?;
-    let pitch = 2.0_f64.powf(f64::from(request.pitch_cents) / 1_200.0);
-    let base_scratch = request.map.segments.len() * std::mem::size_of::<MapSegment>()
-        + std::mem::size_of_val(request.input.envelope)
-        + std::mem::size_of_val(request.attacks);
-    let mut work = Work {
-        cancel,
-        used: 0,
-        limit: match request.mode {
-            Mode::Beats { .. } => beats::MAX_RENDER_WORK_UNITS,
-            Mode::Resample | Mode::RePitch => resample::MAX_RENDER_WORK_UNITS,
-            _ => MAX_WORK_UNITS,
-        },
-        scratch: base_scratch,
-        base_scratch,
-        resampler,
-    };
-    work.check(0)?;
-    let frames = match request.mode {
-        Mode::Resample | Mode::RePitch => resample::render(request, pitch, &mut work)?,
-        Mode::Beats { .. } => beats::render(request, pitch, &mut work)?,
-        Mode::Tones { .. } | Mode::Texture { .. } => granular::grains(request, pitch, &mut work)?,
-        Mode::Complex | Mode::ComplexPro { .. } => spectral::render(request, pitch, &mut work)?,
-    };
-    Ok(Rendered {
-        frames,
-        work_units: work.used,
-        peak_scratch_bytes: work.scratch,
-    })
-}
-
-/// Ring-only WOLA normalization: output-sized weight/mapping arrays are forbidden.
-struct Accumulator {
-    output: Vec<Frame>,
-    samples: Vec<[f64; 2]>,
-    weights: Vec<f64>,
-    cursor: usize,
-}
-impl Accumulator {
-    // Read-only already-finalized context for a continuation's overlap search.
-    // It borrows the same output storage; it neither rewrites past audio nor
-    // allocates another history/PCM buffer.
-    fn reference(&self, frame: i128) -> Option<[f64; 2]> {
-        let frame = usize::try_from(frame).ok()?;
-        if frame < self.cursor {
-            self.output.get(frame).map(|x| x.map(f64::from))
-        } else {
-            self.preview(frame as i128)
-        }
-    }
-    fn previous(&self) -> [f64; 2] {
-        self.cursor
-            .checked_sub(1)
-            .and_then(|i| self.output.get(i))
-            .map_or([0.0; 2], |x| x.map(f64::from))
-    }
-    fn preview(&self, frame: i128) -> Option<[f64; 2]> {
-        let frame = usize::try_from(frame).ok()?;
-        if frame < self.cursor
-            || frame >= self.output.len()
-            || frame - self.cursor >= self.samples.len()
-        {
-            return None;
-        }
-        let i = frame % self.samples.len();
-        (self.weights[i] > 1e-12).then(|| self.samples[i].map(|x| x / self.weights[i]))
-    }
-    fn add_correlated(
-        &mut self,
-        frame: i128,
-        sample: [f64; 2],
-        weight: f64,
-        correlation: f64,
-        previous_mean: [f64; 2],
-        next_mean: [f64; 2],
-    ) -> Result<(), Error> {
-        let Ok(at) = usize::try_from(frame) else {
-            return Ok(());
-        };
-        if at >= self.output.len() {
-            return Ok(());
-        }
-        if at < self.cursor || at - self.cursor >= self.samples.len() {
-            return Err(Error::Invalid(
-                "audio overlap exceeds bounded normalization ring",
-            ));
-        }
-        let i = at % self.samples.len();
-        let a = self.weights[i];
-        let b = weight;
-        let gain = if a > 1e-12 && b > 1e-12 {
-            ((a + b) / (a * a + b * b + 2.0 * correlation.clamp(0.0, 1.0) * a * b).sqrt())
-                .clamp(1.0, std::f64::consts::SQRT_2)
-        } else {
-            1.0
-        };
-        for c in 0..2 {
-            let sum = self.samples[i][c] + sample[c] * b;
-            let mean = previous_mean[c] * a + next_mean[c] * b;
-            self.samples[i][c] = if gain == 1.0 {
-                sum
-            } else {
-                (sum - mean) * gain + mean
-            };
-        }
-        self.weights[i] += b;
-        Ok(())
-    }
-    fn add_correlated_contiguous(
-        &mut self,
-        first: usize,
-        samples: &[[f64; 2]],
-        weights: &[f64],
-        correlation: f64,
-        previous_mean: [f64; 2],
-        next_mean: [f64; 2],
-    ) -> Result<(), Error> {
-        let count = samples.len();
-        if count == 0 {
-            return Ok(());
-        }
-        let ring_len = self.samples.len();
-        if first + count > self.output.len()
-            || first < self.cursor
-            || (first + count - 1) - self.cursor >= ring_len
-        {
-            return Err(Error::Invalid(
-                "audio overlap exceeds bounded normalization ring",
-            ));
-        }
-        let corr2 = 2.0 * correlation.clamp(0.0, 1.0);
-        let mut ring_idx = first % ring_len;
-        for (sample, &b) in samples.iter().zip(weights) {
-            let a = self.weights[ring_idx];
-            let gain = if a > 1e-12 && b > 1e-12 {
-                ((a + b) / (a * a + b * b + corr2 * a * b).sqrt())
-                    .clamp(1.0, std::f64::consts::SQRT_2)
-            } else {
-                1.0
-            };
-            let s = &mut self.samples[ring_idx];
-            for c in 0..2 {
-                let sum = s[c] + sample[c] * b;
-                let mean = previous_mean[c] * a + next_mean[c] * b;
-                s[c] = if gain == 1.0 {
-                    sum
-                } else {
-                    (sum - mean) * gain + mean
-                };
-            }
-            self.weights[ring_idx] += b;
-            ring_idx += 1;
-            if ring_idx == ring_len {
-                ring_idx = 0;
-            }
-        }
-        Ok(())
-    }
-    fn new(frames: usize, ring: usize, work: &mut Work<'_>, extra: usize) -> Result<Self, Error> {
-        let bytes = ring
-            .checked_mul(24)
-            .and_then(|n| n.checked_add(extra))
-            .ok_or(Error::ScratchLimit)?;
-        work.scratch(bytes)?;
-        Ok(Self {
-            output: buffer(frames, [0.0; 2])?,
-            samples: buffer(ring, [0.0; 2])?,
-            weights: buffer(ring, 0.0)?,
-            cursor: 0,
-        })
-    }
-    fn add(&mut self, frame: i128, sample: [f64; 2], weight: f64) -> Result<(), Error> {
-        let Ok(frame) = usize::try_from(frame) else {
-            return Ok(());
-        };
-        if frame >= self.output.len() {
-            return Ok(());
-        }
-        if frame < self.cursor || frame - self.cursor >= self.samples.len() {
-            return Err(Error::Invalid(
-                "audio overlap exceeds bounded normalization ring",
-            ));
-        }
-        let index = frame % self.samples.len();
-        self.samples[index][0] += sample[0] * weight;
-        self.samples[index][1] += sample[1] * weight;
-        self.weights[index] += weight;
-        Ok(())
-    }
-    fn add_spectral_window(
-        &mut self,
-        first: i128,
-        left: &[fft::Complex],
-        right: &[fft::Complex],
-        window: &[f64],
-    ) -> Result<(), Error> {
-        let n = window.len();
-        if n == 0 {
-            return Ok(());
-        }
-        let skip = if first < 0 {
-            match usize::try_from(-first) {
-                Ok(offset) if offset < n => offset,
-                _ => return Ok(()),
-            }
-        } else {
-            0
-        };
-        let Ok(start_frame) = usize::try_from(first + skip as i128) else {
-            return Ok(());
-        };
-        if start_frame >= self.output.len() {
-            return Ok(());
-        }
-        let count = (n - skip).min(self.output.len() - start_frame);
-        let ring_len = self.samples.len();
-        if start_frame < self.cursor || (start_frame + count - 1) - self.cursor >= ring_len {
-            return Err(Error::Invalid(
-                "audio overlap exceeds bounded normalization ring",
-            ));
-        }
-        let ring_idx = start_frame % ring_len;
-        let first_chunk = count.min(ring_len - ring_idx);
-        for k in 0..first_chunk {
-            let i = skip + k;
-            let w = window[i];
-            let denom = w.max(1e-12);
-            let weight = w * w;
-            let dst = ring_idx + k;
-            self.samples[dst][0] += (left[i].re / denom) * weight;
-            self.samples[dst][1] += (right[i].re / denom) * weight;
-            self.weights[dst] += weight;
-        }
-        if first_chunk < count {
-            let rem = count - first_chunk;
-            let base = skip + first_chunk;
-            for k in 0..rem {
-                let i = base + k;
-                let w = window[i];
-                let denom = w.max(1e-12);
-                let weight = w * w;
-                self.samples[k][0] += (left[i].re / denom) * weight;
-                self.samples[k][1] += (right[i].re / denom) * weight;
-                self.weights[k] += weight;
-            }
-        }
-        Ok(())
-    }
-    fn finish_until(&mut self, end: usize) -> Result<(), Error> {
-        while self.cursor < end.min(self.output.len()) {
-            let index = self.cursor % self.samples.len();
-            let gain = if self.weights[index] > 1e-12 {
-                1.0 / self.weights[index]
-            } else {
-                0.0
-            };
-            self.output[self.cursor] = finite(self.samples[index].map(|v| v * gain))?;
-            self.samples[index] = [0.0; 2];
-            self.weights[index] = 0.0;
-            self.cursor += 1;
-        }
-        Ok(())
-    }
-    fn finish(mut self) -> Result<Vec<Frame>, Error> {
-        self.finish_until(self.output.len())?;
-        Ok(self.output)
-    }
 }

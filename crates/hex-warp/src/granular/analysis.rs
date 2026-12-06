@@ -340,7 +340,7 @@ pub fn analyze_grain<E: From<Error>>(
     cancel: &mut dyn FnMut() -> bool,
 ) -> Result<GrainDecision, E> {
     let spec = GranularWindowSpec::from_mode(input.mode, input.sample_rate).map_err(E::from)?;
-    if !(8_000..=192_000).contains(&input.sample_rate) || input.reference_channel > 1 {
+    if !crate::is_supported_warp_sample_rate(input.sample_rate) || input.reference_channel > 1 {
         return Err(Error::Invalid("invalid granular analysis parameters").into());
     }
     let pitch = pitch_ratio(input.pitch_cents).map_err(E::from)?;

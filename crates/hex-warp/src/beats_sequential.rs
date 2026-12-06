@@ -258,7 +258,7 @@ impl SequentialBeats {
         if decay > 100 || division_frames == Some(0) {
             return Err(Error::Invalid("invalid transient division or decay"));
         }
-        if !(8_000..=192_000).contains(&config.sample_rate)
+        if !crate::is_supported_warp_sample_rate(config.sample_rate)
             || config.region_length == 0
             || config.region_length > MAX_STREAMED_OUTPUT_FRAMES
         {

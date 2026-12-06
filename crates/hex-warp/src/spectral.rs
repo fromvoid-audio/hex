@@ -28,7 +28,7 @@ pub(crate) fn parse_spectral_mode(
         }
         _ => return Err(Error::Invalid("invalid sequential spectral mode")),
     };
-    if !(8_000..=192_000).contains(&sample_rate) {
+    if !crate::is_supported_warp_sample_rate(sample_rate) {
         return Err(Error::Invalid("invalid sequential spectral sample rate"));
     }
     Ok(pro)

@@ -87,7 +87,8 @@ impl SequentialGranular {
         cancel: &mut dyn FnMut() -> bool,
     ) -> Result<Self, Error> {
         let spec = GranularWindowSpec::from_mode(config.mode, config.sample_rate)?;
-        if !(8_000..=192_000).contains(&config.sample_rate) || config.reference_channel > 1 {
+        if !crate::is_supported_warp_sample_rate(config.sample_rate) || config.reference_channel > 1
+        {
             return Err(Error::Invalid("invalid sequential granular source"));
         }
         config
