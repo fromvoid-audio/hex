@@ -178,7 +178,9 @@ impl ResampleKernel {
 }
 
 pub(crate) fn validate_rates(source_rate: u32, target_rate: u32) -> Result<(), ImportError> {
-    if !(8_000..=192_000).contains(&source_rate) || !(8_000..=192_000).contains(&target_rate) {
+    if !crate::is_supported_media_sample_rate(source_rate)
+        || !crate::is_supported_media_sample_rate(target_rate)
+    {
         return Err(ImportError::Invalid(
             "sample rates must be within 8000..192000 hz",
         ));

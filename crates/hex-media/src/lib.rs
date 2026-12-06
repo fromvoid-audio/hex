@@ -35,6 +35,15 @@ mod wav;
 /// Maximum metadata/chunk headers scanned during resident WAV/AIFF/FLAC decode.
 /// Bounds malformed empty-chunk/metadata storms without restricting real files.
 pub(crate) const MAX_RESIDENT_HEADER_COUNT: usize = 4_096;
+/// Minimum supported media sample rate (Hz) across WAV, AIFF, and SRC kernels.
+pub(crate) const MIN_MEDIA_SAMPLE_RATE: u32 = 8_000;
+/// Maximum supported media sample rate (Hz) across WAV, AIFF, and SRC kernels.
+pub(crate) const MAX_MEDIA_SAMPLE_RATE: u32 = 192_000;
+
+#[inline]
+pub(crate) fn is_supported_media_sample_rate(sample_rate: u32) -> bool {
+    (MIN_MEDIA_SAMPLE_RATE..=MAX_MEDIA_SAMPLE_RATE).contains(&sample_rate)
+}
 
 #[cfg(test)]
 mod codec_tests;
