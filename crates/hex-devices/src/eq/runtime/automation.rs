@@ -60,6 +60,59 @@ impl Grant {
             .collect()
     }
 }
+fn resolve_live_transient_grant_for_nodes(
+    nodes: &[Node],
+    id: ParameterId,
+) -> Result<Grant, DeviceContractError> {
+    if id == OUTPUT_GAIN {
+        return Ok(Grant {
+            descriptor: DESCRIPTORS[201],
+            node: None,
+        });
+    }
+    let (identity, field) =
+        NodeId::from_parameter(id).map_err(|_| DeviceContractError::UnsupportedProcessingClass)?;
+    if !matches!(
+        field,
+        NodeParameter::Frequency
+            | NodeParameter::Gain
+            | NodeParameter::Q
+            | NodeParameter::Slope
+            | NodeParameter::Enabled
+    ) {
+        return Err(DeviceContractError::UnsupportedProcessingClass);
+    }
+    let index = nodes
+        .iter()
+        .position(|node| node.id == identity)
+        .ok_or(DeviceContractError::UnknownParameter)?;
+    if nodes[index].legacy_shelf && matches!(field, NodeParameter::Gain | NodeParameter::Q) {
+        return Err(DeviceContractError::UnsupportedProcessingClass);
+    }
+    Ok(Grant {
+        descriptor: descriptor(identity, field)?,
+        node: Some((index, field)),
+    })
+}
+
+impl EqState {
+    /// Validate whether `(id, value)` can be retargeted in place as a zero-swap
+    /// live transient override on an active `EqRuntime` built from `self`.
+    pub fn validate_live_transient_parameter(
+        &self,
+        id: ParameterId,
+        value: ParameterValue,
+    ) -> Result<(), DeviceContractError> {
+        let grant = resolve_live_transient_grant_for_nodes(&self.nodes, id)?;
+        grant.descriptor.validate(value)?;
+        if let Some((index, field)) = grant.node_slot() {
+            let mut probe = self.nodes[index];
+            probe.set(field, value)?;
+        }
+        Ok(())
+    }
+}
+
 #[derive(Clone, Copy)]
 struct Patch {
     node: Node,
@@ -153,39 +206,7 @@ impl EqRuntime {
         &self,
         id: ParameterId,
     ) -> Result<Grant, DeviceContractError> {
-        if id == OUTPUT_GAIN {
-            return Ok(Grant {
-                descriptor: DESCRIPTORS[201],
-                node: None,
-            });
-        }
-        let (identity, field) = NodeId::from_parameter(id)
-            .map_err(|_| DeviceContractError::UnsupportedProcessingClass)?;
-        if !matches!(
-            field,
-            NodeParameter::Frequency
-                | NodeParameter::Gain
-                | NodeParameter::Q
-                | NodeParameter::Slope
-                | NodeParameter::Enabled
-        ) {
-            return Err(DeviceContractError::UnsupportedProcessingClass);
-        }
-        let index = self
-            .configuration
-            .nodes
-            .iter()
-            .position(|node| node.id == identity)
-            .ok_or(DeviceContractError::UnknownParameter)?;
-        if self.configuration.nodes[index].legacy_shelf
-            && matches!(field, NodeParameter::Gain | NodeParameter::Q)
-        {
-            return Err(DeviceContractError::UnsupportedProcessingClass);
-        }
-        Ok(Grant {
-            descriptor: descriptor(identity, field)?,
-            node: Some((index, field)),
-        })
+        resolve_live_transient_grant_for_nodes(&self.configuration.nodes, id)
     }
 
     fn resolve_grant<'a>(

@@ -2515,6 +2515,27 @@ pub(crate) fn emit_replay_fixture_edit(trace: &std::path::Path) {
 }
 
 impl WorkerAudioSink for ResidentSink {
+    fn set_live_parameter_preview(
+        &mut self,
+        context: AudioSourceContext,
+        key: hex_session::device_gesture::GestureKey,
+        batch: hex_engine::NativeTransientBatch,
+    ) -> bool {
+        self.inner.set_live_parameter_preview(context, key, batch)
+    }
+
+    fn clear_live_parameter_preview(
+        &mut self,
+        context: AudioSourceContext,
+        key: hex_session::device_gesture::GestureKey,
+    ) -> bool {
+        self.inner.clear_live_parameter_preview(context, key)
+    }
+
+    fn has_live_parameter_preview(&self, key: hex_session::device_gesture::GestureKey) -> bool {
+        self.inner.has_live_parameter_preview(key)
+    }
+
     #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
     fn retiring_editor_replay_ready(&self) -> bool {
         self.inner.retiring_editor_replay_ready()

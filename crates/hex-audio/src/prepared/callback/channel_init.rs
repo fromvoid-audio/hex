@@ -134,13 +134,13 @@ pub(crate) fn channel_with_interface_and_buffer(
             processor_audition,
             gain_recording,
             native_parameter_input,
-            live_parameter_preview,
             midi_recording,
             route_transitions,
             command_ticket: 0,
             publication: PublicationControl {
                 #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
                 paused_notes,
+                live_parameter_preview,
                 foreign_parameter_delivery: Some(foreign_parameter_delivery),
                 #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
                 foreign_editor_delivery: Some(foreign_editor_delivery),

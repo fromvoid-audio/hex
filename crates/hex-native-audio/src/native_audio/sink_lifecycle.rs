@@ -31,6 +31,7 @@ impl NativeAudioSink {
         self.section_edit = None;
         self.offline_section_edit = None;
         self.resident.current_submission = None;
+        self.resident.active_live_preview = None;
         self.resident.capture_target = None;
         self.resident.applied_loop = None;
         self.lifecycle.finish_relinquish();
@@ -573,6 +574,7 @@ impl NativeAudioSink {
                 } else if let Some(control) = output.publication.control() {
                     self.maintain_returns(control);
                     control.poll_resident_publication();
+                    self.poll_live_parameter_preview(control);
                 }
                 #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
                 if self.resident.paused_monitor.is_none()

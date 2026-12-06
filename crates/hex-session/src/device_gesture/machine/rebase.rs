@@ -109,30 +109,20 @@ impl GestureMachine {
     ) -> Option<GestureOutcome> {
         let active = self.snapshot()?;
         let plugin = active.plugin_value.is_some();
-        let result = self
-            .checked_active(session, active.key)
-            .and_then(|_| {
-                prepare(
-                    session,
-                    if plugin {
-                        GesturePreparation::Plugin(PluginGesturePreparation::Preview(active))
-                    } else {
-                        GesturePreparation::Preview(active)
-                    },
-                )
-            })
-            .and_then(|prepared| {
-                if prepared.is_none() && !plugin {
-                    Err(SessionError::Invalid(
-                        "gesture preview produced no revision",
-                    ))
+        let result = self.checked_active(session, active.key).and_then(|_| {
+            prepare(
+                session,
+                if plugin {
+                    GesturePreparation::Plugin(PluginGesturePreparation::Preview(active))
                 } else {
-                    Ok(prepared)
-                }
-            });
+                    GesturePreparation::Preview(active)
+                },
+            )
+        });
         match result {
             Ok(prepared) => {
-                if let Some(current) = self.active.as_mut()
+                if prepared.is_some()
+                    && let Some(current) = self.active.as_mut()
                     && matches!(
                         current.snapshot.target,
                         GestureTarget::DeviceParameterPair { .. }

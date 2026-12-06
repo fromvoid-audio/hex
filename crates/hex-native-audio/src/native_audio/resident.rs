@@ -71,6 +71,10 @@ pub(super) struct Pending {
 pub(super) struct Resident {
     pub(super) pending: Option<Pending>,
     pub(super) current_submission: Option<ResidentRuntimeLoop>,
+    pub(super) active_live_preview: Option<(
+        hex_session::device_gesture::GestureKey,
+        hex_audio::live_parameter_preview::Target,
+    )>,
     pub(super) capture_target: Option<hex_engine::NativeParameterInputTarget>,
     pub(super) applied_loop: Option<ResidentRuntimeLoop>,
     pub(super) retired: Option<DeviceResourcePublication>,
@@ -140,6 +144,88 @@ impl Resident {
         self.pending
             .as_ref()
             .is_some_and(|pending| pending.metadata.context == context)
+    }
+
+    pub(super) fn poll_live_parameter_preview(
+        &mut self,
+        control: &mut hex_audio::prepared::PublicationControl,
+    ) {
+        use hex_audio::live_parameter_preview::Receipt;
+        control.live_parameter_preview.retry_pending();
+        let active = &mut self.active_live_preview;
+        control.live_parameter_preview.drain_receipts(|receipt| {
+            if let Receipt::Rejected { target, .. } | Receipt::Cleared { target } = receipt
+                && active.is_some_and(|(_, current)| current == target)
+            {
+                *active = None;
+            }
+        });
+    }
+
+    pub(super) fn set_live_parameter_preview(
+        &mut self,
+        control: &mut hex_audio::prepared::PublicationControl,
+        context: AudioSourceContext,
+        key: hex_session::device_gesture::GestureKey,
+        batch: hex_engine::NativeTransientBatch,
+    ) -> bool {
+        use hex_audio::live_parameter_preview::Target;
+        if self.pending.is_some() {
+            return false;
+        }
+        self.poll_live_parameter_preview(control);
+        if !control.supports_live_parameter_preview() {
+            return false;
+        }
+        let Some(source) = control.status.recording_source() else {
+            return false;
+        };
+        if source.context != context {
+            return false;
+        }
+        if self.current_submission.is_some_and(|sub| {
+            sub.audio_revision != source.audio_revision
+                || sub.output_identity != source.output_identity
+        }) {
+            return false;
+        }
+        let target = Target {
+            source,
+            gesture_serial: key.token,
+        };
+        if control.live_parameter_preview.set(target, batch).is_ok() {
+            self.active_live_preview = Some((key, target));
+            true
+        } else {
+            false
+        }
+    }
+
+    pub(super) fn clear_live_parameter_preview(
+        &mut self,
+        control: Option<&mut hex_audio::prepared::PublicationControl>,
+        context: AudioSourceContext,
+        key: hex_session::device_gesture::GestureKey,
+    ) -> bool {
+        let Some((active_key, target)) = self.active_live_preview else {
+            return false;
+        };
+        if active_key != key || target.source.context != context {
+            return false;
+        }
+        self.active_live_preview = None;
+        if let Some(control) = control {
+            let _ = control.live_parameter_preview.clear(target);
+        }
+        true
+    }
+
+    pub(super) fn has_live_parameter_preview(
+        &self,
+        key: hex_session::device_gesture::GestureKey,
+    ) -> bool {
+        self.active_live_preview
+            .is_some_and(|(active_key, _)| active_key == key)
     }
     /// Stopped cursor and section loop of the retained offline publication.
     pub(super) fn pending_cursor(&self) -> Option<hex_session::service::ArrangementEditPosition> {

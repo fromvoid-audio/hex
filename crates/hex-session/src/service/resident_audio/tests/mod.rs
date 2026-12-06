@@ -2947,6 +2947,491 @@ fn resident_paired_drag_skips_unchanged_publications_handles_retry_lost_output_a
 }
 
 #[test]
+fn eq_live_parameter_preview_avoids_graph_swaps_commits_once_cancels_cleanly_and_falls_back() {
+    use crate::device_gesture::{
+        DeviceParameterSnapshot, EqNodeCreationSnapshot, GestureKey, GestureMachine,
+        GestureRequest, GestureTarget, ParameterPairValue, ParameterValue, TouchedParameters,
+    };
+    use hex_devices::eq::{EqState, Node, NodeId, NodeParameter};
+    use hex_project::Created;
+
+    #[derive(Default)]
+    struct LivePreviewSink {
+        publications: usize,
+        live_sets: Vec<hex_engine::NativeTransientBatch>,
+        live_clears: usize,
+        active_live: Option<GestureKey>,
+        next_revision: u64,
+    }
+
+    impl WorkerAudioSink for LivePreviewSink {
+        fn initialize(&mut self, _: &AtomicBool) -> Result<u32, String> {
+            Ok(48_000)
+        }
+        fn canonical_changed(&mut self, _: Arc<CanonicalAudioSourceSnapshot>) {}
+        fn poll(&mut self) {}
+        fn close(&mut self) {}
+        fn set_live_parameter_preview(
+            &mut self,
+            _context: hex_engine::AudioSourceContext,
+            key: GestureKey,
+            batch: hex_engine::NativeTransientBatch,
+        ) -> bool {
+            self.active_live = Some(key);
+            self.live_sets.push(batch);
+            true
+        }
+        fn clear_live_parameter_preview(
+            &mut self,
+            _context: hex_engine::AudioSourceContext,
+            key: GestureKey,
+        ) -> bool {
+            if self.active_live == Some(key) {
+                self.active_live = None;
+                self.live_clears += 1;
+                true
+            } else {
+                false
+            }
+        }
+        fn has_live_parameter_preview(&self, key: GestureKey) -> bool {
+            self.active_live == Some(key)
+        }
+        fn publish_resident(
+            &mut self,
+            _request: ResidentPublicationRequest<'_>,
+            _admit: &mut dyn FnMut(&[DeviceResourceAdmission<'_>]) -> Result<(), String>,
+        ) -> Result<ResidentPublicationAcceptance, Box<ResidentPublicationRefusal>> {
+            self.publications += 1;
+            self.next_revision += 1;
+            self.active_live = None;
+            Ok(ResidentPublicationAcceptance::Submitted {
+                output_identity: 1,
+                audio_revision: self.next_revision,
+            })
+        }
+    }
+
+    let capacity = 3 * hex_engine::MAX_ARRANGEMENT_PREROLL_STORAGE_BYTES;
+    let mut session = Session::new(48_000, 32, 8_000_000)
+        .unwrap()
+        .with_native_reservation(crate::ResidentNativeReservation {
+            storage: hex_engine::AudioStorageLedgerReservation {
+                data_rows: 512,
+                handle_rows: 64,
+                root_rows: 64,
+                max_retained_bytes: capacity,
+                max_construction_peak_bytes: capacity,
+            },
+            max_scan_frames: 1024,
+        })
+        .unwrap();
+    let Created::Track(track) = session
+        .command(Command::from(hex_project::TrackCommand::AddTrack {
+            name: "eq".into(),
+        }))
+        .unwrap()
+    else {
+        panic!("track");
+    };
+    let mut eq_state = EqState::default();
+    let bell_id = NodeId::new(1).unwrap();
+    eq_state.nodes = vec![Node::new(bell_id, 1_000.0, 0.0, 0).unwrap()];
+    // Add 9 more nodes so we can construct an oversized (>16 params) snapshot too.
+    for raw in 2..=10 {
+        eq_state
+            .nodes
+            .push(Node::new(NodeId::new(raw).unwrap(), 200.0 * raw as f32, 0.0, 0).unwrap());
+    }
+    eq_state.next_node_id = 11;
+    let Created::Device(device) = session
+        .command(Command::from(hex_project::DeviceCommand::InsertDevice {
+            track,
+            before: None,
+            state: eq_state.encode().unwrap(),
+        }))
+        .unwrap()
+    else {
+        panic!("eq");
+    };
+
+    let mut sink = LivePreviewSink::default();
+    let mut context = hex_engine::AudioSourceContext {
+        project_generation: 0,
+        editor_revision: 1,
+    };
+    let current = session
+        .restore_resident_snapshot(
+            context,
+            &mut sink,
+            sampler_export::Admission::default(),
+            None,
+        )
+        .unwrap();
+    let mut current = Some(current);
+    let mut preview = None;
+    let mut machine = GestureMachine::default();
+    sink.publications = 0;
+
+    let freq = bell_id.parameter(NodeParameter::Frequency).unwrap();
+    let gain = bell_id.parameter(NodeParameter::Gain).unwrap();
+
+    // 1. Continuous EQ pair drag uses zero-swap live preview; Cancel restores with 0 graph swaps.
+    let key1 = GestureKey {
+        generation: 0,
+        token: 1,
+    };
+    let canonical_before = session.project().snapshot();
+    for request in [
+        GestureRequest::Begin {
+            key: key1,
+            target: GestureTarget::DeviceParameterPair {
+                device,
+                first: freq,
+                second: gain,
+            },
+        },
+        GestureRequest::ChangePair {
+            key: key1,
+            sequence: 1,
+            value: ParameterPairValue {
+                first: ParameterValue::Float(1_800.0),
+                second: ParameterValue::Float(4.5),
+            },
+        },
+        GestureRequest::ChangePair {
+            key: key1,
+            sequence: 2,
+            value: ParameterPairValue {
+                first: ParameterValue::Float(2_600.0),
+                second: ParameterValue::Float(7.5),
+            },
+        },
+        GestureRequest::Cancel { key: key1 },
+    ] {
+        let outcome = machine.handle_prepared(&mut session, request, None, 0, |s, op| {
+            resident_preview::device_operation(
+                s,
+                op,
+                context,
+                resident_preview::PreviewTarget {
+                    current: &mut current,
+                    preview: &mut preview,
+                    sink: &mut sink,
+                    admission: sampler_export::Admission::default(),
+                },
+            )
+        });
+        assert!(outcome.ack.accepted, "failed: {:?}", outcome.ack.reason);
+        assert!(outcome.playback.is_none());
+    }
+    assert_eq!(
+        sink.publications, 0,
+        "drag + cancel must perform 0 graph swaps"
+    );
+    assert_eq!(sink.live_sets.len(), 2);
+    assert_eq!(sink.live_clears, 1);
+    assert_eq!(session.project().snapshot(), canonical_before);
+
+    // 2. Drag -> Commit performs 0 swaps on Change and exactly 1 swap + 1 Undo on Commit.
+    let key2 = GestureKey {
+        generation: 0,
+        token: 2,
+    };
+    for request in [
+        GestureRequest::Begin {
+            key: key2,
+            target: GestureTarget::DeviceParameterPair {
+                device,
+                first: freq,
+                second: gain,
+            },
+        },
+        GestureRequest::ChangePair {
+            key: key2,
+            sequence: 1,
+            value: ParameterPairValue {
+                first: ParameterValue::Float(2_200.0),
+                second: ParameterValue::Float(6.0),
+            },
+        },
+    ] {
+        let outcome = machine.handle_prepared(&mut session, request, None, 0, |s, op| {
+            resident_preview::device_operation(
+                s,
+                op,
+                context,
+                resident_preview::PreviewTarget {
+                    current: &mut current,
+                    preview: &mut preview,
+                    sink: &mut sink,
+                    admission: sampler_export::Admission::default(),
+                },
+            )
+        });
+        assert!(outcome.ack.accepted, "{:?}", outcome.ack.reason);
+    }
+    assert_eq!(sink.publications, 0);
+    let commit = machine.handle_prepared(
+        &mut session,
+        GestureRequest::CommitPair {
+            key: key2,
+            sequence: 2,
+            value: ParameterPairValue {
+                first: ParameterValue::Float(2_400.0),
+                second: ParameterValue::Float(8.0),
+            },
+            manual_edit: true,
+        },
+        None,
+        0,
+        |s, op| {
+            resident_preview::device_operation(
+                s,
+                op,
+                context,
+                resident_preview::PreviewTarget {
+                    current: &mut current,
+                    preview: &mut preview,
+                    sink: &mut sink,
+                    admission: sampler_export::Admission::default(),
+                },
+            )
+        },
+    );
+    assert!(commit.ack.accepted, "{:?}", commit.ack.reason);
+    assert!(commit.canonical_changed);
+    assert_eq!(sink.publications, 1, "Commit must publish exactly 1 graph");
+    context.editor_revision += 1;
+    let committed_eq = EqState::decode(session.project().device(device).unwrap().state()).unwrap();
+    assert!((committed_eq.node(bell_id).unwrap().frequency_hz - 2_400.0).abs() < 1e-3);
+    assert!((committed_eq.node(bell_id).unwrap().gain_db - 8.0).abs() < 1e-3);
+    // Single Undo reverts cleanly to pre-drag canonical state.
+    assert!(session.undo());
+    assert_eq!(session.project().snapshot(), canonical_before);
+    // Refresh canonical snapshot after Undo.
+    context.editor_revision += 1;
+    current = Some(
+        session
+            .restore_resident_snapshot(
+                context,
+                &mut sink,
+                sampler_export::Admission::default(),
+                current.as_ref(),
+            )
+            .unwrap(),
+    );
+    sink.publications = 0;
+
+    // 3. Bounded EQ group snapshot (<= 16 params) uses live preview with 0 graph swaps.
+    let key3 = GestureKey {
+        generation: 0,
+        token: 3,
+    };
+    let n3 = NodeId::new(3).unwrap();
+    let initial_snap = DeviceParameterSnapshot::new(&[
+        (freq, ParameterValue::Float(1_000.0)),
+        (gain, ParameterValue::Float(0.0)),
+        (
+            n3.parameter(NodeParameter::Frequency).unwrap(),
+            ParameterValue::Float(600.0),
+        ),
+        (
+            n3.parameter(NodeParameter::Gain).unwrap(),
+            ParameterValue::Float(0.0),
+        ),
+    ])
+    .unwrap();
+    let moved_snap = DeviceParameterSnapshot::new(&[
+        (freq, ParameterValue::Float(1_400.0)),
+        (gain, ParameterValue::Float(3.0)),
+        (
+            n3.parameter(NodeParameter::Frequency).unwrap(),
+            ParameterValue::Float(800.0),
+        ),
+        (
+            n3.parameter(NodeParameter::Gain).unwrap(),
+            ParameterValue::Float(3.0),
+        ),
+    ])
+    .unwrap();
+    for request in [
+        GestureRequest::BeginSnapshot {
+            key: key3,
+            device,
+            snapshot: initial_snap,
+        },
+        GestureRequest::ChangeSnapshot {
+            touched_parameters: TouchedParameters::default(),
+            key: key3,
+            sequence: 1,
+            snapshot: moved_snap,
+        },
+        GestureRequest::Cancel { key: key3 },
+    ] {
+        let outcome = machine.handle_prepared(&mut session, request, None, 0, |s, op| {
+            resident_preview::device_operation(
+                s,
+                op,
+                context,
+                resident_preview::PreviewTarget {
+                    current: &mut current,
+                    preview: &mut preview,
+                    sink: &mut sink,
+                    admission: sampler_export::Admission::default(),
+                },
+            )
+        });
+        assert!(outcome.ack.accepted, "{:?}", outcome.ack.reason);
+    }
+    assert_eq!(
+        sink.publications, 0,
+        "bounded snapshot drag + cancel must use 0 graph swaps"
+    );
+
+    // 4. Unsupported/structural edits fall back cleanly to prepared preview (`publish_resident`):
+    //    (a) Channel MODE switch, (b) Oversized >16-param snapshot, (c) EQ node creation.
+    let key4 = GestureKey {
+        generation: 0,
+        token: 4,
+    };
+    for request in [
+        GestureRequest::Begin {
+            key: key4,
+            target: GestureTarget::DeviceParameter {
+                device,
+                parameter: hex_devices::eq::MODE,
+            },
+        },
+        GestureRequest::Change {
+            key: key4,
+            sequence: 1,
+            value: ParameterValue::Choice(1),
+        },
+        GestureRequest::Cancel { key: key4 },
+    ] {
+        let outcome = machine.handle_prepared(&mut session, request, None, 0, |s, op| {
+            resident_preview::device_operation(
+                s,
+                op,
+                context,
+                resident_preview::PreviewTarget {
+                    current: &mut current,
+                    preview: &mut preview,
+                    sink: &mut sink,
+                    admission: sampler_export::Admission::default(),
+                },
+            )
+        });
+        assert!(outcome.ack.accepted, "{:?}", outcome.ack.reason);
+    }
+    assert!(
+        sink.publications >= 2,
+        "EQ channel MODE switch must fall back to prepared preview + restore"
+    );
+
+    sink.publications = 0;
+    let key5 = GestureKey {
+        generation: 0,
+        token: 5,
+    };
+    let oversized_entries: Vec<_> = (1..=9)
+        .flat_map(|raw| {
+            let id = NodeId::new(raw).unwrap();
+            [
+                (
+                    id.parameter(NodeParameter::Frequency).unwrap(),
+                    ParameterValue::Float(200.0 * raw as f32),
+                ),
+                (
+                    id.parameter(NodeParameter::Gain).unwrap(),
+                    ParameterValue::Float(1.0),
+                ),
+            ]
+        })
+        .collect();
+    let oversized = DeviceParameterSnapshot::new(&oversized_entries).unwrap();
+    for request in [
+        GestureRequest::BeginSnapshot {
+            key: key5,
+            device,
+            snapshot: oversized,
+        },
+        GestureRequest::ChangeSnapshot {
+            touched_parameters: TouchedParameters::default(),
+            key: key5,
+            sequence: 1,
+            snapshot: oversized,
+        },
+        GestureRequest::Cancel { key: key5 },
+    ] {
+        let outcome = machine.handle_prepared(&mut session, request, None, 0, |s, op| {
+            resident_preview::device_operation(
+                s,
+                op,
+                context,
+                resident_preview::PreviewTarget {
+                    current: &mut current,
+                    preview: &mut preview,
+                    sink: &mut sink,
+                    admission: sampler_export::Admission::default(),
+                },
+            )
+        });
+        assert!(outcome.ack.accepted, "{:?}", outcome.ack.reason);
+    }
+    assert!(
+        sink.publications >= 2,
+        ">16-param snapshot must fall back to prepared preview"
+    );
+
+    sink.publications = 0;
+    let key6 = GestureKey {
+        generation: 0,
+        token: 6,
+    };
+    let created_node = Node::new(NodeId::new(11).unwrap(), 3_000.0, 0.0, 0).unwrap();
+    let creation = EqNodeCreationSnapshot::new(
+        created_node,
+        session.project().device(device).unwrap().active_variant(),
+        session.project().next_identity(),
+    )
+    .unwrap();
+    for request in [
+        GestureRequest::BeginEqCreation {
+            key: key6,
+            device,
+            snapshot: creation,
+        },
+        GestureRequest::ChangeEqCreation {
+            key: key6,
+            sequence: 1,
+            snapshot: creation,
+        },
+        GestureRequest::Cancel { key: key6 },
+    ] {
+        let outcome = machine.handle_prepared(&mut session, request, None, 0, |s, op| {
+            resident_preview::device_operation(
+                s,
+                op,
+                context,
+                resident_preview::PreviewTarget {
+                    current: &mut current,
+                    preview: &mut preview,
+                    sink: &mut sink,
+                    admission: sampler_export::Admission::default(),
+                },
+            )
+        });
+        assert!(outcome.ack.accepted, "{:?}", outcome.ack.reason);
+    }
+    assert!(
+        sink.publications >= 2,
+        "EqNodeCreation must fall back to prepared preview"
+    );
+}
+
+#[test]
 fn reload_plugin_request_recompiles_canonical_state_for_single_device_only() {
     let observed = Arc::new(Observed::default());
     observed.auto_output_identity.store(1, Ordering::Release);

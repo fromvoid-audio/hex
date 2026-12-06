@@ -70,7 +70,7 @@ impl GestureMachine {
             outcome.canonical_changed = session.project() != &before;
             self.active = None;
         } else {
-            let (project, prepared) = prepare(
+            let prepared = prepare(
                 session,
                 GesturePreparation::Preview(GestureSnapshot {
                     manual_edit: !touched.is_empty(),
@@ -79,10 +79,7 @@ impl GestureMachine {
                     parameters: Some(snapshot),
                     ..active
                 }),
-            )?
-            .ok_or(SessionError::Invalid(
-                "gesture preview produced no revision",
-            ))?;
+            )?;
             let current = self
                 .active
                 .as_mut()
@@ -91,8 +88,10 @@ impl GestureMachine {
             current.snapshot.touched_parameters = touched;
             current.snapshot.sequence = sequence;
             current.snapshot.parameters = Some(snapshot);
-            outcome.preview_project = Some(project);
-            outcome.playback = Some(prepared);
+            if let Some((project, prepared)) = prepared {
+                outcome.preview_project = Some(project);
+                outcome.playback = Some(prepared);
+            }
         }
         Ok(())
     }

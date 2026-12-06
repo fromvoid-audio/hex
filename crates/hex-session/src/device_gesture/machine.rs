@@ -28,7 +28,7 @@ pub(crate) enum GesturePreparation {
     /// revision and audio owner still hold that exact preview.
     UnchangedPairPreview(GestureSnapshot),
     Commit(GestureSnapshot),
-    Restore,
+    Restore(Option<GestureKey>),
 }
 pub(crate) type PreparedGesture =
     Result<Option<(Arc<Project>, Arc<PreparedRevision>)>, SessionError>;

@@ -150,12 +150,15 @@ pub use device_modulation::{
 mod native_parameter_input;
 pub use device_automation::{
     DEVICE_AUTOMATION_PLAYBACK_UNSUPPORTED, NativeParameterInputTarget,
-    armed_track_native_parameter_targets, native_device_automation_target_supported,
-    native_parameter_automation_supported, native_parameter_input_target,
-    project_device_automation_target_supported,
+    armed_track_native_parameter_targets, build_live_parameter_preview_batch,
+    native_device_automation_target_supported, native_parameter_automation_supported,
+    native_parameter_input_target, project_device_automation_target_supported,
 };
 // Host control values cross the existing prepared native-input API.
-pub use hex_lattice::{NativeTransientOperation, NativeTransientValue};
+pub use hex_lattice::{
+    MAX_TRANSIENT_BATCH, NativeTransientBatch, NativeTransientOperation, NativeTransientValue,
+    ProcessorInstanceIdentity,
+};
 pub use native_parameter_input::{NativeParameterApplication, NativeParameterCapture};
 pub use session_playback::MixerRecordingControl;
 mod gain_envelope;

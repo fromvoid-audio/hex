@@ -612,7 +612,7 @@ impl Session {
                 self.editor.commit_staged_edit(edit)?;
                 Ok(Some((Arc::new(self.project().clone()), Arc::new(prepared))))
             }
-            crate::device_gesture::GesturePreparation::Restore => {
+            crate::device_gesture::GesturePreparation::Restore(_) => {
                 Ok(previous
                     .map(|prepared| (Arc::new(self.project().clone()), Arc::clone(prepared))))
             }

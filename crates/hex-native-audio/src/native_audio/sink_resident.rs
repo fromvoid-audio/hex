@@ -30,6 +30,50 @@ fn settled_resident_effect_fence(
 }
 
 impl NativeAudioSink {
+    pub(super) fn poll_live_parameter_preview(
+        &mut self,
+        control: &mut hex_audio::prepared::PublicationControl,
+    ) {
+        self.resident.poll_live_parameter_preview(control);
+    }
+
+    pub(super) fn sink_set_live_parameter_preview(
+        &mut self,
+        context: AudioSourceContext,
+        key: hex_session::device_gesture::GestureKey,
+        batch: hex_engine::NativeTransientBatch,
+    ) -> bool {
+        let Some(control) = self
+            .output
+            .as_mut()
+            .and_then(|output| output.publication.control())
+        else {
+            return false;
+        };
+        self.resident
+            .set_live_parameter_preview(control, context, key, batch)
+    }
+
+    pub(super) fn sink_clear_live_parameter_preview(
+        &mut self,
+        context: AudioSourceContext,
+        key: hex_session::device_gesture::GestureKey,
+    ) -> bool {
+        let control = self
+            .output
+            .as_mut()
+            .and_then(|output| output.publication.control());
+        self.resident
+            .clear_live_parameter_preview(control, context, key)
+    }
+
+    pub(super) fn sink_has_live_parameter_preview(
+        &self,
+        key: hex_session::device_gesture::GestureKey,
+    ) -> bool {
+        self.resident.has_live_parameter_preview(key)
+    }
+
     pub(super) fn sink_prepare_resident_file_metadata(
         &mut self,
         input: hex_session::service::ResidentFileInput<'_>,
