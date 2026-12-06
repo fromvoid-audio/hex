@@ -7,17 +7,20 @@
 //! wait, log, join or finally drop a source/page owner. Control retires the endpoint only after
 //! callback quiescence.
 use crate::types::{PageKey, ResourcePageKey, StreamFailure};
-use hex_engine::{
-    BorrowedMediaPage, BorrowedScalarPage, Frame, MediaPages, STREAM_PAGE_FRAMES, ScalarSourceKey,
-    StreamResourceKey, StreamSourceKey,
-};
+use hex_engine::StreamResourceKey;
+#[cfg(test)]
+use hex_engine::{MediaPages, STREAM_PAGE_FRAMES, ScalarSourceKey, StreamSourceKey};
 use rtrb::{Consumer, Producer, PushError};
 #[cfg(test)]
 use std::cell::Cell;
-use std::hash::{Hash, Hasher};
 
 mod cache;
+mod media_pages;
 mod pending;
+mod types;
+
+use media_pages::{page_slot, probe_distance};
+pub(crate) use types::{EndpointQueues, PageBuffer, PageRequest, ScalarPayload};
 
 // Installed roles use bits 0–2, legacy pinning uses bit 3, and pending
 // readiness roles use bits 4–6, and the current quantum uses bit 7.
@@ -25,106 +28,6 @@ mod pending;
 pub(crate) const RENDER_HOLD_PIN: u8 = 0b1000_0000;
 const INSTALLED_PINS: u8 = 0b0000_0111 | RENDER_HOLD_PIN;
 const PENDING_PINS: u8 = 0b0111_0000;
-
-#[derive(Clone, Copy, Debug)]
-pub(crate) struct PageRequest(pub(crate) ResourcePageKey);
-
-/// Decoupled scalar automation page storage. Allocated in a small bounded
-/// pool only when scalar sources exist, so 1,024 PCM `PageBuffer`s never carry
-/// 16.5 MiB of unused scalar arrays.
-pub(crate) struct ScalarPayload {
-    pub(crate) values: Box<[f32]>,
-    pub(crate) coverage: Box<[u64]>,
-}
-
-impl ScalarPayload {
-    pub(crate) fn new_with_capacity() -> Result<(Box<Self>, usize), ()> {
-        let mut values = Vec::new();
-        values
-            .try_reserve_exact(STREAM_PAGE_FRAMES)
-            .map_err(|_| ())?;
-        values.resize(STREAM_PAGE_FRAMES, 0.0);
-        let mut coverage = Vec::new();
-        coverage
-            .try_reserve_exact(STREAM_PAGE_FRAMES.div_ceil(64))
-            .map_err(|_| ())?;
-        coverage.resize(STREAM_PAGE_FRAMES.div_ceil(64), 0);
-        let old_capacity = values
-            .capacity()
-            .checked_mul(std::mem::size_of::<f32>())
-            .and_then(|bytes| {
-                bytes.checked_add(
-                    coverage
-                        .capacity()
-                        .checked_mul(std::mem::size_of::<u64>())?,
-                )
-            })
-            .ok_or(())?;
-        Ok((
-            Box::new(Self {
-                values: values.into_boxed_slice(),
-                coverage: coverage.into_boxed_slice(),
-            }),
-            old_capacity,
-        ))
-    }
-}
-
-pub(crate) struct PageBuffer {
-    pub(crate) key: Option<ResourcePageKey>,
-    pub(crate) frames: Box<[Frame]>,
-    pub(crate) scalar: Option<Box<ScalarPayload>>,
-    pub(crate) valid_frames: usize,
-}
-
-impl PageBuffer {
-    #[cfg(test)]
-    pub(crate) fn new() -> Result<Box<Self>, ()> {
-        Self::new_with_capacity(false).map(|(page, _)| page)
-    }
-    pub(crate) fn new_with_capacity(scalar: bool) -> Result<(Box<Self>, usize), ()> {
-        let mut frames = Vec::new();
-        frames
-            .try_reserve_exact(STREAM_PAGE_FRAMES)
-            .map_err(|_| ())?;
-        frames.resize(STREAM_PAGE_FRAMES, [0.0; 2]);
-        let mut old_capacity = frames.capacity() * std::mem::size_of::<Frame>();
-        let scalar_payload = if scalar {
-            let (payload, scalar_old) = ScalarPayload::new_with_capacity()?;
-            old_capacity = old_capacity.checked_add(scalar_old).ok_or(())?;
-            Some(payload)
-        } else {
-            None
-        };
-        Ok((
-            Box::new(Self {
-                key: None,
-                frames: frames.into_boxed_slice(),
-                scalar: scalar_payload,
-                valid_frames: 0,
-            }),
-            old_capacity,
-        ))
-    }
-    fn payload_len(&self) -> usize {
-        match self.key.map(|key| key.source) {
-            Some(StreamResourceKey::Scalar(_)) => self.scalar.as_deref().map_or(0, |payload| {
-                payload
-                    .values
-                    .len()
-                    .min(payload.coverage.len().saturating_mul(64))
-            }),
-            _ => self.frames.len(),
-        }
-    }
-}
-
-pub(crate) struct EndpointQueues {
-    pub(crate) request_tx: Producer<PageRequest>,
-    pub(crate) ready_rx: Consumer<Box<PageBuffer>>,
-    pub(crate) return_tx: Producer<Box<PageBuffer>>,
-    pub(crate) failure_rx: Consumer<StreamFailure>,
-}
 
 const LRU_NONE: u16 = u16::MAX;
 
@@ -832,185 +735,6 @@ impl Endpoint {
             count += 1;
         }
         count
-    }
-}
-
-impl MediaPages for Endpoint {
-    fn page(&mut self, key: StreamSourceKey, page_index: u64) -> Option<BorrowedMediaPage<'_>> {
-        let key = ResourcePageKey {
-            source: key.into(),
-            page_index,
-        };
-        if let Some(slot) = self.cache_lookup(key) {
-            self.lru_touch(slot);
-            if let CacheSlot::Occupied { page, .. } = &self.cache[slot] {
-                return Some(BorrowedMediaPage {
-                    page_index,
-                    frames: &page.frames[..page.valid_frames],
-                });
-            }
-        }
-        self.misses = self.misses.saturating_add(1);
-        None
-    }
-
-    fn request_page(&mut self, key: StreamSourceKey, page_index: u64) {
-        let key = ResourcePageKey {
-            source: key.into(),
-            page_index,
-        };
-        self.queue_demand(key);
-    }
-
-    fn prefetch_page(&mut self, key: StreamSourceKey, page_index: u64) {
-        self.prefetch(ResourcePageKey {
-            source: key.into(),
-            page_index,
-        });
-    }
-    fn scalar_page(
-        &mut self,
-        key: ScalarSourceKey,
-        page_index: u64,
-    ) -> Option<BorrowedScalarPage<'_>> {
-        let resource = ResourcePageKey {
-            source: key.into(),
-            page_index,
-        };
-        if let Some(slot) = self.cache_lookup(resource) {
-            self.lru_touch(slot);
-            if let CacheSlot::Occupied { page, .. } = &self.cache[slot]
-                && let Some(payload) = page.scalar.as_deref()
-            {
-                return Some(BorrowedScalarPage {
-                    key,
-                    page_index,
-                    values: &payload.values[..page.valid_frames],
-                    coverage: &payload.coverage[..page.valid_frames.div_ceil(64)],
-                });
-            }
-        }
-        self.misses = self.misses.saturating_add(1);
-        None
-    }
-    fn request_scalar_page(&mut self, key: ScalarSourceKey, page_index: u64) {
-        let key = ResourcePageKey {
-            source: key.into(),
-            page_index,
-        };
-        self.queue_demand(key);
-    }
-}
-
-fn probe_distance(home: usize, slot: usize, mask: usize) -> usize {
-    slot.wrapping_sub(home) & mask
-}
-
-const FX_SEED: u64 = 0x517c_c1b7_2722_0a95;
-
-#[inline]
-fn fx_mix(state: u64, word: u64) -> u64 {
-    (state.rotate_left(5) ^ word).wrapping_mul(FX_SEED)
-}
-
-#[inline]
-fn page_slot(key: impl Into<ResourcePageKey>, mask: usize) -> usize {
-    let key = key.into();
-    struct FastHasher(u64);
-    impl Hasher for FastHasher {
-        #[inline]
-        fn finish(&self) -> u64 {
-            let mut h = self.0;
-            h ^= h >> 33;
-            h = h.wrapping_mul(0xff51_afd7_ed55_8ccd);
-            h ^= h >> 33;
-            h
-        }
-        #[inline]
-        fn write(&mut self, bytes: &[u8]) {
-            let mut chunks = bytes.chunks_exact(8);
-            for chunk in &mut chunks {
-                let word = u64::from_ne_bytes([
-                    chunk[0], chunk[1], chunk[2], chunk[3], chunk[4], chunk[5], chunk[6], chunk[7],
-                ]);
-                self.0 = fx_mix(self.0, word);
-            }
-            let rem = chunks.remainder();
-            if !rem.is_empty() {
-                let mut tail = 0_u64;
-                for &byte in rem {
-                    tail = (tail << 8) | u64::from(byte);
-                }
-                self.0 = fx_mix(self.0, tail);
-            }
-        }
-        #[inline]
-        fn write_u8(&mut self, i: u8) {
-            self.0 = fx_mix(self.0, u64::from(i));
-        }
-        #[inline]
-        fn write_u16(&mut self, i: u16) {
-            self.0 = fx_mix(self.0, u64::from(i));
-        }
-        #[inline]
-        fn write_u32(&mut self, i: u32) {
-            self.0 = fx_mix(self.0, u64::from(i));
-        }
-        #[inline]
-        fn write_u64(&mut self, i: u64) {
-            self.0 = fx_mix(self.0, i);
-        }
-        #[inline]
-        fn write_usize(&mut self, i: usize) {
-            self.0 = fx_mix(self.0, i as u64);
-        }
-    }
-    let mut hasher = FastHasher(0);
-    key.hash(&mut hasher);
-    hasher.finish() as usize & mask
-}
-
-impl Endpoint {
-    pub(crate) fn data_footprint(&self) -> crate::EndpointData {
-        let Self {
-            cache,
-            max_cached_pages: _,
-            cache_count: _,
-            unpinned_head: _,
-            unpinned_tail: _,
-            unpinned_count: _,
-            pending,
-            pending_mask: _,
-            pending_count: _,
-            demand_pending_count: _,
-            prefetch_keys,
-            outgoing_prefetch_revision: _,
-            source_keys,
-            request_tx: _,
-            ready_rx: _,
-            return_tx: _,
-            failure_rx: _,
-            held_returns,
-            misses: _,
-            queued_requests: _,
-            prefetched_requests: _,
-            coalesced_requests: _,
-            rejected_requests: _,
-            stale_pages: _,
-            #[cfg(test)]
-                cache_probe_count: _,
-            #[cfg(test)]
-                pending_probe_count: _,
-            #[cfg(test)]
-                victim_scan_count: _,
-        } = self;
-        crate::EndpointData {
-            cache: crate::AllocationData::of::<CacheSlot>(cache.capacity()),
-            pending: crate::AllocationData::of::<PendingSlot>(pending.capacity()),
-            prefetch_keys: crate::AllocationData::of::<ResourcePageKey>(prefetch_keys.capacity()),
-            source_keys: crate::AllocationData::of::<StreamResourceKey>(source_keys.capacity()),
-            held_returns: crate::AllocationData::of::<Box<PageBuffer>>(held_returns.capacity()),
-        }
     }
 }
 

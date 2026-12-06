@@ -34,7 +34,7 @@ impl GranularSourcePreparationLimits {
             .ok_or(GranularSourceError::ScratchLimit)
     }
     fn prefix(self, rate: u32) -> Result<(usize, usize), GranularSourceError> {
-        if !(8_000..=192_000).contains(&rate)
+        if !(hex_warp::MIN_WARP_SAMPLE_RATE..=hex_warp::MAX_WARP_SAMPLE_RATE).contains(&rate)
             || !(1..=262_144).contains(&self.source_scratch_frames)
             || !(2..=crate::granular_checkpoint_cache::MAX_ENTRIES)
                 .contains(&self.checkpoint_entries)
