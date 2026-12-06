@@ -102,8 +102,8 @@ impl LiveNoteEvent {
                 channel,
                 pitch,
                 cents,
-            } if channel <= 15 && pitch <= 127 && (-4800..=4800).contains(&cents) => {
-                (6_u64, channel, pitch, (cents + 4800) as u16)
+            } if channel <= 15 && pitch <= 127 && (-9600..=9600).contains(&cents) => {
+                (6_u64, channel, pitch, (cents + 9600) as u16)
             }
             Self::NoteTimbre {
                 channel,
@@ -153,10 +153,10 @@ impl LiveNoteEvent {
                 cc: pitch,
                 value: value as u8,
             }),
-            6 if value <= 9600 => Some(Self::NotePitchBend {
+            6 if value <= 19200 => Some(Self::NotePitchBend {
                 channel,
                 pitch,
-                cents: value as i16 - 4800,
+                cents: value as i16 - 9600,
             }),
             7 if value <= 127 => Some(Self::NoteTimbre {
                 channel,
@@ -991,9 +991,13 @@ mod tests {
     #[test]
     fn mpe_note_pitch_bend_and_timbre_roundtrip_and_refuse_out_of_range() {
         for &(ch, pitch, cents) in &[
-            (0_u8, 0_u8, -4800_i16),
+            (0_u8, 0_u8, -9600_i16),
+            (0, 60, -5000),
+            (0, 0, -4800),
             (1, 60, 0),
             (15, 127, 4800),
+            (15, 60, 5000),
+            (15, 127, 9600),
             (7, 64, -1234),
             (14, 72, 2345),
         ] {
@@ -1008,7 +1012,7 @@ mod tests {
             LiveNoteEvent::NotePitchBend {
                 channel: 1,
                 pitch: 60,
-                cents: 4801,
+                cents: 9601,
             }
             .encode()
             .is_none()
@@ -1017,7 +1021,7 @@ mod tests {
             LiveNoteEvent::NotePitchBend {
                 channel: 1,
                 pitch: 60,
-                cents: -4801,
+                cents: -9601,
             }
             .encode()
             .is_none()

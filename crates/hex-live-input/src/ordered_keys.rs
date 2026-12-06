@@ -185,26 +185,36 @@ impl OrderedKeys {
             .map_err(|_| Invalid("ordered key activation is stale or faulted"))
     }
     pub fn seal(&self, token: MidiKeyActivation) -> Result<(), Invalid> {
-        let raw = self.state.load(Acquire);
-        if Self::token(raw) != token {
-            return Err(Invalid("ordered key activation is stale"));
+        loop {
+            let raw = self.state.load(Acquire);
+            if Self::token(raw) != token {
+                return Err(Invalid("ordered key activation is stale"));
+            }
+            match Self::phase(raw) {
+                FAULTED => return Ok(()),
+                PENDING => {
+                    if self
+                        .state
+                        .compare_exchange(raw, token.0 << BITS, AcqRel, Acquire)
+                        .is_ok()
+                    {
+                        self.head.store(self.tail.load(Acquire), Release);
+                        return Ok(());
+                    }
+                }
+                ACTIVE => {
+                    self.sealed_tail.store(self.tail.load(Acquire), Release);
+                    if self
+                        .state
+                        .compare_exchange(raw, (token.0 << BITS) | SEALED, AcqRel, Acquire)
+                        .is_ok()
+                    {
+                        return Ok(());
+                    }
+                }
+                _ => return Err(Invalid("ordered keys are not active")),
+            }
         }
-        if Self::phase(raw) == FAULTED {
-            return Ok(());
-        }
-        if Self::phase(raw) == PENDING {
-            self.head.store(self.tail.load(Acquire), Release);
-            self.state.store(token.0 << BITS, Release);
-            return Ok(());
-        }
-        if !matches!(Self::phase(raw), PENDING | ACTIVE) {
-            return Err(Invalid("ordered keys are not active"));
-        }
-        self.sealed_tail.store(self.tail.load(Acquire), Release);
-        self.state
-            .compare_exchange(raw, (token.0 << BITS) | SEALED, AcqRel, Acquire)
-            .map(|_| ())
-            .map_err(|_| Invalid("ordered key seal raced activation"))
     }
     pub fn fault(&self, token: MidiKeyActivation) {
         let raw = self.state.load(Acquire);
@@ -554,5 +564,48 @@ mod tests {
         queue.commit(&retry, 1);
         assert_eq!(queue.snapshot().unwrap().len, 1);
         assert_eq!(queue.snapshot().unwrap().output_epoch, 4);
+    }
+
+    #[test]
+    fn concurrent_seal_and_accept_never_clobber_active_state_or_drop_queued_events() {
+        for round in 0..200 {
+            let queue = std::sync::Arc::new(OrderedKeys::default());
+            let epoch = (round as u64) + 1;
+            let token = queue.begin([0; COMPUTER_KEY_COUNT], epoch).unwrap();
+            let w = word(60, 100, 1);
+            queue.publish_change(0, 0, w);
+
+            let q_audio = std::sync::Arc::clone(&queue);
+            let audio = std::thread::spawn(move || {
+                if q_audio.accept(token, epoch).is_ok() {
+                    let mut drained = 0usize;
+                    while let Some(batch) = q_audio.snapshot() {
+                        drained += batch.len;
+                        let n = batch.len;
+                        q_audio.commit(&batch, n);
+                    }
+                    Some(drained)
+                } else {
+                    None
+                }
+            });
+            queue.seal(token).unwrap();
+            let accepted = audio.join().unwrap();
+            if let Some(mut drained) = accepted {
+                // Drain any remaining sealed prefix after seal completed.
+                while let Some(batch) = queue.snapshot() {
+                    drained += batch.len;
+                    let n = batch.len;
+                    queue.commit(&batch, n);
+                }
+                assert_eq!(
+                    drained, 1,
+                    "accepted activation must retain queued transition across seal race"
+                );
+            }
+            // Queue must now be IDLE and reusable.
+            let next = queue.begin([0; COMPUTER_KEY_COUNT], epoch + 1000).unwrap();
+            queue.seal(next).unwrap();
+        }
     }
 }
