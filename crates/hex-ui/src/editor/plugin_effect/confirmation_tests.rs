@@ -344,10 +344,22 @@ fn confirmation_modal_renders_centered_isolates_backdrop_and_answers_clicks(
     assert!(cancel_focused, "opening modal must focus cancel action");
     assert!(!editor_focused, "editor focus must yield to modal");
 
-    // Clicking the backdrop outside the card and pressing editor shortcuts (`t`) must not leak through.
+    // Clicking the backdrop outside the card and pressing editor shortcuts (`t`) or `Space` must not leak through.
     let outside_card = point(backdrop.left() + px(8.0), backdrop.top() + px(8.0));
     assert!(!card.contains(&outside_card));
     visual.simulate_click(outside_card, Modifiers::default());
+    let space_event = gpui::KeyDownEvent {
+        keystroke: gpui::Keystroke::parse("space").unwrap(),
+        is_held: false,
+    };
+    visual.update(|window, cx| {
+        editor.update(cx, |view, cx| {
+            assert!(
+                !view.handle_space_key_down(&space_event, window, cx),
+                "Space must not toggle transport behind device-insert-confirmation-modal"
+            );
+        });
+    });
     visual.simulate_keystrokes("t");
     visual.run_until_parked();
     assert!(

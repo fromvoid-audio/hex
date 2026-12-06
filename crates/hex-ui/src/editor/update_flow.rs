@@ -92,6 +92,21 @@ impl EditorView {
         cx.notify();
     }
 
+    pub(super) fn cancel_update_on_disconnect(&mut self, cx: &mut Context<Self>) -> bool {
+        let id = match self.persistence.update_flow.phase {
+            Phase::Idle => return false,
+            Phase::Selecting { id, .. }
+            | Phase::Armed { id }
+            | Phase::Saving { id, .. }
+            | Phase::Preparing { id, .. } => id,
+        };
+        self.cancel_update(id, cx);
+        if self.error.is_none() {
+            self.error = Some("project worker stopped · update cancelled".into());
+        }
+        true
+    }
+
     pub(super) fn update_armed(&self) -> bool {
         matches!(self.persistence.update_flow.phase, Phase::Armed { .. })
     }
@@ -575,38 +590,50 @@ mod tests {
                     let editor = window.replace_root(cx, |window, cx| {
                         EditorView::new(window, cx, service, Err("offline fixture".into()))
                     });
-                    editor.update(cx, |view, cx| {
+                    editor.update(cx, |view, _| {
                         view.receive(event);
-                        let revision = view.state.as_ref().unwrap().revision;
-                        view.persistence.update_flow.phase = Phase::Preparing {
-                            id: 7,
-                            saved: None,
-                            discard: true,
-                            generation: view.project_generation,
-                            revision,
-                        };
-                        view.persistence.update_flow.ready = Some(UpdateReady {
-                            id: 7,
-                            approval: if helper_refused {
-                                Box::new(Refusal)
-                            } else {
-                                Box::new(Approval(approved.clone()))
-                            },
-                        });
-                        view.reconcile_update_ready(window, cx);
-                        cx.defer_in(window, move |view, _, cx| {
-                            assert!(view.persistence.automation_close_preflight.frozen());
-                            if blocked_custody || helper_refused {
-                                view.tick_automation_close(cx);
-                            } else {
-                                view.cancel_requested_update(cx);
-                                assert!(!view.persistence.automation_close_preflight.frozen());
-                            }
-                        });
                     });
                     editor
                 })
                 .unwrap();
+            while editor.read_with(cx, |view, _| view.worker_requests_pending > 0) {
+                editor.update(cx, |view, cx| {
+                    view.tick(cx);
+                });
+                assert!(Instant::now() < deadline);
+                std::thread::yield_now();
+            }
+            cx.update_window(handle, |_, window, cx| {
+                editor.update(cx, |view, cx| {
+                    let revision = view.state.as_ref().unwrap().revision;
+                    view.persistence.update_flow.phase = Phase::Preparing {
+                        id: 7,
+                        saved: None,
+                        discard: true,
+                        generation: view.project_generation,
+                        revision,
+                    };
+                    view.persistence.update_flow.ready = Some(UpdateReady {
+                        id: 7,
+                        approval: if helper_refused {
+                            Box::new(Refusal)
+                        } else {
+                            Box::new(Approval(approved.clone()))
+                        },
+                    });
+                    view.reconcile_update_ready(window, cx);
+                    cx.defer_in(window, move |view, _, cx| {
+                        assert!(view.persistence.automation_close_preflight.frozen());
+                        if blocked_custody || helper_refused {
+                            view.tick_automation_close(cx);
+                        } else {
+                            view.cancel_requested_update(cx);
+                            assert!(!view.persistence.automation_close_preflight.frozen());
+                        }
+                    });
+                });
+            })
+            .unwrap();
             cx.run_until_parked();
             if blocked_custody || helper_refused {
                 let mut event = loop {
@@ -877,5 +904,117 @@ mod tests {
             std::thread::yield_now();
         }
         assert!(approved.load(Ordering::SeqCst));
+    }
+
+    #[gpui::test]
+    fn disconnect_during_update_preparing_and_preflight_cancels_update_without_closing_window(
+        cx: &mut TestAppContext,
+    ) {
+        let (client, worker) = crate::update_channel();
+        cx.update(|cx| crate::install_update_client(cx, client));
+
+        // 1. H17: disconnect while update_flow is in Phase::Preparing cancels update cleanly.
+        let service = Service::new(48_000, 32, 8_000_000).unwrap();
+        let deadline = crate::test_wait::hang_deadline();
+        let initial_state = loop {
+            if let Ok(event) = service.try_event() {
+                break event.state;
+            }
+            assert!(Instant::now() < deadline);
+            std::thread::yield_now();
+        };
+        let visual = cx.add_window(|_, _| Empty);
+        let handle: AnyWindowHandle = *visual;
+        let editor: Entity<EditorView> = cx
+            .update_window(handle, |_, window, cx| {
+                let editor = window.replace_root(cx, |window, cx| {
+                    EditorView::new(window, cx, service, Err("offline fixture".into()))
+                });
+                editor.update(cx, |view, _| {
+                    view.state = Some(initial_state);
+                    view.persistence.update_flow.phase = Phase::Preparing {
+                        id: 7,
+                        saved: None,
+                        discard: false,
+                        generation: view.project_generation,
+                        revision: 0,
+                    };
+                    let _ = view.service.shutdown(Duration::from_secs(1));
+                });
+                editor
+            })
+            .unwrap();
+        editor.update(cx, |view, cx| {
+            assert!(view.update_preparing());
+            assert!(view.handle_service_disconnected(cx));
+            assert!(!view.update_preparing());
+            assert!(!view.update_blocks_close());
+            assert!(matches!(view.persistence.update_flow.phase, Phase::Idle));
+        });
+        assert_eq!(
+            worker.commands.try_recv().unwrap(),
+            UpdateCommand::Cancel(7)
+        );
+        cx.run_until_parked();
+        assert!(!cx.has_pending_prompt());
+        assert_eq!(cx.windows().len(), 1);
+        cx.update_window(handle, |_, window, _| window.remove_window())
+            .unwrap();
+
+        // 2. H16: SubmitError::Closed during update automation preflight cancels the
+        //    update without triggering begin_automation_close or a close prompt.
+        let service2 = Service::new(48_000, 32, 8_000_000).unwrap();
+        let initial_state2 = loop {
+            if let Ok(event) = service2.try_event() {
+                break event.state;
+            }
+            assert!(Instant::now() < deadline);
+            std::thread::yield_now();
+        };
+        let visual2 = cx.add_window(|_, _| Empty);
+        let handle2: AnyWindowHandle = *visual2;
+        let editor2: Entity<EditorView> = cx
+            .update_window(handle2, |_, window, cx| {
+                let editor = window.replace_root(cx, |window, cx| {
+                    EditorView::new(window, cx, service2, Err("offline fixture".into()))
+                });
+                editor.update(cx, |view, cx| {
+                    view.state = Some(initial_state2);
+                    view.persistence.update_flow.phase = Phase::Preparing {
+                        id: 9,
+                        saved: None,
+                        discard: false,
+                        generation: view.project_generation,
+                        revision: 0,
+                    };
+                    view.begin_update_automation_close(9, window, cx).unwrap();
+                    let _ = view.service.shutdown(Duration::from_secs(1));
+                });
+                editor
+            })
+            .unwrap();
+        editor2.update(cx, |view, cx| {
+            view.tick_automation_close(cx);
+        });
+        cx.run_until_parked();
+        assert_eq!(
+            worker.commands.try_recv().unwrap(),
+            UpdateCommand::Cancel(9)
+        );
+        assert!(
+            !cx.has_pending_prompt(),
+            "update preflight disconnect must not prompt to close the window"
+        );
+        assert_eq!(
+            cx.windows().len(),
+            1,
+            "update preflight disconnect must not close the window"
+        );
+        assert!(editor2.read_with(cx, |view, _| matches!(
+            view.persistence.update_flow.phase,
+            Phase::Idle
+        )));
+        cx.update_window(handle2, |_, window, _| window.remove_window())
+            .unwrap();
     }
 }

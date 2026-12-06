@@ -3,9 +3,19 @@ use super::*;
 
 impl EditorView {
     pub(in crate::editor) fn missing_media_overlay(
-        &self,
+        &mut self,
+        window: &mut gpui::Window,
         cx: &mut Context<Self>,
     ) -> Option<Stateful<Div>> {
+        let focus = {
+            let panel = self.settings.missing_media.as_mut()?;
+            let focus = panel.focus.get_or_insert_with(|| cx.focus_handle()).clone();
+            if !panel.focused_once {
+                panel.focused_once = true;
+                window.focus(&focus);
+            }
+            focus
+        };
         let panel = self.settings.missing_media.as_ref()?;
         let active_theme = theme::ActiveTheme::get(cx);
         let muted = rgb(active_theme.color(PaletteRole::Muted));
@@ -195,6 +205,7 @@ impl EditorView {
         };
         Some(
             div()
+                .modal_mouse()
                 .id((
                     "missing-media-overlay",
                     Arc::as_ptr(&panel.catalog_lookup.cancel) as usize,
@@ -206,7 +217,15 @@ impl EditorView {
                 .flex()
                 .justify_center()
                 .bg(rgb(active_theme.color(PaletteRole::Background)))
+                .track_focus(&focus)
+                .key_context("hex_missing_media")
+                .on_key_down(|_, _, cx| cx.stop_propagation())
                 .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                .on_mouse_down(gpui::MouseButton::Right, |_, _, cx| cx.stop_propagation())
+                .on_mouse_down(gpui::MouseButton::Middle, |_, _, cx| cx.stop_propagation())
+                .on_mouse_up(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                .on_mouse_up(gpui::MouseButton::Right, |_, _, cx| cx.stop_propagation())
+                .on_mouse_up(gpui::MouseButton::Middle, |_, _, cx| cx.stop_propagation())
                 .on_scroll_wheel(|_, _, cx| cx.stop_propagation())
                 .child(
                     div()

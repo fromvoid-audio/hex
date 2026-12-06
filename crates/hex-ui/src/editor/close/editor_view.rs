@@ -190,17 +190,25 @@ impl EditorView {
                 self.wake_poll();
             }
             Err(hex_session::service::SubmitError::Closed(_)) => {
+                let is_update = self.persistence.automation_close_preflight.update.is_some();
                 let handle = self.persistence.automation_close_preflight.window;
                 self.release_automation_close(cx);
                 self.handle_service_disconnected(cx);
-                if let Some(handle) = handle {
+                if is_update {
+                    if quit {
+                        quit_refused(cx);
+                    }
+                } else if let Some(handle) = handle {
                     let editor = cx.entity();
                     cx.spawn(async move |_, cx| {
-                        let _ = cx.update_window(handle, move |_, window, cx| {
+                        let updated = cx.update_window(handle, move |_, window, cx| {
                             editor.update(cx, |view, cx| {
                                 view.begin_automation_close(quit, window, cx);
                             });
                         });
+                        if updated.is_err() && quit {
+                            let _ = cx.update(|cx| quit_refused(cx));
+                        }
                     })
                     .detach();
                 } else if quit {

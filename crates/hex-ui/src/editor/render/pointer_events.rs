@@ -12,7 +12,10 @@ impl EditorView {
         window: &mut gpui::Window,
         cx: &mut Context<Self>,
     ) -> bool {
-        if super::super::device_panel::picker_is_open(self) {
+        if super::super::device_panel::picker_is_open(self)
+            || self.device_panel.insert_confirmation.is_some()
+            || self.settings.missing_media.is_some()
+        {
             return false;
         }
         if event.keystroke.key == "space"
@@ -22,6 +25,8 @@ impl EditorView {
                     || context.contains("hex_text_input")
                     || context.contains("hex_browser_search")
                     || context.contains("hex_modulator_slot")
+                    || context.contains("hex_device_confirmation")
+                    || context.contains("hex_missing_media")
             })
         {
             if !event.is_held {
