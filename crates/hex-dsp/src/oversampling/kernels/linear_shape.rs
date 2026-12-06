@@ -101,9 +101,12 @@ fn shape_all_linear_to_phase_buf_pow2_f32(
     phase_buf: &mut [[f32; PHASE_ROWS]; OVERSAMPLE_8X_FACTOR],
 ) -> Option<f64> {
     const ABS_MASK_F32: u32 = 0x7fff_ffff;
+    const EXP_MASK_F32: u32 = 0x7f80_0000;
 
     let mut min_up_v = [u32::MAX; 4];
+    let mut max_up_v = [0_u32; 4];
     let mut min_y_v = [u32::MAX; 4];
+    let mut max_y_v = [0_u32; 4];
 
     let mut i = 0;
     while i + 4 <= n {
@@ -116,27 +119,34 @@ fn shape_all_linear_to_phase_buf_pow2_f32(
             let mut h_lo = [0.0_f32; 4];
             let mut h_hi = [0.0_f32; 4];
             let mut u_min = u32::MAX;
+            let mut u_max = 0_u32;
             for j in 0..4 {
-                u_min = u_min.min(
-                    (up_lo[j].to_bits() & ABS_MASK_F32).min(up_hi[j].to_bits() & ABS_MASK_F32),
-                );
+                let lo_b = up_lo[j].to_bits() & ABS_MASK_F32;
+                let hi_b = up_hi[j].to_bits() & ABS_MASK_F32;
+                u_min = u_min.min(lo_b.min(hi_b));
+                u_max = u_max.max(lo_b.max(hi_b));
                 h_lo[j] = up_lo[j] * half_scale;
                 h_hi[j] = up_hi[j] * half_scale;
             }
             min_up_v[k] = min_up_v[k].min(u_min);
+            max_up_v[k] = max_up_v[k].max(u_max);
             let prev_lo = [p_half, h_lo[0], h_lo[1], h_lo[2]];
             let prev_hi = [h_lo[3], h_hi[0], h_hi[1], h_hi[2]];
             p_half = h_hi[3];
             let mut o_lo = [0.0_f32; 4];
             let mut o_hi = [0.0_f32; 4];
             let mut y_min = u32::MAX;
+            let mut y_max = 0_u32;
             for j in 0..4 {
                 o_lo[j] = h_lo[j] + prev_lo[j];
                 o_hi[j] = h_hi[j] + prev_hi[j];
-                y_min = y_min
-                    .min((o_lo[j].to_bits() & ABS_MASK_F32).min(o_hi[j].to_bits() & ABS_MASK_F32));
+                let lo_b = o_lo[j].to_bits() & ABS_MASK_F32;
+                let hi_b = o_hi[j].to_bits() & ABS_MASK_F32;
+                y_min = y_min.min(lo_b.min(hi_b));
+                y_max = y_max.max(lo_b.max(hi_b));
             }
             min_y_v[k] = min_y_v[k].min(y_min);
+            max_y_v[k] = max_y_v[k].max(y_max);
             y_lo[k] = o_lo;
             y_hi[k] = o_hi;
         }
@@ -159,19 +169,27 @@ fn shape_all_linear_to_phase_buf_pow2_f32(
     let mut min_up = min_up_v[0]
         .min(min_up_v[1])
         .min(min_up_v[2].min(min_up_v[3]));
+    let mut max_up = max_up_v[0]
+        .max(max_up_v[1])
+        .max(max_up_v[2].max(max_up_v[3]));
     let mut min_y = min_y_v[0].min(min_y_v[1]).min(min_y_v[2].min(min_y_v[3]));
+    let mut max_y = max_y_v[0].max(max_y_v[1]).max(max_y_v[2].max(max_y_v[3]));
     while i < n {
         let up = up_buf[i];
         let mut h = [0.0_f32; OVERSAMPLE_8X_FACTOR];
         for p in 0..OVERSAMPLE_8X_FACTOR {
-            min_up = min_up.min(up[p].to_bits() & ABS_MASK_F32);
+            let ub = up[p].to_bits() & ABS_MASK_F32;
+            min_up = min_up.min(ub);
+            max_up = max_up.max(ub);
             h[p] = up[p] * half_scale;
         }
         let prev_h = [p_half, h[0], h[1], h[2], h[3], h[4], h[5], h[6]];
         let mut out = [0.0_f32; OVERSAMPLE_8X_FACTOR];
         for p in 0..OVERSAMPLE_8X_FACTOR {
             let v = h[p] + prev_h[p];
-            min_y = min_y.min(v.to_bits() & ABS_MASK_F32);
+            let yb = v.to_bits() & ABS_MASK_F32;
+            min_y = min_y.min(yb);
+            max_y = max_y.max(yb);
             out[p] = v;
         }
         write_phase_row(phase_buf, PHASE_PAD + PHASE_HIST + i, out);
@@ -179,7 +197,11 @@ fn shape_all_linear_to_phase_buf_pow2_f32(
         i += 1;
     }
 
-    if min_up >= up_floor_bits && min_y >= y_floor_bits {
+    if min_up >= up_floor_bits
+        && max_up < EXP_MASK_F32
+        && min_y >= y_floor_bits
+        && max_y < EXP_MASK_F32
+    {
         Some(f64::from(p_half) * 2.0)
     } else {
         None
@@ -252,8 +274,11 @@ pub(in crate::oversampling) fn shape_all_linear_to_phase_buf(
         return;
     }
 
+    const EXP_MASK_F32: u32 = 0x7f80_0000;
     let mut min_up_bits = [u32::MAX; OVERSAMPLE_8X_FACTOR];
+    let mut max_up_bits = [0_u32; OVERSAMPLE_8X_FACTOR];
     let mut min_y_bits = [u32::MAX; OVERSAMPLE_8X_FACTOR];
+    let mut max_y_bits = [0_u32; OVERSAMPLE_8X_FACTOR];
 
     let mut p_half = p_start * 0.5;
     let mut i = 0;
@@ -265,6 +290,7 @@ pub(in crate::oversampling) fn shape_all_linear_to_phase_buf(
             for p in 0..OVERSAMPLE_8X_FACTOR {
                 let ub = up[p].to_bits() & ABS_MASK_F32;
                 min_up_bits[p] = min_up_bits[p].min(ub);
+                max_up_bits[p] = max_up_bits[p].max(ub);
                 h[p] = f64::from(up[p]) * half_scale;
             }
             let prev_h = [p_half, h[0], h[1], h[2], h[3], h[4], h[5], h[6]];
@@ -273,6 +299,7 @@ pub(in crate::oversampling) fn shape_all_linear_to_phase_buf(
                 let out = (h[p] + prev_h[p]) as f32;
                 let yb = out.to_bits() & ABS_MASK_F32;
                 min_y_bits[p] = min_y_bits[p].min(yb);
+                max_y_bits[p] = max_y_bits[p].max(yb);
                 dst[p] = out;
             }
             p_half = h[OVERSAMPLE_8X_FACTOR - 1];
@@ -286,6 +313,7 @@ pub(in crate::oversampling) fn shape_all_linear_to_phase_buf(
         for p in 0..OVERSAMPLE_8X_FACTOR {
             let ub = up[p].to_bits() & ABS_MASK_F32;
             min_up_bits[p] = min_up_bits[p].min(ub);
+            max_up_bits[p] = max_up_bits[p].max(ub);
             h[p] = f64::from(up[p]) * half_scale;
         }
         let prev_h = [p_half, h[0], h[1], h[2], h[3], h[4], h[5], h[6]];
@@ -294,6 +322,7 @@ pub(in crate::oversampling) fn shape_all_linear_to_phase_buf(
             let v = (h[p] + prev_h[p]) as f32;
             let yb = v.to_bits() & ABS_MASK_F32;
             min_y_bits[p] = min_y_bits[p].min(yb);
+            max_y_bits[p] = max_y_bits[p].max(yb);
             out[p] = v;
         }
         write_phase_row(phase_buf, PHASE_PAD + PHASE_HIST + i, out);
@@ -302,9 +331,15 @@ pub(in crate::oversampling) fn shape_all_linear_to_phase_buf(
     }
 
     let min_up = min_up_bits.into_iter().reduce(u32::min).unwrap_or(0);
+    let max_up = max_up_bits.into_iter().reduce(u32::max).unwrap_or(0);
     let min_y = min_y_bits.into_iter().reduce(u32::min).unwrap_or(0);
+    let max_y = max_y_bits.into_iter().reduce(u32::max).unwrap_or(0);
 
-    if min_up >= up_floor_bits && min_y >= Y_FLOOR_BITS {
+    if min_up >= up_floor_bits
+        && max_up < EXP_MASK_F32
+        && min_y >= Y_FLOOR_BITS
+        && max_y < EXP_MASK_F32
+    {
         *prev = p_half * 2.0;
     } else {
         *prev = p_start;

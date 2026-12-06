@@ -365,18 +365,7 @@ impl Oversampler8x {
             flush_quiet(f64::from(up[6]) * scale),
             flush_quiet(f64::from(up[7]) * scale),
         ];
-        let frame_linear = linear_limit > 0.0
-            && prev
-                .abs()
-                .max(driven[0].abs())
-                .max(driven[1].abs())
-                .max(driven[2].abs())
-                .max(driven[3].abs())
-                .max(driven[4].abs())
-                .max(driven[5].abs())
-                .max(driven[6].abs())
-                .max(driven[7].abs())
-                <= linear_limit;
+        let frame_linear = linear_limit > 0.0 && max_abs_frame_8(prev, &driven) <= linear_limit;
         let mut shaped = [0.0_f32; OVERSAMPLE_8X_FACTOR];
         if frame_linear {
             let prev_d = [
