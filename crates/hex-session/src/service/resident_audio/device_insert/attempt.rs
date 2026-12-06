@@ -388,3 +388,64 @@ impl Drop for Receipt {
         self.0.cancel();
     }
 }
+
+#[cfg(test)]
+impl Pending {
+    pub(in crate::service) fn test_pending_with_receipt(
+        document_intent: u64,
+        receipt: Box<dyn DeviceInsertAudioReceipt>,
+    ) -> Self {
+        let mut session = Session::new(48_000, 8, 1024).unwrap();
+        let staged = session
+            .editor
+            .stage_edit(hex_project::Command::from(
+                hex_project::TrackCommand::AddTrack {
+                    name: "pending".into(),
+                },
+            ))
+            .unwrap();
+        let source = Arc::new(CanonicalAudioSourceSnapshot::capture(
+            &Arc::new(staged.project().clone()),
+            1,
+            1,
+            &session,
+        ));
+        let attempt = VerifiedGraphEditAttempt::new(
+            source,
+            hex_engine::AudioSourceContext {
+                project_generation: 1,
+                editor_revision: 0,
+            },
+            None,
+            None,
+            false,
+            HostedSources::InstalledOnly,
+            None,
+        );
+        attempt.submitted(receipt);
+        let editor_revision = Arc::new(
+            hex_engine::PreparedRevision::prepare(
+                staged.project(),
+                &std::collections::BTreeMap::new(),
+                session.sine_table(),
+                None,
+            )
+            .unwrap(),
+        );
+        Self {
+            edit: StagedChange::Command(staged),
+            prepared: Prepared::Verified {
+                attempt,
+                editor_revision,
+            },
+            confirmation: None,
+            operation: Operation::Device(GraphEditOperation::InsertDevice),
+            cut_devices: None,
+            cut_tracks: None,
+            document_intent,
+            plugin: None,
+            proposal_control: None,
+            publish_created: false,
+        }
+    }
+}

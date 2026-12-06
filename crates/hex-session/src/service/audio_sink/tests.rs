@@ -1565,3 +1565,80 @@ fn upstream_chain_topology_changed_tracks_upstream_edits_across_track_return_and
         main_fx2.value(),
     ));
 }
+
+#[test]
+fn device_insert_poll_loop_exits_immediately_on_shutdown_or_events_closed() {
+    #[derive(Debug)]
+    struct StalledApplyingReceipt {
+        cancelled: Arc<AtomicBool>,
+    }
+    impl DeviceInsertAudioReceipt for StalledApplyingReceipt {
+        fn submission(&self) -> ResidentGraphSubmission {
+            ResidentGraphSubmission {
+                output_identity: 1,
+                audio_revision: 1,
+                context: hex_engine::AudioSourceContext {
+                    project_generation: 1,
+                    editor_revision: 1,
+                },
+            }
+        }
+        fn state(&self) -> DeviceInsertAudioState {
+            DeviceInsertAudioState::Applying
+        }
+        fn cancel(&self) -> bool {
+            self.cancelled.store(true, Ordering::Release);
+            true
+        }
+    }
+
+    for (trigger_shutdown, trigger_events_closed) in [(true, false), (false, true)] {
+        let (tx, _rx) = mpsc::sync_channel(4);
+        let shutdown = Arc::new(AtomicBool::new(trigger_shutdown));
+        let events_closed = Arc::new(AtomicBool::new(trigger_events_closed));
+        let mut events = WorkerEvents::new(tx, shutdown, None).with_events_closed(events_closed);
+        let cancelled = Arc::new(AtomicBool::new(false));
+        let pending = super::resident_audio::device_insert::Pending::test_pending_with_receipt(
+            0,
+            Box::new(StalledApplyingReceipt {
+                cancelled: Arc::clone(&cancelled),
+            }),
+        );
+        let (_req_tx, req_rx) = mpsc::channel();
+        let doc_intent = Arc::new(std::sync::atomic::AtomicU64::new(0));
+        let mut recording_barrier = super::recording_barrier::State::default();
+
+        let started = Instant::now();
+        let next = events.next_request_with_control_poll(
+            ControlPollContext {
+                requests: &req_rx,
+                document_intent: &doc_intent,
+                recording_barrier: &mut recording_barrier,
+                bounded: true,
+                plugin_effect: None,
+                device_gesture_active: false,
+                tuning_gesture_active: false,
+                device_insert: Some(&pending),
+                stopped_restore: None,
+                context: hex_engine::AudioSourceContext {
+                    project_generation: 1,
+                    editor_revision: 0,
+                },
+            },
+            |_, _| ControlPoll::default(),
+        );
+        assert!(
+            next.is_none(),
+            "worker poll loop must exit promptly (shutdown={trigger_shutdown}, events_closed={trigger_events_closed})"
+        );
+        assert!(
+            started.elapsed() < Duration::from_millis(100),
+            "worker poll loop hung on shutdown/disconnect: {:?}",
+            started.elapsed()
+        );
+        assert!(
+            cancelled.load(Ordering::Acquire),
+            "pending device_insert cancel fence must still fire before exiting"
+        );
+    }
+}
