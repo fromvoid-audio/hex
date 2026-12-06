@@ -992,11 +992,22 @@ impl Device {
             setup_callback_vars(&audio_unit, config, sample_format, Scope::Output);
 
         // A DefaultOutput unit auto-reroutes to a new device without rebuilding the stream,
-        // which changes this depth, and is then refreshed by DefaultOutputMonitor.
-        let latency_frames = Arc::new(AtomicUsize::new(
+        // which changes both the hardware buffer depth and nominal sample rate. Pack both into
+        // one atomic so the RT callback converts hardware frames using the hardware sample rate
+        // rather than the client stream rate (even on unbounded/default streams).
+        let hardware_rate = bounds
+            .map(|(device_rate, _)| device_rate)
+            .or_else(|| {
+                self.default_output_config()
+                    .ok()
+                    .map(|cfg| cfg.sample_rate())
+            })
+            .unwrap_or(0);
+        let latency = Arc::new(AtomicU64::new(pack_output_latency(
             device_buffer_frames.map_or(0, |frames| frames + extra_latency_frames),
-        ));
-        let callback_latency_frames = latency_frames.clone();
+            hardware_rate,
+        )));
+        let callback_latency = latency.clone();
 
         type Args = render_callback::Args<data::Raw>;
         audio_unit.set_render_callback(move |args: Args| unsafe {
@@ -1017,16 +1028,12 @@ impl Device {
 
             let mut data = Data::from_parts(data, len, sample_format);
 
-            let latency_frames = match callback_latency_frames.load(Ordering::Relaxed) {
-                // Depth unknown (query failed): estimate the device buffer from this callback, but
-                // still add the safety offset and device latency, matching the input path.
-                0 => len / channels as usize + extra_latency_frames,
-                n => n,
-            };
-            let latency_rate = bounds
-                .filter(|_| device_buffer_frames.is_some())
-                .map_or(sample_rate, |(device_rate, _)| device_rate);
-            let delay = frames_to_duration(latency_frames as FrameCount, latency_rate);
+            let (latency_frames, latency_rate) = resolve_output_latency(
+                callback_latency.load(Ordering::Relaxed),
+                len / channels as usize + extra_latency_frames,
+                sample_rate,
+            );
+            let delay = frames_to_duration(latency_frames, latency_rate);
             let (callback, playback) = host_timebase
                 .timestamps(args.time_stamp.mHostTime, delay.as_nanos() as i128)
                 .ok_or(())?;
@@ -1063,11 +1070,11 @@ impl Device {
         }));
         let weak_inner = Arc::downgrade(&inner_arc);
         let monitor: Box<dyn Monitor> = if matches!(mode, AudioUnitMode::DefaultOutput) {
-            // Refresh the buffer depth whenever the default device reroutes automatically.
+            // Refresh the buffer depth and hardware rate whenever the default device reroutes.
             Box::new(DefaultOutputMonitor::new(
                 weak_inner,
                 error_callback,
-                Some((latency_frames, Scope::Output)),
+                Some((latency, Scope::Output)),
             )?)
         } else {
             Box::new(DisconnectManager::new(
@@ -2407,6 +2414,67 @@ mod output_timing_regression {
             drop(l);
         }
     }
+
+    #[test]
+    fn output_latency_rate_uses_hardware_rate_for_unbounded_and_rerouted_streams() {
+        // 512 hardware frames on a 48 kHz device with a 96 kHz client stream:
+        // hardware delay must use 48 kHz (~10.67 ms), not 96 kHz (~5.33 ms).
+        let packed = pack_output_latency(512, 48_000);
+        let (frames, rate) = resolve_output_latency(packed, 1024, 96_000);
+        assert_eq!((frames, rate), (512, 48_000));
+        assert_eq!(
+            frames_to_duration(frames, rate),
+            frames_to_duration(512, 48_000)
+        );
+
+        // Default-output reroute to a 96 kHz device with 256 hardware frames while client stays 44.1 kHz.
+        let rerouted = pack_output_latency(256, 96_000);
+        let (frames, rate) = resolve_output_latency(rerouted, 512, 44_100);
+        assert_eq!((frames, rate), (256, 96_000));
+
+        // Unknown hardware depth (0): fall back to client callback frames at client rate.
+        let unknown_depth = pack_output_latency(0, 48_000);
+        assert_eq!(
+            resolve_output_latency(unknown_depth, 640, 96_000),
+            (640, 96_000)
+        );
+
+        // Known hardware depth with unavailable hardware rate (0): fall back to client rate.
+        let unknown_rate = pack_output_latency(512, 0);
+        assert_eq!(
+            resolve_output_latency(unknown_rate, 1024, 96_000),
+            (512, 96_000)
+        );
+    }
+}
+
+/// Packs hardware latency frames (low 32 bits) and hardware sample rate (high 32 bits)
+/// so the RT output callback can read both atomically without locks.
+pub(super) fn pack_output_latency(frames: usize, hardware_rate: SampleRate) -> u64 {
+    let frames = u32::try_from(frames).unwrap_or(u32::MAX);
+    (u64::from(hardware_rate) << 32) | u64::from(frames)
+}
+
+/// Resolves `(latency_frames, latency_rate)` for `frames_to_duration` on the RT callback.
+/// When hardware depth is `0` (unavailable), falls back to client-domain `fallback_frames`
+/// at `client_rate`; otherwise uses the packed hardware frames and hardware rate (or
+/// `client_rate` if the hardware rate was unavailable).
+fn resolve_output_latency(
+    packed: u64,
+    fallback_frames: usize,
+    client_rate: SampleRate,
+) -> (FrameCount, SampleRate) {
+    let frames = packed as u32;
+    if frames == 0 {
+        return (fallback_frames as FrameCount, client_rate);
+    }
+    let hardware_rate = (packed >> 32) as SampleRate;
+    let rate = if hardware_rate > 0 {
+        hardware_rate
+    } else {
+        client_rate
+    };
+    (FrameCount::from(frames), rate)
 }
 
 fn device_buffer_frames(device: AudioDeviceID) -> Result<u32, Error> {

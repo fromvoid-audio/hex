@@ -1,5 +1,5 @@
 use std::sync::{
-    atomic::{AtomicBool, AtomicUsize, Ordering},
+    atomic::{AtomicBool, AtomicU64, Ordering},
     mpsc, Arc, Mutex, Weak,
 };
 
@@ -18,7 +18,7 @@ use super::{
 };
 use crate::{
     host::{coreaudio::macos::loopback::LoopbackDevice, emit_error, latch::Latch, try_emit_error},
-    traits::{HostTrait, StreamTrait},
+    traits::{DeviceTrait, HostTrait, StreamTrait},
     Error, ErrorKind, FrameCount, ResultExt, StreamInstant,
 };
 
@@ -319,7 +319,7 @@ impl DefaultOutputMonitor {
     fn new(
         stream_weak: Weak<Mutex<StreamInner>>,
         error_callback: Arc<Mutex<ErrorCallback>>,
-        latency_refresh: Option<(Arc<AtomicUsize>, Scope)>,
+        latency_refresh: Option<(Arc<AtomicU64>, Scope)>,
     ) -> Result<Self, Error> {
         let (change_tx, change_rx) = mpsc::channel::<()>();
         let shutdown_tx = spawn_property_listener_thread(
@@ -380,8 +380,8 @@ impl DefaultOutputMonitor {
                         }
                         Some(device) => {
                             // DefaultOutput AudioUnit rerouted automatically: recompute and notify
-                            // the buffer depth for the new device.
-                            if let Some((frames, scope)) = &latency_refresh {
+                            // both the hardware buffer depth and nominal sample rate for the new device.
+                            if let Some((latency, scope)) = &latency_refresh {
                                 if let Ok(inner) = stream.lock() {
                                     let depth =
                                         device::get_device_buffer_frame_size(&inner.audio_unit)
@@ -393,7 +393,14 @@ impl DefaultOutputMonitor {
                                                         *scope,
                                                     )
                                             });
-                                    frames.store(depth, Ordering::Relaxed);
+                                    let hardware_rate = device
+                                        .default_output_config()
+                                        .ok()
+                                        .map_or(0, |cfg| cfg.sample_rate());
+                                    latency.store(
+                                        device::pack_output_latency(depth, hardware_rate),
+                                        Ordering::Relaxed,
+                                    );
                                 }
                             }
                             device_shutdown_tx = spawn_default_device_listeners(
