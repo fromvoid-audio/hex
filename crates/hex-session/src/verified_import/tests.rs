@@ -342,4 +342,83 @@ fn uses_ordinary_worker_publication_for_command_covers_instrument_tracks_and_pas
         )),
         "audio-only PasteTimeRange without MIDI must stay pure VerifiedStreaming"
     );
+
+    // Pass-5 H10: MIDI-bearing PasteArrangementSection triggers ordinary worker publication.
+    let mut section_src_editor = hex_project::Editor::new(session.project().clone(), 4).unwrap();
+    section_src_editor
+        .execute(Command::from(hex_project::MidiCommand::PlaceMidiClip {
+            track: dst_midi_track,
+            start: hex_project::BeatTime::ZERO,
+            length: hex_project::BeatTime::from_quarters(4).unwrap(),
+        }))
+        .unwrap();
+    let midi_section = match section_src_editor.project().arrangement_sections().first() {
+        Some(existing) => existing.id(),
+        None => {
+            section_src_editor
+                .execute(Command::from(
+                    hex_project::SectionCommand::AddArrangementSection {
+                        name: "verse".into(),
+                        color: hex_project::ElementColor::default(),
+                        start: hex_project::BeatTime::from_quarters(0).unwrap(),
+                        end: hex_project::BeatTime::from_quarters(4).unwrap(),
+                    },
+                ))
+                .unwrap();
+            section_src_editor
+                .project()
+                .arrangement_sections()
+                .last()
+                .unwrap()
+                .id()
+        }
+    };
+    let section_cb = Arc::new(
+        section_src_editor
+            .project()
+            .capture_arrangement_section(midi_section)
+            .unwrap(),
+    );
+    assert!(
+        session.uses_ordinary_worker_publication_for_command(&Command::from(
+            hex_project::SectionCommand::PasteArrangementSection {
+                clipboard: section_cb,
+                at: hex_project::BeatTime::ZERO,
+                gap_name: "gap".into(),
+                gap_color: hex_project::ElementColor::default(),
+            }
+        )),
+        "MIDI-bearing PasteArrangementSection must trigger ordinary publication"
+    );
+
+    // Pass-5 H11: require_resident_mix rejects pure VerifiedStreaming but permits mixed VerifiedStreaming.
+    assert!(crate::device_gesture::test_require_resident_mix(&session).is_err());
+    let mut mixed_session = session;
+    mixed_session
+        .editor
+        .execute(Command::from(hex_project::MidiCommand::PlaceMidiClip {
+            track: dst_midi_track,
+            start: hex_project::BeatTime::from_quarters(0).unwrap(),
+            length: hex_project::BeatTime::from_quarters(4).unwrap(),
+        }))
+        .unwrap();
+    assert_eq!(
+        mixed_session.audio_mode(),
+        DocumentAudioMode::VerifiedStreaming
+    );
+    assert!(mixed_session.uses_ordinary_worker_publication());
+    assert!(crate::device_gesture::test_require_resident_mix(&mixed_session).is_ok());
+
+    // Pass-5 H12: PluginEffectDestination::is_instrument identifies instrument destinations.
+    assert!(crate::service::PluginEffectDestination::Instrument(audio_track).is_instrument());
+    assert!(
+        crate::service::PluginEffectDestination::NewTrack {
+            before_track: None,
+            slot: hex_project::TrackDeviceSlot::Instrument,
+            gain: 1.0,
+            track_identity: 1,
+        }
+        .is_instrument()
+    );
+    assert!(!crate::service::PluginEffectDestination::Track(audio_track).is_instrument());
 }

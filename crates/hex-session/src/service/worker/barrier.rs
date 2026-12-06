@@ -113,7 +113,7 @@ impl WorkerLoop {
         }
         let queued = recording_barrier.admit(
             queued,
-            plugin_recording.terminal_for(device_gesture.snapshot()),
+            plugin_recording.barrier_terminal(device_gesture.snapshot()),
             hex_engine::AudioSourceContext {
                 project_generation,
                 editor_revision: revision,
@@ -223,20 +223,21 @@ impl WorkerLoop {
         } else {
             None
         };
-        let request_complete = !matches!(
-            &request,
-            Request::ContinueSamplerEdit
-                | Request::ContinuePluginEffect
-                | Request::ContinueDeviceInsert
-                | Request::ContinuePluginEditor
-                | Request::ContinuePluginEditorRecording { .. }
-                | Request::ContinueRetiringEditorReplay
-                | Request::ContinuePluginParameters
-                | Request::ContinuePluginParameterConversion
-                | Request::ContinuePluginStateRestore
-                | Request::ContinueStoppedPlaybackRestore
-                | Request::ResidentArrangementSeek(_)
-        );
+        let request_complete = !queued.suppress_request_complete
+            && !matches!(
+                &request,
+                Request::ContinueSamplerEdit
+                    | Request::ContinuePluginEffect
+                    | Request::ContinueDeviceInsert
+                    | Request::ContinuePluginEditor
+                    | Request::ContinuePluginEditorRecording { .. }
+                    | Request::ContinueRetiringEditorReplay
+                    | Request::ContinuePluginParameters
+                    | Request::ContinuePluginParameterConversion
+                    | Request::ContinuePluginStateRestore
+                    | Request::ContinueStoppedPlaybackRestore
+                    | Request::ResidentArrangementSeek(_)
+            );
         let mut outcome = RequestOutcome::new(request_complete);
         let mut repeated_device_insert = false;
         let loading_track_catalog = matches!(&request, Request::LoadTrackCatalogDevice { .. });

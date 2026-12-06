@@ -48,6 +48,7 @@ struct Pending {
     request: QueuedRequest,
     source: hex_engine::AudioSourceContext,
     terminal: GestureRequest,
+    suppress_request_complete: bool,
     started: Instant,
     completion: Option<Completion>,
 }
@@ -68,21 +69,23 @@ impl State {
             && ready.phase() == pending.terminal.phase()
             && ready.sequence() == pending.terminal.sequence())
         .then(|| {
-            QueuedRequest::continuation(
+            let mut queued = QueuedRequest::continuation(
                 Request::device_gesture(pending.terminal.clone()),
                 &AtomicU64::new(pending.request.document_intent),
-            )
+            );
+            queued.suppress_request_complete = pending.suppress_request_complete;
+            queued
         })
     }
 
     pub(super) fn admit(
         &mut self,
         mut queued: QueuedRequest,
-        terminal: Option<GestureRequest>,
+        terminal: Option<(GestureRequest, bool)>,
         source: hex_engine::AudioSourceContext,
         document_intent: u64,
     ) -> QueuedRequest {
-        let Some(terminal) = terminal else {
+        let Some((terminal, synthesized)) = terminal else {
             return queued;
         };
         if self.active()
@@ -114,14 +117,16 @@ impl State {
             ));
             return queued;
         }
-        let continuation = QueuedRequest::continuation(
+        let mut continuation = QueuedRequest::continuation(
             Request::device_gesture(terminal.clone()),
             &AtomicU64::new(queued.document_intent),
         );
+        continuation.suppress_request_complete = synthesized;
         self.pending = Some(Pending {
             request: queued,
             source,
             terminal,
+            suppress_request_complete: synthesized,
             started: Instant::now(),
             completion: None,
         });

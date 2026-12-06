@@ -371,16 +371,26 @@ impl State {
         Ok(observations)
     }
 
-    pub(super) fn terminal_for(&self, snapshot: Option<GestureSnapshot>) -> Option<GestureRequest> {
+    /// Returns `(terminal, synthesized)` where `synthesized == true` when no user-submitted
+    /// terminal gesture was already queued/deferred and the barrier synthesized `CommitPlugin`.
+    pub(super) fn barrier_terminal(
+        &self,
+        snapshot: Option<GestureSnapshot>,
+    ) -> Option<(GestureRequest, bool)> {
         let snapshot = snapshot
             .filter(|snapshot| self.owns(Some(*snapshot)) || self.retired == Some(snapshot.key))?;
-        self.terminal.clone().or_else(|| {
-            Some(GestureRequest::CommitPlugin {
-                key: snapshot.key,
-                sequence: snapshot.sequence.max(1),
-                value: snapshot.plugin_value?,
-            })
-        })
+        if let Some(deferred) = self.terminal.clone() {
+            Some((deferred, false))
+        } else {
+            Some((
+                GestureRequest::CommitPlugin {
+                    key: snapshot.key,
+                    sequence: snapshot.sequence.max(1),
+                    value: snapshot.plugin_value?,
+                },
+                true,
+            ))
+        }
     }
     pub(super) fn owns(&self, snapshot: Option<GestureSnapshot>) -> bool {
         self.active

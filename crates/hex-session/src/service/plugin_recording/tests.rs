@@ -1193,7 +1193,8 @@ fn source_loss_drains_original_then_interruption_and_releases_the_completed_writ
     assert!(path.is_file());
     // SDK/output custody ended before a terminal was dispatched. The actor's
     // later barrier must never fall back to ordinary opaque parameter commit.
-    let terminal = state.terminal_for(Some(snapshot)).unwrap();
+    let (terminal, synthesized) = state.barrier_terminal(Some(snapshot)).unwrap();
+    assert!(synthesized);
     let mut preparation = Preparation {
         state: &mut state,
         lane: &mut lane,

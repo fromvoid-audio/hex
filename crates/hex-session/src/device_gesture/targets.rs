@@ -286,7 +286,7 @@ pub(super) fn static_return_gain(session: &Session, id: ReturnId) -> Result<f32,
 }
 
 pub(super) fn require_resident_mix(session: &Session) -> Result<(), SessionError> {
-    if session.audio_mode() != crate::DocumentAudioMode::Resident {
+    if !session.uses_ordinary_worker_publication() {
         return Err(SessionError::Invalid(
             "held mixer controls require resident audio mode",
         ));

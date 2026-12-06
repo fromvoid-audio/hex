@@ -172,17 +172,20 @@ pub(super) fn handle(ctx: &mut WorkerDispatch<'_>, request: Request) {
             match replacement {
                 Ok(prepared) => {
                     let before_project = ctx.worker.doc.session.project().clone();
+                    let ordinary = ctx
+                        .worker
+                        .doc
+                        .session
+                        .uses_ordinary_worker_publication_for_command(&prepared.command)
+                        || ctx.worker.media.resident_snapshot.is_some();
                     let confirmed_output =
                         ctx.worker.io.events.resident_audio().is_some_and(|sink| {
-                            match ctx.worker.doc.session.audio_mode() {
-                                DocumentAudioMode::Resident => {
-                                    sink.confirms_device_inserts()
-                                        && sink.resident_publication_readiness()
-                                            != ResidentPublicationReadiness::NoOutput
-                                }
-                                DocumentAudioMode::VerifiedStreaming => {
-                                    sink.confirms_verified_device_inserts()
-                                }
+                            if ordinary {
+                                sink.confirms_device_inserts()
+                                    && sink.resident_publication_readiness()
+                                        != ResidentPublicationReadiness::NoOutput
+                            } else {
+                                sink.confirms_verified_device_inserts()
                             }
                         });
                     let proposal =

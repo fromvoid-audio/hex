@@ -33,8 +33,9 @@ fn queued(request: Request) -> QueuedRequest {
 }
 fn begin(request: Request) -> State {
     let mut state = State::default();
-    let result = state.admit(queued(request), Some(terminal()), source(4), 9);
+    let result = state.admit(queued(request), Some((terminal(), true)), source(4), 9);
     assert!(matches!(result.request, Request::DeviceGesture(_)));
+    assert!(result.suppress_request_complete);
     assert_eq!(result.document_intent, 9);
     state
 }
@@ -49,7 +50,7 @@ fn save_keeps_original_path_and_correlation_across_only_its_take_revision() {
     let mut original = queued(Request::SaveNew(PathBuf::from("original.hex")));
     original.save_correlation = Some(correlation);
     let mut state = State::default();
-    state.admit(original, Some(terminal()), source(4), 9);
+    state.admit(original, Some((terminal(), true)), source(4), 9);
     assert!(state.poll(source(4), 9).is_none());
     state.complete(&ack(), source(5));
     let result = state.poll(source(5), 9).unwrap();
@@ -78,7 +79,7 @@ fn stale_save_and_unrecorded_requests_never_start_a_terminal() {
         revision: 2,
     });
     let mut state = State::default();
-    let result = state.admit(stale, Some(terminal()), source(4), 9);
+    let result = state.admit(stale, Some((terminal(), true)), source(4), 9);
     assert!(matches!(result.request, Request::SaveCurrent));
     assert!(!state.active());
     for request in [
@@ -175,13 +176,34 @@ fn refused_release_and_unrelated_revision_cannot_authorize_barrier() {
 #[test]
 fn parked_request_cannot_be_replaced_and_continuation_keeps_accepted_intent() {
     let mut state = begin(Request::Undo);
-    let later = state.admit(queued(Request::Redo), Some(terminal()), source(4), 9);
+    let later = state.admit(
+        queued(Request::Redo),
+        Some((terminal(), true)),
+        source(4),
+        9,
+    );
     assert!(matches!(later.request, Request::Redo));
     let continuation = state.continuation(terminal()).unwrap();
     assert_eq!(continuation.document_intent, 9);
+    assert!(continuation.suppress_request_complete);
     state.complete(&ack(), source(5));
-    assert!(matches!(
-        state.poll(source(5), 9).unwrap().request,
-        Request::Undo
-    ));
+    let unparked = state.poll(source(5), 9).unwrap();
+    assert!(matches!(unparked.request, Request::Undo));
+    assert!(!unparked.suppress_request_complete);
+
+    // User-submitted deferred terminal preserves request_complete = true.
+    let mut deferred = State::default();
+    let emitted = deferred.admit(
+        queued(Request::SaveCurrent),
+        Some((terminal(), false)),
+        source(4),
+        9,
+    );
+    assert!(!emitted.suppress_request_complete);
+    assert!(
+        !deferred
+            .continuation(terminal())
+            .unwrap()
+            .suppress_request_complete
+    );
 }
