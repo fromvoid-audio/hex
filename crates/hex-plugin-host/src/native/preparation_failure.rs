@@ -9,6 +9,17 @@ pub(super) enum Custody {
     // existing lease into the failure without allocating disposal storage.
     Native(Box<Lease>),
 }
+impl Drop for Custody {
+    fn drop(&mut self) {
+        if let Self::Probe(child) = self
+            && matches!(child, ChildCustody::Owned(_, _))
+        {
+            child.kill();
+            let _ =
+                child.reap_bounded_with_grace(Duration::from_millis(50), Duration::from_millis(50));
+        }
+    }
+}
 
 /// Physical native refusal cleanup only. Neither result admits a native source,
 /// acknowledges a graph, or establishes callback/Root return.

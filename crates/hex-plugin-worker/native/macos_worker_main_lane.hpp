@@ -133,6 +133,7 @@ inline bool service_epoch_stage(WorkerState& state, EpochStage stage) {
             error(state.channel, &state.config, HostControl);
             std::_Exit(HostControl);
         }
+        state.parameter_feedback_pending.store(false, std::memory_order_release);
         state.latency = state.instance.reported_latency_on_control();
         state.tail = state.instance.reported_tail_on_control();
         state.available = state.instance.presentation_latency_available_on_control();
@@ -197,6 +198,7 @@ inline bool service_epoch_stage(WorkerState& state, EpochStage stage) {
             next_restoration.report_output_buses = keep_output_buses;
             next_restoration.discrete_aux_limit = keep_discrete_aux_limit;
             state.parameter_feedback = {};
+            state.parameter_feedback_pending.store(false, std::memory_order_release);
             if (!state.instance.restore_quiescent_state_on_control(next_restoration.state)) {
                 error(state.channel, &state.config, Restore);
                 std::_Exit(Restore);

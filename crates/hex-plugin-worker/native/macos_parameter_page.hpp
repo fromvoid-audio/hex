@@ -168,8 +168,9 @@ inline bool controller_page(IEditController* controller,const ParameterSnapshot*
         if(!controller_text(parameter.info.title) || !controller_text(parameter.info.shortTitle) ||
             !controller_text(parameter.info.units)) return false;
         const auto id=parameter.info.id;
-        parameter.normalized=controller->getParamNormalized(id);
-        if(!std::isfinite(parameter.normalized) || parameter.normalized<0 || parameter.normalized>1) return false;
+        const auto raw_normalized=controller->getParamNormalized(id);
+        if(!std::isfinite(raw_normalized)) return false;
+        parameter.normalized=std::clamp(raw_normalized,0.0,1.0);
         // Plain infinities are meaningful (for example minus-infinity dB).
         // The wire represents them explicitly, never as numeric UI bounds.
         parameter.plain=controller->normalizedParamToPlain(id,parameter.normalized);

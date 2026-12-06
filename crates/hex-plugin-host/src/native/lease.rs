@@ -388,4 +388,29 @@ mod tests {
 
         drop(cancel_peer);
     }
+
+    #[test]
+    fn dropping_probe_preparation_failure_kills_and_reaps_child_without_zombie() {
+        let child = std::process::Command::new("/bin/sleep")
+            .arg("30")
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .spawn()
+            .unwrap();
+        let pid = rustix::process::Pid::from_raw(child.id() as i32).unwrap();
+        let failure = PreparationFailure::probe(
+            Error::Cancelled,
+            ChildCustody::Owned(child, None),
+            Duration::from_millis(200),
+        );
+        // Dropping `PreparationFailure` directly (without `finish_on_control`) must
+        // kill and reap the probe child instead of leaving a zombie process behind.
+        drop(failure);
+        assert_eq!(
+            rustix::process::test_kill_process(pid),
+            Err(rustix::io::Errno::SRCH),
+            "dropped ChildCustody must reap its probe child (no zombie remaining)"
+        );
+    }
 }
