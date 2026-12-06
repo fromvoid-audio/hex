@@ -160,6 +160,9 @@ impl EditorView {
                 revision,
                 command,
             } => self.perform_track_group(generation, revision, *command, window, cx),
+            EditorContextAction::MoveTracksToGroup(action) => {
+                self.perform_move_tracks_to_group(action, window, cx)
+            }
             EditorContextAction::PlaceIcon { path, id } => {
                 self.set_browser_place_icon(path, id, cx)
             }
@@ -299,15 +302,8 @@ impl EditorView {
         }
     }
 
-    pub(in super::super) fn perform_remove_clip_silence(
-        &mut self,
-        generation: u64,
-        revision: u64,
-        clips: Vec<ClipId>,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        if self.tracks.name.is_editing()
+    pub(super) fn active_edit_blocks_context_command(&self) -> bool {
+        self.tracks.name.is_editing()
             || self.interaction.clip_name_edit.is_some()
             || self.track_reorder_active()
             || self.track_resize_active()
@@ -316,7 +312,17 @@ impl EditorView {
             || self.midi_editor.active_trim_drag.is_some()
             || self.interaction.active_fade_drag.is_some()
             || self.interaction.time_selection_gesture.is_some()
-        {
+    }
+
+    pub(in super::super) fn perform_remove_clip_silence(
+        &mut self,
+        generation: u64,
+        revision: u64,
+        clips: Vec<ClipId>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.active_edit_blocks_context_command() {
             self.error = Some("finish the current edit before removing silence".into());
             cx.notify();
             return;
@@ -349,16 +355,7 @@ impl EditorView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.tracks.name.is_editing()
-            || self.interaction.clip_name_edit.is_some()
-            || self.track_reorder_active()
-            || self.track_resize_active()
-            || self.interaction.active_clip_drag.is_some()
-            || self.interaction.active_trim_drag.is_some()
-            || self.midi_editor.active_trim_drag.is_some()
-            || self.interaction.active_fade_drag.is_some()
-            || self.interaction.time_selection_gesture.is_some()
-        {
+        if self.active_edit_blocks_context_command() {
             self.error = Some("finish the current edit before clearing muted clips".into());
             cx.notify();
             return;
@@ -392,16 +389,7 @@ impl EditorView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.tracks.name.is_editing()
-            || self.interaction.clip_name_edit.is_some()
-            || self.track_reorder_active()
-            || self.track_resize_active()
-            || self.interaction.active_clip_drag.is_some()
-            || self.interaction.active_trim_drag.is_some()
-            || self.midi_editor.active_trim_drag.is_some()
-            || self.interaction.active_fade_drag.is_some()
-            || self.interaction.time_selection_gesture.is_some()
-        {
+        if self.active_edit_blocks_context_command() {
             self.error = Some("finish the current edit before changing tracks".into());
             cx.notify();
             return;
@@ -561,6 +549,9 @@ impl EditorView {
                     *generation != self.project_generation
                         || self.state.as_ref().is_none_or(|s| s.revision != *revision)
                 }
+                EditorContextAction::MoveTracksToGroup(action) => {
+                    self.move_tracks_to_group_stale(action)
+                }
                 EditorContextAction::InsertTrack(_) => false,
                 EditorContextAction::InsertReturn { generation } => {
                     *generation != self.project_generation
@@ -639,6 +630,7 @@ impl EditorView {
                         | EditorContextAction::AudioInput { .. }
                         | EditorContextAction::SourcePicker(_)
                         | EditorContextAction::SourceManager(_)
+                        | EditorContextAction::MoveTracksToGroup(_)
                 )
             }) {
                 return crate::context_menu::popup(
@@ -663,9 +655,12 @@ impl EditorView {
     }
 }
 
-fn context_item_enabled(item: &MenuItem<EditorContextAction>) -> bool {
+pub(super) fn context_item_enabled(item: &MenuItem<EditorContextAction>) -> bool {
     match &item.action {
         EditorContextAction::NoteChase(action) => action.enabled(),
+        EditorContextAction::MoveTracksToGroup(MoveTracksToGroupAction::Move {
+            enabled, ..
+        }) => *enabled,
         _ => true,
     }
 }
@@ -681,6 +676,9 @@ pub(in super::super) fn context_item_label(
         EditorContextAction::SourcePicker(choice) => choice.label.clone(),
         EditorContextAction::SourceManager(action) => action.label.clone(),
         EditorContextAction::Tags(action) => action.label(),
+        EditorContextAction::MoveTracksToGroup(MoveTracksToGroupAction::Move { label, .. }) => {
+            label.clone()
+        }
         EditorContextAction::Automation(super::super::device_automation::Action::Show(
             entry,
             _,
