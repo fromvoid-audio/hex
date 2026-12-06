@@ -60,9 +60,11 @@ pub(super) fn command(
             .is_noop(),
         _ => false,
     };
+    let ordinary =
+        session.uses_ordinary_worker_publication_for_command(&command) || resident.is_some();
     if no_op {
         if events.resident_publication_enabled()
-            && session.audio_mode() == DocumentAudioMode::Resident
+            && ordinary
             && let Some(current) = resident.as_ref()
         {
             return session.section_noop_revision(command, current);
@@ -77,7 +79,7 @@ pub(super) fn command(
     if !structural && !linked_rename {
         // Marker-only edits take no callback lease; fence stays zero.
         let mut phases = SectionPhases::default();
-        if session.audio_mode() == DocumentAudioMode::Resident
+        if ordinary
             && let Some(sink) = events.resident_audio()
             && let Some(current) = resident.as_mut()
         {
@@ -116,7 +118,7 @@ pub(super) fn command(
             "finish or cancel gain recording before editing song sections",
         ));
     }
-    if session.audio_mode() != DocumentAudioMode::Resident {
+    if !ordinary {
         return Err(SessionError::Invalid(
             "song section edit requires resident audio",
         ));

@@ -9,6 +9,11 @@ mod client_tests;
 mod eq_creation;
 mod machine;
 mod targets;
+
+#[cfg(test)]
+pub(crate) fn test_require_resident_mix(session: &Session) -> Result<(), SessionError> {
+    targets::require_resident_mix(session)
+}
 pub use client::GestureClient;
 use machine::{Active, ActiveKind};
 pub(crate) use machine::{GestureMachine, GestureOutcome, GesturePreparation, PreparedGesture};

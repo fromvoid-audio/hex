@@ -534,13 +534,14 @@ impl Session {
     ) -> bool {
         let graph = snapshot.and_then(|snapshot| {
             let source = snapshot.submission?;
-            (snapshot.file_sources.is_none() && self.audio_mode() == DocumentAudioMode::Resident)
-                .then_some(PausedNoteGraph {
+            (snapshot.file_sources.is_none() && self.uses_ordinary_worker_publication()).then_some(
+                PausedNoteGraph {
                     source,
                     revision: &snapshot.prepared,
                     resources: &snapshot.resources,
                     cancellation,
-                })
+                },
+            )
         });
         let native_runtime = sink.native_sampler_hold().construction_bytes;
         sink.poll_paused_note_monitor(graph, &mut |native| {

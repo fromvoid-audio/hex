@@ -307,6 +307,7 @@ pub(super) fn handle(ctx: &mut WorkerDispatch<'_>, request: Request) -> ControlF
                     .and_then(|sink| {
                         pending.prepare(
                             &ctx.worker.doc.session,
+                            ctx.worker.media.resident_snapshot.is_some(),
                             context,
                             ctx.worker.media.compiled.as_ref().map(|(_, p)| p.as_ref()),
                             sink,
@@ -349,7 +350,11 @@ pub(super) fn handle(ctx: &mut WorkerDispatch<'_>, request: Request) -> ControlF
                                     .ok_or("native worker unavailable")?;
                                 if ctx.worker.doc.session.audio_mode()
                                     == DocumentAudioMode::VerifiedStreaming
-                                    && !ctx.worker.doc.session.uses_ordinary_worker_publication()
+                                    && !ctx
+                                        .worker
+                                        .doc
+                                        .session
+                                        .uses_ordinary_worker_publication_for_command(&command)
                                     && ctx.worker.media.resident_snapshot.is_none()
                                 {
                                     staged_insert = ctx

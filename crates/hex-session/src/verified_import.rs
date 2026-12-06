@@ -158,7 +158,13 @@ impl Session {
                 }
                 _ => false,
             },
-            Command::Section(_) | Command::Routing(_) => false,
+            Command::Section(section) => match section.as_ref() {
+                hex_project::SectionCommand::PasteArrangementSection { .. } => {
+                    self.command_enables_ordinary_verified_playback(command)
+                }
+                _ => false,
+            },
+            Command::Routing(_) => false,
         }
     }
     fn command_enables_ordinary_verified_playback(&self, command: &Command) -> bool {

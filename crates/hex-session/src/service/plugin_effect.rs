@@ -578,13 +578,17 @@ impl Pending {
     pub fn prepare(
         &mut self,
         session: &Session,
+        has_resident_snapshot: bool,
         context: hex_engine::AudioSourceContext,
         prepared: Option<&PreparedRevision>,
         sink: &mut dyn WorkerAudioSink,
     ) -> Result<PluginEffectPreparationState, String> {
         self.validate(context, session.project())?;
         let replaces_effect = self.insertion.destination.replaced_effect().is_some();
-        let supported = if session.uses_ordinary_worker_publication() {
+        let ordinary = session.uses_ordinary_worker_publication()
+            || has_resident_snapshot
+            || self.insertion.destination.is_instrument();
+        let supported = if ordinary {
             sink.resident_publication_enabled()
                 && (!replaces_effect || sink.confirms_device_inserts())
         } else {
