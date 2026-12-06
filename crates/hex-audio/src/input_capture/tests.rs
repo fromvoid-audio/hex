@@ -41,11 +41,10 @@ fn monitor_only_respects_start_stop_and_returns_the_input_lease_after_quiescence
     let (_, error) = mpsc::sync_channel(1);
     let worker_state = Arc::clone(&shared);
     let handle = thread::spawn(move || {
-        let _lease = lease;
         while !worker_state.stop.load(Acquire) {
             thread::park();
         }
-        finish_worker(custody, &worker_state);
+        finish_worker(custody, Some(lease), &worker_state);
     });
     let capture = MonitorCapture {
         worker: CaptureWorker {

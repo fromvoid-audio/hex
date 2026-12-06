@@ -298,7 +298,7 @@ fn worker_reports_failure_only_after_both_callback_owners_return() {
         };
         errors.owner_ref().unwrap().fail(DEVICE_FAILED);
         let worker_state = Arc::clone(&state);
-        let worker = thread::spawn(move || finish_worker(custody, &worker_state));
+        let worker = thread::spawn(move || finish_worker(custody, None, &worker_state));
         let deadline = std::time::Instant::now() + Duration::from_millis(500);
         while state.phase.load(Acquire) != STOPPING {
             assert!(std::time::Instant::now() < deadline, "worker did not stop");
@@ -315,6 +315,46 @@ fn worker_reports_failure_only_after_both_callback_owners_return() {
         assert_eq!(state.terminal.load(Acquire), DEVICE_FAILED + 1);
         assert_eq!(state.phase.load(Acquire), FINISHED);
     }
+}
+
+#[test]
+fn finish_worker_releases_input_lease_before_publishing_finished_and_terminal() {
+    let _exclusive = INPUT_LEASE_TEST.lock().unwrap();
+    let config = InputConfig {
+        sample_rate: 48_000,
+        channels: 1,
+    };
+    let lease = Lease::acquire(config).unwrap();
+    assert!(matches!(
+        Lease::acquire(config),
+        Err(InputCaptureError::Busy)
+    ));
+    let state = Shared::opening();
+    let release_worker = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let worker_state = Arc::clone(&state);
+    let worker_flag = Arc::clone(&release_worker);
+    let worker = thread::spawn(move || {
+        finish_worker(Custody::default(), Some(lease), &worker_state);
+        // Keep the worker thread alive after finish_worker returns to verify
+        // the lease was dropped BEFORE FINISHED/terminal publication.
+        while !worker_flag.load(Acquire) {
+            thread::yield_now();
+        }
+    });
+    let deadline = std::time::Instant::now() + Duration::from_millis(500);
+    while state.phase.load(Acquire) != FINISHED || state.terminal.load(Acquire) == 0 {
+        assert!(
+            std::time::Instant::now() < deadline,
+            "worker did not finish"
+        );
+        thread::yield_now();
+    }
+    // Re-acquiring the lease must succeed immediately while the worker thread is still alive!
+    let reacquired = Lease::acquire(config)
+        .expect("lease must already be free once Finished/terminal is published");
+    drop(reacquired);
+    release_worker.store(true, Release);
+    worker.join().unwrap();
 }
 
 #[test]
