@@ -30,7 +30,7 @@ namespace Controlled  {
     0x21,0x03,0x10,0x02,3,4,5,6,7,8,9,0x10,0x11,0x12,0x13,0x14
   };
   inline bool equal(const char* a,const char* b) {
-    return std::memcmp(a,b,16)==0;
+    return a&&b&&std::memcmp(a,b,16)==0;
   }
   inline bool norm(double v) {
     return std::isfinite(v)&&v>=0&&v<=1;
@@ -79,7 +79,9 @@ namespace Controlled  {
     size_t at=0;
     bool fault=false;
     tresult PLUGIN_API queryInterface(const TUID iid,void** o)override {
+      if(!o)return kInvalidArgument;
       *o=nullptr;
+      if(!iid)return kInvalidArgument;
       if(equal(iid,INLINE_UID_OF(FUnknown))||equal(iid,INLINE_UID_OF(IBStream))) {
         *o=this;
         addRef();
@@ -133,7 +135,9 @@ namespace Controlled  {
     ParamID id=gain_id;
     std::vector<Point> points;
     tresult PLUGIN_API queryInterface(const TUID iid,void** o)override {
+      if(!o)return kInvalidArgument;
       *o=nullptr;
+      if(!iid)return kInvalidArgument;
       if(equal(iid,INLINE_UID_OF(FUnknown))||equal(iid,INLINE_UID_OF(IParamValueQueue))) {
         *o=this;
         addRef();
@@ -161,7 +165,9 @@ namespace Controlled  {
     STACK_REFS
     Queue queue;
     tresult PLUGIN_API queryInterface(const TUID iid,void** o)override {
+      if(!o)return kInvalidArgument;
       *o=nullptr;
+      if(!iid)return kInvalidArgument;
       if(equal(iid,INLINE_UID_OF(FUnknown))||equal(iid,INLINE_UID_OF(IParameterChanges))) {
         *o=this;
         addRef();

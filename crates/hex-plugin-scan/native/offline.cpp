@@ -373,7 +373,11 @@ struct Owner  {
         if(processing) {
           if(processor->setProcessing(false)!=kResultOk)failed=true;
           processing=false;
-          record("stop-processing");
+          try {
+            record("stop-processing");
+          } catch(...) {
+            failed=true;
+          }
         }
       }
     });

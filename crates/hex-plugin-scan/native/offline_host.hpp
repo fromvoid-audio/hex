@@ -34,7 +34,9 @@ namespace Controlled  {
       return n;
     }
     tresult PLUGIN_API queryInterface(const TUID iid,void** o)override {
+      if(!o)return kInvalidArgument;
       *o=nullptr;
+      if(!iid)return kInvalidArgument;
       if(equal(iid,INLINE_UID_OF(FUnknown))||equal(iid,INLINE_UID_OF(IAttributeList))) {
         *o=this;
         addRef();
@@ -106,7 +108,9 @@ namespace Controlled  {
       return n;
     }
     tresult PLUGIN_API queryInterface(const TUID iid,void** o)override {
+      if(!o)return kInvalidArgument;
       *o=nullptr;
+      if(!iid)return kInvalidArgument;
       if(equal(iid,INLINE_UID_OF(FUnknown))||equal(iid,INLINE_UID_OF(IMessage))) {
         *o=this;
         addRef();
@@ -141,7 +145,9 @@ namespace Controlled  {
     bool fault=false;
     std::vector<std::string> callbacks;
     tresult PLUGIN_API queryInterface(const TUID iid,void** o)override {
+      if(!o)return kInvalidArgument;
       *o=nullptr;
+      if(!iid)return kInvalidArgument;
       if(equal(iid,INLINE_UID_OF(FUnknown))||equal(iid,INLINE_UID_OF(IHostApplication)))*o=static_cast<IHostApplication*>(this);
       else if(equal(iid,INLINE_UID_OF(IComponentHandler)))*o=static_cast<IComponentHandler*>(this);
       else return kNoInterface;
@@ -149,11 +155,14 @@ namespace Controlled  {
       return kResultOk;
     }
     tresult PLUGIN_API getName(String128 name)override {
+      if(!name)return kInvalidArgument;
       utf16(name,"hex controlled offline fixture");
       return kResultOk;
     }
     tresult PLUGIN_API createInstance(TUID cid,TUID iid,void** o)override {
+      if(!o)return kInvalidArgument;
       *o=nullptr;
+      if(!cid||!iid)return kInvalidArgument;
       if(std::this_thread::get_id()!=control||messages>=32) {
         fault=true;
         return kResultFalse;
