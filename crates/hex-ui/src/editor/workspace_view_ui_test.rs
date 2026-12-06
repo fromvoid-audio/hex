@@ -621,6 +621,19 @@ fn workspace_review_tab_preserves_selected_open_confirmation_until_cancel(cx: &m
         cx.notify();
     });
     visual.run_until_parked();
+    let deadline = crate::test_wait::hang_deadline();
+    while editor.read_with(&visual, |v, _| v.persistence.project_open.waiting()) {
+        editor.update(&mut visual, |v, cx| {
+            v.tick(cx);
+            cx.notify();
+        });
+        visual.run_until_parked();
+        assert!(
+            std::time::Instant::now() < deadline,
+            "open preflight did not settle"
+        );
+        std::thread::sleep(std::time::Duration::from_millis(1));
+    }
     assert!(cx.has_pending_prompt());
     visual.update(|window, cx| {
         editor.update(cx, |v, _| {

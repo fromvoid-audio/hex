@@ -55,6 +55,31 @@ impl EditorView {
     }
 
     fn begin_automation_close(&mut self, quit: bool, window: &mut Window, cx: &mut Context<Self>) {
+        if self.persistence.service_disconnected || self.service.startup_failure().is_some() {
+            self.handle_service_disconnected(cx);
+            if self.persistence.close_prompt_open {
+                if quit {
+                    quit_refused(cx);
+                }
+                return;
+            }
+            if self.state.is_none() {
+                self.cancel_browser_sample_playback();
+                self.stop();
+                if quit {
+                    self.shutdown_service_for_quit(cx);
+                } else {
+                    let _ = self.shutdown_editor_workers(QUIT_SHUTDOWN_BOUND);
+                }
+                window.remove_window();
+                if quit {
+                    quit_confirmed(cx);
+                }
+                return;
+            }
+            self.show_disconnected_close_prompt(window, cx, quit);
+            return;
+        }
         if self.persistence.automation_close_preflight.frozen() {
             let quit_already_pending = matches!(
                 self.persistence.automation_close_preflight.state,
@@ -151,7 +176,7 @@ impl EditorView {
             .automation_close_preflight
             .vst3
             .get_or_insert_with(Arc::default);
-        if self
+        match self
             .service
             .submit(hex_session::service::Request::PreparePluginEditorClose {
                 request_id: request,
@@ -160,16 +185,35 @@ impl EditorView {
                     editor_revision: revision,
                 },
                 attempt: Arc::downgrade(attempt),
-            })
-            .is_err()
-        {
-            self.release_automation_close(cx);
-            self.error = Some("automation safety check unavailable · close cancelled".into());
-            if quit {
-                quit_refused(cx);
+            }) {
+            Ok(()) => {
+                self.wake_poll();
             }
-        } else {
-            self.wake_poll();
+            Err(hex_session::service::SubmitError::Closed(_)) => {
+                let handle = self.persistence.automation_close_preflight.window;
+                self.release_automation_close(cx);
+                self.handle_service_disconnected(cx);
+                if let Some(handle) = handle {
+                    let editor = cx.entity();
+                    cx.spawn(async move |_, cx| {
+                        let _ = cx.update_window(handle, move |_, window, cx| {
+                            editor.update(cx, |view, cx| {
+                                view.begin_automation_close(quit, window, cx);
+                            });
+                        });
+                    })
+                    .detach();
+                } else if quit {
+                    quit_refused(cx);
+                }
+            }
+            Err(_) => {
+                self.release_automation_close(cx);
+                self.error = Some("automation safety check unavailable · close cancelled".into());
+                if quit {
+                    quit_refused(cx);
+                }
+            }
         }
         cx.notify();
     }
@@ -206,6 +250,12 @@ impl EditorView {
             _ => CloseSafety::AutomationBlocked,
         };
         self.persistence.automation_close_preflight.observe(
+            completion.request_id,
+            safety,
+            self.project_generation,
+            event.state.revision,
+        );
+        self.persistence.project_open.observe_preflight(
             completion.request_id,
             safety,
             self.project_generation,
@@ -505,6 +555,75 @@ impl EditorView {
                 }
             }
         }
+    }
+
+    fn show_disconnected_close_prompt(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+        quit: bool,
+    ) {
+        self.invalidate_prepared_seek();
+        self.persistence.close_prompt_open = true;
+        let answer = window.prompt(
+            PromptLevel::Warning,
+            &crate::theme::text("close hex without project worker?"),
+            Some(&crate::theme::text(
+                "the project worker stopped. unsaved changes cannot be saved.",
+            )),
+            &[
+                PromptButton::cancel(crate::theme::text("cancel")),
+                PromptButton::new(crate::theme::text("close")),
+            ],
+            cx,
+        );
+        let handle = window.window_handle();
+        let editor = cx.entity();
+        let error_editor = editor.clone();
+        cx.spawn(async move |_, cx| {
+            let confirmed = answer.await.ok() == Some(1);
+            if let Err(error) = cx.update_window(handle, move |_, window, cx| {
+                editor.update(cx, |view, cx| {
+                    view.persistence.close_prompt_open = false;
+                    if confirmed {
+                        view.cancel_plugin_effect();
+                        view.cancel_browser_sample_playback();
+                        if let Some(control) = &view.persistence.export_control {
+                            control.cancel();
+                        }
+                        view.stop();
+                        if quit {
+                            view.shutdown_service_for_quit(cx);
+                        } else {
+                            let _ = view.shutdown_editor_workers(QUIT_SHUTDOWN_BOUND);
+                        }
+                    } else {
+                        if quit {
+                            quit_refused(cx);
+                        }
+                        cx.notify();
+                    }
+                });
+                drop(editor);
+                if confirmed {
+                    window.remove_window();
+                    if quit {
+                        quit_confirmed(cx);
+                    }
+                }
+            }) {
+                eprintln!("hex: could not handle disconnected close prompt: {error}");
+                let _ = cx.update(|cx| {
+                    error_editor.update(cx, |view, _| {
+                        view.persistence.close_prompt_open = false;
+                    });
+                    if quit {
+                        quit_refused(cx);
+                    }
+                });
+            }
+        })
+        .detach();
     }
 
     fn show_close_prompt(&mut self, window: &mut Window, cx: &mut Context<Self>, quit: bool) {

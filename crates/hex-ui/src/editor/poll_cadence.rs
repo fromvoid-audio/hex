@@ -349,6 +349,7 @@ impl EditorView {
             || self.edit_pending()
             || !self.browser.pending_insertions.is_empty()
             || self.persistence.automation_close_preflight.waiting()
+            || self.persistence.project_open.waiting()
             || self.recording.take_recovery.polling()
             || matches!(
                 self.audio_pub.paused_republish,

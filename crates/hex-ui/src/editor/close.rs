@@ -60,7 +60,7 @@ enum PreflightState {
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum CloseSafety {
+pub(in crate::editor) enum CloseSafety {
     Safe { admitted_edits: bool },
     AutomationBlocked,
     EditorTransferring,

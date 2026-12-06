@@ -98,6 +98,13 @@ fn dirty_replaced_window(cx: &mut TestAppContext) -> (AnyWindowHandle, Entity<Ed
             editor
         })
         .expect("bootstrap window");
+    while editor.read_with(cx, |view, _| view.worker_requests_pending > 0) {
+        let event = next_editor_service_event(&editor, cx);
+        editor.update(cx, |view, cx| {
+            view.receive(event);
+            cx.notify();
+        });
+    }
     (handle, editor)
 }
 
@@ -809,4 +816,114 @@ fn menu_quit_prompts_once_and_answers_its_own_terminate_request(cx: &mut TestApp
         "confirmed quit must not prompt again"
     );
     assert_eq!(cx.quit_replies(), [true]);
+}
+
+#[gpui::test]
+fn close_and_quit_when_worker_stopped_before_load_close_immediately(cx: &mut TestAppContext) {
+    cx.update(install_quit_gate);
+    let bootstrap = cx.add_window(|_, _| Empty);
+    let handle = *bootstrap;
+    let editor = cx
+        .update_window(handle, |_, window, cx| {
+            let mut service = Service::new(48_000, 32, 8_000_000).expect("disposable service");
+            let _ = next_service_event(&service);
+            let _ = service.shutdown(Duration::from_secs(1));
+            let editor = window.replace_root(cx, |window, cx| {
+                EditorView::new(window, cx, service, Err("test offline output".into()))
+            });
+            super::super::install_close_guard(window, cx, editor.downgrade());
+            editor
+        })
+        .expect("bootstrap window");
+
+    // Tick once so the disconnected channel is observed while state is still None.
+    editor.update(cx, |view, cx| {
+        assert!(view.state.is_none());
+        assert!(view.tick(cx));
+        assert!(view.persistence.service_disconnected);
+    });
+
+    assert!(cx.simulate_should_quit());
+    cx.run_until_parked();
+    assert!(!cx.has_pending_prompt());
+    assert_eq!(cx.quit_replies(), [true]);
+    assert!(cx.windows().is_empty());
+}
+
+#[gpui::test]
+fn close_and_quit_after_worker_disconnect_prompt_directly_and_close(cx: &mut TestAppContext) {
+    cx.update(install_quit_gate);
+    let (handle, editor) = dirty_replaced_window(cx);
+    editor.update(cx, |view, _| {
+        let _ = view.service.shutdown(Duration::from_secs(1));
+    });
+
+    // Discover disconnect lazily via SubmitError::Closed during close preflight.
+    assert!(cx.simulate_should_quit());
+    settle_close(cx);
+    assert!(cx.has_pending_prompt());
+    assert!(cx.quit_request_pending());
+    cx.simulate_prompt_answer("cancel");
+    cx.run_until_parked();
+    assert_eq!(cx.quit_replies(), [false]);
+    assert_eq!(cx.windows().len(), 1);
+    assert!(editor.read_with(cx, |view, _| {
+        view.persistence.service_disconnected && !view.persistence.close_prompt_open
+    }));
+
+    // Second quit goes directly to the disconnected prompt and closes cleanly on "close".
+    cx.update_window(handle, |_, window, cx| {
+        editor.update(cx, |view, cx| view.request_quit(window, cx));
+    })
+    .expect("disconnected window");
+    cx.run_until_parked();
+    assert!(cx.has_pending_prompt());
+    cx.simulate_prompt_answer("close");
+    cx.run_until_parked();
+    assert!(!cx.has_pending_prompt());
+    assert!(cx.windows().is_empty());
+}
+
+#[gpui::test]
+fn service_disconnect_clears_in_flight_editor_state_once(cx: &mut TestAppContext) {
+    let (handle, editor) = dirty_replaced_window(cx);
+    let export_control = hex_session::service::ExportControl::default();
+    let export_check = export_control.clone();
+
+    editor.update(cx, |view, _| {
+        let track = view.state.as_ref().unwrap().project.tracks()[0].id();
+        view.worker_requests_pending = 3;
+        view.persistence.export_pending = true;
+        view.persistence.export_control = Some(export_control);
+        view.persistence.saving_project = true;
+        view.persistence.opening_project = true;
+        view.queue_new_project(hex_session::DocumentAudioMode::Resident);
+        view.device_panel
+            .gesture
+            .begin(
+                view.project_generation,
+                hex_session::device_gesture::GestureTarget::TrackGain { track },
+                hex_lattice_contract::ParameterValue::Float(1.0),
+            )
+            .unwrap();
+        let _ = view.service.shutdown(Duration::from_secs(1));
+    });
+
+    editor.update(cx, |view, cx| {
+        assert!(view.handle_service_disconnected(cx));
+        assert!(view.persistence.service_disconnected);
+        assert_eq!(view.worker_requests_pending, 0);
+        assert!(!view.persistence.export_pending);
+        assert!(view.persistence.export_control.is_none());
+        assert!(export_check.is_cancelled());
+        assert!(!view.persistence.saving_project);
+        assert!(!view.persistence.opening_project);
+        assert!(!view.persistence.project_open.busy());
+        assert!(view.device_panel.gesture.snapshot().is_none());
+        // One-shot: subsequent disconnect ticks are a no-op.
+        assert!(!view.handle_service_disconnected(cx));
+    });
+
+    cx.update_window(handle, |_, window, _| window.remove_window())
+        .unwrap();
 }
