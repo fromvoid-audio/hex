@@ -559,6 +559,15 @@ impl NativeProcessorRuntime for EqThreeRuntime {
         }
         self.freq_low.inherit_value(&previous.freq_low);
         self.freq_high.inherit_value(&previous.freq_high);
+        if self.base.admitted == previous.base.admitted && self.base.admitted.iter().any(|&a| a) {
+            self.controls.inherit(&previous.controls);
+            self.slope_48 = previous.slope_48;
+            for (dst, src) in self.gains.iter_mut().zip(&previous.gains) {
+                dst.set_target(src.target());
+            }
+            self.freq_low.set_target(previous.freq_low.target());
+            self.freq_high.set_target(previous.freq_high.target());
+        }
         self.crossover = CrossoverPair::compute(
             self.freq_low.value(),
             self.freq_high.value(),
@@ -566,14 +575,6 @@ impl NativeProcessorRuntime for EqThreeRuntime {
             self.base.sample_rate,
             self.base.q_48,
         );
-        if self.base.admitted == previous.base.admitted && self.base.admitted.iter().any(|&a| a) {
-            self.controls.inherit(&previous.controls);
-            for (dst, src) in self.gains.iter_mut().zip(&previous.gains) {
-                dst.set_target(src.target());
-            }
-            self.freq_low.set_target(previous.freq_low.target());
-            self.freq_high.set_target(previous.freq_high.target());
-        }
     }
     fn can_retarget_parameters_from(&self, previous: &dyn NativeProcessorRuntime) -> bool {
         self.can_copy_history_from(previous)

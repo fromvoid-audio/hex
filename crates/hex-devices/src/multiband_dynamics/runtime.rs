@@ -260,6 +260,7 @@ impl NativeProcessorRuntime for MultibandDynamicsRuntime {
         );
         if self.base.admitted == previous.base.admitted && self.base.admitted.iter().any(|&a| a) {
             self.controls.inherit(&previous.controls);
+            self.current = previous.current;
             self.freq_low.set_target(previous.freq_low.target());
             self.freq_high.set_target(previous.freq_high.target());
             self.amount.set_target(previous.amount.target());

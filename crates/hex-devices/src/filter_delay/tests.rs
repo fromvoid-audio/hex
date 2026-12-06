@@ -1,7 +1,7 @@
 use super::*;
 use hex_lattice::{EMPTY_DEVICE_RESOURCES, PreparedOwnedProcessorRuntime};
 use hex_lattice_contract::{
-    DeviceContractError, NativeDeviceMetadata, NativeDeviceState, ParameterValue,
+    DeviceContractError, NativeDeviceMetadata, NativeDeviceState, ParameterId, ParameterValue,
 };
 
 #[test]
@@ -152,4 +152,97 @@ fn block_partition_rollback_and_non_finite_safety() {
 
     rt_whole.reset();
     assert!(rt_whole.committed_is_quiescent());
+}
+
+#[test]
+fn silent_block_advances_unsettled_tap_smoothers_while_quiescent() {
+    struct ConstTapTime(f32);
+    impl hex_lattice::NativeParameterAutomation for ConstTapTime {
+        fn parameter_ids(&self) -> &[ParameterId] {
+            std::slice::from_ref(&parameter::L_TIME_MS)
+        }
+        fn value_at(&self, id: ParameterId, _: usize) -> Option<ParameterValue> {
+            (id == parameter::L_TIME_MS).then_some(ParameterValue::Float(self.0))
+        }
+        fn constant_block_values(
+            &self,
+            _: usize,
+            output: &mut [Option<ParameterValue>],
+        ) -> Result<bool, DeviceContractError> {
+            output[0] = Some(ParameterValue::Float(self.0));
+            Ok(true)
+        }
+    }
+
+    let base = FILTER_DELAY_DEFINITION.default_state().unwrap();
+    let start_state = FILTER_DELAY_DEFINITION
+        .patch_parameter(&base, parameter::L_TIME_MS, ParameterValue::Float(100.0))
+        .and_then(|s| {
+            FILTER_DELAY_DEFINITION.patch_parameter(&s, parameter::L_ON, ParameterValue::Bool(true))
+        })
+        .and_then(|s| {
+            FILTER_DELAY_DEFINITION.patch_parameter(
+                &s,
+                parameter::C_ON,
+                ParameterValue::Bool(false),
+            )
+        })
+        .and_then(|s| {
+            FILTER_DELAY_DEFINITION.patch_parameter(
+                &s,
+                parameter::R_ON,
+                ParameterValue::Bool(false),
+            )
+        })
+        .and_then(|s| {
+            FILTER_DELAY_DEFINITION.patch_parameter(
+                &s,
+                parameter::DRY_DB,
+                ParameterValue::Float(MIN_DB),
+            )
+        })
+        .unwrap();
+    let target_state = FILTER_DELAY_DEFINITION
+        .patch_parameter(
+            &start_state,
+            parameter::L_TIME_MS,
+            ParameterValue::Float(10.0),
+        )
+        .unwrap();
+
+    let prep_auto =
+        FilterDelayDefinition::prepare_owned(&start_state, 48_000, &[parameter::L_TIME_MS])
+            .unwrap();
+    let prep_ref = FilterDelayDefinition::prepare_owned(&target_state, 48_000, &[]).unwrap();
+    let mut rt_auto = prep_auto.create_runtime().unwrap();
+    let mut rt_ref = prep_ref.create_runtime().unwrap();
+
+    // Feed 1 second of pure silence while automated L_TIME_MS is retargeted from 100 ms -> 10 ms.
+    // Even though the runtime is quiescent, the unsettled tap smoother must advance to 10 ms.
+    let auto = ConstTapTime(10.0);
+    let mut silence = vec![[0.0_f32; 2]; 48_000];
+    rt_auto.begin_block();
+    rt_auto
+        .process_block_with_automation(&mut silence, None, &auto, &EMPTY_DEVICE_RESOURCES)
+        .unwrap();
+    rt_auto.commit_block();
+
+    // Now inject an impulse: the echo must land at 10 ms (~480 frames), matching rt_ref.
+    let mut out_auto = vec![[0.0_f32; 2]; 1_024];
+    let mut out_ref = vec![[0.0_f32; 2]; 1_024];
+    out_auto[0] = [1.0, 0.0];
+    out_ref[0] = [1.0, 0.0];
+    rt_auto.begin_block();
+    rt_auto
+        .process_block_with_automation(&mut out_auto, None, &auto, &EMPTY_DEVICE_RESOURCES)
+        .unwrap();
+    rt_auto.commit_block();
+    rt_ref.begin_block();
+    rt_ref.process_block(&mut out_ref, &EMPTY_DEVICE_RESOURCES);
+    rt_ref.commit_block();
+
+    assert_eq!(
+        out_auto, out_ref,
+        "quiescent silent block must advance unsettled tap smoothers before audio resumes"
+    );
 }

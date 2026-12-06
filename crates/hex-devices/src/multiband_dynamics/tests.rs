@@ -1,7 +1,7 @@
 use super::*;
 use hex_lattice::{EMPTY_DEVICE_RESOURCES, PreparedNativeProcessor, StereoFrame};
 use hex_lattice_contract::{
-    DeviceContractError, NativeDeviceMetadata, NativeDeviceState, ParameterValue,
+    DeviceContractError, NativeDeviceMetadata, NativeDeviceState, ParameterId, ParameterValue,
 };
 
 fn sine_block(freq_hz: f64, amplitude: f32, frames: usize, sample_rate: u32) -> Vec<StereoFrame> {
@@ -227,4 +227,54 @@ fn block_partition_invariance_extreme_inputs_and_quiescence() {
     // Reset restores quiescence.
     rt_whole.reset();
     assert!(rt_whole.is_quiescent());
+}
+
+#[test]
+fn copy_history_preserves_steady_automated_discrete_settings() {
+    struct ConstParam {
+        id: ParameterId,
+        value: ParameterValue,
+    }
+    impl hex_lattice::NativeParameterAutomation for ConstParam {
+        fn parameter_ids(&self) -> &[ParameterId] {
+            std::slice::from_ref(&self.id)
+        }
+        fn value_at(&self, id: ParameterId, _: usize) -> Option<ParameterValue> {
+            (id == self.id).then_some(self.value)
+        }
+        fn constant_block_values(
+            &self,
+            _: usize,
+            output: &mut [Option<ParameterValue>],
+        ) -> Result<bool, DeviceContractError> {
+            output[0] = Some(self.value);
+            Ok(true)
+        }
+    }
+
+    let state = MULTIBAND_DYNAMICS_DEFINITION.default_state().unwrap();
+    let prep =
+        MultibandDynamicsDefinition::prepare_owned(&state, 48_000, &[parameter::MID_ABOVE_RATIO])
+            .unwrap();
+    let auto = ConstParam {
+        id: parameter::MID_ABOVE_RATIO,
+        value: ParameterValue::Float(10.0),
+    };
+    let input = sine_block(1_000.0, 0.9, 512, 48_000);
+    let mut rt = prep.create_runtime();
+    let mut warmup = input.clone();
+    rt.process_block_with_automation(&mut warmup, None, &auto, &EMPTY_DEVICE_RESOURCES)
+        .unwrap();
+
+    let mut successor = prep.create_runtime();
+    successor.copy_history_from(rt.as_ref());
+
+    let mut out_orig = input.clone();
+    let mut out_copy = input;
+    rt.process_block_with_automation(&mut out_orig, None, &auto, &EMPTY_DEVICE_RESOURCES)
+        .unwrap();
+    successor
+        .process_block_with_automation(&mut out_copy, None, &auto, &EMPTY_DEVICE_RESOURCES)
+        .unwrap();
+    assert_eq!(out_orig, out_copy);
 }

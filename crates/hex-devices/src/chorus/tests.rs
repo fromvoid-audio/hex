@@ -449,3 +449,30 @@ fn cached_poles_ring_wrap_and_automation_fast_paths_match_reference() {
     rt_plain.commit_block();
     assert_eq!(out_const, out_plain);
 }
+
+#[test]
+fn extreme_finite_input_with_feedback_never_poisons_delay_ring() {
+    let base = CHORUS_DEFINITION.default_state().unwrap();
+    let state = patch(
+        &patch(&base, parameter::FEEDBACK, 0.75),
+        parameter::DRY_WET,
+        1.0,
+    );
+    let factory = ChorusDefinition::prepare_owned(&state, 48_000, &[]).unwrap();
+    let mut rt = factory.create_runtime().unwrap();
+
+    let mut huge = vec![[f32::MAX * 0.9, -f32::MAX * 0.9]; 512];
+    rt.begin_block();
+    rt.process_block(&mut huge, &EMPTY_DEVICE_RESOURCES);
+    rt.commit_block();
+    assert!(
+        huge.iter().flatten().all(|s| s.is_finite()),
+        "extreme finite input must not overflow chorus delay ring into Inf/NaN"
+    );
+
+    let mut follow_up = vec![[0.25_f32, -0.25_f32]; 512];
+    rt.begin_block();
+    rt.process_block(&mut follow_up, &EMPTY_DEVICE_RESOURCES);
+    rt.commit_block();
+    assert!(follow_up.iter().flatten().all(|s| s.is_finite()));
+}

@@ -405,6 +405,7 @@ impl NativeProcessorRuntime for ErosionRuntime {
         self.phase_inc = self.frequency.value() / f64::from(self.base.sample_rate);
         if self.base.admitted == previous.base.admitted && self.base.admitted.iter().any(|&a| a) {
             self.controls.inherit(&previous.controls);
+            self.mode = previous.mode;
             self.frequency.set_target(previous.frequency.target());
             self.width.set_target(previous.width.target());
             self.amount.set_target(previous.amount.target());
