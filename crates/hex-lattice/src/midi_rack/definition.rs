@@ -308,10 +308,21 @@ impl PreparedNativeMidiProcessor for PreparedMidiRack {
             frame_offset: 0,
             occurrence_id: 1,
         };
-        let branch_runtimes = [
+        let max_branch_active = self.max_active_occurrences / MIDI_RACK_BRANCH_COUNT;
+        let mut branch_runtimes = [
             self.branches[0].as_deref().map(|b| b.create_runtime()),
             self.branches[1].as_deref().map(|b| b.create_runtime()),
         ];
+        let mut branch_enforces_active_cap = [true; MIDI_RACK_BRANCH_COUNT];
+        for b in 0..MIDI_RACK_BRANCH_COUNT {
+            if let Some(rt) = branch_runtimes[b].as_deref_mut() {
+                let narrowed = rt.narrow_active_occurrence_ceiling(max_branch_active);
+                let declared_fits = self.branches[b]
+                    .as_deref()
+                    .is_some_and(|p| p.max_active_occurrences() <= max_branch_active);
+                branch_enforces_active_cap[b] = narrowed || declared_fits;
+            }
+        }
         Box::new(MidiRackRuntime {
             rack_id: self.rack_id,
             branch_ids: self.branch_ids,
@@ -319,9 +330,10 @@ impl PreparedNativeMidiProcessor for PreparedMidiRack {
             max_input_events: self.max_input_events,
             max_output_events: self.max_output_events,
             max_active_occurrences: self.max_active_occurrences,
-            max_branch_active: self.max_active_occurrences / MIDI_RACK_BRANCH_COUNT,
+            max_branch_active,
             max_work_units: self.max_work_units,
             branch_runtimes,
+            branch_enforces_active_cap,
             active_inputs: [0; MIDI_RACK_MAX_ACTIVE_OCCURRENCES],
             active_input_len: 0,
             branch_routed_inputs: [[0; MIDI_RACK_MAX_ACTIVE_OCCURRENCES]; MIDI_RACK_BRANCH_COUNT],

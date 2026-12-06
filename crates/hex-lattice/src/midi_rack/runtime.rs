@@ -34,6 +34,7 @@ pub(super) struct MidiRackRuntime {
     pub(super) max_work_units: usize,
     pub(super) branch_runtimes:
         [Option<Box<dyn MutableMidiProcessorRuntime>>; MIDI_RACK_BRANCH_COUNT],
+    pub(super) branch_enforces_active_cap: [bool; MIDI_RACK_BRANCH_COUNT],
     pub(super) active_inputs: [u64; MIDI_RACK_MAX_ACTIVE_OCCURRENCES],
     pub(super) active_input_len: usize,
     pub(super) branch_routed_inputs:
@@ -126,29 +127,29 @@ impl MidiRackRuntime {
     }
 
     fn sort_merged(events: &mut [NativeInstrumentEvent]) {
-        let sort_key = |ev: NativeInstrumentEvent| -> (usize, u8) {
-            let rank = match ev {
-                NativeInstrumentEvent::Expression { .. }
-                | NativeInstrumentEvent::ControlChange { .. }
-                | NativeInstrumentEvent::PitchBend { .. } => 0,
-                NativeInstrumentEvent::NoteOff { .. } => 1,
-                NativeInstrumentEvent::NoteOn { .. } => 2,
-                NativeInstrumentEvent::NotePitchBend { .. } => 3,
-                NativeInstrumentEvent::NoteTimbre { .. } => 4,
-                NativeInstrumentEvent::NotePressure { .. } => 5,
-            };
-            (ev.frame_offset(), rank)
-        };
-        for i in 1..events.len() {
-            let cur = events[i];
-            let key = sort_key(cur);
-            let mut j = i;
-            while j > 0 && sort_key(events[j - 1]) > key {
-                events[j] = events[j - 1];
-                j -= 1;
-            }
-            events[j] = cur;
+        crate::midi_processor::sort_native_midi_events(events);
+    }
+
+    fn verify_unbounded_branch_headroom(
+        &self,
+        branch: usize,
+        branch_input: &[NativeInstrumentEvent],
+        predicted: usize,
+    ) -> Result<(), NativeMidiProcessorError> {
+        if self.branch_enforces_active_cap[branch] || predicted == 0 {
+            return Ok(());
         }
+        let all_note_offs = !branch_input.is_empty()
+            && branch_input
+                .iter()
+                .all(|ev| matches!(ev, NativeInstrumentEvent::NoteOff { .. }));
+        if all_note_offs && predicted <= self.branch_out_len[branch] {
+            return Ok(());
+        }
+        if self.branch_out_len[branch].saturating_add(predicted) > self.max_branch_active {
+            return Err(NativeMidiProcessorError::ActiveOccurrenceCapacityExceeded);
+        }
+        Ok(())
     }
 }
 
@@ -180,6 +181,7 @@ impl MutableMidiProcessorRuntime for MidiRackRuntime {
                 }
                 let remaining_cap = effective_cap.saturating_sub(total_predicted);
                 let predicted = runtime.preflight_block(&[], frame_count, remaining_cap, clock)?;
+                self.verify_unbounded_branch_headroom(b, &[], predicted)?;
                 total_predicted = total_predicted
                     .checked_add(predicted)
                     .ok_or(NativeMidiProcessorError::OutputEventCapacityExceeded)?;
@@ -265,12 +267,14 @@ impl MutableMidiProcessorRuntime for MidiRackRuntime {
             let remaining_cap = effective_cap.saturating_sub(total_predicted);
             let predicted = if let Some(runtime) = self.branch_runtimes[b].as_deref() {
                 if b_len > 0 || !runtime.is_quiescent() {
-                    runtime.preflight_block(
+                    let count = runtime.preflight_block(
                         &branch_in[..b_len],
                         frame_count,
                         remaining_cap,
                         clock,
-                    )?
+                    )?;
+                    self.verify_unbounded_branch_headroom(b, &branch_in[..b_len], count)?;
+                    count
                 } else {
                     0
                 }
@@ -612,6 +616,11 @@ impl MutableMidiProcessorRuntime for MidiRackRuntime {
             return false;
         }
         for b in 0..MIDI_RACK_BRANCH_COUNT {
+            if other.branch_routed_len[b] > self.max_branch_active
+                || other.branch_out_len[b] > self.max_branch_active
+            {
+                return false;
+            }
             match (&self.branch_runtimes[b], &other.branch_runtimes[b]) {
                 (Some(dst), Some(src)) => {
                     if !dst.can_copy_history_from(src.as_ref()) {
@@ -662,6 +671,21 @@ impl MutableMidiProcessorRuntime for MidiRackRuntime {
             total = total.saturating_add(runtime.fixed_storage_bytes());
         }
         total
+    }
+
+    fn narrow_active_occurrence_ceiling(&mut self, max_active: usize) -> bool {
+        if max_active < MIDI_RACK_BRANCH_COUNT {
+            return false;
+        }
+        self.max_active_occurrences = self.max_active_occurrences.min(max_active);
+        self.max_branch_active = self.max_active_occurrences / MIDI_RACK_BRANCH_COUNT;
+        for b in 0..MIDI_RACK_BRANCH_COUNT {
+            if let Some(rt) = self.branch_runtimes[b].as_deref_mut() {
+                self.branch_enforces_active_cap[b] =
+                    rt.narrow_active_occurrence_ceiling(self.max_branch_active);
+            }
+        }
+        true
     }
 
     fn as_any(&self) -> &dyn Any {

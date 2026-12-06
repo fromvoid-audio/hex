@@ -710,4 +710,86 @@ mod tests {
         assert!(ledger.active.is_empty());
         assert!(pair.committed_is_quiescent());
     }
+
+    #[test]
+    fn seven_voice_chord_inside_midi_rack_refuses_overflow_in_preflight_without_silent_drops() {
+        // 7-voice chord (root + 6 shifts) prepared with default ceiling 64, hosted inside a
+        // MidiRack whose branch ceiling is 32: 4 notes (28 voices) succeed; 5th note (35 > 32)
+        // must fail preflight with ActiveOccurrenceCapacityExceeded instead of dropping voices 32..34.
+        let seven_voice = ChordSettings {
+            shifts: [2, 4, 5, 7, 9, 11],
+            ..ChordSettings::default()
+        };
+        let chord = PreparedChordMidiProcessor::new(seven_voice).unwrap();
+        let rack = hex_lattice::midi_rack::PreparedMidiRack::new(
+            NonZeroU64::new(1).unwrap(),
+            [NonZeroU64::new(10).unwrap(), NonZeroU64::new(20).unwrap()],
+            [false, true],
+            [Some(Box::new(chord)), None],
+        )
+        .unwrap();
+        let limits = NativeMidiProcessorLimits {
+            max_pair_bytes: 512 * 1024,
+            max_input_events_per_block: hex_lattice::midi_rack::MIDI_RACK_MAX_INPUT_EVENTS,
+            max_output_events_per_block: hex_lattice::midi_rack::MIDI_RACK_MAX_OUTPUT_EVENTS,
+            max_active_occurrences: hex_lattice::midi_rack::MIDI_RACK_MAX_ACTIVE_OCCURRENCES,
+            max_work_units_per_block: hex_lattice::midi_rack::MIDI_RACK_MAX_WORK_UNITS,
+        };
+        let mut pair = NativeMidiProcessorRuntimePair::new(&rack, limits).unwrap();
+        let mut out = [NativeInstrumentEvent::NoteOff {
+            frame_offset: 0,
+            occurrence_id: 1,
+        }; 64];
+
+        let five_notes = [
+            NativeInstrumentEvent::NoteOn {
+                frame_offset: 0,
+                occurrence_id: 1,
+                pitch: 48,
+                velocity: 100,
+            },
+            NativeInstrumentEvent::NoteOn {
+                frame_offset: 1,
+                occurrence_id: 2,
+                pitch: 50,
+                velocity: 100,
+            },
+            NativeInstrumentEvent::NoteOn {
+                frame_offset: 2,
+                occurrence_id: 3,
+                pitch: 52,
+                velocity: 100,
+            },
+            NativeInstrumentEvent::NoteOn {
+                frame_offset: 3,
+                occurrence_id: 4,
+                pitch: 53,
+                velocity: 100,
+            },
+            NativeInstrumentEvent::NoteOn {
+                frame_offset: 4,
+                occurrence_id: 5,
+                pitch: 55,
+                velocity: 100,
+            },
+        ];
+
+        // 5 notes * 7 voices = 35 > 32 branch cap -> atomic preflight refusal!
+        pair.begin_block();
+        assert_eq!(
+            pair.process_block(&five_notes, 64, &mut out, None),
+            Err(NativeMidiProcessorError::ActiveOccurrenceCapacityExceeded)
+        );
+        pair.rollback_block();
+        assert!(pair.committed_is_quiescent());
+
+        // 4 notes * 7 voices = 28 <= 32 branch cap -> succeeds with exact 28 NoteOns!
+        pair.begin_block();
+        let n = pair
+            .process_block(&five_notes[..4], 64, &mut out, None)
+            .unwrap();
+        pair.commit_block();
+        assert_eq!(n, 28);
+        assert_eq!(pair.committed_active_occurrences(), 28);
+    }
 }

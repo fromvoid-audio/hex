@@ -405,7 +405,98 @@ pub trait MutableMidiProcessorRuntime: Any + Send {
 
     fn fixed_storage_bytes(&self) -> usize;
 
+    /// Narrow this runtime's active-occurrence ceiling on control (for example
+    /// when hosted inside a bounded `MidiRack` branch). Returns `true` when the
+    /// runtime natively enforces the narrower ceiling in both `preflight_block`
+    /// and `process_block`.
+    fn narrow_active_occurrence_ceiling(&mut self, max_active: usize) -> bool {
+        let _ = max_active;
+        false
+    }
+
     fn as_any(&self) -> &dyn Any;
+}
+
+/// Allocation-free stable sort for a MIDI processor's emitted event batch.
+///
+/// Orders events by `frame_offset`, then within each frame by canonical rank:
+/// - `0`: channel-wide `Expression`, `ControlChange`, `PitchBend`
+/// - `1`: `NoteOff` closing an occurrence started on an earlier frame
+/// - `2`: `NoteOn`
+/// - `3..=5`: per-note `NotePitchBend`, `NoteTimbre`, `NotePressure`
+/// - `6`: `NoteOff` closing an occurrence whose `NoteOn` is on this exact same
+///   frame, preventing same-frame zero-duration notes from inverting into
+///   `[NoteOff(id), NoteOn(id)]` and stranding voices.
+pub fn sort_native_midi_events(events: &mut [NativeInstrumentEvent]) {
+    if events.len() <= 1 {
+        return;
+    }
+    // Phase 1: stable insertion sort by `frame_offset`.
+    for i in 1..events.len() {
+        let cur = events[i];
+        let offset = cur.frame_offset();
+        let mut j = i;
+        while j > 0 && events[j - 1].frame_offset() > offset {
+            events[j] = events[j - 1];
+            j -= 1;
+        }
+        events[j] = cur;
+    }
+
+    // Phase 2: stable insertion sort within each contiguous same-frame run.
+    let mut start = 0_usize;
+    while start < events.len() {
+        let frame = events[start].frame_offset();
+        let mut end = start + 1;
+        while end < events.len() && events[end].frame_offset() == frame {
+            end += 1;
+        }
+        if end - start > 1 {
+            let slice = &mut events[start..end];
+            let has_note_on = slice
+                .iter()
+                .any(|e| matches!(e, NativeInstrumentEvent::NoteOn { .. }));
+            let rank_of = |ev: NativeInstrumentEvent, run: &[NativeInstrumentEvent]| -> u8 {
+                match ev {
+                    NativeInstrumentEvent::Expression { .. }
+                    | NativeInstrumentEvent::ControlChange { .. }
+                    | NativeInstrumentEvent::PitchBend { .. } => 0,
+                    NativeInstrumentEvent::NoteOff { occurrence_id, .. } => {
+                        if has_note_on
+                            && run.iter().any(|other| {
+                                matches!(
+                                    *other,
+                                    NativeInstrumentEvent::NoteOn {
+                                        occurrence_id: on_id,
+                                        ..
+                                    } if on_id == occurrence_id
+                                )
+                            })
+                        {
+                            6
+                        } else {
+                            1
+                        }
+                    }
+                    NativeInstrumentEvent::NoteOn { .. } => 2,
+                    NativeInstrumentEvent::NotePitchBend { .. } => 3,
+                    NativeInstrumentEvent::NoteTimbre { .. } => 4,
+                    NativeInstrumentEvent::NotePressure { .. } => 5,
+                }
+            };
+            for i in 1..slice.len() {
+                let cur = slice[i];
+                let cur_rank = rank_of(cur, slice);
+                let mut j = i;
+                while j > 0 && rank_of(slice[j - 1], slice) > cur_rank {
+                    slice[j] = slice[j - 1];
+                    j -= 1;
+                }
+                slice[j] = cur;
+            }
+        }
+        start = end;
+    }
 }
 
 pub(crate) fn validate_midi_event_batch(
