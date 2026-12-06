@@ -161,7 +161,7 @@ fn open_regular_config_no_follow(path: &Path) -> Result<fs::File, ConfigError> {
         };
         match open(
             path,
-            OFlags::RDONLY | OFlags::CLOEXEC | OFlags::NOFOLLOW,
+            OFlags::RDONLY | OFlags::CLOEXEC | OFlags::NOFOLLOW | OFlags::NONBLOCK,
             Mode::empty(),
         ) {
             Ok(fd) => Ok(fs::File::from(fd)),
@@ -330,6 +330,21 @@ mod tests {
         fs::set_permissions(&real, fs::Permissions::from_mode(0o600)).unwrap();
         symlink(&real, &link).unwrap();
         let err = IntakeConfig::load_from_path(&link).unwrap_err();
+        assert!(matches!(err, ConfigError::SymlinkNotAllowed(_)));
+    }
+
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    #[test]
+    fn rejects_fifo_config_without_blocking() {
+        let dir = TestTempDir::new("hex-report-cfg-fifo");
+        let fifo = dir.join("pulse-intake.json");
+        let status = std::process::Command::new("mkfifo")
+            .arg(&fifo)
+            .status()
+            .unwrap();
+        assert!(status.success());
+
+        let err = IntakeConfig::load_from_path(&fifo).unwrap_err();
         assert!(matches!(err, ConfigError::SymlinkNotAllowed(_)));
     }
 }
