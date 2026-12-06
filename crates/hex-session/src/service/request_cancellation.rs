@@ -220,8 +220,12 @@ impl Sender {
             Ok(()) => {
                 if let Some(control) = bounce_control {
                     let mut bounces = self.pending_bounces.borrow_mut();
-                    bounces.retain(|existing| !existing.is_cancelled());
+                    bounces.retain(|existing| !existing.is_finished());
                     bounces.push(control);
+                } else if !self.pending_bounces.borrow().is_empty() {
+                    self.pending_bounces
+                        .borrow_mut()
+                        .retain(|existing| !existing.is_finished());
                 }
                 if let Some(next) = next {
                     // Cancellation linearizes here, after successful queue
@@ -446,5 +450,39 @@ mod tests {
         assert!(!control_shutdown.is_cancelled());
         sender.cancel_pending_bounces();
         assert!(control_shutdown.is_cancelled());
+
+        // L2: completed (sealed) bounces are pruned from pending_bounces on subsequent submissions.
+        let completed = hex_export::ExportControl::default();
+        sender
+            .submit(Request::BounceArrangement {
+                project_generation: 2,
+                revision: 0,
+                target: hex_project::BounceTarget::Tracks(Vec::new()),
+                in_place: false,
+                adoption: hex_project::BounceAdoption::NewTracks,
+                control: completed.clone(),
+            })
+            .unwrap();
+        assert!(!completed.is_finished());
+        completed.seal_prepared_adoption().unwrap();
+        assert!(!completed.is_cancelled());
+        assert!(completed.is_finished());
+
+        let next_bounce = hex_export::ExportControl::default();
+        sender
+            .submit(Request::BounceArrangement {
+                project_generation: 2,
+                revision: 1,
+                target: hex_project::BounceTarget::Tracks(Vec::new()),
+                in_place: false,
+                adoption: hex_project::BounceAdoption::NewTracks,
+                control: next_bounce.clone(),
+            })
+            .unwrap();
+        assert_eq!(sender.pending_bounces.borrow().len(), 1);
+        assert!(sender.pending_bounces.borrow()[0].same_job(&next_bounce));
+        next_bounce.seal_prepared_adoption().unwrap();
+        sender.submit(Request::Undo).unwrap();
+        assert!(sender.pending_bounces.borrow().is_empty());
     }
 }
