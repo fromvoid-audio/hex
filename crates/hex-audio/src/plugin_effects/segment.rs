@@ -28,16 +28,43 @@ impl OutputMidiQueue {
         }
     }
 
+    fn rebase_priority_releases_to_frame_zero(&mut self) {
+        if self.priority_releases.is_empty() {
+            return;
+        }
+        let mut rebased = hex_lattice::foreign::ForeignOutputEvents::new();
+        for &note in self.priority_releases.as_slice() {
+            let mut note = note;
+            note.frame = 0;
+            if !rebased.push(note) {
+                self.cleanup_channels |= 1u16 << (note.channel & 0x0f);
+            }
+        }
+        self.priority_releases = rebased;
+    }
+
     /// Starts a new host callback, clearing prior per-callback ordinary events
-    /// while retaining any undrained priority releases or channel cleanup latches.
+    /// while retaining any undrained releases (rebased to frame 0) or channel
+    /// cleanup latches.
     pub(super) fn begin_callback(&mut self) {
         self.clear_ordinary();
     }
 
-    /// Discards ordinary per-callback events while retaining undrained
-    /// `priority_releases` and `cleanup_channels` so transient output
-    /// concealment never strands downstream MIDI notes.
+    /// Discards non-release ordinary per-callback events while promoting any
+    /// ordinary release events into `priority_releases` (rebased to frame 0)
+    /// and preserving `cleanup_channels` so transient concealment never strands
+    /// downstream MIDI notes or leaks stale frame offsets across callbacks.
     pub(super) fn clear_ordinary(&mut self) {
+        self.rebase_priority_releases_to_frame_zero();
+        for &note in self.ordinary.as_slice() {
+            if Self::is_release_event(note) {
+                let mut deferred = note;
+                deferred.frame = 0;
+                if !self.priority_releases.push(deferred) {
+                    self.cleanup_channels |= 1u16 << (deferred.channel & 0x0f);
+                }
+            }
+        }
         self.ordinary.clear();
         self.dropped_ordinary = 0;
     }
@@ -74,53 +101,18 @@ impl OutputMidiQueue {
         out: &mut hex_lattice::foreign::ForeignOutputEvents,
     ) -> usize {
         let mut drained = 0usize;
-        let free = hex_lattice::foreign::MAX_FOREIGN_OUTPUT_NOTES.saturating_sub(out.len());
-        let ordinary_releases = self
-            .ordinary
-            .as_slice()
-            .iter()
-            .filter(|&&note| Self::is_release_event(note))
-            .count();
-        let reserved_for_priority = self
-            .priority_releases
-            .len()
-            .saturating_add(self.cleanup_channels.count_ones() as usize);
-        let mut non_release_budget =
-            free.saturating_sub(reserved_for_priority.saturating_add(ordinary_releases));
+        let mut last_frame = out.as_slice().last().map_or(0, |note| note.frame);
 
-        for &note in self.ordinary.as_slice() {
-            if Self::is_release_event(note) {
-                if out.push(note) {
-                    drained += 1;
-                } else if !self.priority_releases.push(note) {
-                    self.cleanup_channels |= 1u16 << (note.channel & 0x0f);
-                }
-            } else if non_release_budget > 0 && out.push(note) {
-                drained += 1;
-                non_release_budget -= 1;
-            } else {
-                self.dropped_ordinary = self.dropped_ordinary.saturating_add(1);
-            }
-        }
-        self.ordinary.clear();
-
-        let mut retained = hex_lattice::foreign::ForeignOutputEvents::new();
-        for &note in self.priority_releases.as_slice() {
-            if out.push(note) {
-                drained += 1;
-            } else if !retained.push(note) {
-                self.cleanup_channels |= 1u16 << (note.channel & 0x0f);
-            }
-        }
-        self.priority_releases = retained;
-
+        // Emit latched All-Notes-Off channel cleanups first (at `last_frame`,
+        // which is 0 for an empty destination) so they never break monotonic
+        // frame ordering when followed by current-callback events.
         for channel in 0u8..16 {
             let bit = 1u16 << channel;
             if (self.cleanup_channels & bit) == 0 {
                 continue;
             }
             let all_notes_off = ForeignNote {
-                frame: 0,
+                frame: last_frame,
                 channel,
                 pitch: 123,
                 kind: ForeignNoteKind::ControlChange,
@@ -133,6 +125,79 @@ impl OutputMidiQueue {
                 drained += 1;
             }
         }
+
+        let free = hex_lattice::foreign::MAX_FOREIGN_OUTPUT_NOTES.saturating_sub(out.len());
+        let ordinary_releases = self
+            .ordinary
+            .as_slice()
+            .iter()
+            .filter(|&&note| Self::is_release_event(note))
+            .count();
+        let reserved_for_priority = self.priority_releases.len();
+        let mut non_release_budget =
+            free.saturating_sub(reserved_for_priority.saturating_add(ordinary_releases));
+
+        // Merge `ordinary` and `priority_releases` in monotonic frame order
+        // (breaking ties in favor of `priority_releases` so frame-0 deferred
+        // releases always drain before current-callback events).
+        let mut retained = hex_lattice::foreign::ForeignOutputEvents::new();
+        let ord_slice = self.ordinary.as_slice();
+        let pri_slice = self.priority_releases.as_slice();
+        let mut ord_i = 0usize;
+        let mut pri_i = 0usize;
+
+        while ord_i < ord_slice.len() || pri_i < pri_slice.len() {
+            // Skip dropped non-release ordinary events up front so their frame
+            // never distorts merge ordering.
+            if ord_i < ord_slice.len()
+                && !Self::is_release_event(ord_slice[ord_i])
+                && non_release_budget == 0
+            {
+                self.dropped_ordinary = self.dropped_ordinary.saturating_add(1);
+                ord_i += 1;
+                continue;
+            }
+
+            let take_priority = match (pri_slice.get(pri_i), ord_slice.get(ord_i)) {
+                (Some(pri), Some(ord)) => pri.frame <= ord.frame,
+                (Some(_), None) => true,
+                (None, Some(_)) => false,
+                (None, None) => break,
+            };
+
+            let (mut note, is_release) = if take_priority {
+                let n = pri_slice[pri_i];
+                pri_i += 1;
+                (n, true)
+            } else {
+                let n = ord_slice[ord_i];
+                ord_i += 1;
+                (n, Self::is_release_event(n))
+            };
+
+            if note.frame < last_frame {
+                note.frame = last_frame;
+            }
+            if is_release {
+                if out.push(note) {
+                    last_frame = note.frame;
+                    drained += 1;
+                } else {
+                    note.frame = 0;
+                    if !retained.push(note) {
+                        self.cleanup_channels |= 1u16 << (note.channel & 0x0f);
+                    }
+                }
+            } else if out.push(note) {
+                last_frame = note.frame;
+                drained += 1;
+                non_release_budget -= 1;
+            } else {
+                self.dropped_ordinary = self.dropped_ordinary.saturating_add(1);
+            }
+        }
+        self.ordinary.clear();
+        self.priority_releases = retained;
         drained
     }
 }
@@ -865,11 +930,15 @@ mod tests {
         }
         assert_eq!(queue.drain_into(&mut full_out), 0);
 
-        // Next callback clears ordinary events but retains the undrained release.
+        // Next callback clears ordinary events and rebases retained releases
+        // to frame 0 so they never carry stale offsets into shorter blocks.
         queue.begin_callback();
         let mut next_out = hex_lattice::foreign::ForeignOutputEvents::new();
         assert_eq!(queue.drain_into(&mut next_out), 1);
-        assert_eq!(next_out.as_slice(), &[release]);
+        assert_eq!(
+            next_out.as_slice(),
+            &[test_note(0, 1, 62, ForeignNoteKind::Off, 0)]
+        );
     }
 
     #[test]
@@ -892,7 +961,7 @@ mod tests {
         }
         assert_ne!(queue.cleanup_channels & (1u16 << 5), 0);
 
-        // Concealed output clears ordinary events ONLY, preserving releases & cleanup_channels.
+        // Concealed output clears non-release ordinary events, rebasing releases to frame 0.
         queue.clear_ordinary();
         assert!(queue.ordinary.is_empty());
         assert_ne!(queue.cleanup_channels & (1u16 << 5), 0);
@@ -901,7 +970,65 @@ mod tests {
         let _ = queue.drain_into(&mut out1);
         let _ = queue.drain_into(&mut out2);
         let drained = [out1.as_slice(), out2.as_slice()].concat();
-        assert!(drained.contains(&release));
+        assert!(drained.contains(&test_note(0, 2, 64, ForeignNoteKind::Off, 0)));
         assert!(drained.contains(&test_note(0, 5, 123, ForeignNoteKind::ControlChange, 0)));
+    }
+
+    #[test]
+    fn clear_ordinary_promotes_non_overflowed_ordinary_releases_without_dropping_them() {
+        let mut queue = OutputMidiQueue::new();
+        // Normal low-traffic segment: NoteOn and NoteOff both sit in `ordinary`.
+        queue.push(test_note(4, 0, 60, ForeignNoteKind::On, 100));
+        queue.push(test_note(20, 0, 60, ForeignNoteKind::Off, 0));
+        queue.push(test_note(22, 1, 64, ForeignNoteKind::ControlChange, 0));
+        queue.push(test_note(24, 2, 123, ForeignNoteKind::ControlChange, 0));
+
+        // Subsequent sub-segment hits transient concealment.
+        queue.clear_ordinary();
+        assert!(queue.ordinary.is_empty());
+
+        // Subsequent event at frame 10 must follow the promoted frame-0 releases monotonically.
+        queue.push(test_note(10, 0, 67, ForeignNoteKind::On, 90));
+        let mut out = hex_lattice::foreign::ForeignOutputEvents::new();
+        assert_eq!(queue.drain_into(&mut out), 4);
+        assert_eq!(
+            out.as_slice(),
+            &[
+                test_note(0, 0, 60, ForeignNoteKind::Off, 0),
+                test_note(0, 1, 64, ForeignNoteKind::ControlChange, 0),
+                test_note(0, 2, 123, ForeignNoteKind::ControlChange, 0),
+                test_note(10, 0, 67, ForeignNoteKind::On, 90),
+            ]
+        );
+    }
+
+    #[test]
+    fn drain_into_emits_monotonic_in_bounds_frames_with_cleanup_and_deferred_releases() {
+        let mut queue = OutputMidiQueue::new();
+        // Force a deferred release at frame 200 and a channel-3 cleanup latch from a 256-frame block.
+        queue.push(test_note(200, 1, 60, ForeignNoteKind::Off, 0));
+        queue.cleanup_channels |= 1u16 << 3;
+        let mut full_out = hex_lattice::foreign::ForeignOutputEvents::new();
+        for i in 0..hex_lattice::foreign::MAX_FOREIGN_OUTPUT_NOTES {
+            assert!(full_out.push(test_note(i as u16, 0, 48, ForeignNoteKind::On, 80)));
+        }
+        assert_eq!(queue.drain_into(&mut full_out), 0);
+
+        // Next callback is shorter (128 frames) and emits an ordinary event at frame 10.
+        queue.begin_callback();
+        queue.push(test_note(10, 0, 72, ForeignNoteKind::On, 100));
+        let mut out = hex_lattice::foreign::ForeignOutputEvents::new();
+        assert_eq!(queue.drain_into(&mut out), 3);
+        let slice = out.as_slice();
+        assert_eq!(
+            slice[0],
+            test_note(0, 3, 123, ForeignNoteKind::ControlChange, 0)
+        );
+        assert_eq!(slice[1], test_note(0, 1, 60, ForeignNoteKind::Off, 0));
+        assert_eq!(slice[2], test_note(10, 0, 72, ForeignNoteKind::On, 100));
+        for pair in slice.windows(2) {
+            assert!(pair[0].frame <= pair[1].frame);
+        }
+        assert!(slice.iter().all(|note| usize::from(note.frame) < 128));
     }
 }
