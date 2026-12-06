@@ -1035,3 +1035,122 @@ int32_t hex_device_abi_v1_entry(uint32_t v, HexAbiVtableV1* vt) {
         buf[0][0]
     );
 }
+
+#[test]
+fn faulted_instrument_clears_occurrences_reports_quiescent_and_faults_on_reset_error() {
+    let tmp = TempDir::new("faulted_inst");
+    let c_fault = r#"
+#include "hex_device_abi_v1.h"
+#include <stdlib.h>
+#include <string.h>
+typedef struct FaultInst { uint32_t calls; uint8_t active; } FaultInst;
+static int32_t d(HexAbiDescriptor* o) {
+    memset(o, 0, sizeof(*o));
+    o->struct_size = (uint32_t)sizeof(*o);
+    o->magic = HEX_PACKAGE_ABI_MAGIC;
+    o->abi_version = HEX_PACKAGE_ABI_VERSION_V1;
+    o->device_kind = HEX_DEVICE_KIND_INSTRUMENT;
+    o->state_version = 1u; o->ui_version = 1u; o->package_major = 1u;
+    o->capabilities = HEX_CAP_INSTRUMENT | HEX_CAP_NOTE_EVENTS | HEX_CAP_ZERO_LATENCY;
+    o->tail_frames = 32u;
+    o->parameter_count = 0u;
+    o->max_state_bytes = 0u;
+    const char* s = "hex.pkg.faultinst";
+    memcpy(o->type_id, s, strlen(s));
+    o->type_id_len = (uint32_t)strlen(s);
+    return HEX_ABI_OK;
+}
+static int32_t pd(uint32_t i, HexAbiParameterDescriptor* o) { (void)i; (void)o; return HEX_ABI_INVALID_ARG; }
+static int32_t c(uint32_t sr, void** out) { (void)sr; *out = calloc(1, sizeof(FaultInst)); return *out ? HEX_ABI_OK : HEX_ABI_ALLOCATION_FAILED; }
+static void x(void* i) { free(i); }
+static int32_t ss(void* i, const uint8_t* b, uint32_t n) { (void)i; (void)b; (void)n; return HEX_ABI_OK; }
+static int32_t gs(const void* i, uint8_t* o, uint32_t cap, uint32_t* n) { (void)i; (void)o; (void)cap; *n = 0u; return HEX_ABI_OK; }
+static int32_t p(void* i, const HexAbiProcessContext* ctx, const float* in_s, float* out_s, const HexAbiParamEvent* pe, const HexAbiNoteEvent* ne) {
+    (void)in_s; (void)pe;
+    FaultInst* st = (FaultInst*)i;
+    st->calls += 1u;
+    if (st->calls >= 2u) { return HEX_ABI_INTERNAL_FAULT; }
+    for (uint32_t ni = 0u; ni < ctx->note_event_count; ++ni) {
+        if (ne && ne[ni].kind == HEX_NOTE_EVENT_ON) st->active = 1u;
+    }
+    float v = st->active ? 0.5f : 0.0f;
+    for (uint32_t f = 0u; f < ctx->frames; ++f) { out_s[2u*f] = v; out_s[2u*f + 1u] = v; }
+    return HEX_ABI_OK;
+}
+int32_t hex_device_abi_v1_entry(uint32_t v, HexAbiVtableV1* vt) {
+    if (v != HEX_PACKAGE_ABI_VERSION_V1 || vt->struct_size != sizeof(*vt)) return HEX_ABI_UNSUPPORTED_ABI;
+    vt->abi_version = v; vt->describe = d; vt->parameter_descriptor = pd; vt->create = c; vt->destroy = x; vt->set_state = ss; vt->get_state = gs; vt->process = p; return HEX_ABI_OK;
+}
+"#;
+    let dylib = compile_inline_fixture(&tmp, "faultinst", c_fault);
+    let def =
+        InstalledPackageInstrument::load_on_control(&dylib, "hex.factory", [0x88; 32]).unwrap();
+    let id = DeviceTypeId::new("hex.pkg.faultinst").unwrap();
+    let defs: [&dyn NativeInstrumentDefinition; 1] = [&def];
+    let reg = NativeInstrumentRegistry::new(&defs).unwrap();
+    let state = reg.default_state(id).unwrap();
+    let tuning = TuningTable::default();
+    let ctx = DevicePreparationContext {
+        sample_rate: 48_000,
+        tuning: &tuning,
+        resources: &EMPTY_DEVICE_RESOURCES,
+    };
+    let factory = reg
+        .prepare_instrument(&state, &ctx)
+        .unwrap()
+        .prepare_mutable_runtime()
+        .unwrap()
+        .unwrap();
+
+    // Case 1: Fault during active note clears active occurrences & reports quiescent,
+    // and follow-up NoteOff still preflights cleanly and renders silence.
+    let mut rt = factory.create_runtime();
+    let on = [NativeInstrumentEvent::NoteOn {
+        frame_offset: 0,
+        occurrence_id: 1,
+        pitch: 60,
+        velocity: 100,
+    }];
+    let mut b1 = [[0.0f32; 2]; 8];
+    rt.preflight_events(&on, 8, &EMPTY_DEVICE_RESOURCES)
+        .unwrap();
+    rt.process_block(&on, &mut b1, &EMPTY_DEVICE_RESOURCES);
+    assert!((b1[0][0] - 0.5).abs() < 1e-6);
+    assert!(!rt.is_quiescent());
+
+    let mut b2 = [[0.0f32; 2]; 8];
+    rt.preflight_events(&[], 8, &EMPTY_DEVICE_RESOURCES)
+        .unwrap();
+    rt.process_block(&[], &mut b2, &EMPTY_DEVICE_RESOURCES);
+    assert!(
+        rt.is_quiescent(),
+        "faulted instrument must report quiescent"
+    );
+    assert_eq!(b2, [[0.0f32; 2]; 8]);
+
+    let off = [NativeInstrumentEvent::NoteOff {
+        frame_offset: 0,
+        occurrence_id: 1,
+    }];
+    rt.preflight_events(&off, 8, &EMPTY_DEVICE_RESOURCES)
+        .unwrap();
+    let mut b3 = [[0.0f32; 2]; 8];
+    rt.process_block(&off, &mut b3, &EMPTY_DEVICE_RESOURCES);
+    assert_eq!(b3, [[0.0f32; 2]; 8]);
+    assert!(rt.is_quiescent());
+
+    // Case 2: If reset()'s flush call faults, runtime remains faulted and silent.
+    let mut rt2 = factory.create_runtime();
+    let mut b4 = [[0.0f32; 2]; 8];
+    rt2.preflight_events(&on, 8, &EMPTY_DEVICE_RESOURCES)
+        .unwrap();
+    rt2.process_block(&on, &mut b4, &EMPTY_DEVICE_RESOURCES);
+    assert!((b4[0][0] - 0.5).abs() < 1e-6);
+    rt2.reset(); // calls == 2 => returns HEX_ABI_INTERNAL_FAULT
+    assert!(rt2.is_quiescent());
+    let mut b5 = [[0.0f32; 2]; 8];
+    rt2.preflight_events(&on, 8, &EMPTY_DEVICE_RESOURCES)
+        .unwrap();
+    rt2.process_block(&on, &mut b5, &EMPTY_DEVICE_RESOURCES);
+    assert_eq!(b5, [[0.0f32; 2]; 8]);
+}
