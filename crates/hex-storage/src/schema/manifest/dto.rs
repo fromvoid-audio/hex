@@ -14,7 +14,7 @@ use hex_project::{
     MAX_ASSETS, MAX_METER_POINTS, MAX_NATIVE_SOURCES, MAX_RETURN_TRACKS, MAX_TEMPO_POINTS,
     MAX_TRACKS, MeterPoint, TempoPoint,
 };
-use serde::{Deserialize, Deserializer, Serialize, de};
+use serde::{Deserialize, Deserializer, Serialize};
 
 fn read_capabilities<'de, D: Deserializer<'de>>(d: D) -> Result<Vec<String>, D::Error> {
     bounded(d, 256)
@@ -104,11 +104,7 @@ fn read_mark_types<'de, D>(deserializer: D) -> Result<Vec<MarkTypeDto>, D::Error
 where
     D: Deserializer<'de>,
 {
-    let items: Vec<MarkTypeDto> = Vec::deserialize(deserializer)?;
-    if items.len() > hex_project::MAX_MARK_TYPES {
-        return Err(de::Error::custom("mark type count exceeds limit"));
-    }
-    Ok(items)
+    bounded(deserializer, hex_project::MAX_MARK_TYPES)
 }
 
 #[derive(Serialize, Deserialize)]
@@ -120,10 +116,18 @@ pub(super) struct FocalRangeDto {
     pub(super) mark_type: Option<u64>,
 }
 
+fn read_focal_ranges<'de, D>(deserializer: D) -> Result<Vec<FocalRangeDto>, D::Error>
+where
+    D: Deserializer<'de>,
+{
+    bounded(deserializer, hex_project::MAX_FOCAL_RANGES_PER_TRACK)
+}
+
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct TrackFocalRangesDto {
     pub(super) track: u64,
+    #[serde(deserialize_with = "read_focal_ranges")]
     pub(super) ranges: Vec<FocalRangeDto>,
 }
 
@@ -131,18 +135,7 @@ fn read_track_focal_ranges<'de, D>(deserializer: D) -> Result<Vec<TrackFocalRang
 where
     D: Deserializer<'de>,
 {
-    let items: Vec<TrackFocalRangesDto> = Vec::deserialize(deserializer)?;
-    if items.len() > MAX_TRACKS {
-        return Err(de::Error::custom(
-            "track focal ranges count exceeds track limit",
-        ));
-    }
-    for entry in &items {
-        if entry.ranges.len() > hex_project::MAX_FOCAL_RANGES_PER_TRACK {
-            return Err(de::Error::custom("track focal range limit exceeded"));
-        }
-    }
-    Ok(items)
+    bounded(deserializer, MAX_TRACKS)
 }
 
 #[derive(Serialize, Deserialize)]
@@ -191,13 +184,7 @@ fn read_track_midi_processors<'de, D>(
 where
     D: Deserializer<'de>,
 {
-    let items: Vec<TrackMidiProcessorDe<'de>> = Vec::deserialize(deserializer)?;
-    if items.len() > MAX_TRACKS {
-        return Err(de::Error::custom(
-            "track midi processor count exceeds limit",
-        ));
-    }
-    Ok(items)
+    bounded(deserializer, MAX_TRACKS)
 }
 
 #[derive(Serialize, Deserialize)]
@@ -211,11 +198,7 @@ fn read_scene_follow_actions<'de, D>(deserializer: D) -> Result<Vec<SceneFollowA
 where
     D: Deserializer<'de>,
 {
-    let items: Vec<SceneFollowActionDto> = Vec::deserialize(deserializer)?;
-    if items.len() > hex_project::MAX_SCENES {
-        return Err(de::Error::custom("scene follow action count exceeds limit"));
-    }
-    Ok(items)
+    bounded(deserializer, hex_project::MAX_SCENES)
 }
 
 #[derive(Serialize)]
