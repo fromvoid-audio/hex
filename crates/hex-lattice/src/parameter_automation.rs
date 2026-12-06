@@ -104,6 +104,13 @@ pub trait NativeParameterAutomation {
         false
     }
 
+    /// Whether `parameter` is supplied as a live transient override rather than
+    /// a compile-time authored automation lane. Providers that support ungranted
+    /// live retargeting validate and apply only parameters flagged here.
+    fn is_live_transient_override(&self, _parameter: ParameterId) -> bool {
+        false
+    }
+
     /// Returns `true` when this provider is backed by a control-prepared
     /// mapping whose emitted values are guaranteed valid against `descriptors`
     /// across `0..frames`, allowing the host to skip redundant full-block

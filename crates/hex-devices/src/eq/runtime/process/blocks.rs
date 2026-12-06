@@ -33,6 +33,12 @@ impl EqRuntime {
         targets: automation::Targets,
         node_overrides: Option<&automation::Nodes>,
     ) {
+        let current_live_mask = node_overrides.map_or(0, |n| n.live_mask);
+        if current_live_mask == 0 && self.live_override_mask != 0 {
+            self.snapshot_scalars();
+            self.refresh_target = true;
+            self.live_override_mask = 0;
+        }
         let automated = !self.configuration.lanes.is_empty() || node_overrides.is_some();
         if !bypassed
             && !frames.is_empty()
@@ -109,8 +115,8 @@ impl EqRuntime {
                     None
                 };
                 let mut dynamic_mask = self.configuration.automated_nodes;
-                if node_overrides.is_some() {
-                    dynamic_mask |= self.configuration.granted_nodes;
+                if let Some(overrides) = node_overrides {
+                    dynamic_mask |= self.configuration.granted_nodes | overrides.mask;
                 }
                 for index in 0..self.configuration.nodes.len() {
                     let is_dynamic = (dynamic_mask & (1_u64 << index)) != 0;

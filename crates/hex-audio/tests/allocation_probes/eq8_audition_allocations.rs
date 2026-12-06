@@ -478,3 +478,100 @@ fn audition_callback_allocations(on_return: bool) -> Result<(), Box<dyn Error>> 
     control.reclaim();
     Ok(())
 }
+
+#[test]
+fn eq_live_transient_batch_validate_process_restore_and_rollback_are_allocation_free()
+-> Result<(), Box<dyn Error>> {
+    use hex_devices::eq::{
+        EQ_DEFINITION, EQ_TYPE_ID, EqState, Node, NodeId, NodeParameter, OUTPUT_GAIN,
+    };
+    use hex_lattice::{
+        DevicePreparationContext, EMPTY_DEVICE_RESOURCES, NativeDeviceDefinition,
+        NativeRuntimeChain, NativeTransientBatch, NativeTransientOperation, NativeTransientValue,
+        PreparedRuntimeInstance, ProcessorChainOwner, ProcessorInstanceIdentity,
+        StageProcessContext, StereoMatrix, TuningTable,
+    };
+
+    let node_id = NodeId::new(1)?;
+    let mut state = EqState::default();
+    state.add(Node::new(node_id, 1_000.0, 0.0, 0)?)?;
+    let encoded = state.encode()?;
+    let identity = ProcessorInstanceIdentity::new(ProcessorChainOwner::Track(1), 7)?;
+    let tuning = TuningTable::default();
+    let factory = EQ_DEFINITION.prepare_runtime_factory(
+        &encoded,
+        &DevicePreparationContext {
+            sample_rate: RATE,
+            tuning: &tuning,
+            resources: &EMPTY_DEVICE_RESOURCES,
+        },
+    )?;
+    let mut chain = NativeRuntimeChain::new_prepared(vec![PreparedRuntimeInstance {
+        modulation: None,
+        automation: Default::default(),
+        meter: Default::default(),
+        owner: identity.owner(),
+        device_id: identity.device_id(),
+        device_type: EQ_TYPE_ID,
+        matrix: StereoMatrix::identity(),
+        bypassed: false,
+        sample_rate: RATE,
+        configuration: Some(Arc::new(encoded)),
+        definition: factory,
+    }])?;
+
+    let batch = NativeTransientBatch::try_from_slice(
+        identity,
+        &[
+            NativeTransientOperation::Set(NativeTransientValue::Parameter {
+                id: node_id.parameter(NodeParameter::Frequency)?,
+                value: ParameterValue::Float(2_400.0),
+            }),
+            NativeTransientOperation::Set(NativeTransientValue::Parameter {
+                id: node_id.parameter(NodeParameter::Gain)?,
+                value: ParameterValue::Float(6.0),
+            }),
+            NativeTransientOperation::Set(NativeTransientValue::Parameter {
+                id: OUTPUT_GAIN,
+                value: ParameterValue::Float(0.8),
+            }),
+        ],
+    )?;
+
+    let mut frames = [[0.25_f32, -0.25_f32]; 256];
+    // Warm up steady state before probing.
+    chain.begin_block();
+    chain.process_block(&mut frames)?;
+    chain.commit_block();
+
+    let mut valid = Ok(false);
+    let mut res = Ok(());
+    let measured = measure(|| {
+        valid = chain.validate_transient_batch(batch);
+        chain.begin_block();
+        res = chain.process_range_tapped_with_context(
+            0..1,
+            &mut frames,
+            StageProcessContext::new(0, None, None).with_transient_batch(Some(&batch)),
+            &mut |_, _, _, _, _, _| {},
+        );
+        chain.commit_block();
+        // Clear restoration
+        chain.begin_block();
+        let _ = chain.process_block(&mut frames);
+        chain.commit_block();
+        // Rollback path
+        chain.begin_block();
+        let _ = chain.process_range_tapped_with_context(
+            0..1,
+            &mut frames,
+            StageProcessContext::new(0, None, None).with_transient_batch(Some(&batch)),
+            &mut |_, _, _, _, _, _| {},
+        );
+        chain.rollback_block();
+    });
+    assert_eq!(valid, Ok(true));
+    res?;
+    assert_zero(measured, "eq live transient batch");
+    Ok(())
+}

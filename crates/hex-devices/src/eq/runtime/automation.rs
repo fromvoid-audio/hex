@@ -67,11 +67,15 @@ struct Patch {
 }
 pub(super) struct Nodes {
     patches: [Option<Patch>; MAX_NODES],
+    pub(super) mask: u64,
+    pub(super) live_mask: u64,
 }
 impl Nodes {
     fn new(config: &Configuration) -> Self {
         let mut nodes = Self {
             patches: [None; MAX_NODES],
+            mask: config.granted_nodes,
+            live_mask: 0,
         };
         // Preparation validates node indices against the bounded canonical nodes.
         for grant in &config.parameters {
@@ -84,6 +88,15 @@ impl Nodes {
             }
         }
         nodes
+    }
+    fn add_live_node_field(&mut self, config: &Configuration, index: usize, field: NodeParameter) {
+        let patch = self.patches[index].get_or_insert(Patch {
+            node: config.nodes[index],
+            mask: 0,
+        });
+        patch.mask |= 1 << field as u8;
+        self.mask |= 1_u64 << index;
+        self.live_mask |= 1_u64 << index;
     }
     pub(super) fn apply(&self, index: usize, node: &mut Node) {
         let Some(patch) = self.patches[index] else {
@@ -129,7 +142,72 @@ pub(super) struct Targets {
     pub(super) mode: u8,
     pub(super) mapped_gain: bool,
 }
+#[derive(Clone, Copy)]
+enum ResolvedBinding {
+    Configured(u16),
+    Live(u8),
+}
+
 impl EqRuntime {
+    pub(super) fn resolve_live_transient_grant(
+        &self,
+        id: ParameterId,
+    ) -> Result<Grant, DeviceContractError> {
+        if id == OUTPUT_GAIN {
+            return Ok(Grant {
+                descriptor: DESCRIPTORS[201],
+                node: None,
+            });
+        }
+        let (identity, field) = NodeId::from_parameter(id)
+            .map_err(|_| DeviceContractError::UnsupportedProcessingClass)?;
+        if !matches!(
+            field,
+            NodeParameter::Frequency
+                | NodeParameter::Gain
+                | NodeParameter::Q
+                | NodeParameter::Slope
+                | NodeParameter::Enabled
+        ) {
+            return Err(DeviceContractError::UnsupportedProcessingClass);
+        }
+        let index = self
+            .configuration
+            .nodes
+            .iter()
+            .position(|node| node.id == identity)
+            .ok_or(DeviceContractError::UnknownParameter)?;
+        if self.configuration.nodes[index].legacy_shelf
+            && matches!(field, NodeParameter::Gain | NodeParameter::Q)
+        {
+            return Err(DeviceContractError::UnsupportedProcessingClass);
+        }
+        Ok(Grant {
+            descriptor: descriptor(identity, field)?,
+            node: Some((index, field)),
+        })
+    }
+
+    fn resolve_grant<'a>(
+        &'a self,
+        binding: ResolvedBinding,
+        live_grants: &'a [Option<Grant>; hex_lattice::MAX_TRANSIENT_BATCH],
+    ) -> Result<Grant, DeviceContractError> {
+        match binding {
+            ResolvedBinding::Configured(index) => self
+                .configuration
+                .parameters
+                .get(usize::from(index))
+                .copied()
+                .ok_or(DeviceContractError::InvalidDescriptor),
+            ResolvedBinding::Live(index) => live_grants
+                .get(usize::from(index))
+                .copied()
+                .flatten()
+                .ok_or(DeviceContractError::InvalidDescriptor),
+        }
+    }
+
     fn frame_clock_state(
         clock: Option<&dyn NativeInstrumentClock>,
         offset: usize,
@@ -204,11 +282,12 @@ impl EqRuntime {
     fn apply_node_readings(
         &self,
         readings: &[Option<ParameterValue>],
-        bindings: &[usize],
+        bindings: &[ResolvedBinding],
+        live_grants: &[Option<Grant>; hex_lattice::MAX_TRANSIENT_BATCH],
         nodes: &mut Nodes,
     ) -> Result<(), DeviceContractError> {
         for (&reading, &binding) in readings.iter().zip(bindings) {
-            let grant = self.configuration.parameters[binding];
+            let grant = self.resolve_grant(binding, live_grants)?;
             if let Some((index, field)) = grant.node
                 && let Some(patch) = nodes.patches[index].as_mut()
             {
@@ -229,34 +308,67 @@ impl EqRuntime {
         bypassed: bool,
     ) -> Result<(), DeviceContractError> {
         let ids = values.parameter_ids();
-        if self.configuration.parameters.is_empty()
-            || ids.len() > self.configuration.parameters.len()
+        if ids.is_empty()
+            || ids.len() > MAX_PARAMETERS_PER_DEVICE
             || ids.windows(2).any(|pair| pair[0] >= pair[1])
         {
             return Err(DeviceContractError::UnsupportedProcessingClass);
         }
-        let mut bindings = [0; MAX_PARAMETERS_PER_DEVICE];
+        let mut bindings = [ResolvedBinding::Configured(0); MAX_PARAMETERS_PER_DEVICE];
+        let mut live_grants = [None; hex_lattice::MAX_TRANSIENT_BATCH];
+        let mut live_count = 0usize;
         let mut has_gain_or_mode = false;
-        for (slot, id) in bindings.iter_mut().zip(ids) {
-            let binding = self
+        let mut preflight_nodes = Nodes::new(&self.configuration);
+        let mut nodes = Nodes::new(&self.configuration);
+        for (slot, &id) in bindings.iter_mut().zip(ids) {
+            let is_live = values.is_live_transient_override(id);
+            match self
                 .configuration
                 .parameters
-                .binary_search_by_key(id, |grant| grant.descriptor.id)
-                .map_err(|_| DeviceContractError::UnsupportedProcessingClass)?;
-            *slot = binding;
-            if self.configuration.parameters[binding].node.is_none() {
-                has_gain_or_mode = true;
+                .binary_search_by_key(&id, |grant| grant.descriptor.id)
+            {
+                Ok(binding) => {
+                    let grant = self.configuration.parameters[binding];
+                    let binding_u16 = u16::try_from(binding)
+                        .map_err(|_| DeviceContractError::InvalidDescriptor)?;
+                    *slot = ResolvedBinding::Configured(binding_u16);
+                    if let Some((index, field)) = grant.node {
+                        if is_live {
+                            preflight_nodes.add_live_node_field(&self.configuration, index, field);
+                            nodes.add_live_node_field(&self.configuration, index, field);
+                        }
+                    } else {
+                        has_gain_or_mode = true;
+                    }
+                }
+                Err(_) => {
+                    if !is_live {
+                        return Err(DeviceContractError::UnsupportedProcessingClass);
+                    }
+                    let grant = self.resolve_live_transient_grant(id)?;
+                    if live_count >= live_grants.len() {
+                        return Err(DeviceContractError::RuntimeBudgetExceeded);
+                    }
+                    live_grants[live_count] = Some(grant);
+                    *slot = ResolvedBinding::Live(live_count as u8);
+                    live_count += 1;
+                    if let Some((index, field)) = grant.node {
+                        preflight_nodes.add_live_node_field(&self.configuration, index, field);
+                        nodes.add_live_node_field(&self.configuration, index, field);
+                    } else {
+                        has_gain_or_mode = true;
+                    }
+                }
             }
         }
         let active_bindings = &bindings[..ids.len()];
-        let mut preflight_nodes = Nodes::new(&self.configuration);
         let mut readings = [None; MAX_PARAMETERS_PER_DEVICE];
         // Preflight every frame offset on the stack before mutating filter
         // histories, gain state, or the caller's audio buffer.
         for offset in 0..frames.len() {
             values.values_at(offset, &mut readings[..ids.len()])?;
             for (&reading, &binding) in readings[..ids.len()].iter().zip(active_bindings) {
-                let grant = self.configuration.parameters[binding];
+                let grant = self.resolve_grant(binding, &live_grants)?;
                 if let Some(value) = reading {
                     grant.descriptor.validate(value)?;
                     if let Some((index, field)) = grant.node
@@ -267,8 +379,16 @@ impl EqRuntime {
                 }
             }
         }
-        let mut nodes = Nodes::new(&self.configuration);
-        let has_nodes = self.configuration.granted_nodes != 0;
+        if nodes.live_mask != 0 {
+            self.snapshot_scalars();
+            self.refresh_target = true;
+            self.live_override_mask = nodes.live_mask;
+        } else if self.live_override_mask != 0 {
+            self.snapshot_scalars();
+            self.refresh_target = true;
+            self.live_override_mask = 0;
+        }
+        let has_nodes = nodes.mask != 0;
         let automated = !self.configuration.lanes.is_empty() || has_nodes;
         let mapped_gain = values.has_sample_rate_modulation(OUTPUT_GAIN);
         if !has_gain_or_mode {
@@ -281,7 +401,12 @@ impl EqRuntime {
             while chunk_start < frames.len() {
                 if has_nodes && self.frame_refreshes_nodes(clock, chunk_start, automated) {
                     values.values_at(chunk_start, &mut readings[..ids.len()])?;
-                    self.apply_node_readings(&readings[..ids.len()], active_bindings, &mut nodes)?;
+                    self.apply_node_readings(
+                        &readings[..ids.len()],
+                        active_bindings,
+                        &live_grants,
+                        &mut nodes,
+                    )?;
                 }
                 let chunk_end =
                     self.next_node_refresh_offset(clock, chunk_start, frames.len(), automated);
@@ -307,7 +432,7 @@ impl EqRuntime {
             let mut authored_gain = false;
             let update_nodes = has_nodes && self.frame_refreshes_nodes(clock, offset, automated);
             for (&reading, &binding) in readings[..ids.len()].iter().zip(active_bindings) {
-                let grant = self.configuration.parameters[binding];
+                let grant = self.resolve_grant(binding, &live_grants)?;
                 if let Some((index, field)) = grant.node {
                     if update_nodes && let Some(patch) = nodes.patches[index].as_mut() {
                         patch.node.set(
@@ -870,3 +995,267 @@ mod node_tests;
 
 #[cfg(test)]
 mod mode_tests;
+
+#[cfg(test)]
+mod live_transient_batch_tests {
+    use super::*;
+    use hex_lattice::{
+        NativeRuntimeChain, NativeTransientBatch, NativeTransientOperation, NativeTransientValue,
+        PreparedProcessorFactory, PreparedRuntimeInstance, ProcessorChainOwner,
+        ProcessorInstanceIdentity, StageProcessContext, StereoMatrix,
+    };
+    use hex_lattice_contract::DeviceAutomationTarget;
+
+    fn eq_chain(state: EqState) -> (NativeRuntimeChain, ProcessorInstanceIdentity) {
+        let identity = ProcessorInstanceIdentity::new(ProcessorChainOwner::Track(1), 42).unwrap();
+        let prepared = PreparedEq::new(state.clone(), 48_000).unwrap();
+        let chain = NativeRuntimeChain::new_prepared(vec![PreparedRuntimeInstance {
+            modulation: None,
+            automation: Default::default(),
+            meter: Default::default(),
+            owner: identity.owner(),
+            device_id: identity.device_id(),
+            device_type: EQ_TYPE_ID,
+            matrix: StereoMatrix::identity(),
+            bypassed: false,
+            sample_rate: 48_000,
+            configuration: Some(Arc::new(state.encode().unwrap())),
+            definition: Some(PreparedProcessorFactory::Owned(Arc::new(prepared))),
+        }])
+        .unwrap();
+        (chain, identity)
+    }
+
+    #[test]
+    fn unautomated_eq_applies_paired_live_batch_smoothly_restores_on_clear_and_rolls_back() {
+        let node_id = NodeId::new(1).unwrap();
+        let mut state = EqState::default();
+        state
+            .add(Node::new(node_id, 1_000.0, 0.0, 0).unwrap())
+            .unwrap();
+        let (mut chain, identity) = eq_chain(state.clone());
+
+        let freq_id = node_id.parameter(NodeParameter::Frequency).unwrap();
+        let gain_id = node_id.parameter(NodeParameter::Gain).unwrap();
+        let q_id = node_id.parameter(NodeParameter::Q).unwrap();
+        let batch = NativeTransientBatch::try_from_slice(
+            identity,
+            &[
+                NativeTransientOperation::Set(NativeTransientValue::Parameter {
+                    id: freq_id,
+                    value: ParameterValue::Float(2_500.0),
+                }),
+                NativeTransientOperation::Set(NativeTransientValue::Parameter {
+                    id: gain_id,
+                    value: ParameterValue::Float(9.0),
+                }),
+                NativeTransientOperation::Set(NativeTransientValue::Parameter {
+                    id: q_id,
+                    value: ParameterValue::Float(2.0),
+                }),
+                NativeTransientOperation::Set(NativeTransientValue::Parameter {
+                    id: OUTPUT_GAIN,
+                    value: ParameterValue::Float(0.75),
+                }),
+            ],
+        )
+        .unwrap();
+        assert_eq!(chain.validate_transient_batch(batch), Ok(true));
+
+        let signal: Vec<StereoFrame> = (0..256)
+            .map(|i| {
+                let p = i as f32 * 0.33;
+                [p.sin() * 0.25, p.cos() * -0.25]
+            })
+            .collect();
+
+        // Warm up steady canonical state (non-pristine).
+        let mut warm = signal.clone();
+        chain.begin_block();
+        chain.process_block(&mut warm).unwrap();
+        chain.commit_block();
+
+        // Verify rollback leaves DSP completely unchanged.
+        let mut rolled = signal.clone();
+        chain.begin_block();
+        chain
+            .process_range_tapped_with_context(
+                0..1,
+                &mut rolled,
+                StageProcessContext::new(0, None, None).with_transient_batch(Some(&batch)),
+                &mut |_, _, _, _, _, _| {},
+            )
+            .unwrap();
+        chain.rollback_block();
+
+        let mut after_rollback = signal.clone();
+        chain.begin_block();
+        chain.process_block(&mut after_rollback).unwrap();
+        chain.commit_block();
+        let (mut reference, _) = eq_chain(state.clone());
+        let mut ref_warm = signal.clone();
+        reference.begin_block();
+        reference.process_block(&mut ref_warm).unwrap();
+        reference.commit_block();
+        let mut ref_next = signal.clone();
+        reference.begin_block();
+        reference.process_block(&mut ref_next).unwrap();
+        reference.commit_block();
+        assert_eq!(
+            after_rollback, ref_next,
+            "rolled-back live transient batch must not mutate committed EQ state"
+        );
+
+        // Apply live transient batch across 4 blocks (~21 ms, past 5 ms coefficient & gain smooth).
+        let mut live_block = signal.clone();
+        for block_idx in 0..4 {
+            live_block.copy_from_slice(&signal);
+            chain.begin_block();
+            chain
+                .process_range_tapped_with_context(
+                    0..1,
+                    &mut live_block,
+                    StageProcessContext::new(0, None, None).with_transient_batch(Some(&batch)),
+                    &mut |_, _, _, _, _, _| {},
+                )
+                .unwrap();
+            chain.commit_block();
+            if block_idx == 0 {
+                assert!(
+                    live_block
+                        .iter()
+                        .all(|f| f[0].is_finite() && f[1].is_finite() && f[0].abs() < 2.0)
+                );
+            }
+        }
+        let mut target_state = state.clone();
+        target_state.nodes[0].frequency_hz = 2_500.0;
+        target_state.nodes[0].gain_db = 9.0;
+        target_state.nodes[0].q = 2.0;
+        target_state.output_gain = 0.75;
+        let (mut target_chain, _) = eq_chain(target_state);
+        let mut target_block = signal.clone();
+        for _ in 0..4 {
+            target_block.copy_from_slice(&signal);
+            target_chain.begin_block();
+            target_chain.process_block(&mut target_block).unwrap();
+            target_chain.commit_block();
+        }
+        let max_target_err = live_block
+            .iter()
+            .zip(&target_block)
+            .map(|(a, b)| (a[0] - b[0]).abs().max((a[1] - b[1]).abs()))
+            .fold(0.0_f32, f32::max);
+        assert!(
+            max_target_err < 1e-3,
+            "settled live transient batch must match target EQ response (max_err={max_target_err})"
+        );
+
+        // Clear live preview (process without batch): must smoothly return to canonical response.
+        let mut cleared_block = signal.clone();
+        let mut ref_cleared = signal.clone();
+        for _ in 0..6 {
+            cleared_block.copy_from_slice(&signal);
+            chain.begin_block();
+            chain.process_block(&mut cleared_block).unwrap();
+            chain.commit_block();
+
+            ref_cleared.copy_from_slice(&signal);
+            reference.begin_block();
+            reference.process_block(&mut ref_cleared).unwrap();
+            reference.commit_block();
+        }
+        let max_restore_err = cleared_block
+            .iter()
+            .zip(&ref_cleared)
+            .map(|(a, b)| (a[0] - b[0]).abs().max((a[1] - b[1]).abs()))
+            .fold(0.0_f32, f32::max);
+        assert!(
+            max_restore_err < 1e-3,
+            "cleared live transient batch must smoothly restore canonical EQ response (max_err={max_restore_err})"
+        );
+    }
+
+    #[test]
+    fn unautomated_eq_rejects_invalid_nan_unknown_node_and_legacy_shelf_fields() {
+        let node_id = NodeId::new(1).unwrap();
+        let mut state = EqState::default();
+        let mut shelf = Node::new(node_id, 200.0, 3.0, 0).unwrap();
+        shelf.kind = NodeKind::LowShelf;
+        shelf.legacy_shelf = true;
+        state.add(shelf).unwrap();
+        let (mut chain, identity) = eq_chain(state);
+
+        // Legacy shelf permits Frequency and Enabled, rejects Gain and Q.
+        let ok_batch = NativeTransientBatch::try_from_slice(
+            identity,
+            &[
+                NativeTransientOperation::Set(NativeTransientValue::Parameter {
+                    id: node_id.parameter(NodeParameter::Frequency).unwrap(),
+                    value: ParameterValue::Float(400.0),
+                }),
+                NativeTransientOperation::Set(NativeTransientValue::Parameter {
+                    id: node_id.parameter(NodeParameter::Enabled).unwrap(),
+                    value: ParameterValue::Bool(false),
+                }),
+            ],
+        )
+        .unwrap();
+        assert_eq!(chain.validate_transient_batch(ok_batch), Ok(true));
+
+        let bad_cases = [
+            NativeTransientOperation::Set(NativeTransientValue::Parameter {
+                id: node_id.parameter(NodeParameter::Gain).unwrap(),
+                value: ParameterValue::Float(6.0),
+            }),
+            NativeTransientOperation::Set(NativeTransientValue::Parameter {
+                id: node_id.parameter(NodeParameter::Q).unwrap(),
+                value: ParameterValue::Float(1.0),
+            }),
+            NativeTransientOperation::Set(NativeTransientValue::Parameter {
+                id: NodeId::new(9)
+                    .unwrap()
+                    .parameter(NodeParameter::Frequency)
+                    .unwrap(),
+                value: ParameterValue::Float(500.0),
+            }),
+            NativeTransientOperation::Set(NativeTransientValue::Parameter {
+                id: MODE,
+                value: ParameterValue::Choice(1),
+            }),
+            NativeTransientOperation::Set(NativeTransientValue::Parameter {
+                id: node_id.parameter(NodeParameter::Frequency).unwrap(),
+                value: ParameterValue::Float(f32::NAN),
+            }),
+            NativeTransientOperation::Set(NativeTransientValue::Parameter {
+                id: node_id.parameter(NodeParameter::Frequency).unwrap(),
+                value: ParameterValue::Float(99_000.0),
+            }),
+            NativeTransientOperation::Set(NativeTransientValue::Parameter {
+                id: OUTPUT_GAIN,
+                value: ParameterValue::Float(-1.0),
+            }),
+            NativeTransientOperation::Clear(DeviceAutomationTarget::Vst3 { parameter: 1 }),
+        ];
+
+        let untouched = [[0.25_f32, -0.5_f32]; 32];
+        for bad_op in bad_cases {
+            let bad_batch = NativeTransientBatch::single(identity, bad_op);
+            assert!(
+                chain.validate_transient_batch(bad_batch).is_err(),
+                "expected invalid batch op {bad_op:?} to be rejected"
+            );
+            let mut frames = untouched;
+            chain.begin_block();
+            let err = chain.process_range_tapped_with_context(
+                0..1,
+                &mut frames,
+                StageProcessContext::new(0, None, None).with_transient_batch(Some(&bad_batch)),
+                &mut |_, _, _, _, _, _| {},
+            );
+            assert!(err.is_err());
+            chain.rollback_block();
+            assert_eq!(frames, untouched);
+        }
+    }
+}

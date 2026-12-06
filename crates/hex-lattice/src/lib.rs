@@ -176,8 +176,9 @@ pub mod ports {
 }
 
 pub use adapters::{
-    ForeignConfigurationContinuation, NativeExternalAutomation, NativeExternalAutomationSet,
-    NativeTransientApplication, NativeTransientInput, NativeTransientProcessing,
+    ForeignConfigurationContinuation, MAX_TRANSIENT_BATCH, NativeExternalAutomation,
+    NativeExternalAutomationSet, NativeTransientApplication, NativeTransientBatch,
+    NativeTransientInput, NativeTransientProcessing,
 };
 pub(crate) use adapters::{OffsetAutomation, OffsetClock};
 pub use registry::{NativeDeviceRegistry, PreparedInstanceState};

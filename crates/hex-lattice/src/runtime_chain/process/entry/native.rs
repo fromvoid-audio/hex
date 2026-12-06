@@ -3,6 +3,7 @@
 use super::*;
 
 impl NativeRuntimeChain {
+    #[allow(clippy::too_many_arguments)]
     pub(super) fn process_native_provider(
         entry: &mut RuntimeEntry,
         frames: &mut [StereoFrame],
@@ -10,21 +11,41 @@ impl NativeRuntimeChain {
         clock: Option<&dyn NativeInstrumentClock>,
         output_clock: Option<&dyn NativeInstrumentClock>,
         input: Option<NativeTransientValue>,
+        batch: Option<&NativeTransientBatch>,
         external: Option<&dyn ExternalParameterAutomation>,
     ) -> Result<(), DeviceContractError> {
+        let host_in_input = input.or_else(|| {
+            batch
+                .and_then(|b| {
+                    b.operation_for(hex_lattice_contract::DeviceAutomationTarget::HostInputGain)
+                })
+                .and_then(NativeTransientOperation::value)
+        });
         let modulates_input = entry.modulates_host_input();
         let values = (modulates_input
             || (!entry.automation.parameter_ids().is_empty() && !entry.automation_frozen))
             .then(|| {
-                entry
-                    .automation
-                    .block_with_optional_external(clock, frames.len(), input, external)
+                entry.automation.block_with_optional_external(
+                    clock,
+                    frames.len(),
+                    host_in_input,
+                    external,
+                )
             })
             .transpose()?;
         let input_stage = values.as_ref().filter(|_| modulates_input);
-        let upstream = values
+        let base_upstream = values
             .as_ref()
             .map(|value| value as &dyn NativeParameterAutomation);
+        let batch_overlay = if let Some(batch) = batch.filter(|_| !entry.automation_frozen) {
+            TransientBatchAutomation::from_batch(base_upstream, batch)?
+        } else {
+            None
+        };
+        let upstream = batch_overlay
+            .as_ref()
+            .map(|overlay| overlay as &dyn NativeParameterAutomation)
+            .or(base_upstream);
         use host_output_gain_ramp::TransientGain;
         let host_values = entry
             .modulates_host_output()

@@ -65,6 +65,29 @@ impl RuntimeOwnership {
             _ => false,
         }
     }
+    pub(super) fn supports_live_transient_parameter(
+        &self,
+        parameter: hex_lattice_contract::ParameterId,
+    ) -> bool {
+        match self {
+            Self::Legacy { primary, scratch } => {
+                primary.supports_parameter_automation(parameter)
+                    && scratch.supports_parameter_automation(parameter)
+            }
+            Self::Owned(value) => value.supports_live_transient_parameter(parameter),
+            _ => false,
+        }
+    }
+    pub(super) fn validate_live_transient_parameter(
+        &self,
+        parameter: hex_lattice_contract::ParameterId,
+        value: hex_lattice_contract::ParameterValue,
+    ) -> Result<(), DeviceContractError> {
+        match self {
+            Self::Owned(runtime) => runtime.validate_live_transient_parameter(parameter, value),
+            _ => Err(DeviceContractError::UnsupportedProcessingClass),
+        }
+    }
     pub(super) fn process_automation(
         &mut self,
         frames: &mut [crate::StereoFrame],

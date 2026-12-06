@@ -294,6 +294,96 @@ impl NativeRuntimeChain {
         Ok(true)
     }
 
+    fn validate_entry_transient_batch(
+        entry: &RuntimeEntry,
+        batch: &NativeTransientBatch,
+    ) -> Result<(), DeviceContractError> {
+        batch.validate_structure()?;
+        if batch.is_empty() {
+            return Ok(());
+        }
+        if entry.powered_off(entry.committed_bypass_ramp) {
+            return Err(DeviceContractError::UnsupportedProcessingClass);
+        }
+        for op in batch.iter() {
+            match op.target() {
+                hex_lattice_contract::DeviceAutomationTarget::Parameter(id) => {
+                    if !entry.matrix.is_identity() {
+                        return Err(DeviceContractError::UnsupportedProcessingClass);
+                    }
+                    if entry.automation.supports_transient_input(op.target())
+                        && entry.runtime.supports_parameter_automation(id)
+                    {
+                        if let Some(value) = op.value() {
+                            entry.automation.validate_input(value)?;
+                        }
+                    } else if entry.runtime.supports_live_transient_parameter(id) {
+                        if let Some(NativeTransientValue::Parameter { value, .. }) = op.value() {
+                            entry.runtime.validate_live_transient_parameter(id, value)?;
+                        }
+                    } else {
+                        return Err(DeviceContractError::UnsupportedProcessingClass);
+                    }
+                }
+                target @ (hex_lattice_contract::DeviceAutomationTarget::HostInputGain
+                | hex_lattice_contract::DeviceAutomationTarget::HostOutputGain) => {
+                    if entry.bypassed {
+                        return Err(DeviceContractError::UnsupportedProcessingClass);
+                    }
+                    if target == hex_lattice_contract::DeviceAutomationTarget::HostOutputGain
+                        && matches!(entry.runtime, RuntimeOwnership::Foreign(_))
+                    {
+                        return Err(DeviceContractError::UnsupportedProcessingClass);
+                    }
+                    if !entry.automation.supports_transient_input(target) {
+                        return Err(DeviceContractError::InvalidDescriptor);
+                    }
+                    if let Some(value) = op.value() {
+                        entry.automation.validate_input(value)?;
+                    }
+                }
+                target @ hex_lattice_contract::DeviceAutomationTarget::HostBypass => {
+                    if !entry.automation.supports_transient_input(target) {
+                        return Err(DeviceContractError::InvalidDescriptor);
+                    }
+                    if let Some(value) = op.value() {
+                        entry.automation.validate_input(value)?;
+                    }
+                }
+                hex_lattice_contract::DeviceAutomationTarget::Vst3 { .. } => {
+                    return Err(DeviceContractError::UnsupportedProcessingClass);
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// Validate a bounded multi-parameter live transient batch against the
+    /// exact prepared current target without mutating the chain.
+    ///
+    /// A missing or frozen instance returns `Ok(false)`. Duplicate targets,
+    /// invalid/out-of-range/NaN values, powered-off instances, or unsupported
+    /// parameters return an error without mutating state.
+    pub fn validate_transient_batch(
+        &self,
+        batch: NativeTransientBatch,
+    ) -> Result<bool, DeviceContractError> {
+        batch.validate_structure()?;
+        let mut matching = self.entries.iter().filter(|entry| {
+            !entry.automation_frozen
+                && entry.owner == batch.identity.owner()
+                && entry.device_id == batch.identity.device_id()
+        });
+        let Some(entry) = matching.next() else {
+            return Ok(false);
+        };
+        if matching.next().is_some() {
+            return Err(DeviceContractError::InvalidDescriptor);
+        }
+        Self::validate_entry_transient_batch(entry, &batch)?;
+        Ok(true)
+    }
+
     /// Drop an armed output override and its trajectory at a lifecycle fence.
     /// Call between render transactions. Missing input during rendering does
     /// not cross this fence; a delivered Clear can settle without its request.
@@ -375,6 +465,7 @@ impl NativeRuntimeChain {
             output_clock,
             foreign,
             mut transient,
+            transient_batch,
             external,
         } = context;
         let mut refuse_foreign = RefuseForeign;
@@ -399,6 +490,22 @@ impl NativeRuntimeChain {
                         > 1
                 {
                     return Err(DeviceContractError::InvalidDescriptor);
+                }
+                if let Some(batch) = transient_batch {
+                    batch.validate_structure()?;
+                    if entries
+                        .iter()
+                        .filter(|entry| {
+                            !entry.automation_frozen
+                                && entry.owner == batch.identity.owner()
+                                && entry.device_id == batch.identity.device_id()
+                        })
+                        .take(2)
+                        .count()
+                        > 1
+                    {
+                        return Err(DeviceContractError::InvalidDescriptor);
+                    }
                 }
                 if let Some(set) = external {
                     for (index, entry) in entries
@@ -430,6 +537,14 @@ impl NativeRuntimeChain {
                                 && entry.device_id == requested.identity.device_id()
                         })
                         .map(|requested| requested.operation);
+                    let batch = transient_batch.filter(|batch| {
+                        !entry.automation_frozen
+                            && entry.owner == batch.identity.owner()
+                            && entry.device_id == batch.identity.device_id()
+                    });
+                    if input.is_some() && batch.is_some() {
+                        return Err(DeviceContractError::InvalidDescriptor);
+                    }
                     if let Some(operation) = input {
                         if !entry
                             .automation
@@ -448,12 +563,20 @@ impl NativeRuntimeChain {
                             return Err(DeviceContractError::UnsupportedProcessingClass);
                         }
                     }
+                    if let Some(batch) = batch {
+                        Self::validate_entry_transient_batch(entry, batch)?;
+                    }
 
-                    if !frames.is_empty()
-                        && !entry.bypassed
-                        && let Some(operation) = input
-                    {
-                        host_output_gain_ramp::stage_transient(entry, operation)?;
+                    if !frames.is_empty() && !entry.bypassed {
+                        if let Some(operation) = input {
+                            host_output_gain_ramp::stage_transient(entry, operation)?;
+                        } else if let Some(operation) = batch.and_then(|batch| {
+                            batch.operation_for(
+                                hex_lattice_contract::DeviceAutomationTarget::HostOutputGain,
+                            )
+                        }) {
+                            host_output_gain_ramp::stage_transient(entry, operation)?;
+                        }
                     }
                     observer(
                         entry.owner,
@@ -489,6 +612,7 @@ impl NativeRuntimeChain {
                             input: input.and_then(NativeTransientOperation::value).filter(
                                 |value| !matches!(value, NativeTransientValue::HostOutputGain(_)),
                             ),
+                            batch,
                             external: window,
                         },
                     )?;

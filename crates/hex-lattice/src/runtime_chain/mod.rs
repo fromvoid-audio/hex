@@ -7,14 +7,16 @@ mod transitions;
 pub use storage::{NativeRuntimeEntryStorage, NativeRuntimeStorage};
 pub use transitions::{NativeInsertTransition, NativeRemovalTransition};
 
-use crate::adapters::{ExternalSegment, OffsetClock, OffsetParameterValues};
+use crate::adapters::{
+    ExternalSegment, OffsetClock, OffsetParameterValues, TransientBatchAutomation,
+};
 use crate::runtime_ownership::RuntimeOwnership;
 use crate::{
     DeviceMeter, ExternalParameterAutomation, ForeignConfigurationContinuation,
     MAX_OWNED_PROCESSOR_PAIR_BYTES, MAX_PROCESSOR_BANK_RUNTIME_BYTES, MAX_PROCESSOR_RUNTIME_BYTES,
     MAX_STATEFUL_PROCESSORS, MainPassDelay, ModulationRuntime, NativeExternalAutomation,
     NativeExternalAutomationSet, NativeInstrumentClock, NativeParameterAutomation,
-    NativeProcessorRuntime, NativeTransientApplication, NativeTransientInput,
+    NativeProcessorRuntime, NativeTransientApplication, NativeTransientBatch, NativeTransientInput,
     NativeTransientOperation, NativeTransientProcessing, NativeTransientValue, NodeSignalPhase,
     OutputTail, OwnedProcessorRuntime, PreparedModulationState, PreparedParameterAutomation,
     PreparedProcessorFactory, PreparedProcessorInstance, PreparedRuntimeInstance,
@@ -33,6 +35,7 @@ pub struct StageProcessContext<'a> {
     pub output_clock: Option<&'a dyn NativeInstrumentClock>,
     pub foreign: Option<&'a mut dyn ForeignProcessors>,
     pub transient: Option<&'a mut NativeTransientProcessing>,
+    pub transient_batch: Option<&'a NativeTransientBatch>,
     pub external: Option<&'a dyn NativeExternalAutomationSet>,
 }
 
@@ -49,6 +52,7 @@ impl<'a> StageProcessContext<'a> {
             output_clock,
             foreign: None,
             transient: None,
+            transient_batch: None,
             external: None,
         }
     }
@@ -62,6 +66,12 @@ impl<'a> StageProcessContext<'a> {
     /// Attach optional live transient parameter input for this stage call.
     pub fn with_transient(mut self, transient: Option<&'a mut NativeTransientProcessing>) -> Self {
         self.transient = transient;
+        self
+    }
+
+    /// Attach an optional bounded live transient preview batch for this stage call.
+    pub fn with_transient_batch(mut self, batch: Option<&'a NativeTransientBatch>) -> Self {
+        self.transient_batch = batch;
         self
     }
 
@@ -79,6 +89,7 @@ pub(crate) struct EntryProcessContext<'a> {
     pub(crate) output_clock: Option<&'a dyn NativeInstrumentClock>,
     pub(crate) foreign: &'a mut dyn ForeignProcessors,
     pub(crate) input: Option<NativeTransientValue>,
+    pub(crate) batch: Option<&'a NativeTransientBatch>,
     pub(crate) external: Option<NativeExternalAutomation<'a>>,
 }
 

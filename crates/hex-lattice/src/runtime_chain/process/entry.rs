@@ -89,6 +89,7 @@ impl NativeRuntimeChain {
                 output_clock,
                 foreign: &mut RefuseForeign,
                 input: None,
+                batch: None,
                 external: None,
             },
         )
@@ -145,8 +146,16 @@ impl NativeRuntimeChain {
             output_clock,
             foreign,
             input,
+            batch,
             external,
         } = context;
+        let bypass_input = input.or_else(|| {
+            batch
+                .and_then(|b| {
+                    b.operation_for(hex_lattice_contract::DeviceAutomationTarget::HostBypass)
+                })
+                .and_then(NativeTransientOperation::value)
+        });
         let is_foreign = matches!(entry.runtime, RuntimeOwnership::Foreign(_));
         let can_smooth = !is_foreign;
         let mut offset = 0usize;
@@ -177,7 +186,7 @@ impl NativeRuntimeChain {
                 let block = entry.automation.block_with_optional_external(
                     clock,
                     frames.len(),
-                    input,
+                    bypass_input,
                     seg.as_ref().map(|s| s as &dyn ExternalParameterAutomation),
                 )?;
                 let first = block.host_bypass_at(offset).unwrap_or(entry.bypassed);
@@ -224,6 +233,7 @@ impl NativeRuntimeChain {
                         .map(|c| c as &dyn NativeInstrumentClock),
                     foreign,
                     input,
+                    batch,
                     external,
                 },
             );
@@ -246,6 +256,7 @@ impl NativeRuntimeChain {
             output_clock,
             foreign,
             input,
+            batch,
             external,
         } = context;
         let aligned = entry.scratch_aligned_dry.is_some();
@@ -271,6 +282,7 @@ impl NativeRuntimeChain {
                     output_clock,
                     foreign,
                     input,
+                    batch,
                     external,
                 },
             );
@@ -316,6 +328,7 @@ impl NativeRuntimeChain {
                         .map(|c| c as &dyn NativeInstrumentClock),
                     foreign,
                     input,
+                    batch,
                     external,
                 },
             );
@@ -363,6 +376,7 @@ impl NativeRuntimeChain {
                     .map(|c| c as &dyn NativeInstrumentClock),
                 foreign,
                 input,
+                batch,
                 external,
             },
         )
@@ -380,6 +394,7 @@ impl NativeRuntimeChain {
             output_clock,
             foreign,
             input,
+            batch,
             external,
         } = context;
         let external = external.filter(|window| {
@@ -428,9 +443,16 @@ impl NativeRuntimeChain {
             }
             return Ok(());
         }
+        let host_in_transient = input.or_else(|| {
+            batch
+                .and_then(|b| {
+                    b.operation_for(hex_lattice_contract::DeviceAutomationTarget::HostInputGain)
+                })
+                .and_then(NativeTransientOperation::value)
+        });
         let modulates_input = entry.modulates_host_input();
         if !entry.bypassed && !is_foreign && !modulates_input {
-            Self::apply_host_gain(entry, frames, clock, true, input, external)?;
+            Self::apply_host_gain(entry, frames, clock, true, host_in_transient, external)?;
         }
         if entry.metering && !modulates_input {
             if is_foreign {
@@ -519,6 +541,7 @@ impl NativeRuntimeChain {
                 clock,
                 output_clock,
                 input,
+                batch,
                 external,
             )?;
         } else if entry.bypassed {
@@ -531,6 +554,7 @@ impl NativeRuntimeChain {
                         clock,
                         output_clock,
                         input,
+                        batch,
                         external,
                     )?;
                 } else {
@@ -558,6 +582,7 @@ impl NativeRuntimeChain {
                                 None,
                                 None,
                                 None,
+                                None,
                             )?;
                         } else {
                             entry.runtime.process_bypassed_with_clock(
@@ -580,6 +605,7 @@ impl NativeRuntimeChain {
                 clock,
                 output_clock,
                 input,
+                batch,
                 external,
             )?;
         }

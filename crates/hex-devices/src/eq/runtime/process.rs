@@ -393,6 +393,7 @@ impl EqRuntime {
             self.rollback.last_frame = self.last_frame;
             self.rollback.fallback_frame = self.fallback_frame;
             self.rollback.refresh_target = self.refresh_target;
+            self.rollback.live_override_mask = self.live_override_mask;
             self.rollback.gain = self.gain;
             self.rollback.mode = self.mode;
             self.rollback.effective_enabled = self.effective_enabled;

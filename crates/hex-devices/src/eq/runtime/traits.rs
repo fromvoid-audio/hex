@@ -49,6 +49,7 @@ impl hex_lattice::OwnedProcessorRuntime for EqRuntime {
             self.last_frame = self.rollback.last_frame;
             self.fallback_frame = self.rollback.fallback_frame;
             self.refresh_target = self.rollback.refresh_target;
+            self.live_override_mask = self.rollback.live_override_mask;
             self.gain = self.rollback.gain;
             self.mode = self.rollback.mode;
             self.effective_enabled = self.rollback.effective_enabled;
@@ -73,6 +74,22 @@ impl hex_lattice::OwnedProcessorRuntime for EqRuntime {
             .parameters
             .binary_search_by_key(&id, |grant| grant.descriptor.id)
             .is_ok()
+    }
+    fn supports_live_transient_parameter(&self, id: ParameterId) -> bool {
+        self.supports_parameter_automation(id) || self.resolve_live_transient_grant(id).is_ok()
+    }
+    fn validate_live_transient_parameter(
+        &self,
+        id: ParameterId,
+        value: ParameterValue,
+    ) -> Result<(), DeviceContractError> {
+        let grant = self.resolve_live_transient_grant(id)?;
+        grant.descriptor.validate(value)?;
+        if let Some((index, field)) = grant.node_slot() {
+            let mut probe = self.configuration.nodes[index];
+            probe.set(field, value)?;
+        }
+        Ok(())
     }
     fn process_block_with_automation(
         &mut self,
@@ -129,6 +146,7 @@ impl hex_lattice::OwnedProcessorRuntime for EqRuntime {
         self.last_frame = None;
         self.fallback_frame = 0;
         self.refresh_target = false;
+        self.live_override_mask = 0;
         self.mode = self.configuration.mode;
         self.gain = self.configuration.gain;
         self.effective_banks = std::array::from_fn(|index| {
@@ -196,6 +214,7 @@ impl hex_lattice::OwnedProcessorRuntime for EqRuntime {
             self.last_frame = old.last_frame;
             self.fallback_frame = old.fallback_frame;
             self.refresh_target = true;
+            self.live_override_mask = 0;
             self.gain = old.gain;
             self.pristine = old.pristine;
             return;
@@ -209,6 +228,7 @@ impl hex_lattice::OwnedProcessorRuntime for EqRuntime {
             self.last_frame = old.last_frame;
             self.fallback_frame = old.fallback_frame;
             self.refresh_target = old.refresh_target;
+            self.live_override_mask = old.live_override_mask;
             self.audition = old.audition;
             self.audition_request = old.audition_request;
             self.audition_mix = old.audition_mix;
@@ -242,6 +262,7 @@ impl hex_lattice::OwnedProcessorRuntime for EqRuntime {
         self.last_frame = old.last_frame;
         self.fallback_frame = old.fallback_frame;
         self.refresh_target = true;
+        self.live_override_mask = 0;
         self.gain = old.gain;
         self.pristine = old.pristine;
     }
