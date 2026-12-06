@@ -68,6 +68,7 @@ struct CompletedEditRing {
     enum : size_t { capacity = hex_instance::HOST_EDIT_COUNT * 2 };
     std::array<CompletedEdit, capacity> entries{};
     std::atomic<uint64_t> written{0}, read{0};
+    std::mutex drain_mutex;
 
     size_t size() const {
         const auto w = written.load(std::memory_order_acquire);
@@ -90,6 +91,7 @@ struct CompletedEditRing {
     }
 
     size_t drain(std::array<CompletedEdit, hex_instance::HOST_EDIT_COUNT>& out) {
+        std::lock_guard<std::mutex> lock(drain_mutex);
         const auto r = read.load(std::memory_order_relaxed);
         const auto w = written.load(std::memory_order_acquire);
         const size_t count = std::min<size_t>(static_cast<size_t>(w - r), out.size());
@@ -174,12 +176,14 @@ struct WorkerState {
     wire::PresentationPlan next_presentation;
 
     // Single live capture slot.
+    std::mutex live_slot_mutex;
     std::atomic<LiveCaptureStage> live_stage{LiveIdle};
     hex_instance::CapturedState live_state{};
     uint32_t live_overflow = 0;
     uint32_t live_failure = 0;
 
     // Single controller parameter page / editor request slot.
+    std::mutex page_slot_mutex;
     std::atomic<PageStage> page_stage{PageIdle};
     hex_instance::ControllerQuery page_query{};
     std::unique_ptr<hex_instance::ControllerParameterPage> parameter_page_storage;
@@ -307,6 +311,7 @@ struct WorkerState {
     bool send_page_reply(int reply_fd, const wire::Config& reply_config,
         uint64_t reply_blocks, uint64_t reply_frames, const wire::Packet& request,
         bool poll, uint64_t& op_counter) {
+        std::lock_guard<std::mutex> page_lock(page_slot_mutex);
         auto state = page_stage.load(std::memory_order_acquire);
         if (!poll) {
             if (state != PageIdle || op_counter == std::numeric_limits<uint64_t>::max() ||
@@ -398,6 +403,7 @@ struct WorkerState {
     bool handle_live_capture(int reply_fd, const wire::Config& reply_config,
         uint64_t reply_blocks, uint64_t reply_frames, const wire::Packet& packet,
         int received, uint64_t& op_counter) {
+        std::lock_guard<std::mutex> live_lock(live_slot_mutex);
         const auto stage = live_stage.load(std::memory_order_acquire);
         if (received == 6) {
             if (stage != LiveIdle || op_counter == std::numeric_limits<uint64_t>::max() ||
