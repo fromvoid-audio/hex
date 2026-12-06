@@ -361,10 +361,11 @@ pub fn channel_from_completed_prefix(
     channel_with_policy(binding, quantum, completed_blocks, false)
 }
 
-/// The native instance wire carries PCM and parameter observations, with no
-/// output MIDI. Up to twelve consecutive deadline misses conceal their quanta
-/// while preserving ordered input and the fixed 2Q alignment of later replies.
-/// A late reply never acknowledges audio, editor gestures or manual parameters.
+/// The native instance wire carries PCM, parameter observations, and validated
+/// output MIDI events. Up to twelve consecutive deadline misses conceal their
+/// quanta while preserving ordered input, fixed 2Q alignment of later replies,
+/// and release MIDI events from discarded stale replies. A late reply never
+/// acknowledges audio, editor gestures or manual parameters.
 pub fn native_pcm_channel_from_completed_prefix(
     binding: Binding,
     quantum: u16,
