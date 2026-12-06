@@ -9,6 +9,7 @@
 #include "pluginterfaces/vst/ivsteditcontroller.h"
 #include "macos_host.hpp"
 #include "macos_parameter_page.hpp"
+#include "macos_parameters.hpp"
 #include "macos_processing.hpp"
 #include "macos_state_stream.hpp"
 #include "pluginterfaces/vst/ivstmessage.h"
