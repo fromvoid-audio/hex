@@ -126,9 +126,27 @@ pub(super) struct Panel {
     pub(super) catalog: Option<CatalogOffer>,
     catalog_lookup: CatalogLookup,
     note: Option<String>,
+    pub(super) focus: Option<gpui::FocusHandle>,
+    pub(super) focused_once: bool,
 }
 
 impl Panel {
+    #[cfg(all(test, feature = "ui-test-support"))]
+    pub(super) fn test_panel(generation: u64, focus: gpui::FocusHandle) -> Self {
+        Self {
+            target: Target::Relink,
+            generation,
+            revision: 0,
+            rows: Vec::new(),
+            search: None,
+            catalog: None,
+            catalog_lookup: CatalogLookup::default(),
+            note: None,
+            focus: Some(focus),
+            focused_once: false,
+        }
+    }
+
     fn resolved(&self) -> BTreeMap<hex_project::AssetId, PathBuf> {
         self.rows
             .iter()
@@ -275,6 +293,8 @@ impl EditorView {
                             catalog: None,
                             catalog_lookup: CatalogLookup::default(),
                             note: None,
+                            focus: Some(cx.focus_handle()),
+                            focused_once: false,
                         });
                         view.status = "locate missing files to open the project".into();
                         view.missing_media_catalog_lookup(cx);
@@ -620,6 +640,8 @@ impl EditorView {
             catalog: None,
             catalog_lookup: CatalogLookup::default(),
             note: None,
+            focus: Some(cx.focus_handle()),
+            focused_once: false,
         });
         self.missing_media_catalog_lookup(cx);
         cx.notify();

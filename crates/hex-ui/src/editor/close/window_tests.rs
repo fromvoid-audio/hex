@@ -927,3 +927,37 @@ fn service_disconnect_clears_in_flight_editor_state_once(cx: &mut TestAppContext
     cx.update_window(handle, |_, window, _| window.remove_window())
         .unwrap();
 }
+
+#[gpui::test]
+fn missing_media_overlay_isolates_space_key_and_claims_focus(cx: &mut TestAppContext) {
+    let (handle, editor) = dirty_replaced_window(cx);
+    let space_event = gpui::KeyDownEvent {
+        keystroke: gpui::Keystroke::parse("space").unwrap(),
+        is_held: false,
+    };
+
+    // H19: missing-media-overlay blocks Space and claims focus on render.
+    cx.update_window(handle, |_, window, cx| {
+        editor.update(cx, |view, cx| {
+            let focus = cx.focus_handle();
+            view.settings.missing_media = Some(super::super::missing_media::Panel::test_panel(
+                view.project_generation,
+                focus.clone(),
+            ));
+            assert!(
+                !view.handle_space_key_down(&space_event, window, cx),
+                "Space must not fire behind missing-media-overlay"
+            );
+            let _ = view.missing_media_overlay(window, cx);
+            assert!(
+                focus.is_focused(window),
+                "missing-media-overlay must focus its tracked focus handle"
+            );
+            view.settings.missing_media = None;
+        });
+    })
+    .unwrap();
+
+    cx.update_window(handle, |_, window, _| window.remove_window())
+        .unwrap();
+}

@@ -98,10 +98,14 @@ impl Render for EditorView {
         self.reconcile_device_action_menu(window, cx);
         super::device_automation::reconcile_visible_windows(self);
         let workspace = self.render_workspace(window, cx);
-        let key_context = if super::device_panel::source_naming(self) {
+        let key_context = if self.device_panel.insert_confirmation.is_some() {
+            "hex_device_confirmation"
+        } else if super::device_panel::source_naming(self) {
             "hex_source_name hex_text_editing"
         } else if super::device_panel::picker_is_open(self) {
             "hex_device_picker_root"
+        } else if self.settings.missing_media.is_some() {
+            "hex_missing_media"
         } else if self.settings.changelog.is_open() {
             "hex_changelog"
         } else if self.settings.issue_report.is_open() {
@@ -223,7 +227,7 @@ impl Render for EditorView {
             .children(self.changelog_overlay(cx))
             .children(self.cpu_profiler_overlay(cx))
             .children(self.issue_report_overlay(cx))
-            .children(self.missing_media_overlay(cx))
+            .children(self.missing_media_overlay(window, cx))
             .children(super::device_panel::picker_overlay(self, window, cx))
             .children(super::device_panel::source_name_overlay(self, cx))
             .children(self.device_insert_confirmation_overlay(window, cx))

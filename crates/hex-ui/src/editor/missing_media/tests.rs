@@ -60,6 +60,8 @@ fn dropping_a_panel_stops_its_queued_folder_search_before_the_first_entry() {
         catalog_lookup: CatalogLookup::default(),
         catalog: None,
         note: None,
+        focus: None,
+        focused_once: false,
     };
     let panel = make_panel();
     let media = panel.rows[0].media.clone();

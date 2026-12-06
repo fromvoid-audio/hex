@@ -103,6 +103,7 @@ impl EditorView {
         }
         self.persistence.service_disconnected = true;
         let mut visible_change = self.automation_close_disconnected(cx);
+        visible_change |= self.cancel_update_on_disconnect(cx);
         if self.state.is_none() {
             let reason = self
                 .service
