@@ -39,7 +39,7 @@ build_commands = [
   ["python3", "scripts/manual.py", "render", "--version", "{version}", "--source", "{git_sha}", "--output", "target/ship-manual"],
   ["python3", "scripts/manual.py", "verify", "--version", "{version}", "--source", "{git_sha}", "--output", "target/ship-manual"],
 ]
-commit_paths = ["docs/manual"]
+commit_paths = ["docs/manual", "Cargo.lock"]
 
 [checks]
 # Runs before building or tagging. For a full repository CI gate, swap in:
