@@ -26,19 +26,23 @@ fn sparse_filter_matches_full_sections_with_residual_and_nonfinite_history() {
     compare(&mut band, 0.0);
     compare(&mut band, 0.25);
 
+    // Non-finite inputs are sanitized by `Biquad::process_tdf2_with_floor`
+    // (introduced in #6653) so sparse and full cascades match bit-for-bit
+    // without poisoning filter history.
     let mut malformed = RuntimeBand::default();
     let mut full = [[0.0; 2]; 4];
     for input in [f64::INFINITY, 0.5, f64::NAN] {
         let expected = filter(input, &malformed.current, &mut full);
         let actual = malformed.filter_channel(0, input);
-        assert!(actual == expected || (actual.is_nan() && expected.is_nan()));
-        assert_eq!(malformed.stages_used, 4);
+        assert_eq!(actual.to_bits(), expected.to_bits());
+        assert_eq!(malformed.history[0], full);
+        assert!(actual.is_finite());
     }
     assert!(
         malformed.history[0]
             .iter()
             .flatten()
-            .all(|value| value.is_nan())
+            .all(|value| value.is_finite())
     );
 }
 
