@@ -669,7 +669,8 @@ mod tests {
                 .is_symlink()
         );
 
-        // 3. Symlink at the temp file path is refused via O_NOFOLLOW without touching its target.
+        // 3. Symlink at a temp file path is refused via O_EXCL|O_NOFOLLOW without touching its target,
+        //    and atomic catalog writes allocate a fresh unique temp file without disturbing it.
         let tmp_dir = tempfile::tempdir().unwrap();
         let tmp_catalog = DevicePackageCatalog::open_and_recover(tmp_dir.path()).unwrap();
         let tmp_target = tmp_dir.path().join("tmp-outside.txt");
@@ -679,14 +680,39 @@ mod tests {
             .join(format!(".catalog-{}.tmp", std::process::id()));
         symlink(&tmp_target, &tmp_path).unwrap();
 
-        let err = tmp_catalog
-            .write_catalog_atomic_unlocked(&empty)
-            .unwrap_err();
+        let err = persistence::open_catalog_temp_file(&tmp_path).unwrap_err();
         assert!(
-            matches!(err, PackageInstallError::Io(ref io_err) if io_err.kind() == io::ErrorKind::InvalidInput),
-            "expected InvalidInput for symlinked temp file, got {err:?}"
+            matches!(
+                err,
+                PackageInstallError::Io(ref io_err)
+                    if matches!(
+                        io_err.kind(),
+                        io::ErrorKind::AlreadyExists | io::ErrorKind::InvalidInput
+                    )
+            ),
+            "expected AlreadyExists/InvalidInput for symlinked temp file, got {err:?}"
         );
         assert_eq!(fs::read(&tmp_target).unwrap(), b"untouched-tmp-target");
-        assert!(!tmp_dir.path().join("catalog.json").exists());
+
+        // 4. FIFO at the staging path never blocks open_catalog_temp_file (O_NONBLOCK|O_EXCL)
+        //    and does not block atomic catalog writes.
+        let fifo_path = tmp_dir.path().join("catalog-staging.fifo");
+        let status = std::process::Command::new("mkfifo")
+            .arg(&fifo_path)
+            .status()
+            .unwrap();
+        assert!(status.success(), "mkfifo failed");
+        let fifo_err = persistence::open_catalog_temp_file(&fifo_path).unwrap_err();
+        assert!(
+            matches!(
+                fifo_err,
+                PackageInstallError::Io(ref io_err)
+                    if io_err.kind() == io::ErrorKind::AlreadyExists
+            ),
+            "expected AlreadyExists immediately for FIFO temp path, got {fifo_err:?}"
+        );
+        tmp_catalog.write_catalog_atomic_unlocked(&empty).unwrap();
+        assert_eq!(fs::read(&tmp_target).unwrap(), b"untouched-tmp-target");
+        assert!(tmp_dir.path().join("catalog.json").is_file());
     }
 }
