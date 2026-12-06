@@ -415,11 +415,17 @@ impl PreparedReadiness {
         // protections survive this replacement, including overlapping pages.
         // Protection is page-granular. After validating the new sample
         // extents above, keep the installed pins for in-page advancement.
-        if !slot.same_pages_as_installed() {
+        let same_pages = self.roles[role.index()].same_pages_as_installed();
+        if !same_pages {
+            if role == ProtectionRole::Active {
+                self.protect_pending_transition_before_active_change(pages);
+            }
+            let slot = &self.roles[role.index()];
             pages
                 .endpoint
                 .replace_protection_sorted(role.mask(), &slot.protected, &slot.wanted);
         }
+        let slot = &mut self.roles[role.index()];
         if slot.pending_protected {
             pages
                 .endpoint
@@ -432,6 +438,20 @@ impl PreparedReadiness {
         slot.pending = None;
         slot.unread = true;
         Ok(ReadinessProgress::InstalledProtected)
+    }
+
+    pub(super) fn protect_pending_transition_before_active_change(
+        &mut self,
+        pages: &mut StreamCallbackPages,
+    ) {
+        let transition = &mut self.roles[ProtectionRole::Transition.index()];
+        if transition.pending.is_some() && !transition.pending_protected {
+            pages.endpoint.protect_present(
+                ProtectionRole::Transition.pending_mask(),
+                &transition.wanted,
+            );
+            transition.pending_protected = true;
+        }
     }
 
     pub(super) fn acknowledge(
@@ -471,14 +491,17 @@ impl PreparedReadiness {
         role: ProtectionRole,
         epoch: u64,
     ) -> bool {
-        let slot = &mut self.roles[role.index()];
-        if slot
+        if self.roles[role.index()]
             .pending
-            .or(slot.installed)
+            .or(self.roles[role.index()].installed)
             .is_none_or(|stamp| stamp.request_epoch != epoch)
         {
             return false;
         }
+        if role == ProtectionRole::Active {
+            self.protect_pending_transition_before_active_change(pages);
+        }
+        let slot = &mut self.roles[role.index()];
         pages
             .endpoint
             .clear_protection_for(role.mask(), &slot.protected);
