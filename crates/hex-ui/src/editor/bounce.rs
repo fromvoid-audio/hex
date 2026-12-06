@@ -1611,4 +1611,114 @@ mod tests {
             assert!(hidden_clips[0].active());
         });
     }
+
+    #[gpui::test]
+    fn group_header_bounce_in_place_collapses_group_to_single_track_and_dims_descendants(
+        cx: &mut TestAppContext,
+    ) {
+        use hex_project::{Command, TrackSelectionIds};
+        use hex_session::service::Request;
+
+        let (handle, editor, _, _, _files) = fixture_with_bounce_media(cx, true);
+        let mut visual = VisualTestContext::from_window(handle, cx);
+        visual.run_until_parked();
+        let children = editor.read_with(&visual, |v, _| {
+            v.state
+                .as_ref()
+                .unwrap()
+                .project
+                .tracks()
+                .iter()
+                .map(hex_project::Track::id)
+                .collect::<Vec<_>>()
+        });
+        assert_eq!(children.len(), 2);
+        editor.update(&mut visual, |v, _| {
+            assert!(v.enqueue(Request::Edit(Command::from(
+                hex_project::TrackCommand::GroupTracks {
+                    tracks: TrackSelectionIds::new(&children).unwrap(),
+                    name: "drums".into(),
+                }
+            ))));
+        });
+        pump(&editor, &mut visual);
+
+        let (group, original) = editor.update(&mut visual, |v, cx| {
+            let p = &v.state.as_ref().unwrap().project;
+            let group = p.tracks()[0].id();
+            assert!(p.tracks()[0].is_group());
+            assert_eq!(p.tracks().len(), 3);
+            // Verify in-place bounce visual dims both the group and its collapsing children.
+            let target = hex_project::BounceTarget::Track(group);
+            let plan = p.plan_arrangement_bounce(&target, true).unwrap();
+            let display = crate::editor::bounce_visual::InPlaceBounceDisplay::from_plan(
+                v.project_generation,
+                p,
+                &target,
+                &plan,
+            )
+            .unwrap();
+            assert!(display.tracks.contains_key(&group));
+            assert!(display.dimmed_descendants.contains(&children[0]));
+            assert!(display.dimmed_descendants.contains(&children[1]));
+            cx.notify();
+            (group, p.snapshot())
+        });
+        visual.run_until_parked();
+
+        let header = visual
+            .debug_bounds(Box::leak(
+                format!("track-name-{}", group.value()).into_boxed_str(),
+            ))
+            .unwrap();
+        visual.simulate_mouse_down(header.center(), MouseButton::Right, Modifiers::default());
+        visual.simulate_mouse_up(header.center(), MouseButton::Right, Modifiers::default());
+        visual.run_until_parked();
+        let index = editor.read_with(&visual, |v, _| {
+            v.interaction
+                .context_menu
+                .as_ref()
+                .unwrap()
+                .items
+                .iter()
+                .position(|item| item.label == "bounce in place")
+                .expect("group header menu offers bounce in place")
+        });
+        for _ in 0..index {
+            visual.simulate_keystrokes("down");
+        }
+        visual.simulate_keystrokes("enter");
+        pump(&editor, &mut visual);
+
+        let collapsed = editor.read_with(&visual, |v, _| {
+            assert!(v.error.is_none(), "{:?}", v.error);
+            assert!(v.persistence.bounce_control.is_none());
+            assert!(v.persistence.in_place_bounce.is_none());
+            let p = &v.state.as_ref().unwrap().project;
+            assert_eq!(p.tracks().len(), 1);
+            let track = p.track(group).unwrap();
+            assert!(!track.is_group());
+            assert_eq!(track.name(), "drums");
+            assert_eq!(track.clips().len(), 1);
+            assert!(track.devices().is_empty());
+            assert!(p.track(children[0]).is_none() && p.track(children[1]).is_none());
+            p.snapshot()
+        });
+        visual.simulate_keystrokes("cmd-z");
+        pump(&editor, &mut visual);
+        editor.read_with(&visual, |v, _| {
+            assert_eq!(
+                v.state.as_ref().unwrap().project.snapshot().tracks,
+                original.tracks
+            );
+        });
+        visual.simulate_keystrokes("cmd-shift-z");
+        pump(&editor, &mut visual);
+        editor.read_with(&visual, |v, _| {
+            assert_eq!(
+                v.state.as_ref().unwrap().project.snapshot().tracks,
+                collapsed.tracks
+            );
+        });
+    }
 }

@@ -420,7 +420,7 @@ with the arrangement timeline focused (and computer midi keyboard off):
 | mixed-range bounce and deactivate | `shift+b` | renders a time selection across multiple selected tracks (including track devices, gain, pan, and selected group submixes once) to one new mixed audio track and deactivates source clips inside the interval |
 | mixed-range bounce (keep originals) | `command+shift+b` | same as `shift+b` while keeping source clips inside the interval active |
 | drag-drop bounce | hold `b` while releasing a clip drag | drops a rendered bounce at the destination while leaving the original clips untouched in place |
-| bounce in place | track-header menu | replaces the entire track's material in place and removes its printed devices (on a group, prints descendants to one new playback child and mutes originals while preserving their clips and devices) |
+| bounce in place | track-header menu | replaces the entire track's material in place and removes its printed devices (on a group, collapses the group and its descendants into a single ordinary track containing the fully bounced group output while keeping the group's mixer, sends, and automation live) |
 
 - **automatic release-tail detection**: clip and whole-track bounces retain up to **30 seconds** of instrument/effect release tail (`-80 dbfs` stereo silence threshold with echo lookahead and 50 ms post-tail margin). bounced clips keep the original clip length on the timeline—drag the right edge out to reveal the rendered tail.
 - per-track bounces render 32-bit float audio pre-mixer so mixer automation, sends, returns, and main processing stay live. press `escape` to cancel an in-progress bounce; one undo restores the full operation.

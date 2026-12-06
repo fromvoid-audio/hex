@@ -13,8 +13,10 @@
 //! along with printed devices (including when a track only has deactivated
 //! clips). Group ranges print the selected subtree at its
 //! post-device tap and adopt one ordinary sibling. Whole groups use the same
-//! tap over the Arrangement extent, then add an ordinary playback child.
-//! Existing group descendants and their Console cells stay in place.
+//! tap over the Arrangement extent, then collapse the group row in place into
+//! a single ordinary track containing the bounced clip, removing all
+//! descendants (and their Console cells) while keeping the group's mixer,
+//! automation, sends, parent group and identity live.
 //! Clip and whole-track bakes retain the bounded release-tail policy. New-track
 //! clip bounces keep the selected span as the clip view; the tail stays in the
 //! rendered file beyond the view end.
@@ -47,7 +49,8 @@ pub enum BounceTarget {
     Clips(Vec<ClipId>),
     /// Complete Arrangement/Console track bake. Requires in-place adoption; never
     /// derives its extent from a current clip or time selection. Groups print
-    /// Arrangement only and retain descendant Console cells.
+    /// their Arrangement submix and collapse in place into a single ordinary
+    /// track, removing all descendants and their Console cells.
     Track(TrackId),
     /// Complete Arrangement/Console track bake across multiple selected tracks
     /// in one atomic history step. Requires in-place adoption; descendants

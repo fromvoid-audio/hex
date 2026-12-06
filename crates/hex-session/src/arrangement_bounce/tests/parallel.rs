@@ -147,17 +147,12 @@ fn parallel_multi_track_in_place_bounce_preserves_pcm_skips_empty_and_undoes_ato
             .instrument()
             .is_some()
     );
-    // Group child is muted and group has a new playback child.
-    assert!(session.project().track(grouped_child).unwrap().muted());
-    assert!(
-        session
-            .project()
-            .tracks()
-            .iter()
-            .any(|t| t.parent_group() == Some(group)
-                && t.id() != grouped_child
-                && !t.clips().is_empty())
-    );
+    // Group collapsed in place into a single ordinary track with the bounced clip;
+    // its child was removed.
+    assert!(session.project().track(grouped_child).is_none());
+    let collapsed = session.project().track(group).unwrap();
+    assert!(!collapsed.is_group());
+    assert_eq!(collapsed.clips().len(), 1);
 
     // Full mix after bouncing all tracks in place matches live mix before bounce.
     let live_after = pcm(prepared, 4_800);
