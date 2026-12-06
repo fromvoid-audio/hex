@@ -294,13 +294,15 @@ mod tests {
             let underlay = coverage.clone();
             let body = crate::section_surface::surface(
                 &*cx,
-                (self.left, 0.5),
-                48.0,
-                crate::section_surface::CHAMFER,
-                hex_project::ElementColor::Orange,
-                false,
-                false,
-                Some(coverage),
+                crate::section_surface::SectionSurfaceSpec {
+                    bounds: (self.left, 0.5),
+                    pixel_width: 48.0,
+                    chamfer: crate::section_surface::CHAMFER,
+                    color: hex_project::ElementColor::Orange,
+                    selected: false,
+                    hovered: false,
+                    coverage: Some(coverage),
+                },
             );
             div()
                 .debug_selector(|| "main-miniature-coverage-oracle".into())

@@ -25,18 +25,28 @@ impl Hover {
     }
 }
 
+/// Visual and geometric inputs for [`surface`].
+pub struct SectionSurfaceSpec {
+    pub bounds: (f32, f32),
+    pub pixel_width: f32,
+    pub chamfer: f32,
+    pub color: ElementColor,
+    pub selected: bool,
+    pub hovered: bool,
+    pub coverage: Option<SectionCoverage>,
+}
+
 /// Main's section body and its opaque header share identity and hover colors.
-#[allow(clippy::too_many_arguments)]
-pub fn surface(
-    theme: impl theme::ThemeSource,
-    (left, width): (f32, f32),
-    pixel_width: f32,
-    chamfer: f32,
-    color: ElementColor,
-    selected: bool,
-    hovered: bool,
-    coverage: Option<SectionCoverage>,
-) -> Div {
+pub fn surface(theme: impl theme::ThemeSource, spec: SectionSurfaceSpec) -> Div {
+    let SectionSurfaceSpec {
+        bounds: (left, width),
+        pixel_width,
+        chamfer,
+        color,
+        selected,
+        hovered,
+        coverage,
+    } = spec;
     let active_theme = theme.active_theme();
     let colors = theme::section_colors(active_theme, color, selected, hovered);
     let hover = theme::section_colors(active_theme, color, selected, true);
