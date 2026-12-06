@@ -161,7 +161,12 @@ pub(super) fn handle(ctx: &mut WorkerDispatch<'_>, request: Request) -> ControlF
                     || ctx.worker.devices.tuning_gesture.snapshot().is_some())
             {
                 Err("finish or cancel the active gesture before grouping clips".into())
-            } else if control.is_cancelled() {
+            } else if control.is_cancelled()
+                || ctx.worker.doc.session.shutdown.load(Ordering::Acquire)
+                || ctx.worker.doc.document_intent.load(Ordering::Acquire)
+                    != ctx.meta.request_document_intent
+            {
+                control.cancel();
                 Err("bounce cancelled".into())
             } else {
                 project_save::bounce_directory(

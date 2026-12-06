@@ -9,17 +9,23 @@ pub(super) enum AdmissionStep {
     Shutdown,
 }
 
+fn is_rate_replacement(request: &Request, session: &Session) -> bool {
+    match request {
+        Request::ChangeProjectSampleRate { .. } => true,
+        Request::Undo => project_rate::history_needs_replacement(session, false),
+        Request::Redo => project_rate::history_needs_replacement(session, true),
+        _ => false,
+    }
+}
+
 fn requires_recovery_flush(request: &Request, session: &Session) -> bool {
     match request {
         Request::SaveNew(_)
         | Request::SaveProjectAs { .. }
         | Request::SaveCurrent
         | Request::SaveCurrentWithFormatUpgrade { .. }
-        | Request::RestartRecovery(_)
-        | Request::ChangeProjectSampleRate { .. } => true,
-        Request::Undo => project_rate::history_needs_replacement(session, false),
-        Request::Redo => project_rate::history_needs_replacement(session, true),
-        other => other.is_project_open(),
+        | Request::RestartRecovery(_) => true,
+        other => other.is_project_open() || is_rate_replacement(other, session),
     }
 }
 
@@ -65,6 +71,7 @@ impl WorkerLoop {
                 },
             lanes:
                 CoreLaneState {
+                    native_automation_take,
                     plugin_recording,
                     recording_barrier,
                     ..
@@ -73,10 +80,18 @@ impl WorkerLoop {
         let revision = *revision;
         let project_generation = *project_generation;
         let mut queued = queued;
-        if !plugin_recording.close_safe() && queued.request.is_project_open() {
-            queued.recording_barrier = Some(recording_barrier::Completion::Failed(
-                "finish or recover the vst3 automation take before replacing the project",
-            ));
+        let replacing_project =
+            queued.request.is_project_open() || is_rate_replacement(&queued.request, session);
+        if replacing_project {
+            if !plugin_recording.close_safe() {
+                queued.recording_barrier = Some(recording_barrier::Completion::Failed(
+                    "finish or recover the vst3 automation take before replacing the project",
+                ));
+            } else if !native_automation_take.close_safe() {
+                queued.recording_barrier = Some(recording_barrier::Completion::Failed(
+                    "finish or recover the device automation take before replacing the project",
+                ));
+            }
         }
         if plugin_recording.editor_active()
             && matches!(
@@ -192,8 +207,8 @@ impl WorkerLoop {
         let defaults_root = defaults_directory.as_deref().map(PathBuf::as_path);
         let recording_barrier_completion = queued.recording_barrier;
         let (request, import_decode) = truncated_import::admit(queued.request);
-        let opening_project = request.is_project_open();
-        let retiring_editor_replacement_failure = if opening_project {
+        let replacing_project = request.is_project_open() || is_rate_replacement(&request, session);
+        let retiring_editor_replacement_failure = if replacing_project {
             events
                 .sampler_edit_audio()
                 .and_then(|sink| sink.retiring_editor_close_blocker())
@@ -299,7 +314,7 @@ impl WorkerLoop {
                 .push(pending.finish(events.sampler_edit_audio(), false));
         }
         let plugin_parameter_observation = request.is_read_only_observation();
-        if opening_project
+        if replacing_project
             && retiring_editor_replacement_failure.is_none()
             && recording_barrier::failure(recording_barrier_completion).is_none()
             && let Some(gain) = pending_sampler_parameter.take()

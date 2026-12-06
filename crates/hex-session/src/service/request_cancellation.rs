@@ -120,6 +120,7 @@ pub(super) struct Sender {
     channel: SyncSender<QueuedRequest>,
     document_intent: Arc<AtomicU64>,
     worker_wake_signal: Arc<WakeSignal>,
+    pending_bounces: std::cell::RefCell<Vec<hex_export::ExportControl>>,
     single_producer: std::marker::PhantomData<std::cell::Cell<()>>,
 }
 impl Sender {
@@ -129,7 +130,13 @@ impl Sender {
             channel,
             document_intent,
             worker_wake_signal: Arc::new(WakeSignal::default()),
+            pending_bounces: std::cell::RefCell::new(Vec::new()),
             single_producer: std::marker::PhantomData,
+        }
+    }
+    pub(super) fn cancel_pending_bounces(&self) {
+        for control in self.pending_bounces.borrow_mut().drain(..) {
+            control.cancel();
         }
     }
     pub(super) fn with_wake_signal(mut self, worker_wake_signal: Arc<WakeSignal>) -> Self {
@@ -195,6 +202,10 @@ impl Sender {
         )
         .then(|| self.device_defaults_directory.clone())
         .flatten();
+        let bounce_control = match &request {
+            Request::BounceArrangement { control, .. } => Some(control.clone()),
+            _ => None,
+        };
         match self.channel.try_send(QueuedRequest {
             native_device_defaults,
             request,
@@ -207,11 +218,17 @@ impl Sender {
             diagnostic_origin: super::diagnostics::DiagnosticOrigin::Submitted,
         }) {
             Ok(()) => {
+                if let Some(control) = bounce_control {
+                    let mut bounces = self.pending_bounces.borrow_mut();
+                    bounces.retain(|existing| !existing.is_cancelled());
+                    bounces.push(control);
+                }
                 if let Some(next) = next {
                     // Cancellation linearizes here, after successful queue
                     // admission and before submit returns. The worker may have
                     // already won its own admission; that remains accepted.
                     self.document_intent.store(next, Ordering::Release);
+                    self.cancel_pending_bounces();
                 }
                 self.worker_wake_signal.notify();
                 Ok(())
@@ -390,5 +407,44 @@ mod tests {
             .unwrap();
         assert_eq!(intent.load(Ordering::Acquire), 1);
         assert_ne!(wake.snapshot(), before);
+    }
+
+    #[test]
+    fn sender_cancels_pending_bounce_controls_on_document_replacement_and_shutdown() {
+        let (channel, _receiver) = mpsc::sync_channel(8);
+        let intent = Arc::new(AtomicU64::new(0));
+        let sender = Sender::new(channel, Arc::clone(&intent));
+
+        let control_open = hex_export::ExportControl::default();
+        sender
+            .submit(Request::BounceArrangement {
+                project_generation: 0,
+                revision: 0,
+                target: hex_project::BounceTarget::Tracks(Vec::new()),
+                in_place: false,
+                adoption: hex_project::BounceAdoption::NewTracks,
+                control: control_open.clone(),
+            })
+            .unwrap();
+        assert!(!control_open.is_cancelled());
+        sender
+            .submit(Request::Open(PathBuf::from("replace.hex")))
+            .unwrap();
+        assert!(control_open.is_cancelled());
+
+        let control_shutdown = hex_export::ExportControl::default();
+        sender
+            .submit(Request::BounceArrangement {
+                project_generation: 1,
+                revision: 0,
+                target: hex_project::BounceTarget::Tracks(Vec::new()),
+                in_place: false,
+                adoption: hex_project::BounceAdoption::NewTracks,
+                control: control_shutdown.clone(),
+            })
+            .unwrap();
+        assert!(!control_shutdown.is_cancelled());
+        sender.cancel_pending_bounces();
+        assert!(control_shutdown.is_cancelled());
     }
 }

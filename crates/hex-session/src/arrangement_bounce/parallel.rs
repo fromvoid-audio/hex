@@ -23,6 +23,7 @@ use std::{
         mpsc,
     },
     thread,
+    time::Duration,
 };
 
 /// Upper bound on concurrent bounce render/verify workers.
@@ -384,14 +385,25 @@ pub(crate) fn run_bounce_plan<R: Send>(
                     }
                 }
             }
-            if first_error.is_some() {
+            if first_error.is_some() || cancelled() {
                 abort.store(true, Ordering::Release);
                 control.cancel();
             }
             if in_flight == 0 {
                 break;
             }
-            match done_rx.recv() {
+            let done = loop {
+                if cancelled() {
+                    abort.store(true, Ordering::Release);
+                    control.cancel();
+                }
+                match done_rx.recv_timeout(Duration::from_millis(10)) {
+                    Ok(done) => break Ok(done),
+                    Err(mpsc::RecvTimeoutError::Timeout) => continue,
+                    Err(mpsc::RecvTimeoutError::Disconnected) => break Err(()),
+                }
+            };
+            match done {
                 Ok(done) => {
                     in_flight -= 1;
                     in_flight_bytes = in_flight_bytes.saturating_sub(done.runtime_bytes);
@@ -481,5 +493,99 @@ mod tests {
         let max_concurrency = effective_max_concurrency(spawned_workers);
         assert_eq!(max_concurrency, 2);
         assert!(max_concurrency < requested_workers);
+    }
+
+    #[test]
+    fn shutdown_cancels_in_flight_parallel_bounce_workers_and_unblocks_done_rx() {
+        use std::sync::{Arc, Barrier};
+        use std::time::Instant;
+
+        let mut session = Session::new(48_000, 16, 48_000 * 60).unwrap();
+        let hex_project::Created::Track(t1) = session
+            .editor
+            .execute(hex_project::Command::from(
+                hex_project::TrackCommand::AddTrack { name: "a".into() },
+            ))
+            .unwrap()
+        else {
+            panic!("expected track t1");
+        };
+        let hex_project::Created::Track(t2) = session
+            .editor
+            .execute(hex_project::Command::from(
+                hex_project::TrackCommand::AddTrack { name: "b".into() },
+            ))
+            .unwrap()
+        else {
+            panic!("expected track t2");
+        };
+        let target = BounceTarget::Tracks(vec![t1, t2]);
+        let plan = vec![
+            BounceTrack {
+                source: hex_project::BounceSource::Arrangement,
+                track: t1,
+                start: 0,
+                end: 48_000,
+                clips: Vec::new(),
+            },
+            BounceTrack {
+                source: hex_project::BounceSource::Arrangement,
+                track: t2,
+                start: 0,
+                end: 48_000,
+                clips: Vec::new(),
+            },
+        ];
+        let dir = std::env::temp_dir().join(format!("hex-bounce-shutdown-{}", std::process::id()));
+        let paths = vec![dir.join("a.wav"), dir.join("b.wav")];
+        let control = hex_export::ExportControl::default();
+        let shutdown = Arc::clone(&session.shutdown);
+        let started = Arc::new(Barrier::new(2));
+        let started_worker = Arc::clone(&started);
+        let killer = thread::spawn(move || {
+            started.wait();
+            shutdown.store(true, Ordering::Release);
+        });
+
+        let mut published = Vec::new();
+        let begin = Instant::now();
+        let result = run_bounce_plan(
+            &session,
+            BouncePlanSpec {
+                target: &target,
+                in_place: false,
+                plan: &plan,
+                paths: &paths,
+                control: &control,
+                resident_frame_budget: None,
+            },
+            &mut published,
+            |_session, _project, _item, _retained, _in_flight| {
+                Ok(PreparedBounceWork {
+                    runtime: (),
+                    runtime_bytes: 0,
+                })
+            },
+            &|_path, _runtime, _project, item, _tails, item_control| {
+                if item.track == t1 {
+                    started_worker.wait();
+                }
+                let deadline = Instant::now() + Duration::from_secs(2);
+                while !item_control.is_cancelled() {
+                    if Instant::now() >= deadline {
+                        return Err("timed out waiting for shutdown cancellation".into());
+                    }
+                    thread::sleep(Duration::from_millis(2));
+                }
+                Err("bounce cancelled".into())
+            },
+        );
+        killer.join().unwrap();
+        assert!(result.is_err());
+        assert!(control.is_cancelled());
+        assert!(
+            begin.elapsed() < Duration::from_secs(1),
+            "shutdown should cancel parallel bounce workers promptly"
+        );
     }
 }
