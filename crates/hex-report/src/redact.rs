@@ -429,14 +429,19 @@ fn scrub_authorization_headers(input: &str) -> String {
 }
 
 fn replace_bounded_identifier(input: &str, needle: &str, replacement: &str) -> String {
-    if needle.is_empty() || !input.contains(needle) {
+    if needle.is_empty() || input.len() < needle.len() {
+        return input.to_owned();
+    }
+    let lower_input = input.to_ascii_lowercase();
+    let lower_needle = needle.to_ascii_lowercase();
+    if !lower_input.contains(&lower_needle) {
         return input.to_owned();
     }
     let bytes = input.as_bytes();
     let needle_len = needle.len();
     let mut out = String::with_capacity(input.len());
     let mut pos = 0;
-    while let Some(offset) = input[pos..].find(needle) {
+    while let Some(offset) = lower_input[pos..].find(&lower_needle) {
         let start = pos + offset;
         let end = start + needle_len;
         let left_ok = start == 0 || !is_ident_char(bytes[start - 1]);
@@ -445,7 +450,7 @@ fn replace_bounded_identifier(input: &str, needle: &str, replacement: &str) -> S
         if left_ok && right_ok {
             out.push_str(replacement);
         } else {
-            out.push_str(needle);
+            out.push_str(&input[start..end]);
         }
         pos = end;
     }
@@ -665,5 +670,20 @@ mod tests {
         assert!(redacted.log_gz_base64.is_none());
         assert_eq!(redacted.log_line_count, 0);
         assert!(!redacted.log_clipped_segments);
+    }
+
+    #[test]
+    fn scrubs_hostnames_and_usernames_case_insensitively_preserving_non_matching_boundaries() {
+        let ctx = RedactionContext::new(
+            Some("/Users/Alice".into()),
+            Some("Alice".into()),
+            Some("Studio-Mac.local".into()),
+        );
+        let raw = "host=STUDIO-MAC.LOCAL user=ALICE and alice@studio-mac.local keep=MyAlice/superStudio-Mac.local";
+        let scrubbed = redact_text(raw, &ctx);
+        assert_eq!(
+            scrubbed,
+            "host=<host> user=<user> and <user>@<host> keep=MyAlice/superStudio-Mac.local"
+        );
     }
 }
