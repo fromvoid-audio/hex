@@ -587,6 +587,11 @@ impl EditorView {
                 .as_ref()
                 .map(|path| path.with_file_name("waveform-threshold.json")),
         );
+        let silence_removal = silence_removal_settings::State::new(
+            theme_preferences_path
+                .as_ref()
+                .map(|path| path.with_file_name("silence-removal.json")),
+        );
         let controller_input = controller_input::ControllerInput::new(
             theme_preferences_path
                 .as_ref()
@@ -632,6 +637,7 @@ impl EditorView {
                 playback: playback_settings,
                 track_defaults,
                 waveform_threshold,
+                silence_removal,
                 tuning: tuning::TuningState::new(cx),
             },
             persistence: domains::PersistenceState::default(),
@@ -684,6 +690,7 @@ impl EditorView {
         view.start_playback_preferences_load(cx);
         view.start_track_defaults_load(cx);
         view.start_waveform_threshold_load(cx);
+        view.start_silence_removal_load(cx);
         view.start_controller_preferences_load(cx);
         view
     }

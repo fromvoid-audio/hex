@@ -18,6 +18,7 @@ mod playback;
 mod project_directory;
 mod recent_devices;
 mod recent_projects;
+mod silence_removal;
 mod storage;
 mod theme;
 mod track_defaults;
@@ -60,6 +61,13 @@ pub use recent_devices::{
 pub use recent_projects::{
     MAX_RECENT_PROJECTS, RecentProjects, load_recent_projects, recent_projects_path,
     save_recent_projects,
+};
+pub use silence_removal::{
+    DEFAULT_MIN_SILENCE_MS, DEFAULT_SILENCE_LEAD_PAD_MS, DEFAULT_SILENCE_THRESHOLD_DBFS,
+    DEFAULT_SILENCE_TRAIL_PAD_MS, MAX_SILENCE_LEAD_PAD_MS, MAX_SILENCE_MS,
+    MAX_SILENCE_THRESHOLD_DBFS, MAX_SILENCE_TRAIL_PAD_MS, MIN_SILENCE_MS,
+    MIN_SILENCE_THRESHOLD_DBFS, SilenceRemovalPreferences, load_silence_removal_preferences,
+    save_silence_removal_preferences, silence_removal_preferences_path,
 };
 pub use storage::{PreferencesError, app_support_dir, app_support_dir_from};
 pub use theme::{
@@ -128,6 +136,10 @@ mod tests {
         assert_eq!(
             waveform_threshold_preferences_path(home),
             base.join("waveform-threshold.json")
+        );
+        assert_eq!(
+            silence_removal_preferences_path(home),
+            base.join("silence-removal.json")
         );
 
         assert!(storage::app_support_dir_with_env(None, None, None, None).is_err());

@@ -186,7 +186,8 @@ fn clip_right_click_toggles_flavor_without_track_insertion(cx: &mut TestAppConte
                     | EditorContextAction::AdaptiveGrid { .. }
                     | EditorContextAction::WaveformDecibels { .. }
                     | EditorContextAction::WaveformZoomToggle { .. }
-            )));
+            ) || (!midi
+                && matches!(&item.action, EditorContextAction::RemoveClipSilence { .. }))));
             assert_eq!(menu.items[0].label, "use accent flavor");
         });
         visual.simulate_keystrokes("enter");
@@ -1112,6 +1113,21 @@ fn write_mono_wav(path: &std::path::Path, rate: u32, samples: &[i16]) {
     std::fs::write(path, wav).unwrap();
 }
 
+fn wait_audio_import_ready(editor: &gpui::Entity<EditorView>, visual: &mut VisualTestContext) {
+    let deadline = crate::test_wait::hang_deadline();
+    loop {
+        visual.run_until_parked();
+        if editor.read_with(&*visual, |view, _| !view.settings.audio_import.is_loading()) {
+            return;
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "audio import settings timed out"
+        );
+        std::thread::sleep(std::time::Duration::from_millis(2));
+    }
+}
+
 #[gpui::test]
 fn remove_silence_context_menu_processes_multi_clip_selection_and_undoes(cx: &mut TestAppContext) {
     use super::super::drag::group_drag_ui_test::{fixture, pump};
@@ -1133,6 +1149,7 @@ fn remove_silence_context_menu_processes_multi_clip_selection_and_undoes(cx: &mu
     let track = editor.read_with(&visual, |view, _| {
         view.state.as_ref().unwrap().project.tracks()[0].id()
     });
+    wait_audio_import_ready(&editor, &mut visual);
     editor.update(&mut visual, |view, _| {
         assert!(view.enqueue(Request::ImportToTrack {
             path: silent_path.clone(),
@@ -1338,6 +1355,338 @@ fn remove_silence_refuses_stale_context_menu_action_and_omits_midi_clips(cx: &mu
     midi_editor.read_with(&midi_visual, |view, _| {
         let menu = view.interaction.context_menu.as_ref().unwrap();
         assert!(!menu.items.iter().any(|item| item.label == "remove silence"));
+    });
+}
+
+#[gpui::test]
+fn remove_silence_processes_multitrack_shift_selection_time_selection_and_tuned_settings(
+    cx: &mut TestAppContext,
+) {
+    use super::super::drag::group_drag_ui_test::{fixture, pump};
+    let (files, handle, editor, _originals) = fixture(cx);
+    let mut visual = VisualTestContext::from_window(handle, cx);
+    let rate = 48_000_u32;
+    let ms = |n: usize| (rate as usize * n) / 1000;
+
+    // Add a second track so we can exercise multi-track clip & time selections.
+    editor.update(&mut visual, |view, _| {
+        assert!(view.enqueue(Request::Edit(Command::from(
+            hex_project::TrackCommand::AddTrack {
+                name: "track 2".into(),
+            }
+        ))));
+    });
+    pump(&editor, &mut visual);
+    let (t1, t2) = editor.read_with(&visual, |view, _| {
+        let tracks = view.state.as_ref().unwrap().project.tracks();
+        (tracks[0].id(), tracks[1].id())
+    });
+
+    // Build fixtures:
+    // - silent_t1: 500ms digital silence on t1 at 400_000
+    // - gapped_t2: 200ms loud + 300ms silence + 200ms loud on t2 at 400_000
+    // - partial_t1: 300ms silence + 200ms loud + 300ms silence + 200ms loud + 200ms silence (1200ms) at 700_000
+    // - noisy_t2: 200ms loud (-6 dBFS) + 250ms quiet (-30 dBFS) + 200ms loud (-6 dBFS) at 700_000
+    let silent_path = files.root().join("mt_silent.wav");
+    write_mono_wav(&silent_path, rate, &vec![0_i16; ms(500)]);
+
+    let mut gapped = Vec::new();
+    gapped.extend(vec![12_000_i16; ms(200)]);
+    gapped.extend(vec![0_i16; ms(300)]);
+    gapped.extend(vec![12_000_i16; ms(200)]);
+    let gapped_path = files.root().join("mt_gapped.wav");
+    write_mono_wav(&gapped_path, rate, &gapped);
+
+    let mut partial = Vec::new();
+    partial.extend(vec![0_i16; ms(300)]);
+    partial.extend(vec![12_000_i16; ms(200)]);
+    partial.extend(vec![0_i16; ms(300)]);
+    partial.extend(vec![12_000_i16; ms(200)]);
+    partial.extend(vec![0_i16; ms(200)]);
+    let partial_path = files.root().join("mt_partial.wav");
+    write_mono_wav(&partial_path, rate, &partial);
+
+    let loud_amp = (10.0_f32.powf(-6.0 / 20.0) * 32_767.0) as i16;
+    let quiet_amp = (10.0_f32.powf(-30.0 / 20.0) * 32_767.0) as i16;
+    let mut noisy = Vec::new();
+    noisy.extend(vec![loud_amp; ms(200)]);
+    noisy.extend(vec![quiet_amp; ms(250)]);
+    noisy.extend(vec![loud_amp; ms(200)]);
+    let noisy_path = files.root().join("mt_noisy.wav");
+    write_mono_wav(&noisy_path, rate, &noisy);
+
+    wait_audio_import_ready(&editor, &mut visual);
+    editor.update(&mut visual, |view, _| {
+        assert!(view.enqueue(Request::ImportToTrack {
+            path: silent_path.clone(),
+            track: t1,
+            start: 400_000,
+        }));
+        assert!(view.enqueue(Request::ImportToTrack {
+            path: gapped_path.clone(),
+            track: t2,
+            start: 400_000,
+        }));
+        assert!(view.enqueue(Request::ImportToTrack {
+            path: partial_path.clone(),
+            track: t1,
+            start: 700_000,
+        }));
+        assert!(view.enqueue(Request::ImportToTrack {
+            path: noisy_path.clone(),
+            track: t2,
+            start: 700_000,
+        }));
+    });
+    pump(&editor, &mut visual);
+
+    let (silent_t1, gapped_t2, partial_t1, noisy_t2) = editor.read_with(&visual, |view, _| {
+        let p = &view.state.as_ref().unwrap().project;
+        let find = |track, start| {
+            p.track(track)
+                .unwrap()
+                .clips()
+                .iter()
+                .find(|c| c.start() == start)
+                .unwrap()
+                .id()
+        };
+        (
+            find(t1, 400_000),
+            find(t2, 400_000),
+            find(t1, 700_000),
+            find(t2, 700_000),
+        )
+    });
+
+    // 1. Multi-track clip selection via Shift+click across t1 and t2, then remove silence.
+    visual.update(|window, cx| {
+        editor.update(cx, |view, cx| {
+            view.select_clip_header(t1, silent_t1, Modifiers::default(), window, cx);
+            view.select_clip_header(
+                t2,
+                gapped_t2,
+                Modifiers {
+                    shift: true,
+                    ..Modifiers::default()
+                },
+                window,
+                cx,
+            );
+        })
+    });
+    visual.run_until_parked();
+    editor.read_with(&visual, |view, _| {
+        let ids = view.selected_clip_ids();
+        assert!(ids.contains(&silent_t1));
+        assert!(ids.contains(&gapped_t2));
+        assert!(!ids.contains(&partial_t1));
+    });
+
+    let multitrack_action = visual.update(|window, cx| {
+        editor.update(cx, |view, cx| {
+            view.open_clip_context_menu(point(px(400.0), px(120.0)), t2, gapped_t2, window, cx);
+            view.interaction
+                .context_menu
+                .as_ref()
+                .unwrap()
+                .items
+                .iter()
+                .find(|item| item.label == "remove silence")
+                .expect("clip menu must offer remove silence for multi-track selection")
+                .action
+                .clone()
+        })
+    });
+    visual.update(|window, cx| {
+        editor.update(cx, |view, cx| {
+            view.select_context_item(multitrack_action, window, cx)
+        })
+    });
+    pump(&editor, &mut visual);
+
+    editor.read_with(&visual, |view, _| {
+        assert!(view.error.is_none(), "{:?}", view.error);
+        let p = &view.state.as_ref().unwrap().project;
+        assert!(p.clip(silent_t1).is_none());
+        let gapped_parts: Vec<_> = p
+            .track(t2)
+            .unwrap()
+            .clips()
+            .iter()
+            .filter(|c| c.start() >= 400_000 && c.start() < 600_000)
+            .collect();
+        assert_eq!(gapped_parts.len(), 2);
+        // Unselected clips at 700_000 remain untouched.
+        assert_eq!(p.clip(partial_t1).unwrap().duration(), ms(1200) as u64);
+    });
+
+    // Undo restores both tracks atomically.
+    editor.update(&mut visual, |view, _| {
+        assert!(view.enqueue(Request::Undo));
+    });
+    pump(&editor, &mut visual);
+    editor.read_with(&visual, |view, _| {
+        let p = &view.state.as_ref().unwrap().project;
+        assert!(p.clip(silent_t1).is_some());
+        assert_eq!(p.clip(gapped_t2).unwrap().duration(), ms(700) as u64);
+    });
+
+    // 2. Time selection across [700_000 + 400ms, 700_000 + 900ms) on t1 only cuts the inner silence
+    //    and preserves the outer 0..300ms and 1000..1200ms silent ends!
+    let range_start = 700_000 + ms(400) as u64;
+    let range_end = 700_000 + ms(900) as u64;
+    editor.update(&mut visual, |view, cx| {
+        view.selected_clip = None;
+        view.interaction.time_selection_project_scope = false;
+        view.interaction.time_selection = Some(super::super::time_selection::TimeSelection {
+            anchor_track: Some(t1),
+            end_track: Some(t1),
+            anchor_frame: range_start,
+            end_frame: range_end,
+        });
+        cx.notify();
+    });
+    visual.run_until_parked();
+
+    // Right-clicking on the overlapping clip must preserve the completed time selection
+    // and offer remove silence scoped to that time range.
+    let range_action = visual.update(|window, cx| {
+        editor.update(cx, |view, cx| {
+            view.open_clip_context_menu(point(px(400.0), px(120.0)), t1, partial_t1, window, cx);
+            assert!(
+                view.normalized_time_selection().is_some(),
+                "opening context menu must preserve completed time selection"
+            );
+            view.interaction
+                .context_menu
+                .as_ref()
+                .unwrap()
+                .items
+                .iter()
+                .find(|item| item.label == "remove silence")
+                .expect("clip menu must offer remove silence for active time selection")
+                .action
+                .clone()
+        })
+    });
+    visual.update(|window, cx| {
+        editor.update(cx, |view, cx| {
+            view.select_context_item(range_action, window, cx)
+        })
+    });
+    pump(&editor, &mut visual);
+
+    editor.read_with(&visual, |view, _| {
+        assert!(view.error.is_none(), "{:?}", view.error);
+        let p = &view.state.as_ref().unwrap().project;
+        let parts: Vec<_> = p
+            .track(t1)
+            .unwrap()
+            .clips()
+            .iter()
+            .filter(|c| c.start() >= 700_000)
+            .collect();
+        assert_eq!(parts.len(), 2);
+        // Leading silence [0..300ms) outside the time range is preserved.
+        assert_eq!(parts[0].start(), 700_000);
+        // Trailing silence [1000..1200ms) outside the time range is preserved.
+        assert_eq!(
+            parts[1].start() + parts[1].duration(),
+            700_000 + ms(1200) as u64
+        );
+    });
+
+    // 3. Settings panel tuning: default -60 dBFS leaves the -30 dBFS gap in noisy_t2 intact,
+    //    while tuning threshold to -20 dBFS cuts it cleanly.
+    editor.update(&mut visual, |view, cx| {
+        view.interaction.time_selection = None;
+        cx.notify();
+    });
+    let default_action = visual.update(|window, cx| {
+        editor.update(cx, |view, cx| {
+            view.open_clip_context_menu(point(px(400.0), px(120.0)), t2, noisy_t2, window, cx);
+            view.interaction
+                .context_menu
+                .as_ref()
+                .unwrap()
+                .items
+                .iter()
+                .find(|item| item.label == "remove silence")
+                .unwrap()
+                .action
+                .clone()
+        })
+    });
+    visual.update(|window, cx| {
+        editor.update(cx, |view, cx| {
+            view.select_context_item(default_action, window, cx)
+        })
+    });
+    pump(&editor, &mut visual);
+    editor.read_with(&visual, |view, _| {
+        let p = &view.state.as_ref().unwrap().project;
+        assert_eq!(p.clip(noisy_t2).unwrap().duration(), ms(650) as u64);
+    });
+
+    // Tune silence threshold to -20 dBFS via silence_removal settings.
+    let wait_silence_settings = |visual: &mut VisualTestContext| {
+        let deadline = crate::test_wait::hang_deadline();
+        loop {
+            visual.run_until_parked();
+            if editor.read_with(&*visual, |view, _| view.settings.silence_removal.is_ready()) {
+                return;
+            }
+            assert!(
+                std::time::Instant::now() < deadline,
+                "silence removal settings timed out"
+            );
+            std::thread::sleep(std::time::Duration::from_millis(2));
+        }
+    };
+    wait_silence_settings(&mut visual);
+    editor.update(&mut visual, |view, cx| {
+        let custom = hex_preferences::SilenceRemovalPreferences::new(-20.0, 150, 10, 40).unwrap();
+        view.save_silence_removal(custom, cx);
+    });
+    wait_silence_settings(&mut visual);
+
+    let tuned_action = visual.update(|window, cx| {
+        editor.update(cx, |view, cx| {
+            view.open_clip_context_menu(point(px(400.0), px(120.0)), t2, noisy_t2, window, cx);
+            view.interaction
+                .context_menu
+                .as_ref()
+                .unwrap()
+                .items
+                .iter()
+                .find(|item| item.label == "remove silence")
+                .unwrap()
+                .action
+                .clone()
+        })
+    });
+    visual.update(|window, cx| {
+        editor.update(cx, |view, cx| {
+            view.select_context_item(tuned_action, window, cx)
+        })
+    });
+    pump(&editor, &mut visual);
+    editor.read_with(&visual, |view, _| {
+        assert!(view.error.is_none(), "{:?}", view.error);
+        let p = &view.state.as_ref().unwrap().project;
+        let parts: Vec<_> = p
+            .track(t2)
+            .unwrap()
+            .clips()
+            .iter()
+            .filter(|c| c.start() >= 700_000)
+            .collect();
+        assert_eq!(
+            parts.len(),
+            2,
+            "tuned -20 dBFS threshold must split the -30 dBFS gap"
+        );
     });
 }
 

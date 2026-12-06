@@ -29,18 +29,30 @@ impl ClipSelection {
         let intent = hex_widgets::RectangleSelectionPolicy::Range.intent(modifiers);
         if let hex_widgets::RectangleSelection::Range { additive } = intent
             && let Some((anchor_track, anchor_clip)) = self.anchor
-            && anchor_track == track
         {
-            let ordered = ordered_clips(project, track);
-            if let Some(a) = ordered.iter().position(|id| *id == anchor_clip)
-                && let Some(b) = ordered.iter().position(|id| *id == clip)
+            if anchor_track == track {
+                let ordered = ordered_clips(project, track);
+                if let Some(a) = ordered.iter().position(|id| *id == anchor_clip)
+                    && let Some(b) = ordered.iter().position(|id| *id == clip)
+                {
+                    let mut members = if additive {
+                        self.members.clone()
+                    } else {
+                        BTreeSet::new()
+                    };
+                    members.extend(&ordered[a.min(b)..=a.max(b)]);
+                    self.apply_members(members);
+                    return;
+                }
+            } else if let Some(range_members) =
+                multi_track_clip_range(project, anchor_track, anchor_clip, track, clip)
             {
                 let mut members = if additive {
                     self.members.clone()
                 } else {
                     BTreeSet::new()
                 };
-                members.extend(&ordered[a.min(b)..=a.max(b)]);
+                members.extend(range_members);
                 self.apply_members(members);
                 return;
             }
@@ -114,6 +126,72 @@ fn ordered_clips(project: &Project, track: TrackId) -> Vec<ClipId> {
         .collect::<Vec<_>>();
     clips.sort_unstable();
     clips.into_iter().map(|(_, id)| id).collect()
+}
+
+fn midi_clip_frame_span(project: &Project, midi: &hex_project::MidiClip) -> Option<(u64, u64)> {
+    let start = project.tempo_map().beat_to_frame(midi.start()).ok()?;
+    let end_raw = midi.start().raw().checked_add(midi.length().raw())?;
+    let end = project
+        .tempo_map()
+        .beat_to_frame(hex_project::BeatTime::from_raw(end_raw))
+        .ok()?;
+    Some((start, end.max(start)))
+}
+
+fn clip_frame_span(
+    project: &Project,
+    track: &hex_project::Track,
+    clip: ClipId,
+) -> Option<(u64, u64)> {
+    if let Some(audio) = track.clips().iter().find(|c| c.id() == clip) {
+        return Some((
+            audio.start(),
+            audio.start().saturating_add(audio.duration()),
+        ));
+    }
+    let midi = track.midi_clips().iter().find(|c| c.id() == clip)?;
+    midi_clip_frame_span(project, midi)
+}
+
+/// Select every clip (audio or MIDI) inside the 2D track × timeline bounding
+/// rectangle spanned by `(anchor_track, anchor_clip)` and `(target_track, target_clip)`.
+fn multi_track_clip_range(
+    project: &Project,
+    anchor_track: TrackId,
+    anchor_clip: ClipId,
+    target_track: TrackId,
+    target_clip: ClipId,
+) -> Option<Vec<ClipId>> {
+    let tracks = project.tracks();
+    let a_idx = tracks.iter().position(|t| t.id() == anchor_track)?;
+    let b_idx = tracks.iter().position(|t| t.id() == target_track)?;
+    let (a_start, a_end) = clip_frame_span(project, &tracks[a_idx], anchor_clip)?;
+    let (b_start, b_end) = clip_frame_span(project, &tracks[b_idx], target_clip)?;
+    let time_min = a_start.min(b_start);
+    let time_max = a_end.max(b_end);
+    let mut selected = Vec::new();
+    for track in &tracks[a_idx.min(b_idx)..=a_idx.max(b_idx)] {
+        for c in track.clips() {
+            let start = c.start();
+            let end = start.saturating_add(c.duration());
+            if c.id() == anchor_clip
+                || c.id() == target_clip
+                || (start < time_max && end > time_min)
+            {
+                selected.push(c.id());
+            }
+        }
+        for c in track.midi_clips() {
+            if c.id() == anchor_clip
+                || c.id() == target_clip
+                || midi_clip_frame_span(project, c)
+                    .is_some_and(|(start, end)| start < time_max && end > time_min)
+            {
+                selected.push(c.id());
+            }
+        }
+    }
+    Some(selected)
 }
 impl EditorView {
     /// Select only actual committed copy births, never the integer ID range.
@@ -468,7 +546,7 @@ mod tests {
         });
     }
     #[gpui::test]
-    fn additive_clip_clicks_toggle_members_and_shift_on_other_track_starts_new_anchor(
+    fn additive_clip_clicks_toggle_members_and_shift_on_other_track_selects_multitrack_range(
         cx: &mut TestAppContext,
     ) {
         let (project, clips, other) = fixture();
@@ -478,6 +556,10 @@ mod tests {
         visual.run_until_parked();
         let command = Modifiers {
             platform: true,
+            ..Modifiers::default()
+        };
+        let shift = Modifiers {
+            shift: true,
             ..Modifiers::default()
         };
         click(&mut visual, clips[1], Modifiers::default());
@@ -509,14 +591,21 @@ mod tests {
             selected(&editor, &mut visual),
             BTreeSet::from([clips[1], clips[3], clips[4]])
         );
-        click(
-            &mut visual,
-            other,
-            Modifiers {
-                shift: true,
-                ..Modifiers::default()
-            },
+        // Anchor is now clips[2] on track 0 ([72_000, 96_000)); Shift+clicking `other`
+        // ([0, 24_000) on track 1) selects the 2D multi-track rectangle [0, 96_000) across both tracks.
+        click(&mut visual, other, shift);
+        assert_eq!(
+            selected(&editor, &mut visual),
+            BTreeSet::from([clips[0], clips[1], clips[2], other])
         );
+        // Repeated Shift+click back on clips[0] keeps the anchor on clips[2] and shrinks to track 0.
+        click(&mut visual, clips[0], shift);
+        assert_eq!(
+            selected(&editor, &mut visual),
+            BTreeSet::from([clips[0], clips[1], clips[2]])
+        );
+        // Plain click on `other` followed by Command+click clears selection cleanly.
+        click(&mut visual, other, Modifiers::default());
         assert_eq!(selected(&editor, &mut visual), BTreeSet::from([other]));
         click(&mut visual, other, command);
         assert!(selected(&editor, &mut visual).is_empty());
@@ -524,14 +613,7 @@ mod tests {
             assert_eq!(view.status, "0 clips selected")
         });
         click(&mut visual, clips[0], Modifiers::default());
-        click(
-            &mut visual,
-            clips[4],
-            Modifiers {
-                shift: true,
-                ..Modifiers::default()
-            },
-        );
+        click(&mut visual, clips[4], shift);
         let lane = visual
             .debug_bounds(Box::leak(
                 format!("arrangement-lane-{}", target.value()).into_boxed_str(),

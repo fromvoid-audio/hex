@@ -308,6 +308,8 @@ pub(super) fn handle(ctx: &mut WorkerDispatch<'_>, request: Request) -> ControlF
             project_generation: expected_generation,
             revision: expected_revision,
             clips,
+            time_range,
+            config,
         } => {
             if expected_generation != ctx.worker.doc.project_generation
                 || super::super::reconcile_barrier_revision(
@@ -325,7 +327,8 @@ pub(super) fn handle(ctx: &mut WorkerDispatch<'_>, request: Request) -> ControlF
                 );
                 let planned = ctx.worker.doc.session.plan_remove_clip_silence(
                     &clips,
-                    crate::remove_silence::SilenceScanConfig::default(),
+                    time_range,
+                    config,
                     || cancellation.is_cancelled(),
                 );
                 match planned {
@@ -335,7 +338,8 @@ pub(super) fn handle(ctx: &mut WorkerDispatch<'_>, request: Request) -> ControlF
                             &plans,
                         );
                         if !summary.changed() {
-                            ctx.outcome.status = Some(summary.status_message());
+                            ctx.outcome.status =
+                                Some(summary.status_message_for_scope(time_range.is_some()));
                         } else {
                             match resident_audio::execute_command(
                                 &mut ctx.worker.doc.session,
@@ -367,7 +371,9 @@ pub(super) fn handle(ctx: &mut WorkerDispatch<'_>, request: Request) -> ControlF
                                 Ok((_, prepared)) => {
                                     ctx.worker.doc.unsaved = true;
                                     ctx.outcome.canonical.replacement_revision = Some(prepared);
-                                    ctx.outcome.status = Some(summary.status_message());
+                                    ctx.outcome.status = Some(
+                                        summary.status_message_for_scope(time_range.is_some()),
+                                    );
                                 }
                                 Err(reason) => ctx.outcome.error = Some(reason.to_string()),
                             }

@@ -143,7 +143,9 @@ impl EditorView {
                 generation,
                 revision,
                 clips,
-            } => self.perform_remove_clip_silence(generation, revision, clips, window, cx),
+                time_range,
+            } => self
+                .perform_remove_clip_silence(generation, revision, clips, time_range, window, cx),
             EditorContextAction::ClearMutedClips {
                 generation,
                 revision,
@@ -319,6 +321,7 @@ impl EditorView {
         generation: u64,
         revision: u64,
         clips: Vec<ClipId>,
+        time_range: Option<(u64, u64)>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -328,6 +331,7 @@ impl EditorView {
             return;
         }
         if !clips.is_empty()
+            && time_range.is_none_or(|(start, end)| start < end)
             && generation == self.project_generation
             && self.state.as_ref().is_some_and(|state| {
                 state.revision == revision
@@ -336,11 +340,14 @@ impl EditorView {
             && !self.edit_pending()
             && device_panel::finalize_controls(self, cx)
         {
+            let config = self.settings.silence_removal.active_scan_config();
             self.focus.focus(window);
             self.enqueue(Request::RemoveClipSilence {
                 project_generation: generation,
                 revision,
                 clips,
+                time_range,
+                config,
             });
             cx.notify();
         }
@@ -508,6 +515,7 @@ impl EditorView {
                     generation,
                     revision,
                     clips,
+                    ..
                 } => {
                     *generation != self.project_generation
                         || self.state.as_ref().is_none_or(|s| {
