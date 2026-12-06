@@ -124,10 +124,15 @@ impl CpuMeter {
     }
 
     /// Reset peak/history and anchor the deadline-miss baseline for `source`
-    /// (even before the first `observe` poll), preserving monotonic raw counters.
+    /// (even before the first `observe` poll). When `source` changes (or is
+    /// `None`), also clears cumulative timing counters so a replacement output
+    /// cannot underflow against the previous output's monotonic counters.
     pub fn reset_for_source(&mut self, source: Option<u64>, misses: u64) {
-        if let Some(id) = source {
-            self.source = Some(id);
+        if self.source != source {
+            *self = Self {
+                source,
+                ..Self::default()
+            };
         }
         self.reset(misses);
     }
@@ -381,5 +386,34 @@ mod tests {
         meter.reset_for_source(Some(8), 2);
         assert_eq!(meter.misses_since_reset(Some(8), 2), 0);
         assert_eq!(meter.misses_since_reset(Some(8), 6), 4);
+    }
+
+    #[test]
+    fn reset_for_source_on_replacement_output_clears_cumulative_counters_without_spike() {
+        let now = Instant::now();
+        let mut meter = CpuMeter::default();
+        meter.observe(Some((1, sample(500_000, 1_000_000, 5000), 2)), now);
+        assert_eq!(meter.label(), "cpu 50%");
+
+        // Audio output is replaced with id=2 (fresh small counters), and the user
+        // clicks Reset before the next observe tick arrives.
+        meter.reset_for_source(Some(2), 0);
+        assert_eq!(meter.average_percent(), None);
+        meter.observe(
+            Some((2, sample(10, 100, 1000), 0)),
+            now + Duration::from_millis(10),
+        );
+        assert_eq!(
+            meter.label(),
+            "cpu 10%",
+            "replacement output after reset_for_source must compute 10%, not wrapping_sub spike"
+        );
+        let point = meter.history().samples().next().unwrap();
+        assert!((point.average_pct - 10.0).abs() < 0.01);
+
+        // Resetting with None clears the active source and resets state cleanly.
+        meter.reset_for_source(None, 0);
+        assert_eq!(meter.average_percent(), None);
+        assert_eq!(meter.label(), "cpu —");
     }
 }
