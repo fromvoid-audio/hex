@@ -1,0 +1,309 @@
+//! Device handoff metadata construction quotes and mutable-track continuity queries.
+
+use super::*;
+
+impl PreparedRevision {
+    /// Preallocation quote for ordinary compilation's complete predecessor evidence. Counts
+    /// canonical source/state backing conservatively, including shared duplicates. One additional
+    /// same-project descriptor set is reserved for tuning-continuation validation scratch; this
+    /// construction-only allowance does not multiply retained inventory. Native source program
+    /// construction is separately quoted once, including retained/temporary overlap. Actual Vec
+    /// capacities are checked after construction. Legacy closed compilation is unchanged.
+    pub fn device_handoff_metadata_construction_bytes(project: &Project) -> Result<usize, Invalid> {
+        Self::device_handoff_metadata_construction_bytes_with_input(project, None)
+    }
+
+    /// Ordinary construction with one optional source-owned automation target.
+    pub fn device_handoff_metadata_construction_bytes_with_input(
+        project: &Project,
+        native_input: Option<crate::NativeParameterInputTarget>,
+    ) -> Result<usize, Invalid> {
+        let bytes = (|| {
+            let mut bytes = project
+                .tracks()
+                .len()
+                .checked_mul(std::mem::size_of::<PreparedMutableTrackRevision>())?;
+            for track in project.tracks() {
+                bytes = bytes.checked_add(
+                    track
+                        .devices()
+                        .len()
+                        .checked_mul(std::mem::size_of::<PreparedDeviceIdentity>())?,
+                )?;
+                for device in track.instrument().into_iter().chain(track.devices()) {
+                    bytes = bytes.checked_add(device.state().retained_control_metadata_bytes()?)?;
+                }
+                let source = project.track(project.midi_source_track(track.id()))?;
+                bytes = bytes.checked_add(
+                    source
+                        .midi_clips()
+                        .len()
+                        .checked_mul(std::mem::size_of::<PreparedArrangementMidiSource>())?,
+                )?;
+                for clip in source.midi_clips() {
+                    bytes = bytes
+                        .checked_add(clip.source_identity().retained_control_metadata_bytes()?)?;
+                }
+            }
+            bytes
+                .checked_add(authored_midi::construction_bytes(project).ok()?)?
+                .checked_add(crate::PreparedSourceRouting::construction_bytes(project))?
+                .checked_add(crate::source_effect_stage::metadata::construction_bytes(
+                    project,
+                    native_input,
+                )?)
+        })();
+        let programs = crate::foreign_automation::candidate::quote_instruments(project)
+            .map_err(|_| Invalid("vst3 instrument automation reservation overflow"))?;
+        let candidate = bytes
+            .and_then(|bytes| bytes.checked_add(programs))
+            .ok_or(Invalid("device handoff metadata byte count overflow"))?;
+        // Tuning continuation validates same_except_tuning before rebuilding predecessor
+        // descriptors. It may coexist with the candidate; reserve that finite worst case even
+        // when this generic preparation call does not know whether validation will be requested.
+        let predecessor_validation_scratch = candidate;
+        let native_programs = PreparedSessionInventory::instrument_automation_construction_bytes(
+            project,
+            native_input,
+        )?;
+        candidate
+            .checked_add(predecessor_validation_scratch)
+            .and_then(|bytes| bytes.checked_add(native_programs))
+            .ok_or(Invalid("device handoff construction byte count overflow"))
+    }
+
+    /// Actual ordinary predecessor-evidence capacity. This conservative control-metadata
+    /// allowance is retained per immutable graph until control destroys that graph, independently
+    /// of migrating source leases. It is not a closed constructor or shared-allocation proof.
+    pub(crate) fn device_handoff_metadata_bytes(&self) -> Result<usize, crate::AudioStorageError> {
+        if self.device_resource_scope.is_none() {
+            return Ok(0);
+        }
+        let bytes = (|| {
+            let mut bytes = self
+                .mutable_track_revisions
+                .capacity()
+                .checked_mul(std::mem::size_of::<PreparedMutableTrackRevision>())?;
+            for track in &self.mutable_track_revisions {
+                bytes = bytes.checked_add(
+                    track
+                        .effects
+                        .capacity()
+                        .checked_mul(std::mem::size_of::<PreparedDeviceIdentity>())?,
+                )?;
+                bytes = bytes.checked_add(
+                    track
+                        .arrangement_midi_sources
+                        .capacity()
+                        .checked_mul(std::mem::size_of::<PreparedArrangementMidiSource>())?,
+                )?;
+                for device in track.instrument.iter().chain(&track.effects) {
+                    bytes = bytes.checked_add(device.state.retained_control_metadata_bytes()?)?;
+                }
+                for clip in &track.arrangement_midi_sources {
+                    bytes = bytes.checked_add(clip.source.retained_control_metadata_bytes()?)?;
+                }
+            }
+            for track in &self.arrangement().tracks {
+                if let Some(program) = track
+                    .foreign_instrument
+                    .as_ref()
+                    .and_then(|instrument| instrument.automation.foreign())
+                {
+                    bytes = bytes.checked_add(program.storage_bytes())?;
+                }
+            }
+            bytes
+                .checked_add(authored_midi::retained_bytes(&self.authored_midi_sources)?)?
+                .checked_add(self.source_routing.retained_bytes())?
+                .checked_add(crate::source_effect_stage::metadata::retained_bytes(
+                    &self.arrangement().source_effects,
+                )?)
+        })();
+        bytes.ok_or(crate::AudioStorageError::Overflow)
+    }
+
+    /// An authored slot discontinuity permits suppression of pre-cut gates, never chasing them.
+    /// Both graphs need ordinary complete evidence; absent legacy evidence grants no exception.
+    pub(crate) fn fresh_mutable_device_install(&self, candidate: &Self, track: TrackId) -> bool {
+        if self.device_resource_scope.is_none()
+            || candidate.device_resource_scope.is_none()
+            || self.arrangement.shared_contexts().tuning_identity()
+                != candidate.arrangement.shared_contexts().tuning_identity()
+        {
+            return false;
+        }
+        let Some(new) = candidate.mutable_track_revision(track) else {
+            return false;
+        };
+        let Some(new_device) = new.instrument.as_ref().filter(|device| !device.bypassed) else {
+            return false;
+        };
+        let Some(old) = self.mutable_track_revision(track) else {
+            // Complete ordinary evidence distinguishes a genuinely new canonical track.
+            return !self
+                .arrangement
+                .tracks()
+                .iter()
+                .any(|old| old.canonical_track_id() == Some(track));
+        };
+        old.instrument.as_ref().is_none_or(|device| {
+            device.bypassed || device.id != new_device.id || device.state != new_device.state
+        })
+    }
+
+    /// Missing DSP history is suppressed for a genuinely added/restored or newly enabled
+    /// authored note. Complete evidence prevents a moved clip or an old note outside playback
+    /// markers from being mistaken for a new note. This grants no voice/history continuity.
+    pub(crate) fn newly_authored_mutable_note(
+        &self,
+        candidate: &Self,
+        key: crate::mutable_instrument::MutableOccurrenceKey,
+        session: bool,
+    ) -> bool {
+        if self.device_resource_scope.is_none()
+            || candidate.device_resource_scope.is_none()
+            || !self.mutable_track_topology_matches(candidate, key.track)
+        {
+            return false;
+        }
+        let source = |revision: &Self| {
+            revision
+                .mutable_track_revision(key.track)
+                .map(|track| track.midi_source_track)
+        };
+        let (Some(old_root), Some(new_root)) = (source(self), source(candidate)) else {
+            return false;
+        };
+        old_root == new_root
+            && authored_midi::newly_authored(
+                &self.authored_midi_sources,
+                &candidate.authored_midi_sources,
+                key.clip,
+                key.note,
+                new_root,
+                session,
+            )
+    }
+
+    /// Exact authored inactivity for an existing prepared MIDI instance. Missing
+    /// or deleted clips retain their separate handoff policy. Routed sources
+    /// are queried through their destination's canonical descriptor.
+    pub(crate) fn midi_clip_inactive(&self, track: TrackId, clip: hex_project::ClipId) -> bool {
+        if let Some(clip) = self.session.midi_clip_for_track(clip, track) {
+            return !clip.active;
+        }
+        self.mutable_track_revision(track)
+            .and_then(|track| {
+                track
+                    .arrangement_midi_sources
+                    .binary_search_by_key(&clip, |source| source.id)
+                    .ok()
+                    .and_then(|index| track.arrangement_midi_sources.get(index))
+            })
+            .is_some_and(|clip| !clip.active)
+    }
+
+    pub(crate) fn midi_note_inactive(
+        &self,
+        clip: hex_project::ClipId,
+        note: hex_project::NoteId,
+    ) -> bool {
+        authored_midi::inactive_note(&self.authored_midi_sources, clip, note)
+    }
+
+    /// A retained prefix is a strict narrowing of the same source clock, not
+    /// an edited/replaced source. Handoff separately validates clock/loop and
+    /// actual dispatched occurrence proofs before allowing a shorter gate.
+    pub(crate) fn retained_midi_prefix_end(
+        &self,
+        candidate: &Self,
+        key: crate::mutable_instrument::MutableOccurrenceKey,
+    ) -> Option<(hex_project::BeatTime, u64)> {
+        let old = self.mutable_track_revision(key.track)?;
+        let new = candidate.mutable_track_revision(key.track)?;
+        if !old.topology_matches(new) || old.midi_source_track != new.midi_source_track {
+            return None;
+        }
+        fn find(
+            track: &PreparedMutableTrackRevision,
+            clip: hex_project::ClipId,
+        ) -> Option<&PreparedArrangementMidiSource> {
+            track
+                .arrangement_midi_sources
+                .binary_search_by_key(&clip, |source| source.id)
+                .ok()
+                .and_then(|index| track.arrangement_midi_sources.get(index))
+        }
+        let old = find(old, key.clip)?;
+        let new = find(new, key.clip)?;
+        (old.active
+            && new.active
+            && old.content_view == new.content_view
+            && old.source == new.source
+            && old.start == new.start
+            && old.playback_offset == new.playback_offset
+            && new.length < old.length)
+            .then(|| {
+                new.start
+                    .raw()
+                    .checked_add(new.length.raw())
+                    .map(|end| (hex_project::BeatTime::from_raw(end), new.end_frame))
+            })
+            .flatten()
+    }
+
+    pub(crate) fn mutable_arrangement_sources_match(
+        &self,
+        candidate: &Self,
+        track: TrackId,
+    ) -> bool {
+        let source_root = |revision: &Self| {
+            revision
+                .arrangement
+                .tracks()
+                .iter()
+                .enumerate()
+                .find(|(_, value)| value.canonical_track_id() == Some(track))
+                .and_then(|(index, value)| {
+                    revision
+                        .arrangement
+                        .tracks()
+                        .get(value.midi_source_index.unwrap_or(index))
+                })
+                .and_then(crate::Track::canonical_track_id)
+        };
+        match (
+            self.mutable_track_revision(track),
+            candidate.mutable_track_revision(track),
+        ) {
+            (Some(old), Some(new)) => {
+                source_root(self) == source_root(candidate) && old.arrangement_sources_match(new)
+            }
+            (None, Some(_)) => !self
+                .arrangement
+                .tracks()
+                .iter()
+                .any(|old| old.canonical_track_id() == Some(track)),
+            _ => false,
+        }
+    }
+
+    /// Callback-bounded equality of immutable Arrangement source identities.
+    /// Source identity uses copy-on-write pointer equality, not note traversal.
+    pub(crate) fn bounded_mutable_arrangement_sources_match(
+        &self,
+        candidate: &Self,
+        track: TrackId,
+        maximum: usize,
+    ) -> bool {
+        self.source_track_revision(track)
+            .zip(candidate.source_track_revision(track))
+            .is_some_and(|(old, new)| {
+                old.midi_source_track == new.midi_source_track
+                    && old.arrangement_midi_sources.len() <= maximum
+                    && new.arrangement_midi_sources.len() <= maximum
+                    && old.arrangement_sources_match(new)
+            })
+    }
+}
