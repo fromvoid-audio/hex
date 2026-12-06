@@ -382,7 +382,7 @@ pub(crate) fn paste_into(
 
 fn is_captured_looping(captured: &Captured) -> bool {
     match &captured.content {
-        Content::Audio(clip) => clip.looping(),
+        Content::Audio(clip) => crate::time_range::can_extend_looping_audio_clip(clip),
         Content::Midi(clip) => clip.looping(),
     }
 }

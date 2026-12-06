@@ -529,6 +529,18 @@ impl Clip {
     pub fn looping(&self) -> bool {
         self.looping
     }
+    /// Whether this audio clip repeats across its outer Arrangement span.
+    ///
+    /// When a retained outer view placement is present, its [`AudioViewMode`]
+    /// governs repetition (`Repeat` vs `Once`/`OnceWithLead`); otherwise the
+    /// source-level [`Self::looping`] policy applies.
+    pub fn repeats(&self) -> bool {
+        self.audio_edit()
+            .and_then(|edit| edit.placement)
+            .map_or(self.looping, |placement| {
+                placement.mode == AudioViewMode::Repeat
+            })
+    }
     /// Source-relative playback position at the clip's timeline start.
     pub fn source_phase(&self) -> u64 {
         self.source_phase
