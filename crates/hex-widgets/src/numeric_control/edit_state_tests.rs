@@ -534,3 +534,99 @@ fn strict_numeric_field_ignores_invalid_chars_reverts_on_blur_and_resets_to_upda
         assert_eq!(c.value(), 0.5);
     });
 }
+
+#[gpui::test]
+fn deferred_text_edit_on_blur_with_revert_invalid_stays_pending_until_host_resolves(
+    cx: &mut TestAppContext,
+) {
+    let spec =
+        NumericSpec::new(0.0, 1.0, 0.5, crate::NumericScale::Linear, 2, None::<&str>).unwrap();
+    let control = cx.new(|cx| {
+        let mut control = NumericControl::from_config(
+            cx,
+            NumericControlConfig::new(
+                "deferred-blur",
+                "deferred param",
+                NumericControlPresentation::FilledSlider,
+                spec,
+                0.25,
+                crate::tests::STYLE,
+            )
+            .unwrap()
+            .with_revert_invalid_on_blur(),
+        );
+        control.set_deferred_text(true, cx);
+        control
+    });
+    let events = Rc::new(RefCell::new(Vec::<NumericControlEvent>::new()));
+    let observed = Rc::clone(&events);
+    let _subscription = cx.update(|cx| {
+        cx.subscribe(&control, move |_, event: &NumericControlEvent, _| {
+            observed.borrow_mut().push(event.clone());
+        })
+    });
+    struct Host {
+        control: Entity<NumericControl>,
+    }
+    impl Render for Host {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            div()
+                .size_full()
+                .flex()
+                .flex_col()
+                .gap_4()
+                .child(div().w(px(100.0)).h(px(18.0)).child(self.control.clone()))
+                .child(
+                    div()
+                        .debug_selector(|| "outside-deferred".into())
+                        .w(px(100.0))
+                        .h(px(40.0)),
+                )
+        }
+    }
+    let handle = cx.add_window(|_, _| Host {
+        control: control.clone(),
+    });
+    let mut visual = VisualTestContext::from_window(*handle, cx);
+    visual.run_until_parked();
+
+    let field = visual.debug_bounds("deferred-blur-value").unwrap().center();
+    let outside = visual.debug_bounds("outside-deferred").unwrap().center();
+
+    visual.simulate_click(field, Modifiers::default());
+    visual.run_until_parked();
+    visual.simulate_input("750 ms");
+    visual.simulate_click(outside, Modifiers::default());
+    visual.run_until_parked();
+
+    // Blur must preserve the queued deferred text request rather than reverting it.
+    let request = control.update(cx, |c, _| {
+        assert!(
+            c.is_editing(),
+            "deferred edit must remain pending until host resolves"
+        );
+        assert!(!c.invalid_text);
+        c.take_deferred_text_request()
+    });
+    let request = request.expect("deferred text request must remain queued after blur");
+    assert_eq!(request.text, "750 ms");
+
+    // Host resolves the deferred text -> commits cleanly and exits edit mode.
+    let applied = control
+        .update(cx, |c, cx| {
+            c.resolve_deferred_text(&request.id, Some(0.75), Some("750 ms"), cx)
+        })
+        .unwrap();
+    assert!(applied);
+    control.read_with(cx, |c, _| {
+        assert!(!c.is_editing());
+        assert_eq!(c.value(), 0.75);
+        assert_eq!(c.value_string(), "750 ms");
+    });
+    assert!(
+        events
+            .borrow()
+            .iter()
+            .any(|ev| ev.phase == NumericEventPhase::Commit && ev.value == 0.75)
+    );
+}
