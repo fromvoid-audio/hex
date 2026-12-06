@@ -117,7 +117,8 @@ impl SessionPlayback {
                 if !matches!(
                     t_graph.output,
                     crate::signal_graph::TrackOutput::Main { .. }
-                ) || track.instrument_position() != 0
+                ) || !t_graph.audio_feeds.is_empty()
+                    || track.instrument_position() != 0
                     || track.foreign_instrument.is_some()
                     || self.source_effects.has_chain(index)
                     || self
@@ -153,6 +154,7 @@ impl SessionPlayback {
                     };
                     let r_graph = &compensation.graph.returns[index];
                     if !r_graph.feeds.is_empty()
+                        || !r_graph.audio_feeds.is_empty()
                         || r_graph.devices.is_empty()
                         || r_graph.devices.len() > MAX_WAVE_STAGES
                         || self.return_chains[index]

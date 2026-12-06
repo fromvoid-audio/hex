@@ -226,8 +226,9 @@ impl SessionPlayback {
         Ok(())
     }
 
-    /// Apply track fader, store resident source scratch, route sends to Returns,
-    /// and route grouped tracks into their target Group's resident input buffer.
+    /// Apply track fader, store resident source scratch, route custom track
+    /// outputs (`Group`, `Track`, `Return`, `SendsOnly`), and route track
+    /// `audio_feeds` and Return `sends`.
     pub(super) fn finish_compensated_track_block(
         &mut self,
         index: usize,
@@ -349,23 +350,112 @@ impl SessionPlayback {
         if !in_place_resident {
             self.scratch.resident_sources[index][..count].copy_from_slice(&scratch.audio[..count]);
         }
-        let resident_audio: &[Frame] = &self.scratch.resident_sources[index][..count];
 
-        let sends = &compensation.graph.tracks[index].sends;
-        let send_audio = if let Some(tails) = ctx.detached_sends
-            && !sends.is_empty()
+        match compensation.graph.tracks[index].output {
+            crate::signal_graph::TrackOutput::Main { .. } => {}
+            crate::signal_graph::TrackOutput::Group { target, edge }
+            | crate::signal_graph::TrackOutput::Track { target, edge }
+            | crate::signal_graph::TrackOutput::Return { target, edge } => {
+                let to_return = matches!(
+                    compensation.graph.tracks[index].output,
+                    crate::signal_graph::TrackOutput::Return { .. }
+                );
+                if !to_return && target == index {
+                    return Err(SessionPlaybackError::DeviceRuntime);
+                }
+                let routed = &mut scratch.send[..count];
+                routed.copy_from_slice(&self.scratch.resident_sources[index][..count]);
+                if let Some(tails) = ctx.detached {
+                    add_main_track(routed, &tails[index * count..(index + 1) * count]);
+                }
+                compensation
+                    .edge_block(edge, routed)
+                    .map_err(|error| SessionPlaybackError::Arrangement(error.0))?;
+                if let Some(capture) = capture.as_mut() {
+                    capture.add(OutputCaptureId::Track(route.id), ctx.frame_offset, routed)?;
+                }
+                if to_return {
+                    if target < 64 && (*return_written_mask & (1_u64 << target)) == 0 {
+                        self.scratch.returns[target][..count].copy_from_slice(routed);
+                        *return_written_mask |= 1_u64 << target;
+                    } else {
+                        add_main_track(&mut self.scratch.returns[target][..count], routed);
+                    }
+                } else {
+                    add_main_track(&mut self.scratch.resident_sources[target][..count], routed);
+                }
+            }
+            crate::signal_graph::TrackOutput::SendsOnly => {
+                if let Some(capture) = capture.as_mut() {
+                    if let Some(tails) = ctx.detached {
+                        let routed = &mut scratch.send[..count];
+                        routed.copy_from_slice(&self.scratch.resident_sources[index][..count]);
+                        add_main_track(routed, &tails[index * count..(index + 1) * count]);
+                        capture.add(OutputCaptureId::Track(route.id), ctx.frame_offset, routed)?;
+                    } else {
+                        capture.add(
+                            OutputCaptureId::Track(route.id),
+                            ctx.frame_offset,
+                            &self.scratch.resident_sources[index][..count],
+                        )?;
+                    }
+                }
+            }
+        }
+
+        let audio_feed_count = compensation.graph.tracks[index].audio_feeds.len();
+        let send_count = compensation.graph.tracks[index].sends.len();
+        let extra_return_target =
+            self.scratch
+                .mixer_recording
+                .extra_return_send_index(route.id, return_buses, track);
+        let use_generator_for_sends = if let Some(tails) = ctx.detached_sends
+            && (audio_feed_count != 0 || send_count != 0 || extra_return_target.is_some())
         {
-            generator.copy_from_slice(resident_audio);
+            generator.copy_from_slice(&self.scratch.resident_sources[index][..count]);
             add_main_track(generator, &tails[index * count..(index + 1) * count]);
+            true
+        } else {
+            false
+        };
+        for feed_index in 0..audio_feed_count {
+            let feed = &compensation.graph.tracks[index].audio_feeds[feed_index];
+            let (target, gain, edge) = (feed.target, feed.gain, feed.edge);
+            if target == index {
+                return Err(SessionPlaybackError::DeviceRuntime);
+            }
+            if use_generator_for_sends {
+                compensation
+                    .edge_scaled_add_block(
+                        edge,
+                        generator,
+                        gain,
+                        &mut self.scratch.resident_sources[target][..count],
+                    )
+                    .map_err(|error| SessionPlaybackError::Arrangement(error.0))?;
+            } else {
+                let (src_buf, dst_buf): (&[Frame], &mut [Frame]) = if target < index {
+                    let (lo, hi) = self.scratch.resident_sources.split_at_mut(index);
+                    (&hi[0][..count], &mut lo[target][..count])
+                } else {
+                    let (lo, hi) = self.scratch.resident_sources.split_at_mut(target);
+                    (&lo[index][..count], &mut hi[0][..count])
+                };
+                compensation
+                    .edge_scaled_add_block(edge, src_buf, gain, dst_buf)
+                    .map_err(|error| SessionPlaybackError::Arrangement(error.0))?;
+            }
+        }
+        let send_audio: &[Frame] = if use_generator_for_sends {
             &*generator
         } else {
-            resident_audio
+            &self.scratch.resident_sources[index][..count]
         };
         let fader_arrival_send = compensation.graph.plan.nodes()
             [compensation.graph.tracks[index].fader]
             .output_arrival_frames;
         let send_automated = track.has_send_automation();
-        for send_index in 0..sends.len() {
+        for send_index in 0..send_count {
             let send = &compensation.graph.tracks[index].sends[send_index];
             let (target, static_gain, edge) = (send.target, send.gain, send.edge);
             let live_send_active = self.scratch.mixer_recording.affects_send(
@@ -436,11 +526,7 @@ impl SessionPlayback {
                 .map_err(|error| SessionPlaybackError::Arrangement(error.0))?;
             add_main_track(&mut self.scratch.returns[target][..count], buf);
         }
-        if let Some(target) =
-            self.scratch
-                .mixer_recording
-                .extra_return_send_index(route.id, return_buses, track)
-        {
+        if let Some(target) = extra_return_target {
             if target < 64 && (*return_written_mask & (1_u64 << target)) == 0 {
                 self.scratch.returns[target][..count].fill([0.0; 2]);
                 *return_written_mask |= 1_u64 << target;
@@ -453,22 +539,6 @@ impl SessionPlayback {
                 dst[0] += src[0] * gain;
                 dst[1] += src[1] * gain;
             }
-        }
-        if let crate::signal_graph::TrackOutput::Group { target, edge } =
-            compensation.graph.tracks[index].output
-        {
-            let routed = &mut scratch.send[..count];
-            routed.copy_from_slice(&self.scratch.resident_sources[index][..count]);
-            if let Some(tails) = ctx.detached {
-                add_main_track(routed, &tails[index * count..(index + 1) * count]);
-            }
-            compensation
-                .edge_block(edge, routed)
-                .map_err(|error| SessionPlaybackError::Arrangement(error.0))?;
-            if let Some(capture) = capture.as_mut() {
-                capture.add(OutputCaptureId::Track(route.id), ctx.frame_offset, routed)?;
-            }
-            add_main_track(&mut self.scratch.resident_sources[target][..count], routed);
         }
         Ok(())
     }
@@ -491,6 +561,18 @@ impl SessionPlayback {
         let bus = &self.revision.arrangement().return_buses()[index];
         let buf = &mut scratch.send[..count];
         apply_return_bus_mix(buf, bus, &mut self.scratch.return_fade);
+        for feed_index in 0..compensation.graph.returns[index].audio_feeds.len() {
+            let feed = &compensation.graph.returns[index].audio_feeds[feed_index];
+            let (target, gain, edge) = (feed.target, feed.gain, feed.edge);
+            compensation
+                .edge_scaled_add_block(
+                    edge,
+                    buf,
+                    gain,
+                    &mut self.scratch.resident_sources[target][..count],
+                )
+                .map_err(|error| SessionPlaybackError::Arrangement(error.0))?;
+        }
         for feed_index in 0..compensation.graph.returns[index].feeds.len() {
             let feed = &compensation.graph.returns[index].feeds[feed_index];
             let (target, gain, edge) = (feed.target, feed.gain, feed.edge);
@@ -564,14 +646,14 @@ impl SessionPlayback {
         }
         let work_start = self.telemetry.render_work.return_bus(index);
         let inline_res: Result<(), SessionPlaybackError> = (|| {
-            let has_feeds = !self
+            let has_feeds = self
                 .compensation
                 .as_ref()
-                .ok_or(SessionPlaybackError::DeviceRuntime)?
-                .graph
-                .returns[index]
-                .feeds
-                .is_empty();
+                .ok_or(SessionPlaybackError::DeviceRuntime)
+                .map(|c| {
+                    let ret = &c.graph.returns[index];
+                    !ret.feeds.is_empty() || !ret.audio_feeds.is_empty()
+                })?;
             if has_feeds {
                 scratch.send[..count].copy_from_slice(&self.scratch.returns[index][..count]);
                 let compensation = self

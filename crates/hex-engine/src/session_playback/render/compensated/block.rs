@@ -53,7 +53,7 @@ pub(super) struct RouteBlockContext<'a> {
     pub(super) loop_fade: Option<crate::loop_seam::LoopEndFade>,
     pub(super) timing: SessionTimingView<'a>,
     pub(super) source_input_receiver: Option<usize>,
-    pub(super) has_group_input: &'a [bool; MAX_TRACKS],
+    pub(super) has_routed_input: &'a [bool; MAX_TRACKS],
     pub(super) detached: Option<&'a [Frame]>,
     pub(super) detached_sends: Option<&'a [Frame]>,
 }
@@ -206,18 +206,14 @@ impl SessionPlayback {
                 .owner_waves()
                 .len()
         };
-        let mut has_group_input = [false; MAX_TRACKS];
-        if let Some(compensation) = self.compensation.as_ref()
-            && compensation.graph.has_group_outputs()
-        {
-            for track in &compensation.graph.tracks {
-                if let crate::signal_graph::TrackOutput::Group { target, .. } = track.output
-                    && !has_group_input[target]
-                {
-                    has_group_input[target] = true;
+        let mut has_routed_input = [false; MAX_TRACKS];
+        if let Some(compensation) = self.compensation.as_ref() {
+            compensation.graph.visit_routed_track_inputs(|target| {
+                if !has_routed_input[target] {
+                    has_routed_input[target] = true;
                     self.scratch.resident_sources[target][..count].fill([0.0; 2]);
                 }
-            }
+            });
         }
         let scratch = &mut render_scratch.route;
         let ctx = RouteBlockContext {
@@ -232,7 +228,7 @@ impl SessionPlayback {
             loop_fade,
             timing,
             source_input_receiver: self.source_input_receiver(),
-            has_group_input: &has_group_input,
+            has_routed_input: &has_routed_input,
             detached,
             detached_sends,
         };

@@ -2134,3 +2134,405 @@ fn muted_streamed_track_with_active_fader_smoothing_reports_stream_demand() {
         "active fader smoothing on a muted streamed track must report stream demand"
     );
 }
+
+#[test]
+fn block_compensated_route_handles_track_and_return_audio_feeds_with_parallel_waves() {
+    use crate::wave_executor::{SerialWaveExecutor, WaveClockWindow, WaveExecutor};
+    use hex_lattice::NativeRuntimeChain;
+    use hex_lattice_contract::DeviceContractError;
+    use hex_project::{Command, Created, RoutingOwner, TrackSelectionIds};
+
+    struct CountingWaveExecutor {
+        inner: SerialWaveExecutor,
+        waves: usize,
+        tasks: usize,
+    }
+    impl WaveExecutor for CountingWaveExecutor {
+        fn worker_count(&self) -> usize {
+            4
+        }
+        fn prepare_clock(&mut self) -> Option<&mut WaveClockWindow> {
+            self.inner.prepare_clock()
+        }
+        fn push_task(
+            &mut self,
+            audio: &[Frame],
+            spec: crate::wave_executor::WaveSlotSpec<'_>,
+        ) -> Result<usize, NativeRuntimeChain> {
+            self.tasks += 1;
+            self.inner.push_task(audio, spec)
+        }
+        fn execute_staged(&mut self) {
+            self.waves += 1;
+            self.inner.execute_staged();
+        }
+        fn reclaim_task(
+            &mut self,
+            slot: usize,
+            audio_out: &mut [Frame],
+        ) -> (usize, NativeRuntimeChain, Option<DeviceContractError>) {
+            self.inner.reclaim_task(slot, audio_out)
+        }
+        fn finish_wave(&mut self) {
+            self.inner.finish_wave();
+        }
+    }
+
+    // 6 audio tracks with mixed PDC latencies (including 2 extra Wave 0 tracks
+    // with devices so Wave 0 stages >= 4 parallel tasks) plus chained
+    // Track -> Track and Return -> Track audio feeds and a Group bus.
+    let mut f = fixture(&[&[19], &[7], &[0], &[11], &[0], &[5], &[3], &[2]], 512);
+    for (idx, audio) in f.media.values_mut().enumerate() {
+        let freq = 0.04 + idx as f32 * 0.017;
+        let samples = (0..512)
+            .map(|i| {
+                let phase = i as f32 * freq;
+                [phase.sin() * 0.15, (phase * 1.13).cos() * -0.12]
+            })
+            .collect();
+        *audio = crate::Audio::new(48_000, samples).unwrap();
+    }
+    // Group tracks 0 and 1.
+    let Created::Track(group) = f
+        .editor
+        .execute(Command::from(hex_project::TrackCommand::GroupTracks {
+            tracks: TrackSelectionIds::new(&[f.tracks[0], f.tracks[1]]).unwrap(),
+            name: "grp".into(),
+        }))
+        .unwrap()
+    else {
+        panic!("expected group");
+    };
+    // Add two Return buses with PDC latency: R0 feeds R1 and also audio-feeds Track 4.
+    let Created::ReturnTrack(ret0) = f
+        .editor
+        .execute(Command::from(hex_project::TrackCommand::AddReturnTrack {
+            name: "r0".into(),
+        }))
+        .unwrap()
+    else {
+        panic!("expected return 0");
+    };
+    let Created::ReturnTrack(ret1) = f
+        .editor
+        .execute(Command::from(hex_project::TrackCommand::AddReturnTrack {
+            name: "r1".into(),
+        }))
+        .unwrap()
+    else {
+        panic!("expected return 1");
+    };
+    for (ret, delay) in [(ret0, 13), (ret1, 3)] {
+        f.editor
+            .execute(Command::from(
+                hex_project::DeviceCommand::InsertReturnDevice {
+                    return_track: ret,
+                    before: None,
+                    state: crate::signal_graph::tests::state(delay).unwrap(),
+                },
+            ))
+            .unwrap();
+    }
+    f.editor
+        .execute(Command::from(
+            hex_project::DeviceCommand::InsertMainDevice {
+                before: None,
+                state: crate::signal_graph::tests::state(7).unwrap(),
+            },
+        ))
+        .unwrap();
+    f.editor
+        .execute(Command::from(hex_project::TrackCommand::SetReturnSend {
+            track: f.tracks[1],
+            return_track: ret0,
+            gain: 0.5,
+        }))
+        .unwrap();
+    f.editor
+        .execute(Command::from(hex_project::RoutingCommand::SetReturnFeed {
+            source: ret0,
+            destination: ret1,
+            gain: 0.35,
+        }))
+        .unwrap();
+    // Chained Track -> Track audio feeds: Track 0 -> Track 2 -> Track 3, plus Return 0 -> Track 4.
+    for (source, destination, gain) in [
+        (RoutingOwner::Track(f.tracks[0]), f.tracks[2], 0.6),
+        (RoutingOwner::Track(f.tracks[2]), f.tracks[3], 0.5),
+        (RoutingOwner::Return(ret0), f.tracks[4], 0.4),
+    ] {
+        f.editor
+            .execute(Command::from(hex_project::RoutingCommand::SetAudioFeed {
+                source,
+                destination,
+                gain,
+            }))
+            .unwrap();
+    }
+    let revision = crate::signal_graph::tests::prepare(&f).unwrap();
+    let mut block_serial = SessionPlayback::new(Arc::clone(&revision)).unwrap();
+    let mut block_parallel = SessionPlayback::new(Arc::clone(&revision)).unwrap();
+    let mut scalar = SessionPlayback::new(revision).unwrap();
+    scalar.scratch.resident_sources.clear();
+
+    // Verify pre-roll passthrough classifier excludes feed receivers even when groups exist.
+    block_serial.apply(SessionPlaybackCommand::Play).unwrap();
+    let mut routes = [ResidentRoute::Scalar; MAX_TRACKS];
+    block_serial.classify_resident_passthrough_tracks(
+        &[true; MAX_TRACKS],
+        None,
+        false,
+        &mut routes,
+    );
+    for (i, track) in block_serial
+        .revision
+        .arrangement()
+        .tracks()
+        .iter()
+        .enumerate()
+    {
+        let id = track.canonical_track_id().unwrap();
+        if id == f.tracks[2] || id == f.tracks[3] || id == f.tracks[4] || id == group {
+            assert!(
+                routes[i] == ResidentRoute::Scalar,
+                "receiver {id:?} must not passthrough"
+            );
+        }
+    }
+
+    for size in [17, 64, 128] {
+        for runtime in [&mut block_serial, &mut block_parallel, &mut scalar] {
+            runtime.apply(SessionPlaybackCommand::Stop).unwrap();
+            runtime.apply(SessionPlaybackCommand::Play).unwrap();
+        }
+        let mut exec = CountingWaveExecutor {
+            inner: SerialWaveExecutor::default(),
+            waves: 0,
+            tasks: 0,
+        };
+        let mut out_serial = [[0.0_f32; 2]; 384];
+        let mut out_parallel = [[0.0_f32; 2]; 384];
+        let mut out_scalar = [[0.0_f32; 2]; 384];
+        for chunk in out_serial.chunks_mut(size) {
+            block_serial.render(chunk).unwrap();
+        }
+        for chunk in out_parallel.chunks_mut(size) {
+            block_parallel
+                .render_with_wave_executor(chunk, &mut exec)
+                .unwrap();
+        }
+        for frame in out_scalar.chunks_mut(1) {
+            scalar.render(frame).unwrap();
+        }
+        assert!(
+            block_serial.can_block_compensated_route(64),
+            "audio_feeds graph must stay on block compensated routing after pre-roll"
+        );
+        assert!(
+            exec.waves > 0 && exec.tasks >= 4,
+            "audio_feeds graph must dispatch parallel waves (waves={}, tasks={})",
+            exec.waves,
+            exec.tasks
+        );
+        assert!(
+            out_scalar.iter().any(|frame| frame[0].abs() > 0.05),
+            "fixture must produce non-silent audio"
+        );
+        for (i, ((s, p), e)) in out_serial
+            .iter()
+            .zip(&out_parallel)
+            .zip(&out_scalar)
+            .enumerate()
+        {
+            assert_eq!(
+                s.map(f32::to_bits),
+                e.map(f32::to_bits),
+                "serial block mismatch at frame {i} (size={size})"
+            );
+            assert_eq!(
+                p.map(f32::to_bits),
+                e.map(f32::to_bits),
+                "parallel block mismatch at frame {i} (size={size})"
+            );
+        }
+    }
+}
+
+#[test]
+fn block_compensated_route_handles_custom_track_outputs_bit_exact_with_capture() {
+    use crate::session_playback::capture::{OutputCapture, OutputCaptureId};
+    use hex_project::{Command, Created, RoutingOwner, TrackOutputDestination};
+
+    let mut f = fixture(&[&[13], &[5], &[9], &[], &[]], 512);
+    for (idx, audio) in f.media.values_mut().enumerate() {
+        let freq = 0.05 + idx as f32 * 0.023;
+        let samples = (0..512)
+            .map(|i| {
+                let phase = i as f32 * freq;
+                [phase.sin() * 0.18, (phase * 0.87).cos() * -0.14]
+            })
+            .collect();
+        *audio = crate::Audio::new(48_000, samples).unwrap();
+    }
+    let Created::ReturnTrack(ret0) = f
+        .editor
+        .execute(Command::from(hex_project::TrackCommand::AddReturnTrack {
+            name: "r0".into(),
+        }))
+        .unwrap()
+    else {
+        panic!("expected return 0");
+    };
+    let Created::ReturnTrack(ret1) = f
+        .editor
+        .execute(Command::from(hex_project::TrackCommand::AddReturnTrack {
+            name: "r1".into(),
+        }))
+        .unwrap()
+    else {
+        panic!("expected return 1");
+    };
+    for (ret, delay) in [(ret0, 7), (ret1, 4)] {
+        f.editor
+            .execute(Command::from(
+                hex_project::DeviceCommand::InsertReturnDevice {
+                    return_track: ret,
+                    before: None,
+                    state: crate::signal_graph::tests::state(delay).unwrap(),
+                },
+            ))
+            .unwrap();
+    }
+    f.editor
+        .execute(Command::from(
+            hex_project::DeviceCommand::InsertMainDevice {
+                before: None,
+                state: crate::signal_graph::tests::state(6).unwrap(),
+            },
+        ))
+        .unwrap();
+    // Track 0 -> Track 1 (TrackOutput::Track)
+    f.editor
+        .execute(Command::from(hex_project::RoutingCommand::SetTrackOutput {
+            track: f.tracks[0],
+            destination: TrackOutputDestination::Track(f.tracks[1]),
+        }))
+        .unwrap();
+    // Track 2 -> Return 0 (TrackOutput::Return, first writer to ret0) + send to ret0
+    f.editor
+        .execute(Command::from(hex_project::RoutingCommand::SetTrackOutput {
+            track: f.tracks[2],
+            destination: TrackOutputDestination::Return(ret0),
+        }))
+        .unwrap();
+    f.editor
+        .execute(Command::from(hex_project::TrackCommand::SetReturnSend {
+            track: f.tracks[2],
+            return_track: ret0,
+            gain: 0.25,
+        }))
+        .unwrap();
+    // Track 3 -> SendsOnly + send to ret1 + audio_feed to Track 4
+    f.editor
+        .execute(Command::from(hex_project::RoutingCommand::SetTrackOutput {
+            track: f.tracks[3],
+            destination: TrackOutputDestination::SendsOnly,
+        }))
+        .unwrap();
+    f.editor
+        .execute(Command::from(hex_project::TrackCommand::SetReturnSend {
+            track: f.tracks[3],
+            return_track: ret1,
+            gain: 0.7,
+        }))
+        .unwrap();
+    f.editor
+        .execute(Command::from(hex_project::RoutingCommand::SetAudioFeed {
+            source: RoutingOwner::Track(f.tracks[3]),
+            destination: f.tracks[4],
+            gain: 0.45,
+        }))
+        .unwrap();
+
+    let revision = crate::signal_graph::tests::prepare(&f).unwrap();
+    let mut block = SessionPlayback::new(Arc::clone(&revision)).unwrap();
+    let mut scalar = SessionPlayback::new(revision).unwrap();
+    scalar.scratch.resident_sources.clear();
+
+    let capture_ids = [
+        OutputCaptureId::Track(f.tracks[0]),
+        OutputCaptureId::Track(f.tracks[1]),
+        OutputCaptureId::Track(f.tracks[2]),
+        OutputCaptureId::Track(f.tracks[3]),
+        OutputCaptureId::Track(f.tracks[4]),
+        OutputCaptureId::Return(ret0),
+        OutputCaptureId::Return(ret1),
+    ];
+
+    for size in [13, 64, 128] {
+        for runtime in [&mut block, &mut scalar] {
+            runtime.apply(SessionPlaybackCommand::Stop).unwrap();
+            runtime.apply(SessionPlaybackCommand::Play).unwrap();
+        }
+        let block_plan = block.output_capture_plan(&capture_ids, size).unwrap();
+        let scalar_plan = scalar.output_capture_plan(&capture_ids, 1).unwrap();
+        let total = 256;
+        let mut out_block = vec![[0.0_f32; 2]; total];
+        let mut out_scalar = vec![[0.0_f32; 2]; total];
+        let mut cap_block = vec![vec![[0.0_f32; 2]; total]; capture_ids.len()];
+        let mut cap_scalar = vec![vec![[0.0_f32; 2]; total]; capture_ids.len()];
+
+        let mut offset = 0;
+        while offset < total {
+            let chunk = size.min(total - offset);
+            let mut bufs: Vec<Vec<Frame>> = vec![vec![[0.0; 2]; chunk]; capture_ids.len()];
+            {
+                let mut slices: Vec<&mut [Frame]> =
+                    bufs.iter_mut().map(|v| v.as_mut_slice()).collect();
+                let mut cap = OutputCapture::new(&block_plan, &mut slices);
+                block
+                    .render_with_capture(&mut out_block[offset..offset + chunk], &mut cap)
+                    .unwrap();
+                assert_eq!(cap.valid_frames(), chunk);
+            }
+            for (dst, src) in cap_block.iter_mut().zip(&bufs) {
+                dst[offset..offset + chunk].copy_from_slice(src);
+            }
+            offset += chunk;
+        }
+        for i in 0..total {
+            let mut bufs: Vec<[Frame; 1]> = vec![[[0.0; 2]]; capture_ids.len()];
+            {
+                let mut slices: Vec<&mut [Frame]> =
+                    bufs.iter_mut().map(|v| v.as_mut_slice()).collect();
+                let mut cap = OutputCapture::new(&scalar_plan, &mut slices);
+                scalar
+                    .render_with_capture(&mut out_scalar[i..i + 1], &mut cap)
+                    .unwrap();
+                assert_eq!(cap.valid_frames(), 1);
+            }
+            for (dst, src) in cap_scalar.iter_mut().zip(&bufs) {
+                dst[i] = src[0];
+            }
+        }
+        assert!(
+            block.can_block_compensated_route(64),
+            "custom TrackOutput graph must stay on block compensated routing after pre-roll"
+        );
+        assert!(out_scalar.iter().any(|frame| frame[0].abs() > 0.05));
+        for i in 0..total {
+            assert_eq!(
+                out_block[i].map(f32::to_bits),
+                out_scalar[i].map(f32::to_bits),
+                "main mismatch at frame {i} (size={size})"
+            );
+            for (c, id) in capture_ids.iter().enumerate() {
+                assert_eq!(
+                    cap_block[c][i].map(f32::to_bits),
+                    cap_scalar[c][i].map(f32::to_bits),
+                    "capture {id:?} mismatch at frame {i} (size={size})"
+                );
+            }
+        }
+    }
+}

@@ -193,19 +193,38 @@ impl SignalGraph {
             && self.returns.is_empty()
             && self.tracks.iter().all(|track| track.audio_feeds.is_empty())
     }
-    /// Acyclic tracks (including group buses, active clip-cut audio releases,
-    /// gain recording, and recorded scalar automation), sidechains, return
-    /// buses, and Main chains can run whole compensated blocks in topological
-    /// `owner_order` once the stamp ring covers `plan.max_latency_frames()`
-    /// consecutive running frames.
+    /// Acyclic tracks (including group buses, track/return audio feeds, custom
+    /// track outputs, active clip-cut audio releases, gain recording, and
+    /// recorded scalar automation), sidechains, return buses, and Main chains
+    /// can run whole compensated blocks in topological `owner_order` once the
+    /// stamp ring covers `plan.max_latency_frames()` consecutive running frames.
+    /// Tracks with `printed_merge` (retained in-place bounce sources) stay on
+    /// the per-frame kernel.
     pub(crate) fn supports_block_compensated_routing(&self) -> bool {
-        !self.has_custom_outputs
-            && self
-                .tracks
-                .iter()
-                .all(|track| track.audio_feeds.is_empty() && track.printed_merge.is_none())
-            && self.returns.iter().all(|bus| bus.audio_feeds.is_empty())
+        self.tracks
+            .iter()
+            .all(|track| track.printed_merge.is_none())
     }
+    /// Visit every track index that receives routed audio from an upstream
+    /// track output (`Group` or `Track`) or from a track/return `audio_feed`.
+    pub(crate) fn visit_routed_track_inputs(&self, mut visit: impl FnMut(usize)) {
+        for track in &self.tracks {
+            if let TrackOutput::Group { target, .. } | TrackOutput::Track { target, .. } =
+                track.output
+            {
+                visit(target);
+            }
+            for feed in &track.audio_feeds {
+                visit(feed.target);
+            }
+        }
+        for bus in &self.returns {
+            for feed in &bus.audio_feeds {
+                visit(feed.target);
+            }
+        }
+    }
+
     /// Reserve a default-output plane and a separately authorized send plane
     /// only for grouped graphs that can use block routing.
     pub(crate) fn grouped_tail_windows(&self) -> usize {

@@ -148,7 +148,7 @@ impl SessionPlayback {
             self.periodic_tempo(),
             self.clocks.anchor,
         );
-        let has_group_input = [false; MAX_TRACKS];
+        let has_routed_input = [false; MAX_TRACKS];
 
         let scratch = &mut render_scratch.route;
 
@@ -267,7 +267,7 @@ impl SessionPlayback {
                     loop_fade,
                     timing,
                     source_input_receiver: None,
-                    has_group_input: &has_group_input,
+                    has_routed_input: &has_routed_input,
                     detached: None,
                     detached_sends: None,
                 };
@@ -584,7 +584,7 @@ impl SessionPlayback {
                     loop_fade: None,
                     timing,
                     source_input_receiver: None,
-                    has_group_input: &has_group_input,
+                    has_routed_input: &has_routed_input,
                     detached: None,
                     detached_sends: None,
                 };
