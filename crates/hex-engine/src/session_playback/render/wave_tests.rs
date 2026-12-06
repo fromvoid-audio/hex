@@ -1543,3 +1543,170 @@ fn observer_on_single_track_preserves_passthrough_for_unaffected_tracks_during_w
         "unaffected track must retain passthrough during warmup"
     );
 }
+
+#[test]
+fn pipelined_wave_keeps_unobserved_tracks_parallel_and_matches_serial_with_track_observer() {
+    let (revision, tracks, _, _) = build_pipelined_compensated_revision(2560);
+    let mut pipelined = SessionPlayback::new(Arc::clone(&revision)).unwrap();
+    let mut serial = SessionPlayback::new(revision).unwrap();
+    pipelined.apply(SessionPlaybackCommand::Play).unwrap();
+    serial.apply(SessionPlaybackCommand::Play).unwrap();
+
+    // Warm up PDC history beyond horizon so pure_uniform_history qualifies for pipelined wave.
+    let mut warm_p = vec![[0.0; 2]; 512];
+    let mut warm_s = vec![[0.0; 2]; 512];
+    pipelined.render(&mut warm_p).unwrap();
+    serial.render(&mut warm_s).unwrap();
+    assert_eq!(warm_p, warm_s);
+
+    // Render 4 consecutive 256-frame blocks (1024 frames >= 3 * 256) with track 1 (hex.eq8) observed.
+    let observed_owner = ProcessorChainOwner::Track(tracks[1].value());
+    let mut pipe_in = vec![[0.0; 2]; 1024];
+    let mut pipe_out = vec![[0.0; 2]; 1024];
+    let mut ser_in = vec![[0.0; 2]; 1024];
+    let mut ser_out = vec![[0.0; 2]; 1024];
+    let mut pipe_observer = FilteredNodeSignalObserver::for_owner(
+        observed_owner,
+        |id: PostNodeIdentity, phase: NodeSignalPhase, offset: usize, frames: &[Frame]| {
+            if id.owner == observed_owner {
+                match phase {
+                    NodeSignalPhase::Input => {
+                        pipe_in[offset..offset + frames.len()].copy_from_slice(frames);
+                    }
+                    NodeSignalPhase::Output => {
+                        pipe_out[offset..offset + frames.len()].copy_from_slice(frames);
+                    }
+                }
+            }
+        },
+    );
+    let mut ser_observer = FilteredNodeSignalObserver::for_owner(
+        observed_owner,
+        |id: PostNodeIdentity, phase: NodeSignalPhase, offset: usize, frames: &[Frame]| {
+            if id.owner == observed_owner {
+                match phase {
+                    NodeSignalPhase::Input => {
+                        ser_in[offset..offset + frames.len()].copy_from_slice(frames);
+                    }
+                    NodeSignalPhase::Output => {
+                        ser_out[offset..offset + frames.len()].copy_from_slice(frames);
+                    }
+                }
+            }
+        },
+    );
+
+    let mut exec = PipelinedCountingWaveExecutor::new(3, 16);
+    let mut actual = vec![[0.0; 2]; 1024];
+    let mut expected = vec![[0.0; 2]; 1024];
+    pipelined
+        .render_internal_borrowed::<dyn MediaPages>(
+            &mut actual,
+            None,
+            super::dispatch::RenderHost {
+                observer: Some(&mut pipe_observer),
+                capture: None,
+                foreign: &mut hex_lattice::foreign::RefuseForeign,
+                wave: Some(&mut exec),
+            },
+            RenderBlockInputs {
+                sources: None,
+                live_audio: None,
+                pending_monitor_pcm: false,
+            },
+        )
+        .unwrap();
+    serial
+        .render_internal_borrowed::<dyn MediaPages>(
+            &mut expected,
+            None,
+            super::dispatch::RenderHost {
+                observer: Some(&mut ser_observer),
+                capture: None,
+                foreign: &mut hex_lattice::foreign::RefuseForeign,
+                wave: None,
+            },
+            RenderBlockInputs {
+                sources: None,
+                live_audio: None,
+                pending_monitor_pcm: false,
+            },
+        )
+        .unwrap();
+
+    // 4 blocks with 2 returns (main_lag = 2) => 6 pipelined waves.
+    // Each of the 4 blocks stages 3 unobserved tracks + 2 returns + 1 main = 6 tasks => 24 total.
+    assert_eq!(exec.inner.waves_started, 6);
+    assert_eq!(exec.inner.waves_finished, 6);
+    assert_eq!(exec.inner.tasks_pushed, 24);
+    assert_eq!(exec.inner.tasks_reclaimed, 24);
+
+    for (i, (a, b)) in actual.iter().zip(&expected).enumerate() {
+        assert_eq!(
+            a.map(f32::to_bits),
+            b.map(f32::to_bits),
+            "pipelined observed frame {i} diverged"
+        );
+    }
+    assert_eq!(
+        pipe_in, ser_in,
+        "observed track Input tap must be bit-exact"
+    );
+    assert_eq!(
+        pipe_out, ser_out,
+        "observed track Output tap must be bit-exact"
+    );
+    assert!(
+        pipe_out.iter().any(|f| f[0].abs() > 1e-4),
+        "observed track must carry audible signal"
+    );
+}
+
+#[test]
+fn pipelined_wave_reclaims_all_chains_when_observed_inline_track_fails() {
+    let (revision, tracks, _, _) = build_pipelined_compensated_revision(2560);
+    let mut playback = SessionPlayback::new(revision).unwrap();
+    playback.apply(SessionPlaybackCommand::Play).unwrap();
+    let mut warm = vec![[0.0; 2]; 512];
+    playback.render(&mut warm).unwrap();
+
+    let fail_track = tracks[1];
+    let mut observer = FilteredNodeSignalObserver::for_owner(
+        ProcessorChainOwner::Track(fail_track.value()),
+        |_, _, _, _| {},
+    );
+    let mut capture = FailingTrackCapture {
+        fail_track,
+        failed: false,
+    };
+    let mut exec = PipelinedCountingWaveExecutor::new(3, 16);
+    let mut out = vec![[0.0; 2]; 1024];
+    let res = playback.render_internal_borrowed::<dyn MediaPages>(
+        &mut out,
+        None,
+        super::dispatch::RenderHost {
+            observer: Some(&mut observer),
+            capture: Some(&mut capture),
+            foreign: &mut hex_lattice::foreign::RefuseForeign,
+            wave: Some(&mut exec),
+        },
+        RenderBlockInputs {
+            sources: None,
+            live_audio: None,
+            pending_monitor_pcm: false,
+        },
+    );
+    assert_eq!(res, Err(SessionPlaybackError::DeviceRuntime));
+    assert!(capture.failed);
+    assert_eq!(exec.inner.waves_started, 1);
+    assert_eq!(exec.inner.waves_finished, 1);
+    assert_eq!(exec.inner.tasks_pushed, 3);
+    assert_eq!(exec.inner.tasks_reclaimed, 3);
+    for (index, chain) in playback.device_chains.iter().enumerate() {
+        assert_eq!(chain.len(), 1, "track {index} chain must be reclaimed");
+    }
+    for (index, chain) in playback.return_chains.iter().enumerate() {
+        assert_eq!(chain.len(), 1, "return {index} chain must be reclaimed");
+    }
+    assert_eq!(playback.main_chain.len(), 2, "main chain must be reclaimed");
+}

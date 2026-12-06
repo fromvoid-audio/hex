@@ -591,4 +591,41 @@ mod tests {
         callback.begin_block();
         assert_eq!(callback.current(), None);
     }
+
+    #[test]
+    fn observes_owner_matches_only_selected_chain_owners() {
+        let (mut control, mut callback) = channel();
+        assert!(!SpectrumTargets::empty().observes_owner(ProcessorChainOwner::Track(1)));
+
+        let requests = [
+            SpectrumTargetRequest {
+                identity: identity(10, ProcessorChainOwner::Track(2)),
+                project_generation: 1,
+                activation_floor: 1,
+                sample_rate_hz: 48_000,
+            },
+            SpectrumTargetRequest {
+                identity: identity(20, ProcessorChainOwner::Return(5)),
+                project_generation: 1,
+                activation_floor: 1,
+                sample_rate_hz: 48_000,
+            },
+        ];
+        control.set_targets(&requests).unwrap();
+        callback.begin_block();
+        let targets = callback.current_targets().unwrap();
+        assert!(targets.observes_owner(ProcessorChainOwner::Track(2)));
+        assert!(targets.observes_owner(ProcessorChainOwner::Return(5)));
+        assert!(!targets.observes_owner(ProcessorChainOwner::Track(1)));
+        assert!(!targets.observes_owner(ProcessorChainOwner::Return(1)));
+        assert!(!targets.observes_owner(ProcessorChainOwner::Main));
+
+        control.clear().unwrap();
+        callback.begin_block();
+        let cleared = callback.current_targets();
+        assert!(cleared.is_none_or(|targets| targets.is_empty()));
+        assert!(
+            !cleared.is_some_and(|targets| targets.observes_owner(ProcessorChainOwner::Track(2)))
+        );
+    }
 }

@@ -9,6 +9,7 @@ pub(super) struct PipelinedWavePlan {
     pub(super) region: Option<LoopRegion>,
     pub(super) main_lag: usize,
     pub(super) hist_max_len: usize,
+    pub(super) observed_tracks: [bool; MAX_WAVE_TASKS],
     pub(super) fast_resident_track: [bool; MAX_WAVE_TASKS],
     pub(super) track_device_counts: [usize; MAX_WAVE_TASKS],
     pub(super) track_arrivals: [[WaveStageArrival; MAX_WAVE_STAGES]; MAX_WAVE_TASKS],
@@ -23,7 +24,7 @@ impl SessionPlayback {
         &self,
         planned_blocks: usize,
         inputs: RenderBlockInputs<'_>,
-        observer_present: bool,
+        observer: Option<&crate::NodeSignalObserver<'_>>,
         exec: &dyn crate::wave_executor::WaveExecutor,
     ) -> Result<Option<PipelinedWavePlan>, SessionPlaybackError> {
         if planned_blocks < MIN_PIPELINED_BLOCKS {
@@ -35,7 +36,7 @@ impl SessionPlayback {
         {
             return Ok(None);
         }
-        if observer_present
+        if observer.is_some_and(|obs| obs.observes_owner(crate::ProcessorChainOwner::Main))
             || inputs.live_audio.is_some()
             || inputs.sources.is_some()
             || self.live_input.computer_keyboard.is_some()
@@ -63,6 +64,7 @@ impl SessionPlayback {
             return Ok(None);
         }
 
+        let mut observed_tracks = [false; MAX_WAVE_TASKS];
         let (track_count, return_count, horizon, pipeline_hist) = {
             let Some(compensation) = self.compensation.as_ref() else {
                 return Ok(None);
@@ -108,10 +110,14 @@ impl SessionPlayback {
             }
             // Validate Wave 0 (all Tracks) and optional Wave 1 (all Returns).
             let mut wave0_tracks = 0usize;
+            let mut observed_track_count = 0usize;
             for &owner in &compensation.graph.owner_order[waves[0].start..waves[0].end] {
                 let crate::signal_graph::Owner::Track(index) = owner else {
                     return Ok(None);
                 };
+                if index >= MAX_WAVE_TASKS {
+                    return Ok(None);
+                }
                 let track = &self.revision.arrangement().tracks()[index];
                 let t_graph = &compensation.graph.tracks[index];
                 if !matches!(
@@ -141,9 +147,19 @@ impl SessionPlayback {
                 {
                     return Ok(None);
                 }
+                let track_id = self.scratch.routes[index].id.value();
+                if observer.is_some_and(|obs| {
+                    obs.observes_owner(crate::ProcessorChainOwner::Track(track_id))
+                }) {
+                    if WIDE {
+                        return Ok(None);
+                    }
+                    observed_tracks[index] = true;
+                    observed_track_count += 1;
+                }
                 wave0_tracks += 1;
             }
-            if wave0_tracks != track_count {
+            if wave0_tracks != track_count || observed_track_count == track_count {
                 return Ok(None);
             }
             let mut wave1_returns = 0usize;
@@ -152,6 +168,12 @@ impl SessionPlayback {
                     let crate::signal_graph::Owner::Return(index) = owner else {
                         return Ok(None);
                     };
+                    let bus_id = self.revision.arrangement().return_buses()[index].id.value();
+                    if observer.is_some_and(|obs| {
+                        obs.observes_owner(crate::ProcessorChainOwner::Return(bus_id))
+                    }) {
+                        return Ok(None);
+                    }
                     let r_graph = &compensation.graph.returns[index];
                     if !r_graph.feeds.is_empty()
                         || !r_graph.audio_feeds.is_empty()
@@ -176,7 +198,7 @@ impl SessionPlayback {
             if wave1_returns != return_count {
                 return Ok(None);
             }
-            let total_tasks = track_count + return_count + 1;
+            let total_tasks = (track_count - observed_track_count) + return_count + 1;
             if total_tasks > exec.slot_capacity().min(MAX_WAVE_TASKS) {
                 return Ok(None);
             }
@@ -262,6 +284,7 @@ impl SessionPlayback {
             region,
             main_lag,
             hist_max_len,
+            observed_tracks,
             fast_resident_track,
             track_device_counts,
             track_arrivals,

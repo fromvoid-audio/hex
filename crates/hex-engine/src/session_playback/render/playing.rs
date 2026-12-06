@@ -360,9 +360,30 @@ impl SessionPlayback {
                 if count == 0 {
                     return Err(SessionPlaybackError::ArithmeticOverflow);
                 }
+                let observer_touches_mutable = observer.as_deref().is_some_and(|obs| {
+                    self.scratch
+                        .routes
+                        .iter()
+                        .enumerate()
+                        .any(|(index, route)| {
+                            self.mutable_instruments
+                                .get(index)
+                                .and_then(Option::as_ref)
+                                .is_some()
+                                && (obs.observes_owner(crate::ProcessorChainOwner::Track(
+                                    route.id.value(),
+                                )) || self.revision.arrangement().tracks()[index]
+                                    .instrument_id
+                                    .is_some_and(|id| {
+                                        obs.observes_owner(crate::ProcessorChainOwner::Source(
+                                            id.value(),
+                                        ))
+                                    }))
+                        })
+                });
                 let mutable_loop_pass = (count > 1
                     && self.revision.session().has_mutable_instruments()
-                    && observer.is_none()
+                    && !observer_touches_mutable
                     && capture.is_none()
                     && pages.is_none()
                     && sources.is_none()

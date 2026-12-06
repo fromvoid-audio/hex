@@ -85,6 +85,21 @@ impl SpectrumTargets {
             .filter(|t| t.identity == identity)
             .map(|t| (slot, t))
     }
+    /// Whether any active target belongs to `owner`.
+    ///
+    /// Zero-allocation linear scan over active entries (bounded by
+    /// `MAX_SPECTRUM_TARGETS`, typically 1 for the focused EQ panel) so
+    /// unobserved chains remain eligible for parallel wave execution.
+    pub fn observes_owner(&self, owner: ProcessorChainOwner) -> bool {
+        self.lookup
+            .get(..self.len)
+            .into_iter()
+            .flatten()
+            .any(|&(_, slot)| {
+                self.get(slot)
+                    .is_some_and(|target| target.identity.owner == owner)
+            })
+    }
     pub(super) fn replacing(
         &self,
         requests: &[SpectrumTargetRequest],

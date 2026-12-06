@@ -97,12 +97,15 @@ impl Callback {
                 .map(|graph| graph.playback.as_mut());
             let (stages, spectrum_target, _) = self.capture.spectrum_parts_mut();
             let paused_targets = spectrum_target.current_targets();
-            let mut observe = |identity: hex_engine::PostNodeIdentity,
-                               phase: hex_engine::NodeSignalPhase,
-                               offset: usize,
-                               frames: &[Frame]| {
-                stages.observe_signal(paused_targets, identity, phase, offset, frames)
-            };
+            let mut observe = hex_engine::FilteredNodeSignalObserver::new(
+                move |owner| paused_targets.is_some_and(|targets| targets.observes_owner(owner)),
+                move |identity: hex_engine::PostNodeIdentity,
+                      phase: hex_engine::NodeSignalPhase,
+                      offset: usize,
+                      frames: &[Frame]| {
+                    stages.observe_signal(paused_targets, identity, phase, offset, frames)
+                },
+            );
             let observer: Option<&mut hex_engine::NodeSignalObserver<'_>> =
                 node_observed.then_some(&mut observe);
             let (paused_notes, native_sources, paused_native_sources, paused_monitor_host_frames) =
@@ -223,12 +226,15 @@ impl Callback {
             return Ok(());
         }
         let targets = spectrum_target.current_targets();
-        let mut observe = |identity: hex_engine::PostNodeIdentity,
-                           phase: hex_engine::NodeSignalPhase,
-                           offset: usize,
-                           frames: &[Frame]| {
-            spectrum_stages.observe_signal(targets, identity, phase, offset, frames)
-        };
+        let mut observe = hex_engine::FilteredNodeSignalObserver::new(
+            move |owner| targets.is_some_and(|targets| targets.observes_owner(owner)),
+            move |identity: hex_engine::PostNodeIdentity,
+                  phase: hex_engine::NodeSignalPhase,
+                  offset: usize,
+                  frames: &[Frame]| {
+                spectrum_stages.observe_signal(targets, identity, phase, offset, frames)
+            },
+        );
         let mut project_capture = spectrum_capture.as_mut().and_then(|c| c.project.as_mut());
         let selection = project_capture
             .as_ref()

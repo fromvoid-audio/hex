@@ -136,6 +136,147 @@ fn prepared_eq_captures_actual_input_and_processed_output_without_changing_pcm()
 }
 
 #[test]
+fn prepared_eq_spectrum_filters_owner_with_worker_pool_and_zero_allocations() {
+    use hex_devices::eq::{EQ_TYPE_ID, EqState, Node, NodeId};
+    use hex_engine::{Audio, PreparedRevision, ProcessorChainOwner, playback::Playback};
+    use hex_project::{Command, Created, Editor, Project};
+    use std::collections::BTreeMap;
+
+    let mut editor = Editor::new(Project::new(48_000).unwrap(), 16).unwrap();
+    let mut media = BTreeMap::new();
+    let mut track0 = None;
+    let mut eq0 = None;
+    // 5 tracks: track 0 EQ is observed inline while tracks 1..5 (>= PARALLEL_WAVE_MIN_TASKS)
+    // must remain eligible for parallel wave dispatch.
+    for i in 0..5usize {
+        let Created::Imported { track, asset, .. } = editor
+            .execute(Command::from(
+                hex_project::ClipCommand::ImportPreparedAudioTrack {
+                    name: format!("track-{i}"),
+                    path: format!("memory/track-{i}.wav").into(),
+                    source_sample_rate: 48_000,
+                    source_frames: 1024,
+                    playback_frames: 1024,
+                    conversion_version: hex_project::IDENTITY_CONVERSION,
+                },
+            ))
+            .unwrap()
+        else {
+            panic!("expected imported audio track");
+        };
+        let frames = (0..1024)
+            .map(|n| {
+                let phase = n as f32 * (0.03 + i as f32 * 0.01);
+                [phase.sin() * 0.1, phase.cos() * -0.1]
+            })
+            .collect();
+        media.insert(asset, Audio::new(48_000, frames).unwrap());
+        let mut eq_state = EqState::default();
+        eq_state
+            .add(Node::new(NodeId::new(1).unwrap(), 1_000.0, 4.0, 0).unwrap())
+            .unwrap();
+        let Created::Device(eq) = editor
+            .execute(Command::from(hex_project::DeviceCommand::InsertDevice {
+                track,
+                before: None,
+                state: eq_state.encode().unwrap(),
+            }))
+            .unwrap()
+        else {
+            panic!("expected eq device");
+        };
+        if i == 0 {
+            track0 = Some(track);
+            eq0 = Some(eq);
+        }
+    }
+    let revision = Arc::new(
+        PreparedRevision::prepare(
+            editor.project(),
+            &media,
+            Arc::new(hex_devices::SineTable::new()),
+            None,
+        )
+        .unwrap(),
+    );
+    let playback = Playback::try_from_prepared_with_session(Arc::clone(&revision)).unwrap();
+    let mut oracle = Playback::try_from_prepared_with_session(revision).unwrap();
+    oracle.apply(hex_engine::PlaybackCommand::Play);
+
+    let (mut control, mut callback, _reader, reaper) = spectrum_test_channel();
+    callback.attach_worker_pool_on_control(crate::AudioWorkerPool::new(2, 48_000).unwrap());
+    let pub_rev = control.publish(playback).unwrap();
+    control.command(hex_engine::PlaybackCommand::Play).unwrap();
+    control
+        .spectrum_target
+        .select(
+            PostNodeIdentity::new(
+                ProcessorChainOwner::Track(track0.unwrap().value()),
+                eq0.unwrap().value(),
+                EQ_TYPE_ID,
+            ),
+            0,
+            pub_rev,
+            48_000,
+        )
+        .unwrap();
+
+    // Prime the first block so control handoff completes before allocation probing.
+    let mut warmup_actual = [[0.0; 2]; 256];
+    let mut warmup_expected = [[0.0; 2]; 256];
+    callback.begin_block();
+    callback.render(&mut warmup_actual).unwrap();
+    oracle.render(&mut warmup_expected).unwrap();
+    assert_eq!(warmup_actual, warmup_expected);
+    assert!(
+        callback
+            .capture
+            .spectrum_stages()
+            .get(0)
+            .unwrap()
+            .complete()
+    );
+
+    let mut actual = [[0.0; 2]; 256];
+    let mut expected = [[0.0; 2]; 256];
+    oracle.render(&mut expected).unwrap();
+    let mut render = || {
+        callback.begin_block();
+        callback.render(&mut actual).unwrap();
+    };
+    #[cfg(feature = "allocation-probe")]
+    {
+        let measured = allocation_counter::measure(&mut render);
+        assert_eq!(
+            (
+                measured.count_total,
+                measured.bytes_total,
+                measured.count_current,
+                measured.bytes_current
+            ),
+            (0, 0, 0, 0)
+        );
+    }
+    #[cfg(not(feature = "allocation-probe"))]
+    render();
+    assert_eq!(actual, expected);
+    assert!(
+        callback
+            .capture
+            .spectrum_stages()
+            .get(0)
+            .unwrap()
+            .complete()
+    );
+    assert!(
+        callback.wave_pool_waves_executed() >= 2,
+        "unobserved tracks must still dispatch parallel waves while track 0 EQ is observed (got {} waves)",
+        callback.wave_pool_waves_executed()
+    );
+    shutdown_spectrum_test_channel(control, callback, reaper);
+}
+
+#[test]
 fn existing_publication_methods_use_control_context_generation_zero() {
     let (mut control, mut callback) = channel(48_000).unwrap();
     control.publish(graph().0).unwrap();
