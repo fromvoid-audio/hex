@@ -124,11 +124,7 @@ pub(in crate::editor) fn midi_repeat_available(clip: &MidiClip) -> bool {
 }
 
 pub(in crate::editor) fn audio_repeats(clip: &Clip) -> bool {
-    clip.audio_edit()
-        .and_then(|edit| edit.placement)
-        .map_or(clip.looping(), |p| {
-            p.mode == hex_project::AudioViewMode::Repeat
-        })
+    clip.repeats()
 }
 pub(in crate::editor) fn audio_controls(
     clip: &Clip,

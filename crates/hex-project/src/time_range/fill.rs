@@ -39,6 +39,15 @@ pub(crate) fn match_target_tracks(
         .collect()
 }
 
+/// Whether an audio clip repeats across its outer Arrangement span and can be
+/// resized directly to fill a target time selection as one looping clip.
+pub(crate) fn can_extend_looping_audio_clip(clip: &Clip) -> bool {
+    clip.repeats()
+        && !clip
+            .audio_edit()
+            .is_some_and(|edit| edit.processing_projection.is_some() && edit.placement.is_none())
+}
+
 /// Resize an already-positioned looping audio clip so its outer end lands on
 /// `target_end`, preserving its loop cycle, phase, domain, and instance fades.
 pub(crate) fn resize_looping_audio_clip(
@@ -60,7 +69,10 @@ pub(crate) fn resize_looping_audio_clip(
         .asset(clip.asset())
         .ok_or(Invalid("copied media no longer exists"))?
         .playback_frames();
-    if clip.edit.is_some() {
+    if clip
+        .audio_edit()
+        .is_some_and(|edit| edit.processing_projection.is_none())
+    {
         crate::audio_edit::preview_audio_view_resize(
             clip,
             project.tempo_map(),
@@ -214,7 +226,11 @@ struct FillRow<'a> {
 impl FillRow<'_> {
     fn full_loop(&self, duration: u64) -> bool {
         match (self.audio, self.midi) {
-            ([(_, clip)], []) => clip.looping() && clip.start() == 0 && clip.duration() == duration,
+            ([(_, clip)], []) => {
+                can_extend_looping_audio_clip(clip)
+                    && clip.start() == 0
+                    && clip.duration() == duration
+            }
             ([], [fragment]) => {
                 fragment.looping_clip.is_some()
                     && fragment.start == 0
@@ -862,6 +878,240 @@ mod tests {
         assert_eq!(count(5 * MAX_CLIPS as u64), Ok(MAX_CLIPS));
         assert!(count(5 * MAX_CLIPS as u64 + 1).is_err());
         assert!(tile_capacity(u64::MAX, 1, [0].into_iter()).is_err());
+    }
+
+    #[test]
+    fn audio_view_repeat_clip_extends_as_single_looped_clip_and_once_view_tiles() {
+        let (mut editor, t1, t2, _, asset) = setup_three_tracks();
+        // Create an ordinary non-looping audio clip (24_000 frames) and loop-extend it
+        // through the Arrangement loop handle (`RepeatOuterEnd`), which sets
+        // `edit.placement.mode == AudioViewMode::Repeat` while `clip.looping() == false`.
+        let src = place_audio(&mut editor, t1, asset, 0, 24_000, false);
+        editor
+            .execute(Command::from(crate::ClipCommand::ResizeAudioClipView {
+                clip: src,
+                operation: AudioViewResizeOperation::RepeatOuterEnd {
+                    project_frame: 48_000,
+                },
+            }))
+            .unwrap();
+        let looped_src = editor.project().clip(src).unwrap();
+        assert!(!looped_src.looping());
+        assert!(looped_src.repeats());
+
+        // 1) ClipClipboard (`PasteClipsInto`) into a longer target paints ONE looping clip.
+        let clip_cb = Arc::new(editor.project().capture_clips(&[src]).unwrap());
+        let longer = TimeRange::new(vec![t2], 48_000, 168_000).unwrap();
+        let created = editor
+            .execute(Command::from(crate::ClipCommand::PasteClipsInto {
+                clipboard: Arc::clone(&clip_cb),
+                target: longer.clone(),
+            }))
+            .unwrap();
+        assert!(matches!(created, Created::Clip(_)));
+        let clips = editor.project().track(t2).unwrap().clips();
+        assert_eq!(clips.len(), 1);
+        assert_eq!((clips[0].start(), clips[0].duration()), (48_000, 120_000));
+        assert!(clips[0].repeats());
+        let placement = clips[0].audio_edit().unwrap().placement.unwrap();
+        assert_eq!(placement.mode, crate::AudioViewMode::Repeat);
+        assert_eq!(
+            placement.outer_length,
+            crate::AudioDomainClock::Frames(120_000)
+        );
+
+        // 2) ClipClipboard (`PasteClipsInto`) into a shorter target paints ONE shortened looping clip.
+        assert!(editor.undo());
+        let shorter = TimeRange::new(vec![t2], 48_000, 60_000).unwrap();
+        editor
+            .execute(Command::from(crate::ClipCommand::PasteClipsInto {
+                clipboard: Arc::clone(&clip_cb),
+                target: shorter,
+            }))
+            .unwrap();
+        let clips = editor.project().track(t2).unwrap().clips();
+        assert_eq!(clips.len(), 1);
+        assert_eq!((clips[0].start(), clips[0].duration()), (48_000, 12_000));
+        assert!(clips[0].repeats());
+
+        // 3) RangeClipboard (`PasteTimeRangeInto`) full-span AND sub-range copy paint ONE looping clip.
+        assert!(editor.undo());
+        let full_range = TimeRange::new(vec![t1], 0, 48_000).unwrap();
+        let range_cb = Arc::new(editor.project().capture_time_range(&full_range).unwrap());
+        editor
+            .execute(Command::from(crate::ClipCommand::PasteTimeRangeInto {
+                clipboard: range_cb,
+                target: longer,
+            }))
+            .unwrap();
+        let clips = editor.project().track(t2).unwrap().clips();
+        assert_eq!(clips.len(), 1);
+        assert_eq!((clips[0].start(), clips[0].duration()), (48_000, 120_000));
+        assert!(clips[0].repeats());
+
+        assert!(editor.undo());
+        let sub_range = TimeRange::new(vec![t1], 6_000, 30_000).unwrap();
+        let sub_cb = Arc::new(editor.project().capture_time_range(&sub_range).unwrap());
+        editor
+            .execute(Command::from(crate::ClipCommand::PasteTimeRangeInto {
+                clipboard: sub_cb,
+                target: TimeRange::new(vec![t2], 48_000, 144_000).unwrap(),
+            }))
+            .unwrap();
+        let clips = editor.project().track(t2).unwrap().clips();
+        assert_eq!(clips.len(), 1);
+        assert_eq!((clips[0].start(), clips[0].duration()), (48_000, 96_000));
+        assert!(clips[0].repeats());
+        assert_eq!(
+            clips[0]
+                .audio_edit()
+                .unwrap()
+                .placement
+                .unwrap()
+                .cycle_phase,
+            6_000
+        );
+
+        // 4) Disabling repetition on a source-looping clip with an outer placement
+        // sets `placement.mode = Once` while `clip.looping()` stays true -> MUST tile, not extend.
+        let src_loop = place_audio(&mut editor, t1, asset, 96_000, 24_000, true);
+        editor
+            .execute(Command::from(crate::ClipCommand::ResizeAudioClipView {
+                clip: src_loop,
+                operation: AudioViewResizeOperation::RepeatOuterEnd {
+                    project_frame: 120_000,
+                },
+            }))
+            .unwrap();
+        editor
+            .execute(Command::from(crate::ClipCommand::SetClipLooping {
+                clip: src_loop,
+                looping: false,
+            }))
+            .unwrap();
+        let once_clip = editor.project().clip(src_loop).unwrap();
+        assert!(once_clip.looping());
+        assert!(!once_clip.repeats());
+        let once_cb = Arc::new(editor.project().capture_clips(&[src_loop]).unwrap());
+        editor
+            .execute(Command::from(crate::ClipCommand::PasteClipsInto {
+                clipboard: once_cb,
+                target: TimeRange::new(vec![t2], 240_000, 300_000).unwrap(),
+            }))
+            .unwrap();
+        let tiled: Vec<(u64, u64, bool)> = editor
+            .project()
+            .track(t2)
+            .unwrap()
+            .clips()
+            .iter()
+            .filter(|c| c.start() >= 240_000)
+            .map(|c| (c.start(), c.duration(), c.repeats()))
+            .collect();
+        assert_eq!(
+            tiled,
+            vec![
+                (240_000, 24_000, false),
+                (264_000, 24_000, false),
+                (288_000, 12_000, false),
+            ]
+        );
+    }
+
+    #[test]
+    fn warped_and_grouped_repeat_audio_clips_extend_as_single_looped_clips() {
+        let (mut editor, t1, t2, t3, asset) = setup_three_tracks();
+        // 1) Warped (musical-clock) audio clip looped via RepeatOuterEnd.
+        let warped = place_audio(&mut editor, t1, asset, 48_000, 48_000, false);
+        let settings = crate::audio_edit::default_audio_warp(
+            editor.project().clip(warped).unwrap(),
+            editor.project().tempo_map(),
+            crate::WarpMode::Tones { grain_ms: 40 },
+        )
+        .unwrap();
+        editor
+            .execute(Command::from(crate::ClipCommand::SetAudioClipWarp {
+                clip: warped,
+                settings: Some(settings),
+            }))
+            .unwrap();
+        editor
+            .execute(Command::from(crate::ClipCommand::ResizeAudioClipView {
+                clip: warped,
+                operation: AudioViewResizeOperation::RepeatOuterEnd {
+                    project_frame: 144_000,
+                },
+            }))
+            .unwrap();
+        assert!(editor.project().clip(warped).unwrap().repeats());
+
+        let warped_cb = Arc::new(editor.project().capture_clips(&[warped]).unwrap());
+        editor
+            .execute(Command::from(crate::ClipCommand::PasteClipsInto {
+                clipboard: warped_cb,
+                target: TimeRange::new(vec![t2], 96_000, 336_000).unwrap(),
+            }))
+            .unwrap();
+        let clips = editor.project().track(t2).unwrap().clips();
+        assert_eq!(clips.len(), 1);
+        assert_eq!((clips[0].start(), clips[0].duration()), (96_000, 240_000));
+        assert!(clips[0].repeats());
+
+        assert!(editor.undo());
+        let warped_range = TimeRange::new(vec![t1], 48_000, 144_000).unwrap();
+        let warped_range_cb = Arc::new(editor.project().capture_time_range(&warped_range).unwrap());
+        editor
+            .execute(Command::from(crate::ClipCommand::PasteTimeRangeInto {
+                clipboard: warped_range_cb,
+                target: TimeRange::new(vec![t2], 96_000, 288_000).unwrap(),
+            }))
+            .unwrap();
+        let clips = editor.project().track(t2).unwrap().clips();
+        assert_eq!(clips.len(), 1);
+        assert_eq!((clips[0].start(), clips[0].duration()), (96_000, 192_000));
+        assert!(clips[0].repeats());
+
+        // 2) Grouped audio clip looped via RepeatOuterEnd.
+        let g1 = place_audio(&mut editor, t3, asset, 0, 12_000, false);
+        let g2 = place_audio(&mut editor, t3, asset, 12_000, 12_000, false);
+        let Created::Clip(grouped) = editor
+            .execute(Command::from(crate::ClipCommand::GroupClips(vec![g1, g2])))
+            .unwrap()
+        else {
+            panic!("grouped clip")
+        };
+        editor
+            .execute(Command::from(crate::ClipCommand::ResizeAudioClipView {
+                clip: grouped,
+                operation: AudioViewResizeOperation::RepeatOuterEnd {
+                    project_frame: 48_000,
+                },
+            }))
+            .unwrap();
+        assert!(!editor.project().clip(grouped).unwrap().looping());
+        assert!(editor.project().clip(grouped).unwrap().repeats());
+
+        let grouped_cb = Arc::new(editor.project().capture_clips(&[grouped]).unwrap());
+        editor
+            .execute(Command::from(crate::ClipCommand::PasteClipsInto {
+                clipboard: grouped_cb,
+                target: TimeRange::new(vec![t2], 384_000, 528_000).unwrap(),
+            }))
+            .unwrap();
+        let pasted_grouped: Vec<_> = editor
+            .project()
+            .track(t2)
+            .unwrap()
+            .clips()
+            .iter()
+            .filter(|c| c.start() >= 384_000)
+            .collect();
+        assert_eq!(pasted_grouped.len(), 1);
+        assert_eq!(
+            (pasted_grouped[0].start(), pasted_grouped[0].duration()),
+            (384_000, 144_000)
+        );
+        assert!(pasted_grouped[0].repeats());
     }
 
     #[test]

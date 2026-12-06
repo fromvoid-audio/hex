@@ -11,8 +11,8 @@ mod midi_expression;
 mod midi_volume;
 pub(crate) use automation::AutomationPolicy;
 pub(crate) use fill::{
-    match_target_tracks, paste_into, paste_into_with_policy, resize_looping_audio_clip,
-    resize_looping_midi_clip, tile_capacity, trim_midi_clip_edge,
+    can_extend_looping_audio_clip, match_target_tracks, paste_into, paste_into_with_policy,
+    resize_looping_audio_clip, resize_looping_midi_clip, tile_capacity, trim_midi_clip_edge,
 };
 pub(crate) use insert::{
     insert, insert_on_source_tracks, insert_on_source_tracks_with_policy, insert_with_policy,

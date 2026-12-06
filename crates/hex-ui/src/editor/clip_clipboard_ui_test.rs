@@ -741,6 +741,51 @@ fn cmd_v_with_time_selection_fills_target_while_cursor_pastes_once(cx: &mut Test
             .collect();
         assert_eq!(after_cursor, vec![(cursor_frame, 48_000)]);
     });
+    // Loop-extend the source clip via RepeatOuterEnd (`placement.mode == Repeat`,
+    // `clip.looping() == false`), copy it, and paste into a target time selection:
+    // it must paint ONE single looping clip spanning the full target range.
+    editor.update(&mut visual, |view, _| {
+        assert!(view.enqueue(Request::Edit(Command::from(
+            hex_project::ClipCommand::ResizeAudioClipView {
+                clip: first,
+                operation: hex_project::AudioViewResizeOperation::RepeatOuterEnd {
+                    project_frame: 96_000,
+                },
+            },
+        ))));
+    });
+    pump(&editor, &mut visual);
+    click(
+        &mut visual,
+        Box::leak(format!("clip-name-{}", first.value()).into_boxed_str()),
+        Modifiers::default(),
+    );
+    visual.simulate_keystrokes("cmd-c");
+    pump(&editor, &mut visual);
+    editor.update(&mut visual, |view, cx| {
+        view.interaction.time_selection = Some(super::time_selection::TimeSelection {
+            anchor_track: Some(target),
+            end_track: Some(target),
+            anchor_frame: 48_000,
+            end_frame: 240_000,
+        });
+        cx.notify();
+    });
+    visual.simulate_keystrokes("cmd-v");
+    pump(&editor, &mut visual);
+    editor.read_with(&visual, |view, _| {
+        let project = &view.state.as_ref().unwrap().project;
+        let pasted: Vec<(u64, u64, bool)> = project
+            .track(target)
+            .unwrap()
+            .clips()
+            .iter()
+            .filter(|c| c.start() >= 48_000 && c.start() < 240_000)
+            .map(|c| (c.start(), c.duration(), c.repeats()))
+            .collect();
+        assert_eq!(pasted, vec![(48_000, 192_000, true)]);
+        assert_eq!(view.selected_clip_ids().len(), 1);
+    });
 }
 
 #[gpui::test]
