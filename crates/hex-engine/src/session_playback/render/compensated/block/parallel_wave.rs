@@ -541,7 +541,7 @@ impl SessionPlayback {
                     compensation
                         .edge_block(source_input_edge, audio)
                         .map_err(|error| SessionPlaybackError::Arrangement(error.0))?;
-                    if ctx.has_group_input[index] {
+                    if ctx.has_routed_input[index] {
                         add_main_track(audio, &self.scratch.resident_sources[index][..count]);
                     }
                     track.apply_instrument_input_gain(audio);
@@ -702,10 +702,10 @@ impl SessionPlayback {
                     }
                     return;
                 };
-                let has_feeds = self
-                    .compensation
-                    .as_ref()
-                    .is_some_and(|c| !c.graph.returns[index].feeds.is_empty());
+                let has_feeds = self.compensation.as_ref().is_some_and(|c| {
+                    let ret = &c.graph.returns[index];
+                    !ret.feeds.is_empty() || !ret.audio_feeds.is_empty()
+                });
                 let (owner_index, chain, err) = if has_feeds {
                     exec.reclaim_task(slot, &mut scratch.send[..count])
                 } else {

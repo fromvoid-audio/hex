@@ -42,7 +42,7 @@ impl SessionPlayback {
         let Some(compensation) = self.compensation.as_ref() else {
             return;
         };
-        let mut group_receivers = [false; MAX_TRACKS];
+        let mut routed_receivers = [false; MAX_TRACKS];
         if !compensation.resident_return_graph_is_passthrough() {
             let graph = &compensation.graph;
             if !graph.supports_closed_compensated_audio_groups()
@@ -50,13 +50,11 @@ impl SessionPlayback {
             {
                 return;
             }
-            // A group receiver must mix its children before processing its own
-            // signal. Only leaves may read their local PCM directly here.
-            for track in &graph.tracks {
-                if let crate::signal_graph::TrackOutput::Group { target, .. } = track.output {
-                    group_receivers[target] = true;
-                }
-            }
+            // A group or audio-feed receiver must mix its upstream inputs before
+            // processing its own signal. Only leaves may read local PCM directly.
+            graph.visit_routed_track_inputs(|target| {
+                routed_receivers[target] = true;
+            });
         }
         let active_drag_owner = native_parameter_input::active_processing_owner(
             &self.native_input.native_parameter_state,
@@ -66,7 +64,7 @@ impl SessionPlayback {
         for (index, (route, done)) in self.scratch.routes.iter().zip(passthrough).enumerate() {
             let track = &self.revision.arrangement().tracks()[index];
             let chain_owner = crate::ProcessorChainOwner::Track(route.id.value());
-            if group_receivers[index]
+            if routed_receivers[index]
                 || !eligible[index]
                 || !matches!(
                     route.owner,

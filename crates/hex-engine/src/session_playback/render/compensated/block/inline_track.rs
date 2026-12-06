@@ -57,7 +57,7 @@ impl SessionPlayback {
             let has_live_audio_for_track = inputs
                 .live_audio
                 .is_some_and(|input| input.track == route.id);
-            let in_place_resident = !ctx.has_group_input[index]
+            let in_place_resident = !ctx.has_routed_input[index]
                 && !track_has_key
                 && !has_live_audio_for_track
                 && index < self.scratch.resident_sources.len();
@@ -480,12 +480,12 @@ impl SessionPlayback {
             compensation
                 .edge_block(source_input_edge, audio)
                 .map_err(|error| SessionPlaybackError::Arrangement(error.0))?;
-            if ctx.has_group_input[index] {
+            if ctx.has_routed_input[index] {
                 add_main_track(audio, &key_taps[index][..count]);
             }
             if device_count == 0
                 && !has_generator
-                && !ctx.has_group_input[index]
+                && !ctx.has_routed_input[index]
                 && generator_merge_edge.is_none()
                 && audio.iter().all(|f| (f[0].to_bits() | f[1].to_bits()) == 0)
             {

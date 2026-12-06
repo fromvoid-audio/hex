@@ -192,10 +192,7 @@ fn metered_resident_return_matches_scalar_pcm_and_meters_through_launch_and_loop
                 }
                 if index == 0 && partition == 256 {
                     let used_window = actual.scratch.returns[0][16] != [0.0; 2];
-                    assert_eq!(
-                        used_window, !graph_feed,
-                        "batched compensated routing eligibility"
-                    );
+                    assert!(used_window, "batched compensated routing eligibility");
                 }
                 for track in project.tracks() {
                     let actual_meter = actual_observation.track_output_meter(track.id()).unwrap();
