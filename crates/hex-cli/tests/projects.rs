@@ -163,9 +163,10 @@ fn explicit_cli_export_range_stems_and_overwrite_preserve_previous_file() {
 
 fn valid_project_with_missing_media(path: &str) -> Project {
     let mut editor = Editor::new(Project::new(48_000).expect("project"), 2).expect("editor");
+    let name = editor.project().next_default_track_name(0);
     match editor
         .execute(Command::from(hex_project::ClipCommand::ImportAudioTrack {
-            name: "imported audio".into(),
+            name,
             path: path.into(),
             sample_rate: 48_000,
             frames: 3,
@@ -198,7 +199,7 @@ fn imports_and_renders_project_with_case_preserved_media_path() {
         hex_storage::load(directory.path().join("Session-MiXeD.hex")).expect("load saved project");
     assert_eq!(project.sample_rate(), 48_000);
     assert_eq!(project.tracks().len(), 1);
-    assert_eq!(project.tracks()[0].name(), "imported audio");
+    assert_eq!(project.tracks()[0].name(), "track 1");
     assert_eq!(
         project.assets().next().expect("asset").path(),
         fs::canonicalize(directory.path())
