@@ -87,6 +87,7 @@ pub use track_groups::{
 pub use track_order::TrackSelectionIds;
 mod audio_edit;
 mod clip_activation;
+pub use clip_activation::ClearMutedClipsScope;
 mod clip_alias;
 mod clip_alias_commands;
 mod clip_alias_edit;

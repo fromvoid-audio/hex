@@ -354,3 +354,487 @@ fn non_contiguous_range_activation_leaves_intermediate_tracks_untouched_and_reje
     );
     assert_eq!(editor.project().snapshot(), before);
 }
+
+#[test]
+fn clear_muted_clips_arrangement_removes_only_deactivated_audio_and_midi_with_history() {
+    let mut editor = Editor::new(Project::new(48_000).unwrap(), 32).unwrap();
+    let Created::Track(t1) = editor
+        .execute(Command::from(crate::TrackCommand::AddTrack {
+            name: "t1".into(),
+        }))
+        .unwrap()
+    else {
+        panic!("t1");
+    };
+    let Created::Track(t2) = editor
+        .execute(Command::from(crate::TrackCommand::AddTrack {
+            name: "t2".into(),
+        }))
+        .unwrap()
+    else {
+        panic!("t2");
+    };
+    let Created::Asset(asset) = editor
+        .execute(Command::from(crate::ClipCommand::AddAsset {
+            path: std::path::PathBuf::from("clear-muted.wav"),
+            sample_rate: 48_000,
+            frames: 48_000,
+        }))
+        .unwrap()
+    else {
+        panic!("asset");
+    };
+    let Created::Clip(active_audio) = editor
+        .execute(Command::from(crate::ClipCommand::PlaceClip {
+            track: t1,
+            asset,
+            start: 0,
+            duration: 12_000,
+            source_offset: 0,
+            source_length: 12_000,
+            looping: false,
+        }))
+        .unwrap()
+    else {
+        panic!("active_audio");
+    };
+    let Created::Clip(muted_audio) = editor
+        .execute(Command::from(crate::ClipCommand::PlaceClip {
+            track: t1,
+            asset,
+            start: 12_000,
+            duration: 12_000,
+            source_offset: 0,
+            source_length: 12_000,
+            looping: false,
+        }))
+        .unwrap()
+    else {
+        panic!("muted_audio");
+    };
+    let Created::Clip(active_midi) = editor
+        .execute(Command::from(crate::MidiCommand::PlaceMidiClip {
+            track: t1,
+            start: b(4),
+            length: b(2),
+        }))
+        .unwrap()
+    else {
+        panic!("active_midi");
+    };
+    let Created::Clip(muted_midi) = editor
+        .execute(Command::from(crate::MidiCommand::PlaceMidiClip {
+            track: t1,
+            start: b(6),
+            length: b(2),
+        }))
+        .unwrap()
+    else {
+        panic!("muted_midi");
+    };
+    let Created::Clip(other_muted) = editor
+        .execute(Command::from(crate::ClipCommand::PlaceClip {
+            track: t2,
+            asset,
+            start: 0,
+            duration: 12_000,
+            source_offset: 0,
+            source_length: 12_000,
+            looping: false,
+        }))
+        .unwrap()
+    else {
+        panic!("other_muted");
+    };
+    let Created::Scene(scene) = editor
+        .execute(Command::from(crate::ClipCommand::AddScene {
+            name: "s1".into(),
+        }))
+        .unwrap()
+    else {
+        panic!("scene");
+    };
+    let Created::SessionClip(session_muted) = editor
+        .execute(Command::from(crate::ClipCommand::CreateSessionAudioClip {
+            track: t1,
+            scene,
+            name: "cell".into(),
+            asset,
+            source_start: 0,
+            source_end: 12_000,
+        }))
+        .unwrap()
+    else {
+        panic!("session_muted");
+    };
+    for clip in [muted_audio, muted_midi, other_muted, session_muted] {
+        editor
+            .execute(Command::from(crate::ClipCommand::SetClipActive {
+                clip,
+                active: false,
+            }))
+            .unwrap();
+    }
+
+    let sel_t1 = TrackSelectionIds::new(&[t1]).unwrap();
+    let sel_both = TrackSelectionIds::new(&[t1, t2]).unwrap();
+    assert_eq!(
+        editor
+            .project()
+            .muted_clip_count(&sel_t1, ClearMutedClipsScope::Arrangement),
+        Ok(2)
+    );
+    assert_eq!(
+        editor
+            .project()
+            .muted_clip_count(&sel_both, ClearMutedClipsScope::Arrangement),
+        Ok(3)
+    );
+    assert_eq!(
+        editor
+            .project()
+            .muted_clip_count(&sel_t1, ClearMutedClipsScope::Session),
+        Ok(1)
+    );
+
+    let before = editor.project().snapshot();
+    editor
+        .execute(Command::from(crate::ClipCommand::ClearMutedClips {
+            tracks: sel_t1.clone(),
+            scope: ClearMutedClipsScope::Arrangement,
+        }))
+        .unwrap();
+    let after = editor.project().snapshot();
+
+    let project = editor.project();
+    assert!(project.clip(active_audio).is_some());
+    assert!(project.clip(muted_audio).is_none());
+    assert!(project.midi_clip(active_midi).is_some());
+    assert!(project.midi_clip(muted_midi).is_none());
+    assert!(project.clip(other_muted).is_some());
+    assert!(project.session_cell(t1, scene).is_some());
+    assert_eq!(project.assets().count(), 1);
+    assert_eq!(
+        project.muted_clip_count(&sel_t1, ClearMutedClipsScope::Arrangement),
+        Ok(0)
+    );
+
+    assert!(editor.undo());
+    assert_eq!(editor.project().snapshot(), before);
+    assert!(editor.redo());
+    assert_eq!(editor.project().snapshot(), after);
+}
+
+#[test]
+fn clear_muted_clips_session_preserves_active_cells_stop_markers_and_arrangement() {
+    let mut editor = Editor::new(Project::new(48_000).unwrap(), 32).unwrap();
+    let Created::Track(t1) = editor
+        .execute(Command::from(crate::TrackCommand::AddTrack {
+            name: "t1".into(),
+        }))
+        .unwrap()
+    else {
+        panic!("t1");
+    };
+    let Created::Asset(asset) = editor
+        .execute(Command::from(crate::ClipCommand::AddAsset {
+            path: std::path::PathBuf::from("session-muted.wav"),
+            sample_rate: 48_000,
+            frames: 48_000,
+        }))
+        .unwrap()
+    else {
+        panic!("asset");
+    };
+    let mut scenes = Vec::new();
+    for i in 0..4 {
+        let Created::Scene(scene) = editor
+            .execute(Command::from(crate::ClipCommand::AddScene {
+                name: format!("s{i}"),
+            }))
+            .unwrap()
+        else {
+            panic!("scene");
+        };
+        scenes.push(scene);
+    }
+    let Created::SessionClip(muted_audio_cell) = editor
+        .execute(Command::from(crate::ClipCommand::CreateSessionAudioClip {
+            track: t1,
+            scene: scenes[0],
+            name: "a".into(),
+            asset,
+            source_start: 0,
+            source_end: 12_000,
+        }))
+        .unwrap()
+    else {
+        panic!("muted_audio_cell");
+    };
+    let Created::SessionClip(muted_midi_cell) = editor
+        .execute(Command::from(crate::ClipCommand::CreateSessionMidiClip {
+            track: t1,
+            scene: scenes[1],
+            name: "m".into(),
+            source_length: b(4),
+        }))
+        .unwrap()
+    else {
+        panic!("muted_midi_cell");
+    };
+    let Created::SessionClip(active_midi_cell) = editor
+        .execute(Command::from(crate::ClipCommand::CreateSessionMidiClip {
+            track: t1,
+            scene: scenes[2],
+            name: "live".into(),
+            source_length: b(4),
+        }))
+        .unwrap()
+    else {
+        panic!("active_midi_cell");
+    };
+    editor
+        .execute(Command::from(crate::ClipCommand::SetSessionStopCell {
+            track: t1,
+            scene: scenes[3],
+        }))
+        .unwrap();
+    let Created::Clip(arr_muted) = editor
+        .execute(Command::from(crate::ClipCommand::PlaceClip {
+            track: t1,
+            asset,
+            start: 0,
+            duration: 12_000,
+            source_offset: 0,
+            source_length: 12_000,
+            looping: false,
+        }))
+        .unwrap()
+    else {
+        panic!("arr_muted");
+    };
+    for clip in [muted_audio_cell, muted_midi_cell, arr_muted] {
+        editor
+            .execute(Command::from(crate::ClipCommand::SetClipActive {
+                clip,
+                active: false,
+            }))
+            .unwrap();
+    }
+
+    let sel = TrackSelectionIds::new(&[t1]).unwrap();
+    assert_eq!(
+        editor
+            .project()
+            .muted_clip_count(&sel, ClearMutedClipsScope::Session),
+        Ok(2)
+    );
+    let before = editor.project().snapshot();
+    editor
+        .execute(Command::from(crate::ClipCommand::ClearMutedClips {
+            tracks: sel.clone(),
+            scope: ClearMutedClipsScope::Session,
+        }))
+        .unwrap();
+    let after = editor.project().snapshot();
+
+    let project = editor.project();
+    assert!(project.session_cell(t1, scenes[0]).is_none());
+    assert!(project.session_cell(t1, scenes[1]).is_none());
+    assert!(matches!(
+        project.session_cell(t1, scenes[2]),
+        Some(SessionCellContent::Midi(clip)) if clip.id() == active_midi_cell
+    ));
+    assert!(matches!(
+        project.session_cell(t1, scenes[3]),
+        Some(SessionCellContent::Stop)
+    ));
+    assert!(project.clip(arr_muted).is_some());
+    assert_eq!(
+        project.muted_clip_count(&sel, ClearMutedClipsScope::Session),
+        Ok(0)
+    );
+
+    assert!(editor.undo());
+    assert_eq!(editor.project().snapshot(), before);
+    assert!(editor.redo());
+    assert_eq!(editor.project().snapshot(), after);
+}
+
+#[test]
+fn clear_muted_clips_expands_group_subtrees_reconciles_aliases_and_auto_section() {
+    let mut editor = Editor::new(
+        Project::new(48_000)
+            .unwrap()
+            .with_auto_first_section()
+            .unwrap(),
+        32,
+    )
+    .unwrap();
+    let mut tracks = Vec::new();
+    for name in ["child1", "child2", "outside"] {
+        let Created::Track(id) = editor
+            .execute(Command::from(crate::TrackCommand::AddTrack {
+                name: name.into(),
+            }))
+            .unwrap()
+        else {
+            panic!("track");
+        };
+        tracks.push(id);
+    }
+    let Created::Track(inner) = editor
+        .execute(Command::from(crate::TrackCommand::GroupTracks {
+            tracks: TrackSelectionIds::new(&[tracks[0], tracks[1]]).unwrap(),
+            name: "inner".into(),
+        }))
+        .unwrap()
+    else {
+        panic!("inner");
+    };
+    let Created::Track(outer) = editor
+        .execute(Command::from(crate::TrackCommand::GroupTracks {
+            tracks: TrackSelectionIds::new(&[inner]).unwrap(),
+            name: "outer".into(),
+        }))
+        .unwrap()
+    else {
+        panic!("outer");
+    };
+
+    let Created::Clip(outside_clip) = editor
+        .execute(Command::from(crate::MidiCommand::PlaceMidiClip {
+            track: tracks[2],
+            start: b(0),
+            length: b(4),
+        }))
+        .unwrap()
+    else {
+        panic!("outside_clip");
+    };
+    // Create a linked alias on child2 at beat 8..12 (extends auto-first section to bar 3).
+    let Created::Clips {
+        first: alias_clip, ..
+    } = editor
+        .execute(Command::from(crate::ClipCommand::DuplicateAliasClipsAt {
+            clips: vec![outside_clip],
+            anchor: outside_clip,
+            track: tracks[1],
+            position: crate::ClipGroupPosition::Midi(b(8)),
+        }))
+        .unwrap()
+    else {
+        panic!("alias_clip");
+    };
+    let Created::Clip(child1_clip) = editor
+        .execute(Command::from(crate::MidiCommand::PlaceMidiClip {
+            track: tracks[0],
+            start: b(4),
+            length: b(4),
+        }))
+        .unwrap()
+    else {
+        panic!("child1_clip");
+    };
+    assert!(editor.project().clip_alias(outside_clip).is_some());
+    assert_eq!(editor.project().arrangement_sections()[0].end(), b(12));
+
+    for clip in [alias_clip, child1_clip] {
+        editor
+            .execute(Command::from(crate::ClipCommand::SetClipActive {
+                clip,
+                active: false,
+            }))
+            .unwrap();
+    }
+
+    let sel_outer = TrackSelectionIds::new(&[outer]).unwrap();
+    assert_eq!(
+        editor
+            .project()
+            .muted_clip_count(&sel_outer, ClearMutedClipsScope::Arrangement),
+        Ok(2)
+    );
+    editor
+        .execute(Command::from(crate::ClipCommand::ClearMutedClips {
+            tracks: sel_outer,
+            scope: ClearMutedClipsScope::Arrangement,
+        }))
+        .unwrap();
+
+    let project = editor.project();
+    assert!(project.midi_clip(child1_clip).is_none());
+    assert!(project.midi_clip(alias_clip).is_none());
+    assert!(project.midi_clip(outside_clip).is_some());
+    // Deleting the muted alias peer prunes its stale membership while retaining valid invariants.
+    assert!(project.clip_alias(alias_clip).is_none());
+    Project::from_snapshot(project.snapshot()).unwrap();
+    // Auto-first section shrinks back to match the remaining active clip on `outside`.
+    assert_eq!(project.arrangement_sections()[0].end(), b(4));
+
+    // Muting and clearing the last remaining clip returns auto-first section to Armed
+    // and prunes the now-unreferenced alias source completely.
+    editor
+        .execute(Command::from(crate::ClipCommand::SetClipActive {
+            clip: outside_clip,
+            active: false,
+        }))
+        .unwrap();
+    editor
+        .execute(Command::from(crate::ClipCommand::ClearMutedClips {
+            tracks: TrackSelectionIds::new(&[tracks[2]]).unwrap(),
+            scope: ClearMutedClipsScope::Arrangement,
+        }))
+        .unwrap();
+    assert!(!editor.project().has_clip_aliases());
+    assert_eq!(
+        editor.project().auto_first_section(),
+        crate::AutoFirstSection::Armed
+    );
+    assert!(editor.project().arrangement_sections().is_empty());
+}
+
+#[test]
+fn clear_muted_clips_noop_preserves_redo_and_rejects_stale_tracks() {
+    let (mut editor, track, clip) = fixture();
+    // Create a redo branch to verify a no-op does not clobber redo.
+    editor
+        .execute(Command::from(crate::ClipCommand::SetClipActive {
+            clip,
+            active: false,
+        }))
+        .unwrap();
+    assert!(editor.undo());
+    assert!(editor.can_redo());
+    assert!(editor.project().midi_clip(clip).unwrap().active());
+
+    let sel = TrackSelectionIds::new(&[track]).unwrap();
+    let before = editor.project().snapshot();
+    editor
+        .execute(Command::from(crate::ClipCommand::ClearMutedClips {
+            tracks: sel,
+            scope: ClearMutedClipsScope::Arrangement,
+        }))
+        .unwrap();
+    assert_eq!(editor.project().snapshot(), before);
+    assert!(
+        editor.can_redo(),
+        "no-op clear muted clips must preserve redo branch"
+    );
+
+    let missing = TrackSelectionIds::new(&[crate::TrackId(999)]).unwrap();
+    assert_eq!(
+        editor
+            .project()
+            .muted_clip_count(&missing, ClearMutedClipsScope::Arrangement),
+        Err(Invalid("selected track no longer exists"))
+    );
+    assert_eq!(
+        editor.execute(Command::from(crate::ClipCommand::ClearMutedClips {
+            tracks: missing,
+            scope: ClearMutedClipsScope::Arrangement,
+        })),
+        Err(Invalid("selected track no longer exists"))
+    );
+    assert_eq!(editor.project().snapshot(), before);
+}

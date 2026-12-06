@@ -98,6 +98,13 @@ impl TrackHierarchy {
         }
         Ok(selected)
     }
+    pub(crate) fn selected_subtrees(
+        &self,
+        selection: &TrackSelectionIds,
+    ) -> Result<[bool; crate::MAX_TRACKS], Invalid> {
+        let roots = self.roots(selection)?;
+        self.selected(&roots)
+    }
     pub(crate) fn insertion(&self, destination: TrackDestination) -> Result<usize, Invalid> {
         let parent = destination
             .parent_group

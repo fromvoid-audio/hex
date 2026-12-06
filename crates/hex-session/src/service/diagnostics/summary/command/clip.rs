@@ -1,8 +1,8 @@
 //! Exhaustive privacy-safe projection of `hex_project::ClipCommand`.
 
 use super::super::clip_edit;
-use super::Description;
-use hex_project::{ClipCommand, ExistingAudioPlacement};
+use super::{Description, FirstIds};
+use hex_project::{ClearMutedClipsScope, ClipCommand, ExistingAudioPlacement};
 
 pub(super) fn clip_command(value: &ClipCommand) -> Description {
     match value {
@@ -52,6 +52,13 @@ pub(super) fn clip_command(value: &ClipCommand) -> Description {
         }
         ClipCommand::SetTimeRangeActive { active, .. } => {
             describe!("set_time_range_active"; ["active" => active]; omitted="range")
+        }
+        ClipCommand::ClearMutedClips { tracks, scope } => {
+            let scope = match scope {
+                ClearMutedClipsScope::Arrangement => "arrangement",
+                ClearMutedClipsScope::Session => "session",
+            };
+            describe!("clear_muted_clips"; ["tracks_count" => tracks.ids().len(), "tracks_first_ids" => FirstIds(tracks.ids()), "scope" => scope]; omitted="")
         }
         ClipCommand::EditClips { clips, edit } => {
             let mut description =

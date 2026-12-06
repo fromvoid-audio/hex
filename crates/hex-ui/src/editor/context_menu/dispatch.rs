@@ -144,6 +144,12 @@ impl EditorView {
                 revision,
                 clips,
             } => self.perform_remove_clip_silence(generation, revision, clips, window, cx),
+            EditorContextAction::ClearMutedClips {
+                generation,
+                revision,
+                tracks,
+                scope,
+            } => self.perform_clear_muted_clips(generation, revision, tracks, scope, window, cx),
             EditorContextAction::TrackClipboard {
                 generation,
                 revision,
@@ -334,6 +340,50 @@ impl EditorView {
         }
     }
 
+    pub(in super::super) fn perform_clear_muted_clips(
+        &mut self,
+        generation: u64,
+        revision: u64,
+        tracks: hex_project::TrackSelectionIds,
+        scope: hex_project::ClearMutedClipsScope,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.tracks.name.is_editing()
+            || self.interaction.clip_name_edit.is_some()
+            || self.track_reorder_active()
+            || self.track_resize_active()
+            || self.interaction.active_clip_drag.is_some()
+            || self.interaction.active_trim_drag.is_some()
+            || self.midi_editor.active_trim_drag.is_some()
+            || self.interaction.active_fade_drag.is_some()
+            || self.interaction.time_selection_gesture.is_some()
+        {
+            self.error = Some("finish the current edit before clearing muted clips".into());
+            cx.notify();
+            return;
+        }
+        let expected_mode = match scope {
+            hex_project::ClearMutedClipsScope::Arrangement => super::super::EditorMode::Arrangement,
+            hex_project::ClearMutedClipsScope::Session => super::super::EditorMode::Session,
+        };
+        if self.mode == expected_mode
+            && generation == self.project_generation
+            && self.state.as_ref().is_some_and(|state| {
+                state.revision == revision
+                    && state.project.muted_clip_count(&tracks, scope).unwrap_or(0) > 0
+            })
+            && !self.edit_pending()
+            && device_panel::finalize_controls(self, cx)
+        {
+            self.focus.focus(window);
+            self.enqueue(Request::Edit(Command::from(
+                hex_project::ClipCommand::ClearMutedClips { tracks, scope },
+            )));
+            cx.notify();
+        }
+    }
+
     pub(in super::super) fn perform_track_group(
         &mut self,
         generation: u64,
@@ -471,6 +521,27 @@ impl EditorView {
                         || self.state.as_ref().is_none_or(|s| {
                             s.revision != *revision
                                 || clips.iter().any(|clip| s.project.clip(*clip).is_none())
+                        })
+                }
+                EditorContextAction::ClearMutedClips {
+                    generation,
+                    revision,
+                    tracks,
+                    scope,
+                } => {
+                    let expected_mode = match *scope {
+                        hex_project::ClearMutedClipsScope::Arrangement => {
+                            super::super::EditorMode::Arrangement
+                        }
+                        hex_project::ClearMutedClipsScope::Session => {
+                            super::super::EditorMode::Session
+                        }
+                    };
+                    self.mode != expected_mode
+                        || *generation != self.project_generation
+                        || self.state.as_ref().is_none_or(|s| {
+                            s.revision != *revision
+                                || s.project.muted_clip_count(tracks, *scope).unwrap_or(0) == 0
                         })
                 }
                 EditorContextAction::TrackClipboard {
