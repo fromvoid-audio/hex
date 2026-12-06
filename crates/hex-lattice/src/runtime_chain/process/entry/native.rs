@@ -37,15 +37,6 @@ impl NativeRuntimeChain {
         let base_upstream = values
             .as_ref()
             .map(|value| value as &dyn NativeParameterAutomation);
-        let batch_overlay = if let Some(batch) = batch.filter(|_| !entry.automation_frozen) {
-            TransientBatchAutomation::from_batch(base_upstream, batch)?
-        } else {
-            None
-        };
-        let upstream = batch_overlay
-            .as_ref()
-            .map(|overlay| overlay as &dyn NativeParameterAutomation)
-            .or(base_upstream);
         use host_output_gain_ramp::TransientGain;
         let host_values = entry
             .modulates_host_output()
@@ -73,6 +64,18 @@ impl NativeRuntimeChain {
             .as_mut()
             .filter(|_| !entry.automation_frozen)
         {
+            let mod_batch_overlay = if let Some(batch) = batch {
+                let program_ids = modulation.program().parameter_ids();
+                TransientBatchAutomation::from_batch_filtered(base_upstream, batch, |id| {
+                    program_ids.binary_search(&id).is_ok()
+                })?
+            } else {
+                None
+            };
+            let mod_upstream = mod_batch_overlay
+                .as_ref()
+                .map(|overlay| overlay as &dyn NativeParameterAutomation)
+                .or(base_upstream);
             let tap_required = input_stage.is_some() && modulation.follows_input();
             let chunk_frames = if tap_required {
                 modulation
@@ -91,7 +94,7 @@ impl NativeRuntimeChain {
                     .as_ref()
                     .map(|clock| clock as &dyn NativeInstrumentClock);
                 let shifted_values =
-                    upstream.map(|values| OffsetParameterValues { values, offset });
+                    mod_upstream.map(|values| OffsetParameterValues { values, offset });
                 let chunk_values = shifted_values
                     .as_ref()
                     .map(|values| values as &dyn NativeParameterAutomation);
@@ -135,21 +138,42 @@ impl NativeRuntimeChain {
                             }
                             entry.scratch_matrix_ramp.apply_block(entry.matrix, chunk);
                         }
+                        let unmodulated_overlay = if let Some(batch) = batch {
+                            let modulated_ids = values.parameter_ids();
+                            TransientBatchAutomation::from_batch_filtered(
+                                Some(values),
+                                batch,
+                                |id| modulated_ids.binary_search(&id).is_err(),
+                            )?
+                        } else {
+                            None
+                        };
+                        let provider_values: &dyn NativeParameterAutomation = unmodulated_overlay
+                            .as_ref()
+                            .map_or(values as &dyn NativeParameterAutomation, |overlay| {
+                                overlay as &dyn NativeParameterAutomation
+                            });
                         if let Some(key) = chunk_key {
                             runtime.process_auxiliary(
                                 StereoAuxiliaryBlock::paired(chunk, key),
                                 chunk_clock,
-                                (!values.parameter_ids().is_empty()).then_some(values),
+                                (!provider_values.parameter_ids().is_empty())
+                                    .then_some(provider_values),
                                 entry.bypassed,
                             )
-                        } else if values.parameter_ids().is_empty() {
+                        } else if provider_values.parameter_ids().is_empty() {
                             if entry.bypassed {
                                 runtime.process_bypassed_with_clock(chunk, chunk_clock)
                             } else {
                                 runtime.process_with_clock(chunk, chunk_clock)
                             }
                         } else {
-                            runtime.process_automation(chunk, chunk_clock, values, entry.bypassed)
+                            runtime.process_automation(
+                                chunk,
+                                chunk_clock,
+                                provider_values,
+                                entry.bypassed,
+                            )
                         }?;
                         if let Some(host) = host_values.as_ref()
                             && let Some(gain) = host_output_gain_ramp::apply_modulated(
@@ -172,19 +196,30 @@ impl NativeRuntimeChain {
                 host_output_gain_ramp::finish_release(entry);
             }
             Ok(())
-        } else if let Some(key) = key {
-            runtime.process_auxiliary(
-                StereoAuxiliaryBlock::paired(frames, key),
-                clock,
-                upstream,
-                entry.bypassed,
-            )
-        } else if let Some(values) = upstream {
-            runtime.process_automation(frames, clock, values, entry.bypassed)
-        } else if entry.bypassed {
-            runtime.process_bypassed_with_clock(frames, clock)
         } else {
-            runtime.process_with_clock(frames, clock)
+            let batch_overlay = if let Some(batch) = batch.filter(|_| !entry.automation_frozen) {
+                TransientBatchAutomation::from_batch(base_upstream, batch)?
+            } else {
+                None
+            };
+            let upstream = batch_overlay
+                .as_ref()
+                .map(|overlay| overlay as &dyn NativeParameterAutomation)
+                .or(base_upstream);
+            if let Some(key) = key {
+                runtime.process_auxiliary(
+                    StereoAuxiliaryBlock::paired(frames, key),
+                    clock,
+                    upstream,
+                    entry.bypassed,
+                )
+            } else if let Some(values) = upstream {
+                runtime.process_automation(frames, clock, values, entry.bypassed)
+            } else if entry.bypassed {
+                runtime.process_bypassed_with_clock(frames, clock)
+            } else {
+                runtime.process_with_clock(frames, clock)
+            }
         }
     }
 
