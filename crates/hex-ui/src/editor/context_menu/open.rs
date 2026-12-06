@@ -57,7 +57,7 @@ impl EditorView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.cancel_time_selection_gesture();
+        self.cancel_active_time_selection_gesture();
         let Some(state) = &self.state else {
             return;
         };
@@ -275,14 +275,24 @@ impl EditorView {
             }
         }
         if self.mode == super::super::EditorMode::Arrangement {
-            let selected = self.selected_clip_ids();
-            let fallback_tracks = after_track.and_then(|id| self.track_membership(Some(id)));
-            let silence_clips = track_menu_remove_silence_targets(
-                &state.project,
-                &selected,
-                fallback_tracks.as_ref().map(|tracks| tracks.ids()),
-            );
-            if !silence_clips.is_empty()
+            let silence_target = self
+                .normalized_time_selection()
+                .and_then(|range| {
+                    let clips = self.time_range_remove_silence_targets(&state.project, &range);
+                    (!clips.is_empty()).then_some((clips, Some((range.start(), range.end()))))
+                })
+                .or_else(|| {
+                    let selected = self.selected_clip_ids();
+                    let fallback_tracks =
+                        after_track.and_then(|id| self.track_membership(Some(id)));
+                    let clips = track_menu_remove_silence_targets(
+                        &state.project,
+                        &selected,
+                        fallback_tracks.as_ref().map(|tracks| tracks.ids()),
+                    );
+                    (!clips.is_empty()).then_some((clips, None))
+                });
+            if let Some((silence_clips, time_range)) = silence_target
                 && let Some(menu) = &mut self.interaction.context_menu
             {
                 menu.items.push(MenuItem {
@@ -293,6 +303,7 @@ impl EditorView {
                         generation,
                         revision,
                         clips: silence_clips,
+                        time_range,
                     },
                 });
             }
@@ -411,7 +422,7 @@ impl EditorView {
         if !device_panel::finalize_controls(self, cx) {
             return;
         }
-        self.cancel_time_selection_gesture();
+        self.cancel_active_time_selection_gesture();
         let Some(flavor) = self
             .state
             .as_ref()
@@ -496,10 +507,20 @@ impl EditorView {
                     }));
             }
             if self.mode == super::super::EditorMode::Arrangement {
-                let selected = self.selected_clip_ids();
-                let silence_clips =
-                    clip_menu_remove_silence_targets(&state.project, clip, &selected);
-                if !silence_clips.is_empty()
+                let silence_target = self
+                    .normalized_time_selection()
+                    .filter(|range| clip_overlaps_time_range(&state.project, track, clip, range))
+                    .and_then(|range| {
+                        let clips = self.time_range_remove_silence_targets(&state.project, &range);
+                        (!clips.is_empty()).then_some((clips, Some((range.start(), range.end()))))
+                    })
+                    .or_else(|| {
+                        let selected = self.selected_clip_ids();
+                        let clips =
+                            clip_menu_remove_silence_targets(&state.project, clip, &selected);
+                        (!clips.is_empty()).then_some((clips, None))
+                    });
+                if let Some((silence_clips, time_range)) = silence_target
                     && let Some(menu) = &mut self.interaction.context_menu
                 {
                     menu.items.push(MenuItem {
@@ -510,6 +531,7 @@ impl EditorView {
                             generation,
                             revision,
                             clips: silence_clips,
+                            time_range,
                         },
                     });
                 }
@@ -598,6 +620,20 @@ impl EditorView {
         cx.notify();
     }
 
+    pub(in super::super) fn time_range_remove_silence_targets(
+        &self,
+        project: &hex_project::Project,
+        range: &hex_project::TimeRange,
+    ) -> Vec<ClipId> {
+        let filtering = self.timeline_nav.arrangement_focus.projection.enabled
+            || self.timeline_nav.arrangement_focus.projection.filtering();
+        time_range_remove_silence_targets_with_filter(project, range, |track_id, clip_id| {
+            !filtering
+                || (self.arrangement_track_visible(track_id)
+                    && self.arrangement_clip_visible(clip_id))
+        })
+    }
+
     pub(in super::super) fn dismiss_context_menu(
         &mut self,
         window: &mut Window,
@@ -608,6 +644,68 @@ impl EditorView {
             cx.notify();
         }
     }
+}
+
+/// Resolve Arrangement audio clips overlapping a `TimeRange`, respecting a
+/// caller-provided visibility predicate when Arrangement focus filtering is active.
+pub(super) fn time_range_remove_silence_targets_with_filter(
+    project: &hex_project::Project,
+    range: &hex_project::TimeRange,
+    mut visible: impl FnMut(TrackId, ClipId) -> bool,
+) -> Vec<ClipId> {
+    let range_start = range.start();
+    let range_end = range.end();
+    if range_start >= range_end {
+        return Vec::new();
+    }
+    range
+        .tracks()
+        .iter()
+        .copied()
+        .filter_map(|track_id| project.track(track_id))
+        .flat_map(|track| {
+            let track_id = track.id();
+            track.clips().iter().filter_map(move |clip| {
+                let clip_start = clip.start();
+                let clip_end = clip_start.saturating_add(clip.duration());
+                (clip_start < range_end && clip_end > range_start).then_some((track_id, clip.id()))
+            })
+        })
+        .filter(|&(track_id, clip_id)| visible(track_id, clip_id))
+        .map(|(_, clip_id)| clip_id)
+        .take(hex_project::MAX_CLIPS)
+        .collect()
+}
+
+/// Returns whether `(track, clip)` belongs to `range`'s tracks and overlaps
+/// `[range.start(), range.end())` on the timeline.
+pub(super) fn clip_overlaps_time_range(
+    project: &hex_project::Project,
+    track: TrackId,
+    clip: ClipId,
+    range: &hex_project::TimeRange,
+) -> bool {
+    if !range.tracks().contains(&track) {
+        return false;
+    }
+    let Some(track_ref) = project.track(track) else {
+        return false;
+    };
+    if let Some(audio) = track_ref.clips().iter().find(|c| c.id() == clip) {
+        let start = audio.start();
+        let end = start.saturating_add(audio.duration());
+        return start < range.end() && end > range.start();
+    }
+    if let Some(midi) = track_ref.midi_clips().iter().find(|c| c.id() == clip)
+        && let Ok(start) = project.tempo_map().beat_to_frame(midi.start())
+        && let Some(end_raw) = midi.start().raw().checked_add(midi.length().raw())
+        && let Ok(end) = project
+            .tempo_map()
+            .beat_to_frame(hex_project::BeatTime::from_raw(end_raw))
+    {
+        return start < range.end() && end > range.start();
+    }
+    false
 }
 
 /// Resolve Arrangement audio clips targeted by "remove silence" from a track
@@ -775,5 +873,32 @@ mod unit_tests {
         );
         // Clip context menu on a MIDI clip never offers remove silence.
         assert!(clip_menu_remove_silence_targets(project, midi, &[a1, midi]).is_empty());
+
+        // Time-range targets select only Arrangement audio clips overlapping the range across tracks.
+        let cross_range = hex_project::TimeRange::new(vec![t1, t2], 12_000, 30_000).unwrap();
+        assert_eq!(
+            time_range_remove_silence_targets_with_filter(project, &cross_range, |_, _| true),
+            vec![a1, a2, a3]
+        );
+        let single_track_range = hex_project::TimeRange::new(vec![t1], 24_000, 36_000).unwrap();
+        assert_eq!(
+            time_range_remove_silence_targets_with_filter(project, &single_track_range, |_, _| {
+                true
+            }),
+            vec![a2]
+        );
+        let midi_only_range = hex_project::TimeRange::new(vec![t2], 96_000, 144_000).unwrap();
+        assert!(
+            time_range_remove_silence_targets_with_filter(project, &midi_only_range, |_, _| true)
+                .is_empty()
+        );
+        assert!(clip_overlaps_time_range(project, t1, a1, &cross_range));
+        assert!(clip_overlaps_time_range(project, t2, a3, &cross_range));
+        assert!(!clip_overlaps_time_range(
+            project,
+            t2,
+            a3,
+            &single_track_range
+        ));
     }
 }

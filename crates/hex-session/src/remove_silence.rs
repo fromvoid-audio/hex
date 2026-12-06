@@ -215,8 +215,16 @@ impl RemoveSilenceOutcome {
     }
 
     pub fn status_message(self) -> String {
+        self.status_message_for_scope(false)
+    }
+
+    pub fn status_message_for_scope(self, time_range: bool) -> String {
         if !self.changed() {
-            return "no silence found in selected audio clips".into();
+            return if time_range {
+                "no silence found in selected time range".into()
+            } else {
+                "no silence found in selected audio clips".into()
+            };
         }
         let mut parts = Vec::new();
         if self.removed_clips > 0 {
@@ -273,12 +281,22 @@ pub fn summarize_plans(project: &Project, plans: &[ClipSilencePlan]) -> RemoveSi
 impl Session {
     /// Scan the selected Arrangement audio clips and build a validated
     /// `ClipSilencePlan` per clip without mutating canonical state.
+    /// When `time_range` is `Some((start, end))`, only each clip's overlap with
+    /// `[start, end)` is scanned; portions outside the range remain untouched.
     pub fn plan_remove_clip_silence(
         &self,
         clips: &[ClipId],
+        time_range: Option<(u64, u64)>,
         config: SilenceScanConfig,
         mut cancelled: impl FnMut() -> bool,
     ) -> Result<Vec<ClipSilencePlan>, SessionError> {
+        if let Some((start, end)) = time_range
+            && start >= end
+        {
+            return Err(SessionError::Invalid(
+                "remove silence time range must be non-empty",
+            ));
+        }
         if clips.is_empty() || clips.len() > MAX_CLIPS {
             return Err(SessionError::Invalid(
                 "remove silence requires a bounded arrangement audio clip selection",
@@ -323,7 +341,8 @@ impl Session {
             if cancelled() {
                 return Err(SessionError::Invalid("remove silence cancelled"));
             }
-            let keep = self.scan_clip_keep_ranges(project, clip, config, &mut cancelled)?;
+            let keep =
+                self.scan_clip_keep_ranges(project, clip, time_range, config, &mut cancelled)?;
             plans.push(ClipSilencePlan {
                 clip: clip.id(),
                 keep,
@@ -381,27 +400,49 @@ impl Session {
         &self,
         project: &Project,
         clip: &Clip,
+        time_range: Option<(u64, u64)>,
         config: SilenceScanConfig,
         cancelled: &mut impl FnMut() -> bool,
     ) -> Result<Vec<(u64, u64)>, SessionError> {
+        let clip_start = clip.start();
+        let clip_end = clip_start
+            .checked_add(clip.duration())
+            .ok_or(SessionError::Invalid("audio clip timeline end overflow"))?;
+        let (scan_start, scan_end) = match time_range {
+            Some((range_start, range_end)) => {
+                let overlap_start = clip_start.max(range_start);
+                let overlap_end = clip_end.min(range_end);
+                if overlap_start >= overlap_end {
+                    return Ok(vec![(clip_start, clip_end)]);
+                }
+                (overlap_start, overlap_end)
+            }
+            None => (clip_start, clip_end),
+        };
+        let local_start = scan_start - clip_start;
+        let local_end = scan_end - clip_start;
+
         let sample_rate = project.sample_rate();
         let mut scanner = SilenceScanner::new(sample_rate, config)?;
+        let local_range = local_start..local_end;
 
         if clip.audio_edit().is_none() {
             if let Some(audio) = self.audio(clip.asset()) {
-                scan_plain_resident_clip(clip, audio.frames(), &mut scanner, cancelled)?;
-                return scanner.finish(clip.start());
+                scan_plain_resident_clip(
+                    clip,
+                    audio.frames(),
+                    local_range,
+                    &mut scanner,
+                    cancelled,
+                )?;
+            } else if let Some(verified) = self.verified_sources.get(&clip.asset()) {
+                scan_plain_verified_clip(clip, verified, local_range, &mut scanner, cancelled)?;
+            } else {
+                return Err(SessionError::Invalid(
+                    "cannot remove silence · audio source is unavailable",
+                ));
             }
-            if let Some(verified) = self.verified_sources.get(&clip.asset()) {
-                scan_plain_verified_clip(clip, verified, &mut scanner, cancelled)?;
-                return scanner.finish(clip.start());
-            }
-            return Err(SessionError::Invalid(
-                "cannot remove silence · audio source is unavailable",
-            ));
-        }
-
-        if let Some(verified) = self.verified_sources.get(&clip.asset())
+        } else if let Some(verified) = self.verified_sources.get(&clip.asset())
             && !hex_engine::audio_transform::AudioTransformPreparation::clip_requires_resident_source(
                 clip,
             )
@@ -412,22 +453,27 @@ impl Session {
                 project,
                 clip,
                 verified,
-                rev_offset,
-                rev_len,
+                ReversedScanWindow {
+                    rev_offset,
+                    rev_len,
+                    local: local_range,
+                },
                 &mut scanner,
                 cancelled,
             )?;
-            return scanner.finish(clip.start());
+        } else {
+            self.scan_edited_clip_via_engine(project, clip, local_range, &mut scanner, cancelled)?;
         }
 
-        self.scan_edited_clip_via_engine(project, clip, &mut scanner, cancelled)?;
-        scanner.finish(clip.start())
+        let scanned = scanner.finish(scan_start)?;
+        merge_preserved_outer_spans(clip_start, clip_end, scan_start, scan_end, scanned)
     }
 
     fn scan_edited_clip_via_engine(
         &self,
         project: &Project,
         clip: &Clip,
+        local: std::ops::Range<u64>,
         scanner: &mut SilenceScanner,
         cancelled: &mut impl FnMut() -> bool,
     ) -> Result<(), SessionError> {
@@ -455,7 +501,11 @@ impl Session {
         };
         let playback = prepared.arrangement();
         let mut renderer = hex_engine::Renderer::new(playback);
-        renderer.seek(clip.start());
+        let seek_frame = clip
+            .start()
+            .checked_add(local.start)
+            .ok_or(SessionError::Invalid("silence scan timeline overflow"))?;
+        renderer.seek(seek_frame);
         renderer.play();
 
         let mut buffer = Vec::new();
@@ -464,7 +514,7 @@ impl Session {
             .map_err(|_| SessionError::Allocation)?;
         buffer.resize(SCAN_CHUNK_FRAMES, [0.0; 2]);
 
-        let mut remaining = clip.duration();
+        let mut remaining = local.end.saturating_sub(local.start);
         while remaining > 0 {
             if cancelled() {
                 return Err(SessionError::Invalid("remove silence cancelled"));
@@ -479,15 +529,68 @@ impl Session {
     }
 }
 
+/// Merge kept spans from `[scan_start, scan_end)` with any untouched clip
+/// prefix `[clip_start, scan_start)` and suffix `[scan_end, clip_end)`,
+/// coalescing touching boundaries so the result stays strictly disjoint.
+fn merge_preserved_outer_spans(
+    clip_start: u64,
+    clip_end: u64,
+    scan_start: u64,
+    scan_end: u64,
+    scanned: Vec<(u64, u64)>,
+) -> Result<Vec<(u64, u64)>, SessionError> {
+    if clip_start == scan_start && clip_end == scan_end {
+        return Ok(scanned);
+    }
+    let mut merged: Vec<(u64, u64)> = Vec::new();
+    merged
+        .try_reserve(scanned.len().saturating_add(2))
+        .map_err(|_| SessionError::Allocation)?;
+    let mut push_coalesced = |start: u64, end: u64| {
+        if start >= end {
+            return;
+        }
+        if let Some((_, prev_end)) = merged.last_mut()
+            && start <= *prev_end
+        {
+            *prev_end = (*prev_end).max(end);
+        } else {
+            merged.push((start, end));
+        }
+    };
+    if clip_start < scan_start {
+        push_coalesced(clip_start, scan_start);
+    }
+    for (start, end) in scanned {
+        push_coalesced(start, end);
+    }
+    if scan_end < clip_end {
+        push_coalesced(scan_end, clip_end);
+    }
+    if merged.len() > MAX_CLIPS {
+        return Err(SessionError::Invalid(
+            "remove silence split count exceeds clip limit",
+        ));
+    }
+    Ok(merged)
+}
+
+struct ReversedScanWindow {
+    rev_offset: u64,
+    rev_len: u64,
+    local: std::ops::Range<u64>,
+}
+
 fn scan_plain_resident_clip(
     clip: &Clip,
     source_frames: &[[f32; 2]],
+    local: std::ops::Range<u64>,
     scanner: &mut SilenceScanner,
     cancelled: &mut impl FnMut() -> bool,
 ) -> Result<(), SessionError> {
     let gain = clip.gain().linear();
     if gain == 0.0 {
-        return scanner.observe_silence(clip.duration());
+        return scanner.observe_silence(local.end.saturating_sub(local.start));
     }
     let fade = clip.fade();
     let neutral_fade = fade.is_neutral();
@@ -502,16 +605,15 @@ fn scan_plain_resident_clip(
         .map_err(|_| SessionError::Allocation)?;
     chunk.resize(SCAN_CHUNK_FRAMES, [0.0; 2]);
 
-    let mut elapsed = 0u64;
-    let duration = clip.duration();
-    while elapsed < duration {
+    let mut elapsed = local.start;
+    while elapsed < local.end {
         if cancelled() {
             return Err(SessionError::Invalid("remove silence cancelled"));
         }
         if !looping && elapsed >= source_length {
-            return scanner.observe_silence(duration - elapsed);
+            return scanner.observe_silence(local.end - elapsed);
         }
-        let remaining = duration - elapsed;
+        let remaining = local.end - elapsed;
         let take = usize::try_from(remaining.min(SCAN_CHUNK_FRAMES as u64))
             .map_err(|_| SessionError::Invalid("silence scan chunk overflow"))?;
 
@@ -560,12 +662,13 @@ fn scan_plain_resident_clip(
 fn scan_plain_verified_clip(
     clip: &Clip,
     verified: &VerifiedAudioFile,
+    local: std::ops::Range<u64>,
     scanner: &mut SilenceScanner,
     cancelled: &mut impl FnMut() -> bool,
 ) -> Result<(), SessionError> {
     let gain = clip.gain().linear();
     if gain == 0.0 {
-        return scanner.observe_silence(clip.duration());
+        return scanner.observe_silence(local.end.saturating_sub(local.start));
     }
     let fade = clip.fade();
     let neutral_fade = fade.is_neutral();
@@ -573,20 +676,19 @@ fn scan_plain_verified_clip(
     let source_length = clip.source_length();
     let looping = clip.looping();
     let source_phase = clip.source_phase();
-    let duration = clip.duration();
 
     let mut scaled = Vec::new();
-    let mut elapsed = 0u64;
+    let mut elapsed = local.start;
 
-    while elapsed < duration {
+    while elapsed < local.end {
         if cancelled() {
             return Err(SessionError::Invalid("remove silence cancelled"));
         }
         if !looping && elapsed >= source_length {
-            return scanner.observe_silence(duration - elapsed);
+            return scanner.observe_silence(local.end - elapsed);
         }
         let (seg_src_start, seg_len) = if !looping {
-            let len = (duration - elapsed).min(source_length - elapsed);
+            let len = (local.end - elapsed).min(source_length - elapsed);
             (
                 source_offset
                     .checked_add(elapsed)
@@ -596,7 +698,7 @@ fn scan_plain_verified_clip(
         } else {
             let phase_pos = ((u128::from(source_phase) + u128::from(elapsed))
                 % u128::from(source_length)) as u64;
-            let len = (duration - elapsed).min(source_length - phase_pos);
+            let len = (local.end - elapsed).min(source_length - phase_pos);
             (
                 source_offset
                     .checked_add(phase_pos)
@@ -637,29 +739,28 @@ fn scan_plain_reversed_verified_clip(
     project: &Project,
     clip: &Clip,
     verified: &VerifiedAudioFile,
-    rev_offset: u64,
-    rev_len: u64,
+    window: ReversedScanWindow,
     scanner: &mut SilenceScanner,
     cancelled: &mut impl FnMut() -> bool,
 ) -> Result<(), SessionError> {
     let gain = clip.gain().linear();
     if gain == 0.0 {
-        return scanner.observe_silence(clip.duration());
+        return scanner.observe_silence(window.local.end.saturating_sub(window.local.start));
     }
     let outer_fade = clip.projected_outer_fade(project.tempo_map())?;
-    let duration = clip.duration();
-    let audible = duration.min(rev_len);
-    let rev_end = rev_offset
-        .checked_add(rev_len)
+    let audible_end = window.local.end.min(window.rev_len);
+    let rev_end = window
+        .rev_offset
+        .checked_add(window.rev_len)
         .ok_or(SessionError::Invalid("reversed source range overflow"))?;
 
     let mut reversed_chunk = Vec::new();
-    let mut elapsed = 0u64;
-    while elapsed < audible {
+    let mut elapsed = window.local.start;
+    while elapsed < audible_end {
         if cancelled() {
             return Err(SessionError::Invalid("remove silence cancelled"));
         }
-        let take = (audible - elapsed).min(SCAN_CHUNK_FRAMES as u64);
+        let take = (audible_end - elapsed).min(SCAN_CHUNK_FRAMES as u64);
         let chunk_end = rev_end - elapsed;
         let chunk_start = chunk_end - take;
 
@@ -688,8 +789,8 @@ fn scan_plain_reversed_verified_clip(
         scanner.observe(&reversed_chunk)?;
         elapsed += take;
     }
-    if duration > audible {
-        scanner.observe_silence(duration - audible)?;
+    if window.local.end > elapsed {
+        scanner.observe_silence(window.local.end - elapsed)?;
     }
     Ok(())
 }
@@ -915,6 +1016,7 @@ mod tests {
         let plans = session
             .plan_remove_clip_silence(
                 &[silent_clip, gapped_clip, rev_clip],
+                None,
                 SilenceScanConfig::default(),
                 || false,
             )
@@ -990,7 +1092,7 @@ mod tests {
             .unwrap();
         let session = Session::from_loaded(project, 8, 1_000_000, Vec::new()).unwrap();
         let err = session
-            .plan_remove_clip_silence(&[clip], SilenceScanConfig::default(), || false)
+            .plan_remove_clip_silence(&[clip], None, SilenceScanConfig::default(), || false)
             .unwrap_err();
         assert!(
             err.to_string().contains("offline"),
@@ -1077,6 +1179,8 @@ mod tests {
                 project_generation: generation,
                 revision: revision.saturating_sub(1),
                 clips: vec![silent_clip],
+                time_range: None,
+                config: SilenceScanConfig::default(),
             })
             .unwrap();
         let stale = next(&service);
@@ -1095,6 +1199,8 @@ mod tests {
                 project_generation: generation,
                 revision,
                 clips: vec![loud_clip],
+                time_range: None,
+                config: SilenceScanConfig::default(),
             })
             .unwrap();
         let noop = next(&service);
@@ -1111,6 +1217,8 @@ mod tests {
                 project_generation: generation,
                 revision,
                 clips: vec![silent_clip, gapped_clip],
+                time_range: None,
+                config: SilenceScanConfig::default(),
             })
             .unwrap();
         let done = next(&service);
@@ -1167,5 +1275,154 @@ mod tests {
         // Starts around 290ms (300ms - 10ms lead pad) and ends around 590ms (550ms + 40ms trail pad).
         assert!((keep[0].0 as i64 - ms_frames(rate, 290) as i64).abs() <= 16);
         assert!((keep[0].1 as i64 - ms_frames(rate, 590) as i64).abs() <= 16);
+    }
+
+    #[test]
+    fn time_range_silence_removal_only_cuts_inside_range_and_preserves_outer_audio_and_silence() {
+        let rate = 48_000;
+        let mut session = Session::new(rate, 16, 4_000_000).unwrap();
+
+        // Track 0 clip [0, 1200ms):
+        //   0..300ms   silent (OUTSIDE range -> must stay intact!)
+        //   300..500ms audible
+        //   500..800ms silent (INSIDE range -> must be cut!)
+        //   800..1000ms audible
+        //   1000..1200ms silent (OUTSIDE range -> must stay intact!)
+        let mut pcm = Vec::new();
+        pcm.extend(vec![[0.0; 2]; ms_frames(rate, 300)]);
+        pcm.extend(sine_frames(ms_frames(rate, 200), 0.3));
+        pcm.extend(vec![[0.0; 2]; ms_frames(rate, 300)]);
+        pcm.extend(sine_frames(ms_frames(rate, 200), 0.3));
+        pcm.extend(vec![[0.0; 2]; ms_frames(rate, 200)]);
+        let (created, _) = session
+            .import_prepared_revision(prepared_import("/tmp/partial.wav", rate, pcm), None)
+            .unwrap();
+        let partial_clip = imported_clip_id(created);
+
+        // Track 1 clip: wholly silent [0, 1000ms). With time range [400ms, 900ms),
+        // the middle [400ms, 900ms) is removed and [0, 400ms) + [900ms, 1000ms) stay!
+        let (created2, _) = session
+            .import_prepared_revision(
+                prepared_import(
+                    "/tmp/silent-outer.wav",
+                    rate,
+                    vec![[0.0; 2]; ms_frames(rate, 1000)],
+                ),
+                None,
+            )
+            .unwrap();
+        let silent_clip = imported_clip_id(created2);
+
+        let range_start = ms_frames(rate, 400) as u64;
+        let range_end = ms_frames(rate, 900) as u64;
+
+        // Invalid empty/reversed time range refuses cleanly.
+        assert!(
+            session
+                .plan_remove_clip_silence(
+                    &[partial_clip],
+                    Some((range_end, range_start)),
+                    SilenceScanConfig::default(),
+                    || false
+                )
+                .is_err()
+        );
+        assert!(
+            session
+                .plan_remove_clip_silence(
+                    &[partial_clip],
+                    Some((range_start, range_start)),
+                    SilenceScanConfig::default(),
+                    || false
+                )
+                .is_err()
+        );
+
+        let plans = session
+            .plan_remove_clip_silence(
+                &[partial_clip, silent_clip],
+                Some((range_start, range_end)),
+                SilenceScanConfig::default(),
+                || false,
+            )
+            .unwrap();
+        assert_eq!(plans.len(), 2);
+
+        // Partial clip: outer prefix [0, 400ms) merges seamlessly with audible [400ms, 540ms),
+        // and audible [790ms, 900ms) merges seamlessly with outer suffix [900ms, 1200ms).
+        let keep_partial = &plans[0].keep;
+        assert_eq!(keep_partial.len(), 2, "keep: {keep_partial:?}");
+        assert_eq!(keep_partial[0].0, 0);
+        assert!((keep_partial[0].1 as i64 - ms_frames(rate, 540) as i64).abs() <= 16);
+        assert!((keep_partial[1].0 as i64 - ms_frames(rate, 790) as i64).abs() <= 16);
+        assert_eq!(keep_partial[1].1, ms_frames(rate, 1200) as u64);
+
+        // Silent clip: middle [400ms, 900ms) removed, leaving [0, 400ms) and [900ms, 1000ms).
+        let keep_silent = &plans[1].keep;
+        assert_eq!(
+            keep_silent,
+            &vec![(0, range_start), (range_end, ms_frames(rate, 1000) as u64)]
+        );
+
+        session
+            .command(Command::from(ClipCommand::RemoveClipSilence {
+                clips: plans,
+            }))
+            .unwrap();
+        assert_eq!(session.project().tracks()[0].clips().len(), 2);
+        assert_eq!(session.project().tracks()[1].clips().len(), 2);
+        assert!(session.undo());
+        assert_eq!(session.project().tracks()[0].clips().len(), 1);
+        assert_eq!(session.project().tracks()[1].clips().len(), 1);
+    }
+
+    #[test]
+    fn custom_scan_config_controls_threshold_min_silence_and_padding() {
+        let rate = 48_000;
+        let mut session = Session::new(rate, 16, 4_000_000).unwrap();
+
+        // Clip with -30 dBFS room tone in a 200ms gap between two -6 dBFS tones.
+        let loud = 10.0_f32.powf(-6.0 / 20.0);
+        let noise_floor = 10.0_f32.powf(-30.0 / 20.0);
+        let mut pcm = Vec::new();
+        pcm.extend(sine_frames(ms_frames(rate, 200), loud));
+        pcm.extend(sine_frames(ms_frames(rate, 200), noise_floor));
+        pcm.extend(sine_frames(ms_frames(rate, 200), loud));
+        let (created, _) = session
+            .import_prepared_revision(prepared_import("/tmp/noisy-gap.wav", rate, pcm), None)
+            .unwrap();
+        let clip = imported_clip_id(created);
+
+        // 1. Default -60 dBFS threshold keeps the -30 dBFS gap intact (unchanged).
+        let default_plans = session
+            .plan_remove_clip_silence(&[clip], None, SilenceScanConfig::default(), || false)
+            .unwrap();
+        assert!(!summarize_plans(session.project(), &default_plans).changed());
+
+        // 2. Raising threshold to -20 dBFS cuts the -30 dBFS gap with custom 5ms lead / 15ms trail.
+        let aggressive = SilenceScanConfig {
+            threshold_dbfs: -20.0,
+            min_silence_ms: 150,
+            lead_pad_ms: 5,
+            trail_pad_ms: 15,
+        };
+        let cut_plans = session
+            .plan_remove_clip_silence(&[clip], None, aggressive, || false)
+            .unwrap();
+        assert_eq!(cut_plans[0].keep.len(), 2);
+        assert!((cut_plans[0].keep[0].1 as i64 - ms_frames(rate, 215) as i64).abs() <= 16);
+        assert!((cut_plans[0].keep[1].0 as i64 - ms_frames(rate, 395) as i64).abs() <= 16);
+
+        // 3. Raising min_silence_ms above the 200ms gap bridges it so the clip stays intact.
+        let bridged = SilenceScanConfig {
+            threshold_dbfs: -20.0,
+            min_silence_ms: 300,
+            lead_pad_ms: 5,
+            trail_pad_ms: 15,
+        };
+        let bridged_plans = session
+            .plan_remove_clip_silence(&[clip], None, bridged, || false)
+            .unwrap();
+        assert!(!summarize_plans(session.project(), &bridged_plans).changed());
     }
 }

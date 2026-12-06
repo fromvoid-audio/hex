@@ -664,6 +664,17 @@ impl EditorView {
         true
     }
 
+    /// Cancel any in-progress time-selection or time-range-move drag gesture
+    /// without discarding an already completed time selection.
+    pub(in super::super) fn cancel_active_time_selection_gesture(&mut self) -> bool {
+        if self.interaction.time_range_move_gesture.is_some()
+            || self.interaction.time_selection_gesture.is_some()
+        {
+            return self.cancel_time_selection_gesture();
+        }
+        false
+    }
+
     pub(in super::super) fn cancel_time_selection_gesture(&mut self) -> bool {
         let had_move = self.cancel_time_range_move_gesture();
         let had_gesture = self.interaction.time_selection_gesture.take().is_some();

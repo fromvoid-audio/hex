@@ -58,6 +58,7 @@ mod leftover_recovery;
 mod navigation_metrics;
 mod plugin_effect;
 mod selection_play_start;
+mod silence_removal_settings;
 mod truncated_import;
 #[cfg(all(test, feature = "ui-test-support"))]
 mod worker_ui_fixture;

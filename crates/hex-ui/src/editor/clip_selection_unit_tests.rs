@@ -2,7 +2,7 @@ use super::test_fixture::fixture;
 use super::*;
 
 #[test]
-fn additive_range_on_another_track_preserves_toggle_fallback() {
+fn multitrack_shift_and_additive_range_select_2d_rectangle_with_toggle_fallback() {
     let (project, clips, other) = fixture();
     let owner = |clip| {
         project
@@ -15,19 +15,43 @@ fn additive_range_on_another_track_preserves_toggle_fallback() {
             .unwrap()
             .id()
     };
-    let mut selection = super::ClipSelection::default();
-    selection.only(owner(clips[0]), clips[0]);
-    let modifiers = Modifiers {
+    let shift = Modifiers {
+        shift: true,
+        ..Default::default()
+    };
+    let cmd_shift = Modifiers {
         platform: true,
         shift: true,
         ..Default::default()
     };
-    selection.select(&project, owner(other), other, modifiers);
-    assert_eq!(selection.members, BTreeSet::from([clips[0], other]));
+    let mut selection = super::ClipSelection::default();
+    // Anchor on clips[2] ([72_000, 96_000) on track 0), Shift+click `other` ([0, 24_000) on track 1).
+    selection.only(owner(clips[2]), clips[2]);
+    selection.select(&project, owner(other), other, shift);
+    assert_eq!(
+        selection.members,
+        BTreeSet::from([clips[0], clips[1], clips[2], other])
+    );
+    // Anchor stays on clips[2]; Shift+click back to clips[4] selects track 0 [2..=4].
+    selection.select(&project, owner(clips[4]), clips[4], shift);
+    assert_eq!(
+        selection.members,
+        BTreeSet::from([clips[2], clips[3], clips[4]])
+    );
+    // Command+Shift+click on `other` unions the 2D rectangle [0, 96_000) across both tracks
+    // with the existing selection {clips[2], clips[3], clips[4]}.
+    selection.select(&project, owner(other), other, cmd_shift);
+    assert_eq!(
+        selection.members,
+        BTreeSet::from([clips[0], clips[1], clips[2], clips[3], clips[4], other])
+    );
     // If the range anchor has been invalidated, command+shift still toggles.
     selection.anchor = None;
-    selection.select(&project, owner(other), other, modifiers);
-    assert_eq!(selection.members, BTreeSet::from([clips[0]]));
+    selection.select(&project, owner(other), other, cmd_shift);
+    assert_eq!(
+        selection.members,
+        BTreeSet::from([clips[0], clips[1], clips[2], clips[3], clips[4]])
+    );
 }
 
 #[test]

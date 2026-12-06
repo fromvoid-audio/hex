@@ -624,7 +624,7 @@ impl EditorView {
             generation,
             revision,
         });
-        let items = vec![MenuItem {
+        let mut items = vec![MenuItem {
             label: "paste section at cursor · cmd-v",
             swatch: None,
             checked: false,
@@ -635,6 +635,22 @@ impl EditorView {
                 kind: MenuKind::Paste,
             }),
         }];
+        if let Some(range) = self.normalized_time_selection() {
+            let silence_clips = self.time_range_remove_silence_targets(&state.project, &range);
+            if !silence_clips.is_empty() {
+                items.push(MenuItem {
+                    label: "remove silence",
+                    swatch: None,
+                    checked: false,
+                    action: crate::editor::context_menu::EditorContextAction::RemoveClipSilence {
+                        generation,
+                        revision,
+                        clips: silence_clips,
+                        time_range: Some((range.start(), range.end())),
+                    },
+                });
+            }
+        }
         let focus = cx.focus_handle();
         let previous_focus = window.focused(cx);
         focus.focus(window);

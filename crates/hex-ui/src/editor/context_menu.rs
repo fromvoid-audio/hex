@@ -72,6 +72,7 @@ pub(super) enum EditorContextAction {
         generation: u64,
         revision: u64,
         clips: Vec<ClipId>,
+        time_range: Option<(u64, u64)>,
     },
     ClearMutedClips {
         generation: u64,

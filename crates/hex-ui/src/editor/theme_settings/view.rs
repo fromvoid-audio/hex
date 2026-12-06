@@ -148,6 +148,7 @@ impl EditorView {
         let settings = self.audio_import_settings_row(cx);
         let track_defaults = self.track_defaults_row(cx);
         let waveform_threshold = self.waveform_threshold_row(cx);
+        let silence_removal = self.silence_removal_settings_row(cx);
         let controls = div()
             .flex()
             .flex_col()
@@ -169,6 +170,7 @@ impl EditorView {
             let row = self.vst3_editor_settings_row(cx);
             controls.child(row)
         };
+        let controls = controls.child(silence_removal);
         let mut card = div()
             .id("theme settings panel")
             .debug_selector(|| "theme settings panel".into())

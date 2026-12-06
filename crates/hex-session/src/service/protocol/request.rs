@@ -613,10 +613,14 @@ pub enum Request {
     },
     /// Scan selected Arrangement audio clips for audible silence and remove
     /// silent regions/clips in one atomic, undoable edit. Stale targets refuse.
+    /// When `time_range` is `Some((start, end))`, only each clip's overlap with
+    /// `[start, end)` is scanned; portions outside the range remain untouched.
     RemoveClipSilence {
         project_generation: u64,
         revision: u64,
         clips: Vec<hex_project::ClipId>,
+        time_range: Option<(u64, u64)>,
+        config: crate::remove_silence::SilenceScanConfig,
     },
     CopyTimeRange(hex_project::TimeRange),
     CopyClips(Vec<hex_project::ClipId>),
