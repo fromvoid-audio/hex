@@ -2212,6 +2212,98 @@ fn capability_manifest_version_registry_covers_exact_inclusive_range() {
 }
 
 #[test]
+fn capability_manifest_dtos_reject_oversized_sequences_during_deserialization() {
+    let empty = Project::new(48_000).unwrap();
+    let base: Value =
+        serde_json::from_slice(&crate::encode_capability_manifest(&empty).unwrap()).unwrap();
+
+    let check_bounded = |field: &str, item: Value, limit: usize| {
+        let mut doc = base.clone();
+        doc["version"] = serde_json::json!(crate::NEWEST_SCHEMA_VERSION);
+        let mut array = Vec::with_capacity(limit + 2);
+        for _ in 0..=limit {
+            array.push(item.clone());
+        }
+        // A malformed item after `limit + 1` proves SeqAccess stopped at `limit + 1`
+        // rather than greedily deserializing the entire array into an unbounded Vec.
+        array.push(serde_json::json!("malformed_sentinel_past_limit"));
+        doc["project"][field] = Value::Array(array);
+        let bytes = serde_json::to_vec(&doc).unwrap();
+        let err = crate::decode(&bytes).unwrap_err();
+        let msg = format!("{err:?}");
+        assert!(
+            msg.contains("project inventory limit exceeded"),
+            "field `{field}` must fail at bounded SeqAccess limit, got: {msg}"
+        );
+    };
+
+    check_bounded(
+        "mark_types",
+        serde_json::json!({ "id": 1, "name": "m", "color": "cyan" }),
+        hex_project::MAX_MARK_TYPES,
+    );
+    check_bounded(
+        "track_focal_ranges",
+        serde_json::json!({ "track": 1, "ranges": [] }),
+        hex_project::MAX_TRACKS,
+    );
+    check_bounded(
+        "scene_follow_actions",
+        serde_json::json!({ "scene": 1, "after_bars": 4 }),
+        hex_project::MAX_SCENES,
+    );
+    let mut midi_proc_editor = Editor::new(Project::new(48_000).unwrap(), 8).unwrap();
+    let Created::Track(midi_track) = midi_proc_editor
+        .execute(Command::from(hex_project::MidiCommand::AddMidiTrack {
+            name: "midi".into(),
+        }))
+        .unwrap()
+    else {
+        panic!("midi track");
+    };
+    midi_proc_editor
+        .execute(Command::from(
+            hex_project::DeviceCommand::InsertMidiProcessor {
+                track: midi_track,
+                state: NativeDeviceState::new(
+                    DeviceTypeId::from_static("hex.midi.pitch"),
+                    1,
+                    vec![],
+                )
+                .unwrap(),
+            },
+        ))
+        .unwrap();
+    let midi_proc_doc: Value = serde_json::from_slice(
+        &crate::encode_capability_manifest(midi_proc_editor.project()).unwrap(),
+    )
+    .unwrap();
+    let midi_proc_item = midi_proc_doc["project"]["track_midi_processors"][0].clone();
+    check_bounded(
+        "track_midi_processors",
+        midi_proc_item,
+        hex_project::MAX_TRACKS,
+    );
+
+    // Also verify nested TrackFocalRangesDto.ranges stops at MAX_FOCAL_RANGES_PER_TRACK + 1.
+    let mut nested = base;
+    nested["version"] = serde_json::json!(crate::NEWEST_SCHEMA_VERSION);
+    let mut ranges = Vec::with_capacity(hex_project::MAX_FOCAL_RANGES_PER_TRACK + 2);
+    for i in 0..=hex_project::MAX_FOCAL_RANGES_PER_TRACK {
+        let s = (i as u64) * 2;
+        ranges.push(serde_json::json!({ "start_raw": s, "end_raw": s + 1 }));
+    }
+    ranges.push(serde_json::json!("malformed_sentinel_past_limit"));
+    nested["project"]["track_focal_ranges"] = serde_json::json!([{ "track": 1, "ranges": ranges }]);
+    let err = crate::decode(&serde_json::to_vec(&nested).unwrap()).unwrap_err();
+    let msg = format!("{err:?}");
+    assert!(
+        msg.contains("project inventory limit exceeded"),
+        "nested TrackFocalRangesDto.ranges must fail at bounded SeqAccess limit, got: {msg}"
+    );
+}
+
+#[test]
 #[ignore = "memory footprint probe for unified schema 126"]
 fn bench_memory_unified_schema126() {
     let project = build_rich_multi_feature_project();
