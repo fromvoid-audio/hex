@@ -529,3 +529,117 @@ fn preflight_enforces_narrowed_child_branch_active_cap() {
     pair.rollback_block();
     assert!(pair.committed_is_quiescent());
 }
+
+#[test]
+fn bypassed_branch_does_not_leak_pending_empty_input_work() {
+    use crate::midi_processor::{
+        MidiProcessorOutput, MutableMidiProcessorRuntime, PreparedNativeMidiProcessor,
+    };
+    struct PendingCcRuntime;
+    impl MutableMidiProcessorRuntime for PendingCcRuntime {
+        fn preflight_block(
+            &self,
+            _: &[NativeInstrumentEvent],
+            frame_count: usize,
+            output_capacity: usize,
+            _: Option<&dyn crate::NativeInstrumentClock>,
+        ) -> Result<usize, NativeMidiProcessorError> {
+            if frame_count == 0 {
+                return Err(NativeMidiProcessorError::InvalidInputEventBatch);
+            }
+            if output_capacity == 0 {
+                return Err(NativeMidiProcessorError::OutputEventCapacityExceeded);
+            }
+            Ok(1)
+        }
+        fn process_block(
+            &mut self,
+            _: &[NativeInstrumentEvent],
+            _: usize,
+            output: &mut MidiProcessorOutput<'_>,
+            _: Option<&dyn crate::NativeInstrumentClock>,
+        ) {
+            let _ = output.charge_work(1);
+            let _ = output.push(NativeInstrumentEvent::ControlChange {
+                frame_offset: 0,
+                cc: 1,
+                value: 64,
+            });
+        }
+        fn preflight_flush_active_note_offs(
+            &self,
+            _: usize,
+            _: usize,
+            _: usize,
+        ) -> Result<usize, NativeMidiProcessorError> {
+            Ok(0)
+        }
+        fn flush_active_note_offs(&mut self, _: usize, _: &mut MidiProcessorOutput<'_>) {}
+        fn active_occurrence_count(&self) -> usize {
+            0
+        }
+        fn is_quiescent(&self) -> bool {
+            true
+        }
+        fn has_pending_empty_input_work(&self) -> bool {
+            true
+        }
+        fn reset(&mut self) {}
+        fn can_copy_history_from(&self, _: &dyn MutableMidiProcessorRuntime) -> bool {
+            true
+        }
+        fn copy_history_from(&mut self, _: &dyn MutableMidiProcessorRuntime) {}
+        fn fixed_storage_bytes(&self) -> usize {
+            std::mem::size_of::<Self>()
+        }
+        fn as_any(&self) -> &dyn std::any::Any {
+            self
+        }
+    }
+    struct PendingCcFactory;
+    impl PreparedNativeMidiProcessor for PendingCcFactory {
+        fn runtime_version(&self) -> u32 {
+            1
+        }
+        fn declared_twin_bytes(&self) -> usize {
+            std::mem::size_of::<PendingCcRuntime>()
+        }
+        fn max_input_events_per_block(&self) -> usize {
+            16
+        }
+        fn max_output_events_per_block(&self) -> usize {
+            16
+        }
+        fn max_active_occurrences(&self) -> usize {
+            16
+        }
+        fn max_work_units_per_block(&self) -> usize {
+            64
+        }
+        fn create_runtime(&self) -> Box<dyn MutableMidiProcessorRuntime> {
+            Box::new(PendingCcRuntime)
+        }
+        fn as_any(&self) -> &dyn std::any::Any {
+            self
+        }
+    }
+
+    let rack = PreparedMidiRack::with_caps(
+        NonZeroU64::new(9).unwrap(),
+        [NonZeroU64::new(91).unwrap(), NonZeroU64::new(92).unwrap()],
+        [true, true],
+        [Some(Box::new(PendingCcFactory)), None],
+        MidiRackCaps::default(),
+    )
+    .unwrap();
+    let mut rt = rack.create_runtime();
+    assert!(!rt.has_pending_empty_input_work());
+    assert_eq!(rt.preflight_block(&[], 64, 16, None), Ok(0));
+    let mut buf = [NativeInstrumentEvent::NoteOff {
+        frame_offset: 0,
+        occurrence_id: 1,
+    }; 16];
+    let mut out = MidiProcessorOutput::new(&mut buf, 16, 64);
+    rt.process_block(&[], 64, &mut out, None);
+    assert_eq!(out.len(), 0);
+}

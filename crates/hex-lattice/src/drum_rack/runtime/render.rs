@@ -291,6 +291,7 @@ impl MutableInstrumentRuntime for DrumRackRuntime {
                         &[],
                         &pad_resources,
                     );
+                    self.scratch_dirty_len = chunk_len;
                     continue;
                 }
 

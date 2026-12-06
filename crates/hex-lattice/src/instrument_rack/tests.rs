@@ -1267,3 +1267,280 @@ fn instrument_rack_scratch_dirty_len_prevents_stale_tail_leak_across_chunk_size_
         "branch 1 must sound from frame 32 onward"
     );
 }
+
+#[test]
+fn instrument_rack_evicts_released_entries_without_occurrence_ids_and_guards_quiescent_scratch() {
+    use crate::DeviceResources;
+    #[derive(Clone, Copy)]
+    struct OpaqueBranchRuntime {
+        quiescent: bool,
+        write_while_quiescent: bool,
+    }
+    impl MutableInstrumentRuntime for OpaqueBranchRuntime {
+        fn preflight_events(
+            &self,
+            _: &[NativeInstrumentEvent],
+            _: usize,
+            _: &dyn DeviceResources,
+        ) -> Result<(), NativeInstrumentRuntimeError> {
+            Ok(())
+        }
+        fn process_block(
+            &mut self,
+            events: &[NativeInstrumentEvent],
+            frames: &mut [StereoFrame],
+            _: &dyn DeviceResources,
+        ) {
+            if self.write_while_quiescent {
+                for f in frames.iter_mut() {
+                    f[0] += 0.75;
+                    f[1] += 0.75;
+                }
+                return;
+            }
+            if events
+                .iter()
+                .any(|e| matches!(e, NativeInstrumentEvent::NoteOn { .. }))
+            {
+                self.quiescent = false;
+            }
+            if !self.quiescent {
+                for f in frames.iter_mut() {
+                    f[0] += 0.1;
+                    f[1] += 0.1;
+                }
+            }
+        }
+        fn reset(&mut self) {
+            self.quiescent = true;
+        }
+        fn is_quiescent(&self) -> bool {
+            self.quiescent
+        }
+        fn can_copy_history_from(&self, _: &dyn MutableInstrumentRuntime) -> bool {
+            false
+        }
+        fn copy_history_from(&mut self, _: &dyn MutableInstrumentRuntime) {}
+        fn fixed_storage_bytes(&self) -> usize {
+            std::mem::size_of::<Self>()
+        }
+        fn as_any(&self) -> &dyn Any {
+            self
+        }
+    }
+    struct OpaqueBranchFactory(bool);
+    impl PreparedMutableInstrumentRuntime for OpaqueBranchFactory {
+        fn runtime_version(&self) -> u32 {
+            1
+        }
+        fn declared_twin_bytes(&self) -> usize {
+            std::mem::size_of::<OpaqueBranchRuntime>()
+        }
+        fn max_events_per_block(&self) -> usize {
+            64
+        }
+        fn max_active_occurrences(&self) -> usize {
+            64
+        }
+        fn max_release_tail_frames(&self) -> u64 {
+            64
+        }
+        fn create_runtime(&self) -> Box<dyn MutableInstrumentRuntime> {
+            Box::new(OpaqueBranchRuntime {
+                quiescent: true,
+                write_while_quiescent: self.0,
+            })
+        }
+        fn as_any(&self) -> &dyn Any {
+            self
+        }
+    }
+    struct OpaqueBranchPrepared(bool);
+    impl PreparedNativeInstrument for OpaqueBranchPrepared {
+        fn algorithmic_latency_frames(&self) -> Option<u32> {
+            Some(0)
+        }
+        fn prepare_note(&self, _: u8, _: u8) -> Result<PreparedAnalyticNote, DeviceContractError> {
+            Err(DeviceContractError::UnsupportedProcessingClass)
+        }
+        fn prepare_mutable_runtime(
+            &self,
+        ) -> Result<Option<Box<dyn PreparedMutableInstrumentRuntime>>, DeviceContractError>
+        {
+            Ok(Some(Box::new(OpaqueBranchFactory(self.0))))
+        }
+    }
+    const OPAQUE_BRANCH_TYPE: DeviceTypeId = DeviceTypeId::from_static("hex.test.opaque_branch");
+    struct OpaqueBranchDef;
+    impl NativeDeviceMetadata for OpaqueBranchDef {
+        fn type_id(&self) -> DeviceTypeId {
+            OPAQUE_BRANCH_TYPE
+        }
+        fn state_version(&self) -> u32 {
+            1
+        }
+        fn descriptors(&self) -> &'static [ParameterDescriptor] {
+            &[]
+        }
+        fn default_state(&self) -> Result<NativeDeviceState, DeviceContractError> {
+            NativeDeviceState::new(OPAQUE_BRANCH_TYPE, 1, vec![0])
+        }
+        fn migrate_state(
+            &self,
+            state: &NativeDeviceState,
+        ) -> Result<NativeDeviceState, DeviceContractError> {
+            Ok(state.clone())
+        }
+        fn read_parameter(
+            &self,
+            _: &NativeDeviceState,
+            _: ParameterId,
+        ) -> Result<ParameterValue, DeviceContractError> {
+            Err(DeviceContractError::UnknownParameter)
+        }
+        fn patch_parameter(
+            &self,
+            _: &NativeDeviceState,
+            _: ParameterId,
+            _: ParameterValue,
+        ) -> Result<NativeDeviceState, DeviceContractError> {
+            Err(DeviceContractError::UnknownParameter)
+        }
+    }
+    impl NativeInstrumentDefinition for OpaqueBranchDef {
+        fn prepare_instrument(
+            &self,
+            state: &NativeDeviceState,
+            context: &DevicePreparationContext<'_>,
+        ) -> Result<Box<dyn PreparedNativeInstrument>, DeviceContractError> {
+            context.validate_for(state)?;
+            let write_while_quiescent = state.payload().first().copied() == Some(1);
+            Ok(Box::new(OpaqueBranchPrepared(write_while_quiescent)))
+        }
+    }
+
+    static OPAQUE_DEF: OpaqueBranchDef = OpaqueBranchDef;
+    static VOICE_DEF: TestVoiceDef = TestVoiceDef;
+    static CHILDREN: [&dyn NativeInstrumentDefinition; 2] = [&OPAQUE_DEF, &VOICE_DEF];
+    let child_reg = NativeInstrumentRegistry::new(&CHILDREN).unwrap();
+    let rack_def = InstrumentRackDefinition::new(child_reg).unwrap();
+    let defs: [&dyn NativeInstrumentDefinition; 1] = [&rack_def];
+    let rack_reg = NativeInstrumentRegistry::new(&defs).unwrap();
+    let tuning = crate::TuningTable::default();
+    let ctx = DevicePreparationContext {
+        sample_rate: 48_000,
+        tuning: &tuning,
+        resources: &EMPTY_DEVICE_RESOURCES,
+    };
+    let opaque_state = |write_while_quiescent: bool| {
+        NativeDeviceState::new(OPAQUE_BRANCH_TYPE, 1, vec![u8::from(write_while_quiescent)])
+            .unwrap()
+    };
+
+    // H6: 80 overlapping NoteOn/NoteOff pairs on a branch without supports_active_occurrence_ids()
+    // must recycle released slots cleanly.
+    let spec_h6 = InstrumentRackSpec {
+        rack_id: id(121),
+        overlap_policy: InstrumentRackOverlapPolicy::Layer,
+        branches: [
+            InstrumentRackBranchSpec {
+                branch_id: id(1),
+                device_id: id(1211),
+                gain: 1.0,
+                bypassed: false,
+                zone: InstrumentRackZone::hard(0, 127, 1, 127),
+                state: Some(opaque_state(false)),
+            },
+            InstrumentRackBranchSpec {
+                branch_id: id(2),
+                device_id: id(1212),
+                gain: 1.0,
+                bypassed: true,
+                zone: InstrumentRackZone::hard(0, 127, 1, 127),
+                state: None,
+            },
+        ],
+    };
+    let mut rt_h6 = rack_reg
+        .prepare_instrument(&spec_h6.encode_state().unwrap(), &ctx)
+        .unwrap()
+        .prepare_mutable_runtime()
+        .unwrap()
+        .unwrap()
+        .create_runtime();
+    let mut buf = [[0.0_f32; 2]; 16];
+    for i in 1..=80_u64 {
+        let batch = [
+            NativeInstrumentEvent::NoteOn {
+                frame_offset: 0,
+                occurrence_id: i,
+                pitch: 60,
+                velocity: 100,
+            },
+            NativeInstrumentEvent::NoteOff {
+                frame_offset: 8,
+                occurrence_id: i,
+            },
+        ];
+        rt_h6
+            .preflight_events(&batch, 16, &EMPTY_DEVICE_RESOURCES)
+            .unwrap();
+        rt_h6.process_block(&batch, &mut buf, &EMPTY_DEVICE_RESOURCES);
+    }
+
+    // M5-rack: Branch 0 reports quiescent yet writes 0.75 into scratch; Branch 1 starts at frame 32
+    // and must NOT inherit Branch 0's scratch on frames 0..32.
+    let voice_state = encode_voice(VoiceConfig {
+        level: 0.25,
+        latency_frames: 0,
+        release_frames: 0,
+    });
+    let spec_m5 = InstrumentRackSpec {
+        rack_id: id(122),
+        overlap_policy: InstrumentRackOverlapPolicy::Layer,
+        branches: [
+            InstrumentRackBranchSpec {
+                branch_id: id(1),
+                device_id: id(1221),
+                gain: 1.0,
+                bypassed: false,
+                zone: InstrumentRackZone::hard(0, 63, 1, 127),
+                state: Some(opaque_state(true)),
+            },
+            InstrumentRackBranchSpec {
+                branch_id: id(2),
+                device_id: id(1222),
+                gain: 1.0,
+                bypassed: false,
+                zone: InstrumentRackZone::hard(64, 127, 1, 127),
+                state: Some(voice_state),
+            },
+        ],
+    };
+    let mut rt_m5 = rack_reg
+        .prepare_instrument(&spec_m5.encode_state().unwrap(), &ctx)
+        .unwrap()
+        .prepare_mutable_runtime()
+        .unwrap()
+        .unwrap()
+        .create_runtime();
+    let mut out64 = [[0.0_f32; 2]; 64];
+    let late = [NativeInstrumentEvent::NoteOn {
+        frame_offset: 32,
+        occurrence_id: 1,
+        pitch: 72,
+        velocity: 127,
+    }];
+    rt_m5
+        .preflight_events(&late, 64, &EMPTY_DEVICE_RESOURCES)
+        .unwrap();
+    rt_m5.process_block(&late, &mut out64, &EMPTY_DEVICE_RESOURCES);
+    for (idx, frame) in out64.iter().enumerate().take(32) {
+        assert_eq!(
+            *frame,
+            [0.0, 0.0],
+            "quiescent branch write leaked into sibling frame {idx}: {frame:?}"
+        );
+    }
+    assert!(out64[32..].iter().any(|f| f[0].abs() > 0.05));
+}

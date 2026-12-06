@@ -114,6 +114,20 @@ impl InstrumentRackRuntime {
                             };
                             *routed_len += 1;
                             *attenuated_count += new_attenuated;
+                        } else if self.branches[branch_index]
+                            .as_ref()
+                            .is_some_and(|branch| !branch.runtime.supports_active_occurrence_ids())
+                            && let Some(evict_slot) =
+                                routed[..*routed_len].iter().position(|e| e.note_off_sent)
+                        {
+                            let old_attenuated = usize::from(routed[evict_slot].zone_gain < 1.0);
+                            *attenuated_count = *attenuated_count + new_attenuated - old_attenuated;
+                            routed.copy_within(evict_slot + 1..*routed_len, evict_slot);
+                            routed[*routed_len - 1] = RoutedOccurrence {
+                                occurrence_id,
+                                zone_gain,
+                                note_off_sent: false,
+                            };
                         } else {
                             return Err(
                                 NativeInstrumentRuntimeError::ActiveOccurrenceCapacityExceeded,
@@ -283,6 +297,7 @@ impl InstrumentRackRuntime {
                     &[],
                     ctx.resources,
                 );
+            *scratch_dirty_len = chunk_len;
             Self::prune_finished_routed(branch);
             return;
         }

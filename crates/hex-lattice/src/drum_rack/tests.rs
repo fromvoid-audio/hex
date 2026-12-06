@@ -1753,3 +1753,274 @@ fn drum_rack_scratch_dirty_len_prevents_stale_tail_leak_and_choke_preflight_over
         .preflight_events(&choke_batch, 64, &EMPTY_DEVICE_RESOURCES)
         .unwrap();
 }
+
+#[test]
+fn drum_rack_evicts_released_entries_without_occurrence_ids_and_guards_quiescent_scratch() {
+    #[derive(Clone, Copy)]
+    struct OpaquePadRuntime {
+        quiescent: bool,
+        write_while_quiescent: bool,
+    }
+    impl MutableInstrumentRuntime for OpaquePadRuntime {
+        fn preflight_events(
+            &self,
+            _: &[NativeInstrumentEvent],
+            _: usize,
+            _: &dyn DeviceResources,
+        ) -> Result<(), NativeInstrumentRuntimeError> {
+            Ok(())
+        }
+        fn process_block(
+            &mut self,
+            events: &[NativeInstrumentEvent],
+            frames: &mut [StereoFrame],
+            _: &dyn DeviceResources,
+        ) {
+            if self.write_while_quiescent {
+                for f in frames.iter_mut() {
+                    f[0] += 0.75;
+                    f[1] += 0.75;
+                }
+                return;
+            }
+            if events
+                .iter()
+                .any(|e| matches!(e, NativeInstrumentEvent::NoteOn { .. }))
+            {
+                self.quiescent = false;
+            }
+            if !self.quiescent {
+                for f in frames.iter_mut() {
+                    f[0] += 0.1;
+                    f[1] += 0.1;
+                }
+            }
+        }
+        fn reset(&mut self) {
+            self.quiescent = true;
+        }
+        fn is_quiescent(&self) -> bool {
+            self.quiescent
+        }
+        fn can_copy_history_from(&self, _: &dyn MutableInstrumentRuntime) -> bool {
+            false
+        }
+        fn copy_history_from(&mut self, _: &dyn MutableInstrumentRuntime) {}
+        fn fixed_storage_bytes(&self) -> usize {
+            std::mem::size_of::<Self>()
+        }
+        fn as_any(&self) -> &dyn Any {
+            self
+        }
+    }
+    struct OpaquePadFactory(bool);
+    impl PreparedMutableInstrumentRuntime for OpaquePadFactory {
+        fn runtime_version(&self) -> u32 {
+            1
+        }
+        fn declared_twin_bytes(&self) -> usize {
+            std::mem::size_of::<OpaquePadRuntime>()
+        }
+        fn max_events_per_block(&self) -> usize {
+            64
+        }
+        fn max_active_occurrences(&self) -> usize {
+            64
+        }
+        fn max_release_tail_frames(&self) -> u64 {
+            64
+        }
+        fn create_runtime(&self) -> Box<dyn MutableInstrumentRuntime> {
+            Box::new(OpaquePadRuntime {
+                quiescent: true,
+                write_while_quiescent: self.0,
+            })
+        }
+        fn as_any(&self) -> &dyn Any {
+            self
+        }
+    }
+    struct OpaquePadPrepared(bool);
+    impl PreparedNativeInstrument for OpaquePadPrepared {
+        fn algorithmic_latency_frames(&self) -> Option<u32> {
+            Some(0)
+        }
+        fn prepare_note(&self, _: u8, _: u8) -> Result<PreparedAnalyticNote, DeviceContractError> {
+            Err(DeviceContractError::UnsupportedProcessingClass)
+        }
+        fn prepare_mutable_runtime(
+            &self,
+        ) -> Result<Option<Box<dyn PreparedMutableInstrumentRuntime>>, DeviceContractError>
+        {
+            Ok(Some(Box::new(OpaquePadFactory(self.0))))
+        }
+    }
+    const OPAQUE_PAD_TYPE: DeviceTypeId = DeviceTypeId::from_static("hex.test.opaque_pad");
+    struct OpaquePadDef;
+    impl NativeDeviceMetadata for OpaquePadDef {
+        fn type_id(&self) -> DeviceTypeId {
+            OPAQUE_PAD_TYPE
+        }
+        fn state_version(&self) -> u32 {
+            1
+        }
+        fn descriptors(&self) -> &'static [ParameterDescriptor] {
+            &[]
+        }
+        fn default_state(&self) -> Result<NativeDeviceState, DeviceContractError> {
+            NativeDeviceState::new(OPAQUE_PAD_TYPE, 1, vec![0])
+        }
+        fn migrate_state(
+            &self,
+            state: &NativeDeviceState,
+        ) -> Result<NativeDeviceState, DeviceContractError> {
+            Ok(state.clone())
+        }
+        fn read_parameter(
+            &self,
+            _: &NativeDeviceState,
+            _: ParameterId,
+        ) -> Result<ParameterValue, DeviceContractError> {
+            Err(DeviceContractError::UnknownParameter)
+        }
+        fn patch_parameter(
+            &self,
+            _: &NativeDeviceState,
+            _: ParameterId,
+            _: ParameterValue,
+        ) -> Result<NativeDeviceState, DeviceContractError> {
+            Err(DeviceContractError::UnknownParameter)
+        }
+    }
+    impl NativeInstrumentDefinition for OpaquePadDef {
+        fn prepare_instrument(
+            &self,
+            state: &NativeDeviceState,
+            context: &DevicePreparationContext<'_>,
+        ) -> Result<Box<dyn PreparedNativeInstrument>, DeviceContractError> {
+            context.validate_for(state)?;
+            let write_while_quiescent = state.payload().first().copied() == Some(1);
+            Ok(Box::new(OpaquePadPrepared(write_while_quiescent)))
+        }
+    }
+
+    static OPAQUE_DEF: OpaquePadDef = OpaquePadDef;
+    static TEST_SYNTH: TestPadSynthDef = TestPadSynthDef;
+    static DEFS: [&dyn NativeInstrumentDefinition; 2] = [&OPAQUE_DEF, &TEST_SYNTH];
+    let children = NativeInstrumentRegistry::new(&DEFS).unwrap();
+    let rack_def = DrumRackDefinition::new(&children).unwrap();
+
+    let opaque_state = |write_while_quiescent: bool| {
+        NativeDeviceState::new(OPAQUE_PAD_TYPE, 1, vec![u8::from(write_while_quiescent)]).unwrap()
+    };
+
+    // H6: 80 overlapping NoteOn/NoteOff pairs on a pad without supports_active_occurrence_ids()
+    // must recycle released slots instead of hitting ActiveOccurrenceCapacityExceeded after 64.
+    let spec_h6 = DrumRackSpec {
+        rack_id: id(88),
+        gain: 1.0,
+        pads: vec![DrumRackPadSpec {
+            pad_id: id(1),
+            device_id: id(881),
+            name: "pad".into(),
+            receive_note: 36,
+            play_note: 60,
+            choke_group: None,
+            gain: 1.0,
+            muted: false,
+            output_port: NativeOutputPortId::MAIN_STEREO,
+            state: Some(opaque_state(false)),
+        }],
+    };
+    let mut rt_h6 = rack_def
+        .prepare_instrument(
+            &spec_h6.encode_state().unwrap(),
+            &context(&EMPTY_DEVICE_RESOURCES),
+        )
+        .unwrap()
+        .prepare_mutable_runtime()
+        .unwrap()
+        .unwrap()
+        .create_runtime();
+    let mut buf = [[0.0_f32; 2]; 16];
+    for i in 1..=80_u64 {
+        let batch = [
+            NativeInstrumentEvent::NoteOn {
+                frame_offset: 0,
+                occurrence_id: i,
+                pitch: 36,
+                velocity: 100,
+            },
+            NativeInstrumentEvent::NoteOff {
+                frame_offset: 8,
+                occurrence_id: i,
+            },
+        ];
+        rt_h6
+            .preflight_events(&batch, 16, &EMPTY_DEVICE_RESOURCES)
+            .unwrap();
+        rt_h6.process_block(&batch, &mut buf, &EMPTY_DEVICE_RESOURCES);
+    }
+
+    // M5-rack: Pad 0 reports quiescent yet writes 0.75 into scratch; Pad 1 (starts at frame 32)
+    // must NOT inherit Pad 0's scratch on frames 0..32.
+    let spec_m5 = DrumRackSpec {
+        rack_id: id(89),
+        gain: 1.0,
+        pads: vec![
+            DrumRackPadSpec {
+                pad_id: id(1),
+                device_id: id(891),
+                name: "quiet_writer".into(),
+                receive_note: 36,
+                play_note: 60,
+                choke_group: None,
+                gain: 1.0,
+                muted: false,
+                output_port: NativeOutputPortId::MAIN_STEREO,
+                state: Some(opaque_state(true)),
+            },
+            DrumRackPadSpec {
+                pad_id: id(2),
+                device_id: id(892),
+                name: "clean_pad".into(),
+                receive_note: 42,
+                play_note: 60,
+                choke_group: None,
+                gain: 1.0,
+                muted: false,
+                output_port: NativeOutputPortId::MAIN_STEREO,
+                state: Some(synth_state(0.25, 0)),
+            },
+        ],
+    };
+    let mut rt_m5 = rack_def
+        .prepare_instrument(
+            &spec_m5.encode_state().unwrap(),
+            &context(&EMPTY_DEVICE_RESOURCES),
+        )
+        .unwrap()
+        .prepare_mutable_runtime()
+        .unwrap()
+        .unwrap()
+        .create_runtime();
+    let mut out64 = [[0.0_f32; 2]; 64];
+    let late = [NativeInstrumentEvent::NoteOn {
+        frame_offset: 32,
+        occurrence_id: 1,
+        pitch: 42,
+        velocity: 127,
+    }];
+    rt_m5
+        .preflight_events(&late, 64, &EMPTY_DEVICE_RESOURCES)
+        .unwrap();
+    rt_m5.process_block(&late, &mut out64, &EMPTY_DEVICE_RESOURCES);
+    for (idx, frame) in out64.iter().enumerate().take(32) {
+        assert_eq!(
+            *frame,
+            [0.0, 0.0],
+            "quiescent pad write leaked into sibling frame {idx}: {frame:?}"
+        );
+    }
+    assert!(out64[32..].iter().any(|f| f[0].abs() > 0.05));
+}

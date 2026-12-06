@@ -549,3 +549,54 @@ fn clamp_drop_and_history_inheritance_preserve_paired_note_offs() {
     assert_eq!(out[0], note_off(2, 7));
     assert!(compatible.committed_is_quiescent());
 }
+
+#[test]
+fn midi_processor_accepts_full_96_semitone_mpe_pitch_bend_and_rejects_out_of_range() {
+    let limits = default_limits();
+    let prep = PreparedTransposeMidiProcessor::new(0, TransposeOutOfRangePolicy::Clamp).unwrap();
+    let mut pair = NativeMidiProcessorRuntimePair::new(&prep, limits).unwrap();
+    let mut out = [note_off(0, 1); 16];
+    let occ = NonZeroU64::new(1).unwrap();
+
+    pair.begin_block();
+    let written = pair
+        .process_block(
+            &[
+                note_on(0, 1, 60, 100),
+                NativeInstrumentEvent::NotePitchBend {
+                    frame_offset: 1,
+                    occurrence_id: occ,
+                    cents: 9_600,
+                },
+                NativeInstrumentEvent::NotePitchBend {
+                    frame_offset: 2,
+                    occurrence_id: occ,
+                    cents: -9_600,
+                },
+            ],
+            16,
+            &mut out,
+            None,
+        )
+        .unwrap();
+    pair.commit_block();
+    assert_eq!(written, 3);
+
+    for bad_cents in [-9_601_i16, 9_601] {
+        pair.begin_block();
+        assert_eq!(
+            pair.process_block(
+                &[NativeInstrumentEvent::NotePitchBend {
+                    frame_offset: 0,
+                    occurrence_id: occ,
+                    cents: bad_cents,
+                }],
+                16,
+                &mut out,
+                None,
+            ),
+            Err(NativeMidiProcessorError::InvalidInputEventBatch)
+        );
+        pair.rollback_block();
+    }
+}

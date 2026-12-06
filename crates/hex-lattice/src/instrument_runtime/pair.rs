@@ -512,7 +512,7 @@ pub(crate) fn validate_event_batch(
             }
         }
         if let NativeInstrumentEvent::NotePitchBend { cents, .. } = event
-            && !(-4_800..=4_800).contains(&cents)
+            && !(-9_600..=9_600).contains(&cents)
         {
             return Err(NativeInstrumentRuntimeError::InvalidEventBatch);
         }
