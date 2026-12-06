@@ -111,7 +111,13 @@ fn saved_random_modulation_drives_utility_and_restarts_on_seek() {
     for block in restarted.chunks_mut(7) {
         looped.render(block).unwrap();
     }
-    assert_eq!(restarted, output);
+    let loop_region = hex_project::LoopRegion::new(0, 3, true).unwrap();
+    let fade = crate::loop_seam::LoopEndFade::new(loop_region, 8_000).unwrap();
+    let mut expected_looped = output;
+    for cycle in expected_looped.chunks_mut(3) {
+        fade.apply(0, cycle);
+    }
+    assert_eq!(restarted, expected_looped);
 
     editor
         .execute(Command::from(

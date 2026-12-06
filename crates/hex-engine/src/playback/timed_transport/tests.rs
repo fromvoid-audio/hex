@@ -412,6 +412,7 @@ fn timed_project_taps_keep_pcm_clock_and_offsets_across_partitions() {
                 let target = match signal {
                     ProjectSignal::Track(_) => &mut track_output,
                     ProjectSignal::Master => &mut master,
+                    ProjectSignal::PreMain { .. } => return,
                     other => panic!("unexpected {other:?}"),
                 };
                 target[start + offset..start + offset + frames.len()].copy_from_slice(frames);

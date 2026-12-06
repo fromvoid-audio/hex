@@ -3134,6 +3134,7 @@ fn timed_mixed_pages_and_foreign_instrument_keep_offsets_and_refusal() {
             let target = match signal {
                 crate::ProjectSignal::Master => &mut master,
                 crate::ProjectSignal::Track(id) if id == track.value() => &mut track_output,
+                crate::ProjectSignal::PreMain { .. } => return,
                 other => panic!("unexpected signal {other:?}"),
             };
             target[offset..offset + frames.len()].copy_from_slice(frames);

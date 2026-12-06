@@ -133,6 +133,7 @@ fn streamed_paired_observation_covers_each_phase_at_exact_loop_offsets() {
                             to[1] += from[1];
                         }
                     }
+                    crate::ProjectSignal::PreMain { .. } => {}
                     _ => panic!("unexpected project owner"),
                 }
             };
@@ -811,6 +812,7 @@ fn timed_transport_with_borrowed_pages_matches_prepared_session_spans() {
             let target = match signal {
                 crate::ProjectSignal::Master => &mut master,
                 crate::ProjectSignal::Track(1) => &mut track,
+                crate::ProjectSignal::PreMain { .. } => return,
                 other => panic!("unexpected signal {other:?}"),
             };
             target[offset..offset + frames.len()].copy_from_slice(frames);

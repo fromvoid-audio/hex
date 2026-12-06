@@ -1810,12 +1810,25 @@ fn check_streamed_session_lookup_and_miss_semantics(with_resident_sessions: bool
             runtime.render_with_pages(chunk, &mut pages).unwrap();
         }
         let mut expected = [[0.0; 2]; 40];
-        for (index, frame) in expected.iter_mut().enumerate().skip(7).take(32) {
-            *frame = if index == 7 {
-                [0.125, -0.25]
+        // When `with_resident_sessions` activates batched session-audio window
+        // preparation (#6555), the initial warmup window is capped by the 7-frame
+        // PDC horizon (`span_before_block_routing`), so the first chunk reads page 0
+        // once (missing `partition.min(7)` frames and recovering via `StreamMissFades`),
+        // whereas unbatched tracks read frame-by-frame.
+        let missed = if with_resident_sessions {
+            partition.min(7)
+        } else {
+            1
+        };
+        let mut miss_fades = crate::stream_miss_fade::StreamMissFades::new(48_000);
+        let mut voice = miss_fades.voice(key, 0);
+        for (offset, frame) in expected.iter_mut().skip(7).take(32).enumerate() {
+            let streamed = if offset < missed {
+                voice.missing()
             } else {
-                [0.375, -0.375]
+                voice.present(samples[offset])
             };
+            *frame = [0.125 + streamed[0], -0.25 + streamed[1]];
         }
         assert_eq!(output, expected, "partition {partition}");
         assert_eq!(pages.requests, 1, "partition {partition}");
