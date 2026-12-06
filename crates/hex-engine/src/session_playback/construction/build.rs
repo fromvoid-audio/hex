@@ -615,6 +615,7 @@ impl SessionPlayback {
                 live_gain: gain_recording::LiveGain::default(),
                 mixer_recording: gain_recording::LiveMixerState::default(),
                 routes: route_scratch,
+                pending_scene_follow: None,
                 track_faders,
                 returns: return_scratch,
                 resident_sources: resident_source_scratch,

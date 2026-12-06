@@ -23,10 +23,18 @@ pub(crate) enum EffectiveBypassAutomation {
     Merged(DeviceAutomation),
 }
 
+#[derive(Clone, Copy)]
+struct AncestorPower<'a> {
+    id: DeviceId,
+    static_suppressed: bool,
+    bypassed: bool,
+    lane: Option<&'a DeviceAutomation>,
+}
+
 pub(crate) struct EffectPower<'a> {
     devices: &'a [Device],
     cursor: usize,
-    ancestors: [Option<(DeviceId, bool, Option<&'a DeviceAutomation>)>; MAX_SERIAL_DEVICE_DEPTH],
+    ancestors: [Option<AncestorPower<'a>>; MAX_SERIAL_DEVICE_DEPTH],
     depth: usize,
 }
 impl<'a> EffectPower<'a> {
@@ -53,7 +61,12 @@ impl<'a> EffectPower<'a> {
             .automation_target(DeviceAutomationTarget::HostBypass)
             .filter(|lane| lane.is_reading());
         let inst_static = instrument.bypassed() && inst_lane.is_none();
-        power.ancestors[0] = Some((instrument.id(), inst_static, inst_lane));
+        power.ancestors[0] = Some(AncestorPower {
+            id: instrument.id(),
+            static_suppressed: inst_static,
+            bypassed: instrument.bypassed(),
+            lane: inst_lane,
+        });
         power.depth = 1;
         Ok(power)
     }
@@ -75,8 +88,8 @@ impl<'a> EffectPower<'a> {
                     .iter()
                     .enumerate()
                     .find_map(|(index, ancestor)| match ancestor {
-                        Some((id, static_bypassed, _)) if *id == parent => {
-                            Some((index + 1, *static_bypassed))
+                        Some(entry) if entry.id == parent => {
+                            Some((index + 1, entry.static_suppressed))
                         }
                         _ => None,
                     })
@@ -97,7 +110,12 @@ impl<'a> EffectPower<'a> {
             .filter(|lane| lane.is_reading());
         let own_static = device.bypassed() && own_lane.is_none();
         let node_static = inherited_static || own_static;
-        *slot = Some((device.id(), node_static, own_lane));
+        *slot = Some(AncestorPower {
+            id: device.id(),
+            static_suppressed: node_static,
+            bypassed: device.bypassed(),
+            lane: own_lane,
+        });
         self.depth = depth + 1;
 
         if inherited_static {
@@ -107,11 +125,14 @@ impl<'a> EffectPower<'a> {
                 EffectiveBypassAutomation::SuppressedByStaticAncestor,
             )));
         }
-        let mut ancestor_lanes = [None; MAX_SERIAL_DEVICE_DEPTH];
+        let mut ancestor_lanes: [Option<(bool, &DeviceAutomation)>; MAX_SERIAL_DEVICE_DEPTH] =
+            [None; MAX_SERIAL_DEVICE_DEPTH];
         let mut ancestor_lane_count = 0usize;
         for ancestor in &self.ancestors[..depth] {
-            if let Some((_, _, Some(lane))) = ancestor {
-                ancestor_lanes[ancestor_lane_count] = Some(*lane);
+            if let Some(entry) = ancestor
+                && let Some(lane) = entry.lane
+            {
+                ancestor_lanes[ancestor_lane_count] = Some((entry.bypassed, lane));
                 ancestor_lane_count += 1;
             }
         }
@@ -129,7 +150,10 @@ impl<'a> EffectPower<'a> {
                 EffectiveBypassAutomation::SuppressedByStaticAncestor,
             )));
         }
-        match merge_host_bypass_lanes(&ancestor_lanes[..ancestor_lane_count], own_lane) {
+        match merge_host_bypass_lanes(
+            &ancestor_lanes[..ancestor_lane_count],
+            (device.bypassed(), own_lane),
+        ) {
             Ok(merged) => Some(Ok((
                 device,
                 device.bypassed(),
@@ -143,8 +167,9 @@ impl<'a> EffectPower<'a> {
     }
 }
 
-fn lane_bypassed_at(lane: &DeviceAutomation, beat: BeatTime) -> bool {
-    lane.value_at(beat).is_some_and(|v| v.get() >= 0.5)
+fn lane_bypassed_at(static_bypassed: bool, lane: &DeviceAutomation, beat: BeatTime) -> bool {
+    lane.value_at(beat)
+        .map_or(static_bypassed, |v| v.get() >= 0.5)
 }
 
 fn collect_lane_beats(lane: &DeviceAutomation, beats: &mut Vec<BeatTime>) {
@@ -161,15 +186,15 @@ fn collect_lane_beats(lane: &DeviceAutomation, beats: &mut Vec<BeatTime>) {
 }
 
 fn merge_host_bypass_lanes(
-    ancestors: &[Option<&DeviceAutomation>],
-    own: Option<&DeviceAutomation>,
+    ancestors: &[Option<(bool, &DeviceAutomation)>],
+    own: (bool, Option<&DeviceAutomation>),
 ) -> Result<DeviceAutomation, Invalid> {
-    let mut beats = Vec::new();
-    for lane in ancestors.iter().flatten() {
+    let mut beats = vec![BeatTime::ZERO];
+    for (_, lane) in ancestors.iter().flatten() {
         collect_lane_beats(lane, &mut beats);
     }
-    if let Some(own) = own {
-        collect_lane_beats(own, &mut beats);
+    if let Some(own_lane) = own.1 {
+        collect_lane_beats(own_lane, &mut beats);
     }
     beats.sort_unstable();
     beats.dedup();
@@ -181,8 +206,10 @@ fn merge_host_bypass_lanes(
         let bypassed = ancestors
             .iter()
             .flatten()
-            .any(|lane| lane_bypassed_at(lane, beat))
-            || own.is_some_and(|lane| lane_bypassed_at(lane, beat));
+            .any(|&(static_bypassed, lane)| lane_bypassed_at(static_bypassed, lane, beat))
+            || own
+                .1
+                .map_or(own.0, |lane| lane_bypassed_at(own.0, lane, beat));
         if prev == Some(bypassed) {
             continue;
         }
@@ -480,5 +507,64 @@ mod tests {
         assert_eq!(render(editor.project()), active_with_child_bypassed);
         assert!(editor.project().device(level3).unwrap().bypassed());
         assert!(!editor.project().device(chain_ids[4]).unwrap().bypassed());
+    }
+
+    #[test]
+    fn merge_host_bypass_anchors_beat_zero_and_static_bypassed_for_touch_only_lanes() {
+        let on = AutomationValue::new(1.0).unwrap();
+        let off = AutomationValue::new(0.0).unwrap();
+        let beat4 = BeatTime::from_quarters(4).unwrap();
+        let beat8 = BeatTime::from_quarters(8).unwrap();
+
+        // Active ancestor (bypassed = false) with touch-only bypass span [4, 8):
+        // beat 0 must stay unbypassed (0.0), beat 4 -> 1.0, beat 8 -> 0.0.
+        let active_touch = DeviceAutomation {
+            read_selection: AutomationReadSelection::Authored,
+            target: DeviceAutomationTarget::HostBypass,
+            vst3_class: None,
+            points: Vec::new(),
+            touch: vec![hex_project::DeviceAutomationTouchSpan {
+                start: beat4,
+                end: beat8,
+                steps: vec![hex_project::DeviceAutomationTouchStep {
+                    beat: beat4,
+                    value: on,
+                }],
+            }],
+        };
+        let merged =
+            merge_host_bypass_lanes(&[Some((false, &active_touch))], (false, None)).unwrap();
+        assert_eq!(merged.value_at(BeatTime::ZERO).unwrap().get(), 0.0);
+        assert_eq!(
+            merged
+                .value_at(BeatTime::from_quarters(2).unwrap())
+                .unwrap()
+                .get(),
+            0.0
+        );
+        assert_eq!(merged.value_at(beat4).unwrap().get(), 1.0);
+        assert_eq!(merged.value_at(beat8).unwrap().get(), 0.0);
+
+        // Statically bypassed ancestor (bypassed = true) with touch-only un-bypass span [4, 8):
+        // outside [4, 8) it must remain bypassed (1.0), inside [4, 8) -> 0.0.
+        let bypassed_touch = DeviceAutomation {
+            read_selection: AutomationReadSelection::Authored,
+            target: DeviceAutomationTarget::HostBypass,
+            vst3_class: None,
+            points: Vec::new(),
+            touch: vec![hex_project::DeviceAutomationTouchSpan {
+                start: beat4,
+                end: beat8,
+                steps: vec![hex_project::DeviceAutomationTouchStep {
+                    beat: beat4,
+                    value: off,
+                }],
+            }],
+        };
+        let merged_bypassed =
+            merge_host_bypass_lanes(&[Some((true, &bypassed_touch))], (false, None)).unwrap();
+        assert_eq!(merged_bypassed.value_at(BeatTime::ZERO).unwrap().get(), 1.0);
+        assert_eq!(merged_bypassed.value_at(beat4).unwrap().get(), 0.0);
+        assert_eq!(merged_bypassed.value_at(beat8).unwrap().get(), 1.0);
     }
 }

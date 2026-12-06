@@ -243,6 +243,10 @@ impl MutableInstrumentTrackRuntime {
         let width =
             u64::try_from(frames.len()).map_err(|_| MutableInstrumentRuntimeError::Arithmetic)?;
         events.clear();
+        let has_expression_prefix = self.expression.is_some();
+        if let Some(expression) = self.expression {
+            super::budget::push_expression_prefix(events, expression)?;
+        }
         let source_age = self.live.as_ref().map(|live| live.scratch_age);
         if let Some(live) = &mut self.live {
             if clock.and_then(|clock| clock.transport_is_running()) == Some(true) {
@@ -251,12 +255,9 @@ impl MutableInstrumentTrackRuntime {
             live.expire();
             live.emit_requested(self.pair.max_release_tail_frames())?;
             for event in live.pending[..live.pending_len].iter().flatten() {
-                push_event(events, *event)?;
+                push_event(events, *event, has_expression_prefix)?;
             }
             live.pending_len = 0;
-        }
-        if let Some(expression) = self.expression {
-            events.extend(expression.events());
         }
         let context = authored_gate::AuthoredGateContext {
             track,
@@ -295,7 +296,7 @@ impl MutableInstrumentTrackRuntime {
                         }
                     }
                 };
-                push_event(events, native)?;
+                push_event(events, native, has_expression_prefix)?;
             }
         }
         let supports_pressure = self.supports_note_pressure();
@@ -305,7 +306,7 @@ impl MutableInstrumentTrackRuntime {
             onsets,
             context,
             |gate| {
-                push_event(events, gate.into())?;
+                push_event(events, gate.into(), has_expression_prefix)?;
                 if gate.is_on()
                     && !gate.expression().is_default()
                     && let Some(occurrence_id) = std::num::NonZeroU64::new(gate.occurrence_id())
@@ -320,6 +321,7 @@ impl MutableInstrumentTrackRuntime {
                                 occurrence_id,
                                 cents: expr.pitch_offset_cents,
                             },
+                            has_expression_prefix,
                         )?;
                     }
                     if expr.timbre != 0 {
@@ -330,6 +332,7 @@ impl MutableInstrumentTrackRuntime {
                                 occurrence_id,
                                 value: expr.timbre,
                             },
+                            has_expression_prefix,
                         )?;
                     }
                     if expr.pressure != 0 && supports_pressure {
@@ -340,6 +343,7 @@ impl MutableInstrumentTrackRuntime {
                                 occurrence_id,
                                 value: expr.pressure,
                             },
+                            has_expression_prefix,
                         )?;
                     }
                 }

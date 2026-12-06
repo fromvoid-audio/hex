@@ -59,19 +59,27 @@ pub(crate) fn host_storage_upper_bound(track_count: usize) -> Option<usize> {
 pub(super) fn push_event(
     events: &mut Vec<NativeInstrumentEvent>,
     event: NativeInstrumentEvent,
+    has_expression_prefix: bool,
 ) -> Result<(), MutableInstrumentRuntimeError> {
-    let expression_events = if events
-        .first()
-        .is_some_and(|event| matches!(event, NativeInstrumentEvent::Expression { .. }))
-    {
-        3
-    } else {
-        0
-    };
-    if events.len() >= MAX_MUTABLE_NOTE_EVENTS_PER_QUERY + expression_events {
+    let limit = MAX_MUTABLE_NOTE_EVENTS_PER_QUERY
+        .saturating_add(if has_expression_prefix { 3 } else { 0 })
+        .min(events.capacity());
+    if events.len() >= limit {
         return Err(MutableInstrumentRuntimeError::EventCapacity);
     }
     events.push(event);
+    Ok(())
+}
+
+pub(super) fn push_expression_prefix(
+    events: &mut Vec<NativeInstrumentEvent>,
+    expression: crate::live_expression::Snapshot,
+) -> Result<(), MutableInstrumentRuntimeError> {
+    let prefix = expression.events();
+    if events.capacity().saturating_sub(events.len()) < prefix.len() {
+        return Err(MutableInstrumentRuntimeError::EventCapacity);
+    }
+    events.extend(prefix);
     Ok(())
 }
 
@@ -261,7 +269,7 @@ mod live_expression_capacity_tests {
     #[test]
     fn controllers_supplement_all_256_note_events_including_note_offs() {
         let mut events = Vec::with_capacity(MAX_MUTABLE_EVENTS_PER_QUERY);
-        events.extend(crate::live_expression::Snapshot::default().events());
+        push_expression_prefix(&mut events, crate::live_expression::Snapshot::default()).unwrap();
         let capacity = events.capacity();
         for id in 1..=MAX_MUTABLE_NOTE_EVENTS_PER_QUERY {
             push_event(
@@ -270,6 +278,7 @@ mod live_expression_capacity_tests {
                     frame_offset: 0,
                     occurrence_id: id as u64,
                 },
+                true,
             )
             .unwrap();
         }
@@ -282,9 +291,11 @@ mod live_expression_capacity_tests {
                     frame_offset: 0,
                     occurrence_id: 257,
                 },
+                true,
             ),
             Err(MutableInstrumentRuntimeError::EventCapacity)
         );
+        assert_eq!(events.capacity(), capacity);
         assert!(matches!(
             events.last(),
             Some(NativeInstrumentEvent::NoteOff {
@@ -292,6 +303,45 @@ mod live_expression_capacity_tests {
                 ..
             })
         ));
+    }
+
+    #[test]
+    fn expression_prefix_and_live_expression_never_reallocate_event_buffer() {
+        let mut events = Vec::with_capacity(MAX_MUTABLE_EVENTS_PER_QUERY);
+        let capacity = events.capacity();
+        push_expression_prefix(&mut events, crate::live_expression::Snapshot::default()).unwrap();
+        // A live channel-pressure Expression event followed by 255 notes fills 259 slots exactly.
+        push_event(
+            &mut events,
+            crate::live_expression::Snapshot::default().events()[0],
+            true,
+        )
+        .unwrap();
+        for id in 1..=255 {
+            push_event(
+                &mut events,
+                NativeInstrumentEvent::NoteOff {
+                    frame_offset: 0,
+                    occurrence_id: id,
+                },
+                true,
+            )
+            .unwrap();
+        }
+        assert_eq!(events.len(), MAX_MUTABLE_EVENTS_PER_QUERY);
+        assert_eq!(events.capacity(), capacity);
+        assert_eq!(
+            push_event(
+                &mut events,
+                NativeInstrumentEvent::NoteOff {
+                    frame_offset: 0,
+                    occurrence_id: 256,
+                },
+                true,
+            ),
+            Err(MutableInstrumentRuntimeError::EventCapacity)
+        );
+        assert_eq!(events.capacity(), capacity);
     }
 
     #[test]

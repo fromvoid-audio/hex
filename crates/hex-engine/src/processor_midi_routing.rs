@@ -258,13 +258,19 @@ impl RouteSlot {
         pitch: u8,
         note_id: Option<NonZeroU32>,
     ) -> Option<usize> {
-        if let Some(id) = note_id
-            && let Some(pos) = self
+        if let Some(id) = note_id {
+            if let Some(pos) = self
                 .held
                 .iter()
                 .position(|slot| slot.is_some_and(|h| h.note_id == Some(id)))
-        {
-            return Some(pos);
+            {
+                return Some(pos);
+            }
+            return self.held.iter().position(|slot| {
+                slot.is_some_and(|h| {
+                    h.channel == channel && h.pitch == pitch && h.note_id.is_none()
+                })
+            });
         }
         self.held
             .iter()
@@ -792,5 +798,47 @@ mod tests {
             Err(ProcessorMidiRoutingError::UnorderedEvents)
         );
         const { assert!(hex_lattice::foreign::MAX_FOREIGN_OUTPUT_NOTES >= 64) };
+    }
+
+    #[test]
+    fn duplicate_or_stray_note_id_off_does_not_evict_distinct_held_voice() {
+        let arp = ProcessorMidiSource {
+            track_id: 1,
+            device_id: 10,
+        };
+        let table = ProcessorMidiRouteTable::default()
+            .with_route(arp, 2, true)
+            .unwrap();
+        let mut router = ProcessorMidiRouter::prepare(&table);
+        router.begin_block();
+        router
+            .ingest_source_events(
+                arp,
+                &[
+                    note(0, 60, ForeignNoteKind::On, 100, Some(1)),
+                    note(1, 60, ForeignNoteKind::On, 100, Some(2)),
+                    note(2, 60, ForeignNoteKind::Off, 0, Some(1)),
+                    // Duplicate NoteOff for id=1 and stray PolyPressure for id=99
+                    // must NOT match or evict held voice id=2.
+                    note(3, 60, ForeignNoteKind::Off, 0, Some(1)),
+                    note(4, 60, ForeignNoteKind::PolyPressure, 64, Some(99)),
+                ],
+                256,
+            )
+            .unwrap();
+        let mut delivered = ForeignOutputEvents::new();
+        assert_eq!(router.deliver_to_destination(2, &mut delivered).unwrap(), 3);
+        assert_eq!(router.held_note_count(2), 1);
+
+        // Flushing releases must still release voice id=2.
+        delivered.clear();
+        assert_eq!(
+            router
+                .flush_releases_for_destination(2, &mut delivered)
+                .unwrap(),
+            1
+        );
+        assert_eq!(delivered.as_slice()[0].note_id, NonZeroU32::new(2));
+        assert_eq!(router.held_note_count(2), 0);
     }
 }

@@ -281,3 +281,60 @@ fn stop_seek_manual_launch_and_deleted_target_cancel_pending_scene_follow() {
     next.try_inherit_state_live_from(&mut old).unwrap();
     assert_eq!(next.pending_scene_follow(), None);
 }
+
+#[test]
+fn rollback_at_scene_follow_trigger_preserves_pending_scene_follow() {
+    let FollowFixture {
+        editor,
+        media,
+        scenes,
+        ..
+    } = three_scene_audio_project(120_000_000, None);
+    let table = Arc::new(SineTable::new());
+    let prepared =
+        Arc::new(PreparedRevision::prepare(editor.project(), &media, table, None).unwrap());
+    let mut pb = SessionPlayback::new(prepared).unwrap();
+    pb.apply(SessionPlaybackCommand::LaunchScene {
+        scene: scenes[0],
+        quantization: LaunchQuantization::Immediate,
+    })
+    .unwrap();
+    pb.apply(SessionPlaybackCommand::Play).unwrap();
+
+    // Advance up to trigger_frame (96_000 frames = 1 bar at 120 BPM / 48 kHz).
+    let mut buf = vec![[0.0_f32; 2]; 256];
+    let mut rendered = 0_u64;
+    while rendered < 96_000 {
+        pb.render(&mut buf).unwrap();
+        rendered += buf.len() as u64;
+    }
+    assert_eq!(
+        pb.pending_scene_follow(),
+        Some((scenes[0], scenes[1], 96_000))
+    );
+
+    // Force an ArithmeticOverflow rollback inside render_playing right after
+    // stage_due_scene_follow and apply_due_routes run.
+    let saved_arrangement_frame = pb.clocks.arrangement_frame;
+    pb.clocks.arrangement_frame = u64::MAX - 10;
+    let err = pb.render(&mut buf);
+    assert_eq!(
+        err,
+        Err(SessionPlaybackError::ArithmeticOverflow),
+        "expected render rollback on arrangement_frame overflow"
+    );
+    assert_eq!(
+        pb.pending_scene_follow(),
+        Some((scenes[0], scenes[1], 96_000)),
+        "pending_scene_follow must survive block rollback unchanged"
+    );
+
+    // Restore arrangement_frame and retry: follow-action scene 2 must now launch
+    // and advance pending_scene_follow to scene 3.
+    pb.clocks.arrangement_frame = saved_arrangement_frame;
+    pb.render(&mut buf).unwrap();
+    assert_eq!(
+        pb.pending_scene_follow(),
+        Some((scenes[1], scenes[2], 192_000))
+    );
+}

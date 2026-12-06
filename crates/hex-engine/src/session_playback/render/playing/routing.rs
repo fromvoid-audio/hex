@@ -74,6 +74,7 @@ impl SessionPlayback {
                 .copy_from_slice(&self.tails.output_scratch[..tail_limit]);
         }
         std::mem::swap(&mut self.route_state.routes, &mut self.scratch.routes);
+        self.route_state.pending_scene_follow = self.scratch.pending_scene_follow;
         std::mem::swap(&mut self.route_state.releases, &mut self.scratch.releases);
         std::mem::swap(
             &mut self.route_state.suppressions,
@@ -187,13 +188,13 @@ impl SessionPlayback {
     /// Stage a due deterministic next-scene follow action into `self.route_scratch`
     /// right before `apply_due_routes` executes, performing zero heap allocations.
     pub(super) fn stage_due_scene_follow(&mut self, performance_frame: u64) {
-        let Some(follow) = self.route_state.pending_scene_follow else {
+        let Some(follow) = self.scratch.pending_scene_follow else {
             return;
         };
         if follow.trigger_frame > performance_frame {
             return;
         }
-        self.route_state.pending_scene_follow = None;
+        self.scratch.pending_scene_follow = None;
         let Some((start, end)) = self.revision.session().scene_cell_range(follow.next_scene) else {
             return;
         };
@@ -254,7 +255,7 @@ impl SessionPlayback {
                 });
             }
         }
-        self.route_state.pending_scene_follow =
+        self.scratch.pending_scene_follow =
             self.plan_scene_follow(follow.next_scene, follow.trigger_beat, follow.note_chase);
     }
 
