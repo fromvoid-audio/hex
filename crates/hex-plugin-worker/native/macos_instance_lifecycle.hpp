@@ -277,6 +277,7 @@ inline ConfigurationResult Instance::configure(const ProcessingConfiguration& re
             aux_info.channelCount>=1 && aux_info.channelCount<=2 &&
             component->activateBus(kAudio,kInput,1,true)==kResultOk) {
             aux_in_channels=aux_info.channelCount;
+            aux_input_channels_=aux_in_channels;
         } else if (component->activateBus(kAudio,kInput,i,false)!=kResultOk) {
             return ConfigurationResult::ActivationRefused;
         }
@@ -284,12 +285,14 @@ inline ConfigurationResult Instance::configure(const ProcessingConfiguration& re
     // Activate multi-out stereo/mono instrument buses when exposed so
     // voices routed to auxiliary buses render into real buffers; decline
     // or unsupported channel widths fall back to inactive null slots.
+    output_bus_count_=output_count;
     uint32_t active_out_mask=0;
     for (int32 i=1;i<output_count;++i) {
         const int32 bus_channels=SpeakerArr::getChannelCount(outputs[i]);
         if (multiple_outputs && bus_channels>=1 && bus_channels<=2 &&
             component->activateBus(kAudio,kOutput,i,true)==kResultOk) {
             active_out_mask|=(uint32_t{1}<<i);
+            active_aux_outputs_mask_=active_out_mask;
         } else if (component->activateBus(kAudio,kOutput,i,false)!=kResultOk) {
             return ConfigurationResult::ActivationRefused;
         }
@@ -312,11 +315,9 @@ inline ConfigurationResult Instance::configure(const ProcessingConfiguration& re
         event_output_channels_=output_event_channels;
     }
     if (component->setActive(true) != kResultOk) return ConfigurationResult::ActivationRefused;
+    active = true;
     configuration_=sdk;
-    aux_input_channels_=aux_in_channels;
-    output_bus_count_=output_count;
     if (output_bus_info_) output_bus_info_[0]=first_output;
-    active_aux_outputs_mask_=active_out_mask;
     if (double_processing_) {
         if (!double_processing_->aux_input.prepare(aux_in_channels,request.maximum_frames) ||
             !double_processing_->instrument_outputs.prepare(output_count,outputs,active_out_mask,request.maximum_frames))
@@ -327,7 +328,7 @@ inline ConfigurationResult Instance::configure(const ProcessingConfiguration& re
             return ConfigurationResult::SetupRefused;
     }
     silent_input_=silent_input;
-    active = true; configured = true;
+    configured = true;
     return ConfigurationResult::Prepared;
 }
 

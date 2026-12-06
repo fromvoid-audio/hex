@@ -1,6 +1,6 @@
 //! Parameter-only transactions at an acknowledged stopped PCM prefix.
 use super::*;
-use crate::transport::{MAX_PARAMETER_POINTS, Parameters};
+use crate::transport::Parameters;
 
 pub const MAX_FLUSHED_PARAMETERS: usize = 128;
 /// Native zero-frame processing accepts at most this many distinct queues.
@@ -65,7 +65,7 @@ fn encode_flush(
 ) -> Result<Vec<u8>> {
     if operation == 0
         || (expected_editor_admission.is_some() && !valid_editor_flush_extent(points))
-        || points.as_slice().len() > MAX_PARAMETER_POINTS
+        || points.as_slice().len() > MAX_EDITOR_FLUSH_PARAMETERS
         || points.as_slice().iter().any(|point| point.frame != 0)
     {
         return Err(Error::Protocol("invalid stopped parameter flush"));

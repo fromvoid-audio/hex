@@ -289,10 +289,8 @@ struct WorkerState {
         wire::number(body, stamped_blocks, 8); wire::number(body, stamped_frames, 8);
         auto pending = instance.pending_parameter_edits();
         const auto ready = instance.ready_parameter_edits();
-        if (reply_fd == control_channel) {
-            if (pending < ready) pending = ready;
-            if (pending > hex_instance::HOST_REQUEST_COUNT) pending = hex_instance::HOST_REQUEST_COUNT;
-        }
+        if (pending < ready) pending = ready;
+        if (pending > hex_instance::HOST_REQUEST_COUNT) pending = hex_instance::HOST_REQUEST_COUNT;
         wire::number(body, packet.capture_operation, 8);
         wire::number(body, pending, 2); wire::number(body, ready, 2); wire::number(body, count, 2);
         for (size_t n = 0; n < count; ++n) {
