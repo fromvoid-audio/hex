@@ -81,7 +81,8 @@ pub(crate) use staging::is_unsupported_directory_sync;
 #[cfg(test)]
 pub(crate) use staging::publish;
 pub(crate) use staging::{
-    preflight_destination, publish_encoded, publish_encoded_with_gain, publish_new,
+    StagedRenderSpec, preflight_destination, publish_encoded, publish_encoded_with_gain,
+    publish_new,
 };
 #[cfg(unix)]
 pub(crate) use staging::{sync_directory, sync_parent_directory};
@@ -95,6 +96,16 @@ pub use bounce::{
     render_bounce_new_with_device_resources,
 };
 pub use format::{ExportFormat, FLAC_HEADER_BYTES};
+
+/// Minimum supported sample rate (Hz) for export resampling and FLAC output.
+pub(crate) const MIN_EXPORT_SAMPLE_RATE: u32 = 8_000;
+/// Maximum supported sample rate (Hz) for export resampling and FLAC output.
+pub(crate) const MAX_EXPORT_SAMPLE_RATE: u32 = 192_000;
+
+#[inline]
+pub(crate) fn is_supported_export_sample_rate(sample_rate: u32) -> bool {
+    (MIN_EXPORT_SAMPLE_RATE..=MAX_EXPORT_SAMPLE_RATE).contains(&sample_rate)
+}
 mod pages;
 pub use pages::PreparedExportPages;
 mod post;

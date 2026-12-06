@@ -54,7 +54,7 @@ pub(super) fn render_stems_with_resources_and_hook(
                 "flac export requires at least one frame",
             ));
         }
-        if !(8_000..=192_000).contains(&rate) {
+        if !crate::is_supported_export_sample_rate(rate) {
             return Err(ExportError::Invalid("invalid sample rate"));
         }
         if frames >= (1_u64 << 36) {

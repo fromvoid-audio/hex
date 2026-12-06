@@ -262,12 +262,14 @@ pub fn render_prepared_with_options(
     let output_start = if target_rate == source_rate { start } else { 0 };
     publish_encoded_with_gain(
         path,
-        target_rate,
-        output_start,
-        output_frames,
+        crate::StagedRenderSpec {
+            sample_rate: target_rate,
+            start: output_start,
+            frames: output_frames,
+            encoding: format,
+            applied_gain,
+        },
         publication,
-        format,
-        applied_gain,
         || {
             Ok(BufferedExportRenderer {
                 frames: processed,
