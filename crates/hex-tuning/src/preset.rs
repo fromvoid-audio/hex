@@ -145,17 +145,8 @@ impl KeyboardMapping {
                 "non-linear scala kbm key mappings are not supported by linear scale presets",
             ));
         }
-        let Some(Some(first_degree)) = self.entries.first().copied() else {
-            return Err(Invalid(
-                "non-linear scala kbm key mappings are not supported by linear scale presets",
-            ));
-        };
-        if first_degree >= scale_count {
-            return Err(Invalid("scala kbm degree entry exceeds scale degree count"));
-        }
         for (offset, entry) in self.entries.iter().enumerate() {
-            let expected = (first_degree + offset) % scale_count;
-            if *entry != Some(expected) {
+            if *entry != Some(offset) {
                 return Err(Invalid(
                     "non-linear scala kbm key mappings are not supported by linear scale presets",
                 ));
@@ -692,26 +683,26 @@ x
             decode_kbm(&mapped_kbm).unwrap()
         );
 
-        // Full-range explicit linear mapping (including cyclic degree rotation) is honored.
+        // Full-range explicit identity linear mapping is honored.
         let linear_explicit_kbm = "\
-! Full-range cyclic linear 7-key map
+! Full-range explicit linear 7-key map
 7
 0
 127
 60
-67
+69
 432.0
 7
+0
+1
 2
 3
 4
 5
 6
-0
-1
 ";
         let combined = decode_scl_with_kbm(just_scl, linear_explicit_kbm).unwrap();
-        assert_eq!(combined.scale.root_key(), 67);
+        assert_eq!(combined.scale.root_key(), 69);
         assert_eq!(combined.scale.root_hz(), 432.0);
         assert_eq!(combined.scale.root_degree(), 2);
 
@@ -722,6 +713,12 @@ x
         // Non-linear mapping (duplicated degree) over full range is refused explicitly.
         let nonlinear_kbm = "7\n0\n127\n60\n60\n261.6255653005986\n7\n0\n1\n1\n3\n4\n5\n6\n";
         assert!(decode_scl_with_kbm(just_scl, nonlinear_kbm).is_err());
+
+        // Cyclic degree rotation (first_degree != 0) wraps pitch downward within the
+        // formal octave in Scala .kbm semantics and must be rejected instead of
+        // silently shifting wrapped keys upward by an octave.
+        let rotated_kbm = "7\n0\n127\n60\n60\n261.6255653005986\n7\n2\n3\n4\n5\n6\n0\n1\n";
+        assert!(decode_scl_with_kbm(just_scl, rotated_kbm).is_err());
     }
 
     #[test]
