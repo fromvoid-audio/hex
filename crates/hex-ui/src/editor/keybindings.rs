@@ -2,12 +2,11 @@
 
 use super::*;
 
-// Text drafts own printable keys; modified commands retain their finalization paths.
-const EDITOR_PRINTABLE_KEY_CONTEXT: &str = "hex_editor && !hex_text_editing";
+// Text drafts and TextInput fields own printable keys; modified commands retain their finalization paths.
+const EDITOR_PRINTABLE_KEY_CONTEXT: &str = "hex_editor && !hex_text_editing && !hex_text_input";
 const METRONOME_KEY_CONTEXT: &str =
     "hex_editor && !hex_text_editing && !hex_text_input && !hex_numeric_control";
-const ARRANGEMENT_BOUNCE_KEY_CONTEXT: &str =
-    "hex_editor && !hex_text_editing && !hex_midi && !hex_audio_events && !hex_device_selection";
+const ARRANGEMENT_BOUNCE_KEY_CONTEXT: &str = "hex_editor && !hex_text_editing && !hex_text_input && !hex_midi && !hex_audio_events && !hex_device_selection";
 
 pub(super) fn bind_editor_keys(cx: &mut App) {
     crate::tooltips::bind_keys(cx);
@@ -40,12 +39,20 @@ pub(super) fn bind_editor_keys(cx: &mut App) {
         ),
         KeyBinding::new("cmd-shift-i", ToggleRollingRecorderIsolation, Some("hex_editor")),
         KeyBinding::new("cmd-shift-k", KeepRollingAudioCapture, Some("hex_editor")),
-        KeyBinding::new("up", PreviousTrack, Some("hex_editor && !hex_mark_menu")),
-        KeyBinding::new("down", NextTrack, Some("hex_editor && !hex_mark_menu")),
+        KeyBinding::new(
+            "up",
+            PreviousTrack,
+            Some("hex_editor && !hex_mark_menu && !hex_text_input"),
+        ),
+        KeyBinding::new(
+            "down",
+            NextTrack,
+            Some("hex_editor && !hex_mark_menu && !hex_text_input"),
+        ),
         KeyBinding::new(
             "enter",
             LaunchSessionSelection,
-            Some("hex_editor && !hex_mark_menu"),
+            Some("hex_editor && !hex_mark_menu && !hex_text_input"),
         ),
         escape_binding(),
         KeyBinding::new("t", AddTrack, Some(EDITOR_PRINTABLE_KEY_CONTEXT)),
@@ -101,7 +108,7 @@ pub(super) fn bind_editor_keys(cx: &mut App) {
         KeyBinding::new(
             "g",
             GroupSelection,
-            Some("hex_editor && !hex_text_editing && !hex_midi && !hex_device_selection"),
+            Some("hex_editor && !hex_text_editing && !hex_text_input && !hex_midi && !hex_device_selection"),
         ),
         KeyBinding::new("cmd-c", CopyTimeSelection, Some("hex_editor")),
         KeyBinding::new("cmd-shift-c", CopyArrangementTime, Some("hex_editor")),
@@ -132,12 +139,12 @@ pub(super) fn bind_editor_keys(cx: &mut App) {
         // so tapping `'` toggles brush mode on/off and holding `'` picks the active brush.
         KeyBinding::new("cmd-d", DuplicateAliasClip, Some("hex_editor")),
         KeyBinding::new("cmd-d", DuplicateClip, Some("hex_audio_events")),
-        KeyBinding::new("d", DuplicateAudioEvent, Some("hex_audio_events && !hex_text_editing")),
-        KeyBinding::new("d", DuplicateClip, Some("hex_editor && !hex_text_editing && !hex_midi && !hex_audio_events && !hex_device_selection")),
-        KeyBinding::new("i", AddLocator, Some("hex_editor && !hex_text_editing && !hex_midi && !hex_audio_events && !hex_device_selection")),
+        KeyBinding::new("d", DuplicateAudioEvent, Some("hex_audio_events && !hex_text_editing && !hex_text_input")),
+        KeyBinding::new("d", DuplicateClip, Some("hex_editor && !hex_text_editing && !hex_text_input && !hex_midi && !hex_audio_events && !hex_device_selection")),
+        KeyBinding::new("i", AddLocator, Some("hex_editor && !hex_text_editing && !hex_text_input && !hex_midi && !hex_audio_events && !hex_device_selection")),
         KeyBinding::new("cmd-alt-left", PreviousLocator, Some("hex_editor && !hex_text_editing && !hex_text_input && !hex_midi && !hex_audio_events && !hex_device_selection")),
         KeyBinding::new("cmd-alt-right", NextLocator, Some("hex_editor && !hex_text_editing && !hex_text_input && !hex_midi && !hex_audio_events && !hex_device_selection")),
-        KeyBinding::new("shift-i", MakeClipUnique, Some("hex_editor && !hex_text_editing && !hex_midi && !hex_audio_events && !hex_device_selection")),
+        KeyBinding::new("shift-i", MakeClipUnique, Some("hex_editor && !hex_text_editing && !hex_text_input && !hex_midi && !hex_audio_events && !hex_device_selection")),
         KeyBinding::new("cmd-alt-up", MoveSceneUp, Some("hex_editor")),
         KeyBinding::new("cmd-alt-down", MoveSceneDown, Some("hex_editor")),
         KeyBinding::new("e", SplitClip, Some(EDITOR_PRINTABLE_KEY_CONTEXT)),
@@ -168,7 +175,7 @@ pub(super) fn bind_editor_keys(cx: &mut App) {
         KeyBinding::new(
             "l",
             LoopSelection,
-            Some("hex_editor && !hex_text_editing && !hex_arrangement_sections"),
+            Some("hex_editor && !hex_text_editing && !hex_text_input && !hex_arrangement_sections"),
         ),
         KeyBinding::new("w", LoopSelection, Some(EDITOR_PRINTABLE_KEY_CONTEXT)),
         KeyBinding::new(
@@ -185,12 +192,12 @@ pub(super) fn bind_editor_keys(cx: &mut App) {
         KeyBinding::new(
             "+",
             CoarserGrid,
-            Some("hex_editor && !hex_text_editing && !hex_midi"),
+            Some("hex_editor && !hex_text_editing && !hex_text_input && !hex_midi"),
         ),
         KeyBinding::new(
             "-",
             FinerGrid,
-            Some("hex_editor && !hex_text_editing && !hex_midi"),
+            Some("hex_editor && !hex_text_editing && !hex_text_input && !hex_midi"),
         ),
         KeyBinding::new("cmd-+", ZoomIn, Some("hex_editor")),
         KeyBinding::new("cmd--", ZoomOut, Some("hex_editor")),
@@ -219,7 +226,7 @@ pub(super) fn bind_editor_keys(cx: &mut App) {
         KeyBinding::new("cmd-a", SelectAllMidiNotes, Some("hex_midi")),
         KeyBinding::new("cmd-a", SelectAllMidiNotes, Some("hex_audio_events")),
         KeyBinding::new("cmd-4", ToggleSnapGrid, Some("hex_editor")),
-        KeyBinding::new("b", ToggleMidiDrawMode, Some("hex_midi")),
+        KeyBinding::new("b", ToggleMidiDrawMode, Some("hex_midi && !hex_text_input")),
         KeyBinding::new("shift-up", MidiOctaveUp, Some("hex_midi")),
         KeyBinding::new("shift-down", MidiOctaveDown, Some("hex_midi")),
     ]);
@@ -320,6 +327,35 @@ mod tests {
         let browser_binding = KeyBinding::new("§", ToggleMetronome, Some("hex_browser"));
         assert_eq!(editor_binding.keystrokes().len(), 1);
         assert_eq!(browser_binding.keystrokes().len(), 1);
+    }
+
+    #[test]
+    fn printable_and_bounce_editor_contexts_exclude_hex_text_input() {
+        let matches = |expr: &str, stack: &[&str]| {
+            let predicate = gpui::KeyBindingContextPredicate::parse(expr).unwrap();
+            let contexts: Vec<_> = stack
+                .iter()
+                .map(|ctx| gpui::KeyContext::parse(ctx).unwrap())
+                .collect();
+            predicate.depth_of(&contexts).is_some()
+        };
+
+        for expr in [
+            EDITOR_PRINTABLE_KEY_CONTEXT,
+            ARRANGEMENT_BOUNCE_KEY_CONTEXT,
+            "hex_editor && !hex_mark_menu && !hex_text_input",
+            "hex_editor && !hex_text_editing && !hex_text_input && !hex_arrangement_sections",
+            "hex_editor && !hex_text_editing && !hex_text_input && !hex_midi",
+        ] {
+            assert!(
+                matches(expr, &["hex_editor"]),
+                "context {expr:?} must match plain hex_editor"
+            );
+            assert!(
+                !matches(expr, &["hex_editor", "hex_text_input"]),
+                "context {expr:?} must NOT match while a hex_text_input (e.g. VST3 search) is focused"
+            );
+        }
     }
 }
 
