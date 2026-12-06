@@ -242,15 +242,22 @@ impl EditorView {
         );
         Some(
             div()
+                .modal_mouse()
                 .id("theme settings backdrop")
                 .debug_selector(|| "theme settings backdrop".into())
-                .occlude()
                 .absolute()
                 .inset_0()
                 .flex()
                 .items_center()
                 .justify_center()
                 .bg(theme::modal_backdrop(active_theme))
+                .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                .on_mouse_down(gpui::MouseButton::Right, |_, _, cx| cx.stop_propagation())
+                .on_mouse_down(gpui::MouseButton::Middle, |_, _, cx| cx.stop_propagation())
+                .on_mouse_up(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                .on_mouse_up(gpui::MouseButton::Right, |_, _, cx| cx.stop_propagation())
+                .on_mouse_up(gpui::MouseButton::Middle, |_, _, cx| cx.stop_propagation())
+                .on_scroll_wheel(|_, _, cx| cx.stop_propagation())
                 .child(card),
         )
     }

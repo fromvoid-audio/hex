@@ -384,9 +384,7 @@ impl super::EditorView {
         _cx: &gpui::App,
     ) -> bool {
         !modifiers.modified()
-            && !self.settings.theme.open
-            && !self.settings.tuning.open
-            && self.interaction.context_menu.is_none()
+            && !self.has_blocking_overlay()
             && !self.persistence.opening_project
             && !self.persistence.close_prompt_open
             && (self.focus.is_focused(window) || self.midi_editor.focus.is_focused(window))

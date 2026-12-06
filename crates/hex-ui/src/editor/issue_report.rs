@@ -107,6 +107,11 @@ impl State {
         self.open
     }
 
+    #[cfg(all(test, feature = "ui-test-support"))]
+    pub(super) fn focus_overlay_for_test(&self, window: &mut Window) {
+        self.focus.focus(window);
+    }
+
     pub(super) fn new(cx: &mut Context<EditorView>) -> Self {
         Self {
             open: false,
@@ -326,6 +331,9 @@ impl EditorView {
     }
 
     pub(super) fn open_issue_report(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.has_strict_blocking_modal() {
+            return;
+        }
         // Freeze T_report and read-only RuntimeSnapshot BEFORE the user types.
         let reported_at = current_unix_nanos();
         let snapshot = self.capture_runtime_snapshot(reported_at, cx);

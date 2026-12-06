@@ -873,3 +873,109 @@ fn toolbar_toggle_hides_and_shows_lane_overlays_header_spotlights_and_exits_brus
     assert!(visual.debug_bounds(synth_range_sel).is_some());
     assert!(visual.debug_bounds(synth_header_sel).is_some());
 }
+
+#[gpui::test]
+fn mark_type_editor_modal_isolates_focus_raw_shortcuts_and_backdrop_mouse(cx: &mut TestAppContext) {
+    cx.update(crate::editor::bind_editor_keys);
+    let (project, track, _, clip) = crate::editor::rendered_test_fixture::audio_project();
+    let (handle, editor) =
+        crate::editor::rendered_test_fixture::editor_window(cx, project, Arc::default());
+    let mut visual = VisualTestContext::from_window(handle, cx);
+    visual.update(|window, _| window.activate_window());
+    visual.run_until_parked();
+
+    let editor_focus = editor.read_with(&visual, |view, _| view.focus.clone());
+    editor.update_in(&mut visual, |view, window, cx| {
+        view.selected_track = Some(track);
+        view.selected_clip = Some(clip);
+        view.focus.focus(window);
+        cx.notify();
+    });
+    visual.run_until_parked();
+    assert!(visual.update(|window, _| editor_focus.is_focused(window)));
+
+    // Open the mark-type editor modal; it must own a dedicated focus handle rather than self.focus.
+    editor.update_in(&mut visual, |view, window, cx| {
+        view.open_mark_type_editor(window, cx);
+        view.test_probes.last_enqueued_edit = None;
+    });
+    visual.run_until_parked();
+    assert!(visual.debug_bounds("mark-type-editor-modal").is_some());
+    assert!(
+        !visual.update(|window, _| editor_focus.is_focused(window)),
+        "opening mark-type editor modal must move focus off root self.focus"
+    );
+    let modal_focus = editor.read_with(&visual, |view, _| {
+        view.interaction
+            .focal_delete
+            .editor_modal
+            .as_ref()
+            .expect("modal open")
+            .focus
+            .clone()
+    });
+    assert!(
+        visual.update(|window, _| modal_focus.is_focused(window)),
+        "mark-type editor modal must focus its own FocusHandle"
+    );
+
+    // Raw root shortcuts (`r`, `c`, `/`, `m`, `2`, `f`) must not mutate the project or editor modes.
+    for key in ["r", "c", "/", "m", "2", "f"] {
+        visual.simulate_event(gpui::KeyDownEvent {
+            keystroke: gpui::Keystroke::parse(key).unwrap(),
+            is_held: false,
+        });
+        visual.run_until_parked();
+    }
+    editor.read_with(&visual, |view, _| {
+        assert!(
+            view.test_probes.last_enqueued_edit.is_none(),
+            "raw shortcuts behind mark-type editor must not enqueue edits"
+        );
+        assert!(!view.recording.computer_keyboard.enabled);
+        assert!(!view.interaction.time_selection_key_held);
+        assert!(!view.interaction.fade_key_held);
+    });
+
+    // Inline add -> Escape cancels back to modal_focus (not root self.focus).
+    editor.update_in(&mut visual, |view, window, cx| {
+        view.begin_add_mark_type(window, cx);
+    });
+    visual.run_until_parked();
+    visual.simulate_event(gpui::KeyDownEvent {
+        keystroke: gpui::Keystroke::parse("escape").unwrap(),
+        is_held: false,
+    });
+    visual.run_until_parked();
+    assert!(visual.debug_bounds("mark-type-editor-modal").is_some());
+    assert!(
+        visual.update(|window, _| modal_focus.is_focused(window)),
+        "cancelling inline mark edit must restore modal focus, not root self.focus"
+    );
+    assert!(!visual.update(|window, _| editor_focus.is_focused(window)));
+
+    // Backdrop isolates scroll-wheel timeline zoom and capture-phase middle-click pan.
+    let backdrop = visual.debug_bounds("mark-type-editor-backdrop").unwrap();
+    let edge = gpui::point(backdrop.left() + px(8.0), backdrop.top() + px(8.0));
+    let initial_viewport = editor.read_with(&visual, |view, _| view.viewport);
+    visual.simulate_event(gpui::ScrollWheelEvent {
+        position: edge,
+        delta: gpui::ScrollDelta::Pixels(gpui::point(px(0.0), px(80.0))),
+        ..Default::default()
+    });
+    visual.run_until_parked();
+    assert_eq!(
+        editor.read_with(&visual, |view, _| view.viewport),
+        initial_viewport,
+        "scrolling over mark-type editor backdrop must not zoom timeline"
+    );
+
+    // Escape closes the modal and restores root self.focus.
+    visual.simulate_event(gpui::KeyDownEvent {
+        keystroke: gpui::Keystroke::parse("escape").unwrap(),
+        is_held: false,
+    });
+    visual.run_until_parked();
+    assert!(visual.debug_bounds("mark-type-editor-modal").is_none());
+    assert!(visual.update(|window, _| editor_focus.is_focused(window)));
+}

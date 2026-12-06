@@ -124,17 +124,25 @@ impl EditorView {
     }
 
     pub(super) fn open_mark_type_editor(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.state.is_none() {
+        if self.state.is_none() || self.has_strict_blocking_modal() {
             return;
         }
         self.cancel_focal_transient();
         self.interaction.context_menu = None;
-        self.interaction.focal_delete.editor_modal = Some(MarkTypeEditorModal { editing: None });
-        self.focus.focus(window);
+        let focus = cx.focus_handle();
+        self.interaction.focal_delete.editor_modal = Some(MarkTypeEditorModal {
+            focus: focus.clone(),
+            editing: None,
+        });
+        focus.focus(window);
         cx.notify();
     }
 
-    pub(super) fn close_mark_type_editor(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(in crate::editor) fn close_mark_type_editor(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let had_modal = self.interaction.focal_delete.editor_modal.take().is_some();
         self.interaction.focal_delete.pending_starter_action = None;
         if had_modal {
@@ -206,7 +214,12 @@ impl EditorView {
         cx.notify();
     }
 
-    pub(super) fn delete_mark_type_at(&mut self, index: usize, cx: &mut Context<Self>) {
+    pub(super) fn delete_mark_type_at(
+        &mut self,
+        index: usize,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let items = self.mark_menu_items();
         let Some(entry) = items.get(index) else {
             return;
@@ -219,6 +232,7 @@ impl EditorView {
             )
         {
             modal.editing = None;
+            modal.focus.focus(window);
         }
         match entry.target {
             FocalMarkTarget::Existing(mark_type) => {
@@ -259,8 +273,10 @@ impl EditorView {
     pub(super) fn cancel_mark_type_edit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(modal) = &mut self.interaction.focal_delete.editor_modal {
             modal.editing = None;
+            modal.focus.focus(window);
+        } else {
+            self.focus.focus(window);
         }
-        self.focus.focus(window);
         cx.notify();
     }
 
@@ -322,7 +338,11 @@ impl EditorView {
                 )));
             }
         }
-        self.focus.focus(window);
+        if let Some(modal) = &self.interaction.focal_delete.editor_modal {
+            modal.focus.focus(window);
+        } else {
+            self.focus.focus(window);
+        }
         cx.notify();
     }
 

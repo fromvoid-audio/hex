@@ -42,9 +42,7 @@ impl EditorView {
             || self.interaction.clip_name_edit.is_some()
             || self.tracks.name.is_editing()
             || self.timeline_nav.sections.naming()
-            || self.interaction.context_menu.is_some()
-            || self.settings.theme.open
-            || self.settings.tuning.open
+            || self.has_blocking_overlay()
             || self.gain_numeric_editing(cx)
             || self.clip_numeric_editing(cx)
             || self.project_tempo_editing(cx)

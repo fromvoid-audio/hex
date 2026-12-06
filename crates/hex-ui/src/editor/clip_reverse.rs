@@ -21,12 +21,9 @@ impl EditorView {
                 .iter()
                 .any(|context| context.contains("hex_text_editing"))
             || self.timeline_nav.sections.naming()
-            || self.settings.changelog.is_open()
             || self.tracks.name.is_editing()
             || self.interaction.clip_name_edit.is_some()
-            || self.interaction.context_menu.is_some()
-            || self.settings.theme.open
-            || self.settings.tuning.open
+            || self.has_blocking_overlay()
             || self.persistence.save_dialog_open
             || self.persistence.export_dialog_open
         {

@@ -76,6 +76,9 @@ impl EditorView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if self.has_strict_blocking_modal() {
+            return;
+        }
         if self.settings.theme.open {
             self.settings.theme.focus.focus(window);
             return;

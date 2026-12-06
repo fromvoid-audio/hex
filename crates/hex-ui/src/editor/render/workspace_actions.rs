@@ -20,12 +20,20 @@ impl EditorView {
         )
         .capture_action(
             cx.trace(|view, _: &super::super::SearchBrowser, window, cx| {
+                if view.has_strict_blocking_modal() {
+                    cx.stop_propagation();
+                    return;
+                }
                 view.search_browser(window, cx);
                 cx.stop_propagation();
             }),
         )
         .capture_action(
             cx.trace(|view, _: &super::super::CreateSelectionFades, window, cx| {
+                if view.has_blocking_overlay() {
+                    cx.stop_propagation();
+                    return;
+                }
                 view.create_selection_fades(window, cx);
                 cx.notify();
             }),
@@ -93,11 +101,17 @@ impl EditorView {
         )
         .on_action(
             cx.trace(|view, _: &super::super::ToggleBrowser, window, cx| {
+                if view.has_strict_blocking_modal() {
+                    return;
+                }
                 view.toggle_browser(window, cx);
             }),
         )
         .on_action(cx.trace(
             |view, _: &super::super::changelog::OpenChangelog, window, cx| {
+                if view.has_strict_blocking_modal() {
+                    return;
+                }
                 view.open_changelog(window, cx);
             },
         ))
@@ -113,6 +127,9 @@ impl EditorView {
         ))
         .on_action(cx.trace(
             |view, _: &super::super::issue_report::OpenIssueReport, window, cx| {
+                if view.has_strict_blocking_modal() {
+                    return;
+                }
                 view.open_issue_report(window, cx);
             },
         ))
@@ -127,6 +144,9 @@ impl EditorView {
             },
         ))
         .on_action(cx.trace(|view, _: &super::super::OpenTuning, window, cx| {
+            if view.has_strict_blocking_modal() {
+                return;
+            }
             view.open_tuning(window, cx);
         }))
         .on_action(cx.trace(|view, _: &super::super::CloseTuning, window, cx| {
@@ -144,6 +164,9 @@ impl EditorView {
         )
         .on_action(
             cx.trace(|view, _: &super::super::OpenSettings, window, cx| {
+                if view.has_strict_blocking_modal() {
+                    return;
+                }
                 view.open_theme_settings(window, cx);
             }),
         )
