@@ -139,6 +139,33 @@ impl WorkerEvents {
             stopped_restore,
             context,
         } = poll;
+        // Never dequeue new user requests or spawn continuations while an
+        // ordered outcome is stalled on a full UI event channel; keep polling
+        // native audio and control lanes and exit immediately on shutdown.
+        while !self.stalled_outcomes.is_empty() {
+            let drain_seq = self.outcome_drain_signal.snapshot();
+            if self.shutdown.load(Ordering::Acquire) || self.events_closed.load(Ordering::Acquire) {
+                return None;
+            }
+            if let Some(audio) = self.audio.as_mut() {
+                audio.poll();
+            }
+            control_poll(
+                self.audio
+                    .as_mut()
+                    .map(|a| a.as_mut() as &mut dyn WorkerAudioSink),
+                false,
+            );
+            match self.flush_stalled_outcome() {
+                Ok(true) => break,
+                Ok(false) => {
+                    self.idle_polls = 0;
+                    self.outcome_drain_signal
+                        .wait_since(drain_seq, BUSY_POLL_INTERVAL);
+                }
+                Err(()) => return None,
+            }
+        }
         if let Some(pending) = device_insert {
             let gesture_active = device_gesture_active || tuning_gesture_active;
             loop {
@@ -410,7 +437,7 @@ impl WorkerEvents {
                 && plugin_effect.is_none()
                 && stopped_restore.is_none()
                 && !self.stopped_fence.active()
-                && self.stalled_outcome.is_none()
+                && self.stalled_outcomes.is_empty()
                 && self.audio.as_mut().is_some_and(|audio| audio.worker_idle());
             self.idle_polls = if idle {
                 self.idle_polls.saturating_add(1)

@@ -65,8 +65,9 @@ pub const IDLE_POLL_INTERVAL: Duration = Duration::from_millis(100);
 /// retirement, observation release) are still collected at the busy cadence.
 pub(in crate::service) const IDLE_GRACE_POLLS: u32 = 10;
 /// Maximum time the Session worker will block on a full UI event channel before
-/// parking/coalescing the latest canonical outcome and returning to service
-/// native audio polling and shutdown (#13526).
+/// parking the undelivered outcome in FIFO order and returning to service
+/// native audio polling and shutdown (#13526, #15280). No further requests or
+/// continuations are dispatched until stalled outcomes flush to the channel.
 pub(in crate::service) const OUTCOME_BACKPRESSURE_LIMIT: Duration = Duration::from_secs(5);
 /// The wait after `idle_polls` consecutive idle iterations.
 pub(in crate::service) fn poll_interval(idle_polls: u32) -> Duration {
@@ -104,10 +105,12 @@ pub(in crate::service) struct WorkerEvents {
     publication_wait: Option<super::publication_wait::Wait>,
     // Park only the FIFO head while the callback owns a staged edit.
     device_insert_deferred: Option<QueuedRequest>,
-    // Latest outcome retained when the UI event channel stayed full past
-    // OUTCOME_BACKPRESSURE_LIMIT; flushed automatically as soon as space opens.
-    stalled_outcome: Option<(Event, Option<super::diagnostics::DiagnosticRequest>)>,
-    backpressure_coalesced: u64,
+    // Ordered outcomes retained when the UI event channel stayed full past
+    // OUTCOME_BACKPRESSURE_LIMIT; flushed strictly in FIFO order before any
+    // further request or continuation is dequeued so no ordered Event is lost.
+    stalled_outcomes:
+        std::collections::VecDeque<(Event, Option<super::diagnostics::DiagnosticRequest>)>,
+    backpressure_stalled: u64,
     // Consecutive request-wait iterations with no pending work (#4574).
     idle_polls: u32,
 }
@@ -291,8 +294,8 @@ impl WorkerEvents {
             stopped_fence: Default::default(),
             publication_wait: None,
             device_insert_deferred: None,
-            stalled_outcome: None,
-            backpressure_coalesced: 0,
+            stalled_outcomes: std::collections::VecDeque::new(),
+            backpressure_stalled: 0,
             idle_polls: 0,
         }
     }
@@ -403,42 +406,42 @@ impl WorkerEvents {
     }
 
     #[cfg(test)]
-    pub(in crate::service) fn backpressure_coalesced(&self) -> u64 {
-        self.backpressure_coalesced
+    pub(in crate::service) fn backpressure_stalled(&self) -> u64 {
+        self.backpressure_stalled
     }
 
     #[cfg(test)]
     pub(in crate::service) fn has_stalled_outcome(&self) -> bool {
-        self.stalled_outcome.is_some()
+        !self.stalled_outcomes.is_empty()
     }
 
     fn flush_stalled_outcome(&mut self) -> Result<bool, ()> {
-        let Some((event, diagnostic)) = self.stalled_outcome.take() else {
-            return Ok(true);
-        };
-        match self.sender.try_send(event, diagnostic) {
-            Ok(()) => {
-                self.wake_hook.wake();
-                self.diagnostics.emit(
-                    diagnostic,
-                    super::diagnostics::DiagnosticStage::OutcomeQueued,
-                    None,
-                );
-                Ok(true)
-            }
-            Err(TrySendError::Full(returned)) => {
-                self.stalled_outcome = Some((*returned, diagnostic));
-                Ok(false)
-            }
-            Err(TrySendError::Disconnected(_)) => {
-                self.diagnostics.emit(
-                    diagnostic,
-                    super::diagnostics::DiagnosticStage::ConsumerClosed,
-                    None,
-                );
-                Err(())
+        while let Some((event, diagnostic)) = self.stalled_outcomes.pop_front() {
+            match self.sender.try_send(event, diagnostic) {
+                Ok(()) => {
+                    self.wake_hook.wake();
+                    self.diagnostics.emit(
+                        diagnostic,
+                        super::diagnostics::DiagnosticStage::OutcomeQueued,
+                        None,
+                    );
+                }
+                Err(TrySendError::Full(returned)) => {
+                    self.stalled_outcomes.push_front((*returned, diagnostic));
+                    return Ok(false);
+                }
+                Err(TrySendError::Disconnected(_)) => {
+                    self.stalled_outcomes.clear();
+                    self.diagnostics.emit(
+                        diagnostic,
+                        super::diagnostics::DiagnosticStage::ConsumerClosed,
+                        None,
+                    );
+                    return Err(());
+                }
             }
         }
+        Ok(true)
     }
 }
 impl Drop for WorkerEvents {
