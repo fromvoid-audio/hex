@@ -186,6 +186,11 @@ inline bool handle_dsp_op(Session& session, Reader& r, const std::vector<uint8_t
             wake_job.plugin = session.plugin;
             wake_job.host = &session.host;
             session.worker.submit(wake_job);
+            if (wake_job.ok) {
+              session.processing = true;
+              session.sleeping = false;
+              session.log_lifecycle("start wake audio");
+            }
             std::string bound_err;
             if (!wake_job.ok || !session.host.is_bounded(bound_err)) {
               session.faulted = true;
@@ -193,9 +198,6 @@ inline bool handle_dsp_op(Session& session, Reader& r, const std::vector<uint8_t
                           !wake_job.ok ? wake_job.error : bound_err);
               break;
             }
-            session.processing = true;
-            session.sleeping = false;
-            session.log_lifecycle("start wake audio");
           }
 
           AudioJob job;
