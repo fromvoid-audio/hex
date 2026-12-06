@@ -14,86 +14,121 @@ pub(super) enum SidecarHeaderState {
     },
 }
 
+/// Validate that a stored recovery basename is a single safe filename component
+/// with no path separators, NUL bytes, control characters, or `.` / `..`.
+pub(super) fn validate_stored_basename(name: &str) -> Result<(), StorageError> {
+    if name.is_empty()
+        || name.len() > MAX_COMPONENT_BYTES
+        || name == "."
+        || name == ".."
+        || name
+            .chars()
+            .any(|c| matches!(c, '/' | '\\' | '\0') || c.is_control())
+    {
+        return Err(StorageError::Invalid(
+            "recovery target name contains forbidden path characters",
+        ));
+    }
+    Ok(())
+}
+
+/// Open a recovery sidecar without following symlinks or blocking on a FIFO,
+/// verifying via post-open `fstat` that the opened descriptor is a regular file.
+fn open_recovery_file_nofollow(path: &Path) -> Result<Option<(File, fs::Metadata)>, StorageError> {
+    let mut options = OpenOptions::new();
+    options.read(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK);
+    }
+    let file = match options.open(path) {
+        Ok(file) => file,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
+        #[cfg(unix)]
+        Err(error) if error.raw_os_error() == Some(libc::ELOOP) => {
+            return Err(StorageError::Invalid(
+                "recovery sidecar is a symbolic link; refusing replacement. use save as to save \
+                 under a new name",
+            ));
+        }
+        Err(error) => return Err(error.into()),
+    };
+    let metadata = file.metadata()?;
+    if !metadata.is_file() {
+        return Err(StorageError::Invalid(
+            "recovery sidecar is not a regular file; refusing replacement",
+        ));
+    }
+    Ok(Some((file, metadata)))
+}
+
 pub(super) fn inspect_recovery_header(
     path: &Path,
     basename: &str,
 ) -> Result<SidecarHeaderState, StorageError> {
-    match fs::symlink_metadata(path) {
-        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(SidecarHeaderState::Absent),
-        Err(error) => Err(error.into()),
-        Ok(metadata) => {
-            if metadata.file_type().is_symlink() {
-                return Err(StorageError::Invalid(
-                    "recovery sidecar is a symbolic link; refusing replacement. use save as to save \
-                     under a new name",
-                ));
-            }
-            if !metadata.is_file() {
-                return Err(StorageError::Invalid(
-                    "recovery sidecar is not a regular file; refusing replacement",
-                ));
-            }
-            // Recognizing the framing and bound name is enough to own a
-            // generation. Read only the fixed header + basename (<= 279 bytes)
-            // and check the total file length against the header rather than
-            // reading the full project payload on every save.
-            let file_len = metadata.len();
-            if file_len < RECOVERY_HEADER_BYTES as u64 {
-                return Err(StorageError::Invalid("invalid recovery envelope length"));
-            }
-            let mut file = File::open(path)?;
-            let mut header = [0_u8; RECOVERY_HEADER_BYTES];
-            file.read_exact(&mut header)?;
-            if &header[..8] != RECOVERY_MAGIC {
-                return Err(StorageError::Invalid("unrecognized recovery sidecar"));
-            }
-            let version = u32::from_le_bytes(
-                header[8..12]
-                    .try_into()
-                    .map_err(|_| StorageError::Invalid("invalid recovery envelope version"))?,
-            );
-            if version != RECOVERY_VERSION {
-                return Err(StorageError::Invalid(
-                    "unsupported recovery envelope version",
-                ));
-            }
-            let basename_length = u32::from_le_bytes(
-                header[12..16]
-                    .try_into()
-                    .map_err(|_| StorageError::Invalid("invalid recovery target name length"))?,
-            ) as usize;
-            let payload_length = u64::from_le_bytes(
-                header[16..24]
-                    .try_into()
-                    .map_err(|_| StorageError::Invalid("invalid recovery payload length"))?,
-            );
-            if basename_length == 0 || basename_length > MAX_COMPONENT_BYTES {
-                return Err(StorageError::Invalid("invalid recovery target name length"));
-            }
-            let expected_length = (RECOVERY_HEADER_BYTES as u64)
-                .checked_add(basename_length as u64)
-                .and_then(|length| length.checked_add(payload_length))
-                .ok_or(StorageError::Invalid("recovery envelope length overflow"))?;
-            if expected_length != file_len {
-                return Err(StorageError::Invalid(
-                    "recovery envelope length does not match its payload",
-                ));
-            }
-            let mut name_buf = [0_u8; MAX_COMPONENT_BYTES];
-            let name_bytes = &mut name_buf[..basename_length];
-            file.read_exact(name_bytes)?;
-            let stored_basename = std::str::from_utf8(name_bytes)
-                .map_err(|_| StorageError::Invalid("recovery target name is not utf-8"))?;
-            if stored_basename == basename {
-                Ok(SidecarHeaderState::Owned(FileFingerprint::from_metadata(
-                    &metadata,
-                )))
-            } else {
-                Ok(SidecarHeaderState::Foreign {
-                    stored_basename: stored_basename.to_owned(),
-                })
-            }
-        }
+    let Some((mut file, metadata)) = open_recovery_file_nofollow(path)? else {
+        return Ok(SidecarHeaderState::Absent);
+    };
+    // Recognizing the framing and bound name is enough to own a
+    // generation. Read only the fixed header + basename (<= 279 bytes)
+    // and check the total file length against the header rather than
+    // reading the full project payload on every save.
+    let file_len = metadata.len();
+    if file_len < RECOVERY_HEADER_BYTES as u64 {
+        return Err(StorageError::Invalid("invalid recovery envelope length"));
+    }
+    let mut header = [0_u8; RECOVERY_HEADER_BYTES];
+    file.read_exact(&mut header)?;
+    if &header[..8] != RECOVERY_MAGIC {
+        return Err(StorageError::Invalid("unrecognized recovery sidecar"));
+    }
+    let version = u32::from_le_bytes(
+        header[8..12]
+            .try_into()
+            .map_err(|_| StorageError::Invalid("invalid recovery envelope version"))?,
+    );
+    if version != RECOVERY_VERSION {
+        return Err(StorageError::Invalid(
+            "unsupported recovery envelope version",
+        ));
+    }
+    let basename_length = u32::from_le_bytes(
+        header[12..16]
+            .try_into()
+            .map_err(|_| StorageError::Invalid("invalid recovery target name length"))?,
+    ) as usize;
+    let payload_length = u64::from_le_bytes(
+        header[16..24]
+            .try_into()
+            .map_err(|_| StorageError::Invalid("invalid recovery payload length"))?,
+    );
+    if basename_length == 0 || basename_length > MAX_COMPONENT_BYTES {
+        return Err(StorageError::Invalid("invalid recovery target name length"));
+    }
+    let expected_length = (RECOVERY_HEADER_BYTES as u64)
+        .checked_add(basename_length as u64)
+        .and_then(|length| length.checked_add(payload_length))
+        .ok_or(StorageError::Invalid("recovery envelope length overflow"))?;
+    if expected_length != file_len {
+        return Err(StorageError::Invalid(
+            "recovery envelope length does not match its payload",
+        ));
+    }
+    let mut name_buf = [0_u8; MAX_COMPONENT_BYTES];
+    let name_bytes = &mut name_buf[..basename_length];
+    file.read_exact(name_bytes)?;
+    let stored_basename = std::str::from_utf8(name_bytes)
+        .map_err(|_| StorageError::Invalid("recovery target name is not utf-8"))?;
+    validate_stored_basename(stored_basename)?;
+    if stored_basename == basename {
+        Ok(SidecarHeaderState::Owned(FileFingerprint::from_metadata(
+            &metadata,
+        )))
+    } else {
+        Ok(SidecarHeaderState::Foreign {
+            stored_basename: stored_basename.to_owned(),
+        })
     }
 }
 
@@ -134,6 +169,7 @@ pub(super) fn set_aside_recovery(
     parent: &Path,
     stored_basename: &str,
 ) -> Result<(), StorageError> {
+    validate_stored_basename(stored_basename)?;
     for attempt in 1..=MAX_TEMP_ATTEMPTS {
         let name = format!(".{stored_basename}{RECOVERY_SUFFIX}.moved-{attempt}");
         if name.len() > MAX_COMPONENT_BYTES {
@@ -160,13 +196,29 @@ pub(super) fn set_aside_recovery(
 }
 
 pub(super) fn read_recovery_file(path: &Path) -> Result<Vec<u8>, StorageError> {
-    let metadata = fs::symlink_metadata(path)?;
-    if metadata.file_type().is_symlink() || !metadata.is_file() {
+    let Some((file, metadata)) = open_recovery_file_nofollow(path)? else {
+        return Err(io::Error::from(io::ErrorKind::NotFound).into());
+    };
+    let limit = crate::MAX_PROJECT_DOCUMENT_BYTES + 64 * 1024;
+    if metadata.len() > limit as u64 {
         return Err(StorageError::Invalid(
-            "recovery sidecar must be a regular non-symbolic file",
+            "recovery sidecar exceeds maximum document size",
         ));
     }
-    read_document(path)
+    let mut bytes = Vec::new();
+    let expected = usize::try_from(metadata.len())
+        .map_err(|_| StorageError::Invalid("recovery sidecar size overflow"))?;
+    bytes
+        .try_reserve_exact(expected)
+        .map_err(|_| StorageError::Invalid("could not reserve recovery sidecar memory"))?;
+    let mut reader = file.take(limit as u64 + 1);
+    reader.read_to_end(&mut bytes)?;
+    if bytes.len() > limit {
+        return Err(StorageError::Invalid(
+            "recovery sidecar exceeds maximum document size",
+        ));
+    }
+    Ok(bytes)
 }
 
 pub(super) fn envelope_header(
@@ -278,6 +330,7 @@ pub(crate) fn parse_framed_payload<'a>(
     let basename_end = RECOVERY_HEADER_BYTES + basename_length;
     let basename = std::str::from_utf8(&bytes[RECOVERY_HEADER_BYTES..basename_end])
         .map_err(|_| StorageError::Invalid("recovery target name is not utf-8"))?;
+    validate_stored_basename(basename)?;
     Ok((basename, &bytes[basename_end..]))
 }
 
@@ -434,5 +487,68 @@ pub(crate) fn sync_parent(parent: &Path) -> io::Result<()> {
     {
         let _ = parent;
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn inspect_and_set_aside_reject_path_traversal_basenames() {
+        let dir = tempfile::tempdir().unwrap();
+        let project_dir = dir.path().join("project_dir");
+        fs::create_dir_all(&project_dir).unwrap();
+
+        for bad in [
+            "../escape",
+            "sub/escape",
+            "sub\\escape",
+            "bad\0name",
+            "bad\nname",
+            ".",
+            "..",
+            "",
+        ] {
+            assert!(
+                validate_stored_basename(bad).is_err(),
+                "expected basename {bad:?} to be rejected"
+            );
+            let sidecar = project_dir.join(".song.hex.previous");
+            if !bad.is_empty() {
+                let bytes = encode_envelope(bad, b"payload").unwrap();
+                fs::write(&sidecar, bytes).unwrap();
+                let err = inspect_recovery_header(&sidecar, "song.hex")
+                    .err()
+                    .expect("traversal stored_basename must be rejected");
+                assert!(
+                    matches!(err, StorageError::Invalid(_)),
+                    "expected Invalid for {bad:?}, got {err:?}"
+                );
+                let set_aside_err = set_aside_recovery(&sidecar, &project_dir, bad)
+                    .expect_err("set_aside_recovery must refuse traversal basename");
+                assert!(matches!(set_aside_err, StorageError::Invalid(_)));
+            }
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn inspect_and_read_recovery_refuse_symlinks_without_following() {
+        let dir = tempfile::tempdir().unwrap();
+        let real = dir.path().join("real.previous");
+        let bytes = encode_envelope("song.hex", b"payload").unwrap();
+        fs::write(&real, &bytes).unwrap();
+        let link = dir.path().join("link.previous");
+        std::os::unix::fs::symlink(&real, &link).unwrap();
+
+        assert!(matches!(
+            inspect_recovery_header(&link, "song.hex"),
+            Err(StorageError::Invalid(_))
+        ));
+        assert!(matches!(
+            read_recovery_file(&link),
+            Err(StorageError::Invalid(_))
+        ));
     }
 }

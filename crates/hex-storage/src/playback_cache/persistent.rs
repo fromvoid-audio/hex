@@ -219,6 +219,7 @@ impl PlaybackCache {
             return Err(io::ErrorKind::InvalidData.into());
         }
         lock.try_lock().map_err(io::Error::from)?;
+        let _lock_guard = WriterLockGuard(lock);
         if verified(dir, self.key).is_some() {
             return Ok(());
         }
@@ -314,6 +315,17 @@ impl PlaybackCache {
             let _ = fs::remove_file(&pending);
         }
         result
+    }
+}
+
+/// RAII guard for the persistent cache writer advisory lock. Explicitly calls
+/// `unlock()` on drop so a concurrent `fork()` child inheriting the open file
+/// description before `exec()` cannot keep the `flock` pinned past return.
+struct WriterLockGuard(File);
+
+impl Drop for WriterLockGuard {
+    fn drop(&mut self) {
+        let _ = self.0.unlock();
     }
 }
 
@@ -491,5 +503,33 @@ mod tests {
         assert_eq!(frames, [[1.; 2]; 2]);
         assert!(a.retain_with_cap(dir.path(), 32, || true).is_err());
         assert!(PlaybackCache::reopen_local(dir.path(), a.key(), || false).is_none());
+    }
+
+    #[test]
+    fn writer_lock_unlocks_open_file_description_even_with_cloned_fd() {
+        let dir = tempfile::tempdir().unwrap();
+        let lock_path = dir.path().join("writer.lock");
+        let lock = OpenOptions::new()
+            .read(true)
+            .write(true)
+            .create(true)
+            .truncate(false)
+            .open(&lock_path)
+            .unwrap();
+        lock.try_lock().unwrap();
+        // Simulate a concurrent fork() child inheriting the open file description.
+        let inherited = lock.try_clone().unwrap();
+        let guard = WriterLockGuard(lock);
+        drop(guard);
+        // A fresh open must immediately acquire the lock even while `inherited` is still open.
+        let next = OpenOptions::new()
+            .read(true)
+            .write(true)
+            .open(&lock_path)
+            .unwrap();
+        next.try_lock()
+            .expect("explicit unlock must release flock despite inherited fd");
+        next.unlock().unwrap();
+        drop(inherited);
     }
 }

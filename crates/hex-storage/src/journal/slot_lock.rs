@@ -2,7 +2,7 @@
 use super::{LOCK_MAGIC, basename, parent};
 use crate::{JournalChange, StorageError};
 use std::{
-    fs::{self, File, OpenOptions},
+    fs::{File, OpenOptions},
     io::{self, Read},
     path::Path,
 };
@@ -27,28 +27,31 @@ pub(super) fn acquire_with(
     release: impl FnOnce(&File) -> io::Result<()>,
 ) -> Result<SlotLock, StorageError> {
     let lock = journal_lock_path(path)?;
-    match fs::symlink_metadata(&lock) {
-        Ok(metadata)
-            if metadata.file_type().is_symlink()
-                || !metadata.is_file()
-                || !matches!(metadata.len(), 0 | 16) =>
-        {
-            return Err(StorageError::Invalid(
-                "journal lock must be a regular non-symbolic file",
-            ));
-        }
-        Err(error) if error.kind() == io::ErrorKind::NotFound => {}
-        Err(error) => return Err(error.into()),
-        Ok(_) => {}
-    }
     let mut options = OpenOptions::new();
     options.read(true).write(true).create(true).truncate(false);
     #[cfg(unix)]
     {
         use std::os::unix::fs::OpenOptionsExt;
-        options.mode(0o600);
+        options
+            .mode(0o600)
+            .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK);
     }
-    let file = options.open(lock)?;
+    let file = match options.open(&lock) {
+        Ok(file) => file,
+        #[cfg(unix)]
+        Err(error) if error.raw_os_error() == Some(libc::ELOOP) => {
+            return Err(StorageError::Invalid(
+                "journal lock must be a regular non-symbolic file",
+            ));
+        }
+        Err(error) => return Err(error.into()),
+    };
+    let metadata = file.metadata()?;
+    if !metadata.is_file() || !matches!(metadata.len(), 0 | 16) {
+        return Err(StorageError::Invalid(
+            "journal lock must be a regular non-symbolic file",
+        ));
+    }
     fs2::FileExt::try_lock_exclusive(&file)?;
     // Never release a lock this operation did not successfully acquire.
     let mut guard = SlotLock { file, held: true };
@@ -107,5 +110,28 @@ impl Drop for SlotLock {
             // Unwinding or checked-release failure: best effort only, never unlink.
             let _ = Self::unlock(&self.file);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[cfg(unix)]
+    #[test]
+    fn slot_lock_refuses_symlinks_and_directories_via_nofollow_open() {
+        let dir = tempfile::tempdir().unwrap();
+        let target = dir.path().join("song.hex");
+        let lock_path = journal_lock_path(&target).unwrap();
+
+        let decoy = dir.path().join("decoy.txt");
+        std::fs::write(&decoy, b"untouched").unwrap();
+        std::os::unix::fs::symlink(&decoy, &lock_path).unwrap();
+        assert!(matches!(lock_slot(&target), Err(StorageError::Invalid(_))));
+        assert_eq!(std::fs::read(&decoy).unwrap(), b"untouched");
+
+        std::fs::remove_file(&lock_path).unwrap();
+        std::fs::create_dir(&lock_path).unwrap();
+        assert!(lock_slot(&target).is_err());
     }
 }

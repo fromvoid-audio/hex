@@ -12,7 +12,6 @@ pub(crate) use envelope::{
 use crate::{
     FileToken, StorageError, encode,
     extended_attributes::{self, MetadataWarning},
-    files::read_document,
 };
 use hex_project::Project;
 use std::{
