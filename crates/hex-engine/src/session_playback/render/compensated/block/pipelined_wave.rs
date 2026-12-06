@@ -112,7 +112,7 @@ impl SessionPlayback {
         let max_span = *max_span;
         let inputs = *inputs;
         let render_scratch = &mut **render_scratch;
-        let observer = &*sinks.observer;
+        let observer = &mut *sinks.observer;
         let capture = &mut *sinks.capture;
         let wave = &mut *sinks.wave;
         let planned_blocks = max_span / BLOCK_FRAMES;
@@ -122,7 +122,7 @@ impl SessionPlayback {
         let Some(plan) = self.plan_pipelined_wave::<BLOCK_FRAMES, WIDE>(
             planned_blocks,
             inputs,
-            observer.is_some(),
+            observer.as_deref(),
             exec,
         )?
         else {
@@ -135,6 +135,7 @@ impl SessionPlayback {
             region,
             main_lag,
             hist_max_len,
+            observed_tracks,
             fast_resident_track,
             track_device_counts,
             track_arrivals,
@@ -245,14 +246,18 @@ impl SessionPlayback {
             let mut staged_slots = [0usize; MAX_WAVE_TASKS];
             let mut staged_owners = [PipelinedStageOwner::Main; MAX_WAVE_TASKS];
             let mut staged_len = 0usize;
+            let mut track_slots = [None; MAX_WAVE_TASKS];
+            let mut staged_track_count = 0usize;
+            let mut step_loop_fade = None;
             let mut prep_err: Option<SessionPlaybackError> = None;
 
-            // 1. Stage Tracks for block `step` (in-place source rendering).
+            // 1. Stage unobserved Tracks for block `step` (in-place source rendering).
             if has_tracks {
                 let inc_run = current_inc.ok_or(SessionPlaybackError::DeviceRuntime)?;
                 let loop_fade = self.active_loop_region_at(track_ctx_arr).and_then(|r| {
                     crate::loop_seam::LoopEndFade::new(r, self.revision.arrangement().sample_rate())
                 });
+                step_loop_fade = loop_fade;
                 let no_loop_fade =
                     !loop_fade.is_some_and(|fade| fade.intersects(track_ctx_arr, BLOCK_FRAMES));
                 let track_ctx = RouteBlockContext {
@@ -272,6 +277,9 @@ impl SessionPlayback {
                     detached_sends: None,
                 };
                 for index in 0..track_count {
+                    if observed_tracks[index] {
+                        continue;
+                    }
                     let stage_res = if no_loop_fade && fast_resident_track[index] {
                         let device_count = track_device_counts[index];
                         let moved = std::mem::replace(
@@ -357,9 +365,11 @@ impl SessionPlayback {
                     };
                     match stage_res {
                         Ok(slot) => {
+                            track_slots[index] = Some(slot);
                             staged_slots[staged_len] = slot;
                             staged_owners[staged_len] = PipelinedStageOwner::Track(index);
                             staged_len += 1;
+                            staged_track_count += 1;
                         }
                         Err(err) => {
                             prep_err = Some(err);
@@ -517,7 +527,7 @@ impl SessionPlayback {
             if has_returns {
                 let b_r = step - 1;
                 let r_offset = output_offset + b_r * BLOCK_FRAMES;
-                let ret_start = if has_tracks { track_count } else { 0 };
+                let ret_start = staged_track_count;
                 for index in 0..return_count {
                     let slot = staged_slots[ret_start + index];
                     let mut return_res: Result<(), SessionPlaybackError> = Ok(());
@@ -581,27 +591,27 @@ impl SessionPlayback {
                     stamps: IncomingStamps::Uniform(inc_run),
                     stamp_summary: Some(inc_run.summary()),
                     region,
-                    loop_fade: None,
+                    loop_fade: step_loop_fade,
                     timing,
                     source_input_receiver: None,
                     has_routed_input: &has_routed_input,
                     detached: None,
                     detached_sends: None,
                 };
-                for (index, &slot) in staged_slots.iter().enumerate().take(track_count) {
-                    let mut track_res: Result<(), SessionPlaybackError> = Ok(());
-                    let fallback_slice: &mut [Frame] = if WIDE {
-                        &mut wide_fallback[..BLOCK_FRAMES]
-                    } else {
-                        &mut scratch.audio[..BLOCK_FRAMES]
-                    };
-                    let (_, chain, err) =
-                        exec.reclaim_task_in_place(slot, fallback_slice, &mut |audio| {
-                            if wave_err.is_some() {
-                                return;
-                            }
-                            let work_start = self.telemetry.render_work.track(index);
-                            track_res = (|| {
+                for index in 0..track_count {
+                    if let Some(slot) = track_slots[index] {
+                        let mut track_res: Result<(), SessionPlaybackError> = Ok(());
+                        let fallback_slice: &mut [Frame] = if WIDE {
+                            &mut wide_fallback[..BLOCK_FRAMES]
+                        } else {
+                            &mut scratch.audio[..BLOCK_FRAMES]
+                        };
+                        let (_, chain, err) =
+                            exec.reclaim_task_in_place(slot, fallback_slice, &mut |audio| {
+                                if wave_err.is_some() {
+                                    return;
+                                }
+                                let work_start = self.telemetry.render_work.track(index);
                                 let (send_buf, ret_accum): (&mut [Frame], Option<&mut [Frame]>) =
                                     if WIDE {
                                         (
@@ -611,58 +621,87 @@ impl SessionPlayback {
                                     } else {
                                         (&mut scratch.send[..BLOCK_FRAMES], None)
                                     };
-                                self.finish_pipelined_main_track_audio(
+                                track_res = self.finish_pipelined_track_into_main(
                                     index,
                                     audio,
                                     &track_ctx,
                                     send_buf,
                                     ret_accum,
                                     &mut return_written_mask,
-                                )?;
-                                let track_id = self.scratch.routes[index].id;
-                                let capture_selected = capture.as_deref().is_some_and(|sink| {
-                                    sink.selects(OutputCaptureId::Track(track_id))
-                                });
-                                let compensation = self
-                                    .compensation
-                                    .as_mut()
-                                    .ok_or(SessionPlaybackError::DeviceRuntime)?;
-                                let crate::signal_graph::TrackOutput::Main { edge } =
-                                    compensation.graph.tracks[index].output
-                                else {
-                                    return Err(SessionPlaybackError::DeviceRuntime);
-                                };
-                                if !capture_selected {
-                                    compensation
-                                        .edge_add_block(edge, audio, &mut pending_main_in[step & 1])
-                                        .map_err(|error| {
-                                            SessionPlaybackError::Arrangement(error.0)
-                                        })?;
-                                } else {
-                                    compensation.edge_block(edge, audio).map_err(|error| {
-                                        SessionPlaybackError::Arrangement(error.0)
-                                    })?;
-                                    if let Some(capture) = capture.as_mut() {
-                                        capture.add(
-                                            OutputCaptureId::Track(track_id),
-                                            track_ctx_offset,
-                                            audio,
-                                        )?;
-                                    }
-                                    add_main_track(&mut pending_main_in[step & 1], audio);
-                                }
-                                Ok(())
-                            })();
-                            self.telemetry.render_work.finish(work_start);
-                        });
-                    self.device_chains[index] = chain;
-                    if wave_err.is_none() {
-                        if err.is_some() {
-                            wave_err = Some(SessionPlaybackError::Arrangement(
-                                "native effect processing failed",
-                            ));
-                        } else if let Err(e) = track_res {
-                            wave_err = Some(e);
+                                    capture,
+                                    &mut pending_main_in[step & 1],
+                                );
+                                self.telemetry.render_work.finish(work_start);
+                            });
+                        self.device_chains[index] = chain;
+                        if wave_err.is_none() {
+                            if err.is_some() {
+                                wave_err = Some(SessionPlaybackError::Arrangement(
+                                    "native effect processing failed",
+                                ));
+                            } else if let Err(e) = track_res {
+                                wave_err = Some(e);
+                            }
+                        }
+                    } else if wave_err.is_none() {
+                        let work_start = self.telemetry.render_work.track(index);
+                        let inline_res: Result<(), SessionPlaybackError> = (|| {
+                            let audio = &mut scratch.audio[..BLOCK_FRAMES];
+                            let generator = &mut scratch.generator[..BLOCK_FRAMES];
+                            self.prepare_parallel_track_audio(
+                                index,
+                                &track_ctx,
+                                audio,
+                                generator,
+                                pages.as_deref_mut(),
+                                inputs,
+                            )?;
+                            let device_count = track_device_counts[index];
+                            let mut stage_window = crate::signal_graph::BlockStageWindow {
+                                offset: track_ctx_offset,
+                                stamps: track_ctx.stamps,
+                                stamp_summary: track_ctx.stamp_summary,
+                                key_taps: &self.scratch.resident_sources,
+                                key_buf: &mut scratch.key,
+                            };
+                            let compensation = self
+                                .compensation
+                                .as_mut()
+                                .ok_or(SessionPlaybackError::DeviceRuntime)?;
+                            for stage in 0..device_count {
+                                let node = compensation.graph.tracks[index].devices[stage];
+                                compensation
+                                    .process_effect_stage_block(
+                                        node,
+                                        stage,
+                                        &mut self.device_chains[index],
+                                        audio,
+                                        &mut stage_window,
+                                        crate::native_parameter_input::StageIo {
+                                            input: None,
+                                            external: None,
+                                            foreign: &mut hex_lattice::foreign::RefuseForeign,
+                                            key: None,
+                                            observer,
+                                        },
+                                    )
+                                    .map_err(|error| SessionPlaybackError::Arrangement(error.0))?;
+                            }
+                            self.finish_pipelined_track_into_main(
+                                index,
+                                audio,
+                                &track_ctx,
+                                &mut scratch.send[..BLOCK_FRAMES],
+                                None,
+                                &mut return_written_mask,
+                                capture,
+                                &mut pending_main_in[step & 1],
+                            )
+                        })(
+                        );
+                        self.telemetry.render_work.finish(work_start);
+                        if let Err(err) = inline_res {
+                            wave_err = Some(err);
                         }
                     }
                 }
@@ -690,5 +729,58 @@ impl SessionPlayback {
         }
 
         Ok(Some(effective_blocks * BLOCK_FRAMES))
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn finish_pipelined_track_into_main(
+        &mut self,
+        index: usize,
+        audio: &mut [Frame],
+        track_ctx: &RouteBlockContext<'_>,
+        send_buf: &mut [Frame],
+        ret_accum: Option<&mut [Frame]>,
+        return_written_mask: &mut u64,
+        capture: &mut Option<&mut dyn CaptureSink>,
+        main_accum: &mut [Frame],
+    ) -> Result<(), SessionPlaybackError> {
+        self.finish_pipelined_main_track_audio(
+            index,
+            audio,
+            track_ctx,
+            send_buf,
+            ret_accum,
+            return_written_mask,
+        )?;
+        let track_id = self.scratch.routes[index].id;
+        let capture_selected = capture
+            .as_deref()
+            .is_some_and(|sink| sink.selects(OutputCaptureId::Track(track_id)));
+        let compensation = self
+            .compensation
+            .as_mut()
+            .ok_or(SessionPlaybackError::DeviceRuntime)?;
+        let crate::signal_graph::TrackOutput::Main { edge } =
+            compensation.graph.tracks[index].output
+        else {
+            return Err(SessionPlaybackError::DeviceRuntime);
+        };
+        if !capture_selected {
+            compensation
+                .edge_add_block(edge, audio, main_accum)
+                .map_err(|error| SessionPlaybackError::Arrangement(error.0))?;
+        } else {
+            compensation
+                .edge_block(edge, audio)
+                .map_err(|error| SessionPlaybackError::Arrangement(error.0))?;
+            if let Some(capture) = capture.as_mut() {
+                capture.add(
+                    OutputCaptureId::Track(track_id),
+                    track_ctx.frame_offset,
+                    audio,
+                )?;
+            }
+            add_main_track(main_accum, audio);
+        }
+        Ok(())
     }
 }
