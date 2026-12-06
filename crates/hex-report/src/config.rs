@@ -186,6 +186,23 @@ fn open_regular_config_no_follow(path: &Path) -> Result<fs::File, ConfigError> {
     }
 }
 
+fn is_valid_port(port: &str) -> bool {
+    !port.is_empty() && port.bytes().all(|b| b.is_ascii_digit()) && port.parse::<u16>().is_ok()
+}
+
+fn is_exact_loopback_authority(authority: &str) -> bool {
+    if authority.is_empty() || authority.contains('@') {
+        return false;
+    }
+    if let Some(rest) = authority.strip_prefix("[::1]") {
+        return rest.is_empty() || rest.strip_prefix(':').is_some_and(is_valid_port);
+    }
+    match authority.split_once(':') {
+        Some((host, port)) => (host == "localhost" || host == "127.0.0.1") && is_valid_port(port),
+        None => authority == "localhost" || authority == "127.0.0.1",
+    }
+}
+
 fn validate_url(url: &str) -> Result<(), ConfigError> {
     if url.is_empty() {
         return Err(ConfigError::Invalid("url must not be empty".into()));
@@ -198,10 +215,15 @@ fn validate_url(url: &str) -> Result<(), ConfigError> {
             "url contains invalid characters".into(),
         ));
     }
-    let allowed = url.starts_with("https://")
-        || url.starts_with("http://127.0.0.1")
-        || url.starts_with("http://localhost")
-        || url.starts_with("http://[::1]");
+    let allowed = if let Some(rest) = url.strip_prefix("https://") {
+        let authority = rest.split(['/', '?', '#']).next().unwrap_or("");
+        !authority.is_empty() && !authority.contains('@')
+    } else if let Some(rest) = url.strip_prefix("http://") {
+        let authority = rest.split(['/', '?', '#']).next().unwrap_or("");
+        is_exact_loopback_authority(authority)
+    } else {
+        false
+    };
     if !allowed {
         return Err(ConfigError::Invalid(
             "url must use https:// (or http:// loopback for tests)".into(),
@@ -274,7 +296,25 @@ mod tests {
     #[test]
     fn rejects_non_https_remote_url_and_bad_tokens() {
         assert!(IntakeConfig::new("http://example.com", 2, "plsr_abc").is_err());
+        assert!(IntakeConfig::new("http://localhost.attacker.com/intake", 2, "plsr_abc").is_err());
+        assert!(IntakeConfig::new("http://127.0.0.1@attacker.com/intake", 2, "plsr_abc").is_err());
+        assert!(
+            IntakeConfig::new("http://localhost:8080@attacker.com/intake", 2, "plsr_abc").is_err()
+        );
+        assert!(IntakeConfig::new("http://127.0.0.1.evil/intake", 2, "plsr_abc").is_err());
+        assert!(IntakeConfig::new("http://[::1].evil/intake", 2, "plsr_abc").is_err());
+        assert!(IntakeConfig::new("http://localhost:notaport/intake", 2, "plsr_abc").is_err());
+        assert!(IntakeConfig::new("https://", 2, "plsr_abc").is_err());
+        assert!(IntakeConfig::new("https://user@pulse.iocore.dev", 2, "plsr_abc").is_err());
+
         assert!(IntakeConfig::new("http://127.0.0.1:9999", 2, "plsr_abc").is_ok());
+        assert!(IntakeConfig::new("http://127.0.0.1/intake", 2, "plsr_abc").is_ok());
+        assert!(IntakeConfig::new("http://localhost", 2, "plsr_abc").is_ok());
+        assert!(IntakeConfig::new("http://localhost:8080/intake", 2, "plsr_abc").is_ok());
+        assert!(IntakeConfig::new("http://[::1]:8080/intake", 2, "plsr_abc").is_ok());
+        assert!(IntakeConfig::new("http://[::1]/intake", 2, "plsr_abc").is_ok());
+        assert!(IntakeConfig::new("https://pulse.iocore.dev", 2, "plsr_abc").is_ok());
+
         assert!(IntakeConfig::new("https://pulse.iocore.dev", 2, "bad\ntoken").is_err());
         assert!(IntakeConfig::new("https://pulse.iocore.dev", 0, "plsr_abc").is_err());
     }
