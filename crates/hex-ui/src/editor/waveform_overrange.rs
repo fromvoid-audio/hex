@@ -276,10 +276,11 @@ fn calculate(job: Job) -> Option<Reply> {
                 Mapping::PreparedExact(exact) => {
                     exact.overrange(&request.waveform, start..end, CHUNK_FRAMES as usize)
                 }
-                Mapping::Frame(..) => frame.as_ref().and_then(|frame| {
+                Mapping::Frame(projection, _) => frame.as_ref().and_then(|frame| {
                     waveform_frame::detail(
                         frame,
                         &request.waveform,
+                        projection.source_window_start(),
                         start..end,
                         CHUNK_FRAMES as usize,
                     )

@@ -216,7 +216,7 @@ impl EditorView {
             )?;
         self.event_position_from_signed_project_frame(&root, snapped)
     }
-    pub(super) fn store_event_camera(&mut self, window: SignedFrameViewport) -> bool {
+    pub(in crate::editor) fn store_event_camera(&mut self, window: SignedFrameViewport) -> bool {
         let Some((_, root, _)) = self.event_context() else {
             return false;
         };
@@ -239,4 +239,124 @@ impl EditorView {
         self.audio_detail.event.negative_pan = negative;
         true
     }
+
+    /// Bounding original-asset source span visible in the Audio Event Editor
+    /// for a peak-only file-backed clip without prepared PCM. Returns
+    /// `(src_start, src_end, viewport_frames)` when within the detail budget.
+    pub(in crate::editor) fn audio_event_visible_source_span(
+        &self,
+        state: &crate::editor::ViewState,
+        clip: &hex_project::Clip,
+        waveform: &hex_session::CachedWaveform,
+    ) -> Option<(u64, u64, u64)> {
+        if state.audio_clip_waveforms.contains_key(&clip.id())
+            || waveform.bounded_samples(0..1, 1).is_some()
+        {
+            return None;
+        }
+        let root = clip.audio_event_root();
+        if !matches!(root.domain.clock, hex_project::AudioDomainClock::Frames(_)) {
+            return None;
+        }
+        let events = clip.editable_audio_events_view().ok()?;
+        if !events.sources.is_empty() {
+            return None;
+        }
+        let tempo = state.project.tempo_map();
+        let local = self.event_frame_window(&root);
+        let root_window = self.event_root_window(&root)?;
+        let first = root.root_frame_at(editor_bounds(&root).0, tempo).ok()?;
+        let bounds_content = content_bounds(&root);
+        let (src_start, src_end) = visible_event_source_span(
+            &state.project,
+            clip,
+            EventSpanView {
+                root: &root,
+                events: &events,
+                root_window,
+                first,
+                bounds_content,
+            },
+            waveform,
+        )?;
+        Some((src_start, src_end, local.length))
+    }
+}
+
+#[derive(Clone, Copy)]
+pub(super) struct EventSpanView<'a> {
+    pub(super) root: &'a AudioClipEdit,
+    pub(super) events: &'a hex_project::AudioEvents,
+    pub(super) root_window: SignedFrameViewport,
+    pub(super) first: u64,
+    pub(super) bounds_content: (u64, u64),
+}
+
+pub(super) fn visible_event_source_span(
+    project: &hex_project::Project,
+    clip: &hex_project::Clip,
+    view: EventSpanView<'_>,
+    waveform: &hex_session::CachedWaveform,
+) -> Option<(u64, u64)> {
+    let EventSpanView {
+        root,
+        events,
+        root_window,
+        first,
+        bounds_content,
+    } = view;
+    if !matches!(root.domain.clock, hex_project::AudioDomainClock::Frames(_))
+        || !events.sources.is_empty()
+    {
+        return None;
+    }
+    let tempo = project.tempo_map();
+    let mut bounds: Option<(u64, u64)> = None;
+    for event in &events.events {
+        let raw_a = event.start.max(bounds_content.0);
+        let raw_b = event.end.min(bounds_content.1);
+        if raw_a >= raw_b {
+            continue;
+        }
+        let start = root.root_frame_at(raw_a, tempo).ok()?;
+        let end = root.root_frame_at(raw_b, tempo).ok()?;
+        let Some((visible_start, visible_end)) = root_window.intersect(start, end) else {
+            continue;
+        };
+        let span = if clip.audio_edit().is_none() {
+            let source_frame = clip
+                .start()
+                .checked_add(start.saturating_sub(first))?
+                .checked_add(visible_start - start)?;
+            let end_frame = source_frame.checked_add(visible_end - visible_start)?;
+            crate::editor::waveform_source::visible_clip_source_span(
+                clip,
+                clip.start(),
+                source_frame..end_frame,
+                waveform.source_frames(),
+            )
+        } else {
+            let visible = crate::editor::waveform_frame::event_source_window(
+                *event,
+                visible_start..visible_end,
+            )?;
+            crate::editor::waveform_frame::visible_source_span(
+                project,
+                clip,
+                Some(events),
+                visible,
+                crate::editor::waveform_frame::Clock::Event(event.id),
+            )
+        };
+        if let Some((a, b)) = span {
+            bounds = Some(match bounds {
+                Some((min_start, max_end)) => (min_start.min(a), max_end.max(b)),
+                None => (a, b),
+            });
+        }
+    }
+    let (start, end) = bounds?;
+    let span = end.checked_sub(start)?;
+    (span > 0 && span <= hex_session::MAX_WAVEFORM_DETAIL_WINDOW_FRAMES as u64)
+        .then_some((start, end))
 }

@@ -359,6 +359,9 @@ impl Render for ClipDetailSurfaceView {
         editor.update(cx, |view, cx| {
             let element =
                 render_detail_surface(view, state.detail_plan, false, None, state, window, cx);
+            if state.detail_plan.open && !state.detail_plan.selected_midi {
+                view.sync_waveform_detail_windows(window, cx);
+            }
             view.restore_clip_control_focus(window, cx);
             element
         })

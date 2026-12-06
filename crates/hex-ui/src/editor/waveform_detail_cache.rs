@@ -481,7 +481,9 @@ impl EditorView {
                 };
                 detail_track_clips(track, index, &clip_viewport)
             })
-            .filter(|clip| clip.audio_edit().is_none())
+            .filter(|clip| {
+                clip.audio_edit().is_none() || !state.audio_clip_waveforms.contains_key(&clip.id())
+            })
             .filter_map(move |clip| {
                 let end = clip.start().checked_add(clip.duration())?;
                 let span = clip.start().max(viewport.start)..end.min(viewport.end);
@@ -490,7 +492,7 @@ impl EditorView {
     }
 
     /// Schedule bounded background PCM detail reads for zoomed file-backed clips
-    /// visible in the Arrangement or Clip Source View.
+    /// visible in the Arrangement, Audio Event Editor, or Clip Source View.
     pub(in crate::editor) fn sync_waveform_detail_windows(
         &mut self,
         window: &gpui::Window,
@@ -508,29 +510,53 @@ impl EditorView {
             return;
         };
         let scale = window.scale_factor();
-        let mut source_detail = None;
+        let mut detail_pane_request = None;
 
-        // Give the open Clip Source View first choice of the detail budget.
+        // Give the open Audio Detail pane (Events or Source tab) first choice of
+        // the detail budget so zooming inside it never stalls behind Arrangement.
         if self.audio_detail.clip_view_open
-            && self.audio_detail.event.source_view
-            && let Some(clip_id) = self.selected_clip
+            && let Some(clip_id) = self.detail_clip_id()
+            && self.audio_detail.event.owner() == Some((clip_id, self.project_generation))
             && let Some(clip) = state.project.clip(clip_id)
             && let Some(asset) = state.project.asset(clip.asset())
             && let Some(waveform) = state.waveforms.get(&clip.asset())
             && let Some(AudioSourceBinding::VerifiedFile(file)) =
                 canonical_sources.sources().get(&clip.asset())
         {
-            let source_viewport = self.audio_source_viewport();
-            if let Some((first, end)) = source_viewport.intersect(0, asset.playback_frames()) {
+            if self.audio_detail.event.source_view {
+                let source_viewport = self.audio_source_viewport();
+                if let Some((first, end)) = source_viewport.intersect(0, asset.playback_frames()) {
+                    let width = self
+                        .audio_detail
+                        .event
+                        .source_bounds
+                        .map(|b| f32::from(b.size.width))
+                        .filter(|w| *w > 0.0)
+                        .unwrap_or(900.0);
+                    if needs_detail_window(
+                        waveform,
+                        first,
+                        end,
+                        source_viewport.length,
+                        width,
+                        scale,
+                    ) {
+                        detail_pane_request = Some((first, end, file));
+                    }
+                }
+            } else if let Some((src_start, src_end, viewport_frames)) =
+                self.audio_event_visible_source_span(state, clip, waveform)
+            {
                 let width = self
                     .audio_detail
                     .event
-                    .source_bounds
+                    .bounds
                     .map(|b| f32::from(b.size.width))
                     .filter(|w| *w > 0.0)
                     .unwrap_or(900.0);
-                if needs_detail_window(waveform, first, end, source_viewport.length, width, scale) {
-                    source_detail = Some((first, end, file));
+                if needs_detail_window(waveform, src_start, src_end, viewport_frames, width, scale)
+                {
+                    detail_pane_request = Some((src_start, src_end, file));
                 }
             }
         }
@@ -561,12 +587,22 @@ impl EditorView {
                         else {
                             return None;
                         };
-                        let (start, end) = waveform_source::visible_clip_source_span(
-                            clip,
-                            clip.start(),
-                            span,
-                            waveform.source_frames(),
-                        )?;
+                        let (start, end) = if clip.audio_edit().is_none() {
+                            waveform_source::visible_clip_source_span(
+                                clip,
+                                clip.start(),
+                                span,
+                                waveform.source_frames(),
+                            )?
+                        } else {
+                            super::waveform_frame::visible_source_span(
+                                &state.project,
+                                clip,
+                                None,
+                                span,
+                                super::waveform_frame::Clock::Arrangement,
+                            )?
+                        };
                         needs_detail_window(
                             waveform,
                             start,
@@ -577,9 +613,9 @@ impl EditorView {
                         )
                         .then_some((start, end, file))
                     });
-                cache.plan_requests(source_detail.into_iter().chain(arrangement))
+                cache.plan_requests(detail_pane_request.into_iter().chain(arrangement))
             } else {
-                cache.plan_requests(source_detail)
+                cache.plan_requests(detail_pane_request)
             }
         };
 
@@ -601,6 +637,9 @@ impl EditorView {
                         if inserted_detail {
                             view.timeline_caches.waveform_detail_epoch =
                                 view.timeline_caches.waveform_detail_epoch.wrapping_add(1);
+                            if view.audio_detail.clip_view_open {
+                                view.surfaces.clip_detail.update(cx, |_, cx| cx.notify());
+                            }
                         }
                         cx.notify();
                     }
@@ -1160,15 +1199,25 @@ mod tests {
     }
 
     #[cfg(feature = "ui-test-support")]
-    #[gpui::test]
-    fn detail_window_completion_invalidates_clip_content_cache_and_repaints_exact_waveform(
+    struct VerifiedStreamingCoarseFixture {
+        _temp: crate::test_temp::TestTempDir,
+        service: hex_session::service::Service,
+        replacement: hex_session::service::Event,
+        imported: hex_session::service::Event,
+        track: hex_project::TrackId,
+        clip: hex_project::ClipId,
+        identity: WaveformDetailIdentity,
+    }
+
+    #[cfg(feature = "ui-test-support")]
+    fn verified_streaming_coarse_fixture(
+        name: &str,
         cx: &mut gpui::TestAppContext,
-    ) {
+    ) -> VerifiedStreamingCoarseFixture {
         use crate::editor::track_reorder_ui_test::next;
-        use crate::editor::viewport::Viewport;
         use hex_session::service::{Request, Service};
 
-        let temp = crate::test_temp::TestTempDir::new("detail-clip-cache-invalidation");
+        let temp = crate::test_temp::TestTempDir::new(name);
         let path = temp.join("kick.wav");
         // Write a 32,768-frame 16-bit mono WAV that is silent in 0..512 and has a
         // full-scale impulse at frame 1,000 (inside coarse bin 0 when summarized to 16 bins).
@@ -1261,6 +1310,34 @@ mod tests {
             document_path: src.document_path.clone(),
         });
 
+        VerifiedStreamingCoarseFixture {
+            _temp: temp,
+            service,
+            replacement,
+            imported,
+            track,
+            clip,
+            identity,
+        }
+    }
+
+    #[cfg(feature = "ui-test-support")]
+    #[gpui::test]
+    fn detail_window_completion_invalidates_clip_content_cache_and_repaints_exact_waveform(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        use crate::editor::viewport::Viewport;
+
+        let VerifiedStreamingCoarseFixture {
+            _temp,
+            service,
+            replacement,
+            imported,
+            track,
+            clip,
+            identity,
+        } = verified_streaming_coarse_fixture("detail-clip-cache-invalidation", cx);
+
         let window = cx.add_window(|window, cx| {
             let mut view = EditorView::new(window, cx, service, Err("headless test".into()));
             view.receive(replacement);
@@ -1320,6 +1397,79 @@ mod tests {
             assert!(
                 span < 1.0,
                 "repainted zoomed clip must show exact silent PCM in 0..512 rather than coarse bin 0 spike (span={span})"
+            );
+        });
+    }
+
+    #[cfg(feature = "ui-test-support")]
+    #[gpui::test]
+    fn audio_event_editor_schedules_and_repaints_detail_pcm_while_arrangement_stays_zoomed_out(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        use crate::editor::viewport::Viewport;
+
+        let VerifiedStreamingCoarseFixture {
+            _temp,
+            service,
+            replacement,
+            imported,
+            clip,
+            identity,
+            ..
+        } = verified_streaming_coarse_fixture("event-detail-repaint", cx);
+
+        let window = cx.add_window(|window, cx| {
+            let mut view = EditorView::new(window, cx, service, Err("headless test".into()));
+            view.receive(replacement);
+            view.receive(imported);
+            view.mode = EditorMode::Arrangement;
+            // Keep Arrangement zoomed way out so Arrangement does NOT request detail PCM;
+            // only the open Audio Event Editor is zoomed into the silent 0..512 region.
+            view.viewport = Some(Viewport {
+                start: 0,
+                length: 20_000_000,
+            });
+            view.selected_clip = Some(clip);
+            view.audio_detail.clip_view_open = true;
+            view.audio_detail.event.source_view = false;
+            view.sync_audio_navigation();
+            view.store_event_camera(crate::editor::signed_frame_viewport::SignedFrameViewport {
+                start: 0,
+                length: 512,
+            });
+            view
+        });
+        let editor = window.root(cx).unwrap();
+        let mut visual = gpui::VisualTestContext::from_window(window.into(), cx);
+        visual.simulate_resize(gpui::size(gpui::px(1_280.0), gpui::px(800.0)));
+        visual.run_until_parked();
+
+        let event_bounds = visual
+            .debug_bounds("audio-event-waveform-1")
+            .expect("painted audio event waveform bounds");
+        editor.read_with(&visual, |view, _| {
+            assert!(
+                view.timeline_caches
+                    .waveform_detail_cache
+                    .borrow()
+                    .lookup_covering(identity, 0, 512)
+                    .is_some(),
+                "Audio Event Editor must schedule and cache a detail window covering 0..512"
+            );
+            let cache = view.audio_detail.waveform_geometry_cache.borrow();
+            let last_paint = cache
+                .painted_waveforms()
+                .iter()
+                .rev()
+                .find(|sample| {
+                    sample.bounds.origin.y >= event_bounds.origin.y - gpui::px(2.0)
+                        && sample.bounds.bottom() <= event_bounds.bottom() + gpui::px(2.0)
+                })
+                .expect("painted audio event waveform sample");
+            let span = last_paint.ordinates[0].1 - last_paint.ordinates[0].0;
+            assert!(
+                span < 1.0,
+                "Audio Event Editor must repaint exact silent PCM in 0..512 instead of coarse bin 0 spike (span={span})"
             );
         });
     }

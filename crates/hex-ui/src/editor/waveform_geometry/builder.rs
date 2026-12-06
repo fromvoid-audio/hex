@@ -413,6 +413,7 @@ fn try_build_sample_trace_geometry(
             if !projection.has_exact_pcm() {
                 return None;
             }
+            let window_start = projection.source_window_start();
             let frame_query = projection.query()?;
             let frame = clock.resolve(&frame_query)?;
             effective_gain = 1.0;
@@ -421,7 +422,9 @@ fn try_build_sample_trace_geometry(
                 let t = sample_start + offset as u64;
                 let sample = match frame.sample(t).ok()? {
                     Some(sample) => {
-                        let source = usize::try_from(sample.source_frame()).ok()?;
+                        let source =
+                            usize::try_from(sample.source_frame().checked_sub(window_start)?)
+                                .ok()?;
                         let pcm = waveform.bounded_samples(source..source.checked_add(1)?, 1)?;
                         sample.apply_to(*pcm.first()?)
                     }

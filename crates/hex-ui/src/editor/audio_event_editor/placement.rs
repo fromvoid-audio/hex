@@ -217,6 +217,10 @@ impl Preview {
         first: u64,
         end: u64,
         cache: Rc<WaveformViewCache>,
+        detail_cache: Option<(
+            hex_session::WaveformDetailIdentity,
+            &std::cell::RefCell<crate::editor::waveform_detail_cache::WaveformDetailCache>,
+        )>,
         ink: u32,
     ) -> Option<gpui::Div> {
         use gpui::prelude::*;
@@ -266,7 +270,38 @@ impl Preview {
             } => {
                 let a = clip.start().checked_add(a.checked_sub(*first)?)?;
                 let b = clip.start().checked_add(b.checked_sub(*first)?)?;
-                waveform::waveform_view_cached(waveform, clip, a..b, None, cache, ink)
+                if waveform.bounded_samples(0..1, 1).is_none()
+                    && let Some((identity, detail_cache)) = detail_cache
+                    && let Some((src_start, src_end)) =
+                        crate::editor::waveform_source::visible_clip_source_span(
+                            clip,
+                            clip.start(),
+                            a..b,
+                            waveform.source_frames(),
+                        )
+                    && let Some((window_start, detail_waveform)) = detail_cache
+                        .borrow()
+                        .lookup_covering(identity, src_start, src_end)
+                {
+                    waveform::waveform_canvas(
+                        detail_waveform,
+                        WaveformMapping::ClipDetail {
+                            clip: clip.clone(),
+                            timeline_origin: clip.start(),
+                            gain: None,
+                            fade: None,
+                            window_start,
+                            total_source_frames: waveform.source_frames(),
+                        },
+                        a,
+                        b,
+                        Some(cache),
+                        None,
+                        ink,
+                    )
+                } else {
+                    waveform::waveform_view_cached(waveform, clip, a..b, None, cache, ink)
+                }
             }
         };
         Some(element.debug_selector(move || format!("audio-event-waveform-{event}")))
