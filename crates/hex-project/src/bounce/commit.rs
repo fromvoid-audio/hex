@@ -214,6 +214,7 @@ pub(super) fn commit_planned(
             owner.mute_lane = original.mute_lane.clone();
             owner.send_lanes = original.send_lanes.clone();
             owner.sends = original.sends.clone();
+            owner.output_destination = original.output_destination;
             owner.muted = original.muted;
             owner.soloed = original.soloed;
             let id = owner.id();

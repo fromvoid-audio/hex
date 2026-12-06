@@ -2,6 +2,8 @@
 use super::*;
 use std::collections::BTreeSet;
 
+const EXTERNAL_ROUTING_UNSUPPORTED: &str = "bounce does not support external audio or midi routing";
+
 pub(super) fn has_arrangement_clips(track: &crate::Track) -> bool {
     !track.clips().is_empty() || !track.midi_clips().is_empty()
 }
@@ -21,6 +23,33 @@ pub(super) fn has_selected_ancestor(
 }
 
 impl Project {
+    /// Reject tracks that receive external audio or MIDI routing, since bounce
+    /// isolates the planned tracks without external feeds, MIDI routes, or
+    /// other tracks' exclusive outputs.
+    fn validate_bounce_incoming_routing(
+        &self,
+        includes: impl Fn(TrackId) -> bool,
+    ) -> Result<(), Invalid> {
+        let has_incoming = self
+            .audio_feeds
+            .iter()
+            .any(|feed| includes(feed.destination()))
+            || self
+                .midi_routes
+                .iter()
+                .any(|route| includes(route.destination()))
+            || self.tracks.iter().any(|track| {
+                matches!(
+                    track.output_destination(),
+                    crate::TrackOutputDestination::Track(destination) if includes(destination)
+                )
+            });
+        if has_incoming {
+            return Err(Invalid(EXTERNAL_ROUTING_UNSUPPORTED));
+        }
+        Ok(())
+    }
+
     /// Contiguous source tree for one group submix. A shared native source
     /// crossing the boundary has no isolated group signal in the current graph.
     pub fn group_bounce_tracks(&self, group: TrackId) -> Result<&[crate::Track], Invalid> {
@@ -61,6 +90,15 @@ impl Project {
                     "cannot bounce a group with an external sidechain key",
                 ));
             }
+        }
+        self.validate_bounce_incoming_routing(|id| members.iter().any(|track| track.id() == id))?;
+        if members
+            .get(1..)
+            .unwrap_or_default()
+            .iter()
+            .any(|child| child.output_destination() != crate::TrackOutputDestination::Default)
+        {
+            return Err(Invalid(EXTERNAL_ROUTING_UNSUPPORTED));
         }
         Ok(members)
     }
@@ -109,6 +147,22 @@ impl Project {
                     "cannot collapse a group with an external device output route",
                 ));
             }
+        }
+        // Collapsing deletes children, which would drop any outgoing audio feed
+        // or MIDI route sourced from a child. Outgoing routes from the group
+        // row itself stay intact because the group row survives in place.
+        let has_child_outgoing_route = self.audio_feeds.iter().any(|feed| {
+            matches!(
+                feed.source(),
+                crate::RoutingOwner::Track(source)
+                    if children.iter().any(|child| child.id() == source)
+            )
+        }) || self
+            .midi_routes
+            .iter()
+            .any(|route| children.iter().any(|child| child.id() == route.source()));
+        if has_child_outgoing_route {
+            return Err(Invalid(EXTERNAL_ROUTING_UNSUPPORTED));
         }
         let mut clips = Vec::new();
         let mut start = u64::MAX;
@@ -168,6 +222,12 @@ impl Project {
             return Err(Invalid(
                 "whole-track bounce requires an ordinary ungrouped track",
             ));
+        }
+        self.validate_bounce_incoming_routing(|candidate| candidate == id)?;
+        // In-place whole-track bounce replaces MIDI clips with audio, which
+        // would silence any downstream track receiving MIDI from this track.
+        if self.midi_routes.iter().any(|route| route.source() == id) {
+            return Err(Invalid(EXTERNAL_ROUTING_UNSUPPORTED));
         }
         // Removing a frozen receiver would re-enable the live peer input
         // that its frozen print currently replaces.
@@ -436,18 +496,6 @@ impl Project {
                 "bounce in place requires a complete track · use grouping for clips or time selections",
             ));
         }
-        if !self.audio_feeds.is_empty()
-            || !self.midi_routes.is_empty()
-            || !self.routing.is_empty()
-            || self
-                .tracks
-                .iter()
-                .any(|track| track.output_destination() != crate::TrackOutputDestination::Default)
-        {
-            return Err(Invalid(
-                "bounce does not support external audio or midi routing",
-            ));
-        }
         if let BounceTarget::MergedRange {
             range,
             expand_groups,
@@ -503,6 +551,8 @@ impl Project {
                 }
                 if track.is_group() {
                     self.group_bounce_tracks(track.id())?;
+                } else {
+                    self.validate_bounce_incoming_routing(|candidate| candidate == track.id())?;
                 }
                 start = range.start();
                 end = range.end();
@@ -535,6 +585,7 @@ impl Project {
                 if clips.is_empty() {
                     continue;
                 }
+                self.validate_bounce_incoming_routing(|candidate| candidate == track.id())?;
                 found += clips.len();
             }
             if end
@@ -636,8 +687,15 @@ impl Project {
         }
         let expanded = self.merged_bounce_tracks(range, expand_groups)?;
         let tracks = expanded.tracks();
+        self.validate_bounce_incoming_routing(|id| tracks.contains(&id))?;
         for &id in tracks {
             let track = self.track(id).ok_or(Invalid("bounce track changed"))?;
+            if !matches!(
+                track.output_destination(),
+                crate::TrackOutputDestination::Default | crate::TrackOutputDestination::Main
+            ) {
+                return Err(Invalid(EXTERNAL_ROUTING_UNSUPPORTED));
+            }
             if !track.midi_clips().is_empty()
                 && let Some(receiver) = track
                     .source_id()

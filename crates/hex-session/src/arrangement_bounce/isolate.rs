@@ -93,7 +93,6 @@ pub(crate) fn isolated(
         // Keep the group hierarchy valid, but remove every non-source signal.
         // Grouping bakes clip processing only; track/source devices, mixer
         // automation, sends, routing and activation remain live on adoption.
-        snapshot.track_io.clear();
         snapshot.device_output_routes.clear();
         snapshot.sidechains.clear();
         snapshot.track_midi_processors.clear();
@@ -361,15 +360,23 @@ pub(crate) fn isolated(
         }
         track.parent_group = parent;
     }
-    snapshot.track_io.retain_mut(|entry| {
-        if !kept.contains(&entry.track) {
-            return false;
-        }
-        // Offline bounce has no live hardware input; InputMonitoring::In would
-        // otherwise silence the track's authored clips and instruments.
-        entry.monitoring = hex_project::InputMonitoring::Auto;
-        true
-    });
+    if matches!(target, BounceTarget::MergedRange { .. }) {
+        // Merged bounces preserve explicit `Main` bypasses inside groups while
+        // forcing `InputMonitoring::Auto` so offline rendering never silences
+        // authored clips and instruments.
+        snapshot.track_io.retain_mut(|entry| {
+            if !kept.contains(&entry.track) {
+                return false;
+            }
+            entry.monitoring = hex_project::InputMonitoring::Auto;
+            entry.output != hex_project::TrackOutputDestination::Default
+        });
+    } else {
+        // Post-device/pre-mixer bounces tap before the target track's post-fader
+        // output destination, so the isolated target routes to offline Main with
+        // `InputMonitoring::Auto` regardless of its live output or monitoring.
+        snapshot.track_io.clear();
+    }
     snapshot
         .track_midi_processors
         .retain(|entry| kept.contains(&entry.track));

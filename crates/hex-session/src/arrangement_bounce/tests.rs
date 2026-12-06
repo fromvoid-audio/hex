@@ -3091,6 +3091,230 @@ fn whole_track_bounce_renders_only_active_clips_and_clears_deactivated_only_trac
     assert_eq!(undone, before);
 }
 
+#[test]
+fn in_place_and_new_track_bounce_render_with_unrelated_routing_and_custom_outputs() {
+    let (mut session, target, clip) = fixture_at_rate(8_000);
+    let folder = Folder::new();
+
+    // Capture reference post-device/pre-mixer PCM before adding any routing.
+    let reference = pcm(session.compile_prepared_revision(None).unwrap(), 12_000);
+    assert!(reference.iter().flatten().any(|s| s.abs() > 0.01));
+
+    // Add unrelated tracks, returns, return-to-return feed, audio feed, and MIDI route.
+    let Created::Track(other_a) = session
+        .command(Command::from(hex_project::MidiCommand::AddMidiTrack {
+            name: "other a".into(),
+        }))
+        .unwrap()
+    else {
+        panic!("other a")
+    };
+    let Created::Track(other_b) = session
+        .command(Command::from(
+            hex_project::TrackCommand::InsertTrackWithDevice {
+                name: "other b".into(),
+                before_track: None,
+                slot: hex_project::TrackDeviceSlot::Instrument,
+                state: hex_project::default_instrument_state().unwrap(),
+            },
+        ))
+        .unwrap()
+    else {
+        panic!("other b")
+    };
+    let Created::ReturnTrack(ret_a) = session
+        .command(Command::from(hex_project::TrackCommand::AddReturnTrack {
+            name: "ret a".into(),
+        }))
+        .unwrap()
+    else {
+        panic!("ret a")
+    };
+    let Created::ReturnTrack(ret_b) = session
+        .command(Command::from(hex_project::TrackCommand::AddReturnTrack {
+            name: "ret b".into(),
+        }))
+        .unwrap()
+    else {
+        panic!("ret b")
+    };
+    session
+        .command(Command::from(hex_project::RoutingCommand::SetReturnFeed {
+            source: ret_a,
+            destination: ret_b,
+            gain: 0.5,
+        }))
+        .unwrap();
+    session
+        .command(Command::from(hex_project::RoutingCommand::SetAudioFeed {
+            source: hex_project::RoutingOwner::Track(other_a),
+            destination: other_b,
+            gain: 0.6,
+        }))
+        .unwrap();
+    session
+        .command(Command::from(hex_project::RoutingCommand::SetMidiSource {
+            destination: other_b,
+            source: Some(other_a),
+        }))
+        .unwrap();
+
+    // Test post-fader custom outputs on `target` (`SendsOnly`, `Return`, and `Track`):
+    // isolated rendering must tap post-device/pre-mixer audio (non-silent, matching
+    // `reference`) and preserve the custom output destination on adoption.
+    for destination in [
+        hex_project::TrackOutputDestination::SendsOnly,
+        hex_project::TrackOutputDestination::Return(ret_a),
+        hex_project::TrackOutputDestination::Track(other_b),
+    ] {
+        session
+            .command(Command::from(hex_project::RoutingCommand::SetTrackOutput {
+                track: target,
+                destination,
+            }))
+            .unwrap();
+        let mut before = session.project().snapshot();
+        session
+            .bounce_arrangement(
+                BounceTarget::Track(target),
+                true,
+                &folder.0,
+                &hex_export::ExportControl::default(),
+                None,
+            )
+            .unwrap();
+        let after_track = session.project().track(target).unwrap();
+        assert_eq!(after_track.output_destination(), destination);
+        assert!(after_track.instrument().is_none());
+        assert_eq!(after_track.clips().len(), 1);
+        let bounced_clip = &after_track.clips()[0];
+        let bounced_pcm = session.audio(bounced_clip.asset()).unwrap().frames();
+        let start = bounced_clip.start() as usize;
+        assert!(
+            bounced_pcm.iter().flatten().any(|s| s.abs() > 0.01),
+            "in-place bounce for {destination:?} must capture post-device audio, not silence"
+        );
+        let compare_len = bounced_pcm.len().min(reference.len().saturating_sub(start));
+        assert!(compare_len > 0);
+        for i in 0..compare_len {
+            for ch in 0..2 {
+                assert!(
+                    (bounced_pcm[i][ch] - reference[start + i][ch]).abs() < 1e-4,
+                    "pcm mismatch at frame {i} ch {ch} for {destination:?}"
+                );
+            }
+        }
+        assert!(session.undo());
+        let undone = session.project().snapshot();
+        before.next_id = undone.next_id;
+        assert_eq!(undone, before);
+    }
+
+    // New-track clip bounce inherits `target`'s custom output and renders audio cleanly.
+    session
+        .command(Command::from(hex_project::RoutingCommand::SetTrackOutput {
+            track: target,
+            destination: hex_project::TrackOutputDestination::Track(other_b),
+        }))
+        .unwrap();
+    session
+        .bounce_arrangement(
+            BounceTarget::Clips(vec![clip]),
+            false,
+            &folder.0,
+            &hex_export::ExportControl::default(),
+            None,
+        )
+        .unwrap();
+    let new_track = session
+        .project()
+        .tracks()
+        .iter()
+        .find(|track| track.name() == "source bounce")
+        .unwrap();
+    assert_eq!(
+        new_track.output_destination(),
+        hex_project::TrackOutputDestination::Track(other_b)
+    );
+    assert!(
+        session
+            .audio(new_track.clips()[0].asset())
+            .unwrap()
+            .frames()
+            .iter()
+            .flatten()
+            .any(|s| s.abs() > 0.01)
+    );
+    assert!(session.undo());
+
+    // Merged range bounce preserves `Main` bypass inside a group even when unrelated
+    // tracks have external routing.
+    session
+        .command(Command::from(hex_project::RoutingCommand::SetTrackOutput {
+            track: target,
+            destination: hex_project::TrackOutputDestination::Default,
+        }))
+        .unwrap();
+    let Created::Track(group) = session
+        .command(Command::from(hex_project::TrackCommand::GroupTracks {
+            tracks: hex_project::TrackSelectionIds::new(&[target]).unwrap(),
+            name: "bus".into(),
+        }))
+        .unwrap()
+    else {
+        panic!("group")
+    };
+    session
+        .command(Command::from(hex_project::TrackCommand::Mute {
+            track: group,
+            muted: true,
+        }))
+        .unwrap();
+    session
+        .command(Command::from(hex_project::RoutingCommand::SetTrackOutput {
+            track: target,
+            destination: hex_project::TrackOutputDestination::Main,
+        }))
+        .unwrap();
+    let merged_target = BounceTarget::MergedRange {
+        range: hex_project::TimeRange::new(vec![group], 4_000, 8_000).unwrap(),
+        expand_groups: true,
+    };
+    let item = session
+        .project()
+        .plan_arrangement_bounce(&merged_target, false)
+        .unwrap()
+        .remove(0);
+    let projected = isolated(session.project(), &merged_target, &item, false).unwrap();
+    assert_eq!(
+        projected.track(target).unwrap().output_destination(),
+        hex_project::TrackOutputDestination::Main
+    );
+    session
+        .bounce_arrangement(
+            merged_target,
+            false,
+            &folder.0,
+            &hex_export::ExportControl::default(),
+            None,
+        )
+        .unwrap();
+    let merged_track = session
+        .project()
+        .tracks()
+        .iter()
+        .find(|track| track.name() == "bounce")
+        .unwrap();
+    let merged_pcm = session
+        .audio(merged_track.clips()[0].asset())
+        .unwrap()
+        .frames();
+    assert!(
+        merged_pcm.iter().flatten().any(|s| s.abs() > 0.01),
+        "merged bounce must preserve child Main bypass over muted parent group"
+    );
+}
+
 #[path = "tests/group_bounces.rs"]
 mod group_bounces;
 #[path = "tests/parallel.rs"]
