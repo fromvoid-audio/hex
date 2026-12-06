@@ -245,7 +245,10 @@ pub(super) fn wait_scanner_child(
             });
             cancel_requested_at.get_or_insert_with(Instant::now);
             match cancel.write(&[1]) {
-                Ok(1) => cancel_sent = true,
+                Ok(1) => {
+                    cancel_sent = true;
+                    let _ = cancel.shutdown(std::net::Shutdown::Write);
+                }
                 Ok(_) => {}
                 Err(e)
                     if e.kind() == std::io::ErrorKind::WouldBlock
@@ -257,6 +260,7 @@ pub(super) fn wait_scanner_child(
             && kill_sent_at.is_none()
             && cancel_requested_at.is_some_and(|at| at.elapsed() >= cancel_grace)
         {
+            let _ = cancel.shutdown(std::net::Shutdown::Write);
             let _ = child.kill();
             kill_sent_at = Some(Instant::now());
             cause.get_or_insert_with(|| "scanner hung after cancellation; terminated".into());

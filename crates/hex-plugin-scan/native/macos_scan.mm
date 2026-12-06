@@ -5,10 +5,15 @@
 #include "fixture_identity.hpp"
 #include "macos_scan_wire.hpp"
 #include "macos_bundle.hpp"
+#include <cerrno>
 #include <cstdio>
 #include <cstdlib>
 #include <fstream>
 #include <memory>
+#include <sys/event.h>
+#include <sys/time.h>
+#include <thread>
+#include <unistd.h>
 
 using namespace Steinberg;
 using namespace MacScan;
@@ -79,9 +84,39 @@ static Bytes discover(Module& module,const Attempt& attempt) {
     return result;
 }
 
+// Terminate this isolated scan helper immediately if its owning scanner parent
+// (`hex-vst3-scan-macos`) dies (including via outer SIGKILL from `vst3_worker`).
+// Because the helper runs in its own process group, an outer SIGKILL against
+// the scanner would otherwise orphan a blocked helper process.
+static void start_parent_death_watchdog() {
+    const pid_t parent_pid = ::getppid();
+    if (parent_pid <= 1) std::_Exit(1);
+    std::thread([parent_pid] {
+        const int kq = ::kqueue();
+        if (kq >= 0) {
+            struct kevent kev{};
+            EV_SET(&kev, static_cast<uintptr_t>(parent_pid), EVFILT_PROC,
+                   EV_ADD | EV_ENABLE | EV_ONESHOT, NOTE_EXIT, 0, nullptr);
+            if (::kevent(kq, &kev, 1, nullptr, 0, nullptr) == 0) {
+                if (::getppid() != parent_pid) std::_Exit(1);
+                struct kevent out{};
+                for (;;) {
+                    const int n = ::kevent(kq, nullptr, 0, &out, 1, nullptr);
+                    if (n > 0) std::_Exit(1);
+                    if (n < 0 && errno == EINTR) continue;
+                    break;
+                }
+            }
+            ::close(kq);
+        }
+        if (::getppid() != parent_pid) std::_Exit(1);
+    }).detach();
+}
+
 int main(int argc,char**) {
     @autoreleasepool {
         if(argc!=1) { std::fprintf(stderr,"factory scan requires its owned protocol channel\n"); return 2; }
+        start_parent_death_watchdog();
         try {
             Reader request=receive("HXMACRQ1"); Attempt attempt(request);
             std::string root_path=request.text(path_limit),info_hash=request.text(64); request.end();
