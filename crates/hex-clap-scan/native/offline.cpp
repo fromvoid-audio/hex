@@ -306,8 +306,17 @@ int main(int argc,char** argv)  {
       }catch(const std::exception& e)  {
         if(midi)owner.outputs.finish();
         failure=e.what();
+      }catch(...)  {
+        if(midi)owner.outputs.finish();
+        failure="plugin threw non-standard exception";
       }if(processing)  {
-        p->stop_processing(p);audio_lifecycle.push_back("stop audio");
+        try {
+          p->stop_processing(p);audio_lifecycle.push_back("stop audio");
+        }catch(const std::exception& e) {
+          if(failure.empty())failure=e.what();
+        }catch(...) {
+          if(failure.empty())failure="plugin threw non-standard exception during stop";
+        }
       }audio_thread=false;
     });
     worker.join();
@@ -400,6 +409,9 @@ int main(int argc,char** argv)  {
     return 0;
   }catch(const std::exception& e)  {
     std::fprintf(stderr,"controlled offline refusal: %s\n",e.what());
+    return 2;
+  }catch(...)  {
+    std::fputs("controlled offline refusal: unknown exception\n",stderr);
     return 2;
   }
 }

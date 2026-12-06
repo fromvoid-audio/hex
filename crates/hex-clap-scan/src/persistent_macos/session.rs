@@ -182,7 +182,7 @@ impl PersistentClapSession {
             return Err(PersistentError::Validation("invalid module path".into()));
         }
         let id_str = plugin_id.unwrap_or("");
-        if id_str.len() > 256 || id_str.contains('\0') {
+        if id_str.len() > 512 || id_str.contains('\0') {
             return Err(PersistentError::Validation("invalid plugin id".into()));
         }
 
@@ -191,7 +191,15 @@ impl PersistentClapSession {
         w.push_blob(path_str.as_bytes())?;
         w.push_blob(id_str.as_bytes())?;
         let payload = self.round_trip(w.into_framed()?)?;
-        match parse_response_payload(&payload, self.instance_gen, op_gen, OP_CREATE_INIT)? {
+        let parsed =
+            match parse_response_payload(&payload, self.instance_gen, op_gen, OP_CREATE_INIT) {
+                Ok(parsed) => parsed,
+                Err(err) => {
+                    self.fault_and_terminate();
+                    return Err(err);
+                }
+            };
+        match parsed {
             ParsedResponse::Err {
                 code,
                 faulted,
@@ -209,18 +217,36 @@ impl PersistentClapSession {
                 })
             }
             ParsedResponse::Ok(mut r) => {
-                let plugin_id = r.text(256)?;
-                let plugin_name = r.text(256)?;
-                let api_version = [r.u32()?, r.u32()?, r.u32()?];
-                r.finish()?;
-                self.phase = SessionPhase::Initialized;
-                Ok(PluginIdentity {
-                    plugin_id,
-                    plugin_name,
-                    api_version,
-                })
+                let decoded = (|| -> Result<PluginIdentity, PersistentError> {
+                    let plugin_id = r.text(512)?;
+                    let plugin_name = r.text(512)?;
+                    let api_version = [r.u32()?, r.u32()?, r.u32()?];
+                    r.finish()?;
+                    Ok(PluginIdentity {
+                        plugin_id,
+                        plugin_name,
+                        api_version,
+                    })
+                })();
+                match decoded {
+                    Ok(identity) => {
+                        self.phase = SessionPhase::Initialized;
+                        Ok(identity)
+                    }
+                    Err(err) => {
+                        self.fault_and_terminate();
+                        Err(err)
+                    }
+                }
             }
         }
+    }
+
+    pub(super) fn fault_and_terminate(&mut self) {
+        self.phase = SessionPhase::Faulted;
+        self.stdin = None;
+        let _ = self.wait_or_kill_and_reap(Duration::from_millis(50));
+        self.clear_gui_state();
     }
 
     /// Cleanly stop, deactivate, destroy, deinit, unload, and directly reap the helper.

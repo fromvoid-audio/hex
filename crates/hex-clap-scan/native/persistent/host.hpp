@@ -31,9 +31,11 @@ struct PersistentInputEvents {
   clap_input_events_t in{this, size, get};
 
   static uint32_t size(const clap_input_events_t* p) {
+    if (!p || !p->ctx) return 0;
     return static_cast<const PersistentInputEvents*>(p->ctx)->count;
   }
   static const clap_event_header_t* get(const clap_input_events_t* p, uint32_t idx) {
+    if (!p || !p->ctx) return nullptr;
     const auto& x = *static_cast<const PersistentInputEvents*>(p->ctx);
     if (idx >= x.count) return nullptr;
     return std::visit([](const auto& ev) { return &ev.header; }, x.values[idx]);
@@ -78,22 +80,27 @@ struct PersistentHost {
       request_callback,
   };
 
-  static PersistentHost& self(const clap_host_t* p) {
-    return *static_cast<PersistentHost*>(p->host_data);
+  static PersistentHost* self_ptr(const clap_host_t* p) {
+    return (p && p->host_data) ? static_cast<PersistentHost*>(p->host_data) : nullptr;
   }
   static bool is_main(const clap_host_t* p) {
-    return std::this_thread::get_id() == self(p).main_tid && !audio_thread;
+    auto* x = self_ptr(p);
+    return x && std::this_thread::get_id() == x->main_tid && !audio_thread;
   }
   static bool is_audio(const clap_host_t*) { return audio_thread; }
 
   static void latency_changed(const clap_host_t* p) {
-    auto& x = self(p);
+    auto* xp = self_ptr(p);
+    if (!xp) return;
+    auto& x = *xp;
     ++x.op_callbacks;
     if (!is_main(p) || x.phase.load() != activating) x.invalidated = true;
     ++x.latency_changes;
   }
   static void tail_changed(const clap_host_t* p) {
-    auto& x = self(p);
+    auto* xp = self_ptr(p);
+    if (!xp) return;
+    auto& x = *xp;
     ++x.op_callbacks;
     auto ph = x.phase.load();
     if (!is_audio(p) || (ph != starting && ph != processing && ph != stopping)) {
@@ -102,7 +109,9 @@ struct PersistentHost {
     ++x.tail_changes;
   }
   static uint32_t supported_dialects(const clap_host_t* p) {
-    auto& x = self(p);
+    auto* xp = self_ptr(p);
+    if (!xp) return 0;
+    auto& x = *xp;
     if (!is_main(p)) {
       x.invalidated = true;
       return 0;
@@ -110,26 +119,34 @@ struct PersistentHost {
     return CLAP_NOTE_DIALECT_MIDI;
   }
   static void rescan(const clap_host_t* p, uint32_t) {
-    self(p).invalidated = true;
+    if (auto* xp = self_ptr(p)) xp->invalidated = true;
   }
   static void request_restart(const clap_host_t* p) {
-    auto& x = self(p);
+    auto* xp = self_ptr(p);
+    if (!xp) return;
+    auto& x = *xp;
     ++x.op_callbacks;
     ++x.restart;
   }
   static void request_process(const clap_host_t* p) {
-    auto& x = self(p);
+    auto* xp = self_ptr(p);
+    if (!xp) return;
+    auto& x = *xp;
     ++x.op_callbacks;
     ++x.wake;
   }
   static void request_callback(const clap_host_t* p) {
-    auto& x = self(p);
+    auto* xp = self_ptr(p);
+    if (!xp) return;
+    auto& x = *xp;
     ++x.op_callbacks;
     ++x.callback;
   }
 
   static void gui_resize_hints_changed(const clap_host_t* p) {
-    auto& x = self(p);
+    auto* xp = self_ptr(p);
+    if (!xp) return;
+    auto& x = *xp;
     ++x.op_callbacks;
     if (!is_main(p)) {
       x.invalidated = true;
@@ -152,7 +169,9 @@ struct PersistentHost {
 
   static bool gui_request_resize(const clap_host_t* p, uint32_t width,
                                  uint32_t height) {
-    auto& x = self(p);
+    auto* xp = self_ptr(p);
+    if (!xp) return false;
+    auto& x = *xp;
     ++x.op_callbacks;
     if (!is_main(p)) {
       x.invalidated = true;
@@ -181,7 +200,9 @@ struct PersistentHost {
   }
 
   static bool gui_request_show(const clap_host_t* p) {
-    auto& x = self(p);
+    auto* xp = self_ptr(p);
+    if (!xp) return false;
+    auto& x = *xp;
     ++x.op_callbacks;
     if (!is_main(p)) {
       x.invalidated = true;
@@ -205,7 +226,9 @@ struct PersistentHost {
   }
 
   static bool gui_request_hide(const clap_host_t* p) {
-    auto& x = self(p);
+    auto* xp = self_ptr(p);
+    if (!xp) return false;
+    auto& x = *xp;
     ++x.op_callbacks;
     if (!is_main(p)) {
       x.invalidated = true;
@@ -228,7 +251,9 @@ struct PersistentHost {
   }
 
   static void gui_closed(const clap_host_t* p, bool was_destroyed) {
-    auto& x = self(p);
+    auto* xp = self_ptr(p);
+    if (!xp) return;
+    auto& x = *xp;
     ++x.op_callbacks;
     if (!is_main(p)) {
       x.invalidated = true;

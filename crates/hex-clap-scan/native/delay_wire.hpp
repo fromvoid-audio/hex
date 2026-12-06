@@ -11,7 +11,7 @@ namespace Controlled  {
     std::atomic<bool> rejected{false};
     clap_output_events_t out{this,push};
     static bool push(const clap_output_events_t* p,const clap_event_header_t*) {
-      static_cast<ClosedOutput*>(p->ctx)->rejected=true;
+      if(p&&p->ctx)static_cast<ClosedOutput*>(p->ctx)->rejected=true;
       return false;
     }
   };

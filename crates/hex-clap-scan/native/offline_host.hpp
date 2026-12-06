@@ -13,13 +13,17 @@ namespace Controlled   {
     std::atomic<Phase> phase{inactive};
     std::atomic<unsigned> latency_changes{0},tail_changes{0};
     static void latency_changed(const clap_host_t* p) {
-      auto& x=self(p);
+      auto* xp=self_ptr(p);
+      if(!xp)return;
+      auto& x=*xp;
       ++x.total;
       if(!is_main(p)||x.phase.load()!=activating)x.invalidated=true;
       ++x.latency_changes;
     }
     static void tail_changed(const clap_host_t* p) {
-      auto& x=self(p); ++x.total;
+      auto* xp=self_ptr(p);
+      if(!xp)return;
+      auto& x=*xp; ++x.total;
       auto phase=x.phase.load();
       if(!is_audio(p)||(phase!=starting&&phase!=processing&&phase!=stopping))x.invalidated=true;
       ++x.tail_changes;
@@ -41,17 +45,19 @@ namespace Controlled   {
     clap_host_t host  {
       CLAP_VERSION_INIT,this,"hex controlled offline","hex","https://invalid.example","fixture-v1",extension,request_restart,request_process,request_callback
     };
-    static Host& self(const clap_host_t* p)  {
-      return *static_cast<Host*>(p->host_data);
+    static Host* self_ptr(const clap_host_t* p)  {
+      return (p&&p->host_data)?static_cast<Host*>(p->host_data):nullptr;
     }
     static bool is_main(const clap_host_t* p)  {
-      return std::this_thread::get_id()==self(p).main&&!audio_thread;
+      auto* xp=self_ptr(p);
+      return xp&&std::this_thread::get_id()==xp->main&&!audio_thread;
     }
     static bool is_audio(const clap_host_t*)  {
       return audio_thread;
     }
     static const void* extension(const clap_host_t* p,const char* id)  {
-      if(!p||!p->host_data||!id)return nullptr;
+      auto* xp=self_ptr(p);
+      if(!xp||!id)return nullptr;
       static const clap_host_thread_check_t check=  {
         is_main,is_audio
       };
@@ -61,30 +67,29 @@ namespace Controlled   {
       };
       static const clap_host_latency_t latency={latency_changed};
       static const clap_host_tail_t tail={tail_changed};
-      if(self(p).finite_delay&&!std::strcmp(id,CLAP_EXT_LATENCY))return &latency;
-      if(self(p).finite_delay&&!std::strcmp(id,CLAP_EXT_TAIL))return &tail;
-      return self(p).midi&&!std::strcmp(id,CLAP_EXT_NOTE_PORTS)?&notes:nullptr;
+      if(xp->finite_delay&&!std::strcmp(id,CLAP_EXT_LATENCY))return &latency;
+      if(xp->finite_delay&&!std::strcmp(id,CLAP_EXT_TAIL))return &tail;
+      return xp->midi&&!std::strcmp(id,CLAP_EXT_NOTE_PORTS)?&notes:nullptr;
     }
     static uint32_t supported_dialects(const clap_host_t* p) {
+      auto* xp=self_ptr(p);
+      if(!xp)return 0;
       if(!is_main(p)) {
-        self(p).invalidated=true;
+        xp->invalidated=true;
         return 0;
       }return CLAP_NOTE_DIALECT_MIDI;
     }
     static void rescan(const clap_host_t* p,uint32_t) {
-      self(p).invalidated=true;
+      if(auto* xp=self_ptr(p))xp->invalidated=true;
     }
     static void request_restart(const clap_host_t* p)  {
-      ++self(p).total;
-      ++self(p).restart;
+      if(auto* xp=self_ptr(p)) { ++xp->total; ++xp->restart; }
     }
     static void request_process(const clap_host_t* p)  {
-      ++self(p).total;
-      ++self(p).wake;
+      if(auto* xp=self_ptr(p)) { ++xp->total; ++xp->wake; }
     }
     static void request_callback(const clap_host_t* p)  {
-      ++self(p).total;
-      ++self(p).callback;
+      if(auto* xp=self_ptr(p)) { ++xp->total; ++xp->callback; }
     }
     void bounded()  {
       check(!invalidated.load(),"fixed profile callback phase/thread refusal");

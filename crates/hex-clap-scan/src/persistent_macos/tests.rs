@@ -479,3 +479,34 @@ fn persistent_source_hash_matches_build_persistent_macos_py_inventory() {
         "Rust persistent_source_hash() must stay synchronized with native/build_persistent_macos.py::PERSISTENT_SOURCE"
     );
 }
+
+#[test]
+fn create_init_wire_accepts_512_byte_plugin_id_and_name_matching_cpp_cap() {
+    let long_id = "p".repeat(384);
+    let long_name = "n".repeat(512);
+    let mut payload = Vec::new();
+    payload.extend_from_slice(&7u64.to_le_bytes()); // instance_gen
+    payload.extend_from_slice(&1u64.to_le_bytes()); // op_gen
+    payload.push(OP_CREATE_INIT);
+    payload.push(1); // ok = 1
+    payload.extend_from_slice(&(long_id.len() as u32).to_le_bytes());
+    payload.extend_from_slice(long_id.as_bytes());
+    payload.extend_from_slice(&(long_name.len() as u32).to_le_bytes());
+    payload.extend_from_slice(long_name.as_bytes());
+    payload.extend_from_slice(&1u32.to_le_bytes());
+    payload.extend_from_slice(&2u32.to_le_bytes());
+    payload.extend_from_slice(&0u32.to_le_bytes());
+
+    match parse_response_payload(&payload, 7, 1, OP_CREATE_INIT).unwrap() {
+        ParsedResponse::Ok(mut r) => {
+            assert_eq!(r.text(512).unwrap(), long_id);
+            assert_eq!(r.text(512).unwrap(), long_name);
+            assert_eq!(
+                [r.u32().unwrap(), r.u32().unwrap(), r.u32().unwrap()],
+                [1, 2, 0]
+            );
+            r.finish().unwrap();
+        }
+        ParsedResponse::Err { .. } => panic!("expected ok response"),
+    }
+}

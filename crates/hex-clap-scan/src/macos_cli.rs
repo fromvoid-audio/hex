@@ -21,7 +21,14 @@ pub(super) fn finish(
             match lease.poll() {
                 Ok(true) => break,
                 Ok(false) => {}
-                Err(e) => eprintln!("cleanup retained: {e}"),
+                Err(e) => {
+                    eprintln!("cleanup retained: {e}");
+                    output.cleanup = lease.cleanup();
+                    return Err(Box::new((
+                        format!("cleanup failed after retained lease: {e}"),
+                        output,
+                    )));
+                }
             };
             // Event-driven wait: SIGCHLD wakes `poll(2)` immediately with EINTR.
             let _ = rustix::event::poll(&mut [], Some(&timeout));

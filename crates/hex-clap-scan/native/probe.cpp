@@ -70,7 +70,11 @@ struct Module  {
     }return ok;
   }
   ~Module() {
-    close();
+    try {
+      close();
+    } catch (...) {
+      std::fputs("clap probe cleanup failed\n",stderr);
+    }
   }
 };
 static void write_all(const std::vector<uint8_t>& bytes) {
@@ -151,6 +155,9 @@ int main(int argc,char** argv) {
     return 0;
   }catch(const std::exception& e) {
     std::fprintf(stderr,"clap probe: %s\n",e.what());
+    return 2;
+  }catch(...) {
+    std::fputs("clap probe: unknown exception\n",stderr);
     return 2;
   }
 }

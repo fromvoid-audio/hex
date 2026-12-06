@@ -3,6 +3,7 @@
 #include <dlfcn.h>
 #include <unistd.h>
 #include <sys/resource.h>
+#include <cerrno>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -15,7 +16,7 @@ static constexpr auto sdk="3cdf9ca5d1f5b1b21e0a86832aa4abe55607bd96";
 static constexpr auto public_sdk="586dc5e6c8012c3e4b01c79389375cbe96bdb1da";
 static void number(std::vector<uint8_t>& b,uint64_t value,unsigned bytes) {for(unsigned i=0;i<bytes;++i)b.push_back(uint8_t(value>>(8*i)));}
 static void text(std::vector<uint8_t>& b,const char* str,size_t bound) {size_t size=strnlen(str,bound);if(size==bound)throw std::runtime_error("unterminated metadata");number(b,size,4);b.insert(b.end(),str,str+size);}
-static void write_all(int fd,const uint8_t* p,size_t n) {while(n){auto count=write(fd,p,n);if(count<=0)throw std::runtime_error("protocol write failed");p+=count;n-=size_t(count);}}
+static void write_all(int fd,const uint8_t* p,size_t n) {while(n){auto count=write(fd,p,n);if(count<0&&errno==EINTR)continue;if(count<=0)throw std::runtime_error("protocol write failed");p+=count;n-=size_t(count);}}
 struct NativeModule {
  void* library=nullptr; IPluginFactory* factory=nullptr; bool entered=false;
  using Entry=bool(*)(void*);using Exit=bool(*)();using Factory=IPluginFactory*(*)();
@@ -26,7 +27,7 @@ struct NativeModule {
   if(library){ok=(dlclose(library)==0)&&ok;library=nullptr;}
   return ok;
  }
- ~NativeModule(){close();}
+ ~NativeModule(){try{close();}catch(...){std::fputs("native probe cleanup failed\n",stderr);}}
  void load(const char* path) {
   library=dlopen(path,RTLD_NOW|RTLD_LOCAL);if(!library)throw std::runtime_error("module load failed");
   auto entry=reinterpret_cast<Entry>(dlsym(library,"ModuleEntry"));exit=reinterpret_cast<Exit>(dlsym(library,"ModuleExit"));
@@ -63,5 +64,5 @@ int main(int argc,char** argv) {
   if(!module.close())throw std::runtime_error("native unload refused");
   std::vector<uint8_t> packet{'H','V','S','C','A','N','0','1'};number(packet,payload.size(),4);packet.insert(packet.end(),payload.begin(),payload.end());
   write_all(STDIN_FILENO,packet.data(),packet.size());return 0;
- }catch(const std::exception& e){std::fprintf(stderr,"native probe: %s\n",e.what());return 2;}
+ }catch(const std::exception& e){std::fprintf(stderr,"native probe: %s\n",e.what());return 2;}catch(...){std::fputs("native probe: unknown exception\n",stderr);return 2;}
 }
